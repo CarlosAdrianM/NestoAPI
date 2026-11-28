@@ -948,7 +948,7 @@ namespace NestoAPI.Infraestructure.Notificaciones
         /// <summary>
         /// El mensaje de FCM. Con <c>imagenUrl</c> en los datos, la imagen va en <c>notification.image</c> (Android la pinta
         /// sola) y, para iOS, en <c>apns.fcm_options.image</c> con <c>mutable-content</c> (NestoAPI#532: sin eso iOS no la
-        /// descarga; además la app necesita una Notification Service Extension). Sin imagen, el mensaje es el de siempre.
+        /// descarga; además la app necesita una Notification Service Extension). Con o sin imagen, <c>apns.aps.sound</c> «default»: sin él iOS la enseña muda.
         /// </summary>
         internal static MulticastMessage ConstruirMensaje(List<string> tokens, NotificacionPushDTO notificacion)
         {
@@ -965,10 +965,11 @@ namespace NestoAPI.Infraestructure.Notificaciones
                     Body = notificacion.Cuerpo,
                     ImageUrl = imagen
                 },
-                Apns = imagen == null ? null : new ApnsConfig
+                // iOS no hace sonar una notificación si el mensaje no trae «sound» (Android usa el de su canal): va siempre.
+                Apns = new ApnsConfig
                 {
-                    Aps = new Aps { MutableContent = true },
-                    FcmOptions = new ApnsFcmOptions { ImageUrl = imagen }
+                    Aps = new Aps { Sound = "default", MutableContent = imagen != null },
+                    FcmOptions = imagen == null ? null : new ApnsFcmOptions { ImageUrl = imagen }
                 },
                 Data = notificacion.Datos
             };

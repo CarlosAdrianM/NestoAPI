@@ -399,11 +399,15 @@ namespace NestoAPI.Tests.Infrastructure.CorreosPostCompra
             Assert.AreEqual("https://www.tienda.es/img/p1.jpg", mensaje.Notification.ImageUrl);
             Assert.AreEqual("https://www.tienda.es/img/p1.jpg", mensaje.Apns.FcmOptions.ImageUrl);
             Assert.IsTrue(mensaje.Apns.Aps.MutableContent);
+            Assert.AreEqual("default", mensaje.Apns.Aps.Sound);
 
             var sinFoto = RecordatorioReposicionPushJobsService.Notificacion(new List<CandidatoReposicionDTO> { Producto("P1", "UNO", 10m, 1) });
             mensaje = NestoAPI.Infraestructure.Notificaciones.ServicioNotificacionesPush.ConstruirMensaje(tokens, sinFoto);
             Assert.IsNull(mensaje.Notification.ImageUrl);
-            Assert.IsNull(mensaje.Apns);
+            // Sin imagen, a iOS solo le va el sonido (sin él la notificación llega muda)
+            Assert.AreEqual("default", mensaje.Apns.Aps.Sound);
+            Assert.IsFalse(mensaje.Apns.Aps.MutableContent);
+            Assert.IsNull(mensaje.Apns.FcmOptions);
         }
 
         [TestMethod]
