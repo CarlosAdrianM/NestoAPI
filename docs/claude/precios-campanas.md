@@ -151,6 +151,11 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   CompradaEl/PedidoCompra con el primer pedido del producto (no presupuesto) del día enseñado a los 7 siguientes, una consulta por tanda de 500,
   idempotente. `GET api/Campanas/Ofertas/Resultado?campana=&dias=30` (Dirección/Informática; 503 sin tabla): Total, PorOrigen, PorMotivo y PorDecil
   (deciles de probabilidad de más a menos) con servidas, vistas, abiertas, añadidas, compradas y sus porcentajes. Nada se entrena todavía.
+- **Push programada: `?cuando=` (Carlos 29/11/26: «todo lo que se lanza en diferido debe ser Hangfire, porque los demás ordenadores se apagan al
+  acabar la sesión»; la del sábado 28/11 no salió porque dependía de que alguien la lanzara a su hora)**. `POST api/Campanas/Push?ensayo=false&cuando=2026-11-30T18:00`
+  (hora peninsular, futura y como mucho a 14 días: si no, 400 de usted, también en ensayo) NO envía ahora: `BackgroundJob.Schedule` del mismo
+  `CampanaPushJobs.Enviar` para esa hora, 202 con `JobId` y `ProgramadaPara`. El horario 9:00-21:00 y el «Cierre» se validan contra esa hora (se puede
+  programar de noche para mañana), y el ensayo con `cuando` calcula lo que saldría entonces. Para anularla: borrar el trabajo en el panel de Hangfire.
 - **El «momento» de la push: más de una push por campaña sin repetir lo mismo (Carlos 27/11/26; vale para CUALQUIER campaña: en el código no hay
   nombre, fecha ni «Black Friday»; todo sale del título de la campaña sin el año y de su fecha de fin)**. Campo nuevo `Momento` en la petición
   (`MomentosPushCampana`): `Arranque` (por defecto si no viene: TODO como antes, misma selección y mismos textos), `Recordatorio` o `Cierre`; otro

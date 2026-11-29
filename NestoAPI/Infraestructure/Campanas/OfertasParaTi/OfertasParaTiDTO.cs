@@ -277,6 +277,8 @@ namespace NestoAPI.Infraestructure.Campanas.OfertasParaTi
         public string JobId { get; set; }
         public string Campana { get; set; }
         public string Mensaje { get; set; }
+        /// <summary>Con <c>cuando</c>: la hora peninsular a la que la enviará el servidor («yyyy-MM-dd HH:mm»); null si sale ahora.</summary>
+        public string ProgramadaPara { get; set; }
     }
 
     public class RespuestaCampanaPushDTO

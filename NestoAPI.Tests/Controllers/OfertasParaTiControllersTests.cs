@@ -179,6 +179,50 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
+        public async Task Push_ConCuando_QuedaProgramadaParaEsaHora_SinEnviarAhora_YValidaContraEsaHora()
+        {
+            var encolados = new List<string>();
+            var programados = new List<string>();
+            var nucleo = new ServicioOfertasParaTi(A.Fake<ILectorOfertasParaTi>(), A.Fake<IPuntuadorReposicion>());
+            var servicio = new ServicioPushCampana(nucleo, A.Fake<IFuentePushCampana>(), A.Fake<IServicioNotificacionesPush>(), A.Fake<ICalculadorPreciosOferta>(),
+                c => Task.FromResult("0"));
+            // Domingo 29/11 a las 22:30: ahora mismo estaría fuera de horario, pero se programa para el lunes a las 18:00
+            var ahora = new DateTime(2026, 11, 29, 22, 30, 0);
+            CampanasPushController Controlador() => new CampanasPushController(servicio,
+                (p, u) => { encolados.Add(p.Campana); return "42"; },
+                (p, u, c) => { programados.Add(p.Campana + "|" + u + "|" + c.ToString("yyyy-MM-dd HH:mm")); return "77"; })
+            {
+                RequestContext = new HttpRequestContext { Principal = new GenericPrincipal(new GenericIdentity(@"NUEVAVISION\Carlos", "Bearer"), new[] { "Dirección" }) },
+                Ahora = () => ahora
+            };
+            var peticion = new PeticionCampanaPushDTO { Campana = " Black Friday 2026 " };
+
+            IHttpActionResult r = await Controlador().PostPush(peticion, false, new DateTime(2026, 11, 30, 18, 0, 0));
+            var aceptado = (NegotiatedContentResult<PushCampanaEncoladaDTO>)r;
+            Assert.AreEqual(HttpStatusCode.Accepted, aceptado.StatusCode);
+            Assert.AreEqual("77", aceptado.Content.JobId);
+            Assert.AreEqual("2026-11-30 18:00", aceptado.Content.ProgramadaPara);
+            StringAssert.Contains(aceptado.Content.Mensaje, "30/11/2026 a las 18:00");
+            Assert.AreEqual(1, programados.Count);
+            StringAssert.EndsWith(programados[0], "|2026-11-30 18:00");
+            Assert.AreEqual(0, encolados.Count, "Con «cuando» no sale nada ahora");
+
+            // La hora programada también tiene que estar en horario
+            IHttpActionResult deNoche = await Controlador().PostPush(peticion, false, new DateTime(2026, 11, 30, 23, 0, 0));
+            Assert.AreEqual(ReglaPushCampana.MENSAJE_FUERA_DE_HORARIO, ((BadRequestErrorMessageResult)deNoche).Message);
+
+            // Una hora que ya ha pasado, o demasiado lejos: 400 (también en ensayo)
+            IHttpActionResult pasada = await Controlador().PostPush(peticion, false, new DateTime(2026, 11, 29, 18, 0, 0));
+            Assert.AreEqual(CampanasPushController.MENSAJE_CUANDO_PASADO, ((BadRequestErrorMessageResult)pasada).Message);
+            IHttpActionResult pasadaEnsayo = await Controlador().PostPush(peticion, true, new DateTime(2026, 11, 29, 18, 0, 0));
+            Assert.AreEqual(CampanasPushController.MENSAJE_CUANDO_PASADO, ((BadRequestErrorMessageResult)pasadaEnsayo).Message);
+            IHttpActionResult lejos = await Controlador().PostPush(peticion, false, new DateTime(2026, 12, 20, 18, 0, 0));
+            Assert.AreEqual(CampanasPushController.MENSAJE_CUANDO_LEJOS, ((BadRequestErrorMessageResult)lejos).Message);
+            Assert.AreEqual(1, programados.Count);
+            Assert.AreEqual(0, encolados.Count);
+        }
+
+        [TestMethod]
         public async Task Todas_ElClienteSaleDelToken_Y401SinEl()
         {
             IServicioOfertasCliente servicio = A.Fake<IServicioOfertasCliente>();
