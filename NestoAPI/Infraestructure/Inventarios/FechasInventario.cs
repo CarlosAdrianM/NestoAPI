@@ -228,6 +228,14 @@ namespace NestoAPI.Infraestructure.Inventarios
                    ". Decida en Nesto (Inventario › Fechas de inventario) si se quitan o se mantienen.";
         }
 
+        /// <summary>A quién toca el aviso (y el recordatorio de la víspera, corte 2): Algete, el almacén del inventario y los dos extremos de cada viaje pendiente.</summary>
+        public static List<string> AlmacenesAAvisar(FechaInventarioDTO fecha, IEnumerable<ReposicionAfectadaInventarioDTO> pendientes)
+        {
+            var almacenes = new List<string> { Constantes.Almacenes.ALGETE, fecha?.Almacen };
+            almacenes.AddRange((pendientes ?? Enumerable.Empty<ReposicionAfectadaInventarioDTO>()).SelectMany(p => new[] { p.Origen, p.Destino }));
+            return almacenes.Where(a => !string.IsNullOrWhiteSpace(a)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         public static string Mayuscula(string texto) => string.IsNullOrEmpty(texto) ? texto : char.ToUpper(texto[0], castellano) + texto.Substring(1);
 
         internal static string Clave(string origen, string destino, DateTime llegada)
@@ -251,6 +259,9 @@ namespace NestoAPI.Infraestructure.Inventarios
     {
         /// <summary>Campana de Nesto a Almacén, a la gente de las tiendas afectadas y a Dirección. Nunca rompe.</summary>
         Task Avisar(string empresa, IEnumerable<string> almacenes, string titulo, string cuerpo, int id);
+
+        /// <summary>Lo mismo con otro tipo de notificación (corte 2: la comprobación de la mañana del inventario, «InventarioComprobacion»).</summary>
+        Task AvisarConTipo(string empresa, IEnumerable<string> almacenes, string titulo, string cuerpo, int id, string tipo);
     }
 
     public class ServicioFechasInventario
@@ -423,11 +434,9 @@ namespace NestoAPI.Infraestructure.Inventarios
                 List<ReposicionAfectadaInventarioDTO> pendientes = fecha.Reposiciones.Where(r => r.Estado == ReposicionAfectadaInventarioDTO.PENDIENTE).ToList();
                 if (pendientes.Any() && avisador != null)
                 {
-                    var almacenes = new List<string> { Constantes.Almacenes.ALGETE, fecha.Almacen };
-                    almacenes.AddRange(pendientes.SelectMany(p => new[] { p.Origen, p.Destino }));
                     try
                     {
-                        await avisador.Avisar(empresaLimpia, almacenes.Distinct(StringComparer.OrdinalIgnoreCase),
+                        await avisador.Avisar(empresaLimpia, ReglasFechasInventario.AlmacenesAAvisar(fecha, pendientes),
                             $"Inventario en {ReglasFechasInventario.NombreAlmacen(fecha.Almacen)} {ReglasFechasInventario.ElDia(fecha.Fecha)}: reposiciones por decidir",
                             ReglasFechasInventario.Cuerpo(fecha, pendientes), fecha.Id ?? 0).ConfigureAwait(false);
                         avisos++;
@@ -476,8 +485,12 @@ namespace NestoAPI.Infraestructure.Inventarios
             this.notificaciones = notificaciones;
         }
 
-        public async Task Avisar(string empresa, IEnumerable<string> almacenes, string titulo, string cuerpo, int id)
+        public Task Avisar(string empresa, IEnumerable<string> almacenes, string titulo, string cuerpo, int id)
+            => AvisarConTipo(empresa, almacenes, titulo, cuerpo, id, ReglasFechasInventario.TIPO_NOTIFICACION);
+
+        public async Task AvisarConTipo(string empresa, IEnumerable<string> almacenes, string titulo, string cuerpo, int id, string tipo)
         {
+            string tipoNotificacion = string.IsNullOrWhiteSpace(tipo) ? ReglasFechasInventario.TIPO_NOTIFICACION : tipo.Trim();
             var candidatos = new List<string>();
             candidatos.AddRange(Verifactu.MiembrosGrupoDominio.Leer(Constantes.GruposSeguridad.ALMACEN) ?? new List<string>());
             candidatos.AddRange(Verifactu.MiembrosGrupoDominio.Leer(Constantes.GruposSeguridad.DIRECCION) ?? new List<string>());
@@ -497,10 +510,10 @@ namespace NestoAPI.Infraestructure.Inventarios
             {
                 Titulo = titulo,
                 Cuerpo = cuerpo,
-                Tipo = ReglasFechasInventario.TIPO_NOTIFICACION,
+                Tipo = tipoNotificacion,
                 Datos = new Dictionary<string, string>
                 {
-                    ["tipo"] = ReglasFechasInventario.TIPO_NOTIFICACION,
+                    ["tipo"] = tipoNotificacion,
                     ["referencia"] = id.ToString(CultureInfo.InvariantCulture)
                 }
             };

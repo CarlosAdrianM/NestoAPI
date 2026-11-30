@@ -1843,6 +1843,19 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'inventario-fechas-aviso' configurado (de lunes a viernes a las 8:30)");
 
+            // NestoAPI#883 (corte 2): la víspera del inventario (el laborable anterior), el recordatorio de lo que siga sin decidir; la mañana del
+            // inventario, la comprobación de solo lectura (reservas, pendiente de ubicar, huérfanas, descuadres, filas de otros días). Una vez al día.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Inventarios.DiaInventarioJobsService.ID_JOB,
+                () => Infraestructure.Inventarios.DiaInventarioJobsService.Ejecutar(),
+                Infraestructure.Inventarios.DiaInventarioJobsService.CRON, // Cron: todos los días a las 7:00
+                new RecurringJobOptions
+                {
+                    TimeZone = Infraestructure.Clientes.Embudo.EmbudoBloqueDiarioJobsService.ZonaMadrid()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'inventario-fechas-dia' configurado (todos los días a las 7:00)");
+
             // NestoAPI#693: pedidos con la fecha de entrega a la agencia prometida en riesgo. Lo de cada movimiento que pasa por
             // la API va por eventos (EventosPromesaRiesgo, un job un minuto después); esta pasada nocturna recalcula, fuera de
             // horario, todos los pedidos pendientes con promesa de hoy o futura (unas decenas) para lo que no pasa por la API

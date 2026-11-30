@@ -164,8 +164,31 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   avisar; 404 si el viaje no toca. Escribir y decidir: Almacén, Dirección, Informática (`ServicioCalendarioReposiciones.PuedeMantener`).
 - Job `inventario-fechas-aviso` L-V 8:30 Madrid: a las fechas con el aviso sin salir, desde `DiaAviso` hasta el día, campana de Nesto `InventarioReposicionesPendientes`
   (Datos tipo, referencia = Id) a Almacén, Dirección y la gente de las tiendas afectadas con la lista de las pendientes; una vez (también se marca si no hay ninguna).
-- Sin hacer (corte 2 de la issue): recordatorio la víspera y la comprobación automática de la mañana del inventario (reservas de reposición vivas, pendiente de
-  ubicar, reservas de picking huérfanas, descuadres stock/ubicado, filas pendientes de otros días). Gemela: pantalla en Nesto (Almacén/Dirección).
+- Gemela: pantalla en Nesto (Almacén/Dirección).
+
+### La víspera y la mañana del inventario: recordatorio y comprobación (NestoAPI#883 corte 2, 30/11/26)
+- Todo en `Inventarios/DiaInventario.cs`. Job `inventario-fechas-dia` TODOS los días a las 7:00 de Madrid (el inventario puede ser en sábado), sobre las fechas de
+  `dbo.InventariosFechas` (sin la tabla, nada). Sin script: la idempotencia va en `dbo.Modificaciones` (Tabla `InventarioFechaAviso`, Anterior «Recordatorio {Id}
+  {yyyy-MM-dd}» / «Comprobacion {Id} {yyyy-MM-dd}», Usuario «Sistema (inventario #883)»): si ya hay fila HOY con esa clave no se repite; se apunta DESPUÉS de avisar
+  (si el aviso falla, ELMAH y no se apunta). Sin interruptor (el corte 1 no lo tiene; sin fechas puestas no hace nada).
+- **Recordatorio** (`ReglasDiaInventario.TocaRecordar`): hoy es la víspera (`ReglasFechasInventario.Vispera`, el laborable anterior), el aviso de tres laborables
+  ya salió OTRO día (si sale hoy, ya lo cuenta todo) y queda alguna Pendiente. MISMA pieza que el aviso: campana `InventarioReposicionesPendientes` por
+  `AvisadorFechasInventario` a Almacén, Dirección y la gente de las tiendas de los viajes (`ReglasFechasInventario.AlmacenesAAvisar`, ahora compartido con el
+  aviso), título «Recordatorio: inventario en Algete el sábado 21/11: reposiciones por decidir», cuerpo «Recordatorio. » + el del aviso. Sin pendientes, nada (ni se apunta).
+- **Comprobación** (el propio día; `ServicioComprobacionInventario`, SOLO LECTURA, NOLOCK; no corrige nada): con `Almacenes.ControlUbicaciones` (Algete) lee
+  Ubicaciones estado 2, 3 y 4 (empresas 1+3) con los criterios del OneShot del 20/11 (`RepositorioComprobacionInventarioSql.SQL_UBICACIONES`): estado 4 con su
+  NºOrdenRepo en PreExtrProducto = reserva de reposición viva, sin él = huérfana; estado 3 sin línea de LinPedidoVta con ese Nº Orden y Estado < 4 = huérfana (las de
+  picking vivas no se enseñan); estado 2 = pendiente de ubicar. Más el cuadre stock/ubicado del almacén entero (`ServicioCuadreUbicaciones` de #594, PESADO) y, en
+  todos, las filas de `Inventarios` pendientes (Estado 1, sin NºTraspaso) de cualquier día que no sea el del inventario, por día y usuario. LA REGLA (pura)
+  `ReglasDiaInventario.Construir` lo clasifica, `TodoLimpio` y el texto (10 por apartado y «… y N más»). Lo que no se puede leer va a `NoComprobado` (y no es
+  «todo limpio»); el resto sale igual. Aviso por la misma campana (`AvisarConTipo`, tipo NUEVO `InventarioComprobacion`, referencia = Id de la fecha) a Almacén,
+  Dirección y la gente del almacén del inventario: «Inventario en Algete el sábado 21/11: todo limpio» o «…: hay cosas que revisar antes de contar».
+- `GET api/Inventarios/Fechas/Comprobacion?almacen=&fecha=&descuadres=false&empresa=1` → `ComprobacionDiaInventarioDTO` {Almacen, Fecha, Momento, ControlUbicaciones,
+  DescuadresComprobados, ReservasReposicionVivas[], PendienteDeUbicar[], ReservasHuerfanas[] (NºOrden, producto, hueco, pedido, NºOrdenVta/Repo, traspaso, Motivo),
+  Descuadres[] (los de #594), FilasDeOtrosDias[{Dia, Usuario, Filas}], NoComprobado[], TodoLimpio, Resumen}: lo mismo a demanda, sin hacer falta fecha puesta (sin
+  `fecha`, hoy). `descuadres` apagado por defecto (consulta pesada: fuera de horario). Almacén, Dirección e Informática (`PuedeMantener`; 403); almacén ≠ ALG/REI/ALC, 400.
+- Sin comprobar contra datos reales (coste de las consultas): Ubicaciones no tiene índice por Almacén ni Estado (recorre ~3 M filas con NOLOCK, timeout 300 s); el
+  cuadre es el de #594 (600 s). Pendiente en Nesto: que la campana `InventarioComprobacion` abra algo (hoy, solo el texto) y la pantalla de fechas.
 
 ### Inventario de tiendas: el teórico de una fila nueva lo pone la API (NestoAPI#856 corte 1, 26/11/26)
 - Antes, `POST api/Inventarios` grababa el `StockCalculado` del cliente y Nesto manda 0 para un producto sin fila: lo contado se apuntaba entero al
