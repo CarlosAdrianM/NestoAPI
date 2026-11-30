@@ -20,8 +20,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
     /// cola «entrenamiento»: un hilo compartido con los modelos de llamadas y sugerencias y con los indicadores, así que nunca se solapa
     /// con el recálculo de plazos de las 3:40). Lee <see cref="ANIOS_HISTORICO"/> años, entrena con corte temporal
     /// (<see cref="EntrenadorModeloPlazos"/>), apunta SIEMPRE las métricas de validación de modelo y regla en
-    /// dbo.PlazosProveedoresModeloEntrenamientos y solo cambia el modelo guardado si pasa <see cref="PuertaCalidadPlazos"/>. Sin la tabla
-    /// no hace nada (ELMAH una vez). Nunca lanza.
+    /// dbo.PlazosProveedoresModeloEntrenamientos y solo cambia el modelo guardado si pasa <see cref="PuertaCalidadPlazos"/>, con el activo
+    /// medido esa misma noche en los mismos pedidos (<see cref="MedicionActivoPlazos"/>, 30/11/26; el Motivo dice con qué se comparó). Sin
+    /// la tabla no hace nada (ELMAH una vez). Nunca lanza.
     /// </summary>
     public class ModeloPlazosProveedoresJobsService
     {
@@ -131,8 +132,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
                     fila.DiasDeMasRegla = evaluacion.Regla.DiasDeMasMedio;
                     fila.MargenLog = Math.Round(evaluacion.MargenLog, 6);
 
+                    // 30/11/26 (el trinquete): el activo se mide ESTA noche en los mismos pedidos que el candidato; sus métricas
+                    // guardadas (de la validación de su noche) solo si no se puede puntuar.
                     EntrenamientoModeloPlazos activo = repositorio.UltimoActivo();
-                    DecisionPuertaPlazos decision = PuertaCalidadPlazos.Decidir(activo?.MetricasModelo(), almacen.HayModelo, evaluacion.Modelo);
+                    bool hayModelo = almacen.HayModelo;
+                    MedicionActivoPlazos medicion = hayModelo ? MedirActivo(evaluacion) : null;
+                    DecisionPuertaPlazos decision = PuertaCalidadPlazos.Decidir(activo?.MetricasModelo(), hayModelo, evaluacion.Modelo, medicion);
                     if (decision.Promover)
                     {
                         temporal = almacen.NuevaRutaTemporal();
@@ -142,7 +147,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
                         promovido = true;
                     }
                     fila.ModeloActivo = promovido;
-                    fila.Motivo = (promovido ? "promovido: " : "no promovido: ") + decision.Motivo;
+                    fila.Motivo = Recortar((promovido ? "promovido: " : "no promovido: ") + decision.Motivo);
                 }
                 fila.Segundos = (int)cronometro.Elapsed.TotalSeconds;
                 repositorio.RegistrarEntrenamiento(fila);
@@ -156,6 +161,25 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
             finally
             {
                 almacen.Descartar(temporal);
+            }
+        }
+
+        /// <summary>Motivo nvarchar(500) en dbo.PlazosProveedoresModeloEntrenamientos.</summary>
+        internal const int LARGO_MOTIVO = 500;
+
+        internal static string Recortar(string motivo)
+            => motivo == null || motivo.Length <= LARGO_MOTIVO ? motivo : motivo.Substring(0, LARGO_MOTIVO - 1) + "…";
+
+        /// <summary>Lo que no se pueda medir (también una excepción de la evaluación) es una medición fallida, nunca un error del job.</summary>
+        private MedicionActivoPlazos MedirActivo(IEvaluacionModeloPlazos evaluacion)
+        {
+            try
+            {
+                return evaluacion.MedirActivo(almacen) ?? MedicionActivoPlazos.NoMedido("sin medición");
+            }
+            catch (Exception ex)
+            {
+                return MedicionActivoPlazos.NoMedido("no se pudo cargar o puntuar: " + ex.Message);
             }
         }
 

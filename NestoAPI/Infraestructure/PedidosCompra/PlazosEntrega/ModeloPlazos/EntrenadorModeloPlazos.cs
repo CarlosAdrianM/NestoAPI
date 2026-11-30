@@ -51,6 +51,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
         double MargenLog { get; }
         /// <summary>Reentrena con TODO y guarda el zip en <paramref name="rutaZip"/>; devuelve sus metadatos.</summary>
         MetadatosModeloPlazos EntrenarFinalYGuardar(string rutaZip, DateTime fecha, string origen);
+        /// <summary>
+        /// 30/11/26: carga el modelo guardado en <paramref name="almacen"/> y lo mide, junto con un candidato justo, en los mismos pedidos
+        /// de la validación de esta noche (<see cref="MedicionActivoPlazos"/>). Nunca lanza: si no puede, <c>Medido = false</c> y el motivo.
+        /// </summary>
+        MedicionActivoPlazos MedirActivo(AlmacenModeloPlazos almacen);
     }
 
     public interface IEntrenadorModeloPlazos
@@ -135,6 +140,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
             evaluacion.Modelo = MetricasPlazos.Calcular(conRegla.Select(i => (Real: validacion[i].Dias, Previsto: DiasPrudentes(previstosB[i], margenCalibrado))));
             evaluacion.Regla = MetricasPlazos.Calcular(conRegla.Select(i => (Real: validacion[i].Dias, Previsto: validacion[i].DiasRegla.Value)));
             evaluacion.MargenLog = Margen(validacion.Select((e, i) => Math.Log(1 + e.Dias) - previstosB[i]));
+            evaluacion.Comparables = conRegla.Select(i => validacion[i]).ToList();
             evaluacion.DatosSuficientes = true;
             evaluacion.Motivo = $"modelo: {PuertaCalidadPlazos.Texto(evaluacion.Modelo)}; regla: {PuertaCalidadPlazos.Texto(evaluacion.Regla)}";
             return evaluacion;
@@ -202,6 +208,33 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
             return (int)Math.Max(0, Math.Min(MAX_DIAS_PREVISTOS, Math.Ceiling(dias - 1e-9)));
         }
 
+        /// <summary>Métricas de un modelo (con su mapa y su margen, como al predecir) en unos ejemplos con sus rasgos de siempre.</summary>
+        internal static MetricasPlazos Medir(MLContext ml, ITransformer modelo, MapaProveedoresPlazos mapa, double margenLog, IReadOnlyList<EjemploPlazo> ejemplos)
+        {
+            List<double> previstos = PredecirLog(ml, modelo, ejemplos.Select(e => mapa.Aplicar(e.Rasgos)));
+            return MetricasPlazos.Calcular(ejemplos.Select((e, i) => (Real: e.Dias, Previsto: DiasPrudentes(previstos[i], margenLog))));
+        }
+
+        /// <summary>
+        /// El histórico como se leía el día <paramref name="dia"/> de madrugada: los pedidos enviados antes y, de cada uno, solo los
+        /// albaranes anteriores a ese día. Copias: no toca <paramref name="historico"/>. PURA.
+        /// </summary>
+        public static List<PedidoCompraHistorico> ComoEstabaEl(IEnumerable<PedidoCompraHistorico> historico, DateTime dia)
+            => (historico ?? Enumerable.Empty<PedidoCompraHistorico>())
+                .Where(p => p != null && p.FechaEnvio.Date < dia.Date)
+                .Select(p => new PedidoCompraHistorico
+                {
+                    Empresa = p.Empresa,
+                    Pedido = p.Pedido,
+                    Proveedor = p.Proveedor,
+                    FechaEnvio = p.FechaEnvio,
+                    DiasEnServir = p.DiasEnServir,
+                    Lineas = p.Lineas,
+                    Importe = p.Importe,
+                    Albaranes = (p.Albaranes ?? new List<DateTime>()).Where(a => a.Date < dia.Date).ToList()
+                })
+                .ToList();
+
         public static void Guardar(MLContext ml, ITransformer modelo, string ruta)
         {
             IDataView esquema = ml.Data.LoadFromEnumerable(new RasgosPlazo[0]);
@@ -232,6 +265,76 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
             public MetricasPlazos Modelo { get; set; }
             public MetricasPlazos Regla { get; set; }
             public double MargenLog { get; set; }
+            /// <summary>Los de validación con regla calculable, en los que se miden modelo y regla.</summary>
+            public List<EjemploPlazo> Comparables { get; set; }
+
+            public MedicionActivoPlazos MedirActivo(AlmacenModeloPlazos almacen)
+            {
+                try
+                {
+                    if (!DatosSuficientes || Comparables == null)
+                    {
+                        return MedicionActivoPlazos.NoMedido("no hay validación esta noche");
+                    }
+                    if (almacen == null || !almacen.HayModelo)
+                    {
+                        return MedicionActivoPlazos.NoMedido("no hay modelo guardado");
+                    }
+                    MetadatosModeloPlazos datos = almacen.LeerDatos();
+                    if (datos == null)
+                    {
+                        return MedicionActivoPlazos.NoMedido($"no se pueden leer sus datos ({AlmacenModeloPlazos.NOMBRE_DATOS})");
+                    }
+                    if (!string.Equals(datos.Version, MetadatosModeloPlazos.VERSION, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return MedicionActivoPlazos.NoMedido($"es de otra versión ({datos.Version ?? "sin versión"}; la de ahora es {MetadatosModeloPlazos.VERSION})");
+                    }
+                    if (datos.Fecha == default(DateTime))
+                    {
+                        return MedicionActivoPlazos.NoMedido("sus datos no dicen cuándo se entrenó");
+                    }
+
+                    MLContext ml = Entrenador.CrearContexto();
+                    ITransformer activo = Entrenador.Cargar(ml, almacen.RutaModelo);
+                    var mapaActivo = new MapaProveedoresPlazos(datos.Proveedores);
+                    DateTime corte = datos.Fecha.Date;
+
+                    if (corte < ValidacionDesde)
+                    {
+                        // Anterior a la validación: no vio ninguno de sus pedidos (se enviaron después de su fecha).
+                        return new MedicionActivoPlazos
+                        {
+                            Medido = true,
+                            CorteActivo = corte,
+                            Pedidos = Comparables.Count,
+                            Activo = Medir(ml, activo, mapaActivo, datos.MargenLog, Comparables),
+                            Candidato = Modelo
+                        };
+                    }
+
+                    // Se entrenó con todo lo recibido hasta su fecha: en la validación juega en casa. Solo cuenta lo que llegó después y,
+                    // enfrente, el proceso de hoy entrenado con lo que se sabía ese día (los dos fuera de muestra y con datos hasta la misma fecha).
+                    DateTime desde = corte.AddDays(1);
+                    List<EjemploPlazo> noVistos = Comparables.Where(e => e.Pedido.PrimerAlbaran.HasValue && e.Pedido.PrimerAlbaran.Value >= desde).ToList();
+                    var medicion = new MedicionActivoPlazos { Medido = true, SoloNoVistos = true, CorteActivo = corte, Desde = desde, Pedidos = noVistos.Count };
+                    if (noVistos.Count < PuertaCalidadPlazos.MINIMO_VALIDACION)
+                    {
+                        return medicion;
+                    }
+                    if (!(entrenador.Evaluar(ComoEstabaEl(historico, corte), corte) is Evaluacion alCorte) || !alCorte.DatosSuficientes)
+                    {
+                        return MedicionActivoPlazos.NoMedido($"con lo que se sabía el {corte:dd/MM/yyyy} no hay datos para el candidato de comparación");
+                    }
+                    (ITransformer candidato, MapaProveedoresPlazos mapaCandidato) = entrenador.Entrenar(ml, alCorte.ejemplos);
+                    medicion.Candidato = Medir(ml, candidato, mapaCandidato, alCorte.MargenLog, noVistos);
+                    medicion.Activo = Medir(ml, activo, mapaActivo, datos.MargenLog, noVistos);
+                    return medicion;
+                }
+                catch (Exception ex)
+                {
+                    return MedicionActivoPlazos.NoMedido("no se pudo cargar o puntuar: " + ex.Message);
+                }
+            }
 
             public MetadatosModeloPlazos EntrenarFinalYGuardar(string rutaZip, DateTime fecha, string origen)
             {

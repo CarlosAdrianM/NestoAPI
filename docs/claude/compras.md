@@ -168,6 +168,28 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `Compras.FechaRecepcionQuienManda` = «Regla» | «Modelo» (con el interruptor de plazo real a «1»: la del modelo, nunca < hoy + DíasEnServir;
   Origen `Modelo`/`ModeloDiasEnServir`). `GET api/Compras/PlazosProveedores/Comparacion?meses=6` (último entrenamiento + lo real con veredicto,
   ≥50 recibidos) y `POST …/Modelo/Entrenar[?ahora=true]` (Dirección/Informática; L-V 8-20 → a las 21:00).
+- **Puerta del modelo de plazos: el activo medido la misma noche (30/11/26, «Sí, corrígelo»)**. Por qué: la puerta comparaba el candidato
+  medido en la validación de ESTA noche con las métricas GUARDADAS del activo, medidas en la validación de SU noche. Con ~280 pedidos, uno
+  es 0,35 puntos y la cifra baila 2-4 puntos de una noche a otra con los mismos datos; la holgura es 1 punto. El activo se quedó congelado
+  en la noche «de suerte» del 21/11 (corto 14,76 %) y del 22 al 30/11 todo salió «empeora: se queda corto más veces (14,76 % → 16-19 %)»:
+  un trinquete. Ahora (`IEvaluacionModeloPlazos.MedirActivo` → `MedicionActivoPlazos` → `PuertaCalidadPlazos.Decidir(…, medicion)`), cada
+  noche se carga el zip + json guardados y se mide con SU mapa de proveedores, SU margen y `DiasPrudentes` (como al predecir) en los MISMOS
+  pedidos que el candidato (validación con regla calculable, mismos rasgos). La fuga: el modelo guardado se entrena con TODO lo recibido
+  hasta su fecha, así que en la validación de esta noche (envíos de los últimos 3 meses) jugaría en casa. Como el de llamadas: si el activo
+  es posterior al inicio de la validación, solo cuentan los pedidos con primer albarán DESPUÉS del día del activo (`Desde` = su día + 1) y
+  enfrente va el mismo proceso de hoy entrenado con lo que se sabía ese día (`EntrenadorModeloPlazos.ComoEstabaEl`: enviados antes y solo
+  sus albaranes anteriores; `Evaluar` + modelo final en memoria con su margen); con menos de 30 de esos pedidos no se promueve («pocos
+  pedidos que el activo no vio…»), así que tras promover pasan unos 10 días hasta la siguiente comparación. Si el activo es anterior a la
+  validación, no vio nada de ella y se compara con el candidato de esta noche en toda. Si no se puede cargar o puntuar (sin json, otra
+  `Version`, zip corrupto, esquema distinto, excepción), la comparación de antes con las guardadas y el Motivo lo dice («no se pudo medir
+  el activo esta noche: …; comparado con sus métricas guardadas»); el job nunca se rompe por eso. La fila sigue guardando las métricas del
+  candidato en su validación; el Motivo añade «activo medido esta noche: corto X %, error Y días, en N pedidos que no vio (primer albarán
+  desde el dd/MM/yyyy), frente a un candidato entrenado con lo que se sabía el dd/MM/yyyy» (recortado a los 500 de la columna; sin cambio de
+  esquema). Holguras sin tocar (1 punto, 0,25 días): en la comparación pareada desaparece el ruido de la ventana. Qué mide ahora la puerta:
+  si el proceso de hoy (código + datos) es al menos tan bueno como el que está en producción sobre lo que este no vio; con el mismo código
+  y los mismos datos sale igual y se promueve (el reentreno con los pedidos nuevos), y frena un cambio de rasgos o de datos que empeore.
+  Impagados (#896, `PuertaCalidadImpagos`, semanal) y tiempos de parada (#881, `PuertaCalidadTiemposParada`) tienen el mismo patrón (comparan
+  con lo guardado de la noche del activo): sin tocar.
 - `AsignadorPedidosCompra` (#857): un número cuenta como pedido nuestro solo si es token propio (no pegado a letras/guiones) Y lleva etiqueta
   de pedido/referencia delante (30 caracteres) o su proveedor se reconoce por otro criterio.
 - **Medir las orientativas de lo no pedido (NestoAPI#861, 13/11/26)**: la regla no cambia. `dbo.FechasOrientativasSinPedir` (fuera del EDMX,
