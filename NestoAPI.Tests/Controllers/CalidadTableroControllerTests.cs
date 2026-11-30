@@ -5,6 +5,7 @@ using NestoAPI.Infraestructure.Calidad.Tablero;
 using NestoAPI.Tests.Infrastructure.Calidad;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Principal;
@@ -53,17 +54,19 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
-        public async Task Mios_DelVendedor_SoloSuPedidoPerfecto()
+        public async Task Mios_DelVendedor_SuPedidoPerfectoYSusEntregasIncompletas()
         {
             repo.Guardar("PedidoPerfecto", TipoDuenoKpi.Vendedor, "IA", new DateTime(2026, 10, 26), 90);
             repo.Guardar("PedidoPerfecto", TipoDuenoKpi.Vendedor, "JE", new DateTime(2026, 10, 26), 10);
 
             var r = await Controller(null, "Vendedores").GetMios() as OkNegotiatedContentResult<List<KpiMioDTO>>;
 
-            Assert.AreEqual(1, r.Content.Count);
-            Assert.AreEqual("PedidoPerfecto", r.Content[0].Kpi);
-            Assert.AreEqual("IA", r.Content[0].Dueno);
-            Assert.AreEqual(90m, r.Content[0].UltimaSemana.Valor);
+            // Desde el 30/11/26 las entregas incompletas son del vendedor del pedido (antes, del almacén).
+            CollectionAssert.AreEquivalent(new[] { "EntregasIncompletas", "PedidoPerfecto" }, r.Content.Select(k => k.Kpi).ToList());
+            KpiMioDTO pp = r.Content.Single(k => k.Kpi == "PedidoPerfecto");
+            Assert.AreEqual("IA", pp.Dueno);
+            Assert.AreEqual(90m, pp.UltimaSemana.Valor);
+            Assert.IsTrue(r.Content.All(k => k.Dueno == "IA" && k.TipoDueno == "Vendedor"));
         }
 
         [TestMethod]

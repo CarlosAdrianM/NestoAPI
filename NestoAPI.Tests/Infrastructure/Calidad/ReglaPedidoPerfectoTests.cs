@@ -711,14 +711,40 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         {
             string sql = LectorPedidoPerfectoSql.SQL_PEDIDOS;
 
-            foreach (string columna in new[] { "AS LineasProducto", "AS Pendientes", "AS Servidas", "AS Albaranes", "AS PrimerAlbaran", "AS MinFechaEntrega", "AS Almacen" })
+            foreach (string columna in new[] { "AS LineasProducto", "AS Pendientes", "AS Servidas", "AS Albaranes", "AS PrimerAlbaran", "AS MinFechaEntrega",
+                "AS OtroAlmacen", "AS LineasALG", "AS LineasREI", "AS LineasALC", "AS LineasOtroAlmacen" })
             {
                 string linea = sql.Split('\n').Single(l => l.Contains(columna));
                 StringAssert.Contains(linea, "l.TipoLinea = 1 AND l.Cantidad > 0", columna);
             }
+            Assert.IsFalse(sql.Contains("MAX(CASE WHEN l.TipoLinea = 1 AND l.Cantidad > 0 THEN RTRIM(l.[Almacén])"), "El almacén ya no es el último alfabético");
             string importe = sql.Split('\n').Single(l => l.Contains("AS Importe"));
             Assert.IsFalse(importe.Contains("Cantidad"), "El importe suma todas las líneas");
             StringAssert.Contains(sql, "a.LineasNegativas");
+        }
+
+        // Almacén del pedido (Carlos 30/11/26): el de más líneas; en empate, ALG si está; si no, el primero alfabético.
+        [DataTestMethod]
+        [DataRow(3, 1, 0, null, 0, "ALG", "ALG y REI con más líneas de ALG")]
+        [DataRow(2, 2, 0, null, 0, "ALG", "empate ALG-REI")]
+        [DataRow(0, 4, 0, null, 0, "REI", "solo REI")]
+        [DataRow(1, 3, 0, null, 0, "REI", "más de REI")]
+        [DataRow(0, 2, 2, null, 0, "ALC", "empate sin ALG: el primero alfabético")]
+        [DataRow(1, 0, 0, "AMZ", 2, "AMZ", "más líneas en otro almacén")]
+        [DataRow(2, 0, 0, "AMZ", 2, "ALG", "empate con otro almacén: ALG")]
+        [DataRow(0, 0, 0, null, 0, null, "sin líneas")]
+        public void AlmacenDelPedido_ElDeMasLineas_EnEmpateAlgete(int alg, int rei, int alc, string otro, int lineasOtro, string esperado, string caso)
+        {
+            Assert.AreEqual(esperado, LectorPedidoPerfectoSql.AlmacenDelPedido(alg, rei, alc, otro, lineasOtro), caso);
+        }
+
+        [TestMethod]
+        public void EsAmazon_LineasStkOClienteDeAmazon_ComoElCanal()
+        {
+            Assert.IsTrue(ReglaPedidoPerfecto.EsAmazon(new HechosPedidoPerfecto { Cliente = "40483", LineasAmazon = 1 }));
+            Assert.IsTrue(ReglaPedidoPerfecto.EsAmazon(new HechosPedidoPerfecto { Cliente = NestoAPI.Models.Constantes.ClientesEspeciales.AMAZON + " " }));
+            Assert.IsFalse(ReglaPedidoPerfecto.EsAmazon(new HechosPedidoPerfecto { Cliente = "40483" }));
+            Assert.AreEqual(ReglaPedidoPerfecto.Canales.AMAZON, ReglaPedidoPerfecto.Canal(new HechosPedidoPerfecto { Cliente = "40483", LineasAmazon = 1 }));
         }
 
         [TestMethod]

@@ -62,6 +62,11 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
         /// <summary>Lo que hay que decir antes de la tabla (madura, sin calcular, sin fuente…). Null si nada.</summary>
         public string Linea { get; set; }
         public List<FilaKpiCorreo> Filas { get; set; } = new List<FilaKpiCorreo>();
+        /// <summary>
+        /// Debajo de la tabla, las semanas terminadas sin cerrar (solo los KPI que maduran), una línea por semana de la más antigua a la más nueva,
+        /// rotuladas «provisional (puede cambiar hasta el dd/MM)» y sin nota (Carlos 30/11/26). Vacía si no hay.
+        /// </summary>
+        public List<string> Provisionales { get; set; } = new List<string>();
     }
 
     public class SeccionTableroCorreo
@@ -229,14 +234,15 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                     continue;
                 }
                 DateTime mostrada = SemanaMostrada(kpi, lunes, datos.Hoy);
-                List<SemanaKpiGuardada> delKpi = datos.Tablero.Semanas
-                    .Where(s => string.Equals(s.Kpi, kpi.Clave, StringComparison.OrdinalIgnoreCase)).ToList();
+                // Tabla, tira y «lo que más ha cambiado»: SOLO semanas cerradas a hoy y de un tipo de dueño que sigue siendo del KPI (Carlos 30/11/26).
+                List<SemanaKpiGuardada> delKpi = FilasKpi.Definitivas(kpi, datos.Tablero.Semanas, datos.Hoy);
                 var lineas = new List<string>();
                 if (mostrada != lunes)
                 {
                     string porQue = string.IsNullOrWhiteSpace(kpi.PorQueMadura) ? string.Empty : kpi.PorQueMadura.Trim().TrimEnd('.') + ". ";
                     lineas.Add($"La semana del {Dia(lunes)} estará el {Dia(SemanaKpi.CerradaEl(lunes, kpi.DiasMaduracion))}. {porQue}" +
                         $"Abajo, la última cerrada: la del {Dia(mostrada)}.");
+                    k.Provisionales = LineasProvisionales(kpi, datos.Tablero.Semanas, mostrada, lunes, datos.Hoy);
                 }
                 List<SemanaKpiGuardada> deLaSemana = delKpi.Where(s => s.Semana.Date == mostrada)
                     .OrderBy(s => s.TipoDueno).ThenBy(s => s.Dueno, StringComparer.Ordinal).ToList();
@@ -275,6 +281,28 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             {
                 correo.Cambios.Add("Nada ha cambiado de forma apreciable respecto a las 4 semanas anteriores (o aún no hay semanas con las que comparar).");
             }
+        }
+
+        /// <summary>
+        /// Las semanas provisionales (terminadas y sin cerrar a <paramref name="hoy"/>) posteriores a la última cerrada y hasta la del correo: una
+        /// línea por semana, «Semana del 23/11, provisional (puede cambiar hasta el 21/12): Toda la empresa 82,0 % · Vendedor JE 75,0 %.» y el
+        /// aviso del KPI. Sin nota: un valor provisional no la tiene definitiva.
+        /// </summary>
+        internal static List<string> LineasProvisionales(IKpiTablero kpi, IEnumerable<SemanaKpiGuardada> filas, DateTime ultimaCerrada, DateTime semana, DateTime hoy)
+        {
+            var lineas = new List<string>();
+            foreach (IGrouping<DateTime, SemanaKpiGuardada> s in FilasKpi.Provisionales(kpi, filas, hoy)
+                .Where(f => f.Semana.Date > ultimaCerrada.Date && f.Semana.Date <= semana.Date)
+                .GroupBy(f => f.Semana.Date)
+                .OrderBy(g => g.Key))
+            {
+                string valores = string.Join(" · ", s.OrderBy(f => f.TipoDueno).ThenBy(f => f.Dueno, StringComparer.Ordinal)
+                    .Select(f => $"{NombreDueno(f.TipoDueno, f.Dueno)} {Valor(f.Valor, kpi.Unidad)}"));
+                string aviso = string.IsNullOrWhiteSpace(kpi.AvisoProvisional) ? string.Empty : " " + kpi.AvisoProvisional.Trim();
+                lineas.Add($"Semana del {s.Key.ToString("dd/MM", Es)}, provisional (puede cambiar hasta el " +
+                    $"{SemanaKpi.CerradaEl(s.Key, kpi.DiasMaduracion).ToString("dd/MM", Es)}): {valores}.{aviso}");
+            }
+            return lineas;
         }
 
         /// <summary>Las notas de las 8 semanas que acaban en <paramref name="mostrada"/>, de la más antigua a la más nueva.</summary>

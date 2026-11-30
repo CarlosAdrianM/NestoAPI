@@ -78,6 +78,11 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         int DiasMaduracion { get; }
         /// <summary>Por qué hay que esperar (null si no hay que esperar), de usted.</summary>
         string PorQueMadura { get; }
+        /// <summary>
+        /// Lo que se añade al Detalle de una semana PROVISIONAL (terminada pero sin madurar): qué puede cambiar todavía, de usted. Null si el KPI
+        /// no madura (Carlos 30/11/26).
+        /// </summary>
+        string AvisoProvisional { get; }
         /// <summary>False = todavía no hay de dónde leerlo (el tablero lo lista como «todavía no disponible»).</summary>
         bool TieneFuente { get; }
         /// <summary>Lo calcula para el periodo, para todos sus dueños (lee por <paramref name="fuentes"/>, por lotes y con NOLOCK).</summary>
@@ -97,6 +102,27 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public static DateTime CerradaEl(DateTime lunes, int diasMaduracion) => LunesDe(lunes).AddDays(7 + Math.Max(0, diasMaduracion));
 
         public static bool EstaCerrada(DateTime lunes, int diasMaduracion, DateTime hoy) => hoy.Date >= CerradaEl(lunes, diasMaduracion);
+
+        /// <summary>La semana ya ha acabado (hoy es el lunes siguiente o después), esté o no cerrada por la maduración.</summary>
+        public static bool EstaTerminada(DateTime lunes, DateTime hoy) => hoy.Date >= LunesDe(lunes).AddDays(7);
+
+        /// <summary>
+        /// PROVISIONAL (Carlos 30/11/26): la semana ha terminado pero todavía no está cerrada para esa maduración. Su valor se calcula y se
+        /// enseña como provisional, pero NUNCA da nota definitiva, tendencia ni entra en la propuesta de umbrales. Se deriva al leer (no se guarda).
+        /// </summary>
+        public static bool EsProvisional(DateTime lunes, int diasMaduracion, DateTime hoy) =>
+            EstaTerminada(lunes, hoy) && !EstaCerrada(lunes, diasMaduracion, hoy);
+
+        /// <summary>Los lunes de las semanas provisionales a <paramref name="hoy"/>, de la más antigua a la más nueva (vacío sin maduración).</summary>
+        public static List<DateTime> Provisionales(int diasMaduracion, DateTime hoy)
+        {
+            var lunes = new List<DateTime>();
+            for (DateTime l = LunesDe(hoy).AddDays(-7); EsProvisional(l, diasMaduracion, hoy); l = l.AddDays(-7))
+            {
+                lunes.Insert(0, l);
+            }
+            return lunes;
+        }
 
         /// <summary>La última semana ya cerrada a <paramref name="hoy"/> para esa maduración.</summary>
         public static DateTime UltimaCerrada(int diasMaduracion, DateTime hoy)
@@ -125,11 +151,46 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             new KpiDiferenciasReposicion(),
             new KpiDiferenciasInventario(),
             new KpiEntregasIncompletas(),
+            new KpiBultosDeMenosReparto(),
             new KpiPedidoPerfecto(),
             new KpiReenviadoSinCoste()
         };
 
         public static IKpiTablero Buscar(string clave) =>
             Todos.FirstOrDefault(k => string.Equals(k.Clave, clave?.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Qué filas guardadas de dbo.CalidadKpiSemanas valen para cada uso (Carlos 30/11/26). TODA lectura que da nota, tendencia, tira o propuesta
+    /// de umbrales pasa por <see cref="Definitivas"/>: solo semanas CERRADAS hoy para ese KPI y de un tipo de dueño que sigue siendo suyo (las
+    /// filas viejas de un tipo que el KPI ya no tiene, p. ej. EntregasIncompletas por almacén, no asoman). Las provisionales, aparte.
+    /// </summary>
+    public static class FilasKpi
+    {
+        public static bool EsDeSuTipo(IKpiTablero kpi, SemanaKpiGuardada s) =>
+            kpi != null && s != null && string.Equals(s.Kpi, kpi.Clave, StringComparison.OrdinalIgnoreCase) && kpi.TiposDueno.Contains(s.TipoDueno);
+
+        public static bool EsDefinitiva(IKpiTablero kpi, SemanaKpiGuardada s, DateTime hoy) =>
+            EsDeSuTipo(kpi, s) && SemanaKpi.EstaCerrada(s.Semana, kpi.DiasMaduracion, hoy);
+
+        public static bool EsProvisional(IKpiTablero kpi, SemanaKpiGuardada s, DateTime hoy) =>
+            EsDeSuTipo(kpi, s) && SemanaKpi.EsProvisional(s.Semana, kpi.DiasMaduracion, hoy);
+
+        public static List<SemanaKpiGuardada> Definitivas(IKpiTablero kpi, IEnumerable<SemanaKpiGuardada> filas, DateTime hoy) =>
+            (filas ?? Enumerable.Empty<SemanaKpiGuardada>()).Where(s => EsDefinitiva(kpi, s, hoy)).ToList();
+
+        public static List<SemanaKpiGuardada> Provisionales(IKpiTablero kpi, IEnumerable<SemanaKpiGuardada> filas, DateTime hoy) =>
+            (filas ?? Enumerable.Empty<SemanaKpiGuardada>()).Where(s => EsProvisional(kpi, s, hoy)).ToList();
+
+        /// <summary>El Detalle de una fila provisional: el suyo más el aviso del KPI de lo que aún puede cambiar.</summary>
+        public static string DetalleProvisional(IKpiTablero kpi, string detalle)
+        {
+            string aviso = kpi?.AvisoProvisional?.Trim();
+            if (string.IsNullOrEmpty(aviso))
+            {
+                return detalle;
+            }
+            return string.IsNullOrWhiteSpace(detalle) ? aviso : detalle.TrimEnd() + " " + aviso;
+        }
     }
 }

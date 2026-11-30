@@ -59,7 +59,8 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             List<string> claves = CatalogoKpiTablero.Todos.Select(k => k.Clave).ToList();
 
             Assert.AreEqual(claves.Count, claves.Distinct(StringComparer.OrdinalIgnoreCase).Count());
-            CollectionAssert.IsSubsetOf(new[] { "PerdidaDesconocida", "DiferenciasReposicion", "DiferenciasInventario", "EntregasIncompletas", "PedidoPerfecto", "ReenviadoSinCoste" }, claves);
+            CollectionAssert.IsSubsetOf(new[] { "PerdidaDesconocida", "DiferenciasReposicion", "DiferenciasInventario", "EntregasIncompletas", "BultosDeMenosReparto", "PedidoPerfecto", "ReenviadoSinCoste" }, claves);
+            Assert.IsTrue(CatalogoKpiTablero.Todos.Where(k => k.DiasMaduracion > 0).All(k => !string.IsNullOrWhiteSpace(k.AvisoProvisional)));
             Assert.IsTrue(CatalogoKpiTablero.Todos.All(k => k.TiposDueno.Count > 0 && k.Clave.Length <= 40));
             Assert.IsTrue(CatalogoKpiTablero.Todos.Where(k => k.DiasMaduracion > 0).All(k => !string.IsNullOrWhiteSpace(k.PorQueMadura)));
             Assert.AreSame(CatalogoKpiTablero.Todos[0], CatalogoKpiTablero.Buscar("perdidadesconocida"));
@@ -204,39 +205,123 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual(0, new KpiDiferenciasReposicion().Calcular(SEMANA, fuentes).Count);
         }
 
-        [TestMethod]
-        public void EntregasIncompletas_ServidosEsaSemana_EmpresaYAlmacenDeSalida()
+        private static HechosPedidoPerfecto Servido(int n, DateTime fecha, DateTime? albaran, string almacen, string vendedor = "JE", bool nota = false,
+            bool bultosDeMenos = false, bool reparto = false, int lineasAmazon = 0, string cliente = "40483") =>
+            new HechosPedidoPerfecto
+            {
+                Pedido = n, Fecha = fecha, PrimerAlbaran = albaran, Almacen = almacen, Vendedor = vendedor, Cliente = cliente, LineasAmazon = lineasAmazon,
+                TieneNotaEntregaPendiente = nota, EntregaIncompleta = bultosDeMenos,
+                EnviosRepartoPropio = reparto ? 1 : 0, PrimerEnvioRepartoPropio = reparto ? albaran : null
+            };
+
+        private static FuentesKpiFalsas ConPedidos(params HechosPedidoPerfecto[] hechos) => ConPedidos(hechos.Select(h => (h, new EvaluacionPedidoPerfecto())).ToArray());
+
+        private static FuentesKpiFalsas ConPedidos(params (HechosPedidoPerfecto Hechos, EvaluacionPedidoPerfecto Evaluacion)[] pedidos)
         {
-            HechosPedidoPerfecto H(int n, DateTime fecha, DateTime? albaran, string almacen, bool nota = false, bool reparto = false) =>
-                new HechosPedidoPerfecto { Pedido = n, Fecha = fecha, PrimerAlbaran = albaran, Almacen = almacen, TieneNotaEntregaPendiente = nota, EntregaIncompleta = reparto };
             var fuentes = new FuentesKpiFalsas();
-            foreach (HechosPedidoPerfecto h in new[]
+            foreach (var p in pedidos)
             {
-                H(1, LUNES.AddDays(-20), LUNES.AddDays(1), "ALG", nota: true),   // pedido de hace semanas, servido esta: cuenta
-                H(2, LUNES, LUNES.AddDays(2), "ALG", reparto: true),
-                H(3, LUNES, LUNES.AddDays(2), null),                               // sin almacén: Algete
-                H(4, LUNES.AddDays(1), LUNES.AddDays(3), "REI"),
-                H(5, LUNES.AddDays(-3), LUNES.AddDays(-1), "ALG", nota: true),   // servido la semana anterior: no cuenta
-                H(6, LUNES.AddDays(2), null, "ALG"),                               // sin servir: no cuenta
-                H(7, LUNES.AddDays(-40), LUNES.AddDays(2), "ALG", nota: true)    // más de 28 días antes: se escapa
-            })
-            {
-                fuentes.Pedidos.Add(new KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>(h, new EvaluacionPedidoPerfecto()));
+                fuentes.Pedidos.Add(new KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>(p.Hechos, p.Evaluacion));
             }
+            return fuentes;
+        }
 
-            List<ValorKpi> valores = new KpiEntregasIncompletas().Calcular(SEMANA, fuentes);
+        [TestMethod]
+        public void EntregasIncompletas_SoloAlgeteSinAmazon_SoloLaNotaDeEntrega_PorVendedorYEmpresa()
+        {
+            // Carlos 30/11/26: solo Algete (los incompletos cuestan portes), sin Amazon, solo la nota de entrega de lo pendiente, por vendedor.
+            FuentesKpiFalsas fuentes = ConPedidos(
+                Servido(1, LUNES.AddDays(-20), LUNES.AddDays(1), "ALG", "je", nota: true),     // pedido de hace semanas, servido esta: cuenta
+                Servido(2, LUNES, LUNES.AddDays(2), "ALG", "JE", bultosDeMenos: true, reparto: true), // bultos de menos: ya NO es de este KPI
+                Servido(3, LUNES, LUNES.AddDays(2), null, "AH"),                                // sin almacén: Algete
+                Servido(4, LUNES.AddDays(1), LUNES.AddDays(3), "REI", "JE", nota: true),       // Reina: fuera
+                Servido(5, LUNES.AddDays(1), LUNES.AddDays(3), "ALC", "JE", nota: true),       // Alcobendas: fuera
+                Servido(6, LUNES.AddDays(1), LUNES.AddDays(3), "ALG", "JE", nota: true, lineasAmazon: 2), // Amazon (STK): fuera
+                Servido(7, LUNES.AddDays(1), LUNES.AddDays(3), "ALG", "JE", nota: true, cliente: NestoAPI.Models.Constantes.ClientesEspeciales.AMAZON), // cliente Amazon: fuera
+                Servido(8, LUNES.AddDays(-3), LUNES.AddDays(-1), "ALG", "JE", nota: true),     // servido la semana anterior: no cuenta
+                Servido(9, LUNES.AddDays(2), null, "ALG", "JE"),                               // sin servir: no cuenta
+                Servido(10, LUNES.AddDays(-40), LUNES.AddDays(2), "ALG", "JE", nota: true),    // más de 28 días antes: se escapa
+                Servido(11, LUNES, LUNES.AddDays(4), "ALG", "", nota: true));                  // sin vendedor: solo en la empresa
 
+            var kpi = new KpiEntregasIncompletas();
+            List<ValorKpi> valores = kpi.Calcular(SEMANA, fuentes);
+
+            CollectionAssert.AreEqual(new[] { TipoDuenoKpi.Vendedor, TipoDuenoKpi.Empresa }, kpi.TiposDueno.ToList());
+            Assert.IsFalse(valores.Any(v => v.TipoDueno == TipoDuenoKpi.Almacen));
             ValorKpi empresa = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Empresa);
             Assert.AreEqual("1", empresa.Dueno);
-            Assert.AreEqual(2m, empresa.Numerador);
-            Assert.AreEqual(4m, empresa.Denominador);
+            Assert.AreEqual(2m, empresa.Numerador);     // 1 y 11
+            Assert.AreEqual(4m, empresa.Denominador);   // 1, 2, 3 y 11
             Assert.AreEqual(50m, empresa.Valor);
-            ValorKpi alg = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Almacen && v.Dueno == "ALG");
-            Assert.AreEqual(3m, alg.Denominador);
-            Assert.AreEqual(66.7m, alg.Valor);
-            Assert.AreEqual(0m, valores.Single(v => v.Dueno == "REI").Valor);
-            StringAssert.Contains(empresa.Detalle, "1 con nota de entrega");
+            ValorKpi je = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Vendedor && v.Dueno == "JE");
+            Assert.AreEqual(1m, je.Numerador);
+            Assert.AreEqual(2m, je.Denominador);
+            Assert.AreEqual(0m, valores.Single(v => v.Dueno == "AH").Valor);
+            Assert.AreEqual(3, valores.Count);
+            StringAssert.Contains(empresa.Detalle, "2 de 4 pedidos servidos desde Algete con nota de entrega");
             CollectionAssert.AreEqual(new[] { "pedidos 19/10-23/11" }, fuentes.Llamadas);
+        }
+
+        [TestMethod]
+        public void BultosDeMenosReparto_SoloLosDeNuestroRepartoDesdeAlgete_PorAlmacenYEmpresa()
+        {
+            var evaluado = new EvaluacionPedidoPerfecto();
+            var sinRastro = new EvaluacionPedidoPerfecto();
+            _ = sinRastro.NoEvaluados.Add(MotivoPedidoPerfecto.EntregaIncompletaDelReparto);
+            FuentesKpiFalsas fuentes = ConPedidos(
+                (Servido(1, LUNES, LUNES.AddDays(1), "ALG", reparto: true, bultosDeMenos: true), evaluado),
+                (Servido(2, LUNES, LUNES.AddDays(1), "ALG", reparto: true), evaluado),
+                (Servido(3, LUNES, LUNES.AddDays(1), "ALG", reparto: true), evaluado),
+                (Servido(4, LUNES, LUNES.AddDays(1), "ALG", reparto: true, bultosDeMenos: true), sinRastro), // sin rastro: no cuenta
+                (Servido(5, LUNES, LUNES.AddDays(1), "ALG", nota: true), evaluado),                          // por agencia: fuera
+                (Servido(6, LUNES, LUNES.AddDays(1), "REI", reparto: true, bultosDeMenos: true), evaluado),  // Reina: fuera
+                (Servido(7, LUNES, LUNES.AddDays(1), "ALG", reparto: true, bultosDeMenos: true, lineasAmazon: 1), evaluado)); // Amazon: fuera
+
+            var kpi = new KpiBultosDeMenosReparto();
+            List<ValorKpi> valores = kpi.Calcular(SEMANA, fuentes);
+
+            Assert.AreEqual("Entregas del reparto con bultos de menos", kpi.Nombre);
+            Assert.AreEqual(3, kpi.DiasMaduracion);
+            Assert.AreEqual(SentidoKpi.MenosEsMejor, kpi.Sentido);
+            Assert.AreEqual(2, valores.Count);
+            ValorKpi alg = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Almacen);
+            Assert.AreEqual("ALG", alg.Dueno);
+            Assert.AreEqual(1m, alg.Numerador);
+            Assert.AreEqual(3m, alg.Denominador);
+            Assert.AreEqual(33.3m, alg.Valor);
+            StringAssert.Contains(alg.Detalle, "Otros 1 sin rastro");
+            Assert.AreEqual(33.3m, valores.Single(v => v.TipoDueno == TipoDuenoKpi.Empresa && v.Dueno == "1").Valor);
+        }
+
+        [TestMethod]
+        public void BultosDeMenosReparto_SemanaSinRastro_SinValorNoCero()
+        {
+            var sinRastro = new EvaluacionPedidoPerfecto();
+            _ = sinRastro.NoEvaluados.Add(MotivoPedidoPerfecto.EntregaIncompletaDelReparto);
+            FuentesKpiFalsas fuentes = ConPedidos((Servido(1, LUNES, LUNES.AddDays(1), "ALG", reparto: true), sinRastro));
+
+            List<ValorKpi> valores = new KpiBultosDeMenosReparto().Calcular(SEMANA, fuentes);
+
+            Assert.IsTrue(valores.All(v => v.Valor == null && v.Numerador == null && v.Denominador == null));
+            StringAssert.Contains(valores[0].Detalle, "no se puede medir");
+        }
+
+        [TestMethod]
+        public void BultosDeMenosReparto_ConLaRegla_LoAnteriorAl19112026NoSeEvalua()
+        {
+            // Con la regla de verdad: el «evaluado desde» de EntregaIncompletaDelReparto decide qué pedidos cuentan.
+            var contexto = new ContextoPedidoPerfecto { Hoy = new DateTime(2026, 12, 20), EntregaIncompletaDesde = new DateTime(2026, 11, 19) };
+            var lunes = new DateTime(2026, 11, 16);
+            HechosPedidoPerfecto antes = Servido(1, lunes, lunes.AddDays(1), "ALG", reparto: true, bultosDeMenos: true);   // 17/11: sin rastro
+            HechosPedidoPerfecto despues = Servido(2, lunes, lunes.AddDays(4), "ALG", reparto: true, bultosDeMenos: true); // 20/11: cuenta
+            HechosPedidoPerfecto bien = Servido(3, lunes, lunes.AddDays(4), "ALG", reparto: true);
+            FuentesKpiFalsas fuentes = ConPedidos(new[] { antes, despues, bien }.Select(h => (h, ReglaPedidoPerfecto.Evaluar(h, contexto))).ToArray());
+
+            ValorKpi alg = new KpiBultosDeMenosReparto().Calcular(new PeriodoKpi(lunes), fuentes).Single(v => v.TipoDueno == TipoDuenoKpi.Almacen);
+
+            Assert.AreEqual(1m, alg.Numerador);
+            Assert.AreEqual(2m, alg.Denominador);
+            Assert.AreEqual(50m, alg.Valor);
         }
 
         [TestMethod]

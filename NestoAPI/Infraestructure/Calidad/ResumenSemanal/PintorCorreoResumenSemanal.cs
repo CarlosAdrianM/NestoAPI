@@ -110,19 +110,20 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             {
                 Parrafo(sb, k.Linea, true);
             }
-            if (k.Filas.Count == 0)
+            if (k.Filas.Count > 0)
             {
-                return;
+                sb.AppendLine(AbrirTabla());
+                sb.AppendLine($"<tr><th style=\"{CABECERA}\">Dueño</th><th style=\"{CABECERA} text-align: right;\">Valor</th><th style=\"{CABECERA}\">Nota</th>" +
+                    $"<th style=\"{CABECERA}\">Últimas 8</th></tr>");
+                foreach (FilaKpiCorreo f in k.Filas)
+                {
+                    sb.AppendLine($"<tr><td style=\"{CELDA}\">{H(f.Dueno)}</td><td style=\"{CELDA} text-align: right; white-space: nowrap;\">{H(f.Valor)}</td>" +
+                        $"<td style=\"{CELDA} white-space: nowrap;\">{H(f.Nota)}</td><td style=\"{CELDA} white-space: nowrap; font-family: Consolas, monospace;\">{TiraHtml(f.Tira)}</td></tr>");
+                }
+                sb.AppendLine("</table>");
             }
-            sb.AppendLine(AbrirTabla());
-            sb.AppendLine($"<tr><th style=\"{CABECERA}\">Dueño</th><th style=\"{CABECERA} text-align: right;\">Valor</th><th style=\"{CABECERA}\">Nota</th>" +
-                $"<th style=\"{CABECERA}\">Últimas 8</th></tr>");
-            foreach (FilaKpiCorreo f in k.Filas)
-            {
-                sb.AppendLine($"<tr><td style=\"{CELDA}\">{H(f.Dueno)}</td><td style=\"{CELDA} text-align: right; white-space: nowrap;\">{H(f.Valor)}</td>" +
-                    $"<td style=\"{CELDA} white-space: nowrap;\">{H(f.Nota)}</td><td style=\"{CELDA} white-space: nowrap; font-family: Consolas, monospace;\">{TiraHtml(f.Tira)}</td></tr>");
-            }
-            sb.AppendLine("</table>");
+            // Las semanas sin cerrar, debajo y en pequeño: provisionales, sin nota (Carlos 30/11/26).
+            Lista(sb, k.Provisionales, true);
         }
 
         internal static string TiraHtml(IEnumerable<string> tira) =>

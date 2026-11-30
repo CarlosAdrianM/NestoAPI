@@ -70,6 +70,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         public SentidoKpi Sentido { get; set; } = SentidoKpi.MasEsMejor;
         public int DiasMaduracion { get; }
         public string PorQueMadura => DiasMaduracion == 0 ? null : "Hay que esperar.";
+        public string AvisoProvisional => DiasMaduracion == 0 ? null : "Provisional: aún puede bajar.";
         public bool TieneFuente { get; set; } = true;
         public List<PeriodoKpi> Pedidos { get; } = new List<PeriodoKpi>();
         public Func<PeriodoKpi, List<ValorKpi>> Valores { get; set; } = p => new List<ValorKpi>
@@ -123,15 +124,184 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
-        public void Job_ConMaduracion_SoloSemanasMaduras_ySinFuenteNada()
+        public void Job_ConMaduracion_LaUltimaCerradaYLasProvisionales_ySinFuenteNada()
         {
+            // Hoy viernes 27/11: con 21 días, la última cerrada es la del 26/10; 02/11, 09/11 y 16/11 han terminado sin cerrar (provisionales,
+            // Carlos 30/11/26); la del 23/11 no ha terminado: no se calcula.
             var madura = new KpiDePrueba("M", 21);
             var sinFuente = new KpiDePrueba("S", 0) { TieneFuente = false };
 
-            _ = Servicio(madura, sinFuente).CalcularSemanas(1, 1);
+            ResultadoCalculoTablero r = Servicio(madura, sinFuente).CalcularSemanas(1, 1);
 
-            CollectionAssert.AreEqual(new[] { "M 26/10" }, repo.Guardadas);
+            CollectionAssert.AreEqual(new[] { "M 26/10", "M 02/11", "M 09/11", "M 16/11" }, repo.Guardadas);
+            Assert.AreEqual(4, r.SemanasCalculadas);
+            Assert.IsTrue(r.Detalle.Any(d => d.Contains("16/11/2026 (provisional)")));
             Assert.AreEqual(0, sinFuente.Pedidos.Count);
+        }
+
+        [TestMethod]
+        public void Job_SinMaduracion_NoHayProvisionales()
+        {
+            var kpi = new KpiDePrueba("A", 0);
+
+            _ = Servicio(kpi).CalcularSemanas(1, 1);
+
+            CollectionAssert.AreEqual(new[] { "A 16/11" }, repo.Guardadas);
+            CollectionAssert.AreEqual(new DateTime[0], SemanaKpi.Provisionales(0, HOY));
+        }
+
+        [TestMethod]
+        public void Job_AlCerrarseLaProvisional_SuValorDefinitivoLaPisa()
+        {
+            // El lunes 30/11 se cierra la del 02/11 (21 días): el job de ese lunes la recalcula entre las cerradas y su valor pasa a definitivo.
+            var kpi = new KpiDePrueba("M", 21) { Valores = p => new List<ValorKpi> { new ValorKpi { TipoDueno = TipoDuenoKpi.Almacen, Dueno = "ALG", Valor = 60 } } };
+            _ = Servicio(kpi).CalcularSemanas(1, 1);
+            KpiMioDTO elViernes = Servicio(kpi).Mios(Almacen("ALG")).Single();
+            Assert.AreEqual(new DateTime(2026, 10, 26), elViernes.UltimaSemana.Semana, "El viernes 27/11 la del 02/11 aún es provisional");
+            Assert.AreEqual(60m, elViernes.Provisionales.Single(p => p.Semana == new DateTime(2026, 11, 2)).Valor);
+            kpi.Valores = p => new List<ValorKpi> { new ValorKpi { TipoDueno = TipoDuenoKpi.Almacen, Dueno = "ALG", Valor = 55 } };
+            DateTime lunes30 = new DateTime(2026, 11, 30, 4, 20, 0);
+            var servicioDelLunes = new ServicioTablero(repo, () => new FuentesKpiFalsas(), () => lunes30, new MemoryCache("t" + Guid.NewGuid()), new[] { kpi }, errores.Add);
+
+            _ = servicioDelLunes.CalcularSemanas(ServicioTablero.SEMANAS_BUSCAR_JOB, ServicioTablero.SEMANAS_RECALCULAR_JOB);
+            KpiMioDTO mio = servicioDelLunes.Mios(Almacen("ALG")).Single();
+
+            Assert.AreEqual(new DateTime(2026, 11, 2), mio.UltimaSemana.Semana);
+            Assert.AreEqual(55m, mio.UltimaSemana.Valor);
+            Assert.IsFalse(mio.Provisionales.Any(p => p.Semana == new DateTime(2026, 11, 2)));
+            CollectionAssert.AreEqual(new[] { new DateTime(2026, 11, 9), new DateTime(2026, 11, 16), new DateTime(2026, 11, 23) },
+                mio.Provisionales.Select(p => p.Semana).ToList());
+        }
+
+        // ---------------------------------------------------------------- Provisionales (Carlos 30/11/26)
+
+        /// <summary>KPI que madura 21 días con 8 semanas cerradas (de la del 05/10 a la del 26/10 y antes) a 80 y las 3 provisionales a 10.</summary>
+        private KpiDePrueba ConProvisionales()
+        {
+            var kpi = new KpiDePrueba("M", 21);
+            DateTime ultimaCerrada = new DateTime(2026, 10, 26);
+            for (int i = 0; i < 12; i++)
+            {
+                repo.Guardar("M", TipoDuenoKpi.Almacen, "ALG", ultimaCerrada.AddDays(-7 * i), 80);
+            }
+            foreach (DateTime provisional in new[] { new DateTime(2026, 11, 2), new DateTime(2026, 11, 9), new DateTime(2026, 11, 16) })
+            {
+                repo.Guardar("M", TipoDuenoKpi.Almacen, "ALG", provisional, 10);
+                repo.Semanas.Last().Detalle = "3 de 30 pedidos perfectos.";
+            }
+            repo.Umbrales.Add(new UmbralesKpi { Kpi = "M", TipoDueno = TipoDuenoKpi.Almacen, CortePoorFair = 50, CorteFairGood = 70, CorteGoodFantastic = 85, VigenteDesde = ReglaNotaKpi.DESDE_SIEMPRE });
+            return kpi;
+        }
+
+        [TestMethod]
+        public void Provisionales_NoEntranEnUltimaSemanaTiraNiTendencia_YSalenAparteConNotaProvisional()
+        {
+            KpiDePrueba kpi = ConProvisionales();
+
+            KpiMioDTO mio = Servicio(kpi).Mios(Almacen("ALG")).Single();
+
+            Assert.AreEqual(new DateTime(2026, 10, 26), mio.UltimaSemana.Semana);
+            Assert.AreEqual(80m, mio.UltimaSemana.Valor);
+            Assert.AreEqual("GOOD", mio.UltimaSemana.Nota);
+            Assert.AreEqual("Igual", mio.Tendencia, "Los 10 provisionales no tiran la tendencia");
+            Assert.AreEqual(ServicioTablero.SEMANAS_TIRA, mio.Ultimas.Count);
+            Assert.IsTrue(mio.Ultimas.All(u => u.Valor == 80m && u.Semana <= new DateTime(2026, 10, 26)));
+            Assert.AreEqual(3, mio.Provisionales.Count);
+            SemanaProvisionalDTO primera = mio.Provisionales[0];
+            Assert.AreEqual(new DateTime(2026, 11, 2), primera.Semana);
+            Assert.AreEqual(10m, primera.Valor);
+            Assert.AreEqual("POOR", primera.NotaProvisional);
+            Assert.AreEqual(new DateTime(2026, 11, 30), primera.CerradaEl);
+            Assert.AreEqual("3 de 30 pedidos perfectos. Provisional: aún puede bajar.", primera.Detalle);
+            Assert.AreEqual(new DateTime(2026, 11, 16), mio.Provisionales.Last().Semana);
+        }
+
+        [TestMethod]
+        public void Provisionales_EnLaEvolucionAparte_YLasSemanasSoloLasCerradas()
+        {
+            KpiDePrueba kpi = ConProvisionales();
+
+            EvolucionKpiDTO e = Servicio(kpi).Evolucion(kpi, TipoDuenoKpi.Almacen, "ALG", 12);
+
+            Assert.IsTrue(e.Semanas.All(s => s.Valor == 80m));
+            Assert.AreEqual(new DateTime(2026, 10, 26), e.Semanas.First().Semana);
+            CollectionAssert.AreEqual(new[] { new DateTime(2026, 11, 2), new DateTime(2026, 11, 9), new DateTime(2026, 11, 16) },
+                e.Provisionales.Select(p => p.Semana).ToList());
+            Assert.IsTrue(e.Provisionales.All(p => p.NotaProvisional == "POOR"));
+        }
+
+        [TestMethod]
+        public void Provisionales_NoEntranEnLaPropuestaDeUmbrales()
+        {
+            KpiDePrueba kpi = ConProvisionales();
+
+            PropuestaTipoDTO p = Servicio(kpi).Propuesta(kpi, null).Tipos.Single();
+
+            Assert.AreEqual(12, p.SemanasDueno);
+            Assert.AreEqual(new DateTime(2026, 10, 26), p.Hasta);
+            Assert.AreEqual(80m, p.Propuesta.CortePoorFair);
+            Assert.AreEqual(80m, p.Propuesta.CorteGoodFantastic);
+        }
+
+        [TestMethod]
+        public void Provisionales_TableroDeUnaSemanaSinCerrar_ValoresConNotaProvisionalYSinNota()
+        {
+            KpiDePrueba kpi = ConProvisionales();
+
+            KpiTableroDTO m = Servicio(kpi).Tablero(new DateTime(2026, 11, 9)).Kpis.Single();
+
+            Assert.IsFalse(m.Cerrada);
+            Assert.IsTrue(m.Provisional);
+            Assert.AreEqual(new DateTime(2026, 12, 7), m.DisponibleEl);
+            ValorTableroDTO v = m.Valores.Single();
+            Assert.IsNull(v.Nota);
+            Assert.AreEqual("POOR", v.NotaProvisional);
+            StringAssert.EndsWith(v.Detalle, "Provisional: aún puede bajar.");
+            StringAssert.StartsWith(m.Aviso, "Provisional: ");
+            KpiTableroDTO cerrada = Servicio(kpi).Tablero(new DateTime(2026, 10, 26)).Kpis.Single();
+            Assert.IsTrue(cerrada.Cerrada);
+            Assert.IsFalse(cerrada.Provisional);
+            Assert.AreEqual("GOOD", cerrada.Valores.Single().Nota);
+        }
+
+        [TestMethod]
+        public void FilasDeUnTipoQueYaNoEsDelKpi_SeIgnoranEnTodasLasLecturas()
+        {
+            // EntregasIncompletas tenía dueño Almacén (ALC, ALG, AMZ, REI) hasta el 30/11/26: esas filas viejas no asoman.
+            var kpi = new KpiDePrueba("A", 0, TipoDuenoKpi.Vendedor, TipoDuenoKpi.Empresa);
+            var lunes = new DateTime(2026, 11, 16);
+            for (int i = 0; i < 10; i++)
+            {
+                repo.Guardar("A", TipoDuenoKpi.Almacen, "AMZ", lunes.AddDays(-7 * i), 99);
+                repo.Guardar("A", TipoDuenoKpi.Empresa, "1", lunes.AddDays(-7 * i), 5);
+            }
+
+            KpiTableroDTO t = Servicio(kpi).Tablero(lunes).Kpis.Single();
+            PropuestaUmbralesDTO p = Servicio(kpi).Propuesta(kpi, null);
+
+            Assert.AreEqual("Empresa", t.Valores.Single().TipoDueno);
+            Assert.IsFalse(p.Tipos.Any(x => x.TipoDueno == "Almacen"));
+            Assert.AreEqual(10, p.Tipos.Single(x => x.TipoDueno == "Empresa").SemanasDueno);
+            Assert.IsFalse(FilasKpi.EsDeSuTipo(kpi, repo.Semanas.First(s => s.Dueno == "AMZ")));
+            Assert.AreEqual(10, FilasKpi.Definitivas(kpi, repo.Semanas, HOY).Count);
+            Assert.AreEqual(0, Servicio(kpi).Evolucion(kpi, TipoDuenoKpi.Almacen, "AMZ", 12).Semanas.Count);
+        }
+
+        [TestMethod]
+        public void GuardarSemana_BorraTodasLasFilasDelKpiEnEsaSemana_DeCualquierTipoDeDueno()
+        {
+            // Por eso basta un Recalcular tras publicar para que desaparezcan las filas viejas de EntregasIncompletas por almacén.
+            StringAssert.Contains(RepositorioTableroSql.SQL_BORRAR_SEMANA, "WHERE Kpi = @Kpi AND Semana = @Semana;");
+            Assert.IsFalse(RepositorioTableroSql.SQL_BORRAR_SEMANA.Contains("TipoDueno"));
+        }
+
+        [TestMethod]
+        public void SemanaKpi_Provisionales_TerminadasYSinCerrar()
+        {
+            CollectionAssert.AreEqual(new[] { new DateTime(2026, 11, 16) }, SemanaKpi.Provisionales(3, new DateTime(2026, 11, 25)));
+            CollectionAssert.AreEqual(new DateTime[0], SemanaKpi.Provisionales(3, new DateTime(2026, 11, 26)));
+            Assert.IsFalse(SemanaKpi.EsProvisional(new DateTime(2026, 11, 23), 21, new DateTime(2026, 11, 27)), "Sin terminar no es provisional");
+            Assert.IsTrue(SemanaKpi.EsProvisional(new DateTime(2026, 11, 16), 21, new DateTime(2026, 11, 27)));
         }
 
         [TestMethod]
@@ -381,7 +551,8 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual("ALG", id.Almacen);
             Assert.AreEqual("Andre", id.Preparador);
             Assert.IsFalse(id.EsDireccion);
-            Assert.AreEqual(2, id.Duenos(new KpiEntregasIncompletas()).Count + id.Duenos(new KpiReenviadoSinCoste()).Count);
+            Assert.AreEqual(2, id.Duenos(new KpiBultosDeMenosReparto()).Count + id.Duenos(new KpiReenviadoSinCoste()).Count);
+            Assert.AreEqual(0, id.Duenos(new KpiEntregasIncompletas()).Count, "Las entregas incompletas ya no son del almacén (Carlos 30/11/26)");
         }
 
         [TestMethod]
@@ -406,6 +577,8 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             DuenoKpi suyo = id.Duenos(new KpiPedidoPerfecto()).Single();
             Assert.AreEqual(TipoDuenoKpi.Vendedor, suyo.Tipo);
             Assert.AreEqual("IA", suyo.Dueno);
+            Assert.AreEqual("IA", id.Duenos(new KpiEntregasIncompletas()).Single().Dueno);
+            Assert.AreEqual(0, id.Duenos(new KpiBultosDeMenosReparto()).Count);
         }
 
         [TestMethod]

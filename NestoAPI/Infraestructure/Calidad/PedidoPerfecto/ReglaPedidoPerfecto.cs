@@ -140,7 +140,10 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
         public byte? ModoServicio { get; set; }
         public bool ServirJunto { get; set; }
         public string Ruta { get; set; }
-        /// <summary>Almacén de las líneas de producto (el mayor si hay varios): sus festivos cuentan para los laborables.</summary>
+        /// <summary>
+        /// Almacén del pedido: el de más líneas de producto con cantidad positiva (en empate, ALG si está; si no, el primero alfabético:
+        /// <see cref="ReglaPedidoPerfecto.AlmacenDelPedido"/>, Carlos 30/11/26). Sus festivos cuentan para los laborables.
+        /// </summary>
         public string Almacen { get; set; }
         public decimal Importe { get; set; }
         /// <summary>Alguna línea con cantidad negativa (cheque regalo, descuento de portes, devolución suelta…): el pedido entra igual.</summary>
@@ -500,7 +503,7 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
             {
                 return Canales.INTERNO;
             }
-            if (h.LineasAmazon > 0 || cliente == Constantes.ClientesEspeciales.AMAZON)
+            if (EsAmazon(h))
             {
                 return Canales.AMAZON;
             }
@@ -529,6 +532,31 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
                 return Canales.OTROS;
             }
             return Canales.VENDEDOR;
+        }
+
+        /// <summary>Lo que el canal entiende por Amazon: alguna línea con Forma Venta STK (Constantes.FormasVenta.AMAZON) o el cliente de Amazon.</summary>
+        public static bool EsAmazon(HechosPedidoPerfecto h) =>
+            h != null && (h.LineasAmazon > 0 || h.Cliente?.Trim() == Constantes.ClientesEspeciales.AMAZON);
+
+        /// <summary>
+        /// El almacén del pedido (Carlos 30/11/26): el que más líneas de producto con cantidad positiva tiene; en empate, ALG si está entre los
+        /// empatados y, si no, el primero por orden alfabético. Antes era MAX(Almacén), el último alfabético: un pedido con líneas de ALG y de REI
+        /// salía como REI. Null si no hay ninguna línea (o ningún almacén con líneas).
+        /// </summary>
+        public static string AlmacenDelPedido(IEnumerable<KeyValuePair<string, int>> lineasPorAlmacen)
+        {
+            List<KeyValuePair<string, int>> conLineas = (lineasPorAlmacen ?? Enumerable.Empty<KeyValuePair<string, int>>())
+                .Where(a => !string.IsNullOrWhiteSpace(a.Key) && a.Value > 0)
+                .GroupBy(a => a.Key.Trim().ToUpperInvariant())
+                .Select(g => new KeyValuePair<string, int>(g.Key, g.Sum(a => a.Value)))
+                .ToList();
+            if (conLineas.Count == 0)
+            {
+                return null;
+            }
+            int maximo = conLineas.Max(a => a.Value);
+            List<string> empatados = conLineas.Where(a => a.Value == maximo).Select(a => a.Key).OrderBy(a => a, StringComparer.Ordinal).ToList();
+            return empatados.Contains(Constantes.Almacenes.ALGETE) ? Constantes.Almacenes.ALGETE : empatados[0];
         }
 
         private static bool Alguno(HashSet<string> eventos, IEnumerable<string> tipos) =>

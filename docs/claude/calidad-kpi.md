@@ -320,7 +320,7 @@ a los trabajadores (ya dicho en la épica).
 
 - Código: `Infraestructure/Calidad/Tablero/`. `IKpiTablero` (una clase por KPI, `KpisTablero.cs`; catálogo `CatalogoKpiTablero.Todos`): Clave
   estable, Nombre, Descripcion (de usted), TiposDueno (`Empresa`, `Almacen`, `Vendedor`, `Preparador`), Unidad (Porcentaje, Euros, Unidades),
-  Sentido (MasEsMejor/MenosEsMejor), DiasMaduracion, PorQueMadura, TieneFuente y `Calcular(PeriodoKpi, IFuentesKpi)` → [{TipoDueno, Dueno, Valor,
+  Sentido (MasEsMejor/MenosEsMejor), DiasMaduracion, PorQueMadura, AvisoProvisional (30/11/26), TieneFuente y `Calcular(PeriodoKpi, IFuentesKpi)` → [{TipoDueno, Dueno, Valor,
   Numerador, Denominador, Detalle}]. Las fuentes (`FuentesKpiSql`) NO tienen consultas paralelas: reutilizan la de #893, el pedido perfecto y las
   filas de #634/#906; memoria por instancia (dos KPI que leen lo mismo, una lectura) y los pedidos por MESES naturales enteros.
 - Semana = lunes a domingo. Cerrada el lunes siguiente + DiasMaduracion (`SemanaKpi.CerradaEl`).
@@ -331,9 +331,24 @@ a los trabajadores (ya dicho en la épica).
 | `PerdidaDesconocida` | Almacén (ALG, REI, ALC) | € a coste, menos es mejor | 0 | La consulta `GestorPerdidaDesconocida.SQL_PERDIDA_DESCONOCIDA` (#893: ExtractoProducto 1+3, `_RegInvent` y `_ErrRepo`) de [lunes, lunes+7) y `GestorPerdidaDesconocida.Construir` con la semana como periodo ÚNICO (todas las filas al «mes 1», para que no la parta un cambio de mes o de año). Valor = `PerdidaRealValor` del acumulado (falta que no cuadra con sobra del mismo producto en otro almacén); Numerador = `PerdidaRealUnidades`. Sin porcentaje: #893 no da una base de lo vendido o movido. |
 | `DiferenciasReposicion` | Almacén o tienda imputado | € a coste, menos es mejor | 7 | Diferencias de `DiferenciasReposiciones` con FechaRecepcion en la semana, imputadas a QUIEN PIERDE (`ReglaQuienPierdeReposicion`): Confirmada/NoEstaba → origen y ErrorRecepcion/Sobraba → destino (`ReglaIndicadorErrores.ErroresDe`); Desacuerdo → lo que decidió `ReglaImputacionDesacuerdo` unidad a unidad (`DiferenciasReposicionImputaciones.AlmacenImputado`). Pendientes (o sin origen): sin imputar, en el Detalle. Valor = unidades imputadas × `Productos.PrecioMedio` de hoy (faltas y sobras); Numerador = unidades. Sin la tabla de #634: nada. |
 | `DiferenciasInventario` | Almacén | € a coste, menos es mejor | 0 | Las filas `_RegInvent` de la MISMA consulta de #893 en la semana (la fecha del inventario contabilizado). Por producto, altas y bajas SIN netear entre sí: Valor = Σ (altas + bajas) × coste; Numerador = productos descuadrados («líneas»; un producto contado dos veces en la semana cuenta una). |
-| `EntregasIncompletas` | Empresa («1») y almacén de salida | %, menos es mejor | 3 | Pedidos del universo del pedido perfecto con PRIMER albarán en la semana (buscados entre los metidos hasta 28 días antes del lunes; lo más viejo se escapa). Incompleto = `TieneNotaEntregaPendiente` (#542, motivo EntregaIncompleta) o `EntregaIncompleta` del reparto (#880, motivo EntregaIncompletaDelReparto, desde 19/11/26). Valor = incompletos / servidos; almacén = el de las líneas (`HechosPedidoPerfecto.Almacen`, ALG si vacío). Madura 3 días: lo servido el viernes se entrega el lunes o el martes. |
+| `EntregasIncompletas` | Vendedor del pedido (`HechosPedidoPerfecto.Vendedor`, Trim + mayúsculas, sin los vacíos) y empresa («1») | %, menos es mejor | 3 | Universo «servidos desde Algete» (`ServidosDesdeAlgete`, ver abajo). Incompleto = SOLO `TieneNotaEntregaPendiente` (#542, motivo EntregaIncompleta: el pedido se factura entero con unidades que no se entregan; es una decisión de la venta, no del almacén). Valor = incompletos / servidos. Cambio del 30/11/26 (antes: dueño empresa y almacén de salida, todos los almacenes, y contaba también los bultos de menos del reparto). |
+| `BultosDeMenosReparto` («Entregas del reparto con bultos de menos») | Almacén (solo sale ALG) y empresa («1») | %, menos es mejor | 3 | Del universo «servidos desde Algete», los que fueron por NUESTRO reparto (`PrimerEnvioRepartoPropio` con valor: algún envío de la agencia 14). Incompleto = `EntregaIncompleta` (#880: DetalleEstado «Entregado (reparto propio): …» o `RepartoBultosPendientes`). Solo cuentan los pedidos en los que la regla PUDO mirar el motivo EntregaIncompletaDelReparto (no está en `NoEvaluados`: hay rastro desde el 19/11/26, por la fecha del primer envío de la 14); los demás salen en el Detalle. Sin ninguno evaluado: Valor, Numerador y Denominador null (no se inventan ceros). Madura 3 días: lo servido el viernes se entrega el lunes o el martes. (30/11/26) |
 | `PedidoPerfecto` | Vendedor (`CabPedidoVta.Vendedor`) y empresa | %, más es mejor | 21 (`ReglaPedidoPerfecto.DIAS_PLAZO_SIN_SERVIR`, el plazo más largo de la regla) | Pedidos METIDOS en la semana (universo y regla del corte 1), perfectos SIN contar los informativos (`PerfectoSinContarInformativos`: «no se cobró al contado» y «tiene copia» no son culpa de nadie). Detalle = el motivo de error con más pedidos («Lo que más resta: NoSalioAlDiaSiguiente (2 de 4 pedidos)…»). Un impagado que llega cuando la semana ya no se recalcula (más de 8 semanas cerradas) no la cambia. |
 | `ReenviadoSinCoste` | Preparador | € | 14 (provisional) | SIN FUENTE: el indicador `ErrorDeEnvioReclamado` del corte de almacén se programa en otra rama. La clase está registrada, devuelve vacío, el job no la calcula y el tablero la lista como «todavía no disponible». TODO en la clase: el lector a enchufar. |
+
+#### Entregas: solo Algete (Carlos 30/11/26)
+«Los pedidos incompletos solo son un problema en el almacén Algete, porque cuestan gastos de transporte. En el resto de almacenes no los mediría.»
+- Universo de `EntregasIncompletas` y `BultosDeMenosReparto` (`ServidosDesdeAlgete`): pedidos del universo del pedido perfecto con PRIMER albarán en la
+  semana (buscados entre los metidos hasta 28 días antes del lunes; lo más viejo se escapa), cuyo almacén es ALG (vacío cuenta como ALG, como en los
+  festivos) y que NO son de Amazon (`ReglaPedidoPerfecto.EsAmazon`: alguna línea STK o el cliente 32624, lo mismo que el canal `Amazon`).
+- Almacén del pedido (`HechosPedidoPerfecto.Almacen`, también para los festivos de `NoSalioAlDiaSiguiente`): el que más líneas de producto con
+  cantidad positiva tiene; en empate, ALG si está entre los empatados; si no, el primero alfabético (`ReglaPedidoPerfecto.AlmacenDelPedido`, pura).
+  Antes era `MAX(RTRIM(Almacén))`, el último alfabético: un pedido con líneas de ALG y REI salía REI, y salía «AMZ» como si fuera un almacén. El
+  lector lo saca en el MISMO recorrido de LinPedidoVta: recuentos de ALG, REI, ALC y «otro» (con el primero de esos otros, `OtroAlmacen`); dos
+  almacenes que no son ninguno de los tres en el mismo pedido se cuentan juntos como el primero (no se ha querido un segundo recorrido por eso).
+- Filas viejas: hasta el 30/11/26 había filas de `EntregasIncompletas` con TipoDueno Almacen (ALC, ALG, AMZ, REI). Las lecturas las ignoran (solo
+  valen las de un tipo que siga en `TiposDueno`, `FilasKpi.EsDeSuTipo`) y `GuardarSemana` borra TODAS las filas del KPI y la semana (cualquier
+  tipo) antes de insertar: tras publicar, `POST api/Calidad/Tablero/Recalcular?semanas=12` las quita (y calcula `BultosDeMenosReparto` hacia atrás).
 
 #### Tablas (fuera del EDMX; `Scripts/Issue914t_CalidadTablero.sql`, idempotente, como sa)
 - `dbo.CalidadKpiSemanas` (Id, Kpi, TipoDueno, Dueno, Semana date = lunes (CHECK), Valor, Numerador, Denominador decimal(19,4), Detalle nvarchar(400),
@@ -356,12 +371,26 @@ a los trabajadores (ya dicho en la épica).
   semana compartidas esos 15 min: los dos leen la misma consulta), marcado `EnCurso` y con `NotaProvisional` (nunca nota definitiva). Si falla: null y ELMAH.
 - Con maduración > 0: sin valor en curso; `SemanaActualDisponibleEl` dice cuándo se podrá cerrar la semana actual.
 
+#### Semanas provisionales (Carlos 30/11/26)
+El pedido perfecto madura 21 días y va 3-4 semanas por detrás. Las semanas YA TERMINADAS (lunes + 7 ≤ hoy) pero aún no cerradas para un KPI que
+madura se calculan y se enseñan como PROVISIONALES. Sin cambiar el esquema: una fila es provisional si su semana no está cerrada HOY para ese KPI
+(`SemanaKpi.EsProvisional` = terminada y no `EstaCerrada(lunes, DiasMaduracion, hoy)`); se deriva al leer, no se guarda ninguna marca.
+- Un valor provisional NUNCA da nota definitiva, tendencia, tira ni entra en la propuesta de umbrales. Todas esas lecturas pasan por
+  `FilasKpi.Definitivas` (cerradas hoy y de un tipo de dueño del KPI): `Mios` (UltimaSemana, Tendencia, Ultimas), `{kpi}/Semanas` (Semanas),
+  `Tablero?semana=` (semana cerrada), `Umbrales/Propuesta` y el correo (tabla, tira y «Lo que más ha cambiado»).
+- Cada KPI dice qué puede cambiar todavía (`IKpiTablero.AvisoProvisional`, de usted; se añade al Detalle de la fila provisional con
+  `FilasKpi.DetalleProvisional`). Pedido perfecto: «Provisional: todavía puede bajar (pedidos que aún pueden quedarse sin servir, impagados,
+  reclamaciones o rectificativas que lleguen después).»
+- Cuando la semana se cierra, el job la recalcula entre las cerradas más recientes y el valor definitivo pisa al provisional.
+
 #### Job y recalcular
 - `calidad-tablero-kpi` (`TableroKpiJobsService.CalcularSemanal`), los LUNES a las 4:20 Madrid, cola «indicadores». Por KPI con fuente: de sus últimas 12
   semanas CERRADAS, las que no están guardadas y SIEMPRE las 8 más recientes (datos tardíos: resoluciones de diferencias, impagados, entregas del
-  reparto). Si por retraso de la cola arrancase en horario (L-V 8-20), se reprograma a las 21:00. Un fallo en una semana no para el resto (ELMAH).
-- `POST api/Calidad/Tablero/Recalcular?semanas=12[&ahora=true]` (Dirección/Informática; 1-104): recalcula TODAS las semanas cerradas de las últimas N.
-  Se ENCOLA (202 {JobId, Programado, Semanas, Mensaje}); de L a V de 8 a 20 se programa para las 21:00 salvo `ahora=true` (como el entrenamiento de impagados).
+  reparto); y además (30/11/26), de los que maduran, TODAS las provisionales (terminadas y sin cerrar, `SemanaKpi.Provisionales`), siempre. Si por
+  retraso de la cola arrancase en horario (L-V 8-20), se reprograma a las 21:00. Un fallo en una semana no para el resto (ELMAH).
+- `POST api/Calidad/Tablero/Recalcular?semanas=12[&ahora=true]` (Dirección/Informática; 1-104): recalcula TODAS las semanas cerradas de las últimas N y
+  las provisionales. Se ENCOLA (202 {JobId, Programado, Semanas, Mensaje}); de L a V de 8 a 20 se programa para las 21:00 salvo `ahora=true` (como el
+  entrenamiento de impagados).
 
 #### «Quién soy» (`ResolutorIdentidadTablero`)
 - Vendedor: `ServicioVendedoresVisibles.VendedoresDelUsuario` (parámetro de usuario «Vendedor», claim «Vendedor» de NestoApp y UsuarioVendedor), como
@@ -376,17 +405,23 @@ a los trabajadores (ya dicho en la épica).
 - `GET api/Calidad/Tablero/Mios` (cualquier autenticado) → [{Kpi, Nombre, Descripcion, TipoDueno, Dueno, Unidad, Sentido, Disponible, DiasMaduracion,
   EnCurso {Semana, EnCurso, HastaDia, Valor, Numerador, Denominador, Detalle, NotaProvisional, CalculadoEl} | null, SemanaActualDisponibleEl,
   UltimaSemana {Semana, Valor, Numerador, Denominador, Detalle, Nota, CalculadoEl}, Tendencia, Mejora, Ultimas [{Semana, Valor, Nota}] (8, de la más
-  antigua a la más nueva), TieneUmbrales, Aviso}]. Nunca los de otro; sin ninguno, [] (200).
+  antigua a la más nueva), Provisionales [{Semana, Valor, Numerador, Denominador, Detalle, NotaProvisional, CerradaEl, CalculadoEl}] (30/11/26: las
+  terminadas sin cerrar, de la más antigua a la más nueva; vacía si no hay; `NotaProvisional` con el umbral vigente esa semana, como la del en curso),
+  TieneUmbrales, Aviso}]. Nunca los de otro; sin ninguno, [] (200). Desde el 30/11/26 un vendedor ve también sus `EntregasIncompletas`, y Almacén
+  (ALG) sus `BultosDeMenosReparto`.
 - `GET api/Calidad/Tablero/{kpi}/Semanas?semanas=12[&tipoDueno=&dueno=]` → {Kpi, Nombre, Unidad, Sentido, TipoDueno, Dueno, DiasMaduracion,
-  PorQueMadura, Disponible, Semanas [SemanaKpiDTO] (de la más nueva a la más antigua), EnCurso, SemanaActualDisponibleEl, Umbrales (vigentes), Aviso}.
+  PorQueMadura, Disponible, Semanas [SemanaKpiDTO] (SOLO las cerradas, de la más nueva a la más antigua), Provisionales (como en Mios), EnCurso,
+  SemanaActualDisponibleEl, Umbrales (vigentes), Aviso}.
   Sin `dueno`, el propio (sin ninguno: Dueno null, Semanas [] y Aviso «Usted no tiene este indicador»); con un `dueno` que no es suyo, solo
   Dirección/Informática (403 de usted). KPI que no existe: 404; tipo que no es del KPI o semanas fuera de 1-104: 400.
 - `GET api/Calidad/Tablero?semana=` (Dirección/Informática; sin semana, la pasada; una que no ha empezado, 400) → {Semana, Kpis [{Kpi, Nombre, Unidad,
-  Sentido, Disponible, Cerrada, EnCurso, DisponibleEl, Valores [{TipoDueno, Dueno, Valor, Numerador, Denominador, Detalle, Nota, NotaProvisional}], Aviso}]}.
+  Sentido, Disponible, Cerrada, EnCurso, Provisional, DisponibleEl, Valores [{TipoDueno, Dueno, Valor, Numerador, Denominador, Detalle, Nota, NotaProvisional}], Aviso}]}.
+  Una semana terminada y sin cerrar para un KPI (30/11/26): Cerrada = false, Provisional = true, sus Valores guardados con `NotaProvisional` (Nota
+  null) y el Detalle con el aviso del KPI, y Aviso «Provisional: … puede cambiar hasta el …». Sin filas, el Aviso de siempre.
 - `GET api/Calidad/Tablero/Umbrales/Propuesta?kpi=[&tipoDueno=]` (Dirección/Informática) → {Kpi, Nombre, Unidad, Sentido, Tipos [{TipoDueno,
   SemanasDueno, Desde, Hasta, Propuesta {CortePoorFair, CorteFairGood, CorteGoodFantastic} | null, Distribucion {POOR, FAIR, GOOD, FANTASTIC},
   Vigentes, DistribucionVigentes, Aviso}]}. Propuesta = percentiles 25, 50 y 75 (interpolados, como PERCENTIL.INC) de todas las semanas-dueño
-  guardadas de ese tipo, en el sentido bueno, redondeados a números legibles (10-100 entero; 1-10 un decimal; < 1 dos; ≥ 100 dos cifras
+  guardadas de ese tipo de semanas CERRADAS (nunca las provisionales), en el sentido bueno, redondeados a números legibles (10-100 entero; 1-10 un decimal; < 1 dos; ≥ 100 dos cifras
   significativas). Hacen falta 8.
 - `PUT api/Calidad/Tablero/Umbrales` {Kpi, TipoDueno, CortePoorFair, CorteFairGood, CorteGoodFantastic, VigenteDesde?} (Dirección/Informática) →
   UmbralesDTO. Cortes en orden según el sentido (iguales valen). Sin VigenteDesde: el PRIMERO de un KPI y tipo vale desde siempre (03/01/2000: da nota
@@ -421,7 +456,9 @@ con todos los textos; el pintor puro `PintorCorreoResumenSemanal.Pintar`; `Servi
 - **Contenido** (HTML sobrio, ≤ 640 px, estilos en línea, de usted): asunto «Calidad: semana del 23 al 29/11/2026»; «Lo que más ha cambiado» (hasta 5:
   los KPI/dueños cuya última semana cerrada se separa más, en proporción, de la media de sus 4 anteriores con valor, con `ReglaNotaKpi.Tendencia`
   y `Mejora`; media 0 va delante; «Pérdida desconocida en Alcobendas: 312 € (FAIR), sube respecto a las 4 semanas anteriores (180 €), a peor.»);
-  Tablero (por KPI con fuente, la semana si ya está cerrada para él o, si madura, «La semana del … estará el …» y la última cerrada; tabla dueño,
+  Tablero (por KPI con fuente, la semana si ya está cerrada para él o, si madura, «La semana del … estará el …» y la última cerrada, y DEBAJO
+  (30/11/26) una línea por semana provisional posterior: «Semana del 23/11, provisional (puede cambiar hasta el 21/12): Toda la empresa 82,0 % ·
+  Vendedor JE 75,0 %.» con el aviso del KPI, sin nota; tabla, tira y cambios solo con semanas cerradas y tipos de dueño del KPI; tabla dueño,
   valor, nota o «sin umbral», y tira de las 8 últimas: P/F/G/★, «·» con valor sin nota, «–» sin dato; sin fuente, «Todavía no disponible»; sin
   filas, «no está calculada»); Almacén (los dos oficiales por preparador y el total, «sin evaluar» o «2,5 % (1 de 40)», con la nota de los N días de
   reclamación, pickings en papel, líneas sin preparador, etiquetas con packing incompleto y el Aviso); Encuestas en sombra (cuántas se habrían

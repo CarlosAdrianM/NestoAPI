@@ -26,6 +26,26 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public DateTime CalculadoEl { get; set; }
     }
 
+    /// <summary>
+    /// Una semana TERMINADA pero sin cerrar por la maduración (Carlos 30/11/26): su valor puede cambiar hasta <see cref="CerradaEl"/>. Nunca
+    /// lleva nota definitiva, ni cuenta para la tendencia, la tira ni la propuesta de umbrales.
+    /// </summary>
+    public class SemanaProvisionalDTO
+    {
+        /// <summary>El lunes.</summary>
+        public DateTime Semana { get; set; }
+        public decimal? Valor { get; set; }
+        public decimal? Numerador { get; set; }
+        public decimal? Denominador { get; set; }
+        /// <summary>El de la fila más el aviso del KPI de lo que aún puede cambiar.</summary>
+        public string Detalle { get; set; }
+        /// <summary>La nota que tendría con lo que hay ahora (no es definitiva).</summary>
+        public string NotaProvisional { get; set; }
+        /// <summary>Cuándo se cierra (y su valor pasa a definitivo).</summary>
+        public DateTime CerradaEl { get; set; }
+        public DateTime CalculadoEl { get; set; }
+    }
+
     public class ValorEnCursoDTO
     {
         public DateTime Semana { get; set; }
@@ -84,6 +104,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public bool? Mejora { get; set; }
         /// <summary>Las últimas 8 semanas cerradas, de la más antigua a la más nueva (para la tira).</summary>
         public List<NotaSemanaDTO> Ultimas { get; set; } = new List<NotaSemanaDTO>();
+        /// <summary>Las semanas terminadas que aún no están cerradas (solo los KPI que maduran), de la más antigua a la más nueva; vacía si no hay.</summary>
+        public List<SemanaProvisionalDTO> Provisionales { get; set; } = new List<SemanaProvisionalDTO>();
         public bool TieneUmbrales { get; set; }
         public string Aviso { get; set; }
     }
@@ -99,8 +121,10 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public int DiasMaduracion { get; set; }
         public string PorQueMadura { get; set; }
         public bool Disponible { get; set; }
-        /// <summary>De la más nueva a la más antigua.</summary>
+        /// <summary>Las semanas CERRADAS, de la más nueva a la más antigua.</summary>
         public List<SemanaKpiDTO> Semanas { get; set; } = new List<SemanaKpiDTO>();
+        /// <summary>Las semanas terminadas que aún no están cerradas, de la más antigua a la más nueva; vacía si no hay.</summary>
+        public List<SemanaProvisionalDTO> Provisionales { get; set; } = new List<SemanaProvisionalDTO>();
         public ValorEnCursoDTO EnCurso { get; set; }
         public DateTime? SemanaActualDisponibleEl { get; set; }
         public UmbralesDTO Umbrales { get; set; }
@@ -130,6 +154,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// <summary>La semana está cerrada para este KPI (si no, <see cref="DisponibleEl"/>).</summary>
         public bool Cerrada { get; set; }
         public bool EnCurso { get; set; }
+        /// <summary>La semana ha terminado pero aún no está cerrada: los Valores son provisionales (solo NotaProvisional).</summary>
+        public bool Provisional { get; set; }
         public DateTime? DisponibleEl { get; set; }
         public List<ValorTableroDTO> Valores { get; set; } = new List<ValorTableroDTO>();
         public string Aviso { get; set; }
@@ -247,13 +273,34 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
 
         /// <summary>
         /// Calcula y guarda las semanas cerradas: de las últimas <paramref name="semanasBuscar"/> de cada KPI, las que no están guardadas, y siempre
-        /// las <paramref name="semanasRecalcular"/> más recientes. Idempotente (cada semana se sustituye entera). Un fallo en una semana no para el resto.
+        /// las <paramref name="semanasRecalcular"/> más recientes. Además (Carlos 30/11/26), de los KPI que maduran, TODAS las semanas ya terminadas
+        /// que aún no están cerradas (provisionales): se recalculan cada vez, y cuando una se cierra su valor definitivo pisa al provisional (está
+        /// entre las más recientes cerradas). Idempotente (cada semana se sustituye entera). Un fallo en una semana no para el resto.
         /// </summary>
         public ResultadoCalculoTablero CalcularSemanas(int semanasBuscar, int semanasRecalcular)
         {
             var resultado = new ResultadoCalculoTablero();
             DateTime hoy = Hoy;
             IFuentesKpi lector = fuentes();
+
+            void CalcularYGuardar(IKpiTablero kpi, DateTime lunes, bool provisional)
+            {
+                string tipo = provisional ? " (provisional)" : string.Empty;
+                try
+                {
+                    List<ValorKpi> valores = kpi.Calcular(new PeriodoKpi(lunes), lector) ?? new List<ValorKpi>();
+                    repositorio.GuardarSemana(kpi.Clave, lunes, valores, ahora());
+                    resultado.SemanasCalculadas++;
+                    resultado.Detalle.Add($"{kpi.Clave} {lunes:dd/MM/yyyy}{tipo}: {valores.Count} dueños");
+                }
+                catch (Exception ex)
+                {
+                    resultado.Fallos++;
+                    resultado.Detalle.Add($"{kpi.Clave} {lunes:dd/MM/yyyy}{tipo}: FALLO {ex.Message}");
+                    registrar(new Exception($"[Tablero #914] No se ha podido calcular {kpi.Clave} de la semana del {lunes:dd/MM/yyyy}{tipo}: {ex.Message}", ex));
+                }
+            }
+
             foreach (IKpiTablero kpi in catalogo.Where(k => k.TieneFuente))
             {
                 DateTime ultima = SemanaKpi.UltimaCerrada(kpi.DiasMaduracion, hoy);
@@ -276,18 +323,13 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                     {
                         continue;
                     }
-                    try
+                    CalcularYGuardar(kpi, lunes, false);
+                }
+                if (kpi.DiasMaduracion > 0)
+                {
+                    foreach (DateTime lunes in SemanaKpi.Provisionales(kpi.DiasMaduracion, hoy))
                     {
-                        List<ValorKpi> valores = kpi.Calcular(new PeriodoKpi(lunes), lector) ?? new List<ValorKpi>();
-                        repositorio.GuardarSemana(kpi.Clave, lunes, valores, ahora());
-                        resultado.SemanasCalculadas++;
-                        resultado.Detalle.Add($"{kpi.Clave} {lunes:dd/MM/yyyy}: {valores.Count} dueños");
-                    }
-                    catch (Exception ex)
-                    {
-                        resultado.Fallos++;
-                        resultado.Detalle.Add($"{kpi.Clave} {lunes:dd/MM/yyyy}: FALLO {ex.Message}");
-                        registrar(new Exception($"[Tablero #914] No se ha podido calcular {kpi.Clave} de la semana del {lunes:dd/MM/yyyy}: {ex.Message}", ex));
+                        CalcularYGuardar(kpi, lunes, true);
                     }
                 }
             }
@@ -391,8 +433,11 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 {
                     enCursoPorKpi[kpi.Clave] = EnCurso(kpi);
                 }
-                List<SemanaKpiGuardada> propias = guardadas
+                // Solo las CERRADAS hoy (y de un tipo que sigue siendo del KPI) dan última semana, tendencia y tira; las provisionales, aparte.
+                List<SemanaKpiGuardada> delDueno = guardadas
                     .Where(g => string.Equals(g.Kpi, kpi.Clave, StringComparison.OrdinalIgnoreCase) && s.Dueno.Es(g.TipoDueno, g.Dueno))
+                    .ToList();
+                List<SemanaKpiGuardada> propias = FilasKpi.Definitivas(kpi, delDueno, Hoy)
                     .OrderByDescending(g => g.Semana)
                     .ToList();
                 var mio = new KpiMioDTO
@@ -434,6 +479,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 mio.Ultimas = propias.Take(SEMANAS_TIRA).OrderBy(p => p.Semana)
                     .Select(p => new NotaSemanaDTO { Semana = p.Semana, Valor = p.Valor, Nota = NotaDe(kpi, p, umbrales) })
                     .ToList();
+                mio.Provisionales = Provisionales(kpi, delDueno, umbrales);
                 resultado.Add(mio);
             }
             return resultado;
@@ -468,10 +514,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 evolucion.Aviso = "Usted no tiene este indicador.";
                 return evolucion;
             }
-            evolucion.Semanas = repositorio.LeerSemanas(kpi.Clave, tipo, dueno.Trim(), lunesActual.AddDays(-7 * semanas), lunesActual)
+            List<SemanaKpiGuardada> delDueno = repositorio.LeerSemanas(kpi.Clave, tipo, dueno.Trim(), lunesActual.AddDays(-7 * semanas), lunesActual);
+            evolucion.Semanas = FilasKpi.Definitivas(kpi, delDueno, Hoy)
                 .OrderByDescending(s => s.Semana)
                 .Select(s => Semana(kpi, s, umbrales))
                 .ToList();
+            evolucion.Provisionales = Provisionales(kpi, delDueno, umbrales);
             if (kpi.DiasMaduracion > 0)
             {
                 evolucion.SemanaActualDisponibleEl = SemanaKpi.CerradaEl(lunesActual, kpi.DiasMaduracion);
@@ -535,10 +583,30 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 }
                 if (!k.Cerrada)
                 {
-                    k.Aviso = $"Esta semana aún no está cerrada para este indicador: {kpi.PorQueMadura}";
+                    // Terminada pero sin madurar (Carlos 30/11/26): lo guardado, como PROVISIONAL (solo NotaProvisional, nunca Nota).
+                    List<SemanaKpiGuardada> provisionales = FilasKpi.Provisionales(kpi, guardadas, Hoy);
+                    if (provisionales.Count == 0)
+                    {
+                        k.Aviso = $"Esta semana aún no está cerrada para este indicador: {kpi.PorQueMadura}";
+                        continue;
+                    }
+                    k.Provisional = true;
+                    k.Aviso = $"Provisional: esta semana aún no está cerrada para este indicador y puede cambiar hasta el {k.DisponibleEl:dd/MM/yyyy}. {kpi.PorQueMadura}";
+                    k.Valores = provisionales
+                        .OrderBy(g => g.TipoDueno).ThenBy(g => g.Dueno, StringComparer.Ordinal)
+                        .Select(g => new ValorTableroDTO
+                        {
+                            TipoDueno = g.TipoDueno.ToString(),
+                            Dueno = g.Dueno,
+                            Valor = g.Valor,
+                            Numerador = g.Numerador,
+                            Denominador = g.Denominador,
+                            Detalle = FilasKpi.DetalleProvisional(kpi, g.Detalle),
+                            NotaProvisional = NotaDe(kpi, g, umbrales)
+                        }).ToList();
                     continue;
                 }
-                k.Valores = guardadas.Where(g => string.Equals(g.Kpi, kpi.Clave, StringComparison.OrdinalIgnoreCase))
+                k.Valores = FilasKpi.Definitivas(kpi, guardadas, Hoy)
                     .OrderBy(g => g.TipoDueno).ThenBy(g => g.Dueno, StringComparer.Ordinal)
                     .Select(g => new ValorTableroDTO
                     {
@@ -561,7 +629,9 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// <summary>GET Umbrales/Propuesta: los cortes propuestos con las semanas guardadas y cuántas semanas-dueño caerían en cada nota.</summary>
         public PropuestaUmbralesDTO Propuesta(IKpiTablero kpi, TipoDuenoKpi? soloTipo)
         {
-            List<SemanaKpiGuardada> guardadas = repositorio.LeerSemanas(kpi.Clave, soloTipo, null, ReglaNotaKpi.DESDE_SIEMPRE, LunesActual);
+            // Solo semanas CERRADAS (Carlos 30/11/26): un valor provisional nunca entra en una propuesta de umbrales.
+            List<SemanaKpiGuardada> guardadas = FilasKpi.Definitivas(kpi,
+                repositorio.LeerSemanas(kpi.Clave, soloTipo, null, ReglaNotaKpi.DESDE_SIEMPRE, LunesActual), Hoy);
             List<UmbralesKpi> umbrales = repositorio.LeerUmbrales(kpi.Clave);
             var dto = new PropuestaUmbralesDTO { Kpi = kpi.Clave, Nombre = kpi.Nombre, Unidad = kpi.Unidad.ToString(), Sentido = kpi.Sentido.ToString() };
             foreach (TipoDuenoKpi tipo in kpi.TiposDueno.Where(t => !soloTipo.HasValue || t == soloTipo.Value))
@@ -677,6 +747,23 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
 
         private static string NotaDe(IKpiTablero kpi, SemanaKpiGuardada s, List<UmbralesKpi> umbrales) =>
             ReglaNotaKpi.Nota(s.Valor, ReglaNotaKpi.Vigente(umbrales, kpi.Clave, s.TipoDueno, s.Semana), kpi.Sentido)?.ToString();
+
+        /// <summary>Las filas provisionales (terminadas y sin cerrar hoy) de un dueño, de la más antigua a la más nueva, con su nota provisional.</summary>
+        private List<SemanaProvisionalDTO> Provisionales(IKpiTablero kpi, IEnumerable<SemanaKpiGuardada> delDueno, List<UmbralesKpi> umbrales) =>
+            FilasKpi.Provisionales(kpi, delDueno, Hoy)
+                .OrderBy(s => s.Semana)
+                .Select(s => new SemanaProvisionalDTO
+                {
+                    Semana = s.Semana,
+                    Valor = s.Valor,
+                    Numerador = s.Numerador,
+                    Denominador = s.Denominador,
+                    Detalle = FilasKpi.DetalleProvisional(kpi, s.Detalle),
+                    NotaProvisional = NotaDe(kpi, s, umbrales),
+                    CerradaEl = SemanaKpi.CerradaEl(s.Semana, kpi.DiasMaduracion),
+                    CalculadoEl = s.CalculadoEl
+                })
+                .ToList();
 
         private static SemanaKpiDTO Semana(IKpiTablero kpi, SemanaKpiGuardada s, List<UmbralesKpi> umbrales) => new SemanaKpiDTO
         {

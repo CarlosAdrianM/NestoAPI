@@ -40,6 +40,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;
         public int DiasMaduracion => 0;
         public string PorQueMadura => null;
+        public string AvisoProvisional => null;
         public bool TieneFuente => true;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
@@ -97,6 +98,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;
         public int DiasMaduracion => 0;
         public string PorQueMadura => null;
+        public string AvisoProvisional => null;
         public bool TieneFuente => true;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
@@ -229,6 +231,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;
         public int DiasMaduracion => DIAS_MADURACION;
         public string PorQueMadura => "Hay que esperar a que se resuelvan las diferencias (comprobación en el origen y, si hay discusión, su plazo de 48 horas).";
+        public string AvisoProvisional => "Provisional: todavía puede cambiar cuando se resuelvan las diferencias pendientes.";
         public bool TieneFuente => true;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
@@ -262,49 +265,71 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
     }
 
     /// <summary>
-    /// Entregas incompletas: de los pedidos SERVIDOS esa semana (primer albarán en la semana; pedidos del universo del pedido perfecto metidos
-    /// hasta <see cref="DIAS_ATRAS_PEDIDO"/> días antes del lunes), los que tienen nota de entrega de lo pendiente (#542, motivo EntregaIncompleta)
-    /// o entrega incompleta de nuestro reparto (#880, motivo EntregaIncompletaDelReparto). Por empresa y por almacén de salida (el de sus líneas).
+    /// El universo de los dos KPI de entregas (Carlos 30/11/26: «los pedidos incompletos solo son un problema en el almacén Algete, porque cuestan
+    /// gastos de transporte. En el resto de almacenes no los mediría»): los pedidos del universo del pedido perfecto SERVIDOS esa semana (primer
+    /// albarán en la semana; buscados entre los metidos hasta <see cref="DIAS_ATRAS_PEDIDO"/> días antes del lunes) que SALEN DE ALGETE (el
+    /// almacén del pedido, <see cref="ReglaPedidoPerfecto.AlmacenDelPedido"/>, es ALG; vacío cuenta como ALG, como en los festivos) y que no son
+    /// de Amazon (<see cref="ReglaPedidoPerfecto.EsAmazon"/>: líneas STK o el cliente de Amazon).
+    /// </summary>
+    public static class ServidosDesdeAlgete
+    {
+        /// <summary>Se buscan los pedidos servidos esa semana entre los metidos hasta 4 semanas antes (lo más viejo se escapa: se dice).</summary>
+        public const int DIAS_ATRAS_PEDIDO = 28;
+
+        public static bool SaleDeAlgete(HechosPedidoPerfecto h) =>
+            h != null && (string.IsNullOrWhiteSpace(h.Almacen) || string.Equals(h.Almacen.Trim(), Constantes.Almacenes.ALGETE, StringComparison.OrdinalIgnoreCase));
+
+        public static bool EntraEnElUniverso(HechosPedidoPerfecto h, PeriodoKpi periodo) =>
+            h != null && h.PrimerAlbaran.HasValue && h.PrimerAlbaran.Value.Date >= periodo.Lunes && h.PrimerAlbaran.Value.Date < periodo.Hasta
+            && SaleDeAlgete(h) && !ReglaPedidoPerfecto.EsAmazon(h);
+
+        public static List<KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>> De(PeriodoKpi periodo, IFuentesKpi fuentes) =>
+            (fuentes.PedidosPerfecto(periodo.Lunes.AddDays(-DIAS_ATRAS_PEDIDO), periodo.Hasta)
+                    ?? new List<KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>>())
+                .Where(p => EntraEnElUniverso(p.Key, periodo))
+                .ToList();
+    }
+
+    /// <summary>
+    /// Entregas incompletas (Carlos 30/11/26): de los pedidos servidos esa semana que salen de Algete y no son de Amazon
+    /// (<see cref="ServidosDesdeAlgete"/>), los que tienen NOTA DE ENTREGA de lo pendiente (#542, motivo EntregaIncompleta: el pedido se factura
+    /// entero con unidades que no se entregan). Es una decisión de la venta, no del almacén: por VENDEDOR del pedido y de la empresa. Los bultos
+    /// de menos del reparto ya no están aquí: son <see cref="KpiBultosDeMenosReparto"/>.
     /// </summary>
     public class KpiEntregasIncompletas : IKpiTablero
     {
         public const string CLAVE = "EntregasIncompletas";
         public const int DIAS_MADURACION = 3;
-        /// <summary>Se buscan los pedidos servidos esa semana entre los metidos hasta 4 semanas antes (lo más viejo se escapa: se dice).</summary>
-        public const int DIAS_ATRAS_PEDIDO = 28;
+        public const int DIAS_ATRAS_PEDIDO = ServidosDesdeAlgete.DIAS_ATRAS_PEDIDO;
 
         public string Clave => CLAVE;
         public string Nombre => "Entregas incompletas";
-        public string Descripcion => "De los pedidos servidos esta semana, cuántos no se entregaron enteros: se hizo el albarán con algo pendiente " +
-            "de entregar (nota de entrega aparte) o nuestro reparto llegó con bultos de menos.";
-        public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Empresa, TipoDuenoKpi.Almacen };
+        public string Descripcion => "De los pedidos servidos esta semana desde Algete (sin Amazon), cuántos se facturaron enteros con algo pendiente " +
+            "de entregar (nota de entrega aparte): cada uno cuesta otro envío.";
+        public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Vendedor, TipoDuenoKpi.Empresa };
         public UnidadKpi Unidad => UnidadKpi.Porcentaje;
         public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;
         public int DiasMaduracion => DIAS_MADURACION;
-        public string PorQueMadura => "Lo servido el viernes se entrega el lunes o el martes: hay que esperar a que el reparto diga si faltó algún bulto.";
+        public string PorQueMadura => "Se dejan tres días por si la nota de entrega de lo pendiente de lo servido al final de la semana se hace después del albarán.";
+        public string AvisoProvisional => "Provisional: todavía puede cambiar si se hace alguna nota de entrega de lo pendiente.";
         public bool TieneFuente => true;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {
-            List<HechosPedidoPerfecto> servidos = (fuentes.PedidosPerfecto(periodo.Lunes.AddDays(-DIAS_ATRAS_PEDIDO), periodo.Hasta)
-                    ?? new List<KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>>())
-                .Select(p => p.Key)
-                .Where(h => h != null && h.PrimerAlbaran.HasValue && h.PrimerAlbaran.Value.Date >= periodo.Lunes && h.PrimerAlbaran.Value.Date < periodo.Hasta)
-                .ToList();
+            List<HechosPedidoPerfecto> servidos = ServidosDesdeAlgete.De(periodo, fuentes).Select(p => p.Key).ToList();
             var valores = new List<ValorKpi> { Valor(TipoDuenoKpi.Empresa, Constantes.Empresas.EMPRESA_POR_DEFECTO, servidos) };
             valores.AddRange(servidos
-                .GroupBy(h => string.IsNullOrWhiteSpace(h.Almacen) ? Constantes.Almacenes.ALGETE : h.Almacen.Trim().ToUpperInvariant())
+                .Where(h => !string.IsNullOrWhiteSpace(h.Vendedor))
+                .GroupBy(h => h.Vendedor.Trim().ToUpperInvariant())
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
-                .Select(g => Valor(TipoDuenoKpi.Almacen, g.Key, g.ToList())));
+                .Select(g => Valor(TipoDuenoKpi.Vendedor, g.Key, g.ToList())));
             return valores;
         }
 
-        internal static bool EsIncompleta(HechosPedidoPerfecto h) => h.TieneNotaEntregaPendiente || h.EntregaIncompleta;
+        internal static bool EsIncompleta(HechosPedidoPerfecto h) => h.TieneNotaEntregaPendiente;
 
         private static ValorKpi Valor(TipoDuenoKpi tipo, string dueno, List<HechosPedidoPerfecto> servidos)
         {
-            int conNota = servidos.Count(h => h.TieneNotaEntregaPendiente);
-            int reparto = servidos.Count(h => h.EntregaIncompleta);
             int incompletos = servidos.Count(EsIncompleta);
             return new ValorKpi
             {
@@ -313,7 +338,78 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 Valor = SemanaKpi.Porcentaje(incompletos, servidos.Count),
                 Numerador = incompletos,
                 Denominador = servidos.Count,
-                Detalle = $"{incompletos} de {servidos.Count} pedidos servidos: {conNota} con nota de entrega de lo pendiente y {reparto} con bultos de menos en nuestro reparto."
+                Detalle = $"{incompletos} de {servidos.Count} pedidos servidos desde Algete con nota de entrega de lo pendiente."
+            };
+        }
+    }
+
+    /// <summary>
+    /// Entregas del reparto con bultos de menos (Carlos 30/11/26): de los pedidos servidos esa semana que salen de Algete y no son de Amazon
+    /// (<see cref="ServidosDesdeAlgete"/>) y fueron por NUESTRO reparto (algún envío de la agencia 14: <see cref="HechosPedidoPerfecto.PrimerEnvioRepartoPropio"/>),
+    /// cuántos tienen <see cref="HechosPedidoPerfecto.EntregaIncompleta"/> (#880: DetalleEstado «Entregado (reparto propio): …» o bultos
+    /// pendientes). Solo cuentan los pedidos para los que la regla del pedido perfecto PUDO mirarlo (EntregaIncompletaDelReparto evaluado: hay
+    /// rastro desde el 19/11/26); si en la semana no hay ninguno, sin valor (no se inventan ceros). Dueño: Almacén (solo ALG) y la empresa.
+    /// </summary>
+    public class KpiBultosDeMenosReparto : IKpiTablero
+    {
+        public const string CLAVE = "BultosDeMenosReparto";
+        public const int DIAS_MADURACION = 3;
+
+        public string Clave => CLAVE;
+        public string Nombre => "Entregas del reparto con bultos de menos";
+        public string Descripcion => "De los pedidos servidos esta semana desde Algete que fueron por nuestro reparto, cuántos se entregaron con " +
+            "bultos de menos (el repartidor llegó sin alguno).";
+        public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Almacen, TipoDuenoKpi.Empresa };
+        public UnidadKpi Unidad => UnidadKpi.Porcentaje;
+        public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;
+        public int DiasMaduracion => DIAS_MADURACION;
+        public string PorQueMadura => "Lo servido el viernes se entrega el lunes o el martes: hay que esperar a que el reparto diga si faltó algún bulto.";
+        public string AvisoProvisional => "Provisional: todavía puede cambiar mientras el reparto termina de entregar lo de esta semana.";
+        public bool TieneFuente => true;
+
+        public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
+        {
+            List<KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>> porReparto = ServidosDesdeAlgete.De(periodo, fuentes)
+                .Where(p => p.Key.PrimerEnvioRepartoPropio.HasValue)
+                .ToList();
+            return new List<ValorKpi>
+            {
+                Valor(TipoDuenoKpi.Almacen, Constantes.Almacenes.ALGETE, porReparto),
+                Valor(TipoDuenoKpi.Empresa, Constantes.Empresas.EMPRESA_POR_DEFECTO, porReparto)
+            };
+        }
+
+        /// <summary>¿La regla pudo mirar los bultos de menos de este pedido? (Sin rastro de esa época, no.)</summary>
+        internal static bool Evaluado(KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto> p) =>
+            p.Value != null && !p.Value.NoEvaluados.Contains(MotivoPedidoPerfecto.EntregaIncompletaDelReparto);
+
+        private static ValorKpi Valor(TipoDuenoKpi tipo, string dueno, List<KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>> porReparto)
+        {
+            List<HechosPedidoPerfecto> evaluados = porReparto.Where(Evaluado).Select(p => p.Key).ToList();
+            int conBultosDeMenos = evaluados.Count(h => h.EntregaIncompleta);
+            int sinRastro = porReparto.Count - evaluados.Count;
+            string detalle;
+            if (porReparto.Count == 0)
+            {
+                detalle = "Ningún pedido servido desde Algete fue por nuestro reparto esta semana.";
+            }
+            else if (evaluados.Count == 0)
+            {
+                detalle = $"{porReparto.Count} pedidos por nuestro reparto, pero de esa época no hay rastro de los bultos entregados: no se puede medir.";
+            }
+            else
+            {
+                detalle = $"{conBultosDeMenos} de {evaluados.Count} pedidos por nuestro reparto con bultos de menos." +
+                    (sinRastro > 0 ? $" Otros {sinRastro} sin rastro de los bultos entregados: no cuentan." : string.Empty);
+            }
+            return new ValorKpi
+            {
+                TipoDueno = tipo,
+                Dueno = dueno,
+                Valor = SemanaKpi.Porcentaje(conBultosDeMenos, evaluados.Count),
+                Numerador = evaluados.Count == 0 ? (decimal?)null : conBultosDeMenos,
+                Denominador = evaluados.Count == 0 ? (decimal?)null : evaluados.Count,
+                Detalle = detalle
             };
         }
     }
@@ -337,6 +433,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public int DiasMaduracion => ReglaPedidoPerfecto.DIAS_PLAZO_SIN_SERVIR;
         public string PorQueMadura => $"Un pedido no se puede dar por perfecto hasta que pasa el plazo más largo de la regla: {ReglaPedidoPerfecto.DIAS_PLAZO_SIN_SERVIR} días " +
             "para saber si se quedó sin servir.";
+        public string AvisoProvisional => "Provisional: todavía puede bajar (pedidos que aún pueden quedarse sin servir, impagados, reclamaciones o rectificativas que lleguen después).";
         public bool TieneFuente => true;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
@@ -400,6 +497,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// <summary>Depende de que el cliente reclame: provisional (lo decidirá la rama del indicador).</summary>
         public int DiasMaduracion => 14;
         public string PorQueMadura => "Depende de que el cliente reclame: hay que esperar a que le llegue el pedido y lo revise.";
+        public string AvisoProvisional => "Provisional: el cliente todavía puede reclamar.";
         public bool TieneFuente => false;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)

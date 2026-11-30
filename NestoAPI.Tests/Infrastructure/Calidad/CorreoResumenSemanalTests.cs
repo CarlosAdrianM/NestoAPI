@@ -220,6 +220,59 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
+        public void Tablero_KpiQueMadura_DebajoLasProvisionalesSinNota_YNoEntranEnTiraNiCambios()
+        {
+            // Carlos 30/11/26: el pedido perfecto va 3-4 semanas por detrás; las terminadas sin cerrar salen como provisionales.
+            DateTime ultimaCerrada = SemanaKpi.UltimaCerrada(21, HOY); // 02/11
+            var semanas = SemanasPerdidaAlc();
+            for (int i = 0; i < 5; i++)
+            {
+                semanas.Add(Fila(KpiPedidoPerfecto.CLAVE, TipoDuenoKpi.Empresa, "1", ultimaCerrada.AddDays(-7 * i), 60m));
+            }
+            semanas.Add(Fila(KpiPedidoPerfecto.CLAVE, TipoDuenoKpi.Empresa, "1", new DateTime(2026, 11, 9), 10m));
+            semanas.Add(Fila(KpiPedidoPerfecto.CLAVE, TipoDuenoKpi.Vendedor, "JE", new DateTime(2026, 11, 9), 20m));
+            semanas.Add(Fila(KpiPedidoPerfecto.CLAVE, TipoDuenoKpi.Empresa, "1", LUNES, 12.5m));
+            var umbrales = new List<UmbralesKpi>
+            {
+                UmbralPerdida(),
+                new UmbralesKpi { Kpi = KpiPedidoPerfecto.CLAVE, TipoDueno = TipoDuenoKpi.Empresa, CortePoorFair = 50m, CorteFairGood = 70m, CorteGoodFantastic = 90m, VigenteDesde = ReglaNotaKpi.DESDE_SIEMPRE }
+            };
+
+            CorreoResumenSemanal correo = ReglaCorreoResumenSemanal.Componer(Datos(semanas, umbrales));
+
+            KpiCorreo pp = correo.Tablero.Kpis.Single(k => k.Clave == KpiPedidoPerfecto.CLAVE);
+            Assert.AreEqual(ultimaCerrada, pp.SemanaMostrada);
+            FilaKpiCorreo fila = pp.Filas.Single();
+            Assert.AreEqual("60,0 %", fila.Valor);
+            Assert.AreEqual("FAIR", fila.Nota);
+            CollectionAssert.AreEqual(new[] { "–", "–", "–", "F", "F", "F", "F", "F" }, fila.Tira);
+            Assert.AreEqual(2, pp.Provisionales.Count);
+            Assert.AreEqual("Semana del 09/11, provisional (puede cambiar hasta el 07/12): Toda la empresa 10,0 % · Vendedor JE 20,0 %. " +
+                new KpiPedidoPerfecto().AvisoProvisional, pp.Provisionales[0]);
+            StringAssert.StartsWith(pp.Provisionales[1], "Semana del 23/11, provisional (puede cambiar hasta el 21/12): Toda la empresa 12,5 %.");
+            Assert.IsFalse(pp.Provisionales.Any(p => p.Contains("POOR") || p.Contains("FAIR")), "Un provisional no lleva nota");
+            Assert.IsFalse(correo.Cambios.Any(c => c.StartsWith("Pedido perfecto")), string.Join(" | ", correo.Cambios));
+
+            string html = PintorCorreoResumenSemanal.Pintar(correo);
+            StringAssert.Contains(html, "Semana del 09/11, provisional (puede cambiar hasta el 07/12)");
+        }
+
+        [TestMethod]
+        public void Tablero_FilasDeUnTipoQueYaNoEsDelKpi_NoSalen()
+        {
+            // EntregasIncompletas tenía dueño Almacén hasta el 30/11/26. A 30/11 la última cerrada (3 días) es la del 16/11.
+            var semanas = SemanasPerdidaAlc();
+            DateTime semana16 = new DateTime(2026, 11, 16);
+            semanas.Add(Fila(KpiEntregasIncompletas.CLAVE, TipoDuenoKpi.Almacen, "AMZ", semana16, 40m));
+            semanas.Add(Fila(KpiEntregasIncompletas.CLAVE, TipoDuenoKpi.Empresa, "1", semana16, 4m));
+
+            KpiCorreo entregas = ReglaCorreoResumenSemanal.Componer(Datos(semanas)).Tablero.Kpis.Single(k => k.Clave == KpiEntregasIncompletas.CLAVE);
+
+            Assert.AreEqual(semana16, entregas.SemanaMostrada);
+            Assert.AreEqual("Toda la empresa", entregas.Filas.Single().Dueno);
+        }
+
+        [TestMethod]
         public void Tablero_SinFuente_TodaviaNoDisponible_YSinCalcular_LoDice()
         {
             CorreoResumenSemanal correo = ReglaCorreoResumenSemanal.Componer(Datos());

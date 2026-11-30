@@ -82,13 +82,17 @@ WHERE l.[Nº Factura] IS NOT NULL AND RTRIM(l.[Nº Factura]) <> '';
 
         /// <summary>Resultado 1: cabecera + líneas agregadas (TipoLinea 1 = producto; estado ≥ 2 = albarán o factura). Servido, pendiente, albaranes,
         /// fechas, almacén y cursos miran solo las líneas de producto con cantidad POSITIVA (un cheque regalo en −1 o una devolución suelta no
-        /// cuentan como «pendiente» ni como otro albarán); el Importe suma todas.</summary>
+        /// cuentan como «pendiente» ni como otro albarán); el Importe suma todas. El almacén (Carlos 30/11/26): en el MISMO recorrido de las líneas,
+        /// cuántas de producto hay en ALG, REI, ALC y en otro almacén (con el primero de esos otros); lo decide
+        /// <see cref="ReglaPedidoPerfecto.AlmacenDelPedido"/> (el de más líneas; en empate, ALG). Si un pedido tuviese líneas en DOS almacenes que no
+        /// son ninguno de los tres, se cuentan juntas como el primero (no pasa: no se quiere un segundo recorrido de LinPedidoVta por eso).</summary>
         internal const string SQL_PEDIDOS = @"
 SELECT c.[Número] AS Pedido, c.Fecha, RTRIM(c.[Nº Cliente]) AS Cliente, RTRIM(ISNULL(c.Contacto, '')) AS Contacto,
        RTRIM(ISNULL(c.Vendedor, '')) AS Vendedor, RTRIM(ISNULL(c.Usuario, '')) AS Usuario, RTRIM(ISNULL(c.[Forma Pago], '')) AS FormaPago,
        RTRIM(ISNULL(c.PlazosPago, '')) AS PlazosPago, c.ModoServicio, c.ServirJunto, RTRIM(ISNULL(c.Ruta, '')) AS Ruta,
        a.LineasProducto, a.Pendientes, a.Servidas, a.Albaranes, a.PrimerAlbaran, a.MinFechaEntrega, a.Importe,
-       a.EnTienda, a.Amazon, a.TiendaOnline, a.OtroCanal, a.App, a.Cursos, a.Almacen, a.LineasNegativas
+       a.EnTienda, a.Amazon, a.TiendaOnline, a.OtroCanal, a.App, a.Cursos, a.OtroAlmacen, a.LineasNegativas,
+       a.LineasALG, a.LineasREI, a.LineasALC, a.LineasOtroAlmacen
 FROM #p p
 INNER JOIN CabPedidoVta c WITH (NOLOCK) ON c.Empresa = p.Empresa AND c.[Número] = p.Pedido
 CROSS APPLY (
@@ -105,8 +109,12 @@ CROSS APPLY (
            SUM(CASE WHEN l.[Forma Venta] IN ('QRU', 'BLT') THEN 1 ELSE 0 END) AS OtroCanal,
            SUM(CASE WHEN l.[Forma Venta] = 'APP' THEN 1 ELSE 0 END) AS App,
            SUM(CASE WHEN l.TipoLinea = 1 AND l.Cantidad > 0 AND l.Grupo = 'CUR' THEN 1 ELSE 0 END) AS Cursos,
-           MAX(CASE WHEN l.TipoLinea = 1 AND l.Cantidad > 0 THEN RTRIM(l.[Almacén]) END) AS Almacen,
-           SUM(CASE WHEN l.Cantidad < 0 THEN 1 ELSE 0 END) AS LineasNegativas
+           MIN(CASE WHEN l.TipoLinea = 1 AND l.Cantidad > 0 AND RTRIM(l.[Almacén]) NOT IN ('ALG', 'REI', 'ALC') THEN RTRIM(l.[Almacén]) END) AS OtroAlmacen,
+           SUM(CASE WHEN l.Cantidad < 0 THEN 1 ELSE 0 END) AS LineasNegativas,
+           SUM(CASE WHEN l.TipoLinea = 1 AND l.Cantidad > 0 AND l.[Almacén] = 'ALG' THEN 1 ELSE 0 END) AS LineasALG,
+           SUM(CASE WHEN l.TipoLinea = 1 AND l.Cantidad > 0 AND l.[Almacén] = 'REI' THEN 1 ELSE 0 END) AS LineasREI,
+           SUM(CASE WHEN l.TipoLinea = 1 AND l.Cantidad > 0 AND l.[Almacén] = 'ALC' THEN 1 ELSE 0 END) AS LineasALC,
+           SUM(CASE WHEN l.TipoLinea = 1 AND l.Cantidad > 0 AND RTRIM(l.[Almacén]) NOT IN ('ALG', 'REI', 'ALC') THEN 1 ELSE 0 END) AS LineasOtroAlmacen
     FROM LinPedidoVta l WITH (NOLOCK)
     WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número]) a;
 ";
@@ -411,7 +419,7 @@ GROUP BY e.Tipo;";
                             LineasOtroCanalExterno = Entero(r, 21),
                             LineasApp = Entero(r, 22),
                             LineasCursos = Entero(r, 23),
-                            Almacen = r.IsDBNull(24) ? null : r.GetString(24),
+                            Almacen = AlmacenDelPedido(Entero(r, 26), Entero(r, 27), Entero(r, 28), r.IsDBNull(24) ? null : r.GetString(24), Entero(r, 29)),
                             LlevaLineasNegativas = Entero(r, 25) > 0
                         };
                         delLote[h.Pedido] = h;
@@ -474,6 +482,16 @@ GROUP BY e.Tipo;";
             }
             pedidos.AddRange(delLote.Values.OrderBy(p => p.Pedido));
         }
+
+        /// <summary>El almacén del pedido con los recuentos de SQL_PEDIDOS (puro, para los tests).</summary>
+        internal static string AlmacenDelPedido(int lineasAlg, int lineasRei, int lineasAlc, string otroAlmacen, int lineasOtro) =>
+            ReglaPedidoPerfecto.AlmacenDelPedido(new[]
+            {
+                new KeyValuePair<string, int>(Models.Constantes.Almacenes.ALGETE, lineasAlg),
+                new KeyValuePair<string, int>(Models.Constantes.Almacenes.REINA, lineasRei),
+                new KeyValuePair<string, int>(Models.Constantes.Almacenes.ALCOBENDAS, lineasAlc),
+                new KeyValuePair<string, int>(otroAlmacen, lineasOtro)
+            });
 
         /// <summary>Lo que aporta un pedido hijo (PedidoOrigen = este): la nota de entrega de lo pendiente o una copia (puro, para los tests).</summary>
         internal static void AnadirHijo(HechosPedidoPerfecto h, bool notaEntrega, bool comentarioDeNota)
