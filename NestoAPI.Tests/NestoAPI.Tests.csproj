@@ -1006,6 +1006,7 @@
     <Compile Include="Infrastructure\PedidosVenta\SelectorAlmacenTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\TransicionPresupuestoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\SerieSegunLineasTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\ModoServicioRecogidaTiendaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\SugeridorModoServicioTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ModosServicioPermitidosTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ClasificadorCausasModoServicioTests.cs" />
