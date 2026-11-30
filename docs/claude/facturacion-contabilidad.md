@@ -299,3 +299,30 @@ Related files:
   (`LeerPOEnteraTanda`) y la (a) en memoria con las líneas recargadas DESPUÉS del albarán (`MotivoPOEntera`); el albarán se hace, la factura se salta
   con el motivo en `PedidosConErrores` (TipoError «Factura», Warning, como el «al completar») y sale el papel del albarán si toca; los demás siguen.
   Fin de mes por la API: no coge pedidos con P.O. (van por «Agrupar por P.O.»); si alguno llegara, CrearFactura lo rechaza y va a `Errores`.
+
+### Fin de mes: una factura por contacto, clientes excluidos y vista previa (sugerencia 1522, 30/11/26)
+- Por qué (fin de mes del 30/11/26, Alfredo y Manuel, Facturación): (1) la NV2619363 del 2341 (cuatro contactos, cada uno con su dirección) juntó los
+  albaranes de los contactos 2 y 17 a nombre del 0; hasta septiembre (Nesto viejo) salía UNA FACTURA POR CONTACTO; (2) unos clientes (este mes 40183,
+  40186, 40199 y 40211) se facturan cuando lo diga Dirección y hubo que cambiar a mano el periodo de sus pedidos; (3) Alfredo quiere revisar antes.
+- Decisión de Carlos (Dirección): ELEGIBLE POR CLIENTE y por defecto UNA POR CONTACTO. Tabla `dbo.ClientesFinDeMes (Empresa, Cliente, JuntarContactos
+  bit, Usuario, Fecha)` fuera del EDMX (`Scripts/Issue1522_ClientesFinDeMes.sql`, sa; GRANT SELECT/INSERT/UPDATE): sin fila o 0 = una factura por
+  contacto (destino: el pedido más antiguo DE ESE CONTACTO sin albaranes fuera del corte; sale a su nombre, con su dirección y su forma y plazos de
+  pago; no se cambia el contacto de nadie); 1 = como desde #727 (todos en el del cliente principal, con el contacto principal si tiene el IVA del
+  grupo; las líneas conservan su contacto). Siempre además por IVA de cabecera (#792) y solo pedidos sin P.O. (#898): con un solo contacto los dos
+  modos dan lo mismo. Sin la tabla, todo una por contacto, ELMAH una vez y el aviso en `Avisos` (`RepositorioClientesFinDeMesSql`, caché de 5 min de
+  si existe). Código: `EstrategiaAgrupacionFinDeMes.AgruparPedidos` (pura) + `ElegirDestino` (rama por contacto).
+- Endpoints (permiso: el del fin de mes, Administración, Facturación, Dirección e Informática): `GET api/FacturacionRutas/FinDeMes/Clientes?empresa=`
+  (las filas), `GET …/FinDeMes/Clientes/{cliente}?empresa=` (`PreferenciaClienteFinDeMes`; `PorDefecto` = sin fila; 404 si no existe el cliente) y
+  `PUT …/FinDeMes/Clientes/{cliente}` `{Empresa, JuntarContactos}` (400 si falta la tabla).
+- Excluidos: `FacturarFinDeMesRequestDTO.ClientesExcluidos` (aditivo): no se tocan y salen en `Saltados` con «Excluido al lanzar el fin de mes».
+  Si alguno no existe en la empresa, 400 con todos en un mensaje.
+- Vista previa: `POST api/FacturacionRutas/FinDeMes/Previa` (mismo body, permisos e interruptor) → `PreviaFinDeMes`, SIN escribir: por grupo (clave
+  «empresa|cliente|contacto o *|IVA»), huella, contacto de la factura, contactos incluidos, IVA, destino, pedidos con albaranes, líneas, base y
+  total, forma y plazos de pago, nombre y dirección de la ficha y aviso; más saltados (excluidos, P.O. obligatorio, sin IVA, albaranes posteriores,
+  y — solo en la previa — los pedidos con P.O. que van por «Agrupar por P.O.») y avisos. MISMO código que la ejecución
+  (`ServicioFacturarFinDeMes.Planificar`); el contacto principal que `ElegirDestino` pone en memoria se deshace. Al facturar, `GruposConfirmados`
+  `[{Clave, Huella}]` (opcional): solo se facturan esos y si la huella (destino, contacto y cada línea con su base) no coincide, se salta con «Ha
+  cambiado desde la vista previa…»; los que no están, «No estaba entre los grupos confirmados…»; los confirmados que ya no existen, en `Avisos`;
+  lista vacía = 400. Sin `GruposConfirmados`, como antes.
+- Respuesta (aditivo): `Facturas/Saltados/Errores` llevan `Contacto` y `Clave`; `Avisos`. Nesto 1.10.69.0 sigue funcionando sin cambios (con el
+  nuevo defecto). Pendiente la gemela de Nesto (previa en «Facturar fin de mes», casilla en la ficha, lista de excluidos).

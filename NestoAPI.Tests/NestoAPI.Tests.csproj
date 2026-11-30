@@ -844,6 +844,7 @@
     <Compile Include="Infrastructure\Facturas\Agrupacion\ServicioAgruparPorPOTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\EstrategiaAgrupacionFinDeMesTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\ServicioFacturarFinDeMesTests.cs" />
+    <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesPorContactoTests.cs" />
     <Compile Include="Controllers\FacturacionRutasControllerFinDeMesTests.cs" />
     <Compile Include="Infrastructure\GestorKitsTests.cs" />
     <Compile Include="Infrastructure\Filters\GlobalExceptionFilterContextTests.cs" />

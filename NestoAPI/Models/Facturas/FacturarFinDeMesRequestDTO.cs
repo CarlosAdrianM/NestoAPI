@@ -1,7 +1,9 @@
-﻿namespace NestoAPI.Models.Facturas
+﻿using System.Collections.Generic;
+
+namespace NestoAPI.Models.Facturas
 {
     /// <summary>
-    /// NestoAPI#727: body de POST api/FacturacionRutas/FinDeMes.
+    /// NestoAPI#727: body de POST api/FacturacionRutas/FinDeMes (y, sugerencia 1522, de POST api/FacturacionRutas/FinDeMes/Previa).
     /// </summary>
     public class FacturarFinDeMesRequestDTO
     {
@@ -16,5 +18,35 @@
 
         /// <summary>Opcional (exige Cliente): solo los pedidos de este contacto.</summary>
         public string Contacto { get; set; }
+
+        /// <summary>
+        /// Sugerencia 1522 (opcional): clientes que NO entran en este fin de mes (se facturan cuando lo diga Dirección). Salen en
+        /// «Saltados» con el motivo «Excluido al lanzar el fin de mes». Si alguno no existe en la empresa, 400 con todos ellos.
+        /// </summary>
+        public List<string> ClientesExcluidos { get; set; }
+
+        /// <summary>
+        /// Sugerencia 1522 (opcional, solo al facturar): los grupos que se revisaron en la vista previa, con su clave y su huella.
+        /// Null o ausente: no se comprueba nada (como antes). Con lista: solo se facturan esos grupos y si la huella no coincide
+        /// (algo ha cambiado desde la previa) el grupo no se factura y sale en «Saltados» con el motivo. Lista vacía: 400.
+        /// </summary>
+        public List<GrupoConfirmadoFinDeMesDTO> GruposConfirmados { get; set; }
+    }
+
+    /// <summary>Sugerencia 1522: un grupo de la vista previa que el usuario confirma (copiar Clave y Huella de la previa).</summary>
+    public class GrupoConfirmadoFinDeMesDTO
+    {
+        public string Clave { get; set; }
+        public string Huella { get; set; }
+    }
+
+    /// <summary>Sugerencia 1522: body de PUT api/FacturacionRutas/FinDeMes/Clientes/{cliente}.</summary>
+    public class ClienteFinDeMesRequestDTO
+    {
+        /// <summary>Por defecto, la empresa por defecto.</summary>
+        public string Empresa { get; set; }
+
+        /// <summary>true = todos sus contactos en una factura a la ficha principal; false = una factura por contacto (por defecto).</summary>
+        public bool JuntarContactos { get; set; }
     }
 }

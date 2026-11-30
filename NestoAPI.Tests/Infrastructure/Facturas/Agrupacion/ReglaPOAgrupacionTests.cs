@@ -140,7 +140,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
                 Pedido(926287, "31", "PO00474329", Linea(new DateTime(2026, 10, 12))),
                 Pedido(927198, "51", "PO00481139", Linea(new DateTime(2026, 10, 20))),
                 sinPO, otroSinPO);
-            var estrategia = new EstrategiaAgrupacionFinDeMes(db);
+            // Sugerencia 1522: el 27593 junta sus contactos (como desde #727); con una factura por contacto tampoco entra ninguno con P.O.
+            var estrategia = new EstrategiaAgrupacionFinDeMes(db, EstrategiaAgrupacionFinDeMesTests.Preferencias("27593"));
 
             List<GrupoPedidosFinDeMes> grupos = estrategia.SeleccionarGrupos("1", new DateTime(2026, 10, 31)).ToList();
 

@@ -54,7 +54,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
                     return Task.FromResult(new CrearFacturaResponseDTO { Empresa = e, NumeroPedido = p, NumeroFactura = "NV26" + p });
                 });
 
-            servicio = new ServicioFacturarFinDeMes(db, new EstrategiaAgrupacionFinDeMes(db), new MotorAgrupacionPedidos(db, A.Fake<IPersistenciaMovimientoLineas>()), servicioFacturas)
+            servicio = new ServicioFacturarFinDeMes(db, new EstrategiaAgrupacionFinDeMes(db, Preferencias("CLI-1", "CLI-2", "31367")), new MotorAgrupacionPedidos(db, A.Fake<IPersistenciaMovimientoLineas>()), servicioFacturas)
             {
                 ClienteExigeSuPedido = (e, c) => false
             };

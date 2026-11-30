@@ -10,6 +10,7 @@ using NestoAPI.Infrastructure;
 using NestoAPI.Models;
 using NestoAPI.Models.Facturas;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
@@ -630,18 +631,176 @@ namespace NestoAPI.Controllers
 
         /// <summary>
         /// NestoAPI#727: facturación de FIN DE MES (lo que hacían prdAgruparAlbaranesVta y el Nesto viejo). Para cada cliente
-        /// con pedidos de periodo FDM sin P.O., reúne en un pedido (el del cliente principal) los albaranes hasta la fecha de
-        /// corte de todos sus contactos y lo factura. Los pedidos con P.O. no entran (van por AgruparPorPO). Un error en un
-        /// cliente no para a los demás.
+        /// con pedidos de periodo FDM sin P.O., reúne en un pedido los albaranes hasta la fecha de corte y lo factura.
+        /// Sugerencia 1522 (30/11/26): por defecto UNA FACTURA POR CONTACTO; los clientes marcados para juntar (PUT
+        /// FinDeMes/Clientes/{cliente}) reúnen todos sus contactos en el del cliente principal. Los pedidos con P.O. no entran
+        /// (van por AgruparPorPO). Un error en un grupo no para a los demás.
         /// </summary>
         /// <remarks>
-        /// PERMISOS REQUERIDOS: Administración, Dirección o Informática. Detrás de Facturacion:FinDeMesPorApi (apagado: 400).
-        /// Body: { Empresa, FechaCorte (yyyy-MM-dd; por defecto HOY: entran todos los albaranes, no puede haberlos con fecha futura), Cliente?, Contacto? }.
+        /// PERMISOS REQUERIDOS: Administración, Facturación, Dirección o Informática. Detrás de Facturacion:FinDeMesPorApi (apagado: 400).
+        /// Body: { Empresa, FechaCorte (yyyy-MM-dd; por defecto HOY: entran todos los albaranes, no puede haberlos con fecha futura), Cliente?, Contacto?,
+        /// ClientesExcluidos? (lista), GruposConfirmados? ([{Clave, Huella}] de la vista previa) }.
         /// </remarks>
         [HttpPost]
         [Route("FinDeMes")]
         public async Task<IHttpActionResult> FacturarFinDeMes([FromBody] FacturarFinDeMesRequestDTO request)
         {
+            IHttpActionResult error = ValidarFinDeMes(request, true, out OpcionesFinDeMes opciones);
+            if (error != null)
+                return error;
+
+            try
+            {
+                string usuario = ObtenerUsuarioActual();
+                if (string.IsNullOrEmpty(usuario))
+                    return Unauthorized();
+
+                ResultadoFacturacionFinDeMes resultado = await servicioFinDeMes.Facturar(opciones, usuario);
+                return Ok(resultado);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>
+        /// Sugerencia 1522 (Alfredo, 30/11/26): VISTA PREVIA del fin de mes, SIN escribir nada: por cliente y contacto (según
+        /// cada cliente junte o no sus contactos), los pedidos y albaranes que se reunirían, el destino, la base y el total,
+        /// el IVA, la forma y plazos de pago y la dirección a la que saldría la factura, más los saltados con su motivo (P.O.,
+        /// excluidos, P.O. obligatorio, sin IVA, albaranes posteriores) y los avisos. Es el MISMO código que la ejecución.
+        /// Para facturar exactamente lo revisado, mandar a POST FinDeMes los mismos parámetros y GruposConfirmados = [{Clave, Huella}].
+        /// </summary>
+        /// <remarks>Mismos permisos, interruptor y body que POST FinDeMes (GruposConfirmados se ignora).</remarks>
+        [HttpPost]
+        [Route("FinDeMes/Previa")]
+        public IHttpActionResult PreviaFinDeMes([FromBody] FacturarFinDeMesRequestDTO request)
+        {
+            IHttpActionResult error = ValidarFinDeMes(request, false, out OpcionesFinDeMes opciones);
+            if (error != null)
+                return error;
+
+            try
+            {
+                return Ok(servicioFinDeMes.Previa(opciones));
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>
+        /// Sugerencia 1522: los clientes con la preferencia del fin de mes puesta (en un sentido o en otro). Los que no salen,
+        /// una factura por contacto (por defecto).
+        /// </summary>
+        [HttpGet]
+        [Route("FinDeMes/Clientes")]
+        public async Task<IHttpActionResult> GetClientesFinDeMes(string empresa = null)
+        {
+            if (!TienePermisosFinDeMes())
+                return StatusCode(HttpStatusCode.Forbidden);
+            try
+            {
+                return Ok(await PreferenciasFinDeMes.Listar(LimpiarEmpresa(empresa)));
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>
+        /// Sugerencia 1522: cómo factura el fin de mes a este cliente (JuntarContactos; PorDefecto = true si no tiene fila, que
+        /// es una factura por contacto). 404 si el cliente no existe.
+        /// </summary>
+        [HttpGet]
+        [Route("FinDeMes/Clientes/{cliente}")]
+        public async Task<IHttpActionResult> GetClienteFinDeMes(string cliente, string empresa = null)
+        {
+            if (!TienePermisosFinDeMes())
+                return StatusCode(HttpStatusCode.Forbidden);
+            string empresaLimpia = LimpiarEmpresa(empresa);
+            string clienteLimpio = cliente?.Trim();
+            if (string.IsNullOrEmpty(clienteLimpio) || ClientesQueNoExisten(empresaLimpia, new[] { clienteLimpio }).Any())
+                return Content(HttpStatusCode.NotFound, $"No existe el cliente {clienteLimpio} en la empresa {empresaLimpia}.");
+            try
+            {
+                return Ok(await PreferenciasFinDeMes.Leer(empresaLimpia, clienteLimpio));
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>
+        /// Sugerencia 1522: cambia cómo factura el fin de mes a este cliente. Body: { Empresa?, JuntarContactos }. Devuelve la
+        /// preferencia guardada. 404 si el cliente no existe; 400 si falta la tabla (Scripts/Issue1522_ClientesFinDeMes.sql).
+        /// </summary>
+        [HttpPut]
+        [Route("FinDeMes/Clientes/{cliente}")]
+        public async Task<IHttpActionResult> PutClienteFinDeMes(string cliente, [FromBody] ClienteFinDeMesRequestDTO request)
+        {
+            if (!TienePermisosFinDeMes())
+                return StatusCode(HttpStatusCode.Forbidden);
+            if (request == null)
+                return BadRequest("Falta el cuerpo: { Empresa, JuntarContactos }.");
+            string empresaLimpia = LimpiarEmpresa(request.Empresa);
+            string clienteLimpio = cliente?.Trim();
+            if (string.IsNullOrEmpty(clienteLimpio) || ClientesQueNoExisten(empresaLimpia, new[] { clienteLimpio }).Any())
+                return Content(HttpStatusCode.NotFound, $"No existe el cliente {clienteLimpio} en la empresa {empresaLimpia}.");
+            string usuario = ObtenerUsuarioActual();
+            if (string.IsNullOrEmpty(usuario))
+                return Unauthorized();
+            try
+            {
+                await PreferenciasFinDeMes.Guardar(empresaLimpia, clienteLimpio, request.JuntarContactos, usuario);
+                return Ok(await PreferenciasFinDeMes.Leer(empresaLimpia, clienteLimpio));
+            }
+            catch (Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>Sugerencia 1522: la tabla dbo.ClientesFinDeMes (se fakea en los tests).</summary>
+        internal IRepositorioClientesFinDeMes PreferenciasFinDeMes
+        {
+            get => preferenciasFinDeMes ?? (preferenciasFinDeMes = new RepositorioClientesFinDeMesSql());
+            set => preferenciasFinDeMes = value;
+        }
+        private IRepositorioClientesFinDeMes preferenciasFinDeMes;
+
+        private static string LimpiarEmpresa(string empresa)
+            => string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+
+        /// <summary>Los de la lista que no existen en Clientes de la empresa (recortados, sin repetir).</summary>
+        private List<string> ClientesQueNoExisten(string empresa, IEnumerable<string> clientes)
+        {
+            List<string> buscados = clientes.Select(c => c.Trim()).Where(c => c.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!buscados.Any())
+                return new List<string>();
+            var existentes = new HashSet<string>(
+                db.Clientes.Where(c => c.Empresa == empresa && buscados.Contains(c.Nº_Cliente)).Select(c => c.Nº_Cliente).Distinct().ToList()
+                    .Select(c => (c ?? string.Empty).Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            return buscados.Where(c => !existentes.Contains(c)).ToList();
+        }
+
+        /// <summary>Permisos, interruptor y parámetros del fin de mes (comunes a la ejecución y a la vista previa).</summary>
+        private IHttpActionResult ValidarFinDeMes(FacturarFinDeMesRequestDTO request, bool facturar, out OpcionesFinDeMes opciones)
+        {
+            opciones = null;
             if (!TienePermisosFinDeMes())
                 return StatusCode(HttpStatusCode.Forbidden);
 
@@ -649,7 +808,7 @@ namespace NestoAPI.Controllers
                 return BadRequest(InterruptorFinDeMesPorApi.MOTIVO_APAGADO);
 
             request = request ?? new FacturarFinDeMesRequestDTO();
-            string empresa = string.IsNullOrWhiteSpace(request.Empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : request.Empresa.Trim();
+            string empresa = LimpiarEmpresa(request.Empresa);
             string cliente = string.IsNullOrWhiteSpace(request.Cliente) ? null : request.Cliente.Trim();
             string contacto = string.IsNullOrWhiteSpace(request.Contacto) ? null : request.Contacto.Trim();
             if (contacto != null && cliente == null)
@@ -670,20 +829,35 @@ namespace NestoAPI.Controllers
             if (fechaCorte.Date > hoy)
                 return BadRequest($"La fecha de corte ({fechaCorte:dd/MM/yyyy}) no puede ser posterior a hoy.");
 
-            try
+            // Sugerencia 1522: excluidos, todos los que no existen en una sola respuesta.
+            List<string> excluidos = (request.ClientesExcluidos ?? new List<string>())
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Select(c => c.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (excluidos.Any())
             {
-                string usuario = ObtenerUsuarioActual();
-                if (string.IsNullOrEmpty(usuario))
-                    return Unauthorized();
+                List<string> noExisten = ClientesQueNoExisten(empresa, excluidos);
+                if (noExisten.Any())
+                    return BadRequest(noExisten.Count == 1
+                        ? $"El cliente excluido {noExisten[0]} no existe en la empresa {empresa}."
+                        : $"Los clientes excluidos {string.Join(", ", noExisten)} no existen en la empresa {empresa}.");
+            }
 
-                ResultadoFacturacionFinDeMes resultado = await servicioFinDeMes.Facturar(empresa, fechaCorte.Date, cliente, contacto, usuario);
-                return Ok(resultado);
-            }
-            catch (Exception ex)
+            if (facturar && request.GruposConfirmados != null
+                && !request.GruposConfirmados.Any(g => g != null && !string.IsNullOrWhiteSpace(g.Clave)))
+                return BadRequest("No ha confirmado ningún grupo de la vista previa: no hay nada que facturar.");
+
+            opciones = new OpcionesFinDeMes
             {
-                ElmahHelper.Log(ex);
-                return InternalServerError(ex);
-            }
+                Empresa = empresa,
+                FechaCorte = fechaCorte.Date,
+                Cliente = cliente,
+                Contacto = contacto,
+                ClientesExcluidos = excluidos,
+                GruposConfirmados = facturar ? request.GruposConfirmados : null
+            };
+            return null;
         }
 
         /// <summary>

@@ -3,7 +3,10 @@ using NestoAPI.Models.Facturas;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace NestoAPI.Infraestructure.Facturas.Agrupacion
@@ -42,66 +45,86 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         internal Func<string, string, bool> ClienteExigeSuPedido { get; set; } =
             (empresa, cliente) => new Clientes.RepositorioSuPedidoObligatorio().ExigeSincronoSeguro(empresa, cliente);
 
-        public async Task<ResultadoFacturacionFinDeMes> Facturar(string empresa, DateTime fechaCorte, string cliente, string contacto, string usuario)
-        {
-            var resultado = new ResultadoFacturacionFinDeMes { Empresa = empresa, FechaCorte = fechaCorte.Date };
+        internal const string MOTIVO_EXCLUIDO = "Excluido al lanzar el fin de mes";
+        internal const string MOTIVO_NO_CONFIRMADO = "No estaba entre los grupos confirmados en la vista previa: no se ha facturado.";
+        internal const string MOTIVO_CAMBIADO = "Ha cambiado desde la vista previa (pedidos, albaranes, importes o destino): no se ha facturado. Vuelva a sacar la vista previa, revíselo y facture.";
 
-            foreach (GrupoPedidosFinDeMes grupo in estrategia.SeleccionarGrupos(empresa, fechaCorte, cliente, contacto).ToList())
+        /// <summary>Compatibilidad (tests y llamadas antiguas): sin excluidos ni grupos confirmados.</summary>
+        public Task<ResultadoFacturacionFinDeMes> Facturar(string empresa, DateTime fechaCorte, string cliente, string contacto, string usuario)
+        {
+            return Facturar(new OpcionesFinDeMes { Empresa = empresa, FechaCorte = fechaCorte, Cliente = cliente, Contacto = contacto }, usuario);
+        }
+
+        public async Task<ResultadoFacturacionFinDeMes> Facturar(OpcionesFinDeMes opciones, string usuario)
+        {
+            if (opciones == null)
+            {
+                throw new ArgumentNullException(nameof(opciones));
+            }
+            DateTime fechaCorte = opciones.FechaCorte.Date;
+            var resultado = new ResultadoFacturacionFinDeMes { Empresa = opciones.Empresa, FechaCorte = fechaCorte };
+            string avisoPreferencias = AvisoPreferencias();
+            if (avisoPreferencias != null)
+            {
+                resultado.Avisos.Add(avisoPreferencias);
+            }
+            Dictionary<string, string> confirmados = opciones.GruposConfirmados == null
+                ? null
+                : opciones.GruposConfirmados
+                    .Where(g => g != null && !string.IsNullOrWhiteSpace(g.Clave))
+                    .GroupBy(g => g.Clave.Trim(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First().Huella?.Trim(), StringComparer.OrdinalIgnoreCase);
+            var clavesVistas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (GrupoPedidosFinDeMes grupo in estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList())
             {
                 List<int> numeros = (grupo.Pedidos ?? new List<CabPedidoVta>()).Select(p => p.Número).ToList();
                 if (!numeros.Any())
                 {
                     continue;
                 }
+                _ = clavesVistas.Add(grupo.Clave);
 
+                PlanGrupo plan = null;
                 CabPedidoVta destino = null;
                 bool reunido = false;
                 bool mantenerJuntoQuitado = false;
                 try
                 {
-                    if (ClienteExigeSuPedido(grupo.Empresa, grupo.Cliente))
+                    // Sugerencia 1522: la MISMA decisión que la vista previa (excluidos, P.O. obligatorio, sin IVA, destino).
+                    plan = Planificar(grupo, opciones);
+                    if (plan.MotivoSalto != null)
                     {
-                        Saltar(resultado, grupo, numeros, $"El cliente {grupo.Cliente} exige el número de pedido (P.O.) y estos pedidos de fin de mes no lo tienen: póngaselo y se facturarán por P.O.");
+                        Saltar(resultado.Saltados, grupo, numeros, plan.MotivoSalto);
                         continue;
                     }
-
-                    // Sin IVA el pedido se factura en la empresa espejo, previo traspaso; CrearFactura con el db compartido no
-                    // traspasa (eso lo hace el gestor de rutas) y además no se pueden mezclar en una factura con los que sí
-                    // llevan IVA. Se salta el grupo antes de tocar nada (ElegirDestino puede cambiar el contacto). NestoAPI#792:
-                    // los grupos son por IVA de cabecera, así que los del mismo cliente que sí llevan IVA se facturan aparte.
-                    List<int> sinIva = grupo.Pedidos
-                        .Where(p => Traspasos.ServicioTraspasoEmpresa.VaAEmpresaEspejo(p.IVA))
-                        .Select(p => p.Número)
-                        .ToList();
-                    if (sinIva.Any())
+                    if (confirmados != null)
                     {
-                        Saltar(resultado, grupo, numeros, $"Los pedidos {string.Join(", ", sinIva)} del cliente {grupo.Cliente} no tienen IVA (van a la empresa espejo): facture estos pedidos desde Nesto.");
-                        continue;
+                        string motivoConfirmacion = !confirmados.TryGetValue(grupo.Clave, out string huellaPrevia)
+                            ? MOTIVO_NO_CONFIRMADO
+                            : !string.Equals(huellaPrevia, plan.Huella, StringComparison.OrdinalIgnoreCase) ? MOTIVO_CAMBIADO : null;
+                        if (motivoConfirmacion != null)
+                        {
+                            plan.DeshacerContacto();
+                            Saltar(resultado.Saltados, grupo, numeros, motivoConfirmacion);
+                            continue;
+                        }
                     }
 
-                    destino = estrategia.ElegirDestino(grupo, fechaCorte);
-                    if (destino == null)
-                    {
-                        Saltar(resultado, grupo, numeros, $"Todos los pedidos del cliente {grupo.Cliente} tienen albaranes posteriores al {fechaCorte:dd/MM/yyyy}: no hay ningún pedido en el que reunir solo los de este mes. Facture los albaranes posteriores o hágalo a mano.");
-                        continue;
-                    }
-
-                    string contactoAnterior = destino.Contacto;
-                    // Lo que se mueve al destino (mismo criterio que el motor) y lo que el destino ya tenía en el corte.
-                    List<LinPedidoVta> lineasMovidas = grupo.Pedidos
-                        .Where(p => p.Número != destino.Número)
-                        .SelectMany(p => (p.LinPedidoVtas ?? new List<LinPedidoVta>()).Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte)))
-                        .ToList();
+                    destino = plan.Destino;
+                    List<LinPedidoVta> lineasMovidas = plan.LineasMovidas;
                     var anterior = new
                     {
                         Proceso = "Fin de mes (NestoAPI#727)",
                         FechaCorte = fechaCorte.ToString("yyyy-MM-dd"),
                         Empresa = grupo.Empresa,
                         Cliente = grupo.Cliente,
+                        // Sugerencia 1522: el contacto del grupo (null = junta todos sus contactos).
+                        ContactoGrupo = grupo.Contacto,
                         Pedidos = grupo.Pedidos.Select(p => new
                         {
                             Pedido = p.Número,
-                            Contacto = p.Número == destino.Número ? contactoAnterior?.Trim() : p.Contacto?.Trim(),
+                            Contacto = plan.ContactosAnteriores.TryGetValue(p.Número, out string c) ? c : p.Contacto?.Trim(),
                             LineasAlbaranHastaCorte = (p.LinPedidoVtas ?? new List<LinPedidoVta>())
                                 .Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte))
                                 .Select(l => l.Nº_Orden).ToList()
@@ -109,8 +132,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     };
                     // Si al destino le quedan líneas sin servir, no puede quedarse «agrupado»: CrearFactura lo facturaría a
                     // mitad de mes cuando se sirvan. Se le quita la marca después de facturar.
-                    bool destinoConPendientes = (destino.LinPedidoVtas ?? new List<LinPedidoVta>())
-                        .Any(l => l.Estado == Constantes.EstadosLineaVenta.PENDIENTE || l.Estado == Constantes.EstadosLineaVenta.EN_CURSO);
+                    bool destinoConPendientes = plan.DestinoConPendientes;
 
                     _ = motor.Agrupar(grupo.Pedidos, destino, fechaCorte);
 
@@ -171,6 +193,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     {
                         Empresa = factura.Empresa ?? grupo.Empresa,
                         Cliente = grupo.Cliente,
+                        Contacto = destino.Contacto?.Trim(),
+                        Clave = grupo.Clave,
                         PedidoDestino = destino.Número,
                         PedidosReunidos = numeros,
                         LineasMovidas = lineasMovidas.Count,
@@ -198,21 +222,287 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     {
                         Empresa = grupo.Empresa,
                         Cliente = grupo.Cliente,
+                        Contacto = grupo.Contacto,
+                        Clave = grupo.Clave,
                         PedidoDestino = reunido ? destino?.Número : null,
                         Mensaje = mensaje
                     });
                 }
             }
 
+            if (confirmados != null)
+            {
+                foreach (string clave in confirmados.Keys.Where(k => !clavesVistas.Contains(k)).OrderBy(k => k))
+                {
+                    resultado.Avisos.Add($"El grupo {clave} de la vista previa ya no está en el fin de mes (facturado, cambiado de periodo o sin albaranes en el corte): no se ha facturado nada de él.");
+                }
+            }
+
             return resultado;
         }
 
-        private static void Saltar(ResultadoFacturacionFinDeMes resultado, GrupoPedidosFinDeMes grupo, List<int> numeros, string motivo)
+        public PreviaFinDeMes Previa(OpcionesFinDeMes opciones)
         {
-            resultado.Saltados.Add(new ClienteFinDeMesSaltado
+            if (opciones == null)
+            {
+                throw new ArgumentNullException(nameof(opciones));
+            }
+            DateTime fechaCorte = opciones.FechaCorte.Date;
+            var previa = new PreviaFinDeMes { Empresa = opciones.Empresa, FechaCorte = fechaCorte };
+            string avisoPreferencias = AvisoPreferencias();
+            if (avisoPreferencias != null)
+            {
+                previa.Avisos.Add(avisoPreferencias);
+            }
+
+            foreach (GrupoPedidosFinDeMes grupo in estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList())
+            {
+                List<int> numeros = (grupo.Pedidos ?? new List<CabPedidoVta>()).Select(p => p.Número).ToList();
+                if (!numeros.Any())
+                {
+                    continue;
+                }
+                PlanGrupo plan = null;
+                try
+                {
+                    plan = Planificar(grupo, opciones);
+                    if (plan.MotivoSalto != null)
+                    {
+                        Saltar(previa.Saltados, grupo, numeros, plan.MotivoSalto);
+                        continue;
+                    }
+                    previa.Grupos.Add(ResumirGrupo(plan, fechaCorte));
+                }
+                catch (Exception ex)
+                {
+                    previa.Errores.Add(new ErrorFinDeMes
+                    {
+                        Empresa = grupo.Empresa,
+                        Cliente = grupo.Cliente,
+                        Contacto = grupo.Contacto,
+                        Clave = grupo.Clave,
+                        Mensaje = ex.Message
+                    });
+                }
+                finally
+                {
+                    // La previa no escribe: el contacto que ElegirDestino pone al destino (cliente que junta) se deshace.
+                    plan?.DeshacerContacto();
+                }
+            }
+
+            // Informativo: lo que el fin de mes no coge por llevar P.O. (va por «Agrupar por P.O.»).
+            var excluidos = new HashSet<string>(opciones.ClientesExcluidos ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (IGrouping<string, CabPedidoVta> porCliente in estrategia.PedidosConPO(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto)
+                .GroupBy(p => (p.Nº_Cliente ?? string.Empty).Trim())
+                .Where(g => !excluidos.Contains(g.Key))
+                .OrderBy(g => g.Key))
+            {
+                previa.Saltados.Add(new ClienteFinDeMesSaltado
+                {
+                    Empresa = (opciones.Empresa ?? string.Empty).Trim(),
+                    Cliente = porCliente.Key,
+                    Pedidos = porCliente.Select(p => p.Número).ToList(),
+                    Motivo = $"Con P.O. ({string.Join(", ", porCliente.Select(p => p.SuPedido.Trim()).Distinct())}): el fin de mes no los coge, van por «Agrupar por P.O.» (una factura por P.O.)."
+                });
+            }
+
+            previa.BaseImponible = previa.Grupos.Sum(g => g.BaseImponible);
+            previa.Total = previa.Grupos.Sum(g => g.Total);
+            return previa;
+        }
+
+        /// <summary>
+        /// Sugerencia 1522: lo que se decide de un grupo ANTES de tocar nada, común a la previa y a la ejecución. Puede cambiar en
+        /// memoria el contacto del destino (cliente que junta sus contactos: el principal); <see cref="PlanGrupo.DeshacerContacto"/> lo deshace.
+        /// </summary>
+        private PlanGrupo Planificar(GrupoPedidosFinDeMes grupo, OpcionesFinDeMes opciones)
+        {
+            DateTime fechaCorte = opciones.FechaCorte.Date;
+            var plan = new PlanGrupo { Grupo = grupo };
+            if (opciones.ClientesExcluidos != null
+                && opciones.ClientesExcluidos.Any(c => string.Equals((c ?? string.Empty).Trim(), grupo.Cliente, StringComparison.OrdinalIgnoreCase)))
+            {
+                plan.MotivoSalto = MOTIVO_EXCLUIDO;
+                return plan;
+            }
+
+            if (ClienteExigeSuPedido(grupo.Empresa, grupo.Cliente))
+            {
+                plan.MotivoSalto = $"El cliente {grupo.Cliente} exige el número de pedido (P.O.) y estos pedidos de fin de mes no lo tienen: póngaselo y se facturarán por P.O.";
+                return plan;
+            }
+
+            // Sin IVA el pedido se factura en la empresa espejo, previo traspaso; CrearFactura con el db compartido no
+            // traspasa (eso lo hace el gestor de rutas) y además no se pueden mezclar en una factura con los que sí
+            // llevan IVA. Se salta el grupo antes de tocar nada (ElegirDestino puede cambiar el contacto). NestoAPI#792:
+            // los grupos son por IVA de cabecera, así que los del mismo cliente que sí llevan IVA se facturan aparte.
+            List<int> sinIva = grupo.Pedidos
+                .Where(p => Traspasos.ServicioTraspasoEmpresa.VaAEmpresaEspejo(p.IVA))
+                .Select(p => p.Número)
+                .ToList();
+            if (sinIva.Any())
+            {
+                plan.MotivoSalto = $"Los pedidos {string.Join(", ", sinIva)} del cliente {grupo.Cliente} no tienen IVA (van a la empresa espejo): facture estos pedidos desde Nesto.";
+                return plan;
+            }
+
+            // Los contactos tal cual estaban (ElegirDestino puede poner el principal al destino de un cliente que junta).
+            Dictionary<int, string> crudos = grupo.Pedidos.GroupBy(p => p.Número).ToDictionary(g => g.Key, g => g.First().Contacto);
+            plan.ContactosAnteriores = crudos.ToDictionary(kv => kv.Key, kv => kv.Value?.Trim());
+            plan.Destino = estrategia.ElegirDestino(grupo, fechaCorte);
+            if (plan.Destino == null)
+            {
+                plan.MotivoSalto = $"Todos los pedidos del cliente {grupo.Cliente}{(grupo.Contacto == null ? string.Empty : $" (contacto {grupo.Contacto})")} tienen albaranes posteriores al {fechaCorte:dd/MM/yyyy}: no hay ningún pedido en el que reunir solo los de este mes. Facture los albaranes posteriores o hágalo a mano.";
+                return plan;
+            }
+            plan.ContactoDestinoOriginal = crudos.TryGetValue(plan.Destino.Número, out string crudo) ? crudo : plan.Destino.Contacto;
+            // Lo que se mueve al destino (mismo criterio que el motor).
+            plan.LineasMovidas = grupo.Pedidos
+                .Where(p => p.Número != plan.Destino.Número)
+                .SelectMany(p => (p.LinPedidoVtas ?? new List<LinPedidoVta>()).Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte)))
+                .ToList();
+            plan.DestinoConPendientes = (plan.Destino.LinPedidoVtas ?? new List<LinPedidoVta>())
+                .Any(l => l.Estado == Constantes.EstadosLineaVenta.PENDIENTE || l.Estado == Constantes.EstadosLineaVenta.EN_CURSO);
+            plan.Huella = CalcularHuella(grupo, plan.Destino, fechaCorte);
+            return plan;
+        }
+
+        /// <summary>
+        /// Sugerencia 1522: resumen de lo que se reúne (clave, destino, contacto de la factura y cada línea que entra con su
+        /// base imponible). Si cambia entre la previa y la ejecución, el grupo no se factura.
+        /// </summary>
+        internal static string CalcularHuella(GrupoPedidosFinDeMes grupo, CabPedidoVta destino, DateTime fechaCorte)
+        {
+            var texto = new StringBuilder();
+            _ = texto.Append(grupo.Clave).Append('#').Append(destino?.Número).Append('#').Append(destino?.Contacto?.Trim());
+            foreach (CabPedidoVta pedido in grupo.Pedidos.OrderBy(p => p.Número))
+            {
+                foreach (LinPedidoVta linea in (pedido.LinPedidoVtas ?? new List<LinPedidoVta>())
+                    .Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte))
+                    .OrderBy(l => l.Nº_Orden))
+                {
+                    _ = texto.Append(';').Append(pedido.Número).Append(':').Append(linea.Nº_Orden).Append(':')
+                        .Append(linea.Base_Imponible.ToString("0.00", CultureInfo.InvariantCulture));
+                }
+            }
+            using (SHA1 sha = SHA1.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(texto.ToString()));
+                return string.Concat(hash.Take(8).Select(b => b.ToString("x2")));
+            }
+        }
+
+        private GrupoPreviaFinDeMes ResumirGrupo(PlanGrupo plan, DateTime fechaCorte)
+        {
+            GrupoPedidosFinDeMes grupo = plan.Grupo;
+            CabPedidoVta destino = plan.Destino;
+            string contactoFactura = destino.Contacto?.Trim();
+            var resumen = new GrupoPreviaFinDeMes
+            {
+                Clave = grupo.Clave,
+                Huella = plan.Huella,
+                Empresa = grupo.Empresa,
+                Cliente = grupo.Cliente,
+                Contacto = contactoFactura,
+                JuntarContactos = grupo.JuntarContactos,
+                ContactosIncluidos = grupo.Pedidos.Select(p => plan.ContactosAnteriores.TryGetValue(p.Número, out string c) ? c : p.Contacto?.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c).ToList(),
+                IVA = grupo.IVA,
+                PedidoDestino = destino.Número,
+                FormaPago = destino.Forma_Pago?.Trim(),
+                PlazosPago = destino.PlazosPago?.Trim()
+            };
+            foreach (CabPedidoVta pedido in grupo.Pedidos.OrderBy(p => p.Número))
+            {
+                List<LinPedidoVta> lineas = (pedido.LinPedidoVtas ?? new List<LinPedidoVta>())
+                    .Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte))
+                    .ToList();
+                resumen.Pedidos.Add(new PedidoPreviaFinDeMes
+                {
+                    Pedido = pedido.Número,
+                    Contacto = plan.ContactosAnteriores.TryGetValue(pedido.Número, out string c) ? c : pedido.Contacto?.Trim(),
+                    Albaranes = lineas.Where(l => l.Nº_Albarán.HasValue).Select(l => l.Nº_Albarán.Value).Distinct().OrderBy(n => n).ToList(),
+                    Lineas = lineas.Count,
+                    BaseImponible = lineas.Sum(l => l.Base_Imponible),
+                    Total = lineas.Sum(l => l.Total)
+                });
+            }
+            resumen.BaseImponible = resumen.Pedidos.Sum(p => p.BaseImponible);
+            resumen.Total = resumen.Pedidos.Sum(p => p.Total);
+
+            Cliente ficha = db.Clientes
+                .Where(f => f.Empresa == grupo.Empresa && f.Nº_Cliente == grupo.Cliente)
+                .ToList()
+                .FirstOrDefault(f => string.Equals((f.Contacto ?? string.Empty).Trim(), contactoFactura ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+            if (ficha != null)
+            {
+                resumen.Nombre = ficha.Nombre?.Trim();
+                resumen.Direccion = ficha.Dirección?.Trim();
+                resumen.CodigoPostal = ficha.CodPostal?.Trim();
+                resumen.Poblacion = ficha.Población?.Trim();
+                resumen.Provincia = ficha.Provincia?.Trim();
+            }
+
+            var avisos = new List<string>();
+            if (plan.ContactoDestinoOriginal != null
+                && !string.Equals(plan.ContactoDestinoOriginal.Trim(), contactoFactura, StringComparison.OrdinalIgnoreCase))
+            {
+                avisos.Add($"La factura sale a nombre del contacto {contactoFactura} (la ficha principal), no del {plan.ContactoDestinoOriginal.Trim()} del pedido {destino.Número}; cada línea conserva su contacto.");
+            }
+            if (plan.DestinoConPendientes)
+            {
+                avisos.Add($"Al pedido {destino.Número} le quedan líneas sin servir: no entran en esta factura y se quedan en el pedido.");
+            }
+            if (ficha == null)
+            {
+                avisos.Add($"No se encuentra la ficha {grupo.Cliente}/{contactoFactura}.");
+            }
+            resumen.Aviso = avisos.Any() ? string.Join(" ", avisos) : null;
+            return resumen;
+        }
+
+        private string AvisoPreferencias()
+        {
+            try
+            {
+                return estrategia.PreferenciasDisponibles ? null : RepositorioClientesFinDeMesSql.MOTIVO_SIN_TABLA;
+            }
+            catch
+            {
+                return RepositorioClientesFinDeMesSql.MOTIVO_SIN_TABLA;
+            }
+        }
+
+        private sealed class PlanGrupo
+        {
+            public GrupoPedidosFinDeMes Grupo { get; set; }
+            public string MotivoSalto { get; set; }
+            public CabPedidoVta Destino { get; set; }
+            /// <summary>El contacto de cabecera del destino antes de ElegirDestino (tal cual, con su relleno).</summary>
+            public string ContactoDestinoOriginal { get; set; }
+            public Dictionary<int, string> ContactosAnteriores { get; set; } = new Dictionary<int, string>();
+            public List<LinPedidoVta> LineasMovidas { get; set; } = new List<LinPedidoVta>();
+            public bool DestinoConPendientes { get; set; }
+            public string Huella { get; set; }
+
+            public void DeshacerContacto()
+            {
+                if (Destino != null && ContactoDestinoOriginal != null && !string.Equals(Destino.Contacto, ContactoDestinoOriginal, StringComparison.Ordinal))
+                {
+                    Destino.Contacto = ContactoDestinoOriginal;
+                }
+            }
+        }
+
+        private static void Saltar(IList<ClienteFinDeMesSaltado> saltados, GrupoPedidosFinDeMes grupo, List<int> numeros, string motivo)
+        {
+            saltados.Add(new ClienteFinDeMesSaltado
             {
                 Empresa = grupo.Empresa,
                 Cliente = grupo.Cliente,
+                Contacto = grupo.Contacto,
+                Clave = grupo.Clave,
                 Pedidos = numeros,
                 Motivo = motivo
             });

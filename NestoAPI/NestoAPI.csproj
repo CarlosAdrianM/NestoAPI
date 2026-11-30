@@ -1252,6 +1252,7 @@
     <Compile Include="Infraestructure\Facturas\Agrupacion\GrupoPedidosFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\IEstrategiaAgrupacionFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\EstrategiaAgrupacionFinDeMes.cs" />
+    <Compile Include="Infraestructure\Facturas\Agrupacion\RepositorioClientesFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ResultadoFacturacionFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\IServicioFacturarFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ServicioFacturarFinDeMes.cs" />

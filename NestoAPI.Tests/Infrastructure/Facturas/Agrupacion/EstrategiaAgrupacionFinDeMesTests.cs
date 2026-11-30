@@ -27,7 +27,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
         public void Setup()
         {
             db = A.Fake<NVEntities>();
-            estrategia = new EstrategiaAgrupacionFinDeMes(db);
+            // Sugerencia 1522: estos tests son del modo «juntar contactos» (el de #727); el de por contacto, en FinDeMesPorContactoTests.
+            estrategia = new EstrategiaAgrupacionFinDeMes(db, Preferencias("CLI-1", "CLI-2", "31367"));
             ConfigurarClientes();
         }
 
@@ -273,7 +274,17 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
 
         private GrupoPedidosFinDeMes Grupo(params CabPedidoVta[] pedidos)
         {
-            return new GrupoPedidosFinDeMes { Empresa = "1", Cliente = "CLI-1", IVA = "G21", Pedidos = pedidos.ToList() };
+            return new GrupoPedidosFinDeMes { Empresa = "1", Cliente = "CLI-1", IVA = "G21", JuntarContactos = true, Pedidos = pedidos.ToList() };
+        }
+
+        /// <summary>Sugerencia 1522: preferencias falsas: estos clientes juntan sus contactos; los demás, una factura por contacto.</summary>
+        internal static IRepositorioClientesFinDeMes Preferencias(params string[] clientesQueJuntan)
+        {
+            IRepositorioClientesFinDeMes repositorio = A.Fake<IRepositorioClientesFinDeMes>();
+            A.CallTo(() => repositorio.TablaExiste()).Returns(true);
+            A.CallTo(() => repositorio.ClientesQueJuntanContactos(A<string>._))
+                .ReturnsLazily(() => new HashSet<string>(clientesQueJuntan, StringComparer.OrdinalIgnoreCase));
+            return repositorio;
         }
 
         private void ConfigurarCabPedidos(params CabPedidoVta[] pedidos)
