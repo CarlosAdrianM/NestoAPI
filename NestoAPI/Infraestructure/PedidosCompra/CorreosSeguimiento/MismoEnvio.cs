@@ -78,8 +78,14 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             }
         }
 
+        /// <summary>
+        /// ¿Cuenta este correo para los envíos? Ni las salidas nuestras ni, desde el 30/11/26, lo que manda el propio Nesto
+        /// (<see cref="CorreoDelSistema.EsFila"/>: así un aviso nuestro guardado antes, como el Id 46, deja de mezclarse con el envío de verdad).
+        /// </summary>
+        public static bool Cuenta(CorreoSeguimientoFila fila) => fila != null && fila.EsSalidaNuestra != true && !CorreoDelSistema.EsFila(fila);
+
         public static bool Comparten(CorreoSeguimientoFila a, CorreoSeguimientoFila b) =>
-            a != null && b != null && a.EsSalidaNuestra != true && b.EsSalidaNuestra != true
+            Cuenta(a) && Cuenta(b)
             && Math.Abs((a.Recibido - b.Recibido).TotalDays) < DIAS && Codigos(a).Overlaps(Codigos(b));
 
         /// <summary>Los correos del envío de <paramref name="fila"/> (ella incluida), de entre <paramref name="todos"/>.</summary>
@@ -90,7 +96,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 return new List<CorreoSeguimientoFila>();
             }
             List<CorreoSeguimientoFila> lista = (todos ?? Enumerable.Empty<CorreoSeguimientoFila>())
-                .Where(f => f != null && f.EsSalidaNuestra != true && (fila.Id <= 0 || f.Id != fila.Id)).ToList();
+                .Where(f => Cuenta(f) && (fila.Id <= 0 || f.Id != fila.Id)).ToList();
             var codigos = lista.ToDictionary(f => f, Codigos);
             var grupo = new List<CorreoSeguimientoFila> { fila };
             var porCodigos = new Dictionary<CorreoSeguimientoFila, HashSet<string>> { [fila] = Codigos(fila) };
@@ -113,7 +119,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public static List<List<CorreoSeguimientoFila>> Agrupar(IEnumerable<CorreoSeguimientoFila> todos)
         {
             List<CorreoSeguimientoFila> lista = (todos ?? Enumerable.Empty<CorreoSeguimientoFila>())
-                .Where(f => f != null && f.EsSalidaNuestra != true).OrderBy(f => f.Recibido).ThenBy(f => f.Id).ToList();
+                .Where(Cuenta).OrderBy(f => f.Recibido).ThenBy(f => f.Id).ToList();
             var vistos = new HashSet<CorreoSeguimientoFila>();
             var grupos = new List<List<CorreoSeguimientoFila>>();
             foreach (CorreoSeguimientoFila fila in lista)
@@ -146,7 +152,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         {
             var decision = new DecisionEnvio
             {
-                Correos = (grupo ?? Enumerable.Empty<CorreoSeguimientoFila>()).Where(f => f != null && f.EsSalidaNuestra != true).ToList()
+                Correos = (grupo ?? Enumerable.Empty<CorreoSeguimientoFila>()).Where(Cuenta).ToList()
             };
             decision.EntregaEstimadaDia = decision.Correos.Where(f => f.EntregaEstimadaDia.HasValue).Select(f => (DateTime?)f.EntregaEstimadaDia.Value.Date).Max();
             decision.Avisado = decision.Correos.Any(f => f.AvisadoPorAsignar.HasValue);
@@ -196,9 +202,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
     {
         /// <param name="enAire">Los pedidos en el aire de ahora; null = no se sabe (no se aplica el punto c).</param>
         /// <returns>Por qué ya no está pendiente, de usted; null si sigue por asignar.</returns>
-        public static string Motivo(IEnumerable<CorreoSeguimientoFila> grupo, IEnumerable<PedidoCompraEnAire> enAire)
+        /// <param name="remitenteIgnorado">30/11/26: los remitentes marcados «Ignorar» (su descarte se respeta siempre); null = no se mira.</param>
+        public static string Motivo(IEnumerable<CorreoSeguimientoFila> grupo, IEnumerable<PedidoCompraEnAire> enAire, Func<string, bool> remitenteIgnorado = null)
         {
-            List<CorreoSeguimientoFila> correos = (grupo ?? Enumerable.Empty<CorreoSeguimientoFila>()).Where(f => f != null && f.EsSalidaNuestra != true).ToList();
+            List<CorreoSeguimientoFila> correos = (grupo ?? Enumerable.Empty<CorreoSeguimientoFila>()).Where(MismoEnvio.Cuenta).ToList();
             if (!correos.Any())
             {
                 return null;
@@ -208,7 +215,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 return $"El envío ya está asignado al pedido de compra {aplicado.PedidoAplicado}.";
             }
-            if (correos.Any(f => f.Descartado == true))
+            // 30/11/26: un descarte con pedidos del proveedor creados DESPUÉS (ReglaDescarteEnvio) no lo saca de la lista: vuelve con su nota
+            if (correos.Any(f => f.Descartado == true)
+                && ReglaDescarteEnvio.Decidir(MismoEnvio.Decidir(correos), enAire, remitenteIgnorado).Decision == DecisionDescarteEnvio.Respetar)
             {
                 return "El envío ya está descartado: no es de ninguna compra.";
             }

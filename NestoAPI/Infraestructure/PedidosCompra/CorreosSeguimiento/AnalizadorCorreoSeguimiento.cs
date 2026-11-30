@@ -45,6 +45,56 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         }
     }
 
+    /// <summary>
+    /// 30/11/26 (caso Id 46: el aviso de fechas vencidas de #865, de nesto@, citaba «DHL lo tiene en camino (expedición 4313144860…)»; el lector
+    /// sacó el código, lo juntó por mismo envío con el correo de DHL aplicado al 220993 y le puso el 02/12, pisando el 30/11 que el job de
+    /// vencidas acababa de poner): ¿es un correo que manda el PROPIO Nesto? Lo que mandamos nosotros nunca es un seguimiento: ni se guarda, ni
+    /// se apunta como sin reconocer, ni pone fechas. Es nuestro si lo manda <see cref="REMITENTE"/> (directo o como remitente original del
+    /// último reenvío: alguien de Compras que reenvía nuestro aviso) o si el asunto es el de un aviso nuestro a Compras (<see cref="ASUNTOS"/>,
+    /// también con «RE:/RV:/FW:» delante). El dominio nuevavision.es NO: las personas de Compras reenvían desde sus direcciones los avisos de
+    /// las agencias y eso sigue valiendo. PURA.
+    /// </summary>
+    public static class CorreoDelSistema
+    {
+        /// <summary>La dirección desde la que Nesto manda sus avisos (los jobs, el reenvío de #865, las fichas…).</summary>
+        public const string REMITENTE = "nesto@nuevavision.es";
+        /// <summary>El asunto del aviso de fechas de recepción vencidas (#865, ProveedorVencido), sin la fecha.</summary>
+        public const string ASUNTO_FECHAS_VENCIDAS = "Pedidos a proveedor con la fecha prevista vencida";
+
+        /// <summary>Principios de asunto de nuestros avisos que llegan al buzón de Compras.</summary>
+        public static readonly IReadOnlyList<string> ASUNTOS = new[] { ASUNTO_FECHAS_VENCIDAS };
+
+        private static readonly System.Text.RegularExpressions.Regex PrefijosRespuesta = new System.Text.RegularExpressions.Regex(
+            @"^\s*(?:(?:re|rv|fw|fwd|reenv|tr)\s*:\s*)+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        public static bool Es(CorreoCompras correo, IReadOnlyList<string> remitentesOriginales = null)
+        {
+            if (correo == null)
+            {
+                return false;
+            }
+            if (EsRemitente(correo.RemitenteDireccion))
+            {
+                return true;
+            }
+            List<string> originales = (remitentesOriginales ?? TextoCorreo.RemitentesOriginales(correo.Texto)).ToList();
+            if (originales.Any() && EsRemitente(originales[0]))
+            {
+                return true;
+            }
+            string asunto = PrefijosRespuesta.Replace(correo.Asunto ?? string.Empty, string.Empty).Trim();
+            return ASUNTOS.Any(a => asunto.StartsWith(a, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Lo mismo sobre un correo YA guardado (por su remitente y su asunto: el cuerpo no se guarda).</summary>
+        public static bool EsFila(CorreoSeguimientoFila fila) =>
+            fila != null && (EsRemitente(fila.RemitenteDireccion)
+                || ASUNTOS.Any(a => PrefijosRespuesta.Replace(fila.Asunto ?? string.Empty, string.Empty).Trim().StartsWith(a, StringComparison.OrdinalIgnoreCase)));
+
+        private static bool EsRemitente(string direccion) =>
+            string.Equals(direccion?.Trim(), REMITENTE, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>NestoAPI#857: lo que se ha sacado de un correo.</summary>
     public class AnalisisCorreoSeguimiento
     {
@@ -78,12 +128,19 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// seguimiento, su fecha aplicada no cuenta como «seguimiento de la agencia» en la certeza (#853): queda Aproximada.
         /// </summary>
         public bool AvisoProveedor { get; set; }
+        /// <summary>30/11/26: lo manda el propio Nesto (<see cref="CorreoDelSistema"/>): no se guarda ni se apunta.</summary>
+        public bool DelSistema { get; set; }
         /// <summary>NestoAPI#857e: de un remitente marcado como «Ignorar»: no se guarda.</summary>
         public bool Ignorado { get; set; }
         /// <summary>NestoAPI#857e: lo había captado solo el genérico, pero es un boletín comercial: no se guarda.</summary>
         public bool DescartadoPorBoletin { get; set; }
         /// <summary>NestoAPI#857f: el estado del envío según la propia agencia (solo en sus correos); null si no lo dice.</summary>
         public EstadoEnvioAgencia? EstadoEnvio { get; set; }
+        /// <summary>
+        /// 30/11/26: la agencia intentó entregarlo y no pudo (día y motivo); null si no lo dice. El nuevo día previsto (la entrega estimada)
+        /// lo pone el servicio con el calendario de Algete (<see cref="ReglaIntentoEntregaFallido.Completar"/>): el análisis es puro.
+        /// </summary>
+        public IntentoEntregaFallido IntentoFallido { get; set; }
         /// <summary>NestoAPI#857f: de dónde sale <see cref="EntregaEstimada"/> (<see cref="OrigenEntregaCorreo"/>); null sin entrega.</summary>
         public string OrigenEntrega { get; set; }
         /// <summary>NestoAPI#857f (nivel 1): el formato de aviso del proveedor que lo ha leído (null si es de una agencia). No se guarda.</summary>
@@ -139,6 +196,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             }
             generica = generica ?? AgenciasEntradaRegistradas.Generica;
             analisis.RemitentesOriginales = TextoCorreo.RemitentesOriginales(correo.Texto);
+            // 30/11/26 (Id 46): lo que manda el propio Nesto (el aviso de fechas vencidas cita expediciones) no es un seguimiento
+            if (CorreoDelSistema.Es(correo, analisis.RemitentesOriginales))
+            {
+                analisis.DelSistema = true;
+                return analisis;
+            }
             var direcciones = new List<string>();
             if (!string.IsNullOrWhiteSpace(correo.RemitenteDireccion))
             {
@@ -285,6 +348,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 noticia = noticia ?? agencia.LeerEntrega(correo);
                 analisis.EstadoEnvio = noticia?.Estado;
+                analisis.IntentoFallido = noticia?.Estado == EstadoEnvioAgencia.IntentoFallido ? noticia.IntentoFallido : null;
                 analisis.EntregaEstimada = noticia?.Estado == EstadoEnvioAgencia.Entregado ? null : noticia?.Entrega;
                 analisis.OrigenEntrega = analisis.EntregaEstimada != null ? OrigenEntregaCorreo.AGENCIA : null;
                 return;

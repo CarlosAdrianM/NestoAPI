@@ -53,6 +53,21 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public List<LineaCasadaAviso> LineasCasadas { get; set; }
         /// <summary>NestoAPI#897: por qué se eligió el pedido (control de pendientes), para el rastro; null si no hay nada que decir.</summary>
         public string PorQuePedido { get; set; }
+        /// <summary>
+        /// 30/11/26: la fecha del envío sale de un INTENTO DE ENTREGA FALLIDO (<see cref="ReglaIntentoEntregaFallido"/>): una línea solo se
+        /// retrasa si su fecha de ahora es una de estas (las que puso el propio envío en ese pedido); las demás se respetan. Null = lo de
+        /// siempre (se pone la fecha a todas las que cambian).
+        /// </summary>
+        public List<DateTime> SoloRetrasarFechasDelEnvio { get; set; }
+        /// <summary>30/11/26: el intento fallido que manda (para el rastro): su correo, el día del intento y el motivo.</summary>
+        public int? CorreoIntentoFallido { get; set; }
+        public DateTime? IntentoFallidoDia { get; set; }
+        public string MotivoIntentoFallido { get; set; }
+        /// <summary>
+        /// 30/11/26: el envío estaba descartado y se le quita el descarte porque hoy es evidente de qué pedido es (<see cref="ReglaDescarteEnvio"/>):
+        /// desde cuándo, por quién y por qué. Null = no estaba descartado (o se asigna a mano).
+        /// </summary>
+        public string DescarteQuitado { get; set; }
     }
 
     public enum EstadoAplicacionFecha
@@ -78,6 +93,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// <summary>A qué pedido estaba aplicado antes el correo (al reasignar o si ya lo estaba).</summary>
         public string EmpresaAnterior { get; set; }
         public int? PedidoAnterior { get; set; }
+        /// <summary>30/11/26: con un intento fallido, las líneas que tenían otra fecha y NO se han retrasado (no la puso este envío).</summary>
+        public List<LineaCompraCorreo> LineasRespetadas { get; set; } = new List<LineaCompraCorreo>();
     }
 
     /// <summary>
@@ -177,9 +194,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// correo más reciente. La misma para todos sus correos. Caso real 13/11/26 (Weelko): con la más tardía de todos los correos
         /// salía el 16/11 de UPS aunque luego lo reprogramó al 13/11 y entregó ese día.
         /// </summary>
-        public static DateTime Calcular(IEnumerable<CorreoSeguimientoFila> envio, DateTime hoy, Func<DateTime, bool> esFestivo = null)
+        /// <param name="diaAunAbierto">30/11/26: si un día sigue abierto para el almacén (<see cref="ReglaIntentoEntregaFallido.DiaAunAbierto"/>);
+        /// null = ninguno (un «hoy» posterior a un intento fallido no lo corrige).</param>
+        public static DateTime Calcular(IEnumerable<CorreoSeguimientoFila> envio, DateTime hoy, Func<DateTime, bool> esFestivo = null,
+            Func<DateTime, bool> diaAunAbierto = null)
         {
-            DateTime? dia = DiaDeLlegada(envio, esFestivo);
+            DateTime? dia = DiaDeLlegada(envio, esFestivo, diaAunAbierto);
             return !dia.HasValue || dia.Value < hoy.Date ? hoy.Date : dia.Value;
         }
 
@@ -187,7 +207,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// NestoAPI#865: el día de llegada que dicen los correos del envío SIN el suelo de hoy (puede ser pasado: la fecha vencida
         /// recalculada lo trata entonces como «sin noticias»). Null sin correos. Las mismas reglas que <see cref="Calcular(IEnumerable{CorreoSeguimientoFila}, DateTime)"/>.
         /// </summary>
-        public static DateTime? DiaDeLlegada(IEnumerable<CorreoSeguimientoFila> envio, Func<DateTime, bool> esFestivo = null)
+        public static DateTime? DiaDeLlegada(IEnumerable<CorreoSeguimientoFila> envio, Func<DateTime, bool> esFestivo = null,
+            Func<DateTime, bool> diaAunAbierto = null)
         {
             List<CorreoSeguimientoFila> correos = (envio ?? Enumerable.Empty<CorreoSeguimientoFila>()).Where(f => f != null).ToList();
             CorreoSeguimientoFila ultimo = correos.OrderByDescending(f => f.Recibido).ThenByDescending(f => f.Id).FirstOrDefault();
@@ -195,7 +216,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 return null;
             }
-            return LlegadaDelEnvio(correos) ?? PlazoAgenciaEntrada.DiaDeLlegada(ultimo.Recibido, ultimo.Agencia, esFestivo);
+            return LlegadaDelEnvio(correos, diaAunAbierto) ?? PlazoAgenciaEntrada.DiaDeLlegada(ultimo.Recibido, ultimo.Agencia, esFestivo);
         }
 
         public const string ORIGEN_ENTREGADO = "Entregado";
@@ -205,16 +226,17 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// NestoAPI#857f: de dónde sale la fecha del envío, para el rastro: «Entregado» (algún bulto entregado manda), «Agencia»/«Consulta» (lo
         /// dice la agencia), «Proveedor» (su aviso), o «Horas» (recibido + 24/48 h). Las mismas reglas que <see cref="DiaDeLlegada"/>.
         /// </summary>
-        public static string Origen(IEnumerable<CorreoSeguimientoFila> envio)
+        /// <remarks>30/11/26: «IntentoFallido» (<see cref="ReglaIntentoEntregaFallido.ORIGEN"/>) si manda el nuevo intento de un intento fallido.</remarks>
+        public static string Origen(IEnumerable<CorreoSeguimientoFila> envio, Func<DateTime, bool> diaAunAbierto = null)
         {
             List<CorreoSeguimientoFila> correos = (envio ?? Enumerable.Empty<CorreoSeguimientoFila>()).Where(f => f != null).ToList();
-            List<(DateTime Dia, string Origen)> bultos = Bultos(correos).Select(LlegadaYOrigenDelBulto).Where(b => b.HasValue).Select(b => b.Value).ToList();
+            List<(DateTime Dia, string Origen)> bultos = Bultos(correos).Select(b => LlegadaYOrigenDelBulto(b, diaAunAbierto)).Where(b => b.HasValue).Select(b => b.Value).ToList();
             return bultos.Any() ? bultos.OrderByDescending(b => b.Dia).First().Origen : ORIGEN_HORAS;
         }
 
         /// <summary>El día que llega el último bulto con fecha, o null si ningún bulto la tiene. PURA.</summary>
-        internal static DateTime? LlegadaDelEnvio(IEnumerable<CorreoSeguimientoFila> correos) =>
-            Bultos(correos).Select(LlegadaYOrigenDelBulto).Where(d => d.HasValue).Select(d => (DateTime?)d.Value.Dia).Max();
+        internal static DateTime? LlegadaDelEnvio(IEnumerable<CorreoSeguimientoFila> correos, Func<DateTime, bool> diaAunAbierto = null) =>
+            Bultos(correos).Select(b => LlegadaYOrigenDelBulto(b, diaAunAbierto)).Where(d => d.HasValue).Select(d => (DateTime?)d.Value.Dia).Max();
 
         /// <summary>Los correos por bulto (código); un correo sin código es su propio bulto.</summary>
         private static IEnumerable<List<CorreoSeguimientoFila>> Bultos(IEnumerable<CorreoSeguimientoFila> correos)
@@ -243,22 +265,39 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// Un bulto: entregado → el día de la entrega; si no, NestoAPI#857f, la entrega estimada del último correo DE LA AGENCIA que la dé
         /// (su correo o su consulta: <see cref="OrigenEntregaCorreo.Prioridad"/>) y, si la agencia no ha dicho ninguna, la del último que la dé
         /// (el aviso del proveedor, o correos de antes de #857f sin origen); si ninguno, null.
+        /// 30/11/26: tras un intento fallido, un correo posterior que dé un día anterior al nuevo intento no lo corrige salvo que ese día siga
+        /// abierto (<see cref="ReglaIntentoEntregaFallido.PuedeCorregirlo"/>).
         /// </summary>
-        private static (DateTime Dia, string Origen)? LlegadaYOrigenDelBulto(List<CorreoSeguimientoFila> correos)
+        private static (DateTime Dia, string Origen)? LlegadaYOrigenDelBulto(List<CorreoSeguimientoFila> correos, Func<DateTime, bool> diaAunAbierto)
         {
             CorreoSeguimientoFila entregado = correos.Where(EntregaConfirmadaCorreo.Es).OrderBy(f => f.Recibido).FirstOrDefault();
             if (entregado != null)
             {
                 return (entregado.Recibido.Date, ORIGEN_ENTREGADO);
             }
+            Func<CorreoSeguimientoFila, DateTime> cuando = f => f.EntregaConsultadaEl.HasValue && f.EntregaConsultadaEl > f.Recibido ? f.EntregaConsultadaEl.Value : f.Recibido;
             CorreoSeguimientoFila mejor = correos.Where(f => f.EntregaEstimadaDia.HasValue)
                 .OrderByDescending(f => OrigenEntregaCorreo.Prioridad(f.OrigenEntrega))
-                .ThenByDescending(f => f.EntregaConsultadaEl.HasValue && f.EntregaConsultadaEl > f.Recibido ? f.EntregaConsultadaEl.Value : f.Recibido)
+                .ThenByDescending(cuando)
                 .ThenByDescending(f => f.Id)
                 .FirstOrDefault();
             if (mejor == null)
             {
                 return null;
+            }
+            // 30/11/26 (PV26-58844: «no hemos podido entregar» a las 16:57 y «será entregado hoy» a las 17:04): el último intento fallido de
+            // antes del que manda sigue mandando si el posterior da un día anterior a su nuevo intento que ya no está abierto
+            CorreoSeguimientoFila fallido = correos.Where(f => f != mejor && ReglaIntentoEntregaFallido.Es(f) && f.EntregaEstimadaDia.HasValue
+                    && OrigenEntregaCorreo.Prioridad(f.OrigenEntrega) >= OrigenEntregaCorreo.Prioridad(mejor.OrigenEntrega) && cuando(f) <= cuando(mejor))
+                .OrderByDescending(cuando).ThenByDescending(f => f.Id)
+                .FirstOrDefault();
+            if (fallido != null && !ReglaIntentoEntregaFallido.PuedeCorregirlo(mejor, fallido, diaAunAbierto))
+            {
+                mejor = fallido;
+            }
+            if (ReglaIntentoEntregaFallido.Es(mejor))
+            {
+                return (mejor.EntregaEstimadaDia.Value.Date, ReglaIntentoEntregaFallido.ORIGEN);
             }
             return (mejor.EntregaEstimadaDia.Value.Date, string.IsNullOrWhiteSpace(mejor.OrigenEntrega) ? OrigenEntregaCorreo.PROVEEDOR : mejor.OrigenEntrega);
         }
@@ -324,6 +363,20 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
     public static class RastroAplicacionFecha
     {
         public const string TABLA = "CompraFechaPorCorreo";
+        /// <summary>30/11/26: un correo descartado que se asigna porque hoy es evidente de qué pedido es (siempre, cambie o no alguna fecha).</summary>
+        public const string TABLA_DESCARTE_QUITADO = "CompraCorreoDescarteQuitado";
+
+        public static string AnteriorDescarte(PeticionAplicacionFecha peticion) => JsonConvert.SerializeObject(new { peticion.CorreoId, Descartado = true });
+
+        public static string NuevoDescarte(PeticionAplicacionFecha peticion) => JsonConvert.SerializeObject(new
+        {
+            peticion.CorreoId,
+            peticion.Empresa,
+            peticion.Pedido,
+            FechaRecepcion = peticion.Fecha.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            peticion.AplicadoPor,
+            peticion.DescarteQuitado
+        });
 
         public static string Anterior(PeticionAplicacionFecha peticion, IEnumerable<LineaCompraCorreo> cambian) => JsonConvert.SerializeObject(new
         {
@@ -356,7 +409,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 .Select(l => new { l.NumeroOrden, l.Producto, l.ReferenciaProveedor, l.Unidades, Pendiente = l.Cantidad, Parcial = l.Parcial ? true : (bool?)null }),
             EnvioParcial = peticion.Ordenes != null && (peticion.LineasCasadas ?? new List<LineaCasadaAviso>()).Any(l => l.Parcial) ? true : (bool?)null,
             ReasignadoDe = pedidoAnterior.HasValue ? AsignadorPedidosCompra.Clave(empresaAnterior, pedidoAnterior.Value) : null,
-            peticion.PorQuePedido
+            peticion.PorQuePedido,
+            peticion.DescarteQuitado,
+            // 30/11/26: el intento de entrega fallido que manda (solo retrasa lo que puso su propio envío)
+            IntentoFallido = peticion.SoloRetrasarFechasDelEnvio == null ? null : new
+            {
+                Correo = peticion.CorreoIntentoFallido,
+                Dia = peticion.IntentoFallidoDia?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Motivo = peticion.MotivoIntentoFallido,
+                FechasDelEnvio = peticion.SoloRetrasarFechasDelEnvio.Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToList()
+            }
         });
     }
 

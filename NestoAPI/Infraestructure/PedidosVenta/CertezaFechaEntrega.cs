@@ -172,7 +172,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         internal const string SQL_CORREOS_APLICADOS = @"
 SELECT RTRIM(c.EmpresaAplicada), c.PedidoAplicado, CAST(c.FechaRecepcionAplicada AS datetime), RTRIM(c.Agencia), c.AplicadoEl, {1}, {2}
 FROM dbo.ComprasCorreosSeguimiento c WITH (NOLOCK)
-WHERE c.PedidoAplicado IN ({0}) AND ISNULL(c.Descartado, 0) = 0 AND c.FechaRecepcionAplicada IS NOT NULL";
+WHERE c.PedidoAplicado IN ({0}) AND ISNULL(c.Descartado, 0) = 0 AND c.FechaRecepcionAplicada IS NOT NULL
+  AND ISNULL(c.RemitenteDireccion, N'') <> N'" + NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento.CorreoDelSistema.REMITENTE + "'"; // 30/11/26: lo nuestro no es seguimiento
         internal const string SIN_SEGUIMIENTO_AVISO = "CAST(CASE WHEN ISNULL(c.AvisoProveedor, 0) = 1 AND c.Codigo IS NULL AND c.Url IS NULL THEN 1 ELSE 0 END AS bit)";
         internal const string SIN_SEGUIMIENTO_NUNCA = "CAST(0 AS bit)";
         internal const string SQL_EXISTE_AVISO = "SELECT CASE WHEN COL_LENGTH('dbo.ComprasCorreosSeguimiento', 'AvisoProveedor') IS NULL THEN 0 ELSE 1 END";

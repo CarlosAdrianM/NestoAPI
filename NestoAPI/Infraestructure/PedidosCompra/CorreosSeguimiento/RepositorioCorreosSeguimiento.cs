@@ -84,6 +84,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public string LineasAviso { get; set; }
         /// <summary>20/11/26 (Scripts/Issue857h): las líneas a las que se puso la fecha (JSON de <see cref="LineaCasadaAviso"/>); null = todo el pedido.</summary>
         public string LineasAplicadas { get; set; }
+        /// <summary>
+        /// 30/11/26 (Scripts/Issue857k): con EstadoEnvio «IntentoFallido», el día que la agencia intentó entregarlo y el motivo que da
+        /// («AUSENCIA»); null = no es un intento fallido, correo de antes o sin las columnas. El nuevo intento va en EntregaEstimadaDia.
+        /// </summary>
+        public DateTime? IntentoFallidoDia { get; set; }
+        public string MotivoIntentoFallido { get; set; }
     }
 
     public interface IRepositorioCorreosSeguimiento
@@ -229,15 +235,24 @@ WHERE NOT EXISTS (SELECT 1 FROM dbo.ComprasCorreosSeguimiento WITH (UPDLOCK, HOL
         /// paquete de Issue857d).
         /// </summary>
         internal static string SqlInsertar(bool conAdjuntos, bool conEntrega, bool conAplicacion = false, bool conAvisos = false, bool conEstado = false,
-            bool conLineas = false) => string.Format(SQL_INSERTAR_BASE,
+            bool conLineas = false, bool conIntento = false) => string.Format(SQL_INSERTAR_BASE,
             (conAdjuntos ? ", " + COLUMNAS_ADJUNTOS : string.Empty) + (conEntrega ? ", " + COLUMNAS_ENTREGA : string.Empty)
                 + (conAplicacion ? ", RemitentePaquete" : string.Empty) + (conAvisos ? ", " + COLUMNAS_AVISOS : string.Empty)
-                + (conEstado ? ", EstadoEnvio, OrigenEntrega" : string.Empty) + (conLineas ? ", LineasAviso" : string.Empty),
+                + (conEstado ? ", EstadoEnvio, OrigenEntrega" : string.Empty) + (conLineas ? ", LineasAviso" : string.Empty)
+                + (conIntento ? ", " + COLUMNAS_INTENTO : string.Empty),
             (conAdjuntos ? ", @numAdjuntos, @adjuntos" : string.Empty)
                 + (conEntrega ? ", @entregaDia, @entregaDesde, @entregaHasta, @disponible, @esSalida" : string.Empty)
                 + (conAplicacion ? ", @remitentePaquete" : string.Empty)
                 + (conAvisos ? ", @avisoProveedor, @pedidoEnAdjunto, @adjuntoLeido" : string.Empty)
-                + (conEstado ? ", @estadoEnvio, @origenEntrega" : string.Empty) + (conLineas ? ", @lineasAviso" : string.Empty));
+                + (conEstado ? ", @estadoEnvio, @origenEntrega" : string.Empty) + (conLineas ? ", @lineasAviso" : string.Empty)
+                + (conIntento ? ", @intentoDia, @intentoMotivo" : string.Empty));
+
+        // 30/11/26: Scripts/Issue857k_ComprasCorreosIntentoFallido.sql (las dos van juntas)
+        internal const string SQL_EXISTE_INTENTO = "SELECT CAST(CASE WHEN COL_LENGTH('dbo.ComprasCorreosSeguimiento', 'IntentoFallidoDia') IS NULL " +
+            "OR COL_LENGTH('dbo.ComprasCorreosSeguimiento', 'MotivoIntentoFallido') IS NULL THEN 0 ELSE 1 END AS bit)";
+        internal const string COLUMNAS_INTENTO = "IntentoFallidoDia, MotivoIntentoFallido";
+        internal const string COLUMNAS_INTENTO_NULAS = "CAST(NULL AS date) AS IntentoFallidoDia, CAST(NULL AS nvarchar(50)) AS MotivoIntentoFallido";
+        internal const string SET_INTENTO = ", IntentoFallidoDia = @intentoDia, MotivoIntentoFallido = @intentoMotivo";
 
         // 20/11/26: Scripts/Issue857h_ComprasCorreosLineasAplicadas.sql (las dos van juntas)
         internal const string SQL_EXISTEN_LINEAS = "SELECT CAST(CASE WHEN COL_LENGTH('dbo.ComprasCorreosSeguimiento', 'LineasAviso') IS NULL " +
@@ -441,6 +456,7 @@ WHERE MensajeId = @mensajeId AND PedidoAplicado IS NULL AND ISNULL(Descartado, 0
         private static readonly ColumnasOpcionales columnasEstado = new ColumnasOpcionales(SQL_EXISTE_ESTADO);
         private static readonly ColumnasOpcionales tablaConfirmaciones = new ColumnasOpcionales(SQL_EXISTEN_CONFIRMACIONES);
         private static readonly ColumnasOpcionales columnasLineas = new ColumnasOpcionales(SQL_EXISTEN_LINEAS);
+        private static readonly ColumnasOpcionales columnasIntento = new ColumnasOpcionales(SQL_EXISTE_INTENTO);
         private static readonly ColumnasOpcionales tablaOrigenes = new ColumnasOpcionales(SQL_EXISTEN_ORIGENES);
 
         // NestoAPI#857g: Scripts/Issue857g_ComprasConfirmacionesProveedor.sql
@@ -613,14 +629,14 @@ ELSE
             "Extracto, ProveedorPropuesto, PedidosCandidatos, FechaCaptura, EmpresaReal, PedidoReal, FechaAlbaranReal";
 
         internal const string SQL_PENDIENTES_MEDIR = @"
-SELECT TOP 500 " + COLUMNAS_FILA + ", " + COLUMNAS_ADJUNTOS_NULAS + ", " + COLUMNAS_ENTREGA_NULAS + ", " + COLUMNAS_APLICACION_NULAS + ", " + COLUMNAS_AVISOS_NULAS + ", " + COLUMNAS_ESTADO_NULAS + ", " + COLUMNAS_LINEAS_NULAS + @"
+SELECT TOP 500 " + COLUMNAS_FILA + ", " + COLUMNAS_ADJUNTOS_NULAS + ", " + COLUMNAS_ENTREGA_NULAS + ", " + COLUMNAS_APLICACION_NULAS + ", " + COLUMNAS_AVISOS_NULAS + ", " + COLUMNAS_ESTADO_NULAS + ", " + COLUMNAS_LINEAS_NULAS + ", " + COLUMNAS_INTENTO_NULAS + @"
 FROM dbo.ComprasCorreosSeguimiento WITH (NOLOCK)
 WHERE PedidoReal IS NULL AND PedidosCandidatos IS NOT NULL AND Recibido >= @desde
 ORDER BY Recibido";
 
         // Por la clave (Id, el índice agrupado), de @cuantos en @cuantos
         internal const string SQL_PENDIENTES_MEDIR_POR_ID = @"
-SELECT TOP (@cuantos) " + COLUMNAS_FILA + ", " + COLUMNAS_ADJUNTOS_NULAS + ", " + COLUMNAS_ENTREGA_NULAS + ", " + COLUMNAS_APLICACION_NULAS + ", " + COLUMNAS_AVISOS_NULAS + ", " + COLUMNAS_ESTADO_NULAS + ", " + COLUMNAS_LINEAS_NULAS + @"
+SELECT TOP (@cuantos) " + COLUMNAS_FILA + ", " + COLUMNAS_ADJUNTOS_NULAS + ", " + COLUMNAS_ENTREGA_NULAS + ", " + COLUMNAS_APLICACION_NULAS + ", " + COLUMNAS_AVISOS_NULAS + ", " + COLUMNAS_ESTADO_NULAS + ", " + COLUMNAS_LINEAS_NULAS + ", " + COLUMNAS_INTENTO_NULAS + @"
 FROM dbo.ComprasCorreosSeguimiento WITH (NOLOCK)
 WHERE Id > @despues AND PedidoReal IS NULL AND PedidosCandidatos IS NOT NULL AND Recibido >= @desde
 ORDER BY Id";
@@ -768,7 +784,12 @@ ORDER BY Recibido DESC";
                 {
                     parametros.Add(Texto("@lineasAviso", fila.LineasAviso, -1));
                 }
-                int filas = await db.Database.ExecuteSqlCommandAsync(SqlInsertar(conAdjuntos, conEntrega, conAplicacion, conAvisos, conEstado, conLineas), parametros.ToArray())
+                bool conIntento = IntentoFallidoDisponible();
+                if (conIntento)
+                {
+                    parametros.AddRange(ParametrosIntento(fila));
+                }
+                int filas = await db.Database.ExecuteSqlCommandAsync(SqlInsertar(conAdjuntos, conEntrega, conAplicacion, conAvisos, conEstado, conLineas, conIntento), parametros.ToArray())
                     .ConfigureAwait(false);
                 return filas > 0;
             }
@@ -788,6 +809,15 @@ ORDER BY Recibido DESC";
         public bool ConfirmacionesDisponibles() => tablaConfirmaciones.Existen(crearContexto);
 
         public bool LineasAvisoDisponibles() => columnasLineas.Existen(crearContexto);
+
+        /// <summary>30/11/26: ¿tiene ComprasCorreosSeguimiento IntentoFallidoDia y MotivoIntentoFallido (Scripts/Issue857k)? Con caché. Sin ellas, como antes.</summary>
+        public bool IntentoFallidoDisponible() => columnasIntento.Existen(crearContexto);
+
+        private static IEnumerable<SqlParameter> ParametrosIntento(CorreoSeguimientoFila fila) => new[]
+        {
+            new SqlParameter("@intentoDia", SqlDbType.Date) { Value = (object)fila.IntentoFallidoDia?.Date ?? DBNull.Value },
+            Texto("@intentoMotivo", fila.MotivoIntentoFallido, ReglaIntentoEntregaFallido.LONGITUD_MOTIVO)
+        };
 
         private class FilaLineaAviso
         {
@@ -990,7 +1020,10 @@ ORDER BY Recibido DESC";
                     return resultado;
                 }
 
-                List<LineaCompraCorreo> cambian = ReglaAplicacionCorreo.QueCambian(resultado.LineasAntes, peticion.Fecha);
+                // 30/11/26: con un intento de entrega fallido, solo se retrasa lo que puso el propio envío (las demás líneas, respetadas)
+                (List<LineaCompraCorreo> cambian, List<LineaCompraCorreo> respetadas) = ReglaIntentoEntregaFallido.Filtrar(
+                    ReglaAplicacionCorreo.QueCambian(resultado.LineasAntes, peticion.Fecha), peticion);
+                resultado.LineasRespetadas = respetadas;
                 if (cambian.Any())
                 {
                     var parametrosCambio = Pedido().Concat(new[]
@@ -999,9 +1032,11 @@ ORDER BY Recibido DESC";
                         new SqlParameter("@usuario", SqlDbType.VarChar, 30) { Value = TextoCorreo.Recortar(peticion.UsuarioLineas, 30) ?? "DESCONOCIDO" }
                     }).ToList();
                     string sqlCambio = SQL_CAMBIAR_FECHA;
-                    if (peticion.Ordenes != null)
+                    // Con líneas respetadas, el UPDATE solo a las que se pueden cambiar (por su nº de orden)
+                    List<int> filtroOrdenes = respetadas.Any() ? cambian.Select(l => l.NumeroOrden).ToList() : peticion.Ordenes;
+                    if (filtroOrdenes != null)
                     {
-                        List<int> ordenes = peticion.Ordenes.Distinct().ToList();
+                        List<int> ordenes = filtroOrdenes.Distinct().ToList();
                         sqlCambio += string.Format(FILTRO_ORDENES, string.Join(", ", ordenes.Select((o, i) => "@o" + i)));
                         parametrosCambio.AddRange(ordenes.Select((o, i) => new SqlParameter("@o" + i, SqlDbType.Int) { Value = o }));
                     }
@@ -1027,6 +1062,15 @@ ORDER BY Recibido DESC";
                 }
                 _ = await db.Database.ExecuteSqlCommandAsync(string.Format(SQL_MARCAR_APLICADO, conLineas ? SET_LINEAS_APLICADAS : string.Empty),
                     parametrosMarca.ToArray()).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(peticion.DescarteQuitado))
+                {
+                    // 30/11/26: constancia de que estaba descartado (y por quién), cambie o no alguna fecha
+                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO,
+                        Texto("@tabla", RastroAplicacionFecha.TABLA_DESCARTE_QUITADO, 100),
+                        Texto("@anterior", RastroAplicacionFecha.AnteriorDescarte(peticion), -1),
+                        Texto("@nuevo", RastroAplicacionFecha.NuevoDescarte(peticion), -1),
+                        Texto("@usuarioRastro", peticion.AplicadoPor, 100)).ConfigureAwait(false);
+                }
                 transaccion.Commit();
                 resultado.Estado = EstadoAplicacionFecha.Aplicada;
                 return resultado;
@@ -1290,9 +1334,14 @@ ORDER BY Recibido DESC";
                 {
                     parametros.Add(Texto("@lineasAviso", fila.LineasAviso, -1));
                 }
+                bool conIntento = IntentoFallidoDisponible();
+                if (conIntento)
+                {
+                    parametros.AddRange(ParametrosIntento(fila));
+                }
                 return await db.Database.ExecuteSqlCommandAsync(string.Format(SQL_ACTUALIZAR_ANALISIS,
                         (conEntrega ? SET_ENTREGA : string.Empty) + (conAvisos ? SET_AVISOS : string.Empty) + (conEstado ? SET_ESTADO : string.Empty)
-                        + (conLineas ? SET_LINEAS : string.Empty)),
+                        + (conLineas ? SET_LINEAS : string.Empty) + (conIntento ? SET_INTENTO : string.Empty)),
                     parametros.ToArray()).ConfigureAwait(false) > 0;
             }
         }
@@ -1304,7 +1353,8 @@ ORDER BY Recibido DESC";
             + (AplicacionDisponible() ? COLUMNAS_APLICACION : COLUMNAS_APLICACION_NULAS) + ", "
             + (AvisosProveedorDisponibles() ? COLUMNAS_AVISOS : COLUMNAS_AVISOS_NULAS) + ", "
             + (EstadoEnvioDisponible() ? COLUMNAS_ESTADO : COLUMNAS_ESTADO_NULAS) + ", "
-            + (LineasAvisoDisponibles() ? COLUMNAS_LINEAS : COLUMNAS_LINEAS_NULAS);
+            + (LineasAvisoDisponibles() ? COLUMNAS_LINEAS : COLUMNAS_LINEAS_NULAS) + ", "
+            + (IntentoFallidoDisponible() ? COLUMNAS_INTENTO : COLUMNAS_INTENTO_NULAS);
 
         public async Task<List<RemitenteMarcado>> LeerRemitentes()
         {
@@ -1499,7 +1549,8 @@ ORDER BY Recibido DESC";
                         + (AplicacionDisponible() ? COLUMNAS_APLICACION : COLUMNAS_APLICACION_NULAS) + ", "
                         + (AvisosProveedorDisponibles() ? COLUMNAS_AVISOS : COLUMNAS_AVISOS_NULAS) + ", "
                         + (EstadoEnvioDisponible() ? COLUMNAS_ESTADO : COLUMNAS_ESTADO_NULAS) + ", "
-                        + (LineasAvisoDisponibles() ? COLUMNAS_LINEAS : COLUMNAS_LINEAS_NULAS)),
+                        + (LineasAvisoDisponibles() ? COLUMNAS_LINEAS : COLUMNAS_LINEAS_NULAS) + ", "
+                        + (IntentoFallidoDisponible() ? COLUMNAS_INTENTO : COLUMNAS_INTENTO_NULAS)),
                     new SqlParameter("@desde", SqlDbType.DateTime) { Value = desde }).ToListAsync().ConfigureAwait(false);
             }
         }

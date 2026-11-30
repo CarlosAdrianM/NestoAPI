@@ -89,7 +89,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 .Select(p => AsignadorPedidosCompra.Clave(p.Empresa, p.Pedido)));
             List<IAgenciaEntrada> lista = (agencias ?? Enumerable.Empty<IAgenciaEntrada>()).ToList();
             return (correos ?? Enumerable.Empty<CorreoSeguimientoFila>())
-                .Where(f => f != null && f.PedidoAplicado.HasValue && f.EsSalidaNuestra != true && f.Descartado != true
+                .Where(f => MismoEnvio.Cuenta(f) && f.PedidoAplicado.HasValue && f.Descartado != true
                     && !string.IsNullOrWhiteSpace(f.Codigo) && !string.IsNullOrWhiteSpace(f.Agencia) && !EntregaConfirmadaCorreo.Es(f)
                     && claves.Contains(AsignadorPedidosCompra.Clave(f.EmpresaAplicada, f.PedidoAplicado.Value)))
                 .Select(f => (Fila: f, Agencia: lista.FirstOrDefault(a => string.Equals(a.Nombre, f.Agencia.Trim(), StringComparison.OrdinalIgnoreCase)) as IConsultaEntregaAgencia))
