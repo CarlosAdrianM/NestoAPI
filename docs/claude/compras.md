@@ -354,3 +354,26 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   de los GLS Point no cuentan) y adelanta la recepción como el «será entregado HOY» de SEUR; «está en camino» pone `EnCamino` con la fecha que dé.
 - Tras publicar: `POST api/Compras/AgenciasEntrada/Correos/Reanalizar?dias=7` (correos sin aplicar ni descartar: rehace estado y entrega; no aplica).
   Tests: `CorreosSeguimientoIntentoFallidoTests` (textos reales).
+
+## Llegada sin fecha: un correo posterior SIN fecha no vuelve a empujar la recepción (NestoAPI#857, Carlos 30/11/26; caso DHL 4313144860 → 220993)
+- Caso: el correo 41 (26/11 19:56, «DHL - Notificación de Entrega», sin entrega estimada) se aplicó con recepción 27/11; #865 la recalculó al
+  30/11 a las 8:00; a las 8:00 entró otro correo del mismo envío sin fecha (el 46, un aviso del propio Nesto, ya filtrado) y a las 8:30 la
+  recepción pasó al 02/12. Dos causas, dos arreglos:
+- **(1) El plazo se cuenta desde el PRIMER correo** (`ReglaFechaRecepcionPorCorreo.LlegadaSinFecha`, pura): si ningún bulto del envío trae
+  entrega estimada, por cada bulto (código) su PRIMER correo + el plazo de la agencia (la primera conocida del bulto: un correo sin agencia no
+  cambia las 24 h de DHL por las 48 h «sin agencia»); entre bultos, el que llegue más tarde. Antes: el correo MÁS RECIENTE del envío + su
+  plazo (cada correo nuevo reiniciaba la cuenta). Sirve a todo lo que usa `DiaDeLlegada`/`Calcular`: job, asignar a mano, `Corregir` y la
+  fecha vencida de #865 (que con un día ya pasado sigue yendo a «la agencia lo tiene en camino» o a la estadística). Con fecha en algún
+  bulto, nada cambia (`LlegadaDelEnvio`).
+- **(2) Un correo sin novedad no vuelve a aplicar** (`ReglaCorreoSinNovedad`, pura, en `ProcesarEnvio` del job): con el envío YA aplicado a
+  su pedido, solo se vuelve a poner la fecha si algún correo sin aplicar APORTA: entrega estimada (de la agencia, del proveedor, la consulta, el
+  «hoy» del reparto o el nuevo intento de un intento fallido, que se guarda como entrega estimada), intento fallido, entrega confirmada o un
+  bulto (código) que los aplicados no tenían. Un estado sin día («EnCamino» tras un «Admitido») NO aporta (decisión por defecto). Si nada
+  aporta: no se toca ninguna línea (se respeta lo que tenga: la del envío, la recalculada por #865 o la puesta a mano), sin rastro ni
+  promesa en riesgo, el correo se queda SIN aplicar (cuenta en el envío; el siguiente que aporte lo aplica con él) y el reenvío dice
+  (desenlace nuevo `SinNovedad`): «Es del pedido de compra N, al que ya se aplicó este envío. El correo no trae fecha de entrega ni ningún
+  estado nuevo: se mantiene la fecha que tiene.». Siguen moviendo fechas, como antes: un correo con entrega estimada, un estado con día
+  (reparto hoy, intento fallido → siguiente hábil), la consulta a la agencia (`Corregir`) y el recálculo de vencidas (#865).
+- Primera aplicación de un envío (nada aplicado aún, o descarte que se quita): lo de siempre. Cuándo puede ser peor que antes: un envío sin
+  ninguna fecha que se atasca varios días da «hoy» (suelo) en vez de «último correo + plazo»; la vencida de #865 lo recoge al día siguiente.
+  Sin script. Tests: `CorreosSeguimientoSinNovedadTests` (caso real 26/11 19:56 y 30/11 8:00 → no pasa al 02/12).

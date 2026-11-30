@@ -36,7 +36,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// <summary>No se ha podido aplicar (queda apuntado).</summary>
         Error,
         /// <summary>NestoAPI#857f: la agencia dice que ya está entregado: no se pone fecha (la recepción la marca el albarán).</summary>
-        Entregado
+        Entregado,
+        /// <summary>
+        /// 30/11/26: de un envío ya aplicado a su pedido, sin fecha, estado con día ni bulto nuevo: no se vuelve a poner la fecha
+        /// (<see cref="ReglaCorreoSinNovedad"/>).
+        /// </summary>
+        SinNovedad
     }
 
     /// <summary>NestoAPI#865 (corte 3): el desenlace de un correo recién guardado, para la cabecera del reenvío.</summary>
@@ -119,6 +124,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     return "No se ha podido aplicar por un error (queda apuntado).";
                 case DesenlaceCorreoSeguimiento.Entregado:
                     return "La agencia dice que ya está entregado: no se pone ninguna fecha (la recepción la marca el albarán).";
+                case DesenlaceCorreoSeguimiento.SinNovedad:
+                    return $"Es del {pedido}, al que ya se aplicó este envío. El correo no trae fecha de entrega ni ningún estado nuevo: se mantiene la fecha que tiene.";
                 default:
                     return "Guardado; no se ha aplicado a ningún pedido.";
             }

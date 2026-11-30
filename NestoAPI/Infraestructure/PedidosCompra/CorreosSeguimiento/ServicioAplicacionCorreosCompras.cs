@@ -366,6 +366,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     Anotar(desenlaces, nuevas, new ResultadoCorreoGuardado { Desenlace = DesenlaceCorreoSeguimiento.AplicarApagado, Empresa = unico.Empresa, Pedido = unico.Pedido });
                     return heredados; // inequívoco con el interruptor apagado: ni se escribe ni se avisa (queda en la lista por asignar)
                 }
+                // 30/11/26 (DHL 4313144860 → 220993): un correo más del envío ya aplicado que no trae fecha, estado con día ni bulto nuevo no
+                // vuelve a poner la fecha (se respeta la que haya: la del envío, la recalculada por #865 o la puesta a mano)
+                if (ReglaCorreoSinNovedad.NoMueve(decision.Correos, pendientes, unico.Empresa, unico.Pedido))
+                {
+                    Anotar(desenlaces, nuevas, new ResultadoCorreoGuardado
+                    {
+                        Desenlace = DesenlaceCorreoSeguimiento.SinNovedad, Empresa = unico.Empresa, Pedido = unico.Pedido
+                    });
+                    return heredados;
+                }
                 Func<DateTime, bool> abierto = DiaAunAbierto();
                 DateTime fecha = ReglaFechaRecepcionPorCorreo.Calcular(decision.Correos, momento.Date, esFestivo, abierto);
                 string origen = ReglaFechaRecepcionPorCorreo.Origen(decision.Correos, abierto);
