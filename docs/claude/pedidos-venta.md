@@ -117,6 +117,17 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   fechas distintas) se ofrece también el 2 (`ModosServicioPermitidos.OfreceSegunVayaEntrandoSinNadaDisponible`); con una sola, solo el 1. Caso A (verde + entera en Reina): 3 = 1, no se ofrece. Caso B (2 uds., 1 en Reina): 3 sí.
   Una sola unidad sin cubrir: 2 = 4, solo el 4. El sugerido (regla de siempre, `Decidir`) se cambia a su equivalente ofrecido (`Ofrecido`). Tienda,
   otros almacenes, modo 6 y picking no cambian; al modificar, la comprobación tolerante de siempre (sin cambio de modo no se mira).
+- **Recogida en tienda: por defecto «Según vaya entrando» (caso 931728, Carlos 30/11/26)**: un pedido de TNV para recoger en Algete (ruta AM)
+  nació en «Tras reponer de tiendas», que vale por agencia pero no si el cliente va a recogerlo («para poder servir en cualquier momento lo que ya
+  tenemos»). Pedido de Algete con ruta de recogida (`TiendasRecogida.EsRutaDeRecogida`) o, si aún no se ha traducido, `RecogeEnTienda` = true
+  (`SugeridorModoServicio.EsRecogidaEnTienda`) → sugerido 2, Motivo `MOTIVO_RECOGIDA` («El pedido se recoge en tienda: se sirve según vaya
+  entrando…»). Es el DEFECTO, no una restricción: `CalcularPorPlanes(…, recogeEnTienda: true)` solo AÑADE el 2 aunque tenga el mismo plan que
+  otro (no se quita ninguno de los de hoy; el elegido expresamente se valida como siempre). Con todo en Algete, o #561 con una sola línea, el 2 no
+  se ofrece y sale su equivalente («Todo junto»). Nunca sale por defecto el 3. El parámetro `ModoServicioPorDefecto` sigue mandando
+  (`AplicarForzado`). La huella de `CachePorHuellaPedido` lleva «#RECOGE» si se recoge (la de los demás pedidos no cambia). Los tres sitios
+  ya lo saben al sugerir: TNV pone la ruta de la tienda al construir el pedido (`ConstructorPedidoCliente`, carrito y POST), el POST traduce
+  la marca a ruta ANTES de `ModoServicioAlCrear`, y la plantilla (endpoint de sugerencia) manda la ruta o la marca. Portes del carrito: con
+  ruta de recogida no hay portes (el modo solo cambia la base). Tienda (REI/ALC), Amazon/otros y la sombra (#563, sin ruta) no cambian.
 
 ### Muestras o regalos sin stock en un pedido de TIENDA: el mensaje (incidencia 1460, Sancho, 25/11/26)
 - En tienda solo vale el 2 y la API corrige en silencio «Todo junto» al 2 (`AplicarModoCorregido`, ahora marca `PedidoVentaDTO.ModoCorregidoPorTienda`,

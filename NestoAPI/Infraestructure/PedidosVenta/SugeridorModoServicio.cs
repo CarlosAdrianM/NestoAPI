@@ -17,7 +17,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// </list>
     /// Regla (Carlos, 22/09/26): todo verde → «Todo junto» (1); solo verde y rojo → «Ahora lo que hay, el
     /// resto de una vez» (4); alguna rosa (haya o no verde y rojo) → «Tras reponer de tiendas» (3).
-    /// Nunca se sugiere «Según vaya entrando» (2). Decisiones de los casos abiertos (22/09/26):
+    /// Nunca se sugiere «Según vaya entrando» (2), salvo en tienda y, desde el 30/11/26 (caso 931728), en un pedido de Algete que se
+    /// recoge en tienda (<see cref="EsRecogidaEnTienda"/>). Decisiones de los casos abiertos (22/09/26):
     /// <list type="bullet">
     /// <item>Pedido sin líneas de producto (solo texto o cuenta contable): el defecto de siempre (3), no hay nada que mirar.</item>
     /// <item>Rosa + rojo → 3, aceptando que la parte roja pueda llegar después en más de una entrega.</item>
@@ -146,10 +147,32 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             {
                 decidida.Motivo = decidida.Motivo.TrimEnd('.') + " " + MOTIVO_CON_KITS;
             }
+            // Caso 931728 (Carlos 30/11/26): si el cliente pasa a recogerlo, por defecto se sirve según vaya entrando, para que pueda
+            // llevarse en cualquier momento lo que ya haya (no esperar a la reposición de las tiendas). Es el modo POR DEFECTO: los
+            // demás se siguen ofreciendo como siempre y el que se mande expresamente se respeta.
+            bool recogida = EsRecogidaEnTienda(pedido);
+            if (recogida)
+            {
+                decidida.Modo = Constantes.Pedidos.ModosServicio.SEGUN_VAYA_ENTRANDO;
+                decidida.Nombre = Constantes.Pedidos.ModosServicio.Nombre(decidida.Modo);
+                decidida.Motivo = MOTIVO_RECOGIDA;
+            }
             // Carlos 19/11/26: en Algete los modos se ofrecen comparando sus planes de entregas con los hechos del pedido
             decidida.Hechos = Hechos(grupos, stocks, hayAlgoQueServirAhora);
-            return ConModos(decidida, tipo, hayLineasProducto: true);
+            return ConModos(decidida, tipo, hayLineasProducto: true, recogeEnTienda: recogida);
         }
+
+        /// <summary>Caso 931728 (Carlos 30/11/26): el motivo de la sugerencia en un pedido de Algete que se recoge en tienda.</summary>
+        internal const string MOTIVO_RECOGIDA = "El pedido se recoge en tienda: se sirve según vaya entrando, para que el cliente pueda llevarse en cualquier momento lo que ya haya.";
+
+        /// <summary>
+        /// Caso 931728 (Carlos 30/11/26): el pedido se recoge en tienda. La ruta es la verdad (<see cref="TiendasRecogida.EsRutaDeRecogida"/>:
+        /// la de TNV y la ya traducida por el POST); si todavía no se ha traducido (la plantilla de NestoApp o Nesto pregunta antes de
+        /// guardar), vale la marca <see cref="PedidoVentaDTO.RecogeEnTienda"/> que manda el cliente. Lo usan la sugerencia y la huella de
+        /// la caché (<see cref="CachePorHuellaPedido"/>).
+        /// </summary>
+        internal static bool EsRecogidaEnTienda(PedidoVentaDTO pedido)
+            => pedido != null && (TiendasRecogida.EsRutaDeRecogida(pedido.ruta) || pedido.RecogeEnTiendaRecibido == true);
 
         /// <summary>NestoAPI#606 (kits): coletilla del motivo cuando algún kit cambia el color de una línea.</summary>
         internal const string MOTIVO_CON_KITS = "(contando los kits que se pueden desmontar en Algete).";
@@ -280,10 +303,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
 
         /// <summary>NestoAPI#518: rellena los modos permitidos con los recuentos ya calculados.</summary>
-        private static Sugerencia ConModos(Sugerencia sugerencia, ModosServicioPermitidos.TipoAlmacen tipo, bool hayLineasProducto)
+        private static Sugerencia ConModos(Sugerencia sugerencia, ModosServicioPermitidos.TipoAlmacen tipo, bool hayLineasProducto,
+            bool recogeEnTienda = false)
         {
             sugerencia.Modos = sugerencia.Hechos != null
-                ? ModosServicioPermitidos.CalcularPorPlanes(tipo, sugerencia.Hechos, hayLineasProducto)
+                ? ModosServicioPermitidos.CalcularPorPlanes(tipo, sugerencia.Hechos, hayLineasProducto, recogeEnTienda)
                 : ModosServicioPermitidos.Calcular(tipo, sugerencia.LineasVerdes, sugerencia.LineasRosas, sugerencia.LineasRojas, hayLineasProducto,
                     sugerencia.HayAlgoQueServirAhora);
             sugerencia.ModosPermitidos = ModosServicioPermitidos.Permitidos(sugerencia.Modos);

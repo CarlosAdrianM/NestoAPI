@@ -15,7 +15,7 @@ namespace NestoAPI.Infraestructure
     /// Nesto (y NestoApp) los pide tras cada cambio de totales; si un cliente entra en bucle o repite el
     /// mismo pedido, las repeticiones salen de aquí sin tocar la BD. La huella recoge lo que decide el
     /// resultado: cabecera (empresa, cliente, contacto, IVA) y, por línea, producto, tipo, cantidad,
-    /// precio, descuentos, aplicar descuento, almacén, forma de venta y oferta. Cualquier cambio real del
+    /// precio, descuentos, aplicar descuento, almacén, forma de venta y oferta; y si se recoge en tienda (30/11/26). Cualquier cambio real del
     /// pedido cambia la huella y se recalcula. Cada cálculo va en su propio espacio de claves.
     /// </summary>
     public static class CachePorHuellaPedido
@@ -76,6 +76,12 @@ namespace NestoAPI.Infraestructure
                     l.oferta?.ToString(CultureInfo.InvariantCulture) ?? string.Empty))
                 .OrderBy(l => l, StringComparer.Ordinal);
             texto.Append(string.Join(";", lineas));
+            // Caso 931728 (Carlos 30/11/26): recoger en tienda cambia el modo de servicio sugerido; dos pedidos iguales salvo en eso no
+            // comparten resultado. Solo se añade si se recoge: la huella de los demás pedidos no cambia.
+            if (PedidosVenta.SugeridorModoServicio.EsRecogidaEnTienda(pedido))
+            {
+                texto.Append("#RECOGE");
+            }
 
             using (SHA256 sha = SHA256.Create())
             {

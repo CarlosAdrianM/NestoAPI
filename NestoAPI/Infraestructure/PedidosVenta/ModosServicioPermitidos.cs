@@ -151,8 +151,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// como siempre. En Algete: todo en Algete → solo «Todo junto»; nada ahora y nada en tiendas → «Todo junto» (#561) y, desde el
         /// 19/11/26 (Carlos), también «Según vaya entrando» si quedan varias líneas sin cubrir (<see cref="OfreceSegunVayaEntrandoSinNadaDisponible"/>); si no, el 3 necesita algo de las tiendas, el 4 algo que
         /// servir ahora, y de los que tienen el mismo plan se ofrece el primero de <see cref="PREFERENCIA"/>. «Todo junto» siempre se ofrece.
+        /// Caso 931728 (Carlos 30/11/26): con <paramref name="recogeEnTienda"/>, «Según vaya entrando» (el modo por defecto de la recogida)
+        /// no se quita por hacer lo mismo que otro: se ofrece junto a él. Los demás modos, como siempre (no se quita ninguno). Sigue sin
+        /// ofrecerse con todo en Algete ni en #561 (ahí no tiene nada que hacer distinto).
         /// </summary>
-        public static List<ModoServicioPermitidoDTO> CalcularPorPlanes(TipoAlmacen tipo, HechosModoServicio hechos, bool hayLineasProducto)
+        public static List<ModoServicioPermitidoDTO> CalcularPorPlanes(TipoAlmacen tipo, HechosModoServicio hechos, bool hayLineasProducto,
+            bool recogeEnTienda = false)
         {
             if (!hayLineasProducto || tipo != TipoAlmacen.Central || hechos == null)
             {
@@ -195,6 +199,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 {
                     if (motivos.ContainsKey(m))
                     {
+                        continue;
+                    }
+                    if (recogeEnTienda && m == Constantes.Pedidos.ModosServicio.SEGUN_VAYA_ENTRANDO)
+                    {
+                        // Es el último de PREFERENCIA: añadirlo no cambia lo que se ofrece de los demás.
+                        ofrecidos.Add(m);
                         continue;
                     }
                     string plan = PlanEntregasModoServicio.Plan(m, hechos);
