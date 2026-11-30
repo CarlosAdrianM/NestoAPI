@@ -45,6 +45,22 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio.ModeloTiemposParada
         public string Veredicto { get; set; }
         /// <summary>Reentrena con TODO y guarda el zip; null si no hay datos suficientes.</summary>
         internal Func<string, DateTime, string, MetadatosModeloTiemposParada> EntrenarFinalYGuardar { get; set; }
+        /// <summary>
+        /// 30/11/26: carga el modelo guardado y lo mide, junto con un candidato justo, en las mismas paradas de la validación de esta noche
+        /// que no vio (<see cref="MedicionActivoTiemposParada"/>). Nunca lanza. Null si no hay datos suficientes.
+        /// </summary>
+        internal Func<AlmacenModeloTiemposParada, MedicionActivoTiemposParada> MedirActivo { get; set; }
+    }
+
+    /// <summary>
+    /// NestoAPI#881, 30/11/26 (el trinquete de #853): el error medio (minutos) del modelo activo y del candidato medidos esta noche en las
+    /// MISMAS paradas. El activo se entrenó con todas las paradas leídas su día (las de días anteriores; si se entrenó a mano por la
+    /// tarde, también las de ese día): «no vio» = las de los días DESPUÉS de su día (<see cref="MedicionActivoModelo{TMetricas}.Desde"/>).
+    /// La etiqueta (minutos reales) se sabe el mismo día de la ruta: no hay que esperar a que madure.
+    /// </summary>
+    public class MedicionActivoTiemposParada : MedicionActivoModelo<double?>
+    {
+        public static MedicionActivoTiemposParada NoMedido(string motivo) => new MedicionActivoTiemposParada { Medido = false, Motivo = motivo };
     }
 
     public interface IEntrenadorModeloTiemposParada
@@ -131,7 +147,83 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio.ModeloTiemposParada
                     Origen = origen
                 };
             };
+            evaluacion.MedirActivo = almacen => MedirActivo(almacen, todos, validacion, corte, evaluacion.ErrorMedioModelo);
             return evaluacion;
+        }
+
+        /// <summary>Las paradas como se sabían el día <paramref name="dia"/>: las de ese día o anteriores (copia de la lista). PURA.</summary>
+        public static List<EjemploTiempoParada> ComoEstabaEl(IEnumerable<EjemploTiempoParada> ejemplos, DateTime dia)
+            => (ejemplos ?? Enumerable.Empty<EjemploTiempoParada>()).Where(e => e != null && e.Dia.Date <= dia.Date).ToList();
+
+        internal MedicionActivoTiemposParada MedirActivo(AlmacenModeloTiemposParada almacen, List<EjemploTiempoParada> todos,
+            List<EjemploTiempoParada> validacion, DateTime validacionDesde, double? errorCandidato)
+        {
+            try
+            {
+                if (almacen == null || !almacen.HayModelo)
+                {
+                    return MedicionActivoTiemposParada.NoMedido("no hay modelo guardado");
+                }
+                MetadatosModeloTiemposParada datos = almacen.LeerDatos();
+                if (datos == null)
+                {
+                    return MedicionActivoTiemposParada.NoMedido($"no se pueden leer sus datos ({AlmacenModeloTiemposParada.NOMBRE_DATOS})");
+                }
+                if (!string.Equals(datos.Version, MetadatosModeloTiemposParada.VERSION, StringComparison.OrdinalIgnoreCase))
+                {
+                    return MedicionActivoTiemposParada.NoMedido($"es de otra versión ({datos.Version ?? "sin versión"}; la de ahora es {MetadatosModeloTiemposParada.VERSION})");
+                }
+                if (datos.Fecha == default(DateTime))
+                {
+                    return MedicionActivoTiemposParada.NoMedido("sus datos no dicen cuándo se entrenó");
+                }
+
+                MLContext ml = Entrenador.CrearContexto();
+                ITransformer activo = Entrenador.Cargar(ml, almacen.RutaModelo);
+                DateTime corte = datos.Fecha.Date;
+                if (corte < validacionDesde)
+                {
+                    // Anterior a la validación: no vio ninguna de sus paradas.
+                    return new MedicionActivoTiemposParada
+                    {
+                        Medido = true,
+                        CorteActivo = corte,
+                        Ejemplos = validacion.Count,
+                        Activo = Error(ml, activo, validacion),
+                        Candidato = errorCandidato
+                    };
+                }
+
+                // Se entrenó con todas las paradas hasta su día: en la validación jugaría en casa. Solo cuentan las de después y, enfrente,
+                // el proceso de hoy entrenado con lo que se sabía ese día.
+                DateTime desde = corte.AddDays(1);
+                List<EjemploTiempoParada> noVistas = validacion.Where(e => e.Dia.Date >= desde).ToList();
+                var medicion = new MedicionActivoTiemposParada { Medido = true, SoloNoVistos = true, CorteActivo = corte, Desde = desde, Ejemplos = noVistas.Count };
+                if (noVistas.Count < MINIMO_VALIDACION)
+                {
+                    return medicion;
+                }
+                List<EjemploTiempoParada> entonces = ComoEstabaEl(todos, corte);
+                if (entonces.Count < MINIMO_EJEMPLOS)
+                {
+                    return MedicionActivoTiemposParada.NoMedido($"con lo que se sabía el {PuertaActivoMedido.Fecha(corte)} no hay datos para el candidato de " +
+                        $"comparación ({entonces.Count} paradas; hacen falta {MINIMO_EJEMPLOS})");
+                }
+                medicion.Candidato = Error(ml, Entrenar(ml, entonces), noVistas);
+                medicion.Activo = Error(ml, activo, noVistas);
+                return medicion;
+            }
+            catch (Exception ex)
+            {
+                return MedicionActivoTiemposParada.NoMedido("no se pudo cargar o puntuar: " + ex.Message);
+            }
+        }
+
+        /// <summary>Error medio de un modelo en unas paradas (como en la validación).</summary>
+        private static double? Error(MLContext ml, ITransformer modelo, IReadOnlyList<EjemploTiempoParada> ejemplos)
+        {
+            List<double> previstos = Predecir(ml, modelo, ejemplos.Select(e => e.Rasgos));
+            return MetricasTiemposParada.ErrorMedio(ejemplos.Select((e, i) => (e.Minutos, previstos[i])));
         }
 
         internal ITransformer Entrenar(MLContext ml, IEnumerable<EjemploTiempoParada> ejemplos)
@@ -207,6 +299,19 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio.ModeloTiemposParada
         public string RutaModelo => Path.Combine(Carpeta, NOMBRE_MODELO);
         public string RutaDatos => Path.Combine(Carpeta, NOMBRE_DATOS);
         public bool HayModelo => File.Exists(RutaModelo) && File.Exists(RutaDatos);
+
+        /// <summary>Los datos del modelo guardado; null si no están o no se pueden leer.</summary>
+        public MetadatosModeloTiemposParada LeerDatos()
+        {
+            try
+            {
+                return File.Exists(RutaDatos) ? JsonConvert.DeserializeObject<MetadatosModeloTiemposParada>(File.ReadAllText(RutaDatos, Encoding.UTF8)) : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
 
         public string NuevaRutaTemporal()
         {

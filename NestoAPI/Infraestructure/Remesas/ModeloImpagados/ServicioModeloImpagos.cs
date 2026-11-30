@@ -24,7 +24,8 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
     /// Madrid, cola «entrenamiento»: con unas 250 devoluciones al año, semanal sobra). Lee <see cref="ANIOS_HISTORICO"/> años de recibos
     /// girados e impagados (NOLOCK, solo de noche), entrena con corte temporal (<see cref="EntrenadorModeloImpagos"/>), guarda SIEMPRE
     /// LA REGLA ajustada y apunta SIEMPRE las métricas de validación de modelo y regla en dbo.RemesasModeloEntrenamientos; solo cambia el
-    /// modelo guardado si pasa <see cref="PuertaCalidadImpagos"/>. Sin la tabla no hace nada (ELMAH una vez). Nunca lanza.
+    /// modelo guardado si pasa <see cref="PuertaCalidadImpagos"/>, con el activo medido esa misma noche en los recibos que no vio
+    /// (<see cref="MedicionActivoImpagos"/>, 30/11/26; el Motivo dice con qué se comparó). Sin la tabla no hace nada (ELMAH una vez). Nunca lanza.
     /// </summary>
     public class ModeloImpagosRemesasJobsService
     {
@@ -145,8 +146,14 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
                     fila.PlattA = evaluacion.Calibrador.A;
                     fila.PlattB = evaluacion.Calibrador.B;
 
+                    // 30/11/26 (el trinquete): el activo se mide ESTA noche en los mismos recibos que el candidato (los que no vio); sus
+                    // métricas guardadas (de la validación de su domingo) solo si no se puede puntuar.
                     EntrenamientoModeloImpagos activo = repositorio.UltimoActivo();
-                    DecisionPuertaImpagos decision = PuertaCalidadImpagos.Decidir(activo?.MetricasModelo(), almacen.HayModelo, evaluacion.Modelo, evaluacion.Regla);
+                    bool hayModelo = almacen.HayModelo;
+                    MedicionActivoImpagos medicion = hayModelo
+                        ? PuertaActivoMedido.Seguro(() => evaluacion.MedirActivo(almacen), MedicionActivoImpagos.NoMedido)
+                        : null;
+                    DecisionPuertaImpagos decision = PuertaCalidadImpagos.Decidir(activo?.MetricasModelo(), hayModelo, evaluacion.Modelo, evaluacion.Regla, medicion);
                     if (decision.Promover)
                     {
                         temporal = almacen.NuevaRutaTemporal();
@@ -156,7 +163,7 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
                         promovido = true;
                     }
                     fila.ModeloActivo = promovido;
-                    fila.Motivo = (promovido ? "promovido: " : "no promovido: ") + decision.Motivo + ". " + evaluacion.Motivo;
+                    fila.Motivo = PuertaActivoMedido.Recortar((promovido ? "promovido: " : "no promovido: ") + decision.Motivo + ". " + evaluacion.Motivo, LARGO_MOTIVO);
                 }
                 fila.Segundos = (int)cronometro.Elapsed.TotalSeconds;
                 repositorio.RegistrarEntrenamiento(fila);
@@ -172,6 +179,9 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
                 almacen.Descartar(temporal);
             }
         }
+
+        /// <summary>Motivo nvarchar(1000) en dbo.RemesasModeloEntrenamientos.</summary>
+        internal const int LARGO_MOTIVO = 1000;
 
         /// <summary>Solo para tests.</summary>
         internal static void OlvidarAvisos() => sinTablaAvisado = false;

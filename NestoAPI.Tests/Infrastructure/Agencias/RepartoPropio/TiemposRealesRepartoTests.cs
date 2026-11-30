@@ -311,6 +311,213 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             Assert.IsFalse(new AlmacenModeloTiemposParada(carpeta).HayModelo);
         }
 
+        // ================================================================ 30/11/26: el activo medido la misma noche (el trinquete de #853)
+
+        /// <summary>Activo del 15/10/2026 medido el 29/10 en las paradas desde el 16/10.</summary>
+        private static MedicionActivoTiemposParada MedidoEstaNoche(double? activo, double? candidato, int paradas = 40) => new MedicionActivoTiemposParada
+        {
+            Medido = true,
+            SoloNoVistos = true,
+            CorteActivo = new DateTime(2026, 10, 15),
+            Desde = new DateTime(2026, 10, 16),
+            Ejemplos = paradas,
+            Activo = activo,
+            Candidato = candidato
+        };
+
+        [TestMethod]
+        public void Puerta_ActivoMedidoLaMismaNoche_PromueveAunqueSuErrorGuardadoFueseMejor()
+        {
+            Assert.IsFalse(PuertaCalidadTiemposParada.Decidir(4, true, 6).Promover, "lo de antes: congelado en la noche de suerte");
+
+            (bool promover, string motivo) = PuertaCalidadTiemposParada.Decidir(4, true, 6, MedidoEstaNoche(6.1, 6));
+
+            Assert.IsTrue(promover, motivo);
+            Assert.AreEqual("no empeora (6,1 → 6 min); activo medido esta noche: error 6,1 min, en 40 paradas que no vio (desde el 16/10/2026), frente a un " +
+                "candidato entrenado con lo que se sabía el 15/10/2026", motivo);
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoMedidoLaMismaNoche_NoPromueveSiEmpeoraEnLasMismasParadas()
+        {
+            (bool promover, string motivo) = PuertaCalidadTiemposParada.Decidir(9, true, 6, MedidoEstaNoche(5, 6));
+
+            Assert.IsFalse(promover, "el guardado (peor) ya no cuenta: en las mismas paradas se equivoca más");
+            StringAssert.StartsWith(motivo, "empeora (5 → 6 min); activo medido esta noche");
+        }
+
+        [TestMethod]
+        public void Puerta_PocasParadasQueElActivoNoVio_NoPromueve()
+        {
+            (bool promover, string motivo) = PuertaCalidadTiemposParada.Decidir(4, true, 6, MedidoEstaNoche(null, null, paradas: 12));
+
+            Assert.IsFalse(promover);
+            Assert.AreEqual("pocas paradas que el activo no vio para compararlo (12 desde el 16/10/2026; hacen falta 30)", motivo);
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoAnteriorALaValidacion_ConElCandidatoDeEstaNocheEnTodaElla()
+        {
+            var medicion = new MedicionActivoTiemposParada { Medido = true, CorteActivo = new DateTime(2026, 9, 1), Ejemplos = 150, Activo = 6.2, Candidato = 6 };
+
+            (bool promover, string motivo) = PuertaCalidadTiemposParada.Decidir(4, true, 6, medicion);
+
+            Assert.IsTrue(promover, motivo);
+            StringAssert.EndsWith(motivo, "en 150 paradas de la validación de esta noche (el activo es del 01/09/2026, anterior a ella), frente al candidato de esta noche");
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoQueNoSePuedeMedir_LaComparacionDeSiempreYLoDice()
+        {
+            (bool promover, string motivo) = PuertaCalidadTiemposParada.Decidir(5, true, 6,
+                MedicionActivoTiemposParada.NoMedido("no se pudo cargar o puntuar: zip corrupto"));
+
+            Assert.IsFalse(promover);
+            Assert.AreEqual("empeora (5 → 6 min) (no se pudo medir el activo esta noche: no se pudo cargar o puntuar: zip corrupto; comparado con sus " +
+                "métricas guardadas)", motivo);
+            Assert.IsTrue(PuertaCalidadTiemposParada.Decidir(null, false, 8, MedidoEstaNoche(1, 30)).Promover, "sin fichero pasa el primero");
+        }
+
+        private (ModeloTiemposParadaJobsService Job, IRepositorioModeloTiemposParada Repositorio, List<EntrenamientoModeloTiemposParada> Registradas, List<Exception> Errores)
+            JobConActivo(EvaluacionModeloTiemposParada evaluacion, bool conModelo = true)
+        {
+            var almacen = new AlmacenModeloTiemposParada(carpeta);
+            if (conModelo)
+            {
+                Directory.CreateDirectory(carpeta);
+                File.WriteAllText(almacen.RutaModelo, "el bueno");
+                File.WriteAllText(almacen.RutaDatos, "{}");
+            }
+            var repo = A.Fake<IRepositorioModeloTiemposParada>();
+            A.CallTo(() => repo.TablaEntrenamientosExiste()).Returns(true);
+            A.CallTo(() => repo.TablaTiemposExiste()).Returns(true);
+            A.CallTo(() => repo.LeerTiempos(A<DateTime>._)).Returns(new List<TiempoParadaReparto>());
+            A.CallTo(() => repo.UltimoActivo()).Returns(conModelo ? new EntrenamientoModeloTiemposParada { ModeloActivo = true, ErrorMedioModelo = 4 } : null);
+            var registradas = new List<EntrenamientoModeloTiemposParada>();
+            A.CallTo(() => repo.RegistrarEntrenamiento(A<EntrenamientoModeloTiemposParada>._)).Invokes((EntrenamientoModeloTiemposParada f) => registradas.Add(f));
+            var entrenador = A.Fake<IEntrenadorModeloTiemposParada>();
+            A.CallTo(() => entrenador.Evaluar(A<IReadOnlyList<EjemploTiempoParada>>._, A<DateTime>._)).Returns(evaluacion);
+            var errores = new List<Exception>();
+            var job = new ModeloTiemposParadaJobsService(repo, entrenador, almacen, () => AHORA.Date.AddHours(4), errores.Add, () => { }, ConstantesTiemposReparto.PorDefecto);
+            return (job, repo, registradas, errores);
+        }
+
+        private static EvaluacionModeloTiemposParada EvaluacionDeEstaNoche(Func<AlmacenModeloTiemposParada, MedicionActivoTiemposParada> medir) => new EvaluacionModeloTiemposParada
+        {
+            DatosSuficientes = true,
+            ErrorMedioModelo = 6,
+            ErrorMedioRegla = 9,
+            Veredicto = "El modelo acierta mejor…",
+            EntrenarFinalYGuardar = (ruta, fecha, origen) =>
+            {
+                File.WriteAllText(ruta, "zip");
+                return new MetadatosModeloTiemposParada { Fecha = fecha, Version = MetadatosModeloTiemposParada.VERSION, Origen = origen };
+            },
+            MedirActivo = medir
+        };
+
+        [TestMethod]
+        public void Job_ActivoMedidoEstaNoche_GuardaAunqueSuErrorGuardadoFueseMejor()
+        {
+            AlmacenModeloTiemposParada medidoEn = null;
+            var (job, _, registradas, errores) = JobConActivo(EvaluacionDeEstaNoche(a => { medidoEn = a; return MedidoEstaNoche(6.1, 6); }));
+
+            EntrenamientoModeloTiemposParada fila = job.Ejecutar("test");
+
+            Assert.AreEqual(0, errores.Count, errores.FirstOrDefault()?.ToString());
+            Assert.IsTrue(fila.ModeloActivo, fila.Motivo);
+            Assert.AreEqual(6.0, fila.ErrorMedioModelo, "la fila sigue diciendo el del candidato en su validación");
+            StringAssert.StartsWith(fila.Motivo, "guardado: no empeora (6,1 → 6 min); activo medido esta noche: error 6,1 min, en 40 paradas que no vio");
+            Assert.AreEqual(carpeta, medidoEn.Carpeta);
+            Assert.AreEqual("zip", File.ReadAllText(new AlmacenModeloTiemposParada(carpeta).RutaModelo));
+        }
+
+        [TestMethod]
+        public void Job_ActivoQueNoSePuedeMedir_CaeAlGuardadoSinRomper()
+        {
+            var (job, _, registradas, errores) = JobConActivo(EvaluacionDeEstaNoche(_ => throw new InvalidDataException("zip corrupto")));
+
+            EntrenamientoModeloTiemposParada fila = job.Ejecutar("test");
+
+            Assert.AreEqual(0, errores.Count);
+            Assert.IsFalse(fila.ModeloActivo);
+            Assert.AreEqual("no guardado: empeora (4 → 6 min) (no se pudo medir el activo esta noche: no se pudo cargar o puntuar: zip corrupto; " +
+                "comparado con sus métricas guardadas)", fila.Motivo);
+            Assert.AreEqual("el bueno", File.ReadAllText(new AlmacenModeloTiemposParada(carpeta).RutaModelo));
+            Assert.AreSame(fila, registradas.Single());
+        }
+
+        [TestMethod]
+        public void Job_SinModeloGuardado_NoIntentaMedirlo()
+        {
+            int mediciones = 0;
+            var (job, _, _, _) = JobConActivo(EvaluacionDeEstaNoche(_ => { mediciones++; return null; }), conModelo: false);
+
+            EntrenamientoModeloTiemposParada fila = job.Ejecutar("test");
+
+            Assert.IsTrue(fila.ModeloActivo, fila.Motivo);
+            Assert.AreEqual(0, mediciones);
+        }
+
+        [TestMethod]
+        public void ComoEstabaEl_LasParadasDeEseDiaOAnteriores()
+        {
+            List<EjemploTiempoParada> todas = Sinteticos(60);
+            DateTime dia = AHORA.Date.AddDays(-30);
+
+            List<EjemploTiempoParada> entonces = EntrenadorModeloTiemposParada.ComoEstabaEl(todas, dia);
+
+            Assert.IsTrue(entonces.Count > 0 && entonces.Count < todas.Count);
+            Assert.IsTrue(entonces.All(e => e.Dia <= dia));
+            Assert.AreEqual(todas.Count(e => e.Dia <= dia), entonces.Count);
+        }
+
+        [TestMethod]
+        public void EntrenamientoReal_MedirActivo_SoloEnLoQueNoVio_ElCandidatoAlMismoCorteEsIgual_YSinPoderCargarloNoMide()
+        {
+            if (!Environment.Is64BitProcess)
+            {
+                Assert.Inconclusive("LightGBM solo entrena en 64 bits");
+            }
+            _ = CargadorLightGbmNativo.Asegurar();
+            List<EjemploTiempoParada> todas = Sinteticos(600);
+            var entrenador = new EntrenadorModeloTiemposParada();
+            DateTime corte = AHORA.Date.AddDays(-14);
+
+            // El activo: lo que se entrenó hace 14 días, de madrugada, con lo que se sabía entonces.
+            EvaluacionModeloTiemposParada entonces = entrenador.Evaluar(EntrenadorModeloTiemposParada.ComoEstabaEl(todas, corte), corte);
+            Assert.IsTrue(entonces.DatosSuficientes, entonces.Motivo);
+            var almacen = new AlmacenModeloTiemposParada(carpeta);
+            string temporal = almacen.NuevaRutaTemporal();
+            almacen.Promover(temporal, entonces.EntrenarFinalYGuardar(temporal, corte.AddHours(4).AddMinutes(25), "test"));
+
+            EvaluacionModeloTiemposParada hoy = entrenador.Evaluar(todas, AHORA.Date);
+            Assert.IsTrue(hoy.DatosSuficientes, hoy.Motivo);
+            MedicionActivoTiemposParada m = hoy.MedirActivo(almacen);
+
+            Assert.IsTrue(m.Medido, m.Motivo);
+            Assert.IsTrue(m.SoloNoVistos, "el activo es posterior al inicio de la validación: jugaría en casa");
+            Assert.AreEqual(corte.AddDays(1), m.Desde);
+            Assert.IsTrue(m.Ejemplos >= EntrenadorModeloTiemposParada.MINIMO_VALIDACION && m.Ejemplos < hoy.EjemplosValidacion, $"{m.Ejemplos} de {hoy.EjemplosValidacion}");
+            Assert.AreEqual(m.Activo, m.Candidato, "mismo proceso, mismos datos y mismo corte: lo mismo que el activo");
+            Assert.IsTrue(m.Activo < 5, $"error {m.Activo}");
+            Assert.IsTrue(PuertaCalidadTiemposParada.Decidir(null, true, hoy.ErrorMedioModelo, m).Promover);
+
+            MetadatosModeloTiemposParada datos = almacen.LeerDatos();
+            datos.Version = "tiempos-parada-0";
+            File.WriteAllText(almacen.RutaDatos, Newtonsoft.Json.JsonConvert.SerializeObject(datos));
+            MedicionActivoTiemposParada otraVersion = hoy.MedirActivo(almacen);
+            Assert.IsFalse(otraVersion.Medido);
+            StringAssert.Contains(otraVersion.Motivo, "es de otra versión (tiempos-parada-0");
+
+            datos.Version = MetadatosModeloTiemposParada.VERSION;
+            File.WriteAllText(almacen.RutaDatos, Newtonsoft.Json.JsonConvert.SerializeObject(datos));
+            File.WriteAllText(almacen.RutaModelo, "no es un zip");
+            MedicionActivoTiemposParada corrupto = hoy.MedirActivo(almacen);
+            Assert.IsFalse(corrupto.Medido);
+            StringAssert.StartsWith(corrupto.Motivo, "no se pudo cargar o puntuar: ");
+        }
+
         [TestMethod]
         public void Job_NoEntrenaEnHorario()
         {
