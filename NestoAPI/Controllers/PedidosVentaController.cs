@@ -3305,15 +3305,47 @@ namespace NestoAPI.Controllers
             set => servicioCursosPlantilla = value;
         }
 
+        /// <summary>
+        /// La guarda contra el pedido duplicado del endpoint. Sustituible en los tests; por defecto la del proceso.
+        /// </summary>
+        internal GuardaPedidoDuplicado GuardaDuplicados { get; set; }
+
         // POST: api/PedidosVenta
         /// <summary>
-        /// Crea el pedido. NestoAPI#691: si lleva cursos de la plantilla (líneas con EventoId), los SEPARA: los productos van a
-        /// este pedido (NV) y todos los cursos a UN pedido aparte (CV, prepago), una línea por curso con su inscripción. La
-        /// respuesta es la de siempre (Location y cuerpo del pedido de productos o, si solo hay cursos, del de cursos) más
-        /// PedidosAdicionales (el de cursos).
+        /// El endpoint HTTP de crear pedido: <see cref="PostPedidoVenta"/> con la guarda contra el pedido duplicado (pedidos 932041 y
+        /// 932042, 30/11/26). Si el MISMO usuario manda el MISMO pedido mientras el primero sigue en curso, o dentro de
+        /// <see cref="GuardaPedidoDuplicado.VENTANA"/> desde que se creó, no se crea otro: recibe el mismo 201 con el pedido ya creado
+        /// (y queda una línea «[Pedido duplicado]» en ELMAH). Los caminos internos (tienda online, autorizaciones, ampliaciones)
+        /// siguen llamando a <see cref="PostPedidoVenta"/> sin guarda.
         /// </summary>
         [HttpPost]
         [ResponseType(typeof(PedidoVentaDTO))]
+        public async Task<IHttpActionResult> PostPedidoVentaUnaVez(PedidoVentaDTO pedido)
+        {
+            string usuario = User?.Identity?.Name;
+            if (string.IsNullOrWhiteSpace(usuario))
+            {
+                usuario = pedido?.Usuario;
+            }
+            string huella = ModelState.IsValid ? GuardaPedidoDuplicado.Huella(pedido, usuario) : null;
+            if (huella == null)
+            {
+                return await PostPedidoVenta(pedido).ConfigureAwait(true);
+            }
+            GuardaPedidoDuplicado guarda = GuardaDuplicados ?? GuardaPedidoDuplicado.Compartida;
+            return await guarda.Ejecutar(huella,
+                () => PostPedidoVenta(pedido),
+                yaCreado => CreatedAtRoute("DefaultApi", new { id = yaCreado.numero }, yaCreado),
+                mensaje => ElmahHelper.Log(new Exception(mensaje))).ConfigureAwait(true);
+        }
+
+        /// <summary>
+        /// Crea el pedido (sin la guarda de duplicados: es el núcleo que usan el endpoint y los caminos internos). NestoAPI#691: si lleva
+        /// cursos de la plantilla (líneas con EventoId), los SEPARA: los productos van a este pedido (NV) y todos los cursos a UN pedido
+        /// aparte (CV, prepago), una línea por curso con su inscripción. La respuesta es la de siempre (Location y cuerpo del pedido de
+        /// productos o, si solo hay cursos, del de cursos) más PedidosAdicionales (el de cursos).
+        /// </summary>
+        [NonAction]
         public async Task<IHttpActionResult> PostPedidoVenta(PedidoVentaDTO pedido)
         {
             if (!ModelState.IsValid)
@@ -3342,7 +3374,10 @@ namespace NestoAPI.Controllers
             // hay que preguntar por la fecha de los productos.
             AvisoFechaEntregaLejana.Comprobar(pedido, null, DateTime.Today);
 
+            // Pedidos 932041/932042: el cronómetro de fases empieza aquí; lo hereda el primer CrearPedidoVenta
+            cronometroAlta = CronometroFasesPedido.Iniciar();
             Infraestructure.Eventos.PreparacionCursos cursos = await ServicioCursosPlantilla.Preparar(pedido).ConfigureAwait(true);
+            cronometroAlta.Marcar("cursos de la plantilla");
             if (cursos.Error != null)
             {
                 return BadRequest(cursos.Error);
@@ -3401,8 +3436,30 @@ namespace NestoAPI.Controllers
             return copia;
         }
 
+        /// <summary>Pedidos 932041/932042: el cronómetro que empieza PostPedidoVenta y hereda el primer CrearPedidoVenta.</summary>
+        private CronometroFasesPedido cronometroAlta;
+
+        /// <summary>Pedidos 932041/932042: si el alta pasa del umbral, la línea «[Pedido lento]» con el desglose en ELMAH. Nunca lanza.</summary>
+        private static void AvisarSiPedidoLento(CronometroFasesPedido crono, PedidoVentaDTO pedido)
+        {
+            try
+            {
+                string mensaje = crono?.MensajeSiLento(pedido.numero, pedido.cliente, pedido.contacto, pedido.Lineas?.Count ?? 0, pedido.Usuario);
+                if (mensaje != null)
+                {
+                    ElmahHelper.Log(new Exception(mensaje));
+                }
+            }
+            catch
+            {
+                // medir nunca puede tumbar el alta del pedido
+            }
+        }
+
         private async Task<IHttpActionResult> CrearPedidoVenta(PedidoVentaDTO pedido)
         {
+            CronometroFasesPedido crono = cronometroAlta ?? CronometroFasesPedido.Iniciar();
+            cronometroAlta = null; // el pedido de formación (segunda llamada) mide lo suyo
             // NestoAPI#434: los datos que el resto del método da por hechos se comprueban AQUÍ,
             // antes de tocar nada. Sin esto, un pedido incompleto no daba un error entendible sino
             // una NullReferenceException opaca (500) a mitad de la creación.
@@ -3438,6 +3495,7 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(sinSuPedido);
             }
+            crono.Marcar("ruta, nota de entrega y P.O.");
 
             // NestoAPI#593 (c4): la línea del cheque regalo la pone el servidor, venga como venga (NestoApp mandaría +1
             // o +50): cantidad −1, importe de la campaña, sin descuentos. Antes de crear las líneas y de validar.
@@ -3448,6 +3506,7 @@ namespace NestoAPI.Controllers
             // descuento (la línea se parte si hace falta). ANTES de modo de servicio, portes y validación. Sin el campo, nada.
             AvisoPedidoDTO avisoSoloEnStockAplicado = await Infraestructure.PedidosVenta.CondicionesCampana.ServicioCampanaSoloEnStock
                 .AlGuardar(pedido, DateTime.Today, l => l.picking == 0).ConfigureAwait(true);
+            crono.Marcar("cheque, cupón y campaña solo en stock (normalizar)");
 
             // NestoAPI#482: sin modo informado el pedido NACE en el modo por defecto, no en el ServirJunto
             // de la ficha del cliente. NestoAPI#506: ese defecto es el que fuerce el parámetro
@@ -3480,6 +3539,7 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(servirPendienteInvalido);
             }
+            crono.Marcar("modo de servicio y de facturación");
 
             // NestoAPI#176: bloquear creación de pedido si servirJunto=false y alguna
             // línea MMP o bonificado Ganavisiones se quedaría pendiente. Cierra el
@@ -3492,6 +3552,7 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(fallaServirJunto.Mensaje);
             }
+            crono.Marcar("servir junto (muestras y bonificados)");
 
             // Carlos 12/01/25: Verificar si pertenece al grupo "Dirección", "Almacén" o "Tiendas"
             // Novedades 1258: LA REGLA es ReglaOmitirValidacionPedido (la misma que decide quién autoriza el pedido de otro). Al
@@ -3582,6 +3643,7 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(faltaIva);
             }
+            crono.Marcar("permisos, plazos de pago e IVA");
 
             // El número que vamos a dar al pedido hay que leerlo de ContadoresGlobales.
             // Issue #275: la reserva del número es ATÓMICA (UPDATE ... OUTPUT) para que dos
@@ -3701,6 +3763,7 @@ namespace NestoAPI.Controllers
                 lineasPedidoInsertar.Add(linPedido);
                 filasLineasCliente.Add(new KeyValuePair<LineaPedidoVentaDTO, LinPedidoVta>(linea, linPedido));
             }
+            crono.Marcar("número, cabecera y líneas");
 
 
 
@@ -3808,6 +3871,7 @@ namespace NestoAPI.Controllers
             }
 
             _ = db.LinPedidoVtas.AddRange(lineasPedidoInsertar);
+            crono.Marcar("portes");
 
             // Actualizamos el contador de ofertas
             if ((int)maxNumeroOferta != 0)
@@ -3876,12 +3940,14 @@ namespace NestoAPI.Controllers
                 DevolverNumeroPedidoNoGuardado(db, pedido.numero, numeroReservadoAqui);
                 throw;
             }
+            crono.Marcar("cheque regalo y cupón (comprobar)");
 
             // Carlos 04/01/18: comprobamos que las ofertas del pedido sean todas válidas
             // Siempre calculamos la validación para incluirla en el correo, aunque no la bloqueemos
             // Feria online 11/26: con el día del pedido solo si lo pasa la tienda online o Dirección (VigenciaPedidoTienda).
             RespuestaValidacion respuestaValidacion = GestorPrecios.EsPedidoValido(pedido,
                 VigenciaPedidoTienda.PuedeValidarConDiaDelPedido(usuarioValidacion));
+            crono.Marcar("validación de precios y ofertas");
 
             // Carlos 12/01/25: Permitir omitir validación si:
             // - Tiene rol Dirección o Almacén (sin importar almacenes), O
@@ -3965,6 +4031,7 @@ namespace NestoAPI.Controllers
                 // faltaría recorrer el InnerException
                 throw new HttpResponseException(Request.CreateErrorResponse(HttpStatusCode.NotAcceptable, message));
             }
+            crono.Marcar("guardar (SaveChanges)");
 
             // NestoAPI#688: la casilla «¿Servir lo pendiente en cuanto haya stock?» (columna fuera del EDMX). Nunca lanza.
             GuardarServirPendiente(pedido, servirPendienteAGuardar);
@@ -3981,11 +4048,13 @@ namespace NestoAPI.Controllers
             // por aquí (Nesto, NestoApp y TiendasNuevaVision vía PedidosClienteController). Los presupuestos no: no van al
             // picking. Nunca lanza: si falla (o la columna aún no existe), el pedido se crea igual.
             // 09/10: ANTES del correo, que enseña esa misma fecha y su desglose (si el cálculo falla, el correo sale sin ella).
+            crono.Marcar("datos fuera del EDMX y nota de entrega");
             FechaEntregaAgenciaDTO fechaEntregaAgencia = null;
             if (!pedido.EsPresupuesto)
             {
                 fechaEntregaAgencia = await ServicioFechaEntregaAgencia.CalcularYGuardarPrometidaAlCrear(pedido.empresa, pedido.numero);
             }
+            crono.Marcar("fecha de entrega prometida");
 
             // NestoAPI#670: la sesión de sugerencias de la plantilla, con el pedido (y qué sugerencias entraron). Sin
             // IdSesionSugerencias no hace nada; nunca lanza.
@@ -4014,7 +4083,9 @@ namespace NestoAPI.Controllers
             {
                 gestor.Avisos.Add(avisoMuestrasQuitadas.Mensaje);
             }
+            crono.Marcar("sugerencias y aviso de campaña solo en stock");
             await gestor.EnviarCorreo();
+            crono.Marcar("correo del pedido");
 
             // NestoAPI#327: al meter un pedido de un cliente sin validar, se valida su NIF
             // contra el censo de la AEAT (una sola vez; queda cacheado en ValidacionesNif).
@@ -4063,6 +4134,7 @@ namespace NestoAPI.Controllers
                     $"ValidacionNif: fallo best-effort al validar el NIF del cliente {pedido.cliente?.Trim()} " +
                     $"tras crear el pedido {pedido.numero}: {exNif.Message}", exNif));
             }
+            crono.Marcar("NIF (AEAT)");
 
             // NestoAPI#563: sombra del sugeridor por causas con el pedido recién creado (en segundo plano; apagada salvo
             // parámetro; nunca cambia la respuesta ni la retrasa). Excluye sus propias líneas de los pendientes.
@@ -4135,6 +4207,8 @@ namespace NestoAPI.Controllers
             }
             AvisoPedidoCambiado.EnSegundoPlano(pedido.empresa, pedido.numero, pedido.Usuario, pedido.Version,
                 pedido.PedidoGuardado == null ? datosNuevos : null);
+            crono.Marcar("avisos de la respuesta y versión");
+            AvisarSiPedidoLento(crono, pedido);
 
             // esto no sé si está muy bien, porque ponía empresa y lo he cambiado a número. Deberían ir los dos
             return CreatedAtRoute("DefaultApi", new { id = pedido.numero }, pedido);

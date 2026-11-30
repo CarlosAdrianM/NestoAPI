@@ -315,3 +315,43 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
     es portes; `GestorCambioClientePedido` y `UnirPedidos` mandan las líneas de portes como están (o las quitan).
   - Abierto para Carlos: el descuento pronto pago es de cabecera y alcanza también a los portes (no se toca); un vendedor que AÑADE portes a un
     pedido que no los lleva, o una segunda línea de portes, sigue entrando.
+
+### Pedido duplicado en el POST y por qué tarda (pedidos 932041 y 932042, 30/11/26)
+- El caso: Carlos creó desde la plantilla de Nesto un pedido de 16 líneas (cliente 24236, 1.029,49 €) y salieron DOS idénticos. IIS: dos
+  `POST api/PedidosVenta` del mismo usuario, de 12.129 y 11.848 ms; el segundo salió ~5 s después del primero, con el primero aún en curso. En Nesto
+  ya hay guarda contra la doble ejecución del comando; esto es la de la API.
+- **Guarda** (`Infraestructure/PedidosVenta/GuardaPedidoDuplicado`): solo en el endpoint HTTP. `PostPedidoVentaUnaVez` es la acción de `POST
+  api/PedidosVenta` (ruta por defecto, sin `[Route]`) y llama a `PostPedidoVenta`, que ahora es `[NonAction]`: es el núcleo que siguen usando sin
+  guarda la tienda online (`PedidosClienteController`), las autorizaciones, la ampliación de un pedido en preparación y los tests.
+  - Huella (`GuardaPedidoDuplicado.Huella`, pura, SHA-256): usuario autenticado (o `pedido.Usuario`), `Usuario` del pedido, empresa, cliente, contacto,
+    presupuesto, nota de entrega, P.O., comentarios y de picking, ruta, forma y plazos de pago, modo de servicio, servir junto, fecha, serie, CCC, IVA,
+    prepagos, y por línea tipo, producto, cantidad, precio, descuentos de línea y producto, «aplicar descuento», almacén, oferta, texto, evento y
+    modalidad, cupón, cheque, forma de venta, IVA y fecha de entrega. Cadenas recortadas; el ORDEN de las líneas no cuenta.
+  - Misma huella con la primera EN CURSO: la segunda espera (`ESPERA_MAXIMA`, 60 s) y devuelve el MISMO 201 con el pedido de la primera (Nesto, NestoApp
+    y TNV leen `numero` y abren el ya creado; ningún contrato cambia). Si la espera se agota: 409 `PEDIDO_DUPLICADO` sin crear nada.
+  - Misma huella dentro de `VENTANA` (60 s, constante) desde que la primera TERMINÓ bien: el mismo 201 con ese pedido. Pasada la ventana, se crea otro.
+  - Si la primera falla (excepción o cualquier respuesta que no sea el 201 con pedido), se suelta y la siguiente pasa con normalidad.
+  - Rastro: una línea `[Pedido duplicado] Pedido N del cliente C/K (…): … No se crea otro` en ELMAH cada vez que salta.
+  - Límite: registro en memoria del proceso (`ConcurrentDictionary`, se limpia solo). Con un worker de IIS (lo de aquí) vale; en jardín web o granja
+    cada proceso tiene el suyo y un reciclado lo vacía.
+- **Medir** (`CronometroFasesPedido`): el alta cronometra sus fases y, si pasa de `UMBRAL` (5 s, constante), deja en ELMAH `[Pedido lento] Pedido N
+  del cliente C/K (16 líneas, usuario U): 12,10 s en crearse; lo más lento, correo del pedido (7,90 s). cursos de la plantilla 0,05 s · … · (resto)`.
+  Buscar `[Pedido lento]` en ELMAH tras publicar para saber la causa con datos reales. Solo mide; nunca lanza.
+- **Sospechosos** (leyendo el código, sin medir; de más a menos):
+  1. Correo del pedido (`GestorPresupuestos.GenerarTablaHTML`): por cada línea de producto, dos GET a la web (`ProductoDTO.RutaImagen` y `RutaEnlace`,
+     PHP de la tienda, `HttpClient` nuevo, sin caché): 32 viajes UNO TRAS OTRO en 16 líneas. **Arreglado**: se piden a la vez, una vez por producto
+     (`GestorPresupuestos.PorProductoALaVez`); la tabla sale igual. Propuesta: caché en memoria por producto.
+  2. Modo de servicio al crear: `ComprobarModoServicioAlCrear` y `ModoServicioAlCrear` llaman a `SugeridorModoServicio.Sugerir` con `Stocks()` (un
+     `GestorStocks` sin precarga: 2-5 consultas por producto, más la búsqueda binaria de cantidades), dos veces. Propuesta: el `StocksPrecargados(pedido)`
+     que ya usa `PostOpcionesModos` (#517), uno para los dos y para los portes.
+  3. `GestorPedidosVenta.CrearLineaVta`, 5-7 consultas por línea: `LeerDescuentoCliente` (mismos parámetros en todas), el producto leído tres veces
+     (`LeerProductoQueExiste`, `LeerTipoExclusiva`, `EsSobrePedido`), grupos comisionables, y `PickingRutasInternasEncendido` por línea. Propuesta:
+     leer una vez por pedido/producto.
+  4. SMTP síncrono (`ServicioCorreoElectronico`, `client.Send` a Office 365; 2 s de espera y reintento si falla) dentro de la petición. Propuesta (cambia
+     cuándo sale el correo, decide Carlos): correo por Hangfire después de contestar.
+  5. `ServicioFechaEntregaAgencia.CalcularYGuardarPrometidaAlCrear` (8-12 consultas de conjunto; en modo 6 recalcula los pendientes del cliente).
+  6. `GestorPrecios.EsPedidoValido` (con caché por petición; 5-8 consultas por producto distinto).
+  7. Menores: NIF contra la AEAT mientras el cliente está «sin validar» (si la AEAT no contesta, cada pedido lo reintenta); `?devolverPedido=true` relee
+     el pedido; 16 INSERT con disparadores de sincronización.
+- Tests: `GuardaPedidoDuplicadoTests` (huella, en curso, tras terminar, fallo, otro usuario, fuera de ventana, 409, concurrencia, el endpoint),
+  `CronometroFasesPedidoTests`, `CorreoPedidoFotosALaVezTests`. Sin script.

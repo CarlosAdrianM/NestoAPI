@@ -1396,6 +1396,8 @@
     <Compile Include="Infraestructure\PedidosVenta\FechaCobroPrepagos.cs" />
     <Compile Include="Infraestructure\PedidosVenta\VersionPedidoVenta.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AvisoPedidoCambiado.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\CronometroFasesPedido.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\GuardaPedidoDuplicado.cs" />
     <Compile Include="Infraestructure\PedidosVenta\RepositorioServirPendienteAlHaberStock.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ConsultaReembolso\AvisadorConsultaReembolso.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ConsultaReembolso\LiberacionConConsultaAbierta.cs" />

@@ -602,6 +602,28 @@ namespace NestoAPI.Infraestructure
             => Clientes.DireccionCompletaCliente.Componer(cliente?.Dirección,
                 Clientes.Direccion2ClienteSql.Leer(db, pedido?.empresa, pedido?.cliente, pedido?.contacto));
 
+        /// <summary>
+        /// Pedidos 932041/932042: <paramref name="leer"/> una vez por producto de las líneas de producto, todas a la vez (antes, una
+        /// tras otra dentro del bucle de la tabla). Clave: el producto tal cual (null → ""); valor: lo que devuelve <paramref name="leer"/>.
+        /// </summary>
+        internal static async Task<IReadOnlyDictionary<string, string>> PorProductoALaVez(IEnumerable<LineaPedidoVentaDTO> lineas,
+            Func<string, Task<string>> leer)
+        {
+            List<string> productos = lineas
+                .Where(l => l.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO)
+                .Select(l => l.Producto)
+                .GroupBy(p => p ?? string.Empty)
+                .Select(g => g.First())
+                .ToList();
+            string[] valores = await Task.WhenAll(productos.Select(leer)).ConfigureAwait(false);
+            var resultado = new Dictionary<string, string>();
+            for (int i = 0; i < productos.Count; i++)
+            {
+                resultado[productos[i] ?? string.Empty] = valores[i];
+            }
+            return resultado;
+        }
+
         private async Task<(StringBuilder tabla, bool faltaFoto)> GenerarTablaHTML(
             PedidoVentaDTO pedido, string tipoCorreo)
         {
@@ -748,6 +770,13 @@ namespace NestoAPI.Infraestructure
             // Estructura para guardar qué almacenes deben reservar stock
             Dictionary<string, HashSet<string>> almacenesConReservas = new Dictionary<string, HashSet<string>>();
 
+            // Pedidos 932041/932042 (30/11/26): la foto y el enlace de cada producto son dos GET a la web (PHP) por línea; de uno en uno
+            // eran 32 viajes seguidos en un pedido de 16 líneas. Se piden a la vez (una vez por producto) y la tabla sale igual.
+            Task<IReadOnlyDictionary<string, string>> pidiendoImagenes = PorProductoALaVez(lineasCorreo, rutaImagenProvider);
+            Task<IReadOnlyDictionary<string, string>> pidiendoEnlaces = PorProductoALaVez(lineasCorreo, ProductoDTO.RutaEnlace);
+            IReadOnlyDictionary<string, string> rutasImagen = await pidiendoImagenes.ConfigureAwait(false);
+            IReadOnlyDictionary<string, string> rutasEnlace = await pidiendoEnlaces.ConfigureAwait(false);
+
             for (int indiceLinea = 0; indiceLinea < lineasCorreo.Count; indiceLinea++)
             {
                 LineaPedidoVentaDTO linea = lineasCorreo[indiceLinea];
@@ -803,7 +832,7 @@ namespace NestoAPI.Infraestructure
                 _ = s.Append("<tr style=\"color: " + colorCantidad + ";\">");
                 if (linea.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO)
                 {
-                    string rutaImagen = await rutaImagenProvider(linea.Producto).ConfigureAwait(false);
+                    string rutaImagen = rutasImagen[linea.Producto ?? string.Empty];
                     if (EsRutaImagenRota(rutaImagen))
                     {
                         faltaFoto = true;
@@ -820,7 +849,7 @@ namespace NestoAPI.Infraestructure
                 if (linea.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO)
                 {
                     // NestoAPI#706: la URL viene limpia (o null) y el correo le pone sus tres UTM; sin URL, sin enlace
-                    string rutaEnlace = EnlaceProductoCorreo(await ProductoDTO.RutaEnlace(linea.Producto).ConfigureAwait(false));
+                    string rutaEnlace = EnlaceProductoCorreo(rutasEnlace[linea.Producto ?? string.Empty]);
                     _ = s.Append(rutaEnlace == null
                         ? "<td>" + linea.texto + marcaEstado + "</td>"
                         : "<td><a href=\"" + rutaEnlace + "\">" + linea.texto + "</a>" + marcaEstado + "</td>");
