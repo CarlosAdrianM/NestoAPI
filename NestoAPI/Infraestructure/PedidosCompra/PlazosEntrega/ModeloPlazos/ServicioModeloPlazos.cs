@@ -167,21 +167,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
         /// <summary>Motivo nvarchar(500) en dbo.PlazosProveedoresModeloEntrenamientos.</summary>
         internal const int LARGO_MOTIVO = 500;
 
-        internal static string Recortar(string motivo)
-            => motivo == null || motivo.Length <= LARGO_MOTIVO ? motivo : motivo.Substring(0, LARGO_MOTIVO - 1) + "…";
+        internal static string Recortar(string motivo) => PuertaActivoMedido.Recortar(motivo, LARGO_MOTIVO);
 
         /// <summary>Lo que no se pueda medir (también una excepción de la evaluación) es una medición fallida, nunca un error del job.</summary>
         private MedicionActivoPlazos MedirActivo(IEvaluacionModeloPlazos evaluacion)
-        {
-            try
-            {
-                return evaluacion.MedirActivo(almacen) ?? MedicionActivoPlazos.NoMedido("sin medición");
-            }
-            catch (Exception ex)
-            {
-                return MedicionActivoPlazos.NoMedido("no se pudo cargar o puntuar: " + ex.Message);
-            }
-        }
+            => PuertaActivoMedido.Seguro(() => evaluacion.MedirActivo(almacen), MedicionActivoPlazos.NoMedido);
 
         /// <summary>Solo para tests.</summary>
         internal static void OlvidarAvisos() => sinTablaAvisado = false;

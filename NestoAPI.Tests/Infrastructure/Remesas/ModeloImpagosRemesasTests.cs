@@ -545,6 +545,132 @@ namespace NestoAPI.Tests.Infrastructure.Remesas
             StringAssert.Contains(peorCaptado.Motivo, "10 %");
         }
 
+        // 30/11/26, el trinquete: lo guardado del activo (de la validación de SU domingo) contra la cifra del candidato de otro domingo.
+        private static readonly MetricasImpagos GUARDADAS = M(0.90, 50, 145);
+        private static readonly MetricasImpagos CANDIDATO = M(0.884, 44, 145);
+        private static readonly MetricasImpagos REGLA = M(0.86, 40, 145);
+
+        /// <summary>Activo del domingo 22/11/2026 medido el 03/01/2027 en lo girado desde el 09/10/2026 (22/11 − 44).</summary>
+        private static MedicionActivoImpagos MedidoEstaNoche(MetricasImpagos activo, MetricasImpagos candidato, int devueltos = 35, int recibos = 1200) => new MedicionActivoImpagos
+        {
+            Medido = true,
+            SoloNoVistos = true,
+            CorteActivo = new DateTime(2026, 11, 22),
+            Desde = new DateTime(2026, 10, 9),
+            Ejemplos = recibos,
+            Devueltos = devueltos,
+            Activo = activo,
+            Candidato = candidato
+        };
+
+        [TestMethod]
+        public void Puerta_ActivoMedidoLaMismaNoche_PromueveAunqueSuCifraGuardadaFueseMejor()
+        {
+            Assert.IsFalse(PuertaCalidadImpagos.Decidir(GUARDADAS, true, CANDIDATO, REGLA).Promover, "lo de antes: congelado en el domingo de suerte");
+
+            DecisionPuertaImpagos d = PuertaCalidadImpagos.Decidir(GUARDADAS, true, CANDIDATO, REGLA, MedidoEstaNoche(M(0.87, 40, 35), M(0.872, 40, 35)));
+
+            Assert.IsTrue(d.Promover, d.Motivo);
+            Assert.AreEqual("no empeora (AUC 0,87 → 0,872); activo medido esta noche: AUC 0,87, recoge el 40 % en el 10 % más arriesgado, en 1200 recibos " +
+                "(35 devueltos) que no vio (girados desde el 09/10/2026), frente a un candidato entrenado con lo que se sabía el 22/11/2026; no es peor que la " +
+                "regla (AUC 0,884 frente a 0,86 en toda la validación)", d.Motivo);
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoMedidoLaMismaNoche_NoPromueveSiEmpeoraEnLosMismosRecibos()
+        {
+            DecisionPuertaImpagos d = PuertaCalidadImpagos.Decidir(M(0.80, 30), true, CANDIDATO, REGLA, MedidoEstaNoche(M(0.88, 45, 35), M(0.86, 45, 35)));
+
+            Assert.IsFalse(d.Promover, "las guardadas (peores) ya no cuentan: en los mismos recibos ordena peor");
+            StringAssert.StartsWith(d.Motivo, "empeora: ordena peor (AUC 0,88 → 0,86); activo medido esta noche");
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoMedido_UnaSolaDevolucionDeDiferenciaEnElDiezPorCientoNoEsEmpeorar()
+        {
+            // Con 30 devoluciones, una son 3,33 puntos (más que la holgura de 3): una no es empeorar; dos, sí.
+            DecisionPuertaImpagos una = PuertaCalidadImpagos.Decidir(GUARDADAS, true, CANDIDATO, REGLA, MedidoEstaNoche(M(0.87, 40, 30), M(0.87, 36.67, 30), devueltos: 30));
+            DecisionPuertaImpagos dos = PuertaCalidadImpagos.Decidir(GUARDADAS, true, CANDIDATO, REGLA, MedidoEstaNoche(M(0.87, 40, 30), M(0.87, 33.33, 30), devueltos: 30));
+
+            Assert.IsTrue(una.Promover, una.Motivo);
+            Assert.IsFalse(dos.Promover);
+            StringAssert.StartsWith(dos.Motivo, "empeora: recoge menos devoluciones en el 10 % más arriesgado (40 % → 33,33 %)");
+        }
+
+        [TestMethod]
+        public void Puerta_PocasDevolucionesQueElActivoNoVio_NoPromueve()
+        {
+            // El domingo siguiente a promover: una semana de giros sin ver (~165 recibos, ~6 devoluciones).
+            DecisionPuertaImpagos d = PuertaCalidadImpagos.Decidir(GUARDADAS, true, CANDIDATO, REGLA, MedidoEstaNoche(null, null, devueltos: 6, recibos: 165));
+
+            Assert.IsFalse(d.Promover);
+            Assert.AreEqual("pocas devoluciones que el activo no vio para compararlo (6 en 165 recibos girados desde el 09/10/2026; hacen falta 30)", d.Motivo);
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoAnteriorALaValidacion_ConElCandidatoDeEstaNocheEnTodaElla()
+        {
+            var medicion = new MedicionActivoImpagos
+            {
+                Medido = true,
+                CorteActivo = new DateTime(2026, 4, 5),
+                Ejemplos = 4300,
+                Devueltos = 145,
+                Activo = M(0.88, 44, 145),
+                Candidato = CANDIDATO
+            };
+
+            DecisionPuertaImpagos d = PuertaCalidadImpagos.Decidir(GUARDADAS, true, CANDIDATO, REGLA, medicion);
+
+            Assert.IsTrue(d.Promover, d.Motivo);
+            StringAssert.Contains(d.Motivo, "en 4300 recibos (145 devueltos) de la validación de esta noche (el activo es del 05/04/2026, anterior a ella), frente al candidato de esta noche");
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoQueNoSePuedeMedir_LaComparacionDeSiempreYLoDice()
+        {
+            DecisionPuertaImpagos d = PuertaCalidadImpagos.Decidir(GUARDADAS, true, CANDIDATO, REGLA,
+                MedicionActivoImpagos.NoMedido("es de otra versión (impagos-0; la de ahora es impagos-1)"));
+
+            Assert.IsFalse(d.Promover);
+            Assert.AreEqual("empeora: ordena peor (AUC 0,9 → 0,884) y recoge menos devoluciones en el 10 % más arriesgado (50 % → 44 %) (no se pudo medir " +
+                "el activo esta noche: es de otra versión (impagos-0; la de ahora es impagos-1); comparado con sus métricas guardadas)", d.Motivo);
+        }
+
+        [TestMethod]
+        public void Puerta_LaReglaYElMinimoSeExigenSiempre_YSinModeloLaMedicionNoCambiaNada()
+        {
+            MedicionActivoImpagos favorable = MedidoEstaNoche(M(0.70, 20, 35), M(0.90, 60, 35));
+
+            DecisionPuertaImpagos peorQueLaRegla = PuertaCalidadImpagos.Decidir(GUARDADAS, true, M(0.84), REGLA, favorable);
+            Assert.IsFalse(peorQueLaRegla.Promover);
+            StringAssert.StartsWith(peorQueLaRegla.Motivo, "ordena peor que la regla simple");
+            Assert.IsFalse(PuertaCalidadImpagos.Decidir(GUARDADAS, true, M(0.9, devueltos: 29), REGLA, favorable).Promover);
+            DecisionPuertaImpagos sinModelo = PuertaCalidadImpagos.Decidir(null, false, CANDIDATO, REGLA, MedidoEstaNoche(M(0.99, 90, 35), M(0.5, 5, 35)));
+            Assert.IsTrue(sinModelo.Promover, "sin zip pasa el primero que no sea peor que la regla");
+            StringAssert.StartsWith(sinModelo.Motivo, "no había modelo guardado");
+        }
+
+        [TestMethod]
+        public void ComoEstabaEl_SoloLoGiradoConResultadoEseDiaYLosDevueltosQueYaSeSabian()
+        {
+            DateTime dia = new DateTime(2026, 10, 4);
+            var ejemplos = new List<EjemploImpago>
+            {
+                new EjemploImpago { Recibo = Recibo(dia.AddDays(-60), impago: dia.AddDays(-50)), Devuelto = true, Rasgos = new RasgosImpago() },
+                new EjemploImpago { Recibo = Recibo(dia.AddDays(-45), impago: dia), Devuelto = true, Rasgos = new RasgosImpago() },   // volvió ese mismo día: aún no se sabía
+                new EjemploImpago { Recibo = Recibo(dia.AddDays(-44)), Devuelto = false, Rasgos = new RasgosImpago() }                  // aún sin resultado ese día
+            };
+
+            List<EjemploImpago> entonces = EntrenadorModeloImpagos.ComoEstabaEl(ejemplos, dia);
+
+            Assert.AreEqual(2, entonces.Count);
+            Assert.IsTrue(entonces[0].Devuelto);
+            Assert.IsFalse(entonces[1].Devuelto, "el impagado llegó ese día: de madrugada aún no se sabía");
+            Assert.IsTrue(ejemplos[1].Devuelto, "el original no se toca");
+            Assert.AreEqual(dia.AddDays(-45), EntrenadorModeloImpagos.UltimoGiroConResultado(dia));
+        }
+
         /// <summary>Predicciones resueltas de una semana: bien ordenadas y bien calibradas (o no).</summary>
         private static IEnumerable<PrediccionResueltaImpago> Semana(DateTime lunes, double previstoAltos = 0.25, bool conModelo = true)
         {
@@ -645,6 +771,19 @@ namespace NestoAPI.Tests.Infrastructure.Remesas
             public CalibradorPlatt Calibrador { get; set; } = new CalibradorPlatt { A = 2, B = -3 };
             public PesosReglaImpagos ReglaFinal { get; set; }
             public int Entrenados { get; private set; }
+            public MedicionActivoImpagos Medicion { get; set; }
+            public Exception FalloAlMedir { get; set; }
+            public int Mediciones { get; private set; }
+
+            public MedicionActivoImpagos MedirActivo(AlmacenModeloImpagos almacen)
+            {
+                Mediciones++;
+                if (FalloAlMedir != null)
+                {
+                    throw FalloAlMedir;
+                }
+                return Medicion;
+            }
 
             public MetadatosModeloImpagos EntrenarFinalYGuardar(string rutaZip, DateTime fecha, string origen)
             {
@@ -760,6 +899,111 @@ namespace NestoAPI.Tests.Infrastructure.Remesas
             StringAssert.StartsWith(fila.Motivo, "no promovido: ordena peor que la regla");
             Assert.IsFalse(almacen.HayModelo);
             Assert.AreEqual(0, evaluacion.Entrenados);
+        }
+
+        private AlmacenModeloImpagos AlmacenConModelo()
+        {
+            var almacen = new AlmacenModeloImpagos(carpeta);
+            File.WriteAllText(almacen.RutaModelo, "el bueno");
+            File.WriteAllText(almacen.RutaDatos, "{}");
+            return almacen;
+        }
+
+        private IRepositorioModeloImpagos RepositorioConActivo(EntrenamientoModeloImpagos activo, List<EntrenamientoModeloImpagos> registradas)
+        {
+            IRepositorioModeloImpagos repositorio = A.Fake<IRepositorioModeloImpagos>();
+            _ = A.CallTo(() => repositorio.TablaEntrenamientosExiste()).Returns(true);
+            _ = A.CallTo(() => repositorio.LeerHistorico(A<DateTime>._)).Returns(new HistoricoImpagos());
+            _ = A.CallTo(() => repositorio.UltimoActivo()).Returns(activo);
+            _ = A.CallTo(() => repositorio.RegistrarEntrenamiento(A<EntrenamientoModeloImpagos>._)).Invokes((EntrenamientoModeloImpagos f) => registradas.Add(f));
+            return repositorio;
+        }
+
+        private static readonly EntrenamientoModeloImpagos ACTIVO_GUARDADO = new EntrenamientoModeloImpagos
+        {
+            ModeloActivo = true, AucModelo = 0.90, Captado10Modelo = 50, DevueltosValidacion = 145, EjemplosValidacion = 4300
+        };
+
+        private EvaluacionFalsa EvaluacionDeEstaNoche() => new EvaluacionFalsa
+        {
+            DatosSuficientes = true, Motivo = "modelo: …", Modelo = CANDIDATO, Regla = REGLA, ReglaFinal = new PesosReglaImpagos { LogOddsBase = -3 }
+        };
+
+        [TestMethod]
+        public void Job_ActivoMedidoEstaNoche_PromueveAunqueSuCifraGuardadaFueseMejor_YLaFilaDiceLasDelCandidato()
+        {
+            AlmacenModeloImpagos almacen = AlmacenConModelo();
+            var registradas = new List<EntrenamientoModeloImpagos>();
+            EvaluacionFalsa evaluacion = EvaluacionDeEstaNoche();
+            evaluacion.Medicion = MedidoEstaNoche(M(0.87, 40, 35), M(0.872, 40, 35));
+            var errores = new List<Exception>();
+
+            ResultadoEntrenamientoModeloImpagos r = Job(RepositorioConActivo(ACTIVO_GUARDADO, registradas), evaluacion, errores, almacen).Ejecutar("test");
+
+            Assert.IsTrue(r.Promovido, r.Mensaje);
+            Assert.AreEqual(0, errores.Count);
+            Assert.AreEqual(1, evaluacion.Mediciones);
+            Assert.AreEqual("zip de prueba", File.ReadAllText(almacen.RutaModelo));
+            EntrenamientoModeloImpagos fila = registradas.Single();
+            Assert.IsTrue(fila.ModeloActivo);
+            Assert.AreEqual(0.884, fila.AucModelo, "la fila sigue diciendo las del candidato en su validación");
+            StringAssert.StartsWith(fila.Motivo, "promovido: no empeora (AUC 0,87 → 0,872); activo medido esta noche: AUC 0,87");
+            StringAssert.EndsWith(fila.Motivo, "en toda la validación). modelo: …");
+        }
+
+        [TestMethod]
+        public void Job_ActivoQueNoSePuedeMedir_CaeALasGuardadasSinRomper()
+        {
+            AlmacenModeloImpagos almacen = AlmacenConModelo();
+            var registradas = new List<EntrenamientoModeloImpagos>();
+            EvaluacionFalsa evaluacion = EvaluacionDeEstaNoche();
+            evaluacion.FalloAlMedir = new InvalidDataException("zip corrupto");
+            var errores = new List<Exception>();
+
+            ResultadoEntrenamientoModeloImpagos r = Job(RepositorioConActivo(ACTIVO_GUARDADO, registradas), evaluacion, errores, almacen).Ejecutar("test");
+
+            Assert.IsTrue(r.Hecho);
+            Assert.IsFalse(r.Promovido);
+            Assert.AreEqual(0, errores.Count);
+            Assert.AreEqual("el bueno", File.ReadAllText(almacen.RutaModelo));
+            Assert.AreEqual("no promovido: empeora: ordena peor (AUC 0,9 → 0,884) y recoge menos devoluciones en el 10 % más arriesgado (50 % → 44 %) " +
+                "(no se pudo medir el activo esta noche: no se pudo cargar o puntuar: zip corrupto; comparado con sus métricas guardadas). modelo: …",
+                registradas.Single().Motivo);
+        }
+
+        [TestMethod]
+        public void Job_PocasDevolucionesNoVistas_NoPromueveNiEntrena()
+        {
+            AlmacenModeloImpagos almacen = AlmacenConModelo();
+            var registradas = new List<EntrenamientoModeloImpagos>();
+            EvaluacionFalsa evaluacion = EvaluacionDeEstaNoche();
+            evaluacion.Medicion = MedidoEstaNoche(null, null, devueltos: 6, recibos: 165);
+
+            ResultadoEntrenamientoModeloImpagos r = Job(RepositorioConActivo(ACTIVO_GUARDADO, registradas), evaluacion, new List<Exception>(), almacen).Ejecutar("test");
+
+            Assert.IsFalse(r.Promovido);
+            Assert.AreEqual(0, evaluacion.Entrenados);
+            StringAssert.StartsWith(registradas.Single().Motivo, "no promovido: pocas devoluciones que el activo no vio para compararlo (6 en 165 recibos");
+        }
+
+        [TestMethod]
+        public void Job_SinModeloGuardado_NoIntentaMedirlo()
+        {
+            var registradas = new List<EntrenamientoModeloImpagos>();
+            EvaluacionFalsa evaluacion = EvaluacionDeEstaNoche();
+
+            ResultadoEntrenamientoModeloImpagos r = Job(RepositorioConActivo(null, registradas), evaluacion, new List<Exception>()).Ejecutar("test");
+
+            Assert.IsTrue(r.Promovido, r.Mensaje);
+            Assert.AreEqual(0, evaluacion.Mediciones);
+        }
+
+        [TestMethod]
+        public void Job_MotivoLargo_SeRecortaAlTamanoDeLaColumna()
+        {
+            Assert.AreEqual(ModeloImpagosRemesasJobsService.LARGO_MOTIVO, PuertaActivoMedido.Recortar(new string('x', 1500), ModeloImpagosRemesasJobsService.LARGO_MOTIVO).Length);
+            StringAssert.EndsWith(PuertaActivoMedido.Recortar(new string('x', 1500), 1000), "…");
+            Assert.AreEqual("corto", PuertaActivoMedido.Recortar("corto", 1000));
         }
 
         [TestMethod]
@@ -1064,6 +1308,57 @@ namespace NestoAPI.Tests.Infrastructure.Remesas
             Assert.IsTrue(predicciones[1].Motivos.Count >= 1 && predicciones[1].Motivos.Count <= 2, "causas: " + string.Join("; ", predicciones[1].Motivos));
             Assert.IsTrue(predicciones[1].Motivos.Any(m => m.Contains("devuelto") || m.Contains("devolvió")), string.Join("; ", predicciones[1].Motivos));
             Assert.AreEqual("Modelo", predicciones[1].OrigenMotivos, "las causas salen de la contribución de cada rasgo en el árbol");
+        }
+
+        [TestMethod]
+        public void EntrenamientoReal_MedirActivo_SoloEnLoQueNoVio_ElCandidatoAlMismoCorteEsIgual_YSinPoderCargarloNoMide()
+        {
+            if (!Environment.Is64BitProcess)
+            {
+                Assert.Inconclusive("LightGBM solo entrena en 64 bits");
+            }
+            _ = CargadorLightGbmNativo.Asegurar();
+            List<EjemploImpago> ejemplos = ConstructorRasgosImpagos.Construir(Sinteticos(), null, HOY, HOY.AddYears(-4));
+            var entrenador = new EntrenadorModeloImpagos(minimoHoja: 20, minimoCategoria: 50);
+            DateTime corte = HOY.AddDays(-150);
+
+            // El activo: lo que se entrenó hace 150 días, de madrugada, con lo que se sabía entonces.
+            IEvaluacionModeloImpagos entonces = entrenador.Evaluar(EntrenadorModeloImpagos.ComoEstabaEl(ejemplos, corte), corte);
+            Assert.IsTrue(entonces.DatosSuficientes, entonces.Motivo);
+            var almacen = new AlmacenModeloImpagos(carpeta);
+            string temporal = almacen.NuevaRutaTemporal();
+            almacen.Promover(temporal, entonces.EntrenarFinalYGuardar(temporal, corte.AddHours(4).AddMinutes(40), "test"));
+
+            IEvaluacionModeloImpagos hoy = entrenador.Evaluar(ejemplos, HOY);
+            Assert.IsTrue(hoy.DatosSuficientes, hoy.Motivo);
+            MedicionActivoImpagos m = hoy.MedirActivo(almacen);
+
+            Assert.IsTrue(m.Medido, m.Motivo);
+            Assert.IsTrue(m.SoloNoVistos, "el activo es posterior al inicio de la validación: jugaría en casa");
+            Assert.AreEqual(corte.AddDays(-44), m.Desde, "lo girado después de lo que tenía resultado su día");
+            Assert.AreEqual(corte, m.CorteActivo);
+            Assert.IsTrue(m.Devueltos >= PuertaCalidadImpagos.MINIMO_DEVUELTOS, $"{m.Devueltos} devueltos en {m.Ejemplos}");
+            Assert.IsTrue(m.Ejemplos < hoy.Modelo.Recibos, $"{m.Ejemplos} de {hoy.Modelo.Recibos}");
+            Assert.AreEqual(m.Ejemplos, m.Activo.Recibos);
+            Assert.AreEqual(m.Ejemplos, m.Candidato.Recibos);
+            Assert.AreEqual(m.Activo.Auc, m.Candidato.Auc, "mismo proceso, mismos datos y mismo corte: lo mismo que el activo");
+            Assert.AreEqual(m.Activo.Captado10, m.Candidato.Captado10);
+            Assert.IsTrue(m.Activo.Auc > 0.7, $"AUC {m.Activo.Auc}");
+            Assert.IsTrue(PuertaCalidadImpagos.Decidir(null, true, hoy.Modelo, hoy.Regla, m).Promover);
+
+            MetadatosModeloImpagos datos = almacen.LeerDatos();
+            datos.Version = "impagos-0";
+            File.WriteAllText(almacen.RutaDatos, JsonConvert.SerializeObject(datos));
+            MedicionActivoImpagos otraVersion = hoy.MedirActivo(almacen);
+            Assert.IsFalse(otraVersion.Medido);
+            StringAssert.Contains(otraVersion.Motivo, "es de otra versión (impagos-0");
+
+            datos.Version = MetadatosModeloImpagos.VERSION;
+            File.WriteAllText(almacen.RutaDatos, JsonConvert.SerializeObject(datos));
+            File.WriteAllText(almacen.RutaModelo, "no es un zip");
+            MedicionActivoImpagos corrupto = hoy.MedirActivo(almacen);
+            Assert.IsFalse(corrupto.Medido);
+            StringAssert.StartsWith(corrupto.Motivo, "no se pudo cargar o puntuar: ");
         }
 
         [TestMethod]

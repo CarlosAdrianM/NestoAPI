@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.Rapports;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -205,10 +206,29 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
     }
 
     /// <summary>
+    /// NestoAPI#896, 30/11/26 (el trinquete de #853): el modelo activo (zip + json guardados, con SUS categorías y SU Platt, como al
+    /// predecir) y el candidato medidos esta noche en los MISMOS recibos. Lo que el activo vio: el modelo final se entrena con todos los
+    /// giros con etiqueta ya madura el día que se entrenó (girados hasta ese día − <see cref="ConstructorRasgosImpagos.DIAS_ETIQUETA"/>),
+    /// y su Platt sale de recibos todavía más antiguos. Así que «no vio» = girados DESPUÉS de ese día − 45 (<see cref="MedicionActivoModelo{TMetricas}.Desde"/>
+    /// = ese día − 44), y de ellos solo cuentan los que esta noche ya tienen resultado (los de la validación: girados hasta hoy − 45).
+    /// <see cref="MedicionActivoModelo{TMetricas}.CorteActivo"/> es el día en que se entrenó.
+    /// </summary>
+    public class MedicionActivoImpagos : MedicionActivoModelo<MetricasImpagos>
+    {
+        /// <summary>Devoluciones entre los recibos comparados (hacen falta <see cref="PuertaCalidadImpagos.MINIMO_DEVUELTOS"/>).</summary>
+        public int Devueltos { get; set; }
+
+        public static MedicionActivoImpagos NoMedido(string motivo) => new MedicionActivoImpagos { Medido = false, Motivo = motivo };
+    }
+
+    /// <summary>
     /// NestoAPI#896: puerta de calidad del modelo de impagados. PURA. El nuevo solo sustituye al guardado si en validación no ordena
     /// peor que LA REGLA simple (su AUC como mucho <see cref="TOLERANCIA_AUC"/> por debajo) y no empeora al modelo en uso (AUC y % de
     /// devoluciones recogidas en el 10 % más arriesgado, con la holgura del ruido entre dos ventanas de validación). Sin modelo
     /// guardado, basta con no ser peor que la regla.
+    /// <para>30/11/26: el modelo en uso se mide la MISMA noche en los MISMOS recibos que el candidato (<see cref="MedicionActivoImpagos"/>);
+    /// sus métricas guardadas (de la validación de su domingo) solo son la caída si no se puede puntuar. La comparación con la regla no
+    /// cambia (candidato y regla de esta noche, en toda la validación).</para>
     /// </summary>
     public static class PuertaCalidadImpagos
     {
@@ -216,6 +236,52 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public const double TOLERANCIA_AUC = 0.01;
         public const double TOLERANCIA_CAPTADO = 3.0;
 
+        /// <summary>
+        /// NestoAPI#896, 30/11/26 (el trinquete): con <paramref name="medicion"/> medida, el activo y el candidato se comparan en los MISMOS
+        /// recibos esta noche (<see cref="MedicionActivoImpagos"/>); las métricas guardadas del activo (<paramref name="guardadas"/>, de la
+        /// validación de su domingo) ya no cuentan. Si no se pudo medir, la comparación de siempre con las guardadas, y el motivo lo dice.
+        /// Lo de siempre se exige igual: ≥ <see cref="MINIMO_DEVUELTOS"/> devoluciones en la validación de esta noche y no ordenar peor que
+        /// la regla en ella. Holguras: las mismas, salvo que en el % recogido en el 10 % más arriesgado una sola devolución de diferencia
+        /// nunca es «empeorar» (con 30 devoluciones, una son 3,33 puntos: más que los 3 de holgura).
+        /// </summary>
+        public static DecisionPuertaImpagos Decidir(MetricasImpagos guardadas, bool hayModeloGuardado, MetricasImpagos nuevo, MetricasImpagos regla,
+            MedicionActivoImpagos medicion)
+        {
+            DecisionPuertaImpagos vieja = Decidir(guardadas, hayModeloGuardado, nuevo, regla);
+            if (PorDebajoDeLoExigido(nuevo, regla) || !hayModeloGuardado || medicion == null)
+            {
+                return vieja;
+            }
+            if (!medicion.Medido)
+            {
+                vieja.Motivo += PuertaActivoMedido.SufijoNoMedido(medicion.Motivo);
+                return vieja;
+            }
+            if (medicion.Devueltos < MINIMO_DEVUELTOS || medicion.Activo?.Auc == null || medicion.Candidato?.Auc == null)
+            {
+                return new DecisionPuertaImpagos
+                {
+                    Promover = false,
+                    Motivo = $"pocas devoluciones que el activo no vio para compararlo ({medicion.Devueltos} en {medicion.Ejemplos} recibos girados desde el " +
+                        $"{PuertaActivoMedido.Fecha(medicion.Desde)}; hacen falta {MINIMO_DEVUELTOS})"
+                };
+            }
+            double toleranciaCaptado = Math.Max(TOLERANCIA_CAPTADO, 100.0 / medicion.Devueltos);
+            DecisionPuertaImpagos decision = Comparar(medicion.Activo, medicion.Candidato, toleranciaCaptado, string.Empty);
+            decision.Motivo += $"; {TextoMedicion(medicion)}; no es peor que la regla (AUC {Num(nuevo.Auc)} frente a {Num(regla?.Auc)} en toda la validación)";
+            return decision;
+        }
+
+        /// <summary>«activo medido esta noche: AUC X, recoge el Y % en el 10 % más arriesgado, en N recibos (D devueltos) …».</summary>
+        internal static string TextoMedicion(MedicionActivoImpagos m)
+            => $"activo medido esta noche: AUC {Num(m.Activo.Auc)}, recoge el {Num(m.Activo.Captado10)} % en el 10 % más arriesgado, " +
+               PuertaActivoMedido.TextoDonde(m, $"recibos ({m.Devueltos} devueltos)", "girados desde");
+
+        /// <summary>Lo que se exige siempre al candidato de esta noche, con o sin activo.</summary>
+        private static bool PorDebajoDeLoExigido(MetricasImpagos nuevo, MetricasImpagos regla)
+            => nuevo?.Auc == null || nuevo.Devueltos < MINIMO_DEVUELTOS || (regla?.Auc != null && nuevo.Auc.Value < regla.Auc.Value - TOLERANCIA_AUC - 1e-9);
+
+        /// <summary>Comparación con las métricas GUARDADAS del activo (las de su domingo). Desde el 30/11/26 solo es la caída de la de arriba.</summary>
         public static DecisionPuertaImpagos Decidir(MetricasImpagos activo, bool hayModeloGuardado, MetricasImpagos nuevo, MetricasImpagos regla)
         {
             if (nuevo?.Auc == null || nuevo.Devueltos < MINIMO_DEVUELTOS)
@@ -230,18 +296,23 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
             {
                 return new DecisionPuertaImpagos { Promover = true, Motivo = $"no había modelo guardado y no es peor que la regla (AUC {Num(nuevo.Auc)} frente a {Num(regla?.Auc)})" };
             }
+            return Comparar(activo, nuevo, TOLERANCIA_CAPTADO, $"; regla {Num(regla?.Auc)}");
+        }
+
+        private static DecisionPuertaImpagos Comparar(MetricasImpagos activo, MetricasImpagos nuevo, double toleranciaCaptado, string coletilla)
+        {
             var fallos = new List<string>();
             if (nuevo.Auc.Value < activo.Auc.Value - TOLERANCIA_AUC - 1e-9)
             {
                 fallos.Add($"ordena peor (AUC {Num(activo.Auc)} → {Num(nuevo.Auc)})");
             }
-            if (activo.Captado10.HasValue && nuevo.Captado10.HasValue && nuevo.Captado10.Value < activo.Captado10.Value - TOLERANCIA_CAPTADO - 1e-9)
+            if (activo.Captado10.HasValue && nuevo.Captado10.HasValue && nuevo.Captado10.Value < activo.Captado10.Value - toleranciaCaptado - 1e-9)
             {
                 fallos.Add($"recoge menos devoluciones en el 10 % más arriesgado ({Num(activo.Captado10)} % → {Num(nuevo.Captado10)} %)");
             }
             return fallos.Any()
                 ? new DecisionPuertaImpagos { Promover = false, Motivo = "empeora: " + string.Join(" y ", fallos) }
-                : new DecisionPuertaImpagos { Promover = true, Motivo = $"no empeora (AUC {Num(activo.Auc)} → {Num(nuevo.Auc)}; regla {Num(regla?.Auc)})" };
+                : new DecisionPuertaImpagos { Promover = true, Motivo = $"no empeora (AUC {Num(activo.Auc)} → {Num(nuevo.Auc)}{coletilla})" };
         }
 
         private static string Num(double? v) => CalculoMetricasImpagos.Num(v);

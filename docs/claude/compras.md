@@ -188,8 +188,9 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   esquema). Holguras sin tocar (1 punto, 0,25 días): en la comparación pareada desaparece el ruido de la ventana. Qué mide ahora la puerta:
   si el proceso de hoy (código + datos) es al menos tan bueno como el que está en producción sobre lo que este no vio; con el mismo código
   y los mismos datos sale igual y se promueve (el reentreno con los pedidos nuevos), y frena un cambio de rasgos o de datos que empeore.
-  Impagados (#896, `PuertaCalidadImpagos`, semanal) y tiempos de parada (#881, `PuertaCalidadTiemposParada`) tienen el mismo patrón (comparan
-  con lo guardado de la noche del activo): sin tocar.
+  Impagados (#896, `PuertaCalidadImpagos`, semanal) y tiempos de parada (#881, `PuertaCalidadTiemposParada`) tenían el mismo patrón: arreglados
+  también el 30/11/26 (facturacion-contabilidad.md y reparto-propio.md); lo común está en `Rapports/PuertaActivoMedido.cs` (`MedicionActivoPlazos`
+  hereda de `MedicionActivoModelo<MetricasPlazos>`; textos sin cambio).
 - `AsignadorPedidosCompra` (#857): un número cuenta como pedido nuestro solo si es token propio (no pegado a letras/guiones) Y lleva etiqueta
   de pedido/referencia delante (30 caracteres) o su proveedor se reconoce por otro criterio.
 - **Medir las orientativas de lo no pedido (NestoAPI#861, 13/11/26)**: la regla no cambia. `dbo.FechasOrientativasSinPedir` (fuera del EDMX,

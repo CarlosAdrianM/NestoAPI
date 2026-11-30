@@ -224,6 +224,31 @@ Related files:
 - Job `remesas-impagos-modelo` (DOMINGOS 4:40 Madrid, cola «entrenamiento»; lee 8 años con NOLOCK, el primero solo da historia): apunta SIEMPRE en
   `dbo.RemesasModeloEntrenamientos` (métricas de modelo y regla, tramos en JSON, Platt, ModeloActivo, Motivo). `POST api/Remesas/ModeloImpagados/Entrenar
   [?ahora=true]` (Dirección/Informática; 202; L-V 8-20 → a las 21:00).
+- **Puerta: el activo medido la misma noche (30/11/26, Carlos: «aplicar a los modelos de impagados de remesas y de tiempos de parada el mismo
+  arreglo»; el de plazos #853 está en compras.md)**. Por qué: la puerta comparaba el candidato en la validación de ESTE domingo con las métricas
+  GUARDADAS del activo (las de la validación de SU domingo): con ~145 devoluciones la AUC baila y el activo podía quedarse congelado en un domingo
+  de suerte (trinquete; los tres entrenamientos reales, 0,881 → 0,881 → 0,884, aún no lo habían notado). Ahora (`IEvaluacionModeloImpagos.MedirActivo`
+  → `MedicionActivoImpagos` → `PuertaCalidadImpagos.Decidir(…, regla, medicion)`) se carga `impagos_remesas.zip` + `.json` y se mide con SUS
+  categorías y SU Platt (como al predecir) en los MISMOS recibos que el candidato. Qué vio el activo, con la etiqueta que madura: el modelo final se
+  entrena con todos los giros que ya tenían resultado su día (`Fecha` del json; girados hasta ese día − 45, `UltimoGiroConResultado`) y su Platt sale de
+  recibos aún más antiguos; así que «no vio» = girados desde ese día − 44 (`Desde`), y de ellos solo cuentan los que ESTA noche ya tienen resultado
+  (los de la validación: girados hasta hoy − 45). Las devoluciones de 46-56 días (el reembolso SEPA de 8 semanas) no son «devuelto» por definición de
+  la etiqueta, ni antes ni ahora. Si el activo es posterior al inicio de la validación, enfrente va el mismo proceso de hoy entrenado con lo que se
+  sabía ese día (`EntrenadorModeloImpagos.ComoEstabaEl`: girados hasta ese día − 45 y, como devueltos, solo los que su impagado llegó ANTES de ese día;
+  `Evaluar` con ese día para su Platt + modelo final en memoria). Si es anterior a la validación (más de ~6 meses), no vio nada de ella: contra el
+  candidato de esta noche en toda. Hacen falta 30 devoluciones no vistas (`MINIMO_DEVUELTOS`); si no, «pocas devoluciones que el activo no vio para
+  compararlo (6 en 165 recibos girados desde el …)» y no se promueve, sin gastar el entrenamiento extra. OJO, consecuencia: con ~5-6 devoluciones
+  por semana, tras promover pasan unas 6 semanas hasta la siguiente comparación (el modelo se renueva cada ~6 semanas en vez de cada domingo).
+  Lo de siempre se sigue exigiendo en la validación de esta noche: ≥ 30 devoluciones y no ordenar peor que LA REGLA (AUC −0,01). Holguras: AUC 0,01
+  igual; captado en el 10 % −3 puntos, pero en la comparación pareada nunca menos de UNA devolución (100 / devoluciones: con 30, 3,33 puntos; con
+  la holgura de 3 una sola devolución de diferencia ya era «empeora»). Si no se puede cargar o puntuar (sin json, otra `Version`, sin fecha, zip
+  corrupto, sin datos para el candidato al corte, excepción), la comparación de antes con las guardadas y el Motivo lo dice («… (no se pudo medir el
+  activo esta noche: …; comparado con sus métricas guardadas)»); el job nunca se rompe. La fila sigue con las métricas del candidato; el Motivo:
+  «no empeora (AUC a → c); activo medido esta noche: AUC X, recoge el Y % en el 10 % más arriesgado, en N recibos (D devueltos) que no vio (girados
+  desde el dd/MM/yyyy), frente a un candidato entrenado con lo que se sabía el dd/MM/yyyy; no es peor que la regla (AUC c frente a r en toda la
+  validación). modelo: …» (recortado a los 1000 de la columna con «…»; sin cambio de esquema). Común con plazos y tiempos de parada:
+  `Rapports/PuertaActivoMedido.cs`. Tiempo extra del job: con pocas no vistas, solo leer el json y cargar el zip (nada); al comparar, un `Evaluar`
+  (2 LightGBM) + un final (1) al corte del activo, más o menos lo mismo que el propio entrenamiento: el job tarda el doble esos domingos.
 - Sombra: punto ÚNICO `RemesasService.CrearRemesaAsync` → `SombraImpagosRemesa.AlCrearRemesa` (solo ENCOLA en Hangfire, cola «indicadores»; nunca lanza,
   ELMAH una vez): el trabajo lee los efectos ya girados (cartera con ese nº de remesa), la historia de SUS clientes (2 consultas por tanda de 500) y el
   nivel general (2 agregadas entrando por las remesas recientes) y apunta en `dbo.RemesasPrediccionesImpago` una fila por efecto: VersionModelo,

@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.Rapports;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -47,22 +48,18 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
     /// que en la validación de esta noche jugaría en casa: si es posterior al inicio de la validación (<see cref="SoloNoVistos"/>), solo
     /// cuentan los pedidos con primer albarán DESPUÉS de su fecha (no los vio) y el candidato es el mismo proceso de hoy entrenado con
     /// lo que se sabía ese día (los dos fuera de muestra y con datos hasta la misma fecha, como el modelo de llamadas). Si es anterior,
-    /// no vio nada de la validación y se compara con el candidato de esta noche en toda ella.
+    /// no vio nada de la validación y se compara con el candidato de esta noche en toda ella. Lo común con impagados (#896) y tiempos de
+    /// parada (#881) está en <see cref="MedicionActivoModelo{TMetricas}"/>: aquí <see cref="MedicionActivoModelo{TMetricas}.CorteActivo"/> es
+    /// el día en que se entrenó (sabía los albaranes anteriores) y <see cref="MedicionActivoModelo{TMetricas}.Desde"/>, el siguiente.
     /// </summary>
-    public class MedicionActivoPlazos
+    public class MedicionActivoPlazos : MedicionActivoModelo<MetricasPlazos>
     {
-        /// <summary>Se pudo cargar y puntuar el activo. Si no, <see cref="Motivo"/> dice por qué y la puerta usa las métricas guardadas.</summary>
-        public bool Medido { get; set; }
-        public string Motivo { get; set; }
-        /// <summary>Pedidos en los que se comparan los dos.</summary>
-        public int Pedidos { get; set; }
-        public MetricasPlazos Activo { get; set; }
-        public MetricasPlazos Candidato { get; set; }
-        /// <summary>Día en que se entrenó el activo (sabía los albaranes anteriores a ese día).</summary>
-        public DateTime CorteActivo { get; set; }
-        public bool SoloNoVistos { get; set; }
-        /// <summary>Con <see cref="SoloNoVistos"/>: primer albarán desde este día (el siguiente al del activo).</summary>
-        public DateTime? Desde { get; set; }
+        /// <summary>Pedidos en los que se comparan los dos (= <see cref="MedicionActivoModelo{TMetricas}.Ejemplos"/>).</summary>
+        public int Pedidos
+        {
+            get => Ejemplos;
+            set => Ejemplos = value;
+        }
 
         public static MedicionActivoPlazos NoMedido(string motivo) => new MedicionActivoPlazos { Medido = false, Motivo = motivo };
     }
@@ -112,8 +109,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
             if (!medicion.Medido)
             {
                 DecisionPuertaPlazos vieja = Decidir(guardadas, hayModeloGuardado, nuevo);
-                vieja.Motivo += $" (no se pudo medir el activo esta noche: {(string.IsNullOrWhiteSpace(medicion.Motivo) ? "sin detalle" : medicion.Motivo)}; " +
-                    "comparado con sus métricas guardadas)";
+                vieja.Motivo += PuertaActivoMedido.SufijoNoMedido(medicion.Motivo);
                 return vieja;
             }
             if (medicion.Pedidos < MINIMO_VALIDACION || medicion.Activo == null || medicion.Candidato == null)
@@ -122,7 +118,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
                 {
                     Promover = false,
                     Motivo = $"pocos pedidos que el activo no vio para compararlo ({medicion.Pedidos} con primer albarán desde el " +
-                        $"{medicion.Desde:dd/MM/yyyy}; hacen falta {MINIMO_VALIDACION})"
+                        $"{PuertaActivoMedido.Fecha(medicion.Desde)}; hacen falta {MINIMO_VALIDACION})"
                 };
             }
             DecisionPuertaPlazos decision = Comparar(medicion.Activo, medicion.Candidato);
@@ -132,10 +128,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.ModeloPlazos
 
         /// <summary>«activo medido esta noche: corto X %, error Y días, en N pedidos …» (va en el Motivo de la fila).</summary>
         internal static string TextoMedicion(MedicionActivoPlazos m)
-            => $"activo medido esta noche: corto {Num(m.Activo.PorcentajeCorto)} %, error {Num(m.Activo.ErrorMedio)} días, en {m.Pedidos} pedidos " +
-               (m.SoloNoVistos
-                   ? $"que no vio (primer albarán desde el {m.Desde:dd/MM/yyyy}), frente a un candidato entrenado con lo que se sabía el {m.CorteActivo:dd/MM/yyyy}"
-                   : $"de la validación de esta noche (el activo es del {m.CorteActivo:dd/MM/yyyy}, anterior a ella), frente al candidato de esta noche");
+            => $"activo medido esta noche: corto {Num(m.Activo.PorcentajeCorto)} %, error {Num(m.Activo.ErrorMedio)} días, " +
+               PuertaActivoMedido.TextoDonde(m, "pedidos", "primer albarán desde");
 
         private static DecisionPuertaPlazos Comparar(MetricasPlazos activo, MetricasPlazos nuevo)
         {

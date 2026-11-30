@@ -1564,6 +1564,7 @@
     <Compile Include="Infraestructure\Rapports\RepositorioFeaturesContactoSql.cs" />
     <Compile Include="Infraestructure\Rapports\AlmacenModeloLlamadas.cs" />
     <Compile Include="Infraestructure\Rapports\CargadorLightGbmNativo.cs" />
+    <Compile Include="Infraestructure\Rapports\PuertaActivoMedido.cs" />
     <Compile Include="Infraestructure\Rapports\ReentrenamientoModeloLlamadasJobsService.cs" />
     <Compile Include="Controllers\RapportsController.cs" />
     <Compile Include="Infraestructure\Stocks\Tendencias\DemandaStock.cs" />

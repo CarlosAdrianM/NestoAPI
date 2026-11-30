@@ -206,6 +206,37 @@ VALUES (@fecha, @ejemplos, @entrenamiento, @validacion, @validacionDesde, @error
     {
         public const double TOLERANCIA_MINUTOS = 0.5;
 
+        /// <summary>
+        /// NestoAPI#881, 30/11/26 (el trinquete de #853): con <paramref name="medicion"/> medida, el error del activo y el del candidato en las
+        /// MISMAS paradas esta noche (<see cref="MedicionActivoTiemposParada"/>); el guardado del activo (<paramref name="errorGuardado"/>, de la
+        /// validación de su noche: otras 4 semanas) ya no cuenta. Si no se pudo medir, la comparación de siempre, y el motivo lo dice. La
+        /// holgura (0,5 min) no cambia: en la comparación pareada sobra, pero con 30 paradas es menos que el ruido de una parada rara.
+        /// </summary>
+        public static (bool Promover, string Motivo) Decidir(double? errorGuardado, bool hayModeloGuardado, double? errorNuevo, MedicionActivoTiemposParada medicion)
+        {
+            (bool Promover, string Motivo) vieja = Decidir(errorGuardado, hayModeloGuardado, errorNuevo);
+            if (!errorNuevo.HasValue || !hayModeloGuardado || medicion == null)
+            {
+                return vieja;
+            }
+            if (!medicion.Medido)
+            {
+                return (vieja.Promover, vieja.Motivo + PuertaActivoMedido.SufijoNoMedido(medicion.Motivo));
+            }
+            if (medicion.Ejemplos < EntrenadorModeloTiemposParada.MINIMO_VALIDACION || !medicion.Activo.HasValue || !medicion.Candidato.HasValue)
+            {
+                return (false, $"pocas paradas que el activo no vio para compararlo ({medicion.Ejemplos} desde el {PuertaActivoMedido.Fecha(medicion.Desde)}; " +
+                    $"hacen falta {EntrenadorModeloTiemposParada.MINIMO_VALIDACION})");
+            }
+            (bool promover, string motivo) = Decidir(medicion.Activo, true, medicion.Candidato);
+            return (promover, motivo + "; " + TextoMedicion(medicion));
+        }
+
+        /// <summary>«activo medido esta noche: error X min, en N paradas …».</summary>
+        internal static string TextoMedicion(MedicionActivoTiemposParada m)
+            => $"activo medido esta noche: error {ConstructorRasgosTiemposParada.Num(m.Activo.Value)} min, " + PuertaActivoMedido.TextoDonde(m, "paradas", "desde");
+
+        /// <summary>Comparación con el error GUARDADO del activo (el de su noche). Desde el 30/11/26 solo es la caída de la de arriba.</summary>
         public static (bool Promover, string Motivo) Decidir(double? errorActivo, bool hayModeloGuardado, double? errorNuevo)
         {
             if (!errorNuevo.HasValue)
@@ -326,8 +357,14 @@ VALUES (@fecha, @ejemplos, @entrenamiento, @validacion, @validacionDesde, @error
                 }
                 else
                 {
+                    // 30/11/26 (el trinquete): el activo se mide ESTA noche en las mismas paradas que el candidato (las que no vio); su
+                    // error guardado (de la validación de su noche) solo si no se puede puntuar.
                     EntrenamientoModeloTiemposParada activo = repositorio.UltimoActivo();
-                    (bool promover, string motivo) = PuertaCalidadTiemposParada.Decidir(activo?.ErrorMedioModelo, almacen.HayModelo, evaluacion.ErrorMedioModelo);
+                    bool hayModelo = almacen.HayModelo;
+                    MedicionActivoTiemposParada medicion = hayModelo
+                        ? PuertaActivoMedido.Seguro(() => evaluacion.MedirActivo?.Invoke(almacen), MedicionActivoTiemposParada.NoMedido)
+                        : null;
+                    (bool promover, string motivo) = PuertaCalidadTiemposParada.Decidir(activo?.ErrorMedioModelo, hayModelo, evaluacion.ErrorMedioModelo, medicion);
                     if (promover && evaluacion.EntrenarFinalYGuardar != null)
                     {
                         temporal = almacen.NuevaRutaTemporal();
@@ -336,7 +373,7 @@ VALUES (@fecha, @ejemplos, @entrenamiento, @validacion, @validacionDesde, @error
                         temporal = null;
                         fila.ModeloActivo = true;
                     }
-                    fila.Motivo = (fila.ModeloActivo ? "guardado: " : "no guardado: ") + motivo;
+                    fila.Motivo = PuertaActivoMedido.Recortar((fila.ModeloActivo ? "guardado: " : "no guardado: ") + motivo, LARGO_MOTIVO);
                 }
                 fila.Segundos = (int)cronometro.Elapsed.TotalSeconds;
                 repositorio.RegistrarEntrenamiento(fila);
@@ -352,6 +389,9 @@ VALUES (@fecha, @ejemplos, @entrenamiento, @validacion, @validacionDesde, @error
                 almacen.Descartar(temporal);
             }
         }
+
+        /// <summary>Motivo nvarchar(500) en dbo.RepartoTiemposModeloEntrenamientos.</summary>
+        internal const int LARGO_MOTIVO = 500;
 
         /// <summary>Solo para tests.</summary>
         internal static void OlvidarAvisos() => sinTablaAvisado = false;

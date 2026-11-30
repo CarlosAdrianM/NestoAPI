@@ -142,6 +142,25 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   «entrenamiento», nunca en horario): valida las últimas 4 semanas contra la REGLA y apunta SIEMPRE en `dbo.RepartoTiemposModeloEntrenamientos`;
   guarda `tiempos_parada.zip` en ModeloLlamadas:Carpeta si no empeora. Interruptor «(defecto)» `Reparto.TiempoParadaQuienManda` = «Regla» | «Modelo»
   (con «Modelo» el fin de ruta usa el modelo; `MinutosDe` en la respuesta). `GET api/RepartoPropio/TiemposParada/Comparacion` (Dirección/Informática).
+- **Puerta del modelo de tiempos: el activo medido la misma noche (30/11/26, Carlos: «aplicar a los modelos de impagados de remesas y de tiempos de
+  parada el mismo arreglo»; el de plazos #853 está en compras.md)**. Por qué: comparaba el error del candidato en la validación de ESTA noche (las
+  últimas 4 semanas) con el error GUARDADO del activo (otras 4 semanas, las de su noche): con pocas paradas la cifra baila y el activo se queda
+  congelado en una noche de suerte (trinquete). Ahora (`EvaluacionModeloTiemposParada.MedirActivo` → `MedicionActivoTiemposParada` →
+  `PuertaCalidadTiemposParada.Decidir(…, medicion)`) se carga `tiempos_parada.zip` + `.json` y se mide su error en las MISMAS paradas que el
+  candidato. Lo que vio el activo: todas las paradas leídas su día (`Fecha` del json: las de días anteriores y, si se entrenó a mano por la tarde,
+  las de ese día); la etiqueta (minutos reales) se sabe el mismo día, no madura. Si el activo es posterior al inicio de la validación, solo cuentan
+  las paradas de los días DESPUÉS del suyo (`Desde` = su día + 1) y enfrente va el mismo proceso de hoy entrenado con lo que se sabía ese día
+  (`EntrenadorModeloTiemposParada.ComoEstabaEl`: paradas de ese día o anteriores; hacen falta 200, si no, «no medido»); con menos de 30 paradas no
+  vistas no se guarda («pocas paradas que el activo no vio…»): como entrena cada noche, tras guardar uno pasan los días necesarios para juntar 30.
+  Si es anterior a la validación, no vio nada de ella: contra el candidato de esta noche en toda. Si no se puede cargar o puntuar (sin json, otra
+  `Version`, sin fecha, zip corrupto, excepción), la comparación de antes con el error guardado y el Motivo lo dice («… (no se pudo medir el activo
+  esta noche: …; comparado con sus métricas guardadas)»); el job nunca se rompe. La fila sigue con el error del candidato; el Motivo añade
+  «activo medido esta noche: error X min, en N paradas que no vio (desde el dd/MM/yyyy), frente a un candidato entrenado con lo que se sabía el
+  dd/MM/yyyy» (recortado a los 500 de la columna con «…»; sin cambio de esquema). Holgura sin tocar (0,5 min). Se mide con la predicción de la
+  validación (≥ 0, sin el recorte 1-240 del fin de ruta), igual para los dos. Común con plazos e impagados: `Rapports/PuertaActivoMedido.cs`
+  (`MedicionActivoModelo<T>`, texto, caída, `Seguro`, `Recortar`). Hoy no entrena (25 de 200 ejemplos): la lógica está probada con datos
+  sintéticos (puerta, job, caída y entrenamiento real con LightGBM). Tiempo extra: cargar el zip y, cuando hay ≥ 30 no vistas, un entrenamiento
+  más del tamaño del final (segundos con estos volúmenes).
 - **Aviso de paradas para recalcular el fin de ruta (19/11/26)**: `repartoCambiado` Motivo «Parada» (grupo «Reparto», Dispositivo «NestoAPI»: sin
   excluir PDA) cuando las paradas cambian por algo que NO hace el repartidor. LA REGLA (pura) `CambiosParadasReparto.AfectaAlReparto` (parada = 14 en
   Tramitado/Incidentado): nace (alta tramitada o paso a Tramitado), deja de serlo (borrado, pendiente/en curso, cerrado, otra agencia) o cambia

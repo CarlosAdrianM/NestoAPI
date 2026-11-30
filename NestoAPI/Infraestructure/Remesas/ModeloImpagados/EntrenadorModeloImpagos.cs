@@ -52,6 +52,11 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         PesosReglaImpagos ReglaFinal { get; }
         /// <summary>Reentrena con TODO y guarda el zip en <paramref name="rutaZip"/>; devuelve sus metadatos.</summary>
         MetadatosModeloImpagos EntrenarFinalYGuardar(string rutaZip, DateTime fecha, string origen);
+        /// <summary>
+        /// 30/11/26: carga el modelo guardado en <paramref name="almacen"/> y lo mide, junto con un candidato justo, en los mismos recibos
+        /// de la validación de esta noche que el activo no vio (<see cref="MedicionActivoImpagos"/>). Nunca lanza: si no puede, <c>Medido = false</c>.
+        /// </summary>
+        MedicionActivoImpagos MedirActivo(AlmacenModeloImpagos almacen);
     }
 
     public interface IEntrenadorModeloImpagos
@@ -145,6 +150,7 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
             List<double> puntosValidacion = Puntuar(ml, modeloB, validacion.Select(e => mapaB.Aplicar(e.Rasgos)));
             evaluacion.Modelo = CalculoMetricasImpagos.Calcular(validacion.Select((e, i) => (plattA.Probabilidad(puntosValidacion[i]), e.Devuelto)));
             evaluacion.Calibrador = CalibradorPlatt.Ajustar(validacion.Select((e, i) => (puntosValidacion[i], e.Devuelto)));
+            evaluacion.Validacion = validacion;
             evaluacion.DatosSuficientes = true;
             evaluacion.Motivo = $"modelo: {CalculoMetricasImpagos.Texto(evaluacion.Modelo)}; regla: {CalculoMetricasImpagos.Texto(evaluacion.Regla)}";
             return evaluacion;
@@ -197,6 +203,35 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
             ml.Model.Save(modelo, esquema.Schema, ruta);
         }
 
+        /// <summary>El último día de giro que tiene ya etiqueta madura el día <paramref name="dia"/> (lo que entra al entrenar ese día).</summary>
+        public static DateTime UltimoGiroConResultado(DateTime dia) => dia.Date.AddDays(-ConstructorRasgosImpagos.DIAS_ETIQUETA);
+
+        /// <summary>
+        /// 30/11/26: los ejemplos como se sabían el día <paramref name="dia"/> de madrugada: los girados hasta ese día − 45 (como
+        /// <see cref="ConstructorRasgosImpagos.Construir"/> ese día) y, como devueltos, solo los que su impagado ya había llegado antes de ese
+        /// día. Los rasgos no cambian (ya solo miran lo anterior al giro). Copias: no toca <paramref name="ejemplos"/>. PURA.
+        /// </summary>
+        public static List<EjemploImpago> ComoEstabaEl(IEnumerable<EjemploImpago> ejemplos, DateTime dia)
+        {
+            DateTime ultimo = UltimoGiroConResultado(dia);
+            return (ejemplos ?? Enumerable.Empty<EjemploImpago>())
+                .Where(e => e?.Rasgos != null && e.Recibo != null && e.FechaGiro <= ultimo)
+                .Select(e => new EjemploImpago
+                {
+                    Recibo = e.Recibo,
+                    Rasgos = e.Rasgos,
+                    Devuelto = e.Devuelto && !(e.Recibo.FechaImpago.HasValue && e.Recibo.FechaImpago.Value.Date >= dia.Date)
+                })
+                .ToList();
+        }
+
+        /// <summary>Métricas de un modelo (con sus categorías y su Platt, como al predecir) en unos recibos.</summary>
+        internal static MetricasImpagos Medir(MLContext ml, ITransformer modelo, MapaCategoriasImpagos mapa, CalibradorPlatt platt, IReadOnlyList<EjemploImpago> ejemplos)
+        {
+            List<double> puntos = Puntuar(ml, modelo, ejemplos.Select(e => mapa.Aplicar(e.Rasgos)));
+            return CalculoMetricasImpagos.Calcular(ejemplos.Select((e, i) => (platt.Probabilidad(puntos[i]), e.Devuelto)));
+        }
+
         private sealed class Evaluacion : IEvaluacionModeloImpagos
         {
             private readonly EntrenadorModeloImpagos entrenador;
@@ -218,6 +253,88 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
             public MetricasImpagos Regla { get; set; }
             public CalibradorPlatt Calibrador { get; set; }
             public PesosReglaImpagos ReglaFinal { get; set; }
+            /// <summary>Los recibos de validación (giros con resultado de los últimos meses), en los que se miden modelo y regla.</summary>
+            public List<EjemploImpago> Validacion { get; set; }
+
+            public MedicionActivoImpagos MedirActivo(AlmacenModeloImpagos almacen)
+            {
+                try
+                {
+                    if (!DatosSuficientes || Validacion == null)
+                    {
+                        return MedicionActivoImpagos.NoMedido("no hay validación esta noche");
+                    }
+                    if (almacen == null || !almacen.HayModelo)
+                    {
+                        return MedicionActivoImpagos.NoMedido("no hay modelo guardado");
+                    }
+                    MetadatosModeloImpagos datos = almacen.LeerDatos();
+                    if (datos == null)
+                    {
+                        return MedicionActivoImpagos.NoMedido($"no se pueden leer sus datos ({AlmacenModeloImpagos.NOMBRE_DATOS})");
+                    }
+                    if (!string.Equals(datos.Version, MetadatosModeloImpagos.VERSION, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return MedicionActivoImpagos.NoMedido($"es de otra versión ({datos.Version ?? "sin versión"}; la de ahora es {MetadatosModeloImpagos.VERSION})");
+                    }
+                    if (datos.Fecha == default(DateTime))
+                    {
+                        return MedicionActivoImpagos.NoMedido("sus datos no dicen cuándo se entrenó");
+                    }
+
+                    MLContext ml = Entrenador.CrearContexto();
+                    ITransformer activo = Entrenador.Cargar(ml, almacen.RutaModelo);
+                    MapaCategoriasImpagos mapaActivo = datos.Categorias ?? new MapaCategoriasImpagos();
+                    var plattActivo = new CalibradorPlatt { A = datos.PlattA, B = datos.PlattB };
+                    DateTime corte = datos.Fecha.Date;
+                    // El activo vio los giros con resultado ese día (hasta su día − 45); su Platt, recibos aún más antiguos.
+                    DateTime desde = UltimoGiroConResultado(corte).AddDays(1);
+
+                    if (desde <= ValidacionDesde)
+                    {
+                        // Anterior a la validación: no vio ninguno de sus recibos.
+                        return new MedicionActivoImpagos
+                        {
+                            Medido = true,
+                            CorteActivo = corte,
+                            Ejemplos = Validacion.Count,
+                            Devueltos = Validacion.Count(e => e.Devuelto),
+                            Activo = Medir(ml, activo, mapaActivo, plattActivo, Validacion),
+                            Candidato = Modelo
+                        };
+                    }
+
+                    // Se entrenó con todo lo que tenía resultado su día: en la validación jugaría en casa. Solo cuenta lo girado después (y que
+                    // esta noche ya tiene resultado: todo lo de la validación) y, enfrente, el proceso de hoy entrenado con lo que se sabía ese día.
+                    List<EjemploImpago> noVistos = Validacion.Where(e => e.FechaGiro >= desde).ToList();
+                    var medicion = new MedicionActivoImpagos
+                    {
+                        Medido = true,
+                        SoloNoVistos = true,
+                        CorteActivo = corte,
+                        Desde = desde,
+                        Ejemplos = noVistos.Count,
+                        Devueltos = noVistos.Count(e => e.Devuelto)
+                    };
+                    if (medicion.Devueltos < PuertaCalidadImpagos.MINIMO_DEVUELTOS || medicion.Devueltos == medicion.Ejemplos)
+                    {
+                        return medicion; // la puerta dice «pocas devoluciones que el activo no vio» sin gastar un entrenamiento
+                    }
+                    List<EjemploImpago> entonces = ComoEstabaEl(ejemplos, corte);
+                    if (!(entrenador.Evaluar(entonces, corte) is Evaluacion alCorte) || !alCorte.DatosSuficientes)
+                    {
+                        return MedicionActivoImpagos.NoMedido($"con lo que se sabía el {PuertaActivoMedido.Fecha(corte)} no hay datos para el candidato de comparación");
+                    }
+                    (ITransformer candidato, MapaCategoriasImpagos mapaCandidato) = entrenador.Entrenar(ml, entonces);
+                    medicion.Candidato = Medir(ml, candidato, mapaCandidato, alCorte.Calibrador, noVistos);
+                    medicion.Activo = Medir(ml, activo, mapaActivo, plattActivo, noVistos);
+                    return medicion;
+                }
+                catch (Exception ex)
+                {
+                    return MedicionActivoImpagos.NoMedido("no se pudo cargar o puntuar: " + ex.Message);
+                }
+            }
 
             public MetadatosModeloImpagos EntrenarFinalYGuardar(string rutaZip, DateTime fecha, string origen)
             {
