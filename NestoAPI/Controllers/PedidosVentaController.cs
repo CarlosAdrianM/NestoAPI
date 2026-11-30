@@ -1889,6 +1889,16 @@ namespace NestoAPI.Controllers
             //db.Entry(cabPedidoVta).Reference(l => l.LinPedidoVtas).Load();
             cabPedidoVta = db.CabPedidoVtas.Include(l => l.LinPedidoVtas).SingleOrDefault(p => p.Empresa == pedido.empresa && p.Número == pedido.numero);
 
+            // Pedido 932043 (Carlos 30/11/26): quien no puede suprimir los portes tampoco cambia el importe de los que ya están
+            // guardados (precio, cantidad, descuentos): se le devuelven los de la BD en silencio, antes de comparar y validar líneas.
+            // Vaciarlos (cantidad 0) sigue siendo borrarlos (se reponen abajo si corresponden). Lo que mandó queda en Modificaciones.
+            bool protegerImportePortesPut = DebeProtegerImportePortes(UsuarioPuedeSuprimirPortes(), pedido.Lineas.FirstOrDefault()?.almacen?.Trim(),
+                pedido.ruta, pedido.Lineas.Any(l => Constantes.FormasVenta.EsCanalExterno(l.formaVenta)));
+            if (protegerImportePortesPut)
+            {
+                _ = GestorPortes.RestaurarImporteLineasPortesGuardadas(pedido.Lineas, cabPedidoVta.LinPedidoVtas);
+            }
+
             // Comprobar que se puede modificar el pedido. Además del caso de siempre (hay líneas
             // pendientes) se admite un cambio SOLO de cabecera (p.ej. el CCC de un pedido RCB)
             // aunque las líneas estén en albarán. Las líneas en albarán las protege el bucle de
@@ -2609,6 +2619,16 @@ namespace NestoAPI.Controllers
                 baseImponibleProductosPut = BasePortesConLoPendiente(pedido, baseImponibleProductosPut, ref anadirPortesPut);
                 var inputPortesPut = GestorPortes.ConstruirInput(pedido, codigoPostalPut, baseImponibleProductosPut, anadirPortesPut);
                 var resultadoPortesPut = GestorPortes.CalcularPortes(inputPortesPut);
+                // Pedido 932043 (Carlos 30/11/26): unos portes NUEVOS que manda quien no puede suprimirlos no valen menos que los que
+                // calcula la API (si el pedido los lleva).
+                if (protegerImportePortesPut)
+                {
+                    foreach (var nueva in lineasNuevasCreadas.Where(n => GestorPortes.AplicarImportePortesDeLaApi(n.Key, resultadoPortesPut)))
+                    {
+                        GestorPortes.CopiarImporteALinea(nueva.Key, nueva.Value);
+                        this.gestor.CalcularImportesLinea(nueva.Value, cabPedidoVta.IVA);
+                    }
+                }
 
                 // Verificar si ya tiene línea de portes en BD (excluyendo reembolso, cuya cuenta
                 // también empieza por 624). NestoAPI#509: el predicado cuenta también las líneas en
@@ -3638,6 +3658,8 @@ namespace NestoAPI.Controllers
             int? maxNumeroOferta = 0;
 
             List<LinPedidoVta> lineasPedidoInsertar = new List<LinPedidoVta>();
+            // Pedido 932043: la fila de cada línea del cliente, por si sus portes no pueden valer menos que los de la API (abajo)
+            var filasLineasCliente = new List<KeyValuePair<LineaPedidoVentaDTO, LinPedidoVta>>();
             // Bucle de insertar líneas
             foreach (LineaPedidoVentaDTO linea in pedido.Lineas)
             {
@@ -3677,6 +3699,7 @@ namespace NestoAPI.Controllers
                 //linea.Total = linPedido.Total;
                 //db.LinPedidoVtas.Add(linPedido);
                 lineasPedidoInsertar.Add(linPedido);
+                filasLineasCliente.Add(new KeyValuePair<LineaPedidoVentaDTO, LinPedidoVta>(linea, linPedido));
             }
 
 
@@ -3749,6 +3772,16 @@ namespace NestoAPI.Controllers
                 var inputPortes = GestorPortes.ConstruirInput(pedido, codigoPostalPortes, baseImponibleProductos, anadirPortesPost);
                 var resultadoPortes = GestorPortes.CalcularPortes(inputPortes);
                 var resultadoGestionPortes = GestorPortes.GestionarLineasPortes(pedido.Lineas, resultadoPortes, pedido.iva, pedido.ParametrosIva);
+                // Pedido 932043 (Carlos 30/11/26): los portes que trae el pedido no valen menos que los que calcula la API si quien lo
+                // mete no puede suprimirlos. Solo la rebaja: el carrito de la app de clientes ya trae la línea de la API (TNV#68).
+                if (DebeProtegerImportePortes(UsuarioPuedeSuprimirPortes(), pedido.Lineas.FirstOrDefault()?.almacen?.Trim(), pedido.ruta, esCanalExternoPost))
+                {
+                    foreach (var fila in filasLineasCliente.Where(f => pedido.Lineas.Contains(f.Key) && GestorPortes.AplicarImportePortesDeLaApi(f.Key, resultadoPortes)))
+                    {
+                        GestorPortes.CopiarImporteALinea(fila.Key, fila.Value);
+                        this.gestor.CalcularImportesLinea(fila.Value, pedido.iva);
+                    }
+                }
 
                 if (resultadoGestionPortes.ImportePortesEliminados > 0)
                 {
@@ -4593,6 +4626,16 @@ namespace NestoAPI.Controllers
             bool quiereAnadirPortes = !puedeSuprimirPortes || anadirPortesSolicitado;
             // REI/ALC nunca llevan portes aunque se pidan: la regla de almacén manda.
             return quiereAnadirPortes && !EsAlmacenSinPortes(almacen);
+        }
+
+        /// <summary>
+        /// Pedido 932043 (Carlos 30/11/26: «Sí, crea esa regla»): ¿se protege el importe de la línea de portes de lo que mande quien
+        /// guarda? Sí, salvo que pueda suprimir los portes (Almacén y Compras, la misma regla que <see cref="DebeAnadirPortes"/>) o
+        /// que sea un pedido que no pasa por los portes automáticos: Reina y Alcobendas, Glovo o un canal externo (sus portes son suyos).
+        /// </summary>
+        internal static bool DebeProtegerImportePortes(bool puedeSuprimirPortes, string almacen, string ruta, bool esCanalExterno)
+        {
+            return !puedeSuprimirPortes && !EsAlmacenSinPortes(almacen) && ruta != Constantes.Pedidos.RUTA_GLOVO && !esCanalExterno;
         }
 
         /// <summary>

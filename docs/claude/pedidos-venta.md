@@ -299,5 +299,19 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   desmarcar «Añadir portes»; Reina y Alcobendas sin portes). Si un vendedor borra o vacía (cantidad 0) la línea, se borra y, si corresponden, el PUT
   la repone con el importe calculado. Endurecido: «ya lleva portes» (`GestorPortes.LlevaPortesVivos`) no cuenta la línea marcada como borrada en este PUT
   (antes dependía de que EF la quitase de la colección de la cabecera).
-- Lo que NO cubre (decisión pendiente de Carlos): un vendedor que deja la línea de portes con cantidad 1 pero le cambia el precio (p. ej. a 0) o le pone
-  descuento: la línea sigue «viva» y el PUT no la toca. El lado NestoApp va en NestoApp#304.
+- El lado NestoApp va en NestoApp#304.
+- **El importe de los portes tampoco lo cambia un vendedor** (Carlos 30/11/26: «Sí, crea esa regla»). Quién: la MISMA regla que suprimirlos
+  (`UsuarioPuedeSuprimirPortes`: Almacén y Compras sí; los demás no). En qué pedidos: `PedidosVentaController.DebeProtegerImportePortes`; fuera
+  Reina y Alcobendas (sin portes), Glovo y canales externos (sus portes son suyos), igual que el bloque de portes automáticos.
+  - PUT, portes ya guardados: `GestorPortes.RestaurarImporteLineasPortesGuardadas`, nada más releer las líneas (antes de comparar, validar y del
+    bucle de líneas). Si la línea de portes viva de la BD (`EsLineaPortesViva`, por Nº de orden) llega con otro precio, cantidad, descuento de línea,
+    descuento de producto o «aplicar descuento», se le devuelven en el DTO los de la BD, EN SILENCIO (sin 400 ni aviso: el resto del pedido se
+    guarda). Bajar o subir, igual. Cantidad 0 sigue siendo borrarlos (y se reponen si corresponden). Lo que mandó queda en `Modificaciones`.
+  - Portes nuevos (id 0, `EsLineaPortesDto`) en el PUT y en el POST: `GestorPortes.AplicarImportePortesDeLaApi`, ya calculados los portes. Si el
+    pedido los lleva y la línea vale menos (cantidad × precio con sus descuentos de línea y producto) que el importe de la API, se queda en 1 ×
+    importe de la API, sin descuentos (fila de BD recalculada). Solo la REBAJA: más cara no se toca, porque el POST de la app de clientes (TNV#68)
+    ya trae la línea que calculó la API y lo cobrado tiene que coincidir con lo facturado. Si el pedido no lleva portes, no se toca.
+  - No interfiere: la API añade o quita sus portes como antes (no recalcula el importe de una línea ya guardada); la comisión contra reembolso no
+    es portes; `GestorCambioClientePedido` y `UnirPedidos` mandan las líneas de portes como están (o las quitan).
+  - Abierto para Carlos: el descuento pronto pago es de cabecera y alcanza también a los portes (no se toca); un vendedor que AÑADE portes a un
+    pedido que no los lleva, o una segunda línea de portes, sigue entrando.

@@ -448,6 +448,102 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
 
         /// <summary>
+        /// Pedido 932043 (Carlos 30/11/26: «Sí, crea esa regla»): el importe de una línea de portes YA GUARDADA solo lo cambia quien
+        /// puede suprimir los portes (Almacén y Compras, la misma regla que <c>DebeAnadirPortes</c>). Para los demás, si la línea de
+        /// portes viva de la BD (<see cref="EsLineaPortesViva"/>, buscada por su Nº de orden) llega con otro precio, otra cantidad u
+        /// otros descuentos (de línea, de producto o «aplicar descuento»), se le devuelven en el DTO los valores guardados, en silencio:
+        /// el resto del pedido se guarda igual. Vale en las dos direcciones (bajar o subir). La línea que llega con cantidad 0 no se
+        /// toca: es un borrado, y el PUT la borra y repone los portes si corresponden (caso 932043). Las líneas nuevas (id 0) tampoco:
+        /// las trata <see cref="AplicarImportePortesDeLaApi"/>. El llamante decide si se aplica (<c>DebeProtegerImportePortes</c>).
+        /// Devuelve cuántas líneas ha restaurado.
+        /// </summary>
+        public static int RestaurarImporteLineasPortesGuardadas(IEnumerable<Models.PedidosVenta.LineaPedidoVentaDTO> lineasDto,
+            IEnumerable<LinPedidoVta> lineasBD)
+        {
+            if (lineasDto == null || lineasBD == null)
+            {
+                return 0;
+            }
+            var portesBD = lineasBD.Where(l => l != null && EsLineaPortesViva(l)).ToList();
+            int restauradas = 0;
+            foreach (var linea in lineasDto.Where(l => l != null && l.id != 0 && l.Cantidad != 0))
+            {
+                LinPedidoVta guardada = portesBD.FirstOrDefault(l => l.Nº_Orden == linea.id);
+                if (guardada == null)
+                {
+                    continue;
+                }
+                decimal precio = guardada.Precio ?? 0;
+                int cantidad = guardada.Cantidad ?? 0;
+                if (linea.PrecioUnitario == precio && linea.Cantidad == cantidad && linea.DescuentoLinea == guardada.Descuento
+                    && linea.DescuentoProducto == guardada.DescuentoProducto && linea.AplicarDescuento == guardada.Aplicar_Dto)
+                {
+                    continue;
+                }
+                linea.PrecioUnitario = precio;
+                linea.Cantidad = cantidad;
+                linea.DescuentoLinea = guardada.Descuento;
+                linea.DescuentoProducto = guardada.DescuentoProducto;
+                linea.AplicarDescuento = guardada.Aplicar_Dto;
+                restauradas++;
+            }
+            return restauradas;
+        }
+
+        /// <summary>
+        /// Pedido 932043 (Carlos 30/11/26): una línea de portes NUEVA (id 0, <see cref="EsLineaPortesDto"/>) que manda quien no puede
+        /// suprimir los portes no puede valer menos que los portes que calcula la API. Si el pedido lleva portes
+        /// (<paramref name="resultado"/> con importe y sin portes gratis) y la línea vale menos (cantidad × precio con sus descuentos de
+        /// línea y de producto), se queda como la crearía la API: 1 × <see cref="ResultadoPortes.ImportePortes"/>, sin descuento de
+        /// línea ni de producto («aplicar descuento» no se toca). Solo la rebaja: una línea igual o más cara no se toca, para no
+        /// descuadrar lo que ya se ha cobrado del carrito de la app de clientes (TNV#68: el DTO ya lleva la línea que calculó la API).
+        /// Si el pedido no lleva portes, tampoco se toca. Devuelve si la ha cambiado.
+        /// </summary>
+        public static bool AplicarImportePortesDeLaApi(Models.PedidosVenta.LineaPedidoVentaDTO linea, ResultadoPortes resultado)
+        {
+            if (linea == null || linea.id != 0 || resultado == null || resultado.PortesGratis || resultado.ImportePortes <= 0
+                || !EsLineaPortesDto(linea))
+            {
+                return false;
+            }
+            if (ImporteLineaPortes(linea) >= RoundingHelper.DosDecimalesRound(resultado.ImportePortes))
+            {
+                return false;
+            }
+            linea.Cantidad = 1;
+            linea.PrecioUnitario = resultado.ImportePortes;
+            linea.DescuentoLinea = 0;
+            linea.DescuentoProducto = 0;
+            return true;
+        }
+
+        /// <summary>
+        /// Pedido 932043: copia a la fila de la BD el importe que la regla ha dejado en el DTO (precio, cantidad y descuentos). Los
+        /// importes calculados (bruto, base, IVA) los recalcula después el llamante con <c>GestorPedidosVenta.CalcularImportesLinea</c>.
+        /// </summary>
+        public static void CopiarImporteALinea(Models.PedidosVenta.LineaPedidoVentaDTO linea, LinPedidoVta fila)
+        {
+            if (linea == null || fila == null)
+            {
+                return;
+            }
+            fila.Precio = linea.PrecioUnitario;
+            fila.Cantidad = (short)linea.Cantidad;
+            fila.Descuento = linea.DescuentoLinea;
+            fila.DescuentoProducto = linea.DescuentoProducto;
+            fila.Aplicar_Dto = linea.AplicarDescuento;
+        }
+
+        // Lo que vale la línea de portes sin los descuentos que no dependen de ella (cliente y pronto pago), a dos decimales.
+        private static decimal ImporteLineaPortes(Models.PedidosVenta.LineaPedidoVentaDTO linea)
+        {
+            decimal descuentos = linea.AplicarDescuento
+                ? 1 - ((1 - linea.DescuentoProducto) * (1 - linea.DescuentoLinea))
+                : linea.DescuentoLinea;
+            return RoundingHelper.DosDecimalesRound(linea.Cantidad * linea.PrecioUnitario * (1 - descuentos));
+        }
+
+        /// <summary>
         /// Estados en los que una línea de cuenta contable (portes o reembolso) sigue siendo «la
         /// de este pedido»: presupuesto, pendiente y en curso. Albarán y factura quedan fuera: ya se
         /// cobraron con su entrega.

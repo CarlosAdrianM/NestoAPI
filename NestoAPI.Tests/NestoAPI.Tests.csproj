@@ -1099,6 +1099,7 @@
     <Compile Include="Infrastructure\PedidosVenta\OpcionesModosPedidoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesLineasVivasTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesPortesVaciadosTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\GestorPortesImporteProtegidoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesLineaPortesPutTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\FechaEntregaLineasProtegidasTests.cs" />
     <Compile Include="Infrastructure\ServicioExtractoProductoTests.cs" />
