@@ -212,6 +212,116 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.IsFalse(PuertaCalidadPlazos.Decidir(null, false, new MetricasPlazos { Pedidos = 10, ErrorMedio = 1, PorcentajeCorto = 0 }).Promover);
         }
 
+        // 30/11/26, el trinquete: lo guardado del activo (14,76 % la noche del 21/11) contra la cifra del candidato de otra noche.
+        private static readonly MetricasPlazos GUARDADAS_21NOV = new MetricasPlazos { Pedidos = 280, ErrorMedio = 4.68, PorcentajeCorto = 14.76 };
+        private static readonly MetricasPlazos CANDIDATO_30NOV = new MetricasPlazos { Pedidos = 285, ErrorMedio = 4.63, PorcentajeCorto = 19.10 };
+
+        private static MedicionActivoPlazos MedidoEstaNoche(MetricasPlazos activo, MetricasPlazos candidato, int pedidos = 40) => new MedicionActivoPlazos
+        {
+            Medido = true,
+            SoloNoVistos = true,
+            CorteActivo = new DateTime(2026, 11, 21),
+            Desde = new DateTime(2026, 11, 22),
+            Pedidos = pedidos,
+            Activo = activo,
+            Candidato = candidato
+        };
+
+        [TestMethod]
+        public void Puerta_ActivoMedidoLaMismaNoche_PromueveAunqueSuCifraGuardadaFueseMejor()
+        {
+            Assert.IsFalse(PuertaCalidadPlazos.Decidir(GUARDADAS_21NOV, true, CANDIDATO_30NOV).Promover, "lo de antes: congelado en la noche de suerte");
+
+            DecisionPuertaPlazos d = PuertaCalidadPlazos.Decidir(GUARDADAS_21NOV, true, CANDIDATO_30NOV, MedidoEstaNoche(
+                new MetricasPlazos { Pedidos = 40, ErrorMedio = 4.9, PorcentajeCorto = 20 },
+                new MetricasPlazos { Pedidos = 40, ErrorMedio = 4.8, PorcentajeCorto = 20 }));
+
+            Assert.IsTrue(d.Promover, d.Motivo);
+            StringAssert.StartsWith(d.Motivo, "no empeora (corto 20 % → 20 %, error 4,9 → 4,8 días)");
+            StringAssert.Contains(d.Motivo, "activo medido esta noche: corto 20 %, error 4,9 días, en 40 pedidos que no vio (primer albarán desde el 22/11/2026), " +
+                "frente a un candidato entrenado con lo que se sabía el 21/11/2026");
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoMedidoLaMismaNoche_NoPromueveSiEmpeoraEnLosMismosPedidos()
+        {
+            var guardadasPeores = new MetricasPlazos { Pedidos = 280, ErrorMedio = 9, PorcentajeCorto = 40 };
+
+            DecisionPuertaPlazos d = PuertaCalidadPlazos.Decidir(guardadasPeores, true, CANDIDATO_30NOV, MedidoEstaNoche(
+                new MetricasPlazos { Pedidos = 40, ErrorMedio = 4, PorcentajeCorto = 15 },
+                new MetricasPlazos { Pedidos = 40, ErrorMedio = 4, PorcentajeCorto = 17.5 }));
+
+            Assert.IsFalse(d.Promover, "las guardadas ya no cuentan: en los mismos pedidos se queda corto más veces");
+            StringAssert.Contains(d.Motivo, "empeora: se queda corto más veces (15 % → 17,5 %)");
+            StringAssert.Contains(d.Motivo, "activo medido esta noche");
+        }
+
+        [TestMethod]
+        public void Puerta_PocosPedidosQueElActivoNoVio_NoPromueveAunque()
+        {
+            DecisionPuertaPlazos d = PuertaCalidadPlazos.Decidir(GUARDADAS_21NOV, true, CANDIDATO_30NOV, MedidoEstaNoche(null, null, pedidos: 12));
+
+            Assert.IsFalse(d.Promover);
+            Assert.AreEqual("pocos pedidos que el activo no vio para compararlo (12 con primer albarán desde el 22/11/2026; hacen falta 30)", d.Motivo);
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoAnteriorALaValidacion_ConElCandidatoDeEstaNocheEnTodaElla()
+        {
+            var medicion = new MedicionActivoPlazos
+            {
+                Medido = true,
+                CorteActivo = new DateTime(2026, 6, 1),
+                Pedidos = 285,
+                Activo = new MetricasPlazos { Pedidos = 285, ErrorMedio = 5, PorcentajeCorto = 19 },
+                Candidato = CANDIDATO_30NOV
+            };
+
+            DecisionPuertaPlazos d = PuertaCalidadPlazos.Decidir(GUARDADAS_21NOV, true, CANDIDATO_30NOV, medicion);
+
+            Assert.IsTrue(d.Promover, d.Motivo);
+            StringAssert.Contains(d.Motivo, "en 285 pedidos de la validación de esta noche (el activo es del 01/06/2026, anterior a ella), frente al candidato de esta noche");
+        }
+
+        [TestMethod]
+        public void Puerta_ActivoQueNoSePuedePuntuar_LaComparacionDeSiempreYLoDice()
+        {
+            DecisionPuertaPlazos d = PuertaCalidadPlazos.Decidir(GUARDADAS_21NOV, true, CANDIDATO_30NOV,
+                MedicionActivoPlazos.NoMedido("no se pudo cargar o puntuar: zip corrupto"));
+
+            Assert.IsFalse(d.Promover);
+            Assert.AreEqual("empeora: se queda corto más veces (14,76 % → 19,1 %) (no se pudo medir el activo esta noche: no se pudo cargar o puntuar: " +
+                "zip corrupto; comparado con sus métricas guardadas)", d.Motivo);
+        }
+
+        [TestMethod]
+        public void Puerta_SinModeloGuardadoOPocaValidacion_LaMedicionNoCambiaNada()
+        {
+            MedicionActivoPlazos medicion = MedidoEstaNoche(new MetricasPlazos { Pedidos = 40, PorcentajeCorto = 0 }, new MetricasPlazos { Pedidos = 40, PorcentajeCorto = 90 });
+
+            Assert.IsTrue(PuertaCalidadPlazos.Decidir(null, false, CANDIDATO_30NOV, medicion).Promover, "sin fichero pasa el primero");
+            Assert.IsFalse(PuertaCalidadPlazos.Decidir(null, true, new MetricasPlazos { Pedidos = 10 }, medicion).Promover);
+        }
+
+        [TestMethod]
+        public void ComoEstabaEl_SoloLoEnviadoAntesYSusAlbaranesAnteriores_SinTocarElOriginal()
+        {
+            DateTime dia = HOY.AddDays(-10);
+            var historico = new List<PedidoCompraHistorico>
+            {
+                P(1, "A", dia.AddDays(-20), 5, 25),   // albaranes a -15 y a +5 del día
+                P(2, "A", dia.AddDays(-3), 4),        // llega el día después
+                P(3, "A", dia, 1)                     // enviado ese mismo día
+            };
+
+            List<PedidoCompraHistorico> entonces = EntrenadorModeloPlazos.ComoEstabaEl(historico, dia);
+
+            Assert.AreEqual(2, entonces.Count);
+            CollectionAssert.AreEqual(new[] { dia.AddDays(-15) }, entonces[0].Albaranes);
+            Assert.AreEqual(0, entonces[1].Albaranes.Count, "entonces aún no había llegado");
+            Assert.AreEqual(2, historico[0].Albaranes.Count, "el original no se toca");
+        }
+
         [TestMethod]
         public void Comparacion_MenosDe50_AunNoHayDatos()
         {
@@ -514,6 +624,88 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             StringAssert.Contains(registradas.Single().Motivo, "empeora");
         }
 
+        private AlmacenModeloPlazos AlmacenConModelo()
+        {
+            var almacen = new AlmacenModeloPlazos(carpeta);
+            Directory.CreateDirectory(carpeta);
+            File.WriteAllText(almacen.RutaModelo, "el bueno");
+            File.WriteAllText(almacen.RutaDatos, "{}");
+            return almacen;
+        }
+
+        private static readonly EntrenamientoModeloPlazos ACTIVO_21NOV = new EntrenamientoModeloPlazos
+        {
+            PedidosComparados = 280, ErrorMedioModelo = 4.68, PorcentajeCortoModelo = 14.76, ModeloActivo = true
+        };
+
+        [TestMethod]
+        public void Job_ActivoMedidoEstaNoche_PromueveAunqueSuCifraGuardadaFueseMejor_YLaFilaDiceLasDelCandidato()
+        {
+            AlmacenModeloPlazos almacen = AlmacenConModelo();
+            var registradas = new List<EntrenamientoModeloPlazos>();
+            IEvaluacionModeloPlazos evaluacion = Evaluacion(true, new MetricasPlazos { Pedidos = 285, ErrorMedio = 4.63, PorcentajeCorto = 19.10 });
+            A.CallTo(() => evaluacion.MedirActivo(A<AlmacenModeloPlazos>._)).Returns(MedidoEstaNoche(
+                new MetricasPlazos { Pedidos = 40, ErrorMedio = 5, PorcentajeCorto = 20 },
+                new MetricasPlazos { Pedidos = 40, ErrorMedio = 5, PorcentajeCorto = 20 }));
+            var entrenador = A.Fake<IEntrenadorModeloPlazos>();
+            A.CallTo(() => entrenador.Evaluar(A<IReadOnlyList<PedidoCompraHistorico>>._, HOY)).Returns(evaluacion);
+
+            ResultadoEntrenamientoModeloPlazos r = Job(RepositorioConTabla(ACTIVO_21NOV, registradas), entrenador, new List<Exception>()).Ejecutar("prueba");
+
+            Assert.IsTrue(r.Promovido, r.Mensaje);
+            Assert.AreEqual("zip", File.ReadAllText(almacen.RutaModelo));
+            EntrenamientoModeloPlazos fila = registradas.Single();
+            Assert.IsTrue(fila.ModeloActivo);
+            Assert.AreEqual(19.10, fila.PorcentajeCortoModelo.Value, "la fila sigue diciendo las del candidato en su validación");
+            Assert.AreEqual(4.63, fila.ErrorMedioModelo.Value);
+            StringAssert.StartsWith(fila.Motivo, "promovido: no empeora (corto 20 % → 20 %");
+            StringAssert.Contains(fila.Motivo, "activo medido esta noche: corto 20 %, error 5 días, en 40 pedidos que no vio");
+            A.CallTo(() => evaluacion.MedirActivo(A<AlmacenModeloPlazos>.That.Matches(a => a.Carpeta == carpeta))).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void Job_ActivoQueNoSePuedeMedir_CaeALasGuardadasSinRomper()
+        {
+            AlmacenModeloPlazos almacen = AlmacenConModelo();
+            var registradas = new List<EntrenamientoModeloPlazos>();
+            IEvaluacionModeloPlazos evaluacion = Evaluacion(true, new MetricasPlazos { Pedidos = 285, ErrorMedio = 4.63, PorcentajeCorto = 19.10 });
+            A.CallTo(() => evaluacion.MedirActivo(A<AlmacenModeloPlazos>._)).Throws(new InvalidDataException("zip corrupto"));
+            var entrenador = A.Fake<IEntrenadorModeloPlazos>();
+            A.CallTo(() => entrenador.Evaluar(A<IReadOnlyList<PedidoCompraHistorico>>._, HOY)).Returns(evaluacion);
+            var errores = new List<Exception>();
+
+            ResultadoEntrenamientoModeloPlazos r = Job(RepositorioConTabla(ACTIVO_21NOV, registradas), entrenador, errores).Ejecutar("prueba");
+
+            Assert.IsTrue(r.Hecho);
+            Assert.IsFalse(r.Promovido);
+            Assert.AreEqual(0, errores.Count);
+            Assert.AreEqual("el bueno", File.ReadAllText(almacen.RutaModelo));
+            Assert.AreEqual("no promovido: empeora: se queda corto más veces (14,76 % → 19,1 %) (no se pudo medir el activo esta noche: " +
+                "no se pudo cargar o puntuar: zip corrupto; comparado con sus métricas guardadas)", registradas.Single().Motivo);
+        }
+
+        [TestMethod]
+        public void Job_SinModeloGuardado_NoIntentaMedirlo()
+        {
+            var registradas = new List<EntrenamientoModeloPlazos>();
+            IEvaluacionModeloPlazos evaluacion = Evaluacion(true, new MetricasPlazos { Pedidos = 40, ErrorMedio = 3, PorcentajeCorto = 18 });
+            var entrenador = A.Fake<IEntrenadorModeloPlazos>();
+            A.CallTo(() => entrenador.Evaluar(A<IReadOnlyList<PedidoCompraHistorico>>._, HOY)).Returns(evaluacion);
+
+            ResultadoEntrenamientoModeloPlazos r = Job(RepositorioConTabla(null, registradas), entrenador, new List<Exception>()).Ejecutar("prueba");
+
+            Assert.IsTrue(r.Promovido);
+            A.CallTo(() => evaluacion.MedirActivo(A<AlmacenModeloPlazos>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void Job_MotivoLargo_SeRecortaAlTamanoDeLaColumna()
+        {
+            string largo = new string('x', 800);
+            Assert.AreEqual(ModeloPlazosProveedoresJobsService.LARGO_MOTIVO, ModeloPlazosProveedoresJobsService.Recortar(largo).Length);
+            Assert.AreEqual("corto", ModeloPlazosProveedoresJobsService.Recortar("corto"));
+        }
+
         [TestMethod]
         public void Job_SiFallaNoLanza()
         {
@@ -706,6 +898,53 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.IsTrue(lento.Value > rapido.Value + 10, $"lento {lento} frente a rápido {rapido}");
             Assert.IsTrue(rapido.Value >= 1 && rapido.Value <= 8, $"rápido {rapido}");
             Assert.IsTrue(lento.Value >= 18 && lento.Value <= 35, $"lento {lento} (prudente: no por debajo de lo normal)");
+        }
+
+        [TestMethod]
+        public void EntrenamientoReal_MedirActivo_SoloEnLoQueNoVio_ElCandidatoAlMismoCorteEsIgual_YSinPoderCargarloNoMide()
+        {
+            if (!Environment.Is64BitProcess)
+            {
+                Assert.Inconclusive("LightGBM solo entrena en 64 bits");
+            }
+            _ = CargadorLightGbmNativo.Asegurar();
+            List<PedidoCompraHistorico> historico = Sinteticos();
+            var entrenador = new EntrenadorModeloPlazos();
+            DateTime corte = HOY.AddDays(-60);
+
+            // El activo: lo que se entrenó hace 60 días, de madrugada, con lo que se sabía entonces.
+            IEvaluacionModeloPlazos entonces = entrenador.Evaluar(EntrenadorModeloPlazos.ComoEstabaEl(historico, corte), corte);
+            Assert.IsTrue(entonces.DatosSuficientes, entonces.Motivo);
+            var almacen = new AlmacenModeloPlazos(carpeta);
+            string temporal = almacen.NuevaRutaTemporal();
+            almacen.Promover(temporal, entonces.EntrenarFinalYGuardar(temporal, corte.AddHours(4), "test"));
+
+            IEvaluacionModeloPlazos hoy = entrenador.Evaluar(historico, HOY);
+            MedicionActivoPlazos m = hoy.MedirActivo(almacen);
+
+            Assert.IsTrue(m.Medido, m.Motivo);
+            Assert.IsTrue(m.SoloNoVistos, "el activo es posterior al inicio de la validación: jugaría en casa");
+            Assert.AreEqual(corte.AddDays(1), m.Desde);
+            Assert.IsTrue(m.Pedidos >= PuertaCalidadPlazos.MINIMO_VALIDACION && m.Pedidos < hoy.Modelo.Pedidos, $"{m.Pedidos} de {hoy.Modelo.Pedidos}");
+            Assert.AreEqual(m.Pedidos, m.Activo.Pedidos);
+            Assert.AreEqual(m.Pedidos, m.Candidato.Pedidos);
+            Assert.AreEqual(m.Activo.PorcentajeCorto, m.Candidato.PorcentajeCorto, "mismo proceso, mismos datos y mismo corte: lo mismo que el activo");
+            Assert.AreEqual(m.Activo.ErrorMedio, m.Candidato.ErrorMedio);
+            Assert.IsTrue(PuertaCalidadPlazos.Decidir(null, true, hoy.Modelo, m).Promover);
+
+            MetadatosModeloPlazos datos = almacen.LeerDatos();
+            datos.Version = "plazos-0";
+            File.WriteAllText(almacen.RutaDatos, Newtonsoft.Json.JsonConvert.SerializeObject(datos));
+            MedicionActivoPlazos otraVersion = hoy.MedirActivo(almacen);
+            Assert.IsFalse(otraVersion.Medido);
+            StringAssert.Contains(otraVersion.Motivo, "es de otra versión (plazos-0");
+
+            datos.Version = MetadatosModeloPlazos.VERSION;
+            File.WriteAllText(almacen.RutaDatos, Newtonsoft.Json.JsonConvert.SerializeObject(datos));
+            File.WriteAllText(almacen.RutaModelo, "no es un zip");
+            MedicionActivoPlazos corrupto = hoy.MedirActivo(almacen);
+            Assert.IsFalse(corrupto.Medido);
+            StringAssert.StartsWith(corrupto.Motivo, "no se pudo cargar o puntuar: ");
         }
 
         #endregion
