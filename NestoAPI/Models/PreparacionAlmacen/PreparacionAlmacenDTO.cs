@@ -199,6 +199,27 @@ namespace NestoAPI.Models.PreparacionAlmacen
         /// Suma lo mismo que <see cref="Resuelto"/> (Leido) y <see cref="Faltas"/>.
         /// </summary>
         public List<LectorLineaRecogidaDTO> Lectores { get; set; } = new List<LectorLineaRecogidaDTO>();
+        /// <summary>
+        /// NestoAPI#914 (30/11/26, ADITIVO): unidades del producto leídas de más en la recogida (lo leído neto por todos pasa de lo que se espera).
+        /// Va en la ÚLTIMA parada del producto; 0 en las demás. Una lectura en negativo («ya las he devuelto») lo baja.
+        /// </summary>
+        public int DeMas { get; set; }
+    }
+
+    /// <summary>NestoAPI#914 (30/11/26): lo leído de más de un producto en una recogida, con quién lo ha leído.</summary>
+    public class DeMasRecogidaDTO
+    {
+        public string Producto { get; set; }
+        public string Descripcion { get; set; }
+        /// <summary>Lo que se espera del producto en la recogida (la suma de sus paradas).</summary>
+        public int Esperado { get; set; }
+        /// <summary>Lo leído neto (sin faltas) por todos.</summary>
+        public int Leido { get; set; }
+        public int Unidades { get; set; }
+        /// <summary>Quién ha leído algo de él (neto &gt; 0), sin dominio, en orden alfabético.</summary>
+        public List<string> Lectores { get; set; } = new List<string>();
+        /// <summary>El hueco de la primera parada del producto que lo tiene («001/002/004»), null si ninguna.</summary>
+        public string Hueco { get; set; }
     }
 
     /// <summary>NestoAPI#640: lo que ha leído y dado por falta un usuario en una parada.</summary>
@@ -239,6 +260,11 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public bool Cerrada { get; set; }
         /// <summary>Lo dado por falta en el servidor (por cualquier PDA) cuando se ha leído la recogida.</summary>
         public int UnidadesEnFalta { get; set; }
+        /// <summary>
+        /// NestoAPI#914 (30/11/26, ADITIVO): los productos leídos de más (dos PDA que cogen las mismas unidades). Vacía si no hay ninguno.
+        /// Cada uno también va en <see cref="LineaRecogidaDTO.DeMas"/> de su última parada.
+        /// </summary>
+        public List<DeMasRecogidaDTO> DeMas { get; set; } = new List<DeMasRecogidaDTO>();
 
         // NestoAPI#600: lo que depende del tipo, ya resuelto por su estrategia (la app no mira el código del tipo). La
         // confirmación antes de terminar se monta así: TituloConfirmacion de encabezado; «Cogido: N unidades.» (de la app);
@@ -532,6 +558,35 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public int Repetidos { get; set; }
         /// <summary>Los que no se han podido guardar, con el motivo. El resto del lote sí se guarda.</summary>
         public List<EscaneoRechazadoDTO> Rechazados { get; set; } = new List<EscaneoRechazadoDTO>();
+        /// <summary>
+        /// NestoAPI#914 (Carlos 30/11/26, ADITIVO): lecturas de este lote que pasan de lo que pedía la recogida porque otra persona (otra PDA)
+        /// ya había cogido esas unidades. Se guardan igual (son la evidencia); la PDA que ha subido tarde avisa al mozo para que las devuelva.
+        /// Null si no hay ninguna (no se escribe en el JSON: las versiones anteriores de Ariadna no lo ven).
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public List<ExcesoEscaneoDTO> Excesos { get; set; }
+    }
+
+    /// <summary>
+    /// NestoAPI#914 (30/11/26): unidades leídas de más en una recogida (picking o reposición) al subir un escaneo: lo resuelto del producto ya
+    /// llegaba a lo que se esperaba antes de esta lectura. Ver docs/claude/almacen-etiquetas.md («Lecturas de más con varias PDA»).
+    /// </summary>
+    public class ExcesoEscaneoDTO
+    {
+        /// <summary>El del escaneo que se pasa (el que ha subido tarde).</summary>
+        public Guid IdCliente { get; set; }
+        public string TipoOrigen { get; set; }
+        public int NumeroOrigen { get; set; }
+        public string Producto { get; set; }
+        public string Descripcion { get; set; }
+        /// <summary>Las unidades que sobran de esa lectura (como mucho, su cantidad).</summary>
+        public int Unidades { get; set; }
+        /// <summary>El hueco donde hay que devolverlas («001/002/004»): el de la lectura o, si no lo trae, el de la parada. Null si no se sabe.</summary>
+        public string Hueco { get; set; }
+        /// <summary>Quién lo había cogido antes (sin dominio; varios, «Pedro y Andre»). Null si solo lo había leído el mismo usuario.</summary>
+        public string LoHabiaCogido { get; set; }
+        /// <summary>Cuándo se leyó en la PDA (FechaEscaneo del escaneo que se pasa).</summary>
+        public DateTime Cuando { get; set; }
     }
 
     public class EscaneoRechazadoDTO

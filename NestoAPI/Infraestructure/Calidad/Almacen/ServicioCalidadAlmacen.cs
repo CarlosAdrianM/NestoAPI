@@ -113,8 +113,31 @@ namespace NestoAPI.Infraestructure.Calidad.Almacen
         public List<EmpaquetadorPackingIncompletoDTO> PorEmpaquetador { get; set; } = new List<EmpaquetadorPackingIncompletoDTO>();
     }
 
+    /// <summary>Lecturas de más de una persona (la que subió tarde) o de todos.</summary>
+    public class UsuarioLecturasDeMasDTO
+    {
+        /// <summary>Sin dominio. Null en el total.</summary>
+        public string Usuario { get; set; }
+        public int Veces { get; set; }
+        public int Unidades { get; set; }
+    }
+
+    /// <summary>
+    /// NestoAPI#914 (Carlos 30/11/26): INFORMATIVO, no cuenta a nadie (no es culpa de uno solo): lecturas que, al subir, pasaban de lo que pedía
+    /// la recogida porque otra PDA ya había cogido esas unidades (evento LecturaDeMas), por quien subió tarde. Lo de antes del 30/11/26 lo mide el
+    /// job nocturno (GET api/Calidad/Almacen/LecturasDeMas).
+    /// </summary>
+    public class LecturasDeMasAlmacenDTO
+    {
+        public DateTime? EvaluadoDesde { get; set; }
+        public UsuarioLecturasDeMasDTO Total { get; set; } = new UsuarioLecturasDeMasDTO();
+        public List<UsuarioLecturasDeMasDTO> PorUsuario { get; set; } = new List<UsuarioLecturasDeMasDTO>();
+    }
+
     public class ResumenCalidadAlmacenDTO
     {
+        /// <summary>NestoAPI#914 (30/11/26): lecturas de más detectadas al subir, por quien subió tarde (informativo, fuera de los oficiales).</summary>
+        public LecturasDeMasAlmacenDTO LecturasDeMas { get; set; } = new LecturasDeMasAlmacenDTO();
         /// <summary>NestoAPI#914 (27/11/26): etiquetas impresas con el packing incompleto, por empaquetador (informativo).</summary>
         public EtiquetasPackingIncompletoDTO EtiquetasConPackingIncompleto { get; set; } = new EtiquetasPackingIncompletoDTO();
         public string Empresa { get; set; }
@@ -387,6 +410,16 @@ namespace NestoAPI.Infraestructure.Calidad.Almacen
                         SinAviso = g.Sum(x => x.SinAviso)
                     })
                     .OrderByDescending(x => x.Etiquetas).ThenBy(x => x.Empaquetador, StringComparer.OrdinalIgnoreCase).ToList()
+            };
+            List<LecturaDeMasEventoAlmacen> deMas = (lectura.LecturasDeMas ?? new List<LecturaDeMasEventoAlmacen>())
+                .Where(x => ReglaCalidadAlmacen.Persona(x.Usuario) != null).ToList();
+            resumen.LecturasDeMas = new LecturasDeMasAlmacenDTO
+            {
+                EvaluadoDesde = lectura.PrimeraLecturaDeMas,
+                Total = new UsuarioLecturasDeMasDTO { Veces = deMas.Count, Unidades = deMas.Sum(x => x.Unidades) },
+                PorUsuario = deMas.GroupBy(x => ReglaCalidadAlmacen.Persona(x.Usuario), StringComparer.OrdinalIgnoreCase)
+                    .Select(g => new UsuarioLecturasDeMasDTO { Usuario = g.Key, Veces = g.Count(), Unidades = g.Sum(x => x.Unidades) })
+                    .OrderByDescending(x => x.Unidades).ThenBy(x => x.Usuario, StringComparer.OrdinalIgnoreCase).ToList()
             };
             List<PickingSinLecturasAlmacen> sinLecturas = lectura.PickingsSinLecturas ?? new List<PickingSinLecturasAlmacen>();
             resumen.PickingsSinRastro = new PickingsSinRastroDTO

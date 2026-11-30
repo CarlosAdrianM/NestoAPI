@@ -312,6 +312,16 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             return recogida;
         }
 
+        /// <summary>
+        /// NestoAPI#914 (30/11/26): el recorrido de una recogida tal como lo da su estrategia (las paradas con lo que se espera de cada una y lo
+        /// leído), sin ordenar: es la misma fuente de «lo esperado» que <see cref="LeerRecogida"/>. Null si el tipo no existe o no hay nada.
+        /// </summary>
+        public async Task<RecorridoSalida> LeerRecorridoSinOrden(string empresa, string tipo, int numero)
+        {
+            IOrigenSalida origen = Origen(tipo);
+            return origen == null ? null : await origen.LeerRecorrido(empresa, numero).ConfigureAwait(false);
+        }
+
         public async Task<ResultadoTerminarSalida> Terminar(string empresa, string tipo, int numero, IPrincipal usuario, bool ensayo = false)
         {
             IOrigenSalida origen = Origen(tipo);
@@ -362,12 +372,14 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             {
                 throw new InvalidOperationException("ServicioSalidas sin dónde escribir: no puede terminar salidas.");
             }
+            // NestoAPI#914 (30/11/26): lo leído de más (dos PDA con las mismas unidades) NO impide terminar: se avisa para que se devuelva
+            List<DeMasRecogidaDTO> deMas = ReglaLecturaDeMas.DeMas(recorrido.Lineas, recorrido.Lecturas);
             if (ensayo)
             {
                 return new ResultadoTerminarSalida
                 {
                     Estado = EstadoTerminarSalida.Terminada,
-                    Salida = await Ensayar(origen, empresa, numero, estado, usuario).ConfigureAwait(false)
+                    Salida = ConAvisoDeMas(await Ensayar(origen, empresa, numero, estado, usuario).ConfigureAwait(false), deMas)
                 };
             }
             ResultadoTerminarSalidaDTO salida = await escrituras.EnTransaccion(tx => TerminarYApuntar(origen, empresa, numero, estado, usuario, tx, false), false)
@@ -376,8 +388,24 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             return new ResultadoTerminarSalida
             {
                 Estado = EstadoTerminarSalida.Terminada,
-                Salida = salida
+                Salida = ConAvisoDeMas(salida, deMas)
             };
+        }
+
+        /// <summary>NestoAPI#914: el aviso de lo leído de más, en su campo y al final del mensaje (las versiones de Ariadna que no lo conocen lo ven igual).</summary>
+        internal static ResultadoTerminarSalidaDTO ConAvisoDeMas(ResultadoTerminarSalidaDTO salida, List<DeMasRecogidaDTO> deMas)
+        {
+            if (salida == null || deMas == null || deMas.Count == 0)
+            {
+                return salida;
+            }
+            salida.DeMas = deMas;
+            salida.AvisoDeMas = ReglaLecturaDeMas.Aviso(deMas);
+            if (!string.IsNullOrWhiteSpace(salida.AvisoDeMas))
+            {
+                salida.Mensaje = string.IsNullOrWhiteSpace(salida.Mensaje) ? salida.AvisoDeMas : salida.Mensaje.TrimEnd() + " " + salida.AvisoDeMas;
+            }
+            return salida;
         }
 
         /// <summary>

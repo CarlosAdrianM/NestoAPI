@@ -400,6 +400,13 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             {
                 correo.Almacen.Notas.Add($"Etiquetas impresas con el packing incompleto: {a.EtiquetasConPackingIncompleto.Total.Etiquetas} (informativo, del empaquetador).");
             }
+            if (a.LecturasDeMas?.Total != null && a.LecturasDeMas.Total.Veces > 0)
+            {
+                // NestoAPI#914 (30/11/26): dos PDA que cogen las mismas unidades; informativo (no es de uno solo)
+                int u = a.LecturasDeMas.Total.Unidades;
+                correo.Almacen.Notas.Add($"Lecturas de más con dos PDA (se avisó para devolverlas): {a.LecturasDeMas.Total.Veces} " +
+                    $"({u} {(u == 1 ? "unidad" : "unidades")}; informativo). Lo de antes, en GET api/Calidad/Almacen/LecturasDeMas.");
+            }
             if (!string.IsNullOrWhiteSpace(a.Aviso))
             {
                 correo.Almacen.Notas.Add("Aviso: " + a.Aviso.Trim());

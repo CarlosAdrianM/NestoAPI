@@ -45,6 +45,13 @@ namespace NestoAPI.Infraestructure.Calidad
         /// (ServicioEtiquetaPacking.Imprimir). Detalle {Modo «Confirmado» o «SinAviso», Picking, Unidades, Productos}. Indicador del EMPAQUETADOR.
         /// </summary>
         public const string ETIQUETA_CON_PACKING_INCOMPLETO = "EtiquetaConPackingIncompleto";
+        /// <summary>
+        /// NestoAPI#914 (Carlos 30/11/26): al subir una lectura del recorrido (picking o reposición), lo leído del producto ya llegaba a lo que se
+        /// esperaba: otra persona (otra PDA) ya había cogido esas unidades. Se apunta una vez por lectura nueva (un reenvío no). Usuario = quien
+        /// subió tarde; Detalle {Tipo, Numero, Producto, Unidades, Hueco, LoHabiaCogido, IdCliente, Dispositivo, FechaEscaneo, RetrasoSegundos}.
+        /// INFORMATIVO: no es culpa de uno solo (no cuenta en los indicadores oficiales del preparador).
+        /// </summary>
+        public const string LECTURA_DE_MAS = "LecturaDeMas";
 
         /// <summary>Los que dicen que el pedido se tocó después del picking (motivo TocadoTrasElPicking).</summary>
         public static readonly IReadOnlyList<string> TOCADO_TRAS_EL_PICKING = new[] { QUITAR_PICKING, AMPLIACION_CON_PICKING_MISMO_PEDIDO };

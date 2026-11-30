@@ -113,6 +113,9 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         /// <summary>NestoAPI#641: las calles de cada almacén (una lectura por almacén y petición). Null: el orden de siempre.</summary>
         private readonly ILectorOrdenRecorrido ordenRecorrido;
 
+        /// <summary>NestoAPI#914 (30/11/26): pone en fila las subidas de una misma recogida para ver lo leído de más. Null (pruebas): sin cerrojo.</summary>
+        private readonly ICerrojoRecogidas cerrojoRecogidas;
+
         /// <summary>Dónde escribe la salida al terminar (en las pruebas del servicio, nada: no termina salidas).</summary>
         private readonly IRepositorioSalidas escriturasSalida;
         /// <summary>Ariadna#6: dónde se anula lo leído por un mozo (en las pruebas del servicio, nada).</summary>
@@ -126,6 +129,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             anulacionesLecturas = new RepositorioAnulacionLecturasSql(dbPropio);
             correccionesLecturas = new RepositorioCorreccionesSql(dbPropio);
             ordenRecorrido = new LectorOrdenRecorridoSql(dbPropio.Database);
+            cerrojoRecogidas = new CerrojoRecogidasSql(dbPropio.Database);
             fotos = new AlmacenFotosBultosAzure();
             claveEnlacesFotos = System.Configuration.ConfigurationManager.AppSettings[EnlacePublicoFotoBulto.CLAVE_CONFIGURACION];
         }
@@ -144,8 +148,9 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         }
 
         internal ServicioPreparacionAlmacen(IRepositorioPreparacionAlmacen repositorio, IAlmacenFotosBultos fotos, string claveEnlacesFotos = null,
-            IAvisadorCompras avisadorCompras = null, ILectorOrdenRecorrido ordenRecorrido = null)
+            IAvisadorCompras avisadorCompras = null, ILectorOrdenRecorrido ordenRecorrido = null, ICerrojoRecogidas cerrojoRecogidas = null)
         {
+            this.cerrojoRecogidas = cerrojoRecogidas;
             this.ordenRecorrido = ordenRecorrido;
             this.repositorio = repositorio;
             this.fotos = fotos;
@@ -535,6 +540,9 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             // Las paradas como siempre (sin nada resuelto) y lo resuelto, cada lectura a su parada si se sabe (NestoAPI#812)
             List<LineaRecogidaDTO> lineas = CasadorEscaneos.RepartirLoResuelto(recorrido, null);
             RepartirLoResuelto(lineas, lecturas);
+            // NestoAPI#914 (30/11/26): lo leído de más ya no desaparece en silencio: se dice por producto (y en su última parada)
+            List<DeMasRecogidaDTO> deMas = ReglaLecturaDeMas.DeMas(recorrido, lecturas);
+            ReglaLecturaDeMas.Marcar(lineas, deMas);
             return new RecogidaAlmacenDTO
             {
                 Empresa = empresa,
@@ -545,7 +553,8 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 SiguienteOrden = lineas.Where(l => l.Pendiente > 0).Select(l => (int?)l.Orden).FirstOrDefault(),
                 Terminada = estado.Terminado,
                 Completa = estado.Completo,
-                UnidadesEnFalta = estado.Productos.Sum(p => p.Faltas)
+                UnidadesEnFalta = estado.Productos.Sum(p => p.Faltas),
+                DeMas = deMas
             };
         }
 
@@ -890,6 +899,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
 
             var resultado = new ResultadoEscaneosAlmacenDTO();
             var vistos = new HashSet<Guid>();
+            var validos = new List<EscaneoAlmacenDTO>();
             foreach (EscaneoAlmacenDTO escaneo in lote)
             {
                 // Uno malo no tira el lote: el móvil vacía su cola y reintenta solo los rechazados
@@ -904,20 +914,130 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                     resultado.Repetidos++;
                     continue;
                 }
-                if (await repositorio.InsertarEscaneo(empresa, escaneo, UsuarioAuditoriaHelper.ParaAuditoria(usuario)).ConfigureAwait(false))
-                {
-                    resultado.Guardados++;
-                    if (EsFaltaDePacking(escaneo))
-                    {
-                        await AvisarFaltaDePacking(empresa, escaneo, UsuarioAuditoriaHelper.ParaAuditoria(usuario)).ConfigureAwait(false);
-                    }
-                }
-                else
-                {
-                    resultado.Repetidos++;
-                }
+                validos.Add(escaneo);
+            }
+
+            // NestoAPI#914 (30/11/26): las lecturas del recorrido de cada recogida en la que alguna puede pasarse se guardan juntas, bajo el
+            // cerrojo de la recogida, mirando lo que ya había: lo leído de más se guarda IGUAL (es la evidencia) y se devuelve en Excesos.
+            var enRecogida = new HashSet<Guid>();
+            foreach (var recogida in validos.Where(ReglaLecturaDeMas.EsDelRecorrido)
+                .GroupBy(e => (Tipo: CasadorEscaneos.TipoOrigenDe(e), Numero: CasadorEscaneos.NumeroOrigenDe(e)))
+                .Where(g => g.Any(ReglaLecturaDeMas.PuedeExceder)))
+            {
+                List<EscaneoAlmacenDTO> suyos = recogida.ToList();
+                suyos.ForEach(e => enRecogida.Add(e.IdCliente));
+                await GuardarMirandoLoDeMas(empresa, recogida.Key.Tipo, recogida.Key.Numero, suyos, usuario, resultado).ConfigureAwait(false);
+            }
+
+            foreach (EscaneoAlmacenDTO escaneo in validos.Where(e => !enRecogida.Contains(e.IdCliente)))
+            {
+                await GuardarUno(empresa, escaneo, usuario, resultado).ConfigureAwait(false);
             }
             return resultado;
+        }
+
+        private async Task GuardarUno(string empresa, EscaneoAlmacenDTO escaneo, string usuario, ResultadoEscaneosAlmacenDTO resultado)
+        {
+            if (await repositorio.InsertarEscaneo(empresa, escaneo, UsuarioAuditoriaHelper.ParaAuditoria(usuario)).ConfigureAwait(false))
+            {
+                resultado.Guardados++;
+                if (EsFaltaDePacking(escaneo))
+                {
+                    await AvisarFaltaDePacking(empresa, escaneo, UsuarioAuditoriaHelper.ParaAuditoria(usuario)).ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                resultado.Repetidos++;
+            }
+        }
+
+        /// <summary>
+        /// NestoAPI#914 (Carlos 30/11/26): guarda las lecturas del recorrido de UNA recogida con su cerrojo tomado: lee el recorrido (lo esperado,
+        /// la misma fuente que <see cref="MontarRecogida"/>, y lo leído hasta ahora), inserta y calcula lo que pasa de lo esperado
+        /// (<see cref="ReglaLecturaDeMas.Calcular"/>). Nunca rechaza nada: si no se puede mirar (sin cerrojo en 5 s, un fallo al leer), se guarda
+        /// como siempre, sin Excesos, y queda en ELMAH. Un reenvío (mismo IdCliente) no se vuelve a insertar y no genera otro exceso.
+        /// </summary>
+        private async Task GuardarMirandoLoDeMas(string empresa, string tipo, int numero, List<EscaneoAlmacenDTO> escaneos, string usuario,
+            ResultadoEscaneosAlmacenDTO resultado)
+        {
+            string paraAuditoria = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
+            async Task<(List<EscaneoAlmacenDTO> Insertados, int Repetidos, List<ExcesoEscaneoDTO> Excesos)> Trabajo()
+            {
+                RecorridoSalida recorrido = await Salidas.LeerRecorridoSinOrden(empresa, tipo, numero).ConfigureAwait(false);
+                var insertados = new List<EscaneoAlmacenDTO>();
+                int repetidos = 0;
+                foreach (EscaneoAlmacenDTO escaneo in escaneos)
+                {
+                    if (await repositorio.InsertarEscaneo(empresa, escaneo, paraAuditoria).ConfigureAwait(false))
+                    {
+                        insertados.Add(escaneo);
+                    }
+                    else
+                    {
+                        repetidos++;
+                    }
+                }
+                List<ExcesoEscaneoDTO> excesos = recorrido == null
+                    ? new List<ExcesoEscaneoDTO>()
+                    : ReglaLecturaDeMas.Calcular(tipo, numero, recorrido.Lineas, recorrido.Lecturas, insertados, usuario);
+                return (insertados, repetidos, excesos);
+            }
+
+            (List<EscaneoAlmacenDTO> Insertados, int Repetidos, List<ExcesoEscaneoDTO> Excesos) hecho;
+            try
+            {
+                hecho = cerrojoRecogidas == null
+                    ? await Trabajo().ConfigureAwait(false)
+                    : await cerrojoRecogidas.EnCerrojo(empresa, tipo, numero, Trabajo).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // Lo cogido ya está cogido: se guarda como siempre (lo hecho dentro del cerrojo se ha deshecho, y por IdCliente no se duplica)
+                ElmahHelper.Log(new Exception($"[Lecturas de más #914] No se ha podido mirar lo leído de más en {tipo} {numero}; se guarda sin mirarlo: {ex.Message}", ex));
+                foreach (EscaneoAlmacenDTO escaneo in escaneos)
+                {
+                    await GuardarUno(empresa, escaneo, usuario, resultado).ConfigureAwait(false);
+                }
+                return;
+            }
+
+            resultado.Guardados += hecho.Insertados.Count;
+            resultado.Repetidos += hecho.Repetidos;
+            if (hecho.Excesos.Count == 0)
+            {
+                return;
+            }
+            resultado.Excesos = resultado.Excesos ?? new List<ExcesoEscaneoDTO>();
+            resultado.Excesos.AddRange(hecho.Excesos);
+            foreach (ExcesoEscaneoDTO exceso in hecho.Excesos)
+            {
+                ApuntarLecturaDeMas(empresa, exceso, hecho.Insertados.FirstOrDefault(e => e.IdCliente == exceso.IdCliente), paraAuditoria);
+            }
+        }
+
+        /// <summary>
+        /// NestoAPI#914: la señal de calidad de cada lectura de más (informativa: no es culpa de uno solo, no cuenta en los indicadores oficiales
+        /// del preparador). Usuario = quien subió tarde; Detalle con quién lo había cogido y la huella (retraso entre leer y subir).
+        /// </summary>
+        internal static void ApuntarLecturaDeMas(string empresa, ExcesoEscaneoDTO exceso, EscaneoAlmacenDTO escaneo, string usuario)
+        {
+            bool esReposicion = string.Equals(exceso.TipoOrigen, CasadorEscaneos.ORIGEN_REPOSICION, StringComparison.OrdinalIgnoreCase);
+            Calidad.RegistroCalidad.Apuntar(Calidad.TiposEventoCalidad.LECTURA_DE_MAS, usuario, empresa,
+                documento: $"{(esReposicion ? "Traspaso" : "Picking")} {exceso.NumeroOrigen}",
+                detalle: new
+                {
+                    Tipo = exceso.TipoOrigen,
+                    Numero = exceso.NumeroOrigen,
+                    exceso.Producto,
+                    exceso.Unidades,
+                    exceso.Hueco,
+                    exceso.LoHabiaCogido,
+                    exceso.IdCliente,
+                    Dispositivo = escaneo?.Dispositivo,
+                    FechaEscaneo = exceso.Cuando,
+                    RetrasoSegundos = escaneo == null ? (int?)null : (int)Math.Max(0, Math.Round((DateTime.Now - escaneo.FechaEscaneo).TotalSeconds))
+                });
         }
 
         private static bool EsFaltaDePacking(EscaneoAlmacenDTO escaneo)

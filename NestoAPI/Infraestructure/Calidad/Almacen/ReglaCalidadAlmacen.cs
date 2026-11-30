@@ -248,12 +248,25 @@ namespace NestoAPI.Infraestructure.Calidad.Almacen
         public List<EtiquetasPackingIncompletoAlmacen> EtiquetasPackingIncompleto { get; set; } = new List<EtiquetasPackingIncompletoAlmacen>();
         /// <summary>El primer evento EtiquetaConPackingIncompleto (desde cuándo hay rastro); null si ninguno o sin la tabla.</summary>
         public DateTime? PrimeraEtiquetaPackingIncompleto { get; set; }
+        /// <summary>NestoAPI#914 (30/11/26): las lecturas de más detectadas al subir (eventos LecturaDeMas de dbo.CalidadEventos) del periodo.</summary>
+        public List<LecturaDeMasEventoAlmacen> LecturasDeMas { get; set; } = new List<LecturaDeMasEventoAlmacen>();
+        /// <summary>El primer evento LecturaDeMas (desde cuándo hay rastro); null si ninguno o sin la tabla.</summary>
+        public DateTime? PrimeraLecturaDeMas { get; set; }
         /// <summary>Existe PreparacionEscaneos.Hueco (Scripts/Issue914c_PreparacionEscaneosHueco.sql).</summary>
         public bool HayColumnaHueco { get; set; }
         /// <summary>La primera lectura del recorrido con hueco en el periodo (desde cuándo se evalúa FaltaQueSiEstaba).</summary>
         public DateTime? PrimeraLecturaConHueco { get; set; }
         public List<FaltaConHuecoAlmacen> FaltasConHueco { get; set; } = new List<FaltaConHuecoAlmacen>();
         public List<CogidaConHuecoAlmacen> CogidasConHueco { get; set; } = new List<CogidaConHuecoAlmacen>();
+    }
+
+    /// <summary>Un evento LecturaDeMas (NestoAPI#914, 30/11/26): quién subió tarde y cuántas unidades sobraban.</summary>
+    public class LecturaDeMasEventoAlmacen
+    {
+        public string Usuario { get; set; }
+        public int Unidades { get; set; }
+        public string LoHabiaCogido { get; set; }
+        public string Tipo { get; set; }
     }
 
     /// <summary>Las etiquetas impresas con el packing incompleto por un empaquetador (NestoAPI#914, 27/11/26).</summary>

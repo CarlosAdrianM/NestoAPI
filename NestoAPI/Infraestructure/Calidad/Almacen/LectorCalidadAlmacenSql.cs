@@ -79,6 +79,17 @@ WHERE e.Tipo = @tipo AND e.Fecha >= @desde AND e.Fecha < @hasta AND e.Empresa = 
 GROUP BY e.Usuario;
 SELECT MIN(e.Fecha) FROM dbo.CalidadEventos e WITH (NOLOCK) WHERE e.Tipo = @tipo;";
 
+        /// <summary>
+        /// NestoAPI#914 (30/11/26): las lecturas de más detectadas al subir (evento LecturaDeMas), con la fecha del evento en el periodo (IX (Tipo,
+        /// Fecha)): quién subió tarde y el detalle (las unidades se leen del JSON aquí). Y desde cuándo hay rastro.
+        /// </summary>
+        internal const string SQL_LECTURAS_DE_MAS = @"
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+SELECT RTRIM(e.Usuario) AS Usuario, e.Detalle
+FROM dbo.CalidadEventos e WITH (NOLOCK)
+WHERE e.Tipo = @tipo AND e.Fecha >= @desde AND e.Fecha < @hasta AND e.Empresa = @empresa;
+SELECT MIN(e.Fecha) FROM dbo.CalidadEventos e WITH (NOLOCK) WHERE e.Tipo = @tipo;";
+
         /// <summary>Desde cuándo hay rastro (primera lectura del recorrido, del packing y primera lectura que no casa). {0}: la de no casadas o NULL.</summary>
         internal const string SQL_DESDE = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
@@ -265,6 +276,17 @@ DROP TABLE #c;";
                         using (SqlDataReader r = comando.ExecuteReader())
                         {
                             LeerEtiquetasPackingIncompleto(r, lectura);
+                        }
+                    }
+                    using (var comando = new SqlCommand(SQL_LECTURAS_DE_MAS, conexion) { CommandTimeout = TIMEOUT_SEGUNDOS })
+                    {
+                        comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = empresa;
+                        comando.Parameters.Add("@tipo", SqlDbType.VarChar, 40).Value = TiposEventoCalidad.LECTURA_DE_MAS;
+                        comando.Parameters.Add("@desde", SqlDbType.DateTime).Value = desde;
+                        comando.Parameters.Add("@hasta", SqlDbType.DateTime).Value = hasta;
+                        using (SqlDataReader r = comando.ExecuteReader())
+                        {
+                            LeerLecturasDeMas(r, lectura);
                         }
                     }
                 }
@@ -478,6 +500,35 @@ DROP TABLE #c;";
             if (r.NextResult() && r.Read())
             {
                 lectura.PrimeraEtiquetaPackingIncompleto = FechaNula(r, 0);
+            }
+        }
+
+        /// <summary>Los dos resultados de <see cref="SQL_LECTURAS_DE_MAS"/> (público para los tests con resultados simulados).</summary>
+        public static void LeerLecturasDeMas(DbDataReader r, LecturaCalidadAlmacen lectura)
+        {
+            while (r.Read())
+            {
+                var evento = new LecturaDeMasEventoAlmacen { Usuario = Texto(r, 0), Unidades = 1 };
+                string detalle = Texto(r, 1);
+                if (detalle != null)
+                {
+                    try
+                    {
+                        Newtonsoft.Json.Linq.JObject json = Newtonsoft.Json.Linq.JObject.Parse(detalle);
+                        evento.Unidades = Math.Max(1, (int?)json["Unidades"] ?? 1);
+                        evento.LoHabiaCogido = (string)json["LoHabiaCogido"];
+                        evento.Tipo = (string)json["Tipo"];
+                    }
+                    catch (Newtonsoft.Json.JsonException)
+                    {
+                        // Un detalle recortado (1.000) o raro: cuenta como una unidad
+                    }
+                }
+                lectura.LecturasDeMas.Add(evento);
+            }
+            if (r.NextResult() && r.Read())
+            {
+                lectura.PrimeraLecturaDeMas = FechaNula(r, 0);
             }
         }
 

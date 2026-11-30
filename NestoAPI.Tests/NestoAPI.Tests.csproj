@@ -250,6 +250,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Controllers\CalidadAlmacenControllerTests.cs" />
+    <Compile Include="Controllers\CalidadAlmacenLecturasDeMasControllerTests.cs" />
     <Compile Include="Controllers\CalidadEncuestasControllerTests.cs" />
     <Compile Include="Controllers\CalidadPedidoPerfectoControllerTests.cs" />
     <Compile Include="Controllers\CalidadTableroControllerTests.cs" />
@@ -268,6 +269,7 @@
     <Compile Include="Infrastructure\Calidad\LectorReclamacionesEnvioSqlTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaErrorEnvioReclamadoTests.cs" />
     <Compile Include="Infrastructure\Calidad\ServicioCalidadAlmacenTests.cs" />
+    <Compile Include="Infrastructure\Calidad\MedicionLecturasDeMasTests.cs" />
     <Compile Include="Infrastructure\Calidad\ServicioEncuestasTests.cs" />
     <Compile Include="Infrastructure\Calidad\ServicioTableroTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\RecorridoPrimeroEscaleraTests.cs" />
@@ -706,6 +708,7 @@
     <Compile Include="Infrastructure\PreparacionAlmacen\AvisosFichaProductoTests.cs" />
     <Compile Include="Controllers\AvisosFichaControllerTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\ServicioPreparacionAlmacenTests.cs" />
+    <Compile Include="Infrastructure\PreparacionAlmacen\LecturasDeMasTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PackingNotasSoloTextoTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PackingAvisosPickingTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PlanificadorRecepcionCompraTests.cs" />

@@ -513,6 +513,8 @@
     <Compile Include="Infraestructure\Calidad\Almacen\LectorCalidadAlmacenSql.cs" />
     <Compile Include="Infraestructure\Calidad\Almacen\ReglaCalidadAlmacen.cs" />
     <Compile Include="Infraestructure\Calidad\Almacen\ServicioCalidadAlmacen.cs" />
+    <Compile Include="Infraestructure\Calidad\Almacen\MedicionLecturasDeMas.cs" />
+    <Compile Include="Infraestructure\Calidad\Almacen\MedicionLecturasDeMasSql.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\FuentesCandidatosEncuesta.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\GobernadorEncuestas.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\LectorEncuestasSql.cs" />
@@ -696,6 +698,7 @@
     <Compile Include="Models\PreparacionAlmacen\EtiquetasHuecoDTO.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\EtiquetasProductoAlmacen.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\LecturaObligatoriaMuestras.cs" />
+    <Compile Include="Infraestructure\PreparacionAlmacen\LecturasDeMas.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\SinEtiquetaRecepcion.cs" />
     <Compile Include="Models\PreparacionAlmacen\EtiquetasProductoDTO.cs" />
     <Compile Include="Models\PreparacionAlmacen\MuestrasContenedorDTO.cs" />

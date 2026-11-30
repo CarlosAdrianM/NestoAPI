@@ -1202,6 +1202,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'calidad-correo-resumen-semanal' configurado (los lunes a las 7:30; solo con Calidad.CorreoResumenSemanal)");
 
+            // NestoAPI#914 (Carlos 30/11/26): las lecturas de más (dos PDA que cogen las mismas unidades) de la última semana, de noche: los domingos
+            // a la 1:10 (cola «indicadores», antes de los entrenamientos del domingo). Guarda en dbo.CalidadLecturasDeMas (Scripts/Issue914l); sin
+            // la tabla deja el resumen en ELMAH. Lo pasado se lanza a mano con POST api/Calidad/Almacen/LecturasDeMas/Medir.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Calidad.Almacen.LecturasDeMasJobsService.JOB_ID,
+                () => Infraestructure.Calidad.Almacen.LecturasDeMasJobsService.MedirSemanal(),
+                Infraestructure.Calidad.Almacen.LecturasDeMasJobsService.CRON, // Cron: los domingos a la 1:10
+                new RecurringJobOptions
+                {
+                    TimeZone = Infraestructure.Clientes.Embudo.EmbudoBloqueDiarioJobsService.ZonaMadrid()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'calidad-lecturas-de-mas' configurado (los domingos a la 1:10)");
+
             // 11/11/26: cada madrugada, de solo lectura, ubicaciones de ALG de albaranes que ya no existen (se deshizo el albarán y
             // sus ubicaciones no volvieron): aviso en la campana de Nesto y por correo a Dirección y Almacén.
             RecurringJob.AddOrUpdate(

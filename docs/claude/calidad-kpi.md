@@ -126,6 +126,7 @@ se da siempre que haya albarán (también en modo 6), cuente o no.
 | `CobroDeMasConfirmado` | `ServicioRepartoPropio.Entregar`: efectivo con `ConfirmarCobroDeMas` = true, lo cobrado pasa del reembolso (`ReglaReembolsoEntero.EsDeMas`), no es nota de cobro y la entrega se registra NUEVA (el reintento con la misma clave no apunta). Usuario = el repartidor; Importe = lo cobrado de más; Documento «Envio N»; Detalle {Reembolso, Cobrado}. | (ninguno todavía) |
 | `NoEstabaEnSuHueco` | `ServicioCambioHuecoPicking.ApuntarNoEstabaEnSuHueco` (EL punto único), desde `ServicioCambioHuecoPicking.Cambiar` (picking) y `ServicioCambioHuecoReposicion.Cambiar` (reposición) cuando el cambio de hueco de Ariadna#12 se hace (movidas > 0, nunca en ensayo). Usuario = el mozo; Empresa; sin pedido (un picking sirve a varios); Documento «Picking N» / «Traspaso N»; Detalle {Tipo, Producto, HuecoOrigen, HuecoDestino, Cantidad, Movidas}; Imputado vacío (quien lo ubicó no se sabe ahí). Hasta ahora no quedaba rastro (ni Modificaciones): lo que no estaba pasaba a «pendiente de ubicar» sin más. Conectado el 27/11/26 (corte 2). | (ninguno: para el corte 3, ubicaciones y cadena de custodia, y para «falta que sí estaba») |
 | `EtiquetaConPackingIncompleto` | `ServicioEtiquetaPacking.Imprimir` (POST api/Almacen/Pedidos/{pedido}/Etiqueta), al grabar el envío de la etiqueta con productos sin leer en la mesa (`ReglaPackingIncompleto`): el mozo confirmó tras el 409 PACKING_INCOMPLETO (`Modo` «Confirmado») o la Ariadna no avisa (anterior a 2.48, «SinAviso»). Una vez por envío. Usuario = el empaquetador; Empresa, Pedido, Cliente/Contacto del envío; Documento «Envio N»; Detalle {Modo, Picking, Unidades, Productos[{Pedido, Producto, Cantidad}]}. Conectado el 27/11/26. | (ninguno: indicador informativo del empaquetador en el resumen de Almacén) |
+| `LecturaDeMas` | `ServicioPreparacionAlmacen.GuardarMirandoLoDeMas` (POST api/Almacen/Escaneos, 30/11/26): una lectura NUEVA del recorrido (PICK o REPO) que pasa de lo esperado porque otra PDA ya había cogido esas unidades (`docs/claude/almacen-etiquetas.md`, «Lecturas de más con varias PDA»). Una por lectura (un reenvío no). Usuario = quien subió tarde; Empresa; sin pedido; Documento «Picking N» / «Traspaso N»; Detalle {Tipo, Numero, Producto, Unidades, Hueco, LoHabiaCogido, IdCliente, Dispositivo, FechaEscaneo, RetrasoSegundos}; Imputado vacío (no es culpa de uno solo). Tipo varchar(40) SIN CHECK: no hace falta script. | (ninguno: INFORMATIVO, `Resumen.LecturasDeMas` aparte de los oficiales) |
 | `CobroRepetidoConfirmado` | `ServicioCobrosReparto.Cobrar` (POST Cobros, con `CobrosRecientes`): con `Confirmar` = true se vuelve a mirar si se habría frenado (409 COBRO_REPETIDO o COBRO_TODO_A_CUENTA) y, si el cobro se contabiliza, se apunta. Usuario = el repartidor; sin pedido; Cliente/Contacto; Documento «Asiento N»; Importe = el cobro entero si es repetido, lo que va a cuenta si es todo a cuenta; Detalle {Motivo = el código}. Mirarlo es UNA lectura más solo en los confirmados; si falla, no se apunta y el cobro sigue. El cobro de una nota de cobro (dentro de la entrega) no se frena y no apunta. | (ninguno todavía) |
 
 - Los dos cobros confirmados del reparto se conectaron el 26/11/26 (arriba). Candidatos vistos y NO conectados (habría que adivinar o no son del
@@ -285,6 +286,43 @@ evento, producto, vendedor + nombre + ámbito, profesora).
   `Resumen.EtiquetasConPackingIncompleto` = {EvaluadoDesde (primer evento), Total, PorEmpaquetador[{Empaquetador, Etiquetas, Confirmadas,
   SinAviso}]}: recuento de eventos `EtiquetaConPackingIncompleto` de `dbo.CalidadEventos` por usuario (sin dominio), con la FECHA DEL EVENTO en el
   periodo (no la del picking), por (Tipo, Fecha). Sin la tabla: vacío y en el Aviso. Cómo se decide «incompleto»: `docs/claude/almacen-etiquetas.md`.
+
+#### Lecturas de más con varias PDA (NestoAPI#914, Carlos 30/11/26: «Arreglarlo… pero medir por la noche (en Hangfire)»)
+- Lo de ahora (desde el 30/11/26): `Resumen.LecturasDeMas` = {EvaluadoDesde (primer evento), Total {Veces, Unidades}, PorUsuario [{Usuario, Veces,
+  Unidades}]}: eventos `LecturaDeMas` de `dbo.CalidadEventos` con la fecha del EVENTO en el periodo, por quien subió tarde (las unidades, del
+  Detalle). INFORMATIVO: no entra en los dos oficiales ni en `Indicadores`. Sale como nota en el correo semanal (sección Almacén).
+- Lo pasado: el job nocturno (abajo). Qué se arregló y la regla: `docs/claude/almacen-etiquetas.md`.
+- **Medición** (`Infraestructure/Calidad/Almacen/MedicionLecturasDeMas*.cs`): LA REGLA pura `ReglaMedicionLecturasDeMas.Clasificar` sobre lo que lee
+  `LectorLecturasDeMasSql` (SOLO LECTURA, READ UNCOMMITTED + NOLOCK, por tandas de un mes, una ida por tanda): las recogidas PICK y REPO cuya
+  PRIMERA lectura del recorrido cae en la tanda (IX_PreparacionEscaneos_Fecha) y, por clave, lo leído neto por producto, lo esperado HOY (PICK:
+  Cantidad − Recoger de las LinPedidoVta con ese picking, cualquier estado, sin ficticios, y lo servido; REPO: la salida del traspaso en
+  PreExtrProducto o ExtractoProducto por NºTraspaso con el diario `DiarioSalidaRep`) y lo que pedían las paradas al leer (SUM de los `TotalParada`
+  DISTINTOS, #713). Solo de los productos con lo leído > lo esperado baja a cada lectura, al packing (Fase PACK del picking) y a
+  `dbo.DiferenciasReposiciones` (opcional).
+- Clases: `Carrera` (dos o más personas o dispositivos: la de las dos PDA, con la huella: `RetrasoMaximoSegundos` = lo más que tardó en subir una
+  lectura, FechaRegistro − FechaEscaneo, y quién (`SubioTarde`); `SegundosEntreLecturas` = las lecturas más cercanas de dos personas o PDA
+  distintas), `UnSoloDispositivo` (otra causa: aparte) y `Descartado` (`ProductoFueraDelPicking`: el producto ya no tiene líneas con ese
+  picking, un pedido sacado, #590; `ProductoFueraDeLaReposicion`; `EsperadoCambiadoDespues`: al leer las paradas pedían eso o más, las líneas
+  cambiaron después; si aun así pasa de lo de entonces, cuenta sobre lo de entonces). Las filas anteriores a #574 (columna `Picking`, renombrada a
+  `NumeroOrigen` con TipoOrigen PICK por defecto) no caen: son de antes del 30/09/26.
+- Después: PICK `CorregidoEnPacking` (en el packing se metió lo esperado o menos), `SalioDeMas` (metidas &gt; máx(esperado, servido);
+  `UnidadesDespues` = lo de más) o `SinPackingConAriadna`; REPO `SobraEnTienda` (Diferencia &gt; 0 en DiferenciasReposiciones), `SinSobraApuntada`
+  o `SinDatosDeLaTienda` (sin la tabla).
+- Se GUARDA en `dbo.CalidadLecturasDeMas` (`Scripts/Issue914l_CalidadLecturasDeMas.sql`, sa, idempotente; GRANT SELECT, INSERT, DELETE): una fila
+  por recogida y producto; medir otra vez un periodo lo SUSTITUYE (DELETE por FechaPrimeraLectura + INSERT, en una transacción). Sin el script el
+  job no guarda nada y deja el resumen en ELMAH («Carreras de dos PDA: N (U unidades; X salieron de más en el packing; Y llegaron de más a la
+  tienda). Un solo dispositivo: … Descartados: …»).
+- `GET api/Calidad/Almacen/LecturasDeMas?empresa=1&desde=&hasta=` (Dirección e Informática, 403 de usted; por defecto desde el 01/10/2026 hasta
+  mañana; ≤ 13 meses) → {Empresa, Desde, Hasta, MedidoEl, Resumen {Carrera, UnSoloDispositivo: {Casos, Unidades, Pickings, Reposiciones, Despues
+  {…: casos}}, Descartados, DescartadosPorMotivo}, Casos [{Empresa, TipoOrigen, NumeroOrigen, Producto, Descripcion, FechaPrimeraLectura,
+  Esperado, Cogidas, DeMas, Faltas, Clase, MotivoDescarte, Usuarios, Personas, Dispositivos, RetrasoMaximoSegundos, SubioTarde,
+  SegundosEntreLecturas, Despues, UnidadesDespues, MedidoEl}] (primero las carreras, lo más reciente antes), Aviso}. 503 si no se puede leer.
+- `POST api/Calidad/Almacen/LecturasDeMas/Medir?empresa=1&desde=2026-10-01[&hasta=][&cuando=]` (mismo permiso) → 202 {JobId, Programado (hora de
+  Madrid), Desde, Hasta, Mensaje}. Sin `cuando`: de lunes a viernes antes de las 22:00, las 22:00 de hoy; si no, se encola ya. Con `cuando`
+  (Madrid): ni en horario (L-V 8-20), ni pasado, ni a más de 7 días (400). El job (`LecturasDeMasJobsService.Medir`, cola «indicadores») si
+  arranca en horario por retraso de la cola se reprograma para las 22:00.
+- Recurrente `calidad-lecturas-de-mas`: los DOMINGOS a la 1:10 de Madrid (antes de los entrenamientos del domingo, 3:30 y 4:40), la última semana
+  [hoy − 7, hoy).
 
 #### Error de envío reclamado (NestoAPI#914, Carlos 27/11/26)
 «El error real es cuando decimos que hemos mandado un producto y en realidad hemos mandado otro (o ninguno). ¿Cómo nos damos cuenta? Porque el

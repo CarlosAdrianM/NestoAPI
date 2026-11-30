@@ -138,3 +138,36 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   Las compensaciones de `EscriturasSalida` (el INSERT agrupado que deshace las lecturas de un usuario) no copian el hueco: quedan con Hueco NULL.
 - Para qué: el indicador `FaltaQueSiEstaba` del corte 2 de calidad (`docs/claude/calidad-kpi.md`). Límite conocido (Ariadna 2.48): en las salidas
   que no cambian la reserva, si el mozo coge el producto de otro hueco la app no lo sabe y manda el de la parada.
+
+### Lecturas de más con varias PDA (NestoAPI#914, Carlos 30/11/26: «Arreglarlo para que no vuelva a pasar, pero medir por la noche»)
+- El problema: dos PDA en la misma recogida (picking o reposición) leen las mismas unidades de una parada y una aún no ha subido lo suyo (cola
+  sin red, o la ventana de 1-2 s). En local cada una ve la parada completa; la API guardaba todo y lo resuelto se RECORTABA al montarlo
+  (`RepartirLoResuelto`: «lo leído de más no se apunta a ninguna»), y Ariadna también lo recortaba (`Math.Min`). Se cogían unidades de más y nadie
+  avisaba (en un picking lo paraba, con suerte, el packing; en una reposición llegaba a la tienda como «sobra»).
+- **Al subir** (`POST api/Almacen/Escaneos`, `ServicioPreparacionAlmacen.GuardarMirandoLoDeMas`): las lecturas de la fase del recorrido (Fase
+  PICK) de cada recogida PICK o REPO en la que alguna es positiva y no es falta se guardan juntas bajo UN cerrojo por recogida
+  (`CerrojoRecogidasSql`: `sp_getapplock` «PreparacionEscaneos:{empresa}:{tipo}:{numero}», dueño la transacción, 5 s; el mismo patrón que los
+  bultos del packing). Dentro: se lee el recorrido de su estrategia (`ServicioSalidas.LeerRecorridoSinOrden`: lo esperado de cada parada, la MISMA
+  fuente que el GET, y lo leído hasta ahora), se insertan y se calcula (`ReglaLecturaDeMas.Calcular`, pura). NUNCA se rechaza nada (lo cogido
+  ya está cogido y es la evidencia). Sin cerrojo en 5 s o si falla la lectura: se guarda como siempre, sin mirar, y ELMAH.
+- LA REGLA: lo leído NETO del producto por todos (sin faltas: una falta no es mercancía) por encima de lo esperado (la suma de sus paradas). Cada
+  lectura positiva nueva solo «sobra» en lo que pasa: `max(0, antes + c − esperado) − max(0, antes − esperado)`; las negativas del mismo lote
+  (deshacer) mueven la cuenta. Un producto que ya no está en la recogida (esperado 0, p. ej. un pedido sacado del picking, #590) no se juzga.
+- Respuesta (ADITIVA): `ResultadoEscaneosAlmacenDTO.Excesos` = `[{ IdCliente (el del escaneo que se pasa), TipoOrigen, NumeroOrigen, Producto,
+  Descripcion, Unidades (las que sobran de ESA lectura), Hueco (el de la lectura o, si no lo trae, el de la primera parada del producto con hueco,
+  «004/002/001»), LoHabiaCogido (quien lo había leído antes, sin dominio y sin el que sube; varios, «Alfredo y Pedro»; null si solo él),
+  Cuando (FechaEscaneo) }]`. Sin exceso el campo NO viaja (`NullValueHandling.Ignore`): las Ariadna anteriores no ven nada distinto.
+- Idempotente: un reenvío (mismo IdCliente) no se inserta (`NOT EXISTS`) y no genera otro exceso ni otra señal. Límite: si se perdió la respuesta
+  del primer envío, el reenvío ya no trae Excesos (el exceso sí está en el GET, `DeMas`, y en la señal de calidad).
+- **Que se vea**: `GET api/Almacen/Recogidas/{tipo}/{numero}` (el recorrido y «Terminar» de Ariadna) lleva `DeMas` = `[{Producto, Descripcion,
+  Esperado, Leido, Unidades, Lectores[], Hueco}]` y cada `Lineas[].DeMas` (en la ÚLTIMA parada del producto; 0 en las demás). Una lectura negativa
+  posterior («Ya las he devuelto», el mismo camino que Deshacer) lo deja a cero.
+- **Terminar** (`POST …/Terminar`) NO se bloquea: `ResultadoTerminarSalidaDTO.AvisoDeMas` = «Hay 2 unidades de más de VIALES (41262) leídas por
+  dos personas (Andre y Pedro): compruebe que se han devuelto a su hueco.» (una frase por producto; una persona: «leída por Pedro… se ha devuelto»),
+  `DeMas` (la misma lista) y el aviso también al final de `Mensaje` (lo ven las Ariadna que no conocen el campo). También en el ensayo.
+- Señal de calidad `LecturaDeMas` (`docs/claude/calidad-kpi.md`), una por lectura nueva que se pasa; informativa.
+- Salidas que cubre: PICK y REPO (las únicas que pasan por `PreparacionEscaneos` con un «esperado»: el CHECK de TipoOrigen solo admite esas dos).
+  NO cubre: el packing (Fase PACK: lo esperado sería por pedido y el aviso distinto, «sáquelas de la caja»; propuesto para otro corte), Enviar
+  reposición de las tiendas (lo leído vive en el móvil y se manda al final) ni las recepciones.
+- Coste: una recogida con alguna lectura positiva del recorrido en el lote lee su recorrido (las mismas dos consultas que el GET) dentro del
+  cerrojo. Sin caché a propósito (un esperado viejo daría excesos falsos).

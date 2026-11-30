@@ -22,6 +22,14 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public List<string> Cambios { get; set; } = new List<string>();
 
         /// <summary>
+        /// NestoAPI#914 (30/11/26, ADITIVO): «Hay 2 unidades de más de X leídas por dos personas (Pedro y Andre): compruebe que se han devuelto a
+        /// su hueco.» (una frase por producto). NO impide terminar. Null si no hay nada de más. También va al final de <see cref="Mensaje"/>.
+        /// </summary>
+        public string AvisoDeMas { get; set; }
+        /// <summary>NestoAPI#914: los productos leídos de más al terminar (vacía si ninguno).</summary>
+        public List<DeMasRecogidaDTO> DeMas { get; set; } = new List<DeMasRecogidaDTO>();
+
+        /// <summary>
         /// Ensayo (?ensayo=true, solo Admin o Dirección): el mismo código, dentro de una transacción que se deshace
         /// siempre. No se ha guardado nada.
         /// </summary>
