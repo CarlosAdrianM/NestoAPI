@@ -394,6 +394,60 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
 
         /// <summary>
+        /// Pedido 932043 (30/11/26): ¿el pedido sigue llevando portes vivos DESPUÉS de lo que el PUT ha borrado? La línea de
+        /// portes que llega vaciada (cantidad 0) o que no llega se borra en el bucle de líneas; aquí no puede contar como «ya
+        /// lleva portes», o el pedido se quedaría sin ellos aunque no llegue al mínimo. No depende de que EF quite la entidad
+        /// borrada de la colección de la cabecera: lo dice <paramref name="estaBorrada"/> (en el PUT, el estado de su entrada).
+        /// </summary>
+        public static bool LlevaPortesVivos(IEnumerable<LinPedidoVta> lineasBD, Func<LinPedidoVta, bool> estaBorrada)
+        {
+            return (lineasBD ?? Enumerable.Empty<LinPedidoVta>())
+                .Where(l => l != null && (estaBorrada == null || !estaBorrada(l)))
+                .Any(EsLineaPortesViva);
+        }
+
+        /// <summary>
+        /// Pedido 932043 (30/11/26): ¿es una línea de portes del DTO? Cuenta contable que no sea la comisión contra reembolso,
+        /// con la cuenta de portes (624…) o, si llega sin cuenta (NestoApp la mandó con el producto vacío), con «portes» en el texto.
+        /// </summary>
+        public static bool EsLineaPortesDto(Models.PedidosVenta.LineaPedidoVentaDTO linea)
+        {
+            if (linea == null || linea.tipoLinea != Constantes.TiposLineaVenta.CUENTA_CONTABLE || EsTextoReembolso(linea.texto))
+            {
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(linea.Producto))
+            {
+                return linea.texto != null && linea.texto.IndexOf("portes", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            return linea.Producto.Trim().StartsWith("624");
+        }
+
+        /// <summary>
+        /// Pedido 932043 (30/11/26): el correo «Modificación Pedido» (y la respuesta) enseñan los portes que han quedado guardados,
+        /// no los que mandó el cliente. Quita del DTO las líneas de portes con Nº de orden (id ≠ 0) que ya no están en la BD tras
+        /// el PUT: la vaciada (cantidad 0, que el bucle de líneas borra) o una con un Nº de orden viejo. La que el PUT regenera
+        /// (id 0) se queda. Antes salían las dos: «Portes | 0 | 5,00 € | 0,00 €» sin cuenta y debajo «62400002 | Portes | 1 | 5,00 €».
+        /// Las líneas de producto borradas no se tocan (el correo las enseña a 0 como eliminadas, a propósito).
+        /// Devuelve cuántas ha quitado.
+        /// </summary>
+        public static int QuitarLineasPortesQueNoQuedan(ICollection<Models.PedidosVenta.LineaPedidoVentaDTO> lineasDto,
+            IEnumerable<int> numerosOrdenQueQuedan)
+        {
+            if (lineasDto == null)
+            {
+                return 0;
+            }
+            var quedan = new HashSet<int>(numerosOrdenQueQuedan ?? Enumerable.Empty<int>());
+            var sobran = lineasDto.Where(l => l != null && l.id != 0 && !quedan.Contains(l.id) && EsLineaPortesDto(l)).ToList();
+            foreach (var linea in sobran)
+            {
+                _ = lineasDto.Remove(linea);
+            }
+            return sobran.Count;
+        }
+
+        /// <summary>
         /// Estados en los que una línea de cuenta contable (portes o reembolso) sigue siendo «la
         /// de este pedido»: presupuesto, pendiente y en curso. Albarán y factura quedan fuera: ya se
         /// cobraron con su entrega.

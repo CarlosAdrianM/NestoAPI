@@ -2614,7 +2614,10 @@ namespace NestoAPI.Controllers
                 // también empieza por 624). NestoAPI#509: el predicado cuenta también las líneas en
                 // PRESUPUESTO (-3); antes solo PENDIENTE..EN_CURSO y cada guardado de un presupuesto
                 // añadía otra línea de portes.
-                bool yaLlevaPortesBD = cabPedidoVta.LinPedidoVtas.Any(GestorPortes.EsLineaPortesViva);
+                // Pedido 932043 (30/11/26): sin contar la que el bucle de líneas acaba de borrar (llegó vaciada o no llegó). Así un
+                // vendedor no deja el pedido sin portes al borrarlos o vaciarlos: si corresponden, se reponen (AnadirPortes solo lo
+                // puede desmarcar quien puede suprimirlos, DebeAnadirPortes).
+                bool yaLlevaPortesBD = GestorPortes.LlevaPortesVivos(cabPedidoVta.LinPedidoVtas, l => db.Entry(l).State == EntityState.Deleted);
 
                 // NestoAPI#277: vendedor de las líneas de cuenta contable (portes/reembolso) = predominante por grupo.
                 string vendedorContablePut = this.gestor.CalcularVendedorCuentaContable(pedido);
@@ -2635,7 +2638,7 @@ namespace NestoAPI.Controllers
                 else if ((resultadoPortesPut.PortesGratis || resultadoPortesPut.ImportePortes == 0) && yaLlevaPortesBD)
                 {
                     var lineaPortesBD = cabPedidoVta.LinPedidoVtas.FirstOrDefault(l =>
-                        GestorPortes.EsLineaPortesViva(l) && l.Picking == 0);
+                        GestorPortes.EsLineaPortesViva(l) && l.Picking == 0 && db.Entry(l).State != EntityState.Deleted);
                     if (lineaPortesBD != null)
                     {
                         _ = db.LinPedidoVtas.Remove(lineaPortesBD);
@@ -3074,6 +3077,8 @@ namespace NestoAPI.Controllers
             // con lo que mandó el cliente; sin nada por entregar, sin bloque de entrega. Nunca rompe el PUT.
             try
             {
+                // Pedido 932043 (30/11/26): los portes del correo, los que han quedado guardados (sin la línea vaciada que se ha sustituido)
+                _ = GestorPortes.QuitarLineasPortesQueNoQuedan(pedido.Lineas, lineasVivasTrasElPut.Select(l => l.Nº_Orden).ToList());
                 Infraestructure.PedidosVenta.ReglaEstadoLineasCorreo.CopiarSituacionGuardada(pedido.Lineas, cabPedidoVta.LinPedidoVtas);
             }
             catch (Exception ex)

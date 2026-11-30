@@ -283,3 +283,21 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - `GET/POST api/PedidosVenta/ParaPlantilla` (`ConvertidorPedidoAPlantilla`) manda en `LineaParaPlantillaDTO.DescuentoProducto` (aditivo) el grabado en la línea de
   pago (en una oferta, el de la de pago; 0 si solo quedó la regalada), junto a `Descuento` (sigue siendo el de LÍNEA) y `AplicarDescuento`: ahí van los de campaña y
   el 100 % de las muestras. Nesto (`LineaParaPlantillaModel.DescuentoProducto As Decimal?`) lo usa si llega y si no hace una segunda lectura del pedido; NestoApp lo ignora.
+
+### Portes vaciados o borrados al modificar: el correo pinta los que quedan y se reponen (pedido 932043, 30/11/26)
+- El caso: un vendedor modificó desde NestoApp un pedido por debajo del mínimo y la línea de portes llegó vaciada (tipo 2, producto `''`, «Portes»,
+  cantidad 0, 5 €; `AnadirPortes` = true) en dos PUT seguidos. La BD quedó bien, pero el correo «Modificación Pedido» pintó DOS filas: la vaciada
+  («Portes | 0 | 5,00 € | 0,00 €», sin cuenta) y la regenerada («62400002 | Portes | 1 | 5,00 €»). El total era el bueno.
+- Causa: el bucle de líneas del PUT borra la línea de BD que llega con cantidad 0 (o que no llega), el bloque de portes ve que ya no lleva portes vivos y
+  crea otra (Nº de orden nuevo) que añade a `pedido.Lineas`; la vaciada se quedaba en el DTO, que es con lo que se monta el correo (y la respuesta). El
+  «quitar del DTO» que ya había solo actuaba cuando la API quita portes que sobran, y buscaba por cuenta 624 (la vaciada venía sin cuenta).
+- Arreglo: `GestorPortes.QuitarLineasPortesQueNoQuedan` (ya guardado, antes del correo y junto a `ReglaEstadoLineasCorreo.CopiarSituacionGuardada`)
+  quita del DTO las líneas de portes (`EsLineaPortesDto`: cuenta contable que no es la comisión contra reembolso, con cuenta 624… o sin cuenta y con
+  «portes» en el texto) con Nº de orden (id ≠ 0) que ya no están en la BD: la vaciada y la de un Nº de orden viejo. La regenerada (id 0) se queda. Las
+  líneas de PRODUCTO borradas no se tocan (el correo las enseña a 0 como «ELIMINADAS», a propósito).
+- La regla «un vendedor no quita los portes» ya existía y no cambia: `DebeAnadirPortes` (solo Almacén y Compras, `UsuarioPuedeSuprimirPortes`, pueden
+  desmarcar «Añadir portes»; Reina y Alcobendas sin portes). Si un vendedor borra o vacía (cantidad 0) la línea, se borra y, si corresponden, el PUT
+  la repone con el importe calculado. Endurecido: «ya lleva portes» (`GestorPortes.LlevaPortesVivos`) no cuenta la línea marcada como borrada en este PUT
+  (antes dependía de que EF la quitase de la colección de la cabecera).
+- Lo que NO cubre (decisión pendiente de Carlos): un vendedor que deja la línea de portes con cantidad 1 pero le cambia el precio (p. ej. a 0) o le pone
+  descuento: la línea sigue «viva» y el PUT no la toca. El lado NestoApp va en NestoApp#304.
