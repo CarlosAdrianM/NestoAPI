@@ -736,6 +736,7 @@
     <Compile Include="Controllers\InventariosController.Contabilizar.cs" />
     <Compile Include="Infraestructure\Inventarios\ComprobadorInventario.cs" />
     <Compile Include="Infraestructure\Inventarios\ErrorInventarioPendiente.cs" />
+    <Compile Include="Infraestructure\Inventarios\DiaInventario.cs" />
     <Compile Include="Infraestructure\Inventarios\FechasInventario.cs" />
     <Compile Include="Infraestructure\Inventarios\HuecoInventario.cs" />
     <Compile Include="Infraestructure\Inventarios\TeoricoInventarioTienda.cs" />

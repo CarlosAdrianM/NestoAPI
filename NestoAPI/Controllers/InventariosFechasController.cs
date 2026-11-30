@@ -23,21 +23,26 @@ namespace NestoAPI.Controllers
     public class InventariosFechasController : ApiController
     {
         internal const string MENSAJE_SIN_PERMISO = "Las fechas de inventario las ponen y deciden Almacén, Dirección e Informática.";
+        internal const string MENSAJE_SIN_PERMISO_COMPROBACION = "La comprobación del inventario es para Almacén, Dirección e Informática.";
 
         private readonly NVEntities db;
         private ServicioFechasInventario servicio;
+        private IServicioComprobacionInventario comprobacion;
 
         public InventariosFechasController() : this(new NVEntities())
         {
         }
 
-        internal InventariosFechasController(NVEntities db, ServicioFechasInventario servicio = null)
+        internal InventariosFechasController(NVEntities db, ServicioFechasInventario servicio = null, IServicioComprobacionInventario comprobacion = null)
         {
             this.db = db;
             this.servicio = servicio;
+            this.comprobacion = comprobacion;
         }
 
         private ServicioFechasInventario Servicio => servicio ?? (servicio = new ServicioFechasInventario(db));
+
+        private IServicioComprobacionInventario Comprobacion => comprobacion ?? (comprobacion = new ServicioComprobacionInventario(db));
 
         internal static bool PuedeEscribir(IPrincipal usuario) => ServicioCalendarioReposiciones.PuedeMantener(usuario);
 
@@ -53,6 +58,31 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, new { Message = MENSAJE_SIN_PERMISO });
             }
             return Ok(await Servicio.Leer(empresa, almacen, desde).ConfigureAwait(false));
+        }
+
+        // GET api/Inventarios/Fechas/Comprobacion?almacen=ALG&fecha=2026-11-21&descuadres=false&empresa=1
+        /// <summary>
+        /// NestoAPI#883 (corte 2): la comprobación de la mañana del inventario, a demanda (la misma que manda el job ese día). SOLO LECTURA: reservas de
+        /// reposición vivas, pendiente de ubicar, reservas huérfanas (almacenes con ubicaciones), filas de inventario pendientes de otros días que no sean
+        /// <paramref name="fecha"/> (sin ella, hoy) y, con <paramref name="descuadres"/>, el cuadre stock/ubicado del almacén entero (PESADO: fuera de
+        /// horario; por eso va apagado por defecto). Almacén, Dirección e Informática (403); almacén que no es ALG/REI/ALC, 400. No hace falta que haya
+        /// fecha de inventario puesta.
+        /// </summary>
+        [HttpGet]
+        [Route("Comprobacion")]
+        [ResponseType(typeof(ComprobacionDiaInventarioDTO))]
+        public async Task<IHttpActionResult> GetComprobacion(string almacen, DateTime? fecha = null, bool descuadres = false,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (!PuedeEscribir(User))
+            {
+                return Content(HttpStatusCode.Forbidden, new { Message = MENSAJE_SIN_PERMISO_COMPROBACION });
+            }
+            if (ReglasFechasInventario.Almacen(almacen) == null)
+            {
+                return Content(HttpStatusCode.BadRequest, new { Message = $"El almacén tiene que ser {string.Join(", ", ReglasFechasInventario.ALMACENES)}." });
+            }
+            return Ok(await Comprobacion.Comprobar(empresa, almacen, (fecha ?? DateTime.Today).Date, descuadres).ConfigureAwait(false));
         }
 
         // POST api/Inventarios/Fechas   { Empresa?, Almacen, Fecha, Comentario? }
