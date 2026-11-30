@@ -283,6 +283,8 @@ namespace NestoAPI.Controllers
             }
             // NestoAPI#879: la dirección completa (con la Dirección 2) de toda la lista, en una consulta
             DireccionCompletaCliente.Rellenar(db, lista);
+            // Nesto#656 / NestoApp#303: el nombre del estado, en memoria después de materializar (sin JOIN; caché por empresa)
+            NombresEstadoCliente.Rellenar(lista);
             return lista.AsQueryable();
         }
 
@@ -349,6 +351,7 @@ namespace NestoAPI.Controllers
                 // índice devolvía CUALQUIER otra cosa, el nuevo no salía ni buscando su número.
                 List<ClienteDTO> mezclados = MezclarConLosQueNoConoceElIndice(porIndice, BuscarTocadosDesdeElIndice(empresa, filtro), filtro);
                 DireccionCompletaCliente.Rellenar(db, mezclados); // NestoAPI#879
+                NombresEstadoCliente.Rellenar(mezclados); // Nesto#656 / NestoApp#303
                 return mezclados.AsQueryable();
             }
 
@@ -371,6 +374,7 @@ namespace NestoAPI.Controllers
             }
 
             DireccionCompletaCliente.Rellenar(db, clientes); // NestoAPI#879
+            NombresEstadoCliente.Rellenar(clientes); // Nesto#656 / NestoApp#303
             return clientes.AsQueryable();
         }
 
@@ -564,6 +568,7 @@ namespace NestoAPI.Controllers
                 }).ToList();
 
             DireccionCompletaCliente.Rellenar(db, clientes); // NestoAPI#879 (puede mezclar empresas: una consulta por empresa)
+            NombresEstadoCliente.Rellenar(clientes); // Nesto#656 / NestoApp#303 (una lectura por empresa, cacheada)
             return clientes.AsQueryable();
         }
 
@@ -729,6 +734,7 @@ namespace NestoAPI.Controllers
             clienteDTO.ClienteAnterior = await LeerClienteAnteriorSeguro(clienteEncontrado.Empresa, clienteEncontrado.Nº_Cliente);
             // NestoAPI#879: lo que pintan la ficha, el selector de clientes y la cabecera del pedido (Dirección + Dirección 2)
             DireccionCompletaCliente.Rellenar(db, clienteDTO);
+            NombresEstadoCliente.Rellenar(clienteDTO); // Nesto#656 / NestoApp#303
 
             return Ok(clienteDTO);
         }
@@ -1084,6 +1090,7 @@ namespace NestoAPI.Controllers
         public async Task<IHttpActionResult> GetClientesPorTelefono(string telefono)
         {
             List<ClienteDTO> respuesta = await _gestorClientes.BuscarClientesPorTelefono(telefono);
+            NombresEstadoCliente.Rellenar(respuesta); // Nesto#656 / NestoApp#303
 
             return Ok(respuesta);
         }
