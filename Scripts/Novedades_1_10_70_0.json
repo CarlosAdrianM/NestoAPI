@@ -1,0 +1,63 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-11-30",
+  "Novedades": [
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Agencias › Tramitados: la lista de envíos ya no se queda en unas pocas filas",
+      "Descripcion": "Al seleccionar un envío al que no se le puede pedir ninguna gestión a la agencia, la barra de botones de abajo crecía hasta comerse casi toda la lista. Ahora, si los botones no caben a lo ancho, bajan a una segunda línea y la lista conserva su tamaño.",
+      "Perfiles": [ "Almacén", "Administración" ],
+      "SugerenciaId": 1521
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Detalle del pedido: «Añadir el cupón» solo cuando el pedido aún puede llevarlo",
+      "Descripcion": "El botón para añadir el cupón del cliente solo aparece si el pedido todavía puede llevarlo, y si no, dice por qué. Después de añadirlo, un aviso recuerda que hay que guardar el pedido para que el cupón se aplique.",
+      "Perfiles": [ "Tiendas", "Vendedores" ],
+      "SugerenciaId": 1505
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Buscador de clientes: el estado de cada dirección",
+      "Descripcion": "En el buscador de clientes se ve, en pequeño y debajo de cada dirección, el nombre de su estado, para distinguir de un vistazo las direcciones que no se deben usar.",
+      "Perfiles": [ "Tiendas", "Vendedores", "Administración" ],
+      "SugerenciaId": 1516
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Cupones: se ve quién adelantó un cupón y cuándo",
+      "Descripcion": "Cuando un cupón de evento se ha dejado usar antes de tiempo por excepción, debajo del cupón aparece en pequeño «Adelantado por … el …», en el detalle del pedido, en la plantilla de venta y en la pestaña Cupones de la ficha del cliente.",
+      "Perfiles": [ "Tiendas", "Vendedores", "Administración" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Plantilla de venta: la fecha de entrega no se cambia sola",
+      "Descripcion": "En un pedido nuevo, la fecha de entrega sigue a la primera fecha posible y ya no se mueve con la rueda del ratón ni con las flechas del teclado al pasar por encima, que podía dejar sin querer una fecha más tardía de la necesaria.",
+      "Perfiles": [ "Tiendas", "Vendedores" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Plantilla de venta: «Recoge en tienda» con su fecha y su forma de servir",
+      "Descripcion": "Al marcar que el cliente recoge en tienda, la fecha mínima es la de la tienda donde recoge y la forma de servir que se propone es «Según vaya entrando».",
+      "Perfiles": [ "Tiendas", "Vendedores" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Modificar un pedido: aviso si puede salir antes",
+      "Descripcion": "Al modificar un pedido con la plantilla, si con lo que hay ahora en el almacén el pedido podría salir antes de la fecha que tiene, se avisa y un botón permite adelantarlo.",
+      "Perfiles": [ "Tiendas", "Vendedores" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Plantilla de venta: pulsar dos veces «Crear pedido» ya no crea dos pedidos",
+      "Descripcion": "Si se pulsaba otra vez «Crear pedido» (o Intro) mientras el primero aún se estaba guardando, salían dos pedidos iguales. Ahora la segunda pulsación no hace nada mientras dura la primera.",
+      "Perfiles": [ "Tiendas", "Vendedores" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Envíos de proveedor por asignar: el estado que dice la agencia",
+      "Descripcion": "En la ventana de envíos de proveedor por asignar se ve el último estado que ha dicho la agencia del paquete, incluido «intento de entrega fallido».",
+      "Perfiles": [ "Compras" ]
+    }
+  ]
+}

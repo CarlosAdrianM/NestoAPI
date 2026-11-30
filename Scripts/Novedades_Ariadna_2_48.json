@@ -1,0 +1,33 @@
+{
+  "Ambito": "Ariadna",
+  "Fecha": "2026-11-30",
+  "Novedades": [
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Recorrido: si un compañero completa la parada, se pasa sola a la siguiente",
+      "Descripcion": "Cuando dos personas preparan el mismo recorrido y la otra PDA termina la parada en la que estaba usted, la pantalla pasa sola a la siguiente parada en vez de quedarse en la que ya está hecha.",
+      "SugerenciaId": 1517
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Reparto: una parada recién cargada ya no aparece a medias",
+      "Descripcion": "Al cargar la furgoneta, una parada que todavía no tenía todos sus datos podía aparecer en la lista sin teléfono ni importes y dejar entregar o cobrar a cero. Ahora sale como «Provisional» hasta tener sus datos, la lista se vuelve a leer al salir de Cargar y no se puede entregar ni cobrar sin ellos.",
+      "SugerenciaId": 1520
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Enviar reposición en el móvil: los bultos caben en la pantalla",
+      "Descripcion": "En móviles pequeños, el panel de bultos de la reposición se ve entero y se puede usar sin desplazar la pantalla."
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Unidades leídas de más: aviso para devolverlas a su hueco",
+      "Descripcion": "Si al preparar un pedido o una reposición lee unidades que otra PDA ya había cogido, sale una banda fija: «Estas unidades ya las había cogido …: devuélvalas a su hueco …». Desaparece al pulsar «Ya las he devuelto» (o la tecla →)."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Etiqueta del bulto con el packing a medias: pregunta antes de imprimir",
+      "Descripcion": "Si se pide la etiqueta de un pedido cuyo packing no está completo, Ariadna avisa de lo que falta y deja imprimirla si se confirma."
+    }
+  ]
+}
