@@ -92,6 +92,11 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
         public string FormaPago { get; set; }
         /// <summary>Alguna línea con cantidad negativa (cheque regalo, descuento, devolución suelta): entra igual en el universo.</summary>
         public bool LlevaLineasNegativas { get; set; }
+        /// <summary>
+        /// Informativo (Carlos 30/11/26): tiene alguna nota de entrega de lo pendiente que SOLO lleva aparatos (es la forma normal de vender un
+        /// aparato: no cuenta como entrega incompleta).
+        /// </summary>
+        public bool TieneNotaEntregaSoloAparatos { get; set; }
         /// <summary>Lo que pasó después de servirlo (ReenviadoSinCoste, CambiadoPorOtro, AbonadoSinReposicion), aunque aún no cuente.</summary>
         public List<string> SubMotivosReclamacion { get; set; } = new List<string>();
         /// <summary>Las líneas posteriores (o rectificativas) que lo demuestran.</summary>
@@ -324,6 +329,7 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
             PlazosPago = h.PlazosPago?.Trim(),
             FormaPago = h.FormaPago?.Trim(),
             LlevaLineasNegativas = h.LlevaLineasNegativas,
+            TieneNotaEntregaSoloAparatos = h.TieneNotaEntregaSoloAparatos,
             SubMotivosReclamacion = (h.ReclamacionesEnvio ?? new List<Reclamaciones.ResultadoReclamacion>())
                 .SelectMany(r => r.SubMotivos).Distinct().OrderBy(s => (int)s).Select(s => s.ToString()).ToList(),
             PruebasReclamacion = (h.ReclamacionesEnvio ?? new List<Reclamaciones.ResultadoReclamacion>()).SelectMany(r => r.Pruebas).ToList()

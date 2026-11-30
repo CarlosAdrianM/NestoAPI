@@ -293,7 +293,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
     /// <summary>
     /// Entregas incompletas (Carlos 30/11/26): de los pedidos servidos esa semana que salen de Algete y no son de Amazon
     /// (<see cref="ServidosDesdeAlgete"/>), los que tienen NOTA DE ENTREGA de lo pendiente (#542, motivo EntregaIncompleta: el pedido se factura
-    /// entero con unidades que no se entregan). Es una decisión de la venta, no del almacén: por VENDEDOR del pedido y de la empresa. Los bultos
+    /// entero con unidades que no se entregan; las notas que solo llevan aparatos no cuentan, Carlos 30/11/26: el mismo hecho que el motivo del
+    /// pedido perfecto, <see cref="ReglaPedidoPerfecto.AnadirNotaEntrega"/>). Es una decisión de la venta, no del almacén: por VENDEDOR del pedido y de la empresa. Los bultos
     /// de menos del reparto ya no están aquí: son <see cref="KpiBultosDeMenosReparto"/>.
     /// </summary>
     public class KpiEntregasIncompletas : IKpiTablero
@@ -305,7 +306,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string Clave => CLAVE;
         public string Nombre => "Entregas incompletas";
         public string Descripcion => "De los pedidos servidos esta semana desde Algete (sin Amazon), cuántos se facturaron enteros con algo pendiente " +
-            "de entregar (nota de entrega aparte): cada uno cuesta otro envío.";
+            "de entregar (nota de entrega aparte): cada uno cuesta otro envío. Las notas que solo llevan aparatos no cuentan: es la forma normal de vender un aparato.";
         public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Vendedor, TipoDuenoKpi.Empresa };
         public UnidadKpi Unidad => UnidadKpi.Porcentaje;
         public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;
@@ -331,6 +332,9 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         private static ValorKpi Valor(TipoDuenoKpi tipo, string dueno, List<HechosPedidoPerfecto> servidos)
         {
             int incompletos = servidos.Count(EsIncompleta);
+            int soloAparatos = servidos.Count(h => !EsIncompleta(h) && h.TieneNotaEntregaSoloAparatos);
+            string aparatos = soloAparatos == 0 ? string.Empty
+                : $" Otros {soloAparatos} con nota que solo lleva aparatos: no cuentan (es la forma normal de vender un aparato).";
             return new ValorKpi
             {
                 TipoDueno = tipo,
@@ -338,7 +342,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 Valor = SemanaKpi.Porcentaje(incompletos, servidos.Count),
                 Numerador = incompletos,
                 Denominador = servidos.Count,
-                Detalle = $"{incompletos} de {servidos.Count} pedidos servidos desde Algete con nota de entrega de lo pendiente."
+                Detalle = SemanaKpi.Recortar($"{incompletos} de {servidos.Count} pedidos servidos desde Algete con nota de entrega de lo pendiente.{aparatos}")
             };
         }
     }

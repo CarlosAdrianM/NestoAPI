@@ -316,6 +316,67 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual(!esNota, h.TieneCopia);
         }
 
+        // Carlos 30/11/26: «las notas que solo llevan aparatos se excluyen: es la forma normal de vender un aparato, no un fallo».
+        [DataTestMethod]
+        [DataRow(2, 2, true, "solo aparatos")]
+        [DataRow(2, 1, false, "aparato + cosmética")]
+        [DataRow(0, 0, false, "nota sin líneas de producto: cuenta como siempre")]
+        [DataRow(1, 0, false, "sin aparatos")]
+        public void EsNotaSoloAparatos_AlMenosUnaLineaYTodasAparatos(int lineas, int aparatos, bool esperado, string caso)
+        {
+            Assert.AreEqual(esperado, ReglaPedidoPerfecto.EsNotaSoloAparatos(lineas, aparatos), caso);
+        }
+
+        [TestMethod]
+        public void NotaSoloDeAparatos_NoEsEntregaIncompleta_YQuedaComoInformativo()
+        {
+            HechosPedidoPerfecto h = Perfecto(x => LectorPedidoPerfectoSql.AnadirHijo(x, true, true, soloAparatos: true));
+
+            EvaluacionPedidoPerfecto e = Evaluar(h);
+
+            Assert.IsFalse(h.TieneNotaEntregaPendiente);
+            Assert.IsTrue(h.TieneNotaEntregaSoloAparatos);
+            Assert.IsFalse(h.TieneCopia, "Sigue siendo una nota, no una copia");
+            Assert.IsFalse(e.Motivos.Contains(MotivoPedidoPerfecto.EntregaIncompleta));
+            Assert.IsTrue(e.Perfecto);
+            Assert.IsTrue(ServicioPedidoPerfecto.Detalle(h, e).TieneNotaEntregaSoloAparatos);
+        }
+
+        [DataTestMethod]
+        [DataRow(2, 1, "aparato + cosmética")]
+        [DataRow(0, 0, "nota sin líneas")]
+        public void NotaQueNoEsSoloDeAparatos_EsEntregaIncompleta(int lineas, int aparatos, string caso)
+        {
+            HechosPedidoPerfecto h = Perfecto(x => LectorPedidoPerfectoSql.AnadirHijo(x, true, false, ReglaPedidoPerfecto.EsNotaSoloAparatos(lineas, aparatos)));
+
+            Assert.IsTrue(Evaluar(h).Motivos.Contains(MotivoPedidoPerfecto.EntregaIncompleta), caso);
+            Assert.IsFalse(h.TieneNotaEntregaSoloAparatos, caso);
+        }
+
+        [TestMethod]
+        public void DosNotas_UnaSoloDeAparatosYOtraConMasCosas_Cuenta()
+        {
+            HechosPedidoPerfecto h = Perfecto(x =>
+            {
+                LectorPedidoPerfectoSql.AnadirHijo(x, true, true, soloAparatos: true);
+                LectorPedidoPerfectoSql.AnadirHijo(x, true, true, soloAparatos: false);
+            });
+
+            Assert.IsTrue(h.TieneNotaEntregaPendiente);
+            Assert.IsTrue(h.TieneNotaEntregaSoloAparatos);
+            Assert.IsTrue(Evaluar(h).Motivos.Contains(MotivoPedidoPerfecto.EntregaIncompleta));
+        }
+
+        [TestMethod]
+        public void SqlHijos_CuentaLasLineasDeProductoYLasDeAparatosDeCadaNota()
+        {
+            string sql = LectorPedidoPerfectoSql.SQL_RECTIFICATIVAS_IMPAGADOS;
+
+            StringAssert.Contains(sql, "AS LineasProductoNota, ISNULL(n.LineasAparatos, 0) AS LineasAparatosNota");
+            StringAssert.Contains(sql, "ln.Grupo = '" + NestoAPI.Models.Constantes.Productos.GRUPO_APARATOS + "'");
+            StringAssert.Contains(sql, "WHERE ln.Empresa = o.Empresa AND ln.[Número] = o.[Número]) n;");
+        }
+
         [TestMethod]
         public void CopiaQueNoEsNota_EsInformativa()
         {

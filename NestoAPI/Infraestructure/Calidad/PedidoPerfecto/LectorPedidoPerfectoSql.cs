@@ -123,13 +123,21 @@ CROSS APPLY (
         /// Resultados 2-4: (2) los pedidos hijos (otro pedido lo tiene de PedidoOrigen), con su marca de nota de entrega y si su comentario es
         /// el de la nota de lo pendiente de ESTE pedido (respaldo); (3) las facturas rectificadas, con las unidades facturadas de producto del
         /// pedido en esa factura y las rectificadas (por la línea original, FacturaOriginalLinea = Nº Orden; las que no casan con ninguna línea
-        /// de la factura, aparte); (4) impagados (como ModeloImpagados).
+        /// de la factura, aparte); (4) impagados (como ModeloImpagados). En (2), las líneas de producto (TipoLinea 1) del hijo y cuántas son del grupo de
+        /// aparatos (Carlos 30/11/26), para <see cref="ReglaPedidoPerfecto.EsNotaSoloAparatos"/> (sin líneas de producto, no es «solo aparatos»). Un OUTER APPLY por hijo,
+        /// sobre las líneas de ESE hijo (son pocas notas): el recorrido principal no cambia.
         /// </summary>
         internal const string SQL_RECTIFICATIVAS_IMPAGADOS = @"
 SELECT o.PedidoOrigen AS Pedido, CAST(o.NotaEntrega AS bit) AS NotaEntrega,
-       CAST(CASE WHEN o.Comentarios LIKE N'%" + NotasEntrega.CreadorNotaEntregaPendiente.PREFIJO_COMENTARIO + @"' + CAST(o.PedidoOrigen AS nvarchar(12)) + N' %' THEN 1 ELSE 0 END AS bit) AS ComentarioDeNota
+       CAST(CASE WHEN o.Comentarios LIKE N'%" + NotasEntrega.CreadorNotaEntregaPendiente.PREFIJO_COMENTARIO + @"' + CAST(o.PedidoOrigen AS nvarchar(12)) + N' %' THEN 1 ELSE 0 END AS bit) AS ComentarioDeNota,
+       ISNULL(n.LineasProducto, 0) AS LineasProductoNota, ISNULL(n.LineasAparatos, 0) AS LineasAparatosNota
 FROM CabPedidoVta o WITH (NOLOCK)
-INNER JOIN #p p ON p.Empresa = o.Empresa AND p.Pedido = o.PedidoOrigen;
+INNER JOIN #p p ON p.Empresa = o.Empresa AND p.Pedido = o.PedidoOrigen
+OUTER APPLY (
+    SELECT SUM(CASE WHEN ln.TipoLinea = 1 THEN 1 ELSE 0 END) AS LineasProducto,
+           SUM(CASE WHEN ln.TipoLinea = 1 AND ln.Grupo = '" + Models.Constantes.Productos.GRUPO_APARATOS + @"' THEN 1 ELSE 0 END) AS LineasAparatos
+    FROM LinPedidoVta ln WITH (NOLOCK)
+    WHERE ln.Empresa = o.Empresa AND ln.[Número] = o.[Número]) n;
 SELECT r.Empresa, r.Pedido, r.Factura, r.FacturaOriginalLinea AS Linea, ABS(r.CantidadRectificada) AS Cantidad
 INTO #r
 FROM (SELECT DISTINCT f.Empresa, f.Pedido, f.Factura, x.FacturaOriginalLinea, x.CantidadRectificada, x.NumeroFactura, x.NumeroLinea
@@ -430,7 +438,8 @@ GROUP BY e.Tipo;";
                     {
                         if (!r.IsDBNull(0) && delLote.TryGetValue(Convert.ToInt32(r.GetValue(0), CultureInfo.InvariantCulture), out HechosPedidoPerfecto h))
                         {
-                            AnadirHijo(h, !r.IsDBNull(1) && r.GetBoolean(1), !r.IsDBNull(2) && r.GetBoolean(2));
+                            AnadirHijo(h, !r.IsDBNull(1) && r.GetBoolean(1), !r.IsDBNull(2) && r.GetBoolean(2),
+                                ReglaPedidoPerfecto.EsNotaSoloAparatos(Entero(r, 3), Entero(r, 4)));
                         }
                     }
                     _ = r.NextResult();
@@ -493,12 +502,15 @@ GROUP BY e.Tipo;";
                 new KeyValuePair<string, int>(otroAlmacen, lineasOtro)
             });
 
-        /// <summary>Lo que aporta un pedido hijo (PedidoOrigen = este): la nota de entrega de lo pendiente o una copia (puro, para los tests).</summary>
-        internal static void AnadirHijo(HechosPedidoPerfecto h, bool notaEntrega, bool comentarioDeNota)
+        /// <summary>
+        /// Lo que aporta un pedido hijo (PedidoOrigen = este): la nota de entrega de lo pendiente o una copia (puro, para los tests). Una nota que
+        /// solo lleva aparatos (<paramref name="soloAparatos"/>) no cuenta como entrega incompleta: <see cref="ReglaPedidoPerfecto.AnadirNotaEntrega"/>.
+        /// </summary>
+        internal static void AnadirHijo(HechosPedidoPerfecto h, bool notaEntrega, bool comentarioDeNota, bool soloAparatos = false)
         {
             if (ReglaPedidoPerfecto.EsNotaEntregaDeLoPendiente(notaEntrega, comentarioDeNota))
             {
-                h.TieneNotaEntregaPendiente = true;
+                ReglaPedidoPerfecto.AnadirNotaEntrega(h, soloAparatos);
             }
             else
             {

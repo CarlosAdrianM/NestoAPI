@@ -63,7 +63,7 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
         [MotivoPedidoPerfecto("Se pidió cambiar algo cuando ya tenía picking (el modo de entrega, o añadir líneas que acabaron en un pedido nuevo).")]
         PidioCambiarAlgoConPicking = 12,
 
-        [MotivoPedidoPerfecto("Entrega incompleta: se hizo el albarán (y se facturó entero) pero quedó algo pendiente de entregar, que va en una nota de entrega aparte.")]
+        [MotivoPedidoPerfecto("Entrega incompleta: se hizo el albarán (y se facturó entero) pero quedó algo pendiente de entregar, que va en una nota de entrega aparte. Las notas que solo llevan aparatos no cuentan: es la forma normal de vender un aparato.")]
         EntregaIncompleta = 13,
 
         [MotivoPedidoPerfecto("Se rectificó entera alguna de sus facturas (se abonaron todas las unidades de producto que se le facturaron).")]
@@ -169,7 +169,10 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
         public int LineasCursos { get; set; }
 
         /// <summary>Otro pedido con PedidoOrigen = este que es la nota de entrega de lo pendiente (#542): <see cref="ReglaPedidoPerfecto.EsNotaEntregaDeLoPendiente"/>.</summary>
+        /// <remarks>Desde el 30/11/26, solo si alguna de sus notas NO lleva únicamente aparatos (<see cref="ReglaPedidoPerfecto.AnadirNotaEntrega"/>).</remarks>
         public bool TieneNotaEntregaPendiente { get; set; }
+        /// <summary>Informativo: alguna nota de entrega de lo pendiente que solo lleva aparatos (no cuenta como entrega incompleta).</summary>
+        public bool TieneNotaEntregaSoloAparatos { get; set; }
         /// <summary>Otro pedido con PedidoOrigen = este que NO es una nota de entrega de lo pendiente (informativo).</summary>
         public bool TieneCopia { get; set; }
         /// <summary>Sus facturas que son FacturaOriginalNumero de alguna rectificativa, con las unidades de cada una.</summary>
@@ -438,6 +441,27 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
         /// pedidos NO lo rellena). El comentario «NOTA DE ENTREGA: pendiente de entregar del pedido N» que deja, solo como respaldo.
         /// </summary>
         public static bool EsNotaEntregaDeLoPendiente(bool notaEntrega, bool comentarioDeNotaDelPedido) => notaEntrega || comentarioDeNotaDelPedido;
+
+        /// <summary>
+        /// El desglose de una nota de entrega de lo pendiente (Carlos 30/11/26: «las notas que solo llevan aparatos se excluyen: es la forma normal
+        /// de vender un aparato, no un fallo»). Solo aparatos = al menos una línea de producto y todas del grupo APA (una nota sin líneas de
+        /// producto sí cuenta). <see cref="HechosPedidoPerfecto.TieneNotaEntregaPendiente"/> = alguna nota que NO es solo de aparatos (con dos
+        /// notas, una de cada, cuenta); <see cref="HechosPedidoPerfecto.TieneNotaEntregaSoloAparatos"/>, informativo.
+        /// </summary>
+        public static void AnadirNotaEntrega(HechosPedidoPerfecto h, bool soloAparatos)
+        {
+            if (soloAparatos)
+            {
+                h.TieneNotaEntregaSoloAparatos = true;
+            }
+            else
+            {
+                h.TieneNotaEntregaPendiente = true;
+            }
+        }
+
+        /// <summary>¿La nota lleva SOLO aparatos? Al menos una línea de producto y todas del grupo APA (sin líneas de producto: no).</summary>
+        public static bool EsNotaSoloAparatos(int lineasProducto, int lineasAparatos) => lineasProducto > 0 && lineasAparatos == lineasProducto;
 
         /// <summary>Unidades rectificadas que se le atribuyen al pedido en esa factura: las de sus líneas y, si la factura es solo suya, las sin línea.</summary>
         public static decimal UnidadesRectificadas(FacturaRectificadaPedidoPerfecto f) =>

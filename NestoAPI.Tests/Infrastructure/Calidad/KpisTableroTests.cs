@@ -263,6 +263,24 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
+        public void EntregasIncompletas_LaNotaSoloDeAparatos_NoCuentaParaElVendedor()
+        {
+            // Carlos 30/11/26: un aparato que se factura y se entrega después no es una entrega incompleta.
+            HechosPedidoPerfecto soloAparatos = Servido(1, LUNES, LUNES.AddDays(1), "ALG", "JE");
+            LectorPedidoPerfectoSql.AnadirHijo(soloAparatos, true, true, soloAparatos: true);
+            HechosPedidoPerfecto mixta = Servido(2, LUNES, LUNES.AddDays(1), "ALG", "JE");
+            LectorPedidoPerfectoSql.AnadirHijo(mixta, true, true, soloAparatos: false);
+
+            List<ValorKpi> valores = new KpiEntregasIncompletas().Calcular(SEMANA, ConPedidos(soloAparatos, mixta));
+
+            ValorKpi je = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Vendedor && v.Dueno == "JE");
+            Assert.AreEqual(1m, je.Numerador);
+            Assert.AreEqual(2m, je.Denominador);
+            StringAssert.Contains(je.Detalle, "Otros 1 con nota que solo lleva aparatos: no cuentan");
+            StringAssert.Contains(new KpiEntregasIncompletas().Descripcion, "solo llevan aparatos no cuentan");
+        }
+
+        [TestMethod]
         public void BultosDeMenosReparto_SoloLosDeNuestroRepartoDesdeAlgete_PorAlmacenYEmpresa()
         {
             var evaluado = new EvaluacionPedidoPerfecto();
