@@ -32,6 +32,12 @@ namespace NestoAPI.Models
         public string cifNif { get; set; }
         public string provincia { get; set; }
         public Nullable<short> estado { get; set; }
+        /// <summary>
+        /// Nesto#656 / NestoApp#303 (Carlos 30/11/26): el nombre del <c>estado</c> («Visita de comercial», «Escuela»…, tabla
+        /// EstadosCliente, <see cref="Infraestructure.Clientes.NombresEstadoCliente"/>), para pintarlo en pequeño en el buscador. Solo
+        /// lectura; null si no se conoce o si la tabla no se puede leer.
+        /// </summary>
+        public string nombreEstado { get; set; }
         public string iva { get; set; }
         public string grupo { get; set; }
         public string periodoFacturacion { get; set; }

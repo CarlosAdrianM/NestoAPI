@@ -1368,6 +1368,7 @@
     <Compile Include="Infraestructure\Campanas\OfertasParaTi\FuentesSugerenciasOfertas.cs" />
     <Compile Include="Infraestructure\Campanas\OfertasParaTi\RegistroOfertasMostradas.cs" />
     <Compile Include="Infraestructure\Clientes\ClientesDistribuidores.cs" />
+    <Compile Include="Infraestructure\Clientes\NombresEstadoCliente.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CondicionesCampana\CampanasCondicionContado.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CondicionesCampana\CampanasCondicionStock.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CondicionesCampana\PlazosProntoPago.cs" />

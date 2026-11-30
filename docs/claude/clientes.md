@@ -285,3 +285,19 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 ### Búsqueda de clientes: el contacto telefónico delante sin filtrar por vendedor (sugerencia 582 + PermitirVerClientesTodosLosVendedores, Carlos 27/11/26)
 
 - `GET api/Clientes?empresa=&vendedor=&filtro=&contactoTelefonicoPrimero=true&vendedorTelefonico=` (opcional): si viene `vendedorTelefonico`, decide él si quien busca es telefónico (Vendedores.Estado 9) y se adelanta el contacto en estado 9; `vendedor` queda solo como filtro (vacío = todos). Sin él (o vacío), decide `vendedor`, como antes (Nesto ya publicado, NestoApp). Lo manda el SelectorCliente de Nesto en Rapports; el enrutado de las sobrecargas de `GetClientes`/`GetCliente` está probado en `ClientesControllerVendedorTelefonicoTests`.
+
+### Búsqueda de clientes: el nombre del estado de cada dirección (Nesto#656 / NestoApp#303, sugerencia 1516 de Paloma, 30/11/26)
+
+- Carlos 30/11/26: «Sí, en Nesto y en NestoApp, pero de forma discreta, en pequeño, que no ocupe mucho lugar». Con varias direcciones de un cliente, el
+  estado solo se distinguía por el color del borde.
+- `ClienteDTO.nombreEstado` (texto, ADITIVO; junto a `estado`, que sigue igual): el nombre del estado («Visita de comercial», «Escuela»…) de la tabla
+  `dbo.EstadosCliente` (Empresa, Número, Descripción char(50) con relleno; fuera del EDMX). null si el estado no tiene fila (o la tiene en blanco) o si
+  la tabla no se puede leer. Viaja en todos los caminos de `GET api/Clientes` (con vendedor, sin vendedor y `vendedorTelefonico`, `?empresa=&filtro=`
+  —el de NestoApp y el del índice Lucene—, `?filtro=`, el cliente de la factura #544), en `GET api/Clientes?empresa=&cliente=&contacto=` (la carga de
+  uno) y en `GET api/Clientes/PorTelefono`. La plantilla de NestoApp busca con el mismo `GET api/Clientes`.
+- `Infraestructure/Clientes/NombresEstadoCliente.cs` (patrón de `ClientesDistribuidores`: lector que configura `Startup` con su propio contexto y
+  `SqlQuery`, caché por empresa de 10 minutos): UNA lectura por empresa, con `.Trim()`. Se resuelve en memoria DESPUÉS de materializar la búsqueda,
+  sin JOIN, para no tocar el plan de la consulta principal. Si la lectura falla, null, la búsqueda sale igual y ELMAH una vez por empresa y ventana de
+  caché (el fallo también se cachea). Sin lector (las pruebas), null. Tests: `NombresEstadoClienteTests`, `ClientesControllerNombreEstadoTests`.
+- Nesto: lo pinta en pequeño y gris el `SelectorCliente` a la derecha del número de cliente, colapsado si no llega (API antigua). El color del borde
+  no cambia. NestoApp#303: leer `nombreEstado` del mismo JSON.

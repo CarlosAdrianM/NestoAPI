@@ -68,6 +68,8 @@ namespace NestoAPI
                 // Black Friday 2026: campañas cuyo descuento se suma al del distribuidor (tabla CampanasAcumulanDistribuidores) y quién lo es.
                 Infraestructure.Campanas.CampanasAcumulanDistribuidores.UsarBaseDeDatos(ex => Infraestructure.ElmahHelper.Log(ex));
                 Infraestructure.Clientes.ClientesDistribuidores.UsarBaseDeDatos(ex => Infraestructure.ElmahHelper.Log(ex));
+                // Nesto#656 / NestoApp#303: el nombre de cada estado del cliente (tabla EstadosCliente) para el buscador de clientes.
+                Infraestructure.Clientes.NombresEstadoCliente.UsarBaseDeDatos(ex => Infraestructure.ElmahHelper.Log(ex));
                 // Y los plazos de pago con pronto pago, que cuentan como contado (Carlos 11/11/26).
                 Infraestructure.PedidosVenta.CondicionesCampana.PlazosProntoPago.UsarBaseDeDatos(ex => Infraestructure.ElmahHelper.Log(ex));
                 // NestoAPI#779: los festivos salen de la tabla Festivos (si no existe o le falta el año, de la lista de GestorFestivos).
