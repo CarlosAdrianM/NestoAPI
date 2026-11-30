@@ -95,6 +95,12 @@ namespace NestoAPI.Controllers
         public string OrigenEntrega { get; set; }
         /// <summary>NestoAPI#857f: cuándo se preguntó por última vez a la agencia; null = nunca.</summary>
         public DateTime? EntregaConsultadaEl { get; set; }
+        /// <summary>
+        /// 30/11/26 (Scripts/Issue857k): con EstadoEnvio «IntentoFallido», el día que la agencia intentó entregarlo y su motivo («AUSENCIA»);
+        /// el nuevo intento es EntregaEstimadaDia. Null si no es un intento fallido (o sin el script).
+        /// </summary>
+        public DateTime? IntentoFallidoDia { get; set; }
+        public string MotivoIntentoFallido { get; set; }
         /// <summary>20/11/26 (Scripts/Issue857h): los productos y unidades que dice el aviso del proveedor; null si no los dice (o sin el script).</summary>
         public List<LineaAvisoSalida> LineasAviso { get; set; }
         /// <summary>20/11/26: las líneas nuestras en el aire que casaron con el aviso al analizarlo (de uno o varios pedidos); null si ninguna.</summary>
@@ -560,7 +566,11 @@ namespace NestoAPI.Controllers
             List<PedidoCompraEnAire> pedidos = await repositorio.LeerPedidosEnAire(Constantes.Empresas.EMPRESA_POR_DEFECTO).ConfigureAwait(false);
             // 27/11/26: la memoria de remitentes del paquete, para decir de quién es un envío sin candidatos
             List<RemitentePaqueteRecordado> memoria = await repositorio.LeerRemitentesPaquete().ConfigureAwait(false);
-            return Ok(ComponerPorAsignar(correos, pedidos, hoy.AddDays(-dias), hoy, ReglaControlPendientes.LeerDias(), incluirLlegados, memoria));
+            // 30/11/26: los remitentes ignorados (su descarte se respeta siempre, aunque luego haya pedidos nuevos del proveedor)
+            List<RemitenteMarcado> ignorados = ((await repositorio.LeerRemitentes().ConfigureAwait(false)) ?? new List<RemitenteMarcado>())
+                .Where(r => r != null && r.Activo && r.Ignorar).ToList();
+            return Ok(ComponerPorAsignar(correos, pedidos, hoy.AddDays(-dias), hoy, ReglaControlPendientes.LeerDias(), incluirLlegados, memoria,
+                d => ignorados.Any(r => r.Casa(d))));
         }
 
         /// <summary>
@@ -569,7 +579,7 @@ namespace NestoAPI.Controllers
         /// </summary>
         internal static PorAsignarCorreosCompraDTO ComponerPorAsignar(IEnumerable<CorreoSeguimientoFila> correos, IEnumerable<PedidoCompraEnAire> pedidos,
             DateTime desde, DateTime hoy, int diasPedidoDePendientes = ReglaControlPendientes.DIAS_POR_DEFECTO, bool incluirLlegados = false,
-            IEnumerable<RemitentePaqueteRecordado> memoria = null)
+            IEnumerable<RemitentePaqueteRecordado> memoria = null, Func<string, bool> remitenteIgnorado = null)
         {
             List<PedidoCompraEnAire> enAire = (pedidos ?? Enumerable.Empty<PedidoCompraEnAire>()).Where(p => p != null).ToList();
             var resultado = new PorAsignarCorreosCompraDTO();
@@ -581,7 +591,7 @@ namespace NestoAPI.Controllers
                     continue;
                 }
                 // 25/11/26: el envío entero (también lo que ya llegó, se entregó o se aplicó con otro de sus correos)
-                string yaNoPendiente = ReglaEnvioYaNoPendiente.Motivo(grupo, enAire);
+                string yaNoPendiente = ReglaEnvioYaNoPendiente.Motivo(grupo, enAire, remitenteIgnorado);
                 if (yaNoPendiente != null && !incluirLlegados)
                 {
                     continue;
@@ -604,7 +614,9 @@ namespace NestoAPI.Controllers
                     RemitentePaquete = conPropios?.RemitentePaquete ?? grupo.Select(f => f.RemitentePaquete).FirstOrDefault(r => !string.IsNullOrWhiteSpace(r)),
                     ProveedorPropuesto = decision.ProveedorPropuesto,
                     OrigenAgencia = OrigenesAgenciaCorreo.Texto(OrigenesAgenciaCorreo.DelEnvio(grupo)),
-                    Explicacion = grupo.Select(f => ReglaControlPendientes.ExplicacionDe(f)).FirstOrDefault(t => t != null),
+                    // 30/11/26: un envío descartado que vuelve porque hay pedidos del proveedor creados después: «Se descartó el …»
+                    Explicacion = grupo.Select(f => ReglaControlPendientes.ExplicacionDe(f)).FirstOrDefault(t => t != null)
+                        ?? (grupo.Any(f => f.Descartado == true) ? ReglaDescarteEnvio.Decidir(decision, enAire, remitenteIgnorado).Texto : null),
                     MotivoYaNoPendiente = yaNoPendiente
                 };
                 foreach (CandidatoPedidoCompra candidato in decision.Candidatos)
@@ -914,6 +926,8 @@ namespace NestoAPI.Controllers
                 EstadoEnvio = fila.EstadoEnvio,
                 OrigenEntrega = fila.OrigenEntrega,
                 EntregaConsultadaEl = fila.EntregaConsultadaEl,
+                IntentoFallidoDia = fila.IntentoFallidoDia,
+                MotivoIntentoFallido = fila.MotivoIntentoFallido,
                 LineasAplicadas = LineasAvisoCorreo.LeerAplicadas(fila.LineasAplicadas),
                 OrigenAgencia = OrigenesAgenciaCorreo.Texto(OrigenesAgenciaCorreo.De(fila)),
                 Explicacion = ReglaControlPendientes.ExplicacionDe(fila)

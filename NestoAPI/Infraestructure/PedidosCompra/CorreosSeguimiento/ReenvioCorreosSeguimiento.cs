@@ -178,7 +178,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 datos.Add("Entrega que anuncia" + DeQuien(fila.OrigenEntrega) + ": " + Dia(fila.EntregaEstimadaDia));
             }
-            string estado = TextoEstadoEnvio(fila?.EstadoEnvio);
+            // 30/11/26: el intento fallido, con su día y su motivo («intento de entrega fallido el 27/11/2026 (AUSENCIA)»)
+            string estado = ReglaIntentoEntregaFallido.Es(fila)
+                ? ReglaIntentoEntregaFallido.Texto(fila.IntentoFallidoDia, fila.MotivoIntentoFallido)
+                : TextoEstadoEnvio(fila?.EstadoEnvio);
             if (estado != null)
             {
                 datos.Add("Estado según la agencia: " + estado);
@@ -262,6 +265,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     return "en reparto";
                 case EstadoEnvioAgencia.Reprogramada:
                     return "entrega reprogramada";
+                case EstadoEnvioAgencia.IntentoFallido:
+                    return "intento de entrega fallido";
                 default:
                     return "entregado";
             }
@@ -391,7 +396,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 : $"{original.RemitenteNombre} <{original.RemitenteDireccion}>";
             var mail = new MailMessage
             {
-                From = new MailAddress("nesto@nuevavision.es", "Nesto - Nueva Visión"),
+                From = new MailAddress(CorreoDelSistema.REMITENTE, "Nesto - Nueva Visión"),
                 Subject = TextosReenvioCorreoSeguimiento.Asunto(original.Asunto),
                 IsBodyHtml = true,
                 BodyEncoding = Encoding.UTF8,

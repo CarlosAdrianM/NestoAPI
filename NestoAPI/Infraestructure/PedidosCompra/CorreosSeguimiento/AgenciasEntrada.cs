@@ -492,6 +492,43 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         protected override string[] Dominios => new[] { "gls-spain.es", "gls-spain.com", "gls-group.eu", "gls-group.com", "gls-group.net", "gls-info.nl", "gls-pakete.de", "gls-italy.com" };
         protected override string[] ParametrosCodigo => new[] { "match", "codigo", "refs", "ref", "parcelno", "txtcodigo" };
         protected override Regex[] PatronesRuta => new[] { new Regex(@"/track/([A-Za-z0-9\-]+)", RegexOptions.IgnoreCase) };
+
+        // 30/11/26 (envío 1386807225 de ALBI LINE, pedido 220956): sobre el texto normalizado (ExtractorEntregaEstimada.Normalizar)
+        /// <summary>«Tu pedido 11238 … ya está en reparto» o el asunto «Hoy prevemos entregar tu envío de ALBI LINE»: llega el día del correo.</summary>
+        private static readonly Regex EnRepartoGls = new Regex(@"(?<![a-z])(?:ya\s+)?esta\s+en\s+reparto(?![a-z])|(?<![a-z])hoy\s+prevemos\s+entregar(?![a-z])", RegexOptions.Compiled);
+        /// <summary>«Tu envío 1386807225 de ALBI LINE está en camino.»</summary>
+        private static readonly Regex EnCaminoGls = new Regex(@"(?<![a-z])esta\s+en\s+camino(?![a-z])", RegexOptions.Compiled);
+        private static readonly Regex EntregadoGls = new Regex(@"(?<![a-z])(?:ha\s+sido\s+entregad[oa]|se\s+ha\s+entregado|(?:envio|paquete|pedido)\s+entregad[oa])(?![a-z])", RegexOptions.Compiled);
+
+        /// <summary>
+        /// 30/11/26: GLS dice el estado en el asunto y en la primera frase. «En reparto» = entrega el día en que se recibe el correo (como el
+        /// «será entregado HOY» de SEUR), sin tramo: los horarios de los GLS Point de debajo («De 10:00:00 a 15:00:00») no son la entrega. «En
+        /// camino» = la fecha que dé («Te lo entregaremos, como máximo, el 02/12/2026», el extractor común) y el estado. Si no dice nada de eso,
+        /// lo de siempre (el extractor común, sin estado).
+        /// </summary>
+        public override EntregaAgencia LeerEntrega(CorreoCompras correo)
+        {
+            if (!EsCorreoPropio(correo))
+            {
+                return null;
+            }
+            string asunto = ExtractorEntregaEstimada.Normalizar(correo.Asunto ?? string.Empty);
+            string texto = ExtractorEntregaEstimada.Normalizar(correo.Texto ?? string.Empty);
+            if (EntregadoGls.IsMatch(asunto) || EntregadoGls.IsMatch(texto))
+            {
+                return new EntregaAgencia { Estado = EstadoEnvioAgencia.Entregado };
+            }
+            if (EnRepartoGls.IsMatch(asunto) || EnRepartoGls.IsMatch(texto))
+            {
+                return new EntregaAgencia { Estado = EstadoEnvioAgencia.EnReparto, Entrega = new EntregaEstimada { Dia = correo.Recibido.Date } };
+            }
+            EntregaEstimada entrega = ExtractorEntregaEstimada.Extraer(correo.Texto, correo.Recibido);
+            if (EnCaminoGls.IsMatch(asunto) || EnCaminoGls.IsMatch(texto))
+            {
+                return new EntregaAgencia { Estado = EstadoEnvioAgencia.EnCamino, Entrega = entrega };
+            }
+            return entrega == null ? null : new EntregaAgencia { Entrega = entrega };
+        }
     }
 
     /// <summary>
@@ -524,6 +561,19 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// etiqueta. Va antes que la referencia del remitente.
         /// </summary>
         private static readonly Regex Identificador = new Regex(@"identificador\s+de(?:l)?\s+env[ií]o\s*:?\s*([A-Za-z0-9][A-Za-z0-9\-]{5,39})(?![A-Za-z0-9\-])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// 30/11/26 (Postquam, PV26-58844, asunto «NUEVA VISION S.A., no hemos podido entregar tu envío de POSTQUAM»): el INTENTO DE ENTREGA
+        /// FALLIDO. «hemos intentado entregar tu envío el» + la fecha dd-MM-yyyy (en la línea siguiente) + «pero no ha sido posible por» + el
+        /// motivo (en la línea siguiente: «AUSENCIA»; vale cualquiera). Sobre el texto normalizado.
+        /// </summary>
+        private static readonly Regex IntentoFallido = new Regex(
+            @"(?<![a-z])(?:hemos|ha|han)\s+intentado\s+entregar(?:\s+(?:tu|su)\s+(?:envio|paquete|pedido))?(?:\s+el)?\s*:?\s*(?:(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?!\d))?",
+            RegexOptions.Compiled);
+        private static readonly Regex NoHemosPodidoEntregar = new Regex(@"(?<![a-z])no\s+(?:hemos|han)\s+podido\s+entregar(?![a-z])", RegexOptions.Compiled);
+        private static readonly Regex NoHaSidoPosible = new Regex(@"(?<![a-z])no\s+ha\s+sido\s+posible(?:\s+(?:por|debido\s+a))?(?![a-z])[ \t]*:?", RegexOptions.Compiled);
+        /// <summary>Lo más atrás que puede estar el día del intento respecto al correo (si no, se toma el día del correo).</summary>
+        private const int DIAS_MAXIMOS_INTENTO = 15;
 
         public override string Nombre => "SEUR";
         protected override string[] Dominios => new[] { "seur.com", "seur.es", "seur.info" };
@@ -570,6 +620,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 return new EntregaAgencia { Estado = EstadoEnvioAgencia.Entregado };
             }
+            // 30/11/26: el intento fallido no trae fecha de entrega: el nuevo día (el próximo hábil) lo pone el servicio con el calendario
+            IntentoEntregaFallido fallido = LeerIntentoFallido(asunto, texto, correo.Texto ?? string.Empty, correo.Recibido);
+            if (fallido != null)
+            {
+                return new EntregaAgencia { Estado = EstadoEnvioAgencia.IntentoFallido, IntentoFallido = fallido };
+            }
             EntregaEstimada entrega = EntregaHoyOManana(texto, correo.Recibido) ?? EntregaPrevista(texto, correo.Recibido)
                 ?? ExtractorEntregaEstimada.Extraer(correo.Texto, correo.Recibido);
             EstadoEnvioAgencia? estado = Reprogramado.IsMatch(asunto) || Reprogramado.IsMatch(texto) ? EstadoEnvioAgencia.Reprogramada
@@ -577,6 +633,47 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 : entrega != null ? EstadoEnvioAgencia.EnCamino
                 : (EstadoEnvioAgencia?)null;
             return estado.HasValue || entrega != null ? new EntregaAgencia { Entrega = entrega, Estado = estado } : null;
+        }
+
+        /// <summary>
+        /// 30/11/26: «hemos intentado entregar tu envío el 27-11-2026 pero no ha sido posible por AUSENCIA» (o el asunto «no hemos podido
+        /// entregar tu envío»). Día: el del texto si es una fecha de los últimos <see cref="DIAS_MAXIMOS_INTENTO"/> días hasta el del correo;
+        /// si no, el del correo. Motivo: lo que sigue a «no ha sido posible por» en su línea o, si está vacía, en la siguiente, tal cual.
+        /// Null si el correo no habla de un intento fallido.
+        /// </summary>
+        /// <param name="asunto">El asunto normalizado.</param>
+        /// <param name="texto">El cuerpo normalizado (misma longitud que <paramref name="original"/>).</param>
+        internal static IntentoEntregaFallido LeerIntentoFallido(string asunto, string texto, string original, DateTime recibido)
+        {
+            Match intento = IntentoFallido.Match(texto ?? string.Empty);
+            if (!intento.Success && !NoHemosPodidoEntregar.IsMatch(asunto ?? string.Empty) && !NoHemosPodidoEntregar.IsMatch(texto ?? string.Empty))
+            {
+                return null;
+            }
+            DateTime dia = recibido.Date;
+            if (intento.Success && intento.Groups[1].Success)
+            {
+                DateTime? leido = ExtractorEntregaEstimada.Resolver(int.Parse(intento.Groups[1].Value), int.Parse(intento.Groups[2].Value),
+                    intento.Groups[3].Value, recibido);
+                if (leido.HasValue && leido.Value <= recibido.Date && leido.Value >= recibido.Date.AddDays(-DIAS_MAXIMOS_INTENTO))
+                {
+                    dia = leido.Value;
+                }
+            }
+            return new IntentoEntregaFallido { Dia = dia, Motivo = MotivoIntento(texto, original, intento.Success ? intento.Index : 0) };
+        }
+
+        private static string MotivoIntento(string texto, string original, int desde)
+        {
+            Match m = NoHaSidoPosible.Match(texto ?? string.Empty, Math.Max(0, Math.Min(desde, (texto ?? string.Empty).Length)));
+            if (!m.Success || original == null || original.Length != texto.Length)
+            {
+                return null;
+            }
+            string[] resto = original.Substring(m.Index + m.Length).Replace("\r", string.Empty).Split('\n');
+            // En su línea o, si se queda vacía, en la siguiente («pero no ha sido posible por» ↵ «AUSENCIA»)
+            string motivo = resto.Take(2).Select(l => l.Trim().TrimEnd('.', ',', ';', ':').Trim()).FirstOrDefault(l => l.Length > 0);
+            return string.IsNullOrEmpty(motivo) ? null : TextoCorreo.Recortar(motivo, ReglaIntentoEntregaFallido.LONGITUD_MOTIVO);
         }
 
         /// <summary>«Se entregará HOY de 13:45 a 14:45 horas»: HOY = el día del correo (MAÑANA, el siguiente).</summary>

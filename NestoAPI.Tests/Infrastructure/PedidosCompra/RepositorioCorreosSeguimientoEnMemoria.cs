@@ -16,6 +16,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         public Dictionary<int, List<LineaCompraCorreo>> Lineas { get; } = new Dictionary<int, List<LineaCompraCorreo>>();
         /// <summary>Las filas de Modificaciones de la aplicación de fechas (Tabla CompraFechaPorCorreo).</summary>
         public List<PeticionAplicacionFecha> Rastros { get; } = new List<PeticionAplicacionFecha>();
+        /// <summary>30/11/26: las filas de Modificaciones CompraCorreoDescarteQuitado.</summary>
+        public List<PeticionAplicacionFecha> RastrosDescarteQuitado { get; } = new List<PeticionAplicacionFecha>();
         public List<RemitentePaqueteRecordado> RemitentesPaquete { get; } = new List<RemitentePaqueteRecordado>();
         public int LlamadasAplicar { get; private set; }
         private int siguienteId = 1;
@@ -156,7 +158,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
                 resultado.Estado = EstadoAplicacionFecha.NoEnElAire;
                 return Task.FromResult(resultado);
             }
-            List<LineaCompraCorreo> cambian = ReglaAplicacionCorreo.QueCambian(lineas, peticion.Fecha);
+            (List<LineaCompraCorreo> cambian, List<LineaCompraCorreo> respetadas) = ReglaIntentoEntregaFallido.Filtrar(ReglaAplicacionCorreo.QueCambian(lineas, peticion.Fecha), peticion);
+            resultado.LineasRespetadas = respetadas.Select(x => new LineaCompraCorreo { NumeroOrden = x.NumeroOrden, Producto = x.Producto, FechaRecepcion = x.FechaRecepcion }).ToList();
             foreach (LineaCompraCorreo linea in cambian)
             {
                 linea.FechaRecepcion = peticion.Fecha.Date;
@@ -165,6 +168,10 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             if (cambian.Any())
             {
                 Rastros.Add(peticion);
+            }
+            if (!string.IsNullOrWhiteSpace(peticion.DescarteQuitado))
+            {
+                RastrosDescarteQuitado.Add(peticion);
             }
             correo.EmpresaAplicada = peticion.Empresa;
             correo.PedidoAplicado = peticion.Pedido;
@@ -316,6 +323,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             correo.AdjuntoLeido = fila.AdjuntoLeido;
             correo.EstadoEnvio = fila.EstadoEnvio;
             correo.OrigenEntrega = fila.OrigenEntrega;
+            correo.IntentoFallidoDia = fila.IntentoFallidoDia;
+            correo.MotivoIntentoFallido = fila.MotivoIntentoFallido;
             if (ConLineas)
             {
                 correo.LineasAviso = fila.LineasAviso;

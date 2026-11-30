@@ -13,7 +13,20 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         EnReparto,
         Reprogramada,
         /// <summary>Ya entregado: no pone fecha (la recepción la marca el albarán), pero se guarda el estado.</summary>
-        Entregado
+        Entregado,
+        /// <summary>
+        /// 30/11/26 (caso SEUR PV26-58844 de Postquam): la agencia intentó entregarlo un día y no pudo (ausencia…): lo vuelve a intentar el
+        /// próximo día hábil (<see cref="ReglaIntentoEntregaFallido"/>).
+        /// </summary>
+        IntentoFallido
+    }
+
+    /// <summary>30/11/26: el intento de entrega que no salió, según la agencia: qué día y por qué («AUSENCIA»), tal cual lo dice.</summary>
+    public class IntentoEntregaFallido
+    {
+        public DateTime Dia { get; set; }
+        /// <summary>El motivo que da la agencia, tal cual (recortado a <see cref="ReglaIntentoEntregaFallido.LONGITUD_MOTIVO"/>); null si no lo dice.</summary>
+        public string Motivo { get; set; }
     }
 
     /// <summary>
@@ -24,6 +37,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
     {
         public EntregaEstimada Entrega { get; set; }
         public EstadoEnvioAgencia? Estado { get; set; }
+        /// <summary>
+        /// 30/11/26: con <see cref="EstadoEnvioAgencia.IntentoFallido"/>, el día del intento y el motivo. La clase de la agencia no sabe el
+        /// calendario: el nuevo día previsto lo pone el servicio (<see cref="ReglaIntentoEntregaFallido.Completar"/>).
+        /// </summary>
+        public IntentoEntregaFallido IntentoFallido { get; set; }
 
         /// <summary>¿Dice algo del envío (fecha o estado)? Si no, el correo de la agencia no es de un envío (publicidad, boletín…).</summary>
         public bool DiceAlgo => Entrega != null || Estado.HasValue;

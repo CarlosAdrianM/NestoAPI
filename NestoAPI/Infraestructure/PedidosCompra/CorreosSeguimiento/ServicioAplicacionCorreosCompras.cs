@@ -58,6 +58,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public bool YaRecibido { get; set; }
         /// <summary>27/11/26: con <see cref="YaRecibido"/>, el día del albarán que se toma por el de este envío; null si no.</summary>
         public DateTime? FechaAlbaran { get; set; }
+        /// <summary>
+        /// 30/11/26: con la fecha de un intento de entrega fallido, las líneas que tenían una fecha anterior que no puso este envío (a mano u
+        /// otra) y no se han retrasado; 0 si ninguna.
+        /// </summary>
+        public int LineasRespetadas { get; set; }
         public string Mensaje { get; set; }
     }
 
@@ -138,15 +143,25 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         private readonly Func<DateTime> ahora;
         private readonly Action<Exception> registrar;
         private readonly Func<DateTime, bool> esFestivo;
+        private readonly Func<TimeSpan> horaCorte;
 
+        /// <summary>
+        /// 30/11/26: si un día aún está abierto para el almacén ahora (hoy, laborable y antes de la hora de corte del picking): un «será entregado
+        /// hoy» posterior a un intento fallido solo corrige al nuevo intento si es así (<see cref="ReglaIntentoEntregaFallido.DiaAunAbierto"/>).
+        /// </summary>
+        private Func<DateTime, bool> DiaAunAbierto() => ReglaIntentoEntregaFallido.DiaAunAbierto(ahora(), horaCorte, esFestivo);
+
+        /// <param name="horaCorte">30/11/26: la hora de corte del picking (por defecto, <see cref="NestoAPI.Models.Picking.HoraCortePicking.Leer"/>
+        /// de la empresa 1); solo se lee si un correo posterior a un intento fallido da un día anterior al nuevo intento.</param>
         /// <param name="esFestivo">NestoAPI#857g: festivo de Algete (plazos en laborables); por defecto, <see cref="GestorFestivos.EsFestivo"/> con ALG.</param>
         /// <param name="interruptor">Por defecto, ParametrosUsuario «(defecto)» <see cref="CLAVE_INTERRUPTOR"/> = «1».</param>
         /// <param name="anotarPromesaRiesgo">Por defecto, <see cref="EventosPromesaRiesgo.Anotar"/> (como el PUT de PedidosCompra).</param>
         public ServicioAplicacionCorreosCompras(IRepositorioCorreosSeguimiento repositorio, Func<bool> interruptor = null,
             IAvisadorCorreosPorAsignar avisador = null,
             Action<string, IEnumerable<string>, string, IDictionary<string, CausaPromesaRiesgo>> anotarPromesaRiesgo = null,
-            Func<DateTime> ahora = null, Action<Exception> registrar = null, Func<DateTime, bool> esFestivo = null)
+            Func<DateTime> ahora = null, Action<Exception> registrar = null, Func<DateTime, bool> esFestivo = null, Func<TimeSpan> horaCorte = null)
         {
+            this.horaCorte = horaCorte ?? (() => NestoAPI.Models.Picking.HoraCortePicking.Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO));
             this.esFestivo = esFestivo ?? (d => NestoAPI.Models.RecursosHumanos.GestorFestivos.EsFestivo(d, Constantes.Almacenes.ALGETE));
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.registrar = registrar ?? (_ => { });
@@ -299,7 +314,28 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             }
 
             List<CorreoSeguimientoFila> pendientes = decision.Correos.Where(f => !f.PedidoAplicado.HasValue && f.Descartado != true).ToList();
+            string descarteQuitado = null;
             if (decision.Descartado)
+            {
+                // 30/11/26: si hoy es evidente de qué pedido es y ese pedido se creó después del descarte, se quita; si hay pedidos nuevos pero
+                // no uno solo, vuelve a «por asignar» con una nota (ReglaDescarteEnvio)
+                ResultadoDescarteEnvio descarte = await DecidirDescarte(decision).ConfigureAwait(false);
+                if (descarte.Decision == DecisionDescarteEnvio.PorAsignarConNota
+                    || (descarte.Decision == DecisionDescarteEnvio.Quitar && !interruptor()))
+                {
+                    Anotar(desenlaces, nuevas, new ResultadoCorreoGuardado
+                    {
+                        Desenlace = DesenlaceCorreoSeguimiento.PorAsignar, Candidatos = decision.Candidatos.Count, Detalle = descarte.Texto
+                    });
+                    return heredados;
+                }
+                if (descarte.Decision == DecisionDescarteEnvio.Quitar)
+                {
+                    descarteQuitado = descarte.Texto;
+                    pendientes = decision.Correos.Where(f => !f.PedidoAplicado.HasValue).ToList();
+                }
+            }
+            if (decision.Descartado && descarteQuitado == null)
             {
                 // Compras ya dijo que este envío no es de ninguna compra: lo que llega después, igual
                 foreach (CorreoSeguimientoFila fila in pendientes)
@@ -330,8 +366,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     Anotar(desenlaces, nuevas, new ResultadoCorreoGuardado { Desenlace = DesenlaceCorreoSeguimiento.AplicarApagado, Empresa = unico.Empresa, Pedido = unico.Pedido });
                     return heredados; // inequívoco con el interruptor apagado: ni se escribe ni se avisa (queda en la lista por asignar)
                 }
-                DateTime fecha = ReglaFechaRecepcionPorCorreo.Calcular(decision.Correos, momento.Date, esFestivo);
-                string origen = ReglaFechaRecepcionPorCorreo.Origen(decision.Correos);
+                Func<DateTime, bool> abierto = DiaAunAbierto();
+                DateTime fecha = ReglaFechaRecepcionPorCorreo.Calcular(decision.Correos, momento.Date, esFestivo, abierto);
+                string origen = ReglaFechaRecepcionPorCorreo.Origen(decision.Correos, abierto);
                 // 20/11/26: los correos de la agencia heredan las líneas del aviso del proveedor de su mismo envío
                 List<LineaAvisoSalida> lineasAviso = LineasAvisoCorreo.DelEnvio(decision.Correos);
                 // NestoAPI#897: si el pedido se eligió por el control de pendientes, el porqué va al rastro
@@ -340,13 +377,19 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 foreach (CorreoSeguimientoFila fila in pendientes)
                 {
                     ResultadoOperacionCorreoCompra resultado = await Aplicar(fila, unico.Empresa, unico.Pedido, false, APLICADO_POR_AUTOMATICO,
-                        USUARIO_LINEAS_AUTOMATICO, true, fecha, origenFecha: origen, lineasAviso: lineasAviso, porQuePedido: porQue).ConfigureAwait(false);
+                        USUARIO_LINEAS_AUTOMATICO, true, fecha, origenFecha: origen, lineasAviso: lineasAviso, porQuePedido: porQue,
+                        envioIntentoFallido: origen == ReglaIntentoEntregaFallido.ORIGEN ? decision.Correos : null, descarteQuitado: descarteQuitado).ConfigureAwait(false);
                     if (resultado.Codigo != CodigoOperacionCorreoCompra.Ok)
                     {
                         registrar(new Exception($"[Correos de seguimiento de compras #857] (informativo) No se ha aplicado el correo {fila.Id} al pedido {unico.Pedido}: {resultado.Mensaje}"));
                     }
                     algunoAplicado |= resultado.Codigo == CodigoOperacionCorreoCompra.Ok;
-                    Anotar(desenlaces, new[] { fila }.Where(nuevas.Contains), DesenlaceAplicacion(resultado, unico, fecha));
+                    ResultadoCorreoGuardado desenlace = DesenlaceAplicacion(resultado, unico, fecha);
+                    if (descarteQuitado != null && desenlace.Detalle == null)
+                    {
+                        desenlace.Detalle = descarteQuitado;
+                    }
+                    Anotar(desenlaces, new[] { fila }.Where(nuevas.Contains), desenlace);
                 }
                 if (algunoAplicado)
                 {
@@ -525,6 +568,30 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// </summary>
         public DateTime? ProximoAvisoPendiente { get; private set; }
 
+        /// <summary>
+        /// 30/11/26: qué hacer con un envío descartado (<see cref="ReglaDescarteEnvio"/>), con los pedidos en el aire de ahora y los remitentes
+        /// ignorados. Si no se pueden leer, se respeta el descarte (lo de siempre). Nunca lanza.
+        /// </summary>
+        private async Task<ResultadoDescarteEnvio> DecidirDescarte(DecisionEnvio decision)
+        {
+            try
+            {
+                List<PedidoCompraEnAire> enAire = await LeerEnAireSinRomper().ConfigureAwait(false);
+                if (enAire == null)
+                {
+                    return new ResultadoDescarteEnvio { Decision = DecisionDescarteEnvio.Respetar };
+                }
+                List<RemitenteMarcado> ignorados = ((await repositorio.LeerRemitentes().ConfigureAwait(false)) ?? new List<RemitenteMarcado>())
+                    .Where(r => r != null && r.Activo && r.Ignorar).ToList();
+                return ReglaDescarteEnvio.Decidir(decision, enAire, d => ignorados.Any(r => r.Casa(d)));
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception("[Correos de seguimiento de compras #857] No se ha podido revisar el descarte del envío: se respeta. " + ex.Message, ex));
+                return new ResultadoDescarteEnvio { Decision = DecisionDescarteEnvio.Respetar };
+            }
+        }
+
         /// <summary>Los pedidos en el aire; null si no se pueden leer (entonces no se descarta nada por ellos). Nunca lanza.</summary>
         private async Task<List<PedidoCompraEnAire>> LeerEnAireSinRomper()
         {
@@ -550,12 +617,21 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// <summary>El núcleo común (job y asignación a mano): la fecha del correo en las líneas en el aire del pedido, en una transacción.</summary>
         internal async Task<ResultadoOperacionCorreoCompra> Aplicar(CorreoSeguimientoFila fila, string empresa, int pedido, bool reasignar,
             string aplicadoPor, string usuarioLineas, bool automatico, DateTime fecha, bool? eligioSugerido = null, bool corregir = false,
-            string origenFecha = null, List<LineaAvisoSalida> lineasAviso = null, string porQuePedido = null)
+            string origenFecha = null, List<LineaAvisoSalida> lineasAviso = null, string porQuePedido = null,
+            List<CorreoSeguimientoFila> envioIntentoFallido = null, string descarteQuitado = null)
         {
             empresa = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
             List<LineaCasadaAviso> casadas = await CasadasDelPedido(lineasAviso, empresa, pedido).ConfigureAwait(false);
+            // 30/11/26: la fecha sale de un intento fallido: solo se retrasa lo que puso este mismo envío en este pedido
+            CorreoSeguimientoFila fallido = envioIntentoFallido?.Where(ReglaIntentoEntregaFallido.Es)
+                .OrderByDescending(f => f.Recibido).ThenByDescending(f => f.Id).FirstOrDefault();
             var peticion = new PeticionAplicacionFecha
             {
+                SoloRetrasarFechasDelEnvio = envioIntentoFallido == null ? null : ReglaIntentoEntregaFallido.FechasPuestasPorElEnvio(envioIntentoFallido, empresa, pedido),
+                CorreoIntentoFallido = fallido?.Id,
+                IntentoFallidoDia = fallido?.IntentoFallidoDia ?? fallido?.Recibido.Date,
+                MotivoIntentoFallido = fallido?.MotivoIntentoFallido,
+                DescarteQuitado = descarteQuitado,
                 EligioSugerido = eligioSugerido,
                 CorreoId = fila.Id,
                 Empresa = empresa,
@@ -606,7 +682,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     return Ok(respuesta);
             }
 
-            List<LineaCompraCorreo> cambian = ReglaAplicacionCorreo.QueCambian(r.LineasAntes, fecha);
+            // 30/11/26: las respetadas por el intento fallido no han cambiado (ni cuentan para la promesa en riesgo)
+            var respetadas = new HashSet<int>((r.LineasRespetadas ?? new List<LineaCompraCorreo>()).Where(l => l != null).Select(l => l.NumeroOrden));
+            List<LineaCompraCorreo> lineasTocadas = (r.LineasAntes ?? new List<LineaCompraCorreo>()).Where(l => l != null && !respetadas.Contains(l.NumeroOrden)).ToList();
+            List<LineaCompraCorreo> cambian = ReglaAplicacionCorreo.QueCambian(lineasTocadas, fecha);
             respuesta.LineasCambiadas = r.LineasCambiadas;
             respuesta.FechasAnteriores = cambian.Select(l => l.FechaRecepcion?.Date).Distinct().OrderBy(f => f ?? DateTime.MinValue).ToList();
             if (reasignar && r.PedidoAnterior.HasValue)
@@ -633,9 +712,14 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 respuesta.Mensaje += $" Estaba aplicado al pedido {respuesta.PedidoAnterior}: su fecha no se ha deshecho.";
             }
+            if (respetadas.Any())
+            {
+                respuesta.LineasRespetadas = respetadas.Count;
+                respuesta.Mensaje += " " + ReglaIntentoEntregaFallido.TextoRespetadas(respetadas.Count);
+            }
             if (r.LineasCambiadas > 0)
             {
-                AnotarPromesaRiesgo(empresa, pedido, r.LineasAntes, fecha);
+                AnotarPromesaRiesgo(empresa, pedido, lineasTocadas, fecha);
             }
             return Ok(respuesta);
         }
@@ -680,10 +764,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     return new ResultadoCorreoGuardado { Desenlace = DesenlaceCorreoSeguimiento.AplicarApagado, Empresa = fila.EmpresaAplicada, Pedido = fila.PedidoAplicado };
                 }
                 List<CorreoSeguimientoFila> envio = await EnvioDe(fila).ConfigureAwait(false);
-                DateTime fecha = ReglaFechaRecepcionPorCorreo.Calcular(envio, ahora().Date, esFestivo);
+                Func<DateTime, bool> abierto = DiaAunAbierto();
+                DateTime fecha = ReglaFechaRecepcionPorCorreo.Calcular(envio, ahora().Date, esFestivo, abierto);
+                string origen = ReglaFechaRecepcionPorCorreo.Origen(envio, abierto);
                 ResultadoOperacionCorreoCompra resultado = await Aplicar(fila, fila.EmpresaAplicada, fila.PedidoAplicado.Value, false, APLICADO_POR_AUTOMATICO,
-                    USUARIO_LINEAS_AUTOMATICO, true, fecha, corregir: true, origenFecha: ReglaFechaRecepcionPorCorreo.Origen(envio),
-                    lineasAviso: LineasAvisoCorreo.DelEnvio(envio)).ConfigureAwait(false);
+                    USUARIO_LINEAS_AUTOMATICO, true, fecha, corregir: true, origenFecha: origen,
+                    lineasAviso: LineasAvisoCorreo.DelEnvio(envio), envioIntentoFallido: origen == ReglaIntentoEntregaFallido.ORIGEN ? envio : null).ConfigureAwait(false);
                 return DesenlaceAplicacion(resultado, new CandidatoPedidoCompra { Empresa = fila.EmpresaAplicada, Pedido = fila.PedidoAplicado.Value }, fecha);
             }
             catch (Exception ex)
@@ -738,7 +824,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             // El envío entero: su fecha (la entrega más tardía de sus correos) y los demás correos, que van al mismo pedido
             List<CorreoSeguimientoFila> envio = await EnvioDe(fila).ConfigureAwait(false);
             DecisionEnvio decision = MismoEnvio.Decidir(envio);
-            DateTime fecha = ReglaFechaRecepcionPorCorreo.Calcular(envio, ahora().Date, esFestivo);
+            // 30/11/26: lo pide una persona: la fecha del envío (también la de un intento fallido), sin la guarda del retraso automático
+            DateTime fecha = ReglaFechaRecepcionPorCorreo.Calcular(envio, ahora().Date, esFestivo, DiaAunAbierto());
             bool? eligioSugerido = await EligioSugerido(envio, decision, empresa, peticion.Pedido).ConfigureAwait(false);
             string auditoria = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
             // 20/11/26: con líneas del aviso (del correo o de su envío), solo las que casan con ESTE pedido; si ninguna, todo el pedido

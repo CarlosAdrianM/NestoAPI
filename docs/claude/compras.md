@@ -310,3 +310,47 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Nesto: (1) en «Envíos por asignar», una acción «Este remitente es del proveedor…» que llame al POST (o el «recordar» al asignar, que ya existía);
   (2) al asignar, si la respuesta trae `YaRecibido`, enseñar el `Mensaje` (no es un error) y quitar el envío de la lista; (3) mostrar
   `NombreProveedorPropuesto` y `Explicacion` cuando no hay candidatos. Sin cambios, Nesto sigue funcionando (todo aditivo).
+
+## Intento de entrega fallido, descarte que se quita, avisos del propio Nesto y GLS en reparto (NestoAPI#857, Carlos 30/11/26; caso SEUR PV26-58844 de Postquam)
+- **Intento fallido (solo la clase de SEUR)**: «hemos intentado entregar tu envío el ↵ 27-11-2026 ↵ pero no ha sido posible por ↵ AUSENCIA» (o el
+  asunto «no hemos podido entregar tu envío»; vale cualquier motivo, se guarda tal cual, 50). `EstadoEnvioAgencia.IntentoFallido` (nuevo, al final del
+  catálogo; el reenvío dice «intento de entrega fallido el 27/11/2026 (AUSENCIA)») con `EntregaAgencia.IntentoFallido` {Dia, Motivo}. Día: el del texto
+  (hasta 15 días antes del correo) o el del correo. La clase no sabe el calendario: el servicio (`ReglaIntentoEntregaFallido.Completar`, en
+  `FilaAnalizada`) pone como entrega estimada (origen Agencia) el NUEVO INTENTO = el próximo día hábil de Algete (`NuevoIntento` =
+  `ReglaDisponibleCompra.Calcular` sin hora: el mismo calendario del disponible). Viernes 27/11 → lunes 30/11 (disponible 01/12).
+  Columnas opcionales `IntentoFallidoDia`, `MotivoIntentoFallido` (`Scripts/Issue857k_ComprasCorreosIntentoFallido.sql`; sin ellas, todo igual salvo
+  guardar día y motivo), en GET …/Correos. Fichero `IntentoEntregaFallido.cs`.
+- **Retraso acotado**: no había ninguna regla de «solo adelantar»: la fase 3 pisa lo que hubiera con la fecha del envío. Lo nuevo es una GUARDA:
+  si la fecha del envío sale de un intento fallido (`ReglaFechaRecepcionPorCorreo.Origen` = «IntentoFallido»), en el job y en `Corregir` (no al
+  asignar a mano) `PeticionAplicacionFecha.SoloRetrasarFechasDelEnvio` = las `FechaRecepcionAplicada` de los correos del envío aplicados a ese pedido;
+  una línea solo se RETRASA si su fecha es una de esas (`QueSePuedenCambiar`; sin fecha o con una posterior, lo de siempre). Las demás (a mano, la
+  del envío del pedido…) se respetan: `ResultadoAplicacionFecha.LineasRespetadas`, `LineasRespetadas` y frase en la respuesta, sin promesa en riesgo.
+  Pedido ya recibido: como siempre (`DecisionEnvio.YaLlego`, solo líneas en el aire). Rastro `CompraFechaPorCorreo` con `OrigenFecha` «IntentoFallido»
+  e `IntentoFallido` {Correo, Dia, Motivo, FechasDelEnvio}.
+- **Orden de los correos** (16:57 «no hemos podido» y 17:04 «será entregado hoy»): manda el más reciente (lo de siempre), pero un correo POSTERIOR al
+  intento fallido del mismo bulto que da un día ANTERIOR al nuevo intento solo lo corrige si ese día sigue abierto cuando se procesa
+  (`ReglaIntentoEntregaFallido.DiaAunAbierto`: hoy, laborable y antes de la hora de corte del picking, el mismo criterio que «la agencia aún
+  puede entregar hoy» de #865; `ServicioAplicacionCorreosCompras` tiene `horaCorte` opcional). Sin esa función (vencidas, «por asignar»), nunca.
+  Uno que da el nuevo día o uno posterior (reprogramación) sí manda. Si quedara un día pasado, #865 lo recalcula la mañana siguiente.
+- **Descarte que se quita (Carlos 30/11/26: «En los casos en los que sea evidente que es ese pedido (porque es el único, por ejemplo), sí, quita
+  el descarte.»)**: LA REGLA (pura) `ReglaDescarteEnvio` (`DescarteEnvio.cs`). Antes, `ProcesarEnvio` (ServicioAplicacionCorreosCompras) heredaba el
+  descarte siempre (`MismoEnvio.Decidir` marca `Descartado` si alguno lo está y ninguno se aplicó). Ahora, en el job: si el envío es inequívoco con
+  el criterio de siempre (`DecisionEnvio.Unico`) y ese pedido sigue en el aire y se CREÓ DESPUÉS del descarte (lo primero de primer envío o
+  CabPedidoCmp.[Fecha Modificación]; descarte = el del correo descartado por una persona, no «(automático)») → se aplica a TODOS los correos del
+  envío sin aplicar (también los descartados: el marcado pone Descartado = 0), «(automático)», con rastro `CompraCorreoDescarteQuitado` en
+  Modificaciones («Estaba descartado desde el 27/11/2026 09:13 por Carlos; el pedido 221026 se creó después…») y la frase en el reenvío. Con el
+  interruptor de aplicar apagado, no se aplica pero tampoco se hereda. Varios pedidos nuevos → no se quita ni se hereda: vuelve a «por asignar»
+  (`ReglaEnvioYaNoPendiente` ya no lo saca) con `Explicacion` «Se descartó el …; desde entonces hay pedidos de ese proveedor: 221026, 221030.».
+  Se respeta: remitente marcado «Ignorar», envío llegado, pedido fuera del aire, pedidos que ya existían, o sin poder leer los pedidos. La campana
+  de «por asignar» sigue sin sonar para los envíos con descarte (mínimo viable). Reanalizar no aplica (nunca lo hace): lo hace el job con el siguiente correo.
+- **Avisos del propio Nesto (caso Id 46, 30/11 8:00)**: el aviso de fechas vencidas de #865 (de nesto@) cita «DHL lo tiene en camino (expedición
+  4313144860…)»; el lector sacó el código, lo juntó con el correo de DHL aplicado al 220993 y le puso el 02/12 (sin entrega estimada en el envío, la
+  regla toma el correo MÁS RECIENTE —el 46, sin agencia— + 48 h: 30/11 8:00 → 02/12), pisando el 30/11 del job de vencidas. `CorreoDelSistema`
+  (`AnalizadorCorreoSeguimiento.cs`): no se analiza (ni se guarda ni se apunta) lo que manda `REMITENTE` (nesto@nuevavision.es; no había constante
+  común: ahora la usan ProveedorVencido y el reenvío), directo o como remitente original del último reenvío, ni lo que lleva el asunto de un aviso
+  nuestro (`ASUNTOS`: el de vencidas, también con RE:/RV:/FW:). El dominio nuevavision.es NO (Compras reenvía avisos de agencias). Lo ya guardado
+  (el 46) deja de contar: `MismoEnvio.Cuenta` lo saca de los envíos (y de la consulta a agencias) y la certeza (#853, `CertezaFechaEntrega`) no lo cuenta.
+- **GLS**: su clase lee «ya está en reparto» / asunto «Hoy prevemos entregar tu envío de …» = entrega el día del correo, `EnReparto` (los horarios
+  de los GLS Point no cuentan) y adelanta la recepción como el «será entregado HOY» de SEUR; «está en camino» pone `EnCamino` con la fecha que dé.
+- Tras publicar: `POST api/Compras/AgenciasEntrada/Correos/Reanalizar?dias=7` (correos sin aplicar ni descartar: rehace estado y entrega; no aplica).
+  Tests: `CorreosSeguimientoIntentoFallidoTests` (textos reales).

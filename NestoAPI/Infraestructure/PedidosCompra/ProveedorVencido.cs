@@ -687,8 +687,9 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
             int llamar = recalculos == null ? 0 : lineas.Count(l => Recalculo(recalculos, l)?.HayQueLlamar == true);
             var mail = new MailMessage
             {
-                From = new MailAddress("nesto@nuevavision.es", "Nesto - Nueva Visión"),
-                Subject = $"Pedidos a proveedor con la fecha prevista vencida ({hoy.ToString("dd/MM/yyyy", es)}): {pedidos} " +
+                From = new MailAddress(CorreosSeguimiento.CorreoDelSistema.REMITENTE, "Nesto - Nueva Visión"),
+                // 30/11/26: el lector de correos de seguimiento reconoce este asunto como nuestro (CorreoDelSistema): no lo cambie sin ella
+                Subject = $"{CorreosSeguimiento.CorreoDelSistema.ASUNTO_FECHAS_VENCIDAS} ({hoy.ToString("dd/MM/yyyy", es)}): {pedidos} " +
                     $"{(pedidos == 1 ? "pedido" : "pedidos")}, {conEspera} {(conEspera == 1 ? "línea" : "líneas")} con clientes esperando" +
                     (llamar > 0 ? $", {llamar} {(llamar == 1 ? "línea" : "líneas")} para llamar al proveedor" : string.Empty),
                 IsBodyHtml = true,

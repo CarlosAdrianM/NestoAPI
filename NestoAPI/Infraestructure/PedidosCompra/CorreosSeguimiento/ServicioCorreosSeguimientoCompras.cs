@@ -428,6 +428,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 asignacion = ReglaControlPendientes.Completar(asignacion, pedidos, correo.Recibido, DiasPedidoDePendientes);
             }
+            // 30/11/26: un intento de entrega fallido de la agencia pone su nuevo intento (el próximo día hábil de Algete) como entrega estimada
+            ReglaIntentoEntregaFallido.Completar(analisis, esFestivo);
             CorreoSeguimientoFila fila = Fila(correo, analisis, asignacion);
             fila.LineasAviso = LineasAvisoCorreo.Serializar(analisis.LineasAviso, lineas);
             fila.DisponibleEstimado = DisponibleEstimado(analisis);
@@ -670,7 +672,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 EsSalidaNuestra = analisis.EsSalidaNuestra,
                 RemitentePaquete = TextoCorreo.Recortar(analisis.RemitentePaquete, ExtractorRemitentePaquete.LONGITUD),
                 EstadoEnvio = analisis.EstadoEnvio?.ToString(),
-                OrigenEntrega = analisis.EntregaEstimada != null ? analisis.OrigenEntrega : null
+                OrigenEntrega = analisis.EntregaEstimada != null ? analisis.OrigenEntrega : null,
+                IntentoFallidoDia = analisis.IntentoFallido?.Dia.Date,
+                MotivoIntentoFallido = TextoCorreo.Recortar(analisis.IntentoFallido?.Motivo, ReglaIntentoEntregaFallido.LONGITUD_MOTIVO)
             };
         }
 
