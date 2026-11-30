@@ -190,8 +190,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// La fecha de un ENVÍO (correos que comparten código, <see cref="MismoEnvio"/>). Carlos 14/11/26: por cada seguimiento (bulto),
         /// manda su ÚLTIMO correo con fecha (una reprogramación corrige a la anterior; uno sin fecha no la borra) y, si alguno dice que
         /// se ha entregado, el día de la entrega (<see cref="EntregaConfirmadaCorreo"/>); entre bultos, el que llegue más tarde (el pedido
-        /// no está hasta que llega el último). Un correo sin código es su propio bulto. Si ningún bulto tiene fecha, la regla con el
-        /// correo más reciente. La misma para todos sus correos. Caso real 13/11/26 (Weelko): con la más tardía de todos los correos
+        /// no está hasta que llega el último). Un correo sin código es su propio bulto. Si ningún bulto tiene fecha, el plazo de la agencia
+        /// desde el PRIMER correo de cada bulto (30/11/26, <see cref="LlegadaSinFecha"/>; antes, desde el más reciente). La misma para todos sus correos. Caso real 13/11/26 (Weelko): con la más tardía de todos los correos
         /// salía el 16/11 de UPS aunque luego lo reprogramó al 13/11 y entregó ese día.
         /// </summary>
         /// <param name="diaAunAbierto">30/11/26: si un día sigue abierto para el almacén (<see cref="ReglaIntentoEntregaFallido.DiaAunAbierto"/>);
@@ -216,8 +216,24 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 return null;
             }
-            return LlegadaDelEnvio(correos, diaAunAbierto) ?? PlazoAgenciaEntrada.DiaDeLlegada(ultimo.Recibido, ultimo.Agencia, esFestivo);
+            return LlegadaDelEnvio(correos, diaAunAbierto) ?? LlegadaSinFecha(correos, esFestivo);
         }
+
+        /// <summary>
+        /// 30/11/26 (Carlos; caso DHL 4313144860 → 220993): ningún bulto trae fecha. El plazo de la agencia se cuenta desde el PRIMER correo de
+        /// cada bulto (el aviso de salida), no desde el último: un correo posterior sin fecha del mismo bulto no reinicia la cuenta (antes, el
+        /// 30/11 8:00 + 48 h = 02/12 pisó el 27/11 del aviso del 26/11 19:56). La agencia: la primera conocida del bulto (un correo sin agencia
+        /// no cambia las 24 h de DHL por las 48 h «sin agencia»); si ninguna, la del primero. Entre bultos, el que llegue más tarde (el pedido
+        /// no está hasta que llega el último). Null sin correos. PURA.
+        /// </summary>
+        internal static DateTime? LlegadaSinFecha(IEnumerable<CorreoSeguimientoFila> correos, Func<DateTime, bool> esFestivo = null) =>
+            Bultos(correos ?? Enumerable.Empty<CorreoSeguimientoFila>()).Select(bulto =>
+            {
+                List<CorreoSeguimientoFila> enOrden = bulto.OrderBy(f => f.Recibido).ThenBy(f => f.Id).ToList();
+                CorreoSeguimientoFila primero = enOrden[0];
+                string agencia = enOrden.Select(f => f.Agencia).FirstOrDefault(a => AgenciasEntradaRegistradas.PorNombre(a) != null) ?? primero.Agencia;
+                return (DateTime?)PlazoAgenciaEntrada.DiaDeLlegada(primero.Recibido, agencia, esFestivo);
+            }).Max();
 
         public const string ORIGEN_ENTREGADO = "Entregado";
         public const string ORIGEN_HORAS = "Horas";
@@ -321,6 +337,42 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public static bool Es(CorreoSeguimientoFila fila) =>
             fila != null && (string.Equals(fila.EstadoEnvio, nameof(EstadoEnvioAgencia.Entregado), StringComparison.OrdinalIgnoreCase)
                 || PATRON.IsMatch(fila.Asunto ?? string.Empty) || PATRON.IsMatch(fila.Extracto ?? string.Empty));
+    }
+
+    /// <summary>
+    /// 30/11/26 (Carlos; caso DHL 4313144860 → 220993: un correo del mismo envío SIN fecha movió la recepción del 27/11 —ya recalculada al
+    /// 30/11 por #865— al 02/12). LA REGLA (pura): un correo nuevo de un envío YA aplicado a un pedido solo vuelve a poner la fecha del envío
+    /// si APORTA algo: una entrega estimada (la de la agencia, la del proveedor, la consulta, el «hoy» de un reparto o el nuevo intento de un
+    /// intento fallido, que la clase deja como entrega estimada), un intento fallido, una entrega confirmada o un bulto (código) que el envío
+    /// aplicado aún no tenía (el pedido no está hasta que llega el último). Un estado sin día («EnCamino» tras un «Admitido») no aporta: no
+    /// mueve nada. Si nada aporta, la fecha que tenga el pedido se respeta (la del envío, la recalculada por #865 o la puesta a mano) y el correo
+    /// se queda sin aplicar (cuenta en el envío como siempre; el siguiente que aporte lo aplica con él).
+    /// </summary>
+    public static class ReglaCorreoSinNovedad
+    {
+        /// <summary>¿Aporta algo <paramref name="correo"/> frente a los códigos de los correos ya aplicados al pedido?</summary>
+        public static bool Aporta(CorreoSeguimientoFila correo, ISet<string> codigosAplicados) =>
+            correo != null && (correo.EntregaEstimadaDia.HasValue || EntregaConfirmadaCorreo.Es(correo) || ReglaIntentoEntregaFallido.Es(correo)
+                || MismoEnvio.Codigos(correo).Any(c => codigosAplicados == null || !codigosAplicados.Contains(c)));
+
+        /// <summary>
+        /// True = no se toca la fecha: algún correo del envío está aplicado a ese pedido y ninguno de los <paramref name="pendientes"/> (sin
+        /// aplicar) aporta nada. Sin correos aplicados a ese pedido (primera vez, descarte que se quita, otro pedido), false: lo de siempre.
+        /// </summary>
+        public static bool NoMueve(IEnumerable<CorreoSeguimientoFila> envio, IEnumerable<CorreoSeguimientoFila> pendientes, string empresa, int pedido)
+        {
+            string clave = AsignadorPedidosCompra.Clave(empresa, pedido);
+            List<CorreoSeguimientoFila> aplicados = (envio ?? Enumerable.Empty<CorreoSeguimientoFila>())
+                .Where(f => f?.PedidoAplicado != null && AsignadorPedidosCompra.Clave(f.EmpresaAplicada, f.PedidoAplicado.Value) == clave)
+                .ToList();
+            List<CorreoSeguimientoFila> sinAplicar = (pendientes ?? Enumerable.Empty<CorreoSeguimientoFila>()).Where(f => f != null).ToList();
+            if (!aplicados.Any() || !sinAplicar.Any())
+            {
+                return false;
+            }
+            var codigos = new HashSet<string>(aplicados.SelectMany(MismoEnvio.Codigos), StringComparer.OrdinalIgnoreCase);
+            return !sinAplicar.Any(f => Aporta(f, codigos));
+        }
     }
 
     /// <summary>NestoAPI#857 (fase 3): qué hacer con un correo según a qué pedido está ya aplicado. PURA.</summary>
