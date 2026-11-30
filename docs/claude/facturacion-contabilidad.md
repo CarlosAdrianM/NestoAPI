@@ -155,7 +155,7 @@ Related files:
   api/Proyectos/{id}`, `POST …/{id}/Cerrar|Reabrir`, `GET api/Proyectos/ApuntesPorImputar`, `GET/PUT api/Proyectos/Apuntes/{nº orden}/Imputaciones`,
   `GET …/{id}/CuentaExplotacion[/Excel]` (hojas «Resumen» y «Detalle»), `GET api/Proyectos/Comparativa?ids=|producto=`. Errores {Message, Codigo}.
 - Segundo corte (sin hacer): cuentas obligatorias con control «sin imputar» y aviso a Administración, reglas que proponen (proveedor + cuenta → proyecto),
-  horas de personal propio (coste interno sin apunte), propuesta de las facturas de las inscripciones del evento y la pantalla gemela de Nesto.
+  horas de personal propio (coste interno sin apunte), y propuesta de las facturas de las inscripciones del evento. La pantalla gemela de Nesto ya está (Contabilidad › Proyectos, commit f9468c83 de Nesto).
 
 ### Auditoría de seguridad: efectos del extracto (Nesto#644, hallazgos 8 y 2, 17/11/26)
 - `PUT api/ExtractosCliente` (solo lo llama Nesto, ficha de cliente, con el token de Windows): `[Authorize]` + Administración/Dirección/Informática

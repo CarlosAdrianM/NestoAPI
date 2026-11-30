@@ -188,7 +188,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   liquidar, cobros, remesas, riesgo ni el 347.
 - 347: por número de cliente, no por NIF (`ExtractosClienteController.MovimientosModelo347`: `e.Número == cliente`, en la empresa pedida); el NIF
   solo se comprueba en GetModelo347. Dos fichas duplicadas con el mismo NIF salen como dos certificados. Sin cambiar (decisión pendiente de Carlos).
-- Falta en Nesto: pestaña o botón en la ficha para ver y enlazar equivalentes, y la casilla «Incluir fichas equivalentes» en Extracto y Rapports.
+- En Nesto ya está (bef1d68d, 27/11/26, versión 1.10.69.0): pestaña «Fichas equivalentes» en la ficha para verlas y enlazarlas, y la casilla «Incluir fichas equivalentes» en Extracto y Rapports.
 
 ### Origen del cliente: campaña (lead) o canal (NestoAPI#848, 09/11/26)
 - `dbo.OrigenesCliente.EsLead` (DEFAULT 1): 1 = campaña (META-HARMONIA-0926…: hay que llamarlo), 0 = canal (WEB, AMAZON, TIENDA-REINA,
