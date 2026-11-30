@@ -1303,6 +1303,7 @@
     <Compile Include="Infraestructure\PedidosCompra\PedidosCompraService.cs" />
     <Compile Include="Infraestructure\PedidosCompra\ProveedorVencido.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FechasVencidas.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FechaRecepcionManual.cs" />
     <Compile Include="Infraestructure\RecursosGraficos.cs" />
     <Compile Include="Infraestructure\Pedidos\IServicioPedidosParaFacturacion.cs" />
     <Compile Include="Infraestructure\Pedidos\ServicioPedidosParaFacturacion.cs" />
@@ -2613,6 +2614,7 @@
     <Compile Include="Infraestructure\Festivos\AvisoFestivosSinCargarJobsService.cs" />
     <Compile Include="Controllers\ComprasAgenciasEntradaController.cs" />
     <Compile Include="Controllers\ComprasPlazosProveedoresController.cs" />
+    <Compile Include="Controllers\PedidosCompraFechaRecepcionController.cs" />
     <Compile Include="Controllers\ProximaEntradaProductoController.cs" />
     <Compile Include="Controllers\VecinosProductoController.cs" />
     <Compile Include="Infraestructure\Productos\VecinosProducto.cs" />

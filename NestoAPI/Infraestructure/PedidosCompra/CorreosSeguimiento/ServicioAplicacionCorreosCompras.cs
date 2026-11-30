@@ -376,6 +376,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     });
                     return heredados;
                 }
+                // PENDIENTE DE DECIDIR (Carlos, 30/11/26): un correo que SÍ aporta pisa cualquier fecha, también la puesta a mano con
+                // PUT api/PedidosCompra/{empresa}/{pedido}/FechaRecepcion (Modificaciones «CompraFechaAMano», LinPedidoCmp.Usuario = la persona).
+                // Solo la guarda del intento fallido no RETRASA lo que no puso el envío. Política sin cambiar: ver docs/claude/compras.md.
                 Func<DateTime, bool> abierto = DiaAunAbierto();
                 DateTime fecha = ReglaFechaRecepcionPorCorreo.Calcular(decision.Correos, momento.Date, esFestivo, abierto);
                 string origen = ReglaFechaRecepcionPorCorreo.Origen(decision.Correos, abierto);

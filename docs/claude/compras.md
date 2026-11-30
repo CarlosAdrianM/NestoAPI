@@ -377,3 +377,37 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Primera aplicación de un envío (nada aplicado aún, o descarte que se quita): lo de siempre. Cuándo puede ser peor que antes: un envío sin
   ninguna fecha que se atasca varios días da «hoy» (suelo) en vez de «último correo + plazo»; la vencida de #865 lo recoge al día siguiente.
   Sin script. Tests: `CorreosSeguimientoSinNovedadTests` (caso real 26/11 19:56 y 30/11 8:00 → no pasa al 02/12).
+
+## Fecha de recepción a mano por la API (NestoAPI#857, Carlos 30/11/26: «Añadir la llamada a la API»; casos 220956 y 220993)
+- Hasta hoy la fecha de recepción de las líneas de compra solo la cambiaban los correos (#857 fase 3) y el job de vencidas (#865); el
+  `PUT api/PedidosCompra` solo la pone al ENVIAR el pedido (PathPedido) y no hay otro camino en la API (Nesto viejo la tocaba por su cuenta).
+- **`PUT api/PedidosCompra/{empresa}/{pedido}/FechaRecepcion`** (`PedidosCompraFechaRecepcionController`, `[Authorize]`; los mismos grupos que
+  asignan los correos de compras, `ComprasAgenciasEntradaController.PuedeVer`: Compras, Dirección, Informática; si no, 403 «Solo Compras,
+  Dirección o Informática pueden cambiar a mano la fecha de recepción de un pedido de compra.»). Cuerpo `{ "Fecha": "2026-11-30", "Lineas": [1, 2],
+  "Motivo": "…", "Ensayo": false }` (`PeticionFechaRecepcionCompraDTO`; `Lineas` = nº de orden, sin ellas o vacía, todas las pendientes).
+  Respuesta 200 `RespuestaFechaRecepcionCompraDTO` { Empresa, Pedido, Fecha, Ensayo, LineasCambiadas [{Orden, Producto, FechaAnterior, FechaNueva}],
+  LineasNoTocadas [{Orden, Producto, Motivo}], SiguienteLaborable, Mensaje }. 400 (texto de usted): sin cuerpo, sin fecha, sin motivo o de más de
+  200, fecha anterior a hoy (Madrid), a más de 365 días, orden ≤ 0. 404 si no existe CabPedidoCmp. Nada que cambiar → 200 con LineasCambiadas vacío y
+  «No hay nada que cambiar en el pedido de compra N: …». `Ensayo` = lo que cambiaría, sin escribir ni anotar nada.
+- LA REGLA (pura) `ReglaFechaRecepcionManual` (`Infraestructure/PedidosCompra/FechaRecepcionManual.cs`): pendiente = el MISMO criterio que la
+  aplicación por correo (`LINEAS_EN_AIRE`: Estado -1/1 y Enviado). Con `Lineas`, las pedidas que no se pueden tocar salen en LineasNoTocadas con
+  su motivo («Ya está recibida.», «El pedido aún no se ha enviado al proveedor: la fecha se pone al enviarlo.», «No está pendiente de recibir.»,
+  «No existe esa línea en el pedido.»); sin `Lineas`, lo recibido no se nombra. Las pendientes con esa misma fecha: «Ya tenía esa fecha.».
+  Día no laborable de Algete (fin de semana o festivo): SE ACEPTA, como las fechas de los correos (el motor #606 ya lo saca en el picking del
+  siguiente laborable), con `SiguienteLaborable` y una frase en el Mensaje. Fecha «disparatada»: no había regla para compras; 365 días.
+- Escritura (`RepositorioFechaRecepcionManualSql.GuardarFechas`, una transacción): `LinPedidoCmp.FechaRecepción`, `Usuario` = LA PERSONA
+  (`UsuarioAuditoriaHelper.Resolver`, 30) y `[Fecha Modificación]`, línea a línea SOLO si sigue pendiente y con la fecha leída (si no, va a
+  LineasNoTocadas «Ha cambiado mientras tanto…»); rastro en Modificaciones Tabla **`CompraFechaAMano`** (junto a `CompraFechaPorCorreo` y
+  `CompraFechaRecalculada`): Anterior {Empresa, Pedido, Lineas [{NumeroOrden, Producto, FechaRecepcion}]}, Nuevo {…, FechaRecepcion, Ordenes,
+  LineasCambiadas, Origen «A mano», Motivo, Usuario}; Usuario de la fila = la persona.
+- Efectos (los mismos que el cambio por correo, con la MISMA pieza): si retrasa algo con lo que contaban pedidos de venta, promesa en riesgo
+  (#693) con `CambiosCompraPromesaRiesgo.AnotarCambioFecha` («pedido a proveedor N: fecha de recepción puesta a mano»). No hay más: el correo
+  no avisa ni sincroniza nada al poner la fecha (el reenvío a Compras es del correo, no del cambio). Sin script.
+- **Lo que queda por decidir (no se ha cambiado la política)**: (1) la aplicación automática por correo PISA una fecha puesta a mano si llega un
+  correo del envío que aporta (entrega estimada, estado con día, bulto nuevo); uno sin novedad ya no (sección anterior). (2) La guarda del
+  intento fallido no RETRASA una fecha a mano anterior al nuevo intento (salvo que coincida con una fecha que puso el envío) pero SÍ adelanta una
+  posterior. (3) La certeza (#853) y la vencida (#865) no leen quién puso la fecha: con la fecha a mano distinta de la del correo aplicado, la
+  línea pierde el «con seguimiento de la agencia» (Aproximada); cuando la fecha a mano pase, #865 la recalcula como cualquier otra. La marca
+  para decidirlo: `LinPedidoCmp.Usuario` (la persona, ≠ «Correo de seguimiento» / «Fecha recalculada (vencida)») y Modificaciones `CompraFechaAMano`.
+- Nesto: en el pedido de compra, una acción «Cambiar la fecha de recepción…» (fecha, líneas marcadas o todas, motivo obligatorio) que llame al PUT
+  primero con `Ensayo` y enseñe LineasCambiadas/LineasNoTocadas y el Mensaje. Tests: `FechaRecepcionManualTests`.
