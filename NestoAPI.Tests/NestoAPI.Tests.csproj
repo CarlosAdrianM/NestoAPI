@@ -921,6 +921,7 @@
     <Compile Include="Infrastructure\ProductosIncompletos\ProductosIncompletosTests.cs" />
     <Compile Include="Infrastructure\ProductosIncompletos\GuardaAlmacenIncompletosTests.cs" />
     <Compile Include="Infrastructure\Cupones\AdelantarCuponTests.cs" />
+    <Compile Include="Infrastructure\Cupones\EstadisticaCuponesTests.cs" />
     <Compile Include="Infrastructure\Cupones\CuponPedidoMinimoPorEventoTests.cs" />
     <Compile Include="Infrastructure\Cupones\CuponNoSuperaAlPedidoTests.cs" />
     <Compile Include="Infrastructure\Cupones\EspejoCuponesPrestashopTests.cs" />
