@@ -876,6 +876,25 @@ namespace NestoAPI.Infraestructure.Facturas
                     HoraFallo = DateTime.Now
                 }).ConfigureAwait(false);
 
+                // NestoAPI#915: el procedimiento dice «tiene marcado el servir junto», pero lo que bloquea es el modo de
+                // facturación «Al completar el pedido». Se traduce, con cuántas líneas quedan sin albarán (las de cabPedido,
+                // ya cargadas: el procedimiento sale antes de tocar nada). Sin el SqlException dentro, para que Facturar rutas
+                // (que encadena los mensajes internos) no vuelva a enseñar el texto engañoso; el original va en los datos.
+                if (ReglaBloqueoModoFacturacion.EsBloqueoAlCompletar(sqlEx.Message))
+                {
+                    throw new FacturacionException(
+                        ReglaBloqueoModoFacturacion.Mensaje(ReglaBloqueoModoFacturacion.LineasSinAlbaran(cabPedido?.LinPedidoVtas)),
+                        ReglaBloqueoModoFacturacion.CODIGO,
+                        empresa: empresa,
+                        pedido: pedido,
+                        usuario: usuario)
+                        .WithData("SqlErrorNumber", sqlEx.Number)
+                        .WithData("StoredProcedure", "prdCrearFacturaVta")
+                        .WithData("MensajeProcedimiento", sqlEx.Message)
+                        .AsWarning()
+                        .ConRegistroEnLog();
+                }
+
                 throw new FacturacionException(
                     // NestoAPI#794: el pedido en el mensaje (es lo que se ve en ELMAH; el cuerpo de la petición no queda).
                     $"Error al ejecutar el procedimiento almacenado de facturación del pedido {pedido} (empresa {empresa?.Trim()}): {sqlEx.Message}",

@@ -623,5 +623,102 @@ namespace NestoAPI.Tests.Infrastructure
             CollectionAssert.AreEqual(new[] { 929501 }, llamadas, "pasa las validaciones y llama al SP");
             StringAssert.Contains(ex.Message, "929501");
         }
+
+        // NestoAPI#915 (01/12/26): con «Al completar el pedido» (MantenerJunto) y líneas sin albarán, prdCrearFacturaVta dice
+        // «[WARNING] No se puede facturar porque tiene marcado el servir junto…» y así le llegaba al usuario. «Servir junto» es otra
+        // casilla (el modo de servicio): lo que bloquea es el modo de facturación.
+        [TestMethod]
+        public async Task CrearFactura_AlCompletarConLineasSinAlbaran_ElMensajeHablaDelModoDeFacturacion_915()
+        {
+            var pedido = new CabPedidoVta
+            {
+                Empresa = "1",
+                Número = 929502,
+                Nº_Cliente = "15191",
+                Contacto = "0",
+                Vendedor = "NV",
+                IVA = "G21",
+                MantenerJunto = true,
+                Periodo_Facturacion = Constantes.Pedidos.PERIODO_FACTURACION_NORMAL,
+                LinPedidoVtas = new List<LinPedidoVta>
+                {
+                    LineaAlbaran(),
+                    new LinPedidoVta { Estado = Constantes.EstadosLineaVenta.EN_CURSO, VtoBueno = true },
+                    new LinPedidoVta { Estado = Constantes.EstadosLineaVenta.PENDIENTE, VtoBueno = true }
+                }
+            };
+            ConfigurarFakeDbSet(fakePedidos, new List<CabPedidoVta> { pedido }.AsQueryable());
+            var servicio = new ServicioFacturas(db)
+            {
+                ClienteExigeSuPedido = (e, c) => false,
+                RecalculoPreventivoLineas = _ => Task.FromResult(false),
+                ProcedimientoCrearFacturaVta = (e, p, u) => throw SqlExceptionFalsa(
+                    "[WARNING] No se puede facturar porque tiene marcado el servir junto y hay líneas que no tienen el albarán creado")
+            };
+
+            var ex = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 929502, "test"));
+
+            Assert.AreEqual("No se puede facturar todavía: el pedido está en modo de facturación «Al completar el pedido» y le quedan 2 líneas " +
+                "sin albarán. Para facturar solo lo servido, cambie el modo de facturación a «Por entregas».", ex.Message);
+            Assert.AreEqual(ReglaBloqueoModoFacturacion.CODIGO, ex.Context.ErrorCode);
+            Assert.IsNull(ex.InnerException, "Sin el SqlException dentro: Facturar rutas encadena los mensajes internos");
+            Assert.IsTrue(ex.IsWarning);
+        }
+
+        [TestMethod]
+        public async Task CrearFactura_OtroErrorDelProcedimiento_SeQuedaComoEstaba_915()
+        {
+            var pedido = new CabPedidoVta
+            {
+                Empresa = "1",
+                Número = 929503,
+                Nº_Cliente = "15191",
+                Contacto = "0",
+                Vendedor = "NV",
+                IVA = "G21",
+                Periodo_Facturacion = Constantes.Pedidos.PERIODO_FACTURACION_NORMAL,
+                LinPedidoVtas = new List<LinPedidoVta> { LineaAlbaran() }
+            };
+            ConfigurarFakeDbSet(fakePedidos, new List<CabPedidoVta> { pedido }.AsQueryable());
+            var servicio = new ServicioFacturas(db)
+            {
+                ClienteExigeSuPedido = (e, c) => false,
+                RecalculoPreventivoLineas = _ => Task.FromResult(false),
+                ProcedimientoCrearFacturaVta = (e, p, u) => throw SqlExceptionFalsa("Debe especificar un IVA")
+            };
+
+            var ex = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 929503, "test"));
+
+            Assert.AreEqual("FACTURACION_STORED_PROCEDURE_ERROR", ex.Context.ErrorCode);
+            StringAssert.Contains(ex.Message, "Debe especificar un IVA");
+        }
+
+        /// <summary>SqlException no tiene constructor público: por reflexión, con el mensaje que da el RAISERROR (clase 11, estado 1).</summary>
+        private static System.Data.SqlClient.SqlException SqlExceptionFalsa(string mensaje)
+        {
+            System.Reflection.ConstructorInfo ctorError = typeof(System.Data.SqlClient.SqlError)
+                .GetConstructors(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .OrderBy(c => c.GetParameters().Length)
+                .First(c => c.GetParameters().Length >= 7 && c.GetParameters()[0].ParameterType == typeof(int));
+            object[] argumentos = ctorError.GetParameters().Select((p, i) =>
+            {
+                if (i == 0) return (object)50000;
+                if (p.ParameterType == typeof(string)) return p.Name == "errorMessage" ? mensaje : "test";
+                if (p.ParameterType == typeof(byte)) return p.Name == "errorClass" ? (byte)11 : (byte)1;
+                if (p.ParameterType == typeof(int)) return 0;
+                if (p.ParameterType == typeof(uint)) return 0u;
+                return null;
+            }).ToArray();
+            var error = (System.Data.SqlClient.SqlError)ctorError.Invoke(argumentos);
+            var errores = (System.Data.SqlClient.SqlErrorCollection)System.Activator.CreateInstance(
+                typeof(System.Data.SqlClient.SqlErrorCollection), nonPublic: true);
+            _ = typeof(System.Data.SqlClient.SqlErrorCollection)
+                .GetMethod("Add", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .Invoke(errores, new object[] { error });
+            return (System.Data.SqlClient.SqlException)typeof(System.Data.SqlClient.SqlException)
+                .GetMethod("CreateException", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static, null,
+                    new[] { typeof(System.Data.SqlClient.SqlErrorCollection), typeof(string) }, null)
+                .Invoke(null, new object[] { errores, "11.0.0" });
+        }
     }
 }

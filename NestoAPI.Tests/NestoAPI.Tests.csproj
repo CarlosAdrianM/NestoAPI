@@ -837,6 +837,7 @@
     <Compile Include="Infrastructure\Facturas\Agrupacion\MotorAgrupacionPedidosTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\ReglaPOAgrupacionTests.cs" />
     <Compile Include="Infrastructure\Facturas\POEnteraTests.cs" />
+    <Compile Include="Infrastructure\Facturas\ReglaBloqueoModoFacturacionTests.cs" />
     <Compile Include="Infrastructure\Aparatos\AparatosTests.cs" />
     <Compile Include="Infrastructure\Aparatos\InmovilizadosAparatosTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\PersistenciaMovimientoLineasSqlTests.cs" />

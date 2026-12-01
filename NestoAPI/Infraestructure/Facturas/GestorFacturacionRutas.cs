@@ -613,6 +613,26 @@ namespace NestoAPI.Infraestructure.Facturas
             }
         }
 
+        /// <summary>
+        /// Por qué la factura se queda pendiente cuando <see cref="PuedeFacturarPedido"/> dice que no. NestoAPI#915: con «Al completar
+        /// el pedido» (MantenerJunto) y líneas sin albarán, el mismo texto que CrearFactura (<see cref="ReglaBloqueoModoFacturacion"/>);
+        /// si espera el P.O. que exige el cliente (NestoAPI#723), ese motivo; si no (P.O. con líneas sin albarán en este pedido o en
+        /// otro de la misma P.O.), dicho así, sin hablar de MantenerJunto (antes decía «MantenerJunto=1 y hay 0 línea(s)»).
+        /// </summary>
+        internal static string MotivoFacturaPendiente(bool mantenerJunto, int lineasSinAlbaran, int numeroAlbaran, string motivoSuPedido = null)
+        {
+            string albaran = $"Se ha creado el albarán {numeroAlbaran}; la factura queda pendiente.";
+            if (!string.IsNullOrWhiteSpace(motivoSuPedido))
+            {
+                return $"{motivoSuPedido} {albaran}";
+            }
+            if (mantenerJunto && lineasSinAlbaran > 0)
+            {
+                return $"{ReglaBloqueoModoFacturacion.Mensaje(lineasSinAlbaran)} {albaran}";
+            }
+            return $"No se puede facturar todavía: hay líneas sin albarán en este pedido o en otro de su misma P.O. {albaran}";
+        }
+
         private async Task ProcesarFacturaNRM(
             CabPedidoVta pedido,
             int numeroAlbaran,
@@ -651,12 +671,13 @@ namespace NestoAPI.Infraestructure.Facturas
             {
                 // No se puede facturar porque MantenerJunto = 1 y hay líneas sin albarán
                 // Es un WARNING porque el albarán SÍ se creó, solo la factura queda pendiente
-                var lineasSinAlbaran = pedido.LinPedidoVtas?
-                    .Count(l => l.Estado < Constantes.EstadosLineaVenta.ALBARAN) ?? 0;
+                int lineasSinAlbaran = ReglaBloqueoModoFacturacion.LineasSinAlbaran(pedido.LinPedidoVtas);
 
-                RegistrarError(pedido, "Factura",
-                    $"No se puede facturar porque tiene MantenerJunto=1 y hay {lineasSinAlbaran} línea(s) sin albarán. " +
-                    $"Se ha creado el albarán {numeroAlbaran} pero la factura queda pendiente hasta que todas las líneas tengan albarán.",
+                string motivoSuPedido = EsperaSuPedido(pedido)
+                    ? Clientes.ReglaSuPedidoObligatorio.MotivoAlFacturar(pedido.Nº_Cliente, pedido.Número, pedido.SuPedido, true)
+                    : null;
+
+                RegistrarError(pedido, "Factura", MotivoFacturaPendiente(pedido.MantenerJunto, lineasSinAlbaran, numeroAlbaran, motivoSuPedido),
                     response,
                     NivelSeveridad.Warning);
 
@@ -1237,6 +1258,13 @@ namespace NestoAPI.Infraestructure.Facturas
             if (severidadPorPrefijo != NivelSeveridad.Error)
             {
                 return severidadPorPrefijo;
+            }
+
+            // NestoAPI#915: el aviso de negocio marcado como tal (p. ej. «Al completar el pedido» con líneas sin albarán,
+            // traducido en CrearFactura) es un Warning, como cuando lo detecta la propia facturación de rutas.
+            if (ex is Exceptions.NestoBusinessException negocio && negocio.IsWarning)
+            {
+                return NivelSeveridad.Warning;
             }
 
             // 2. Verificar SqlException (buscar en toda la cadena de excepciones)

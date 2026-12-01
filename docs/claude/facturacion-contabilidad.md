@@ -326,3 +326,17 @@ Related files:
   lista vacía = 400. Sin `GruposConfirmados`, como antes.
 - Respuesta (aditivo): `Facturas/Saltados/Errores` llevan `Contacto` y `Clave`; `Avisos`. Nesto 1.10.69.0 sigue funcionando sin cambios (con el
   nuevo defecto). Pendiente la gemela de Nesto (previa en «Facturar fin de mes», casilla en la ficha, lista de excluidos).
+
+### Facturar «Al completar el pedido» con líneas sin albarán: el mensaje habla del modo de facturación (NestoAPI#915, 01/12/26)
+- prdCrearFacturaVta no factura un pedido con `MantenerJunto` = 1 (modo de facturación 2, «Al completar el pedido») con líneas en estado < 2 y lo
+  dice con «[WARNING] No se puede facturar porque tiene marcado el servir junto y hay líneas que no tienen el albarán creado». Engañoso: «Servir
+  junto» es el modo de SERVICIO; lo que bloquea es el de FACTURACIÓN. El procedimiento no se ha tocado.
+- La API lo traduce con `ReglaBloqueoModoFacturacion` (pura): «No se puede facturar todavía: el pedido está en modo de facturación «Al completar el
+  pedido» y le quedan N líneas sin albarán. Para facturar solo lo servido, cambie el modo de facturación a «Por entregas».» (nombres de
+  `Constantes.Pedidos.ModosFacturacion.Nombre`; N sale de las líneas ya cargadas, sin consultas nuevas).
+- `ServicioFacturas.CrearFactura`: en el `catch (SqlException)` se reconoce la frase y se lanza `FacturacionException` con código
+  `FACTURACION_AL_COMPLETAR_CON_PENDIENTES`, marcada `AsWarning`, sin el SqlException dentro (el texto original va en
+  `Data["MensajeProcedimiento"]`) y con registro en ELMAH como antes.
+- Facturar rutas: su comprobación previa (`PuedeFacturarPedido`) usa el mismo texto (`GestorFacturacionRutas.MotivoFacturaPendiente`, ya no
+  «MantenerJunto=1 y hay N línea(s)»; si lo que falta es el P.O. que exige el cliente o es otro pedido de la misma P.O., lo dice así). Si llega por
+  CrearFactura, `DetectarSeveridad` trata la `NestoBusinessException` con `IsWarning` como Warning (no va a ELMAH como Error).
