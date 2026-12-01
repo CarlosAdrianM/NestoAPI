@@ -32,6 +32,11 @@ namespace NestoAPI.Infraestructure.Facturas
         bool EnviarCorreoSMTP(MailMessage mail);
         List<EfectoPedidoVenta> CargarEfectosPedido(string empresa, int pedido);
         Task<CrearFacturaResponseDTO> CrearFactura(string empresa, int pedido, string usuario, string usuarioAutenticado = null);
+        /// <summary>
+        /// Carlos 01/12/26: con el plazo legal de pago (60 días desde la entrega, Ley 3/2004): si se acepta, de dónde viene o si no se
+        /// comprueba (<see cref="OpcionesPlazoLegalFactura"/>). La de arriba = esta con <see cref="OpcionesPlazoLegalFactura.PorDefecto"/>.
+        /// </summary>
+        Task<CrearFacturaResponseDTO> CrearFactura(string empresa, int pedido, string usuario, string usuarioAutenticado, OpcionesPlazoLegalFactura plazoLegal);
         // Issue #36: envío a Verifactu de una rectificativa, tras guardar sus vinculaciones.
         // NestoAPI#329: devuelve la respuesta del proveedor (null si no procedía enviar)
         Task<Verifactu.VerifactuResponse> EnviarRectificativaAVerifactu(string empresa, string numeroFactura);

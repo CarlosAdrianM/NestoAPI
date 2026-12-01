@@ -488,9 +488,17 @@ namespace NestoAPI.Controllers
                 return BadRequest("No se ha especificado el pedido");
             }
 
+            // Carlos 01/12/26 (Ley 3/2004): PlazoLegalAceptado (aditivo, opcional). Sin él (Nesto 1.10.70.0, NestoApp) se factura como
+            // siempre y, si supera los 60 días desde la entrega, va al resumen del día a Administración «sin confirmación»; false = 409
+            // PLAZO_LEGAL_SIN_ACEPTAR sin facturar; true = se factura y consta como aceptado.
+            bool? plazoLegalAceptado = LeerBoolOpcional((object)parametros, "PlazoLegalAceptado");
+
             // Las excepciones se propagan automáticamente al GlobalExceptionFilter
             // que las formatea con información rica de contexto
-            var resultado = await gestor.CrearFactura(empresa, pedido, usuario, usuarioAutenticado);
+            var resultado = plazoLegalAceptado.HasValue
+                ? await gestor.CrearFactura(empresa, pedido, usuario, usuarioAutenticado,
+                    OpcionesPlazoLegalFactura.De(OrigenesPlazoLegal.PEDIDO_SUELTO, plazoLegalAceptado))
+                : await gestor.CrearFactura(empresa, pedido, usuario, usuarioAutenticado);
 
             // NestoAPI#806: la factura en papel, con la misma regla que Facturar rutas (DatosImpresion) y, con el interruptor
             // Facturacion:ImprimirDocumentosEnServidor, impresa ya en la impresora de documentos del usuario. Nunca lanza.
@@ -523,6 +531,25 @@ namespace NestoAPI.Controllers
                 return BadRequest("Indique la empresa y el pedido.");
             }
             return Ok(await EjecutarFacturarLoServido(peticion, usuario));
+        }
+
+        /// <summary>Un booleano opcional del cuerpo dinámico (JObject): null si no viene, es null o no se entiende.</summary>
+        internal static bool? LeerBoolOpcional(object parametros, string nombre)
+        {
+            if (!(parametros is Newtonsoft.Json.Linq.JObject cuerpo))
+            {
+                return null;
+            }
+            Newtonsoft.Json.Linq.JToken valor = cuerpo.GetValue(nombre, StringComparison.OrdinalIgnoreCase);
+            if (valor == null || valor.Type == Newtonsoft.Json.Linq.JTokenType.Null)
+            {
+                return null;
+            }
+            if (valor.Type == Newtonsoft.Json.Linq.JTokenType.Boolean)
+            {
+                return (bool)valor;
+            }
+            return bool.TryParse(valor.ToString(), out bool leido) ? leido : (bool?)null;
         }
 
         /// <summary>Carlos 01/12/26: el permiso de «Facturar lo servido» (usuario → si lo tiene). Sustituible en los tests.</summary>

@@ -382,6 +382,39 @@ Related files:
   FechaEntregaMasAntigua, UltimoVencimiento, PlazosPago, Aceptado «Aceptado en la vista previa» | «Sin confirmación (versión de Nesto
   anterior)»} (null si no supera). Sin tablas ni scripts nuevos.
 
+### Plazo legal de 60 días también al facturar un pedido suelto, Facturar rutas y «Facturar lo servido» (Carlos 01/12/26)
+- Por qué: la regla de la Ley 3/2004 solo actuaba en el fin de mes. Carlos: también en pedidos sueltos, con confirmación y aviso a
+  Administración, pero NO un correo por factura: UN resumen al día.
+- `IServicioFacturas`/`IGestorFacturas.CrearFactura(empresa, pedido, usuario, usuarioAutenticado, OpcionesPlazoLegalFactura)` (overload
+  nuevo; el de 4 argumentos = este con `PorDefecto()`: origen «Pedido suelto», sin confirmación). `OpcionesPlazoLegalFactura`
+  (`PlazoLegalFacturas.cs`): `Aceptado` (bool?), `Origen` (`OrigenesPlazoLegal`: «Fin de mes», «Pedido suelto», «Facturar rutas», «Facturar
+  lo servido») y `Comprobar` (false = no se mira: el fin de mes, que lo hace por grupo y avisa él). Quién pasa qué: «Crear factura» (POST
+  api/Facturas/CrearFactura) el `PlazoLegalAceptado` del cuerpo (si no viene, el overload viejo, idéntico a antes); Facturar rutas y
+  «Agrupar por P.O.» origen «Facturar rutas» y null (nunca bloquean); «Facturar lo servido» su `PlazoLegalAceptado`; el fin de mes
+  `SinComprobar`; Amazon, eventos, copias/rectificativas: el de 4 argumentos (pedido suelto, null).
+- En `ServicioFacturas.CrearFactura`, `ComprobarPlazoLegal` justo después de la P.O. entera y ANTES de escribir nada (traspaso a la espejo,
+  serie, visto bueno…): las líneas en albarán (estado 2), con el núcleo `CalculoPlazoLegalPedido.CalcularParaPedido` (y los vencimientos
+  de la calculadora contrastada). No se mira: abonos (total ≤ 0), sin nada en albarán, o «al completar» con líneas sin albarán (el
+  procedimiento lo va a rechazar). `Aceptado` = false y supera → 409 `PLAZO_LEGAL_SIN_ACEPTAR` (FacturacionException Warning, sobre de
+  GlobalExceptionFilter, `error.details.PlazoLegal` = el bloque, mensaje = Texto + «No se ha facturado: para facturarlo igualmente,
+  acéptelo y vuelva a facturar.»; `ReglaPlazoLegalPago.SinAceptar`). null o true: factura y `AnotarPlazoLegal`: `CrearFacturaResponseDTO.PlazoLegal`
+  (aditivo; null si no supera), un aviso en `Avisos` («Factura X: {Texto} Facturado sin confirmación: Administración lo verá en el resumen
+  del día.» / «… Lo ha aceptado usted: …») y el apunte para el resumen.
+- Apunte (sin tablas nuevas ni scripts): `dbo.Modificaciones` Tabla «PlazoLegalFactura», Anterior «empresa/factura», Nuevo = la
+  `FilaAvisoPlazoLegal` en JSON (con `Origen`, `Pedido`, nombre del cliente, `Confirmado`, `AceptadoPor`, `AceptadoEl`), por
+  `RegistroPlazoLegalFacturasSql` (conexión propia «NestoAPI (plazo legal de pago)»). Si falla: ELMAH, la factura no se toca.
+- Resumen del día: job `facturas-plazo-legal-resumen-dia` (Hangfire, L-V 19:00 Madrid, cola «indicadores», sin reintentos,
+  `ResumenPlazoLegalJobsService` → `ServicioResumenPlazoLegal`): lee los apuntes de los últimos 10 días (`DIAS_VENTANA`) que no están en
+  ninguna marca Tabla «PlazoLegalAvisado» (Nuevo `{"Ids":[…]}`), manda UN aviso con `AvisadorPlazoLegalFinDeMes` (generalizado, el nombre
+  se queda por los trabajos ya encolados: `AvisoPlazoLegalFinDeMes.ResumenDelDia`; asunto «Resumen del dd/MM/yyyy: N facturas por encima del
+  plazo legal de pago (60 días)», columna nueva «Origen (pedido N)» también en el del fin de mes, campana «Plazo legal de pago: resumen del
+  día» con el mismo tipo `FinDeMesPlazoLegal` y `datos.resumenDelDia`) y, SOLO si el correo ha salido (`Avisar` devuelve si salió), marca
+  los Ids. Nada pendiente → nada. Correo caído → mañana sale. Un festivo entre semana corre igual (si no se ha facturado, no manda nada).
+- El aviso inmediato del fin de mes se queda como estaba (ahora con Origen «Fin de mes» y el pedido destino).
+- Contrato para Nesto (todo aditivo; Nesto 1.10.70.0 sigue igual): `POST api/Facturas/CrearFactura` admite `PlazoLegalAceptado` (bool,
+  opcional). Flujo propuesto: mandar `false`; si vuelve 409 `PLAZO_LEGAL_SIN_ACEPTAR`, enseñar `error.message` (o
+  `error.details.PlazoLegal.Texto`) y, si el usuario acepta, repetir con `true`. La respuesta trae `PlazoLegal` cuando supera.
+
 ### Facturar «Al completar el pedido» con líneas sin albarán: el mensaje habla del modo de facturación (NestoAPI#915, 01/12/26)
 - prdCrearFacturaVta no factura un pedido con `MantenerJunto` = 1 (modo de facturación 2, «Al completar el pedido») con líneas en estado < 2 y lo
   dice con «[WARNING] No se puede facturar porque tiene marcado el servir junto y hay líneas que no tienen el albarán creado». Engañoso: «Servir

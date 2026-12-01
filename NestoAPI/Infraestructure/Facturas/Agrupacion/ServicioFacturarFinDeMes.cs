@@ -217,7 +217,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     _ = db.SaveChanges();
                     reunido = true;
 
-                    CrearFacturaResponseDTO factura = await servicioFacturas.CrearFactura(grupo.Empresa, destino.Número, usuario);
+                    // Carlos 01/12/26: el plazo legal ya se ha comprobado (y aceptado) por grupo y se avisa aquí: CrearFactura no lo repite.
+                    CrearFacturaResponseDTO factura = await servicioFacturas.CrearFactura(grupo.Empresa, destino.Número, usuario, null,
+                        OpcionesPlazoLegalFactura.SinComprobar(OrigenesPlazoLegal.FIN_DE_MES));
                     if (factura == null || string.IsNullOrWhiteSpace(factura.NumeroFactura)
                         || factura.NumeroFactura == Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES)
                     {
@@ -262,6 +264,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     {
                         filasPlazoLegal.Add(new FilaAvisoPlazoLegal
                         {
+                            Origen = OrigenesPlazoLegal.FIN_DE_MES,
+                            Pedido = destino.Número,
                             Empresa = factura.Empresa ?? grupo.Empresa,
                             Cliente = grupo.Cliente,
                             Contacto = destino.Contacto?.Trim(),

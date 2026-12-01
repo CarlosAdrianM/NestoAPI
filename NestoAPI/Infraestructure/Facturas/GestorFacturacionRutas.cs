@@ -729,10 +729,14 @@ namespace NestoAPI.Infraestructure.Facturas
             {
                 // Crear factura (el auto-fix de descuadre se maneja internamente en ServicioFacturas)
                 System.Diagnostics.Debug.WriteLine($"  → Creando FACTURA para pedido {pedido.Número}");
+                // Carlos 01/12/26: las rutas nunca se paran por el plazo legal (Almacén factura por tandas): lo que supere va al
+                // resumen del día a Administración como «sin confirmación».
                 var resultadoFactura = await servicioFacturas.CrearFactura(
                     pedido.Empresa,
                     pedido.Número,
-                    usuario);
+                    usuario,
+                    null,
+                    OpcionesPlazoLegalFactura.De(OrigenesPlazoLegal.RUTAS));
 
                 System.Diagnostics.Debug.WriteLine($"  → Factura {resultadoFactura.NumeroFactura} creada correctamente");
 

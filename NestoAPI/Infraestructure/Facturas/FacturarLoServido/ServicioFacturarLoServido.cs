@@ -124,7 +124,7 @@ namespace NestoAPI.Infraestructure.Facturas.FacturarLoServido
             }
             if (plazoLegal?.Supera == true && peticion.PlazoLegalAceptado == false)
             {
-                throw ReglaFacturarLoServido.PlazoLegalSinAceptar(plazoLegal, empresa, numero, usuario);
+                throw ReglaPlazoLegalPago.SinAceptar(plazoLegal, empresa, numero, usuario);
             }
 
             bool quitado = MantenerJuntoTemporal.Quitar(pedido);
@@ -134,7 +134,10 @@ namespace NestoAPI.Infraestructure.Facturas.FacturarLoServido
             CrearFacturaResponseDTO factura;
             try
             {
-                factura = await servicioFacturas.CrearFactura(empresa, numero, usuario, usuario).ConfigureAwait(true);
+                // El plazo legal: CrearFactura lo vuelve a calcular (las mismas líneas) y, si supera, lo apunta para el resumen del día
+                // con su origen y si se aceptó. Con «false» ya se ha cortado arriba, antes de escribir nada.
+                factura = await servicioFacturas.CrearFactura(empresa, numero, usuario, usuario,
+                    OpcionesPlazoLegalFactura.De(OrigenesPlazoLegal.FACTURAR_LO_SERVIDO, peticion.PlazoLegalAceptado)).ConfigureAwait(true);
             }
             catch
             {
@@ -325,17 +328,6 @@ namespace NestoAPI.Infraestructure.Facturas.FacturarLoServido
             string modo = Constantes.Pedidos.ModosFacturacion.Nombre(Constantes.Pedidos.ModosFacturacion.Efectivo(pedido.ModoFacturacion, pedido.MantenerJunto));
             string lineas = lineasPendientes == 1 ? "1 línea sin albarán se queda" : $"{lineasPendientes} líneas sin albarán se quedan";
             return $"Se factura solo lo que está en albarán: {lineas} en el pedido {pedido.Número}, que sigue en modo de facturación «{modo}».";
-        }
-
-        /// <summary>El 409 PLAZO_LEGAL_SIN_ACEPTAR (mismo código que el fin de mes), con el bloque PlazoLegal en los detalles.</summary>
-        public static FacturacionException PlazoLegalSinAceptar(PlazoLegalPago plazoLegal, string empresa, int pedido, string usuario)
-        {
-            return new FacturacionException(
-                    $"{plazoLegal.Texto} No se ha facturado: para facturarlo igualmente, acéptelo y vuelva a facturar.",
-                    ReglaPlazoLegalPago.CODIGO_SIN_ACEPTAR, empresa: empresa, pedido: pedido, usuario: usuario)
-                .WithData("PlazoLegal", plazoLegal)
-                .WithStatusCode(HttpStatusCode.Conflict)
-                .AsWarning();
         }
     }
 }

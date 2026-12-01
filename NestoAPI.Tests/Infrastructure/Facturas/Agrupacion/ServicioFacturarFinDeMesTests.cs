@@ -47,8 +47,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             });
 
             facturados = new List<int>();
-            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._))
-                .ReturnsLazily((string e, int p, string u, string ua) =>
+            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
+                .ReturnsLazily((string e, int p, string u, string ua, OpcionesPlazoLegalFactura o) =>
                 {
                     facturados.Add(p);
                     return Task.FromResult(new CrearFacturaResponseDTO { Empresa = e, NumeroPedido = p, NumeroFactura = "NV26" + p });
@@ -141,7 +141,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
                 Pedido(100, "CLI-1", "0", Linea(1, Constantes.EstadosLineaVenta.ALBARAN, EN_OCTUBRE)),
                 Pedido(200, "CLI-1", "5", Linea(2, Constantes.EstadosLineaVenta.ALBARAN, EN_OCTUBRE)),
                 Pedido(300, "CLI-2", "0", Linea(3, Constantes.EstadosLineaVenta.ALBARAN, EN_OCTUBRE)));
-            A.CallTo(() => servicioFacturas.CrearFactura("1", 100, A<string>._, A<string>._))
+            A.CallTo(() => servicioFacturas.CrearFactura("1", 100, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
                 .Throws(new InvalidOperationException("descuadre"));
 
             ResultadoFacturacionFinDeMes resultado = await servicio.Facturar("1", CORTE, null, null, "usuario");
@@ -159,7 +159,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
         public async Task Facturar_CrearFacturaContestaFDM_EsError()
         {
             ConfigurarCabPedidos(Pedido(100, "CLI-1", "0", Linea(1, Constantes.EstadosLineaVenta.ALBARAN, EN_OCTUBRE)));
-            A.CallTo(() => servicioFacturas.CrearFactura("1", 100, A<string>._, A<string>._))
+            A.CallTo(() => servicioFacturas.CrearFactura("1", 100, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
                 .Returns(Task.FromResult(new CrearFacturaResponseDTO { NumeroFactura = Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES }));
 
             ResultadoFacturacionFinDeMes resultado = await servicio.Facturar("1", CORTE, null, null, "usuario");
@@ -252,7 +252,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
                 Linea(2, Constantes.EstadosLineaVenta.PENDIENTE, null));
             ConfigurarCabPedidos(principal, Pedido(200, "CLI-1", "5", Linea(3, Constantes.EstadosLineaVenta.ALBARAN, EN_OCTUBRE)));
             bool agrupadaAlFacturar = false;
-            A.CallTo(() => servicioFacturas.CrearFactura("1", 100, A<string>._, A<string>._))
+            A.CallTo(() => servicioFacturas.CrearFactura("1", 100, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
                 .ReturnsLazily(() =>
                 {
                     agrupadaAlFacturar = principal.Agrupada;

@@ -2030,6 +2030,11 @@ namespace NestoAPI.Infraestructure.Facturas
             // Las excepciones de negocio (FacturacionException) se propagan automáticamente
             return await servicio.CrearFactura(empresa, pedido, usuario, usuarioAutenticado);
         }
+
+        public async Task<CrearFacturaResponseDTO> CrearFactura(string empresa, int pedido, string usuario, string usuarioAutenticado, OpcionesPlazoLegalFactura plazoLegal)
+        {
+            return await servicio.CrearFactura(empresa, pedido, usuario, usuarioAutenticado, plazoLegal);
+        }
     }
 }
 

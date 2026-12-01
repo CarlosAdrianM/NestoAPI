@@ -25,6 +25,8 @@ namespace NestoAPI.Infraestructure.Facturas
         List<VencimientoFactura> VencimientosFactura(Factura factura);
         List<VendedorFactura> VendedoresFactura(Factura factura);
         Task<CrearFacturaResponseDTO> CrearFactura(string empresa, int pedido, string usuario, string usuarioAutenticado = null);
+        /// <summary>Carlos 01/12/26: con el plazo legal de pago (ver <see cref="IServicioFacturas"/>).</summary>
+        Task<CrearFacturaResponseDTO> CrearFactura(string empresa, int pedido, string usuario, string usuarioAutenticado, OpcionesPlazoLegalFactura plazoLegal);
         /// <summary>Nesto#259: las facturas marcadas, en un solo correo, a los correos que escribe el usuario.</summary>
         Task<ResultadoEnvioFacturasCorreoDTO> EnviarFacturasACorreo(string empresa, IEnumerable<string> facturas, IEnumerable<string> correos, string usuario);
     }

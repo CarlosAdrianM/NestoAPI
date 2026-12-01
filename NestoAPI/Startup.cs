@@ -1202,6 +1202,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'calidad-correo-resumen-semanal' configurado (los lunes a las 7:30; solo con Calidad.CorreoResumenSemanal)");
 
+            // Carlos 01/12/26 (Ley 3/2004): UN resumen al día a Administración (correo a administración y campana) de las facturas de FUERA
+            // del fin de mes (pedidos sueltos, Facturar rutas, «Facturar lo servido») que vencen a más de 60 días de la entrega. De lunes a
+            // viernes a las 19:00 (cola «indicadores»); idempotente (lo avisado se marca en Modificaciones) y, si no hay nada, no manda nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Facturas.ResumenPlazoLegalJobsService.JOB_ID,
+                () => Infraestructure.Facturas.ResumenPlazoLegalJobsService.EnviarResumenDelDia(),
+                Infraestructure.Facturas.ResumenPlazoLegalJobsService.CRON, // Cron: de lunes a viernes a las 19:00
+                new RecurringJobOptions
+                {
+                    TimeZone = Infraestructure.Clientes.Embudo.EmbudoBloqueDiarioJobsService.ZonaMadrid()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'facturas-plazo-legal-resumen-dia' configurado (de lunes a viernes a las 19:00)");
+
             // NestoAPI#914 (Carlos 30/11/26): las lecturas de más (dos PDA que cogen las mismas unidades) de la última semana, de noche: los domingos
             // a la 1:10 (cola «indicadores», antes de los entrenamientos del domingo). Guarda en dbo.CalidadLecturasDeMas (Scripts/Issue914l); sin
             // la tabla deja el resumen en ELMAH. Lo pasado se lanza a mano con POST api/Calidad/Almacen/LecturasDeMas/Medir.

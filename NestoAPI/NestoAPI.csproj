@@ -1244,6 +1244,7 @@
     <Compile Include="Infraestructure\Facturas\ReglaBloqueoModoFacturacion.cs" />
     <Compile Include="Infraestructure\Facturas\CalculoPlazoLegalPedido.cs" />
     <Compile Include="Infraestructure\Facturas\MantenerJuntoTemporal.cs" />
+    <Compile Include="Infraestructure\Facturas\PlazoLegalFacturas.cs" />
     <Compile Include="Infraestructure\Facturas\FacturarLoServido\ServicioFacturarLoServido.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\IPersistenciaMovimientoLineas.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\PersistenciaMovimientoLineasSql.cs" />

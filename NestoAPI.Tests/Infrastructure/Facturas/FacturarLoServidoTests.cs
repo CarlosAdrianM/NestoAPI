@@ -47,8 +47,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
                 A.CallTo(() => db.CabPedidoVtas).Returns(s);
             }, pedidos);
             ConfigurarDbSet(s => A.CallTo(() => db.Modificaciones).Returns(s), modificaciones);
-            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._))
-                .ReturnsLazily((string e, int p, string u, string ua) =>
+            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
+                .ReturnsLazily((string e, int p, string u, string ua, OpcionesPlazoLegalFactura o) =>
                 {
                     mantenerJuntoAlFacturar = pedidos.Single(x => x.Número == p).MantenerJunto;
                     return Task.FromResult(new CrearFacturaResponseDTO { Empresa = e, NumeroPedido = p, NumeroFactura = "NV2620001" });
@@ -141,7 +141,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             Assert.IsNull(r.NumeroFactura);
             Assert.AreEqual(0, modificaciones.Count);
             Assert.IsTrue(pedidos.Single().MantenerJunto);
-            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
@@ -178,7 +178,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             StringAssert.Contains(ex.Message, "supera en 27 días");
             Assert.AreEqual(0, modificaciones.Count);
             Assert.IsTrue(pedidos.Single().MantenerJunto);
-            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
@@ -227,7 +227,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         public async Task LaFacturaFalla_SeVuelveAPonerMantenerJunto_YSeLanza()
         {
             PedidoAlCompletar(plazos: "30D");
-            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._))
+            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
                 .Throws(new FacturacionException("No hay IVA", "FACTURACION_IVA_FALTANTE"));
 
             _ = await Assert.ThrowsExceptionAsync<FacturacionException>(

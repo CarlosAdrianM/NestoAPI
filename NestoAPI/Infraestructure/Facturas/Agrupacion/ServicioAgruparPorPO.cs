@@ -52,7 +52,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     // Único punto que toca el SP de facturación. El destino conserva su SuPedido,
                     // que prdCrearFacturaVta copia a CabFacturaVta.SuPedido.
                     CrearFacturaResponseDTO factura =
-                        await servicioFacturas.CrearFactura(empresa, destino.Número, usuario);
+                        await servicioFacturas.CrearFactura(empresa, destino.Número, usuario, null,
+                            OpcionesPlazoLegalFactura.De(OrigenesPlazoLegal.RUTAS));
                     resultado.Facturas.Add(factura);
                 }
                 catch (Exception ex)

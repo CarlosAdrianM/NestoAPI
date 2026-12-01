@@ -125,6 +125,20 @@ namespace NestoAPI.Infraestructure.Facturas
             return resultado;
         }
 
+        /// <summary>
+        /// Carlos 01/12/26: el 409 PLAZO_LEGAL_SIN_ACEPTAR de un pedido suelto o de «Facturar lo servido» (PlazoLegalAceptado = false y
+        /// por encima): el sobre de GlobalExceptionFilter con el bloque en <c>error.details.PlazoLegal</c>. Warning (no es un error).
+        /// </summary>
+        public static Exceptions.FacturacionException SinAceptar(PlazoLegalPago plazoLegal, string empresa, int pedido, string usuario)
+        {
+            return new Exceptions.FacturacionException(
+                    $"{plazoLegal?.Texto} No se ha facturado: para facturarlo igualmente, acéptelo y vuelva a facturar.".TrimStart(),
+                    CODIGO_SIN_ACEPTAR, empresa: empresa, pedido: pedido, usuario: usuario)
+                .WithData("PlazoLegal", plazoLegal)
+                .WithStatusCode(System.Net.HttpStatusCode.Conflict)
+                .AsWarning();
+        }
+
         private static string DescribirAlbaran(PlazoLegalPago p) => p.AlbaranMasAntiguo.HasValue ? $"albarán {p.AlbaranMasAntiguo}" : "albarán";
 
         private static int DiasEntre(DateTime? desde, DateTime? hasta)

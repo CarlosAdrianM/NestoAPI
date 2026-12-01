@@ -52,8 +52,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             });
 
             facturados = new List<int>();
-            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._))
-                .ReturnsLazily((string e, int p, string u, string ua) =>
+            A.CallTo(() => servicioFacturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
+                .ReturnsLazily((string e, int p, string u, string ua, OpcionesPlazoLegalFactura o) =>
                 {
                     facturados.Add(p);
                     return Task.FromResult(new CrearFacturaResponseDTO { Empresa = e, NumeroPedido = p, NumeroFactura = "NV26" + p });
