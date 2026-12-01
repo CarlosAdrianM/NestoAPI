@@ -1903,6 +1903,7 @@
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorMuestrasYMaterialPromocional.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasCombinadas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasEscalonadas.cs" />
+    <Compile Include="Infraestructure\ValidadoresPedido\OfertaMezclada.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasPermitidas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\OfertasQueAcumulanPrecioEspecial.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ReglasOfertasPermitidas.cs" />

@@ -213,13 +213,13 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 if (ofertasEspecificasProducto != null && ofertasEspecificasProducto.Count() > 0)
                 {
                     OfertaPermitida ofertaEspecifica = ofertasEspecificasProducto.FirstOrDefault();
-                    return new RespuestaValidacion
+                    return ProbarOfertaMezclada(producto, pedido, servicio, new RespuestaValidacion
                     {
                         ValidacionSuperada = false,
                         Motivo = "La oferta máxima para el producto " + producto.Número.Trim() +
                     " es el " + ofertaEspecifica.CantidadConPrecio.ToString() + "+" + ofertaEspecifica.CantidadRegalo.ToString(),
                         ProductoId = producto.Número.Trim()
-                    };
+                    });
                 }
 
                 if (ofertaCombinada != null)
@@ -253,12 +253,37 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 }
             }
 
-            return new RespuestaValidacion
+            return ProbarOfertaMezclada(producto, pedido, servicio, new RespuestaValidacion
             {
                 ValidacionSuperada = false,
                 Motivo = "No se encuentra autorización para la oferta del producto " + producto.Número.Trim(),
                 ProductoId = producto.Número.Trim()
-            };
+            });
+        }
+
+        /// <summary>
+        /// NestoAPI#904: el producto a producto no autoriza la oferta; se prueba el N+M mezclado con otros productos de la
+        /// misma familia y la misma oferta (<see cref="ReglaOfertaMezclada"/>). Si tampoco, el rechazo de siempre, salvo que
+        /// la mezcla solo falle por regalar el producto caro: entonces ese motivo, que es el que hay que corregir.
+        /// </summary>
+        internal static RespuestaValidacion ProbarOfertaMezclada(Producto producto, PedidoVentaDTO pedido, IServicioPrecios servicio, RespuestaValidacion rechazo)
+        {
+            ResultadoOfertaMezclada mezcla = OfertaMezcladaPedido.Evaluar(producto, pedido, servicio);
+            if (mezcla.Admitida)
+            {
+                return new RespuestaValidacion
+                {
+                    ValidacionSuperada = true,
+                    Motivo = mezcla.Motivo,
+                    AutorizadaDenegadaExpresamente = true,
+                    ProductoId = producto.Número.Trim()
+                };
+            }
+            if (mezcla.MotivoEspecifico && !string.IsNullOrEmpty(mezcla.Motivo))
+            {
+                rechazo.Motivo = mezcla.Motivo;
+            }
+            return rechazo;
         }
     }
 }
