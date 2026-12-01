@@ -93,6 +93,12 @@
       "Descripcion": "En la lista de rapports, junto a «Cheques regalo», tiene una pestaña «Cupones» con los cupones de masterclass o evento que sus clientes aún no han gastado, por vendedor. Al pinchar en un vendedor verá cada cliente con su teléfono, el importe, el pedido mínimo, el evento y hasta cuándo vale el cupón, los que caducan antes primero. Así puede llamarlos antes de que se les caduque.",
       "Perfiles": [ "Vendedores", "Tiendas" ],
       "SugerenciaId": 1539
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Almacenes ficticios: consulta y entregar o recoger contra su almacén",
+      "Descripcion": "En Productos › Almacén › «Almacenes ficticios» puede ver lo que tiene cada almacén ficticio (los de los vendedores, PRV, AMZ…) y, si le corresponde, entregar o recoger productos siempre contra su almacén. Primero pulse «Comprobar» para ver el hueco de cada línea y lo que quedará, y después «Confirmar». Sustituye a «Altas y bajas de almacén ficticio» de Nesto viejo.",
+      "Perfiles": [ "Almacén", "Tiendas", "Vendedores" ]
     }
   ]
 }
