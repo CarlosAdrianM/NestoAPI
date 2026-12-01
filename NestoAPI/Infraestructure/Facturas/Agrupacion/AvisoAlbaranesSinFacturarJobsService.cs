@@ -92,13 +92,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             return new AvisoAlbaranesSinFacturarJobsService(
                 new ConsultaAlbaranesSinFacturar(new LectorAlbaranesSinFacturarEf(db), new RepositorioRetencionesFinDeMesSql()),
                 RecordatoriosRespuestaNovedades.EsLaborableOficina,
-                hoy =>
-                {
-                    string clave = Clave(hoy);
-                    DateTime desde = hoy.Date;
-                    // Fecha >= hoy acota la lectura de Modificaciones (como el resumen semanal de calidad).
-                    return db.Modificaciones.Any(m => m.Fecha >= desde && m.Tabla == TABLA_RASTRO && m.Anterior == clave);
-                },
+                hoy => YaAvisado(db, hoy),
                 (hoy, resumen) =>
                 {
                     _ = db.Modificaciones.Add(new Modificacion { Tabla = TABLA_RASTRO, Anterior = Clave(hoy), Nuevo = resumen, Usuario = "NestoAPI" });
@@ -115,6 +109,17 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         .Where(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && p.Usuario == sinDominio && p.Clave == Parametros.Claves.CorreoDefecto)
                         .Select(p => p.Valor).FirstOrDefault()?.Trim();
                 });
+        }
+
+        /// <summary>
+        /// La comprobación de «ya avisado hoy» (solo lectura). Aparte para que la mida la medición de consultas (Carlos 01/12/26).
+        /// </summary>
+        internal static bool YaAvisado(NVEntities db, DateTime hoy)
+        {
+            string clave = Clave(hoy);
+            DateTime desde = hoy.Date;
+            // Fecha >= hoy acota la lectura de Modificaciones (como el resumen semanal de calidad).
+            return db.Modificaciones.Any(m => m.Fecha >= desde && m.Tabla == TABLA_RASTRO && m.Anterior == clave);
         }
 
         internal static string Clave(DateTime hoy) => hoy.ToString("yyyy-MM-dd");

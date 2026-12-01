@@ -176,9 +176,17 @@ namespace NestoAPI.Infraestructure.Pagos
 
     public class LectorEstadoCobroTPVEf : ILectorEstadoCobroTPV
     {
+        private readonly Func<NVEntities> crearContexto;
+
+        /// <param name="crearContexto">Null: <c>new NVEntities()</c>. La medición de consultas (01/12/26) le pone 120 s de espera.</param>
+        public LectorEstadoCobroTPVEf(Func<NVEntities> crearContexto = null)
+        {
+            this.crearContexto = crearContexto ?? (() => new NVEntities());
+        }
+
         public async Task<PagoTPV> LeerPago(int id)
         {
-            using (var db = new NVEntities())
+            using (var db = crearContexto())
             {
                 db.Configuration.LazyLoadingEnabled = false;
                 db.Configuration.ProxyCreationEnabled = false;
@@ -193,7 +201,7 @@ namespace NestoAPI.Infraestructure.Pagos
             string cliente = pago.Cliente?.Trim();
             DateTime dia = (pago.FechaActualizacion ?? pago.FechaCreacion).Date;
             string pago3 = Constantes.ExtractosCliente.TiposApunte.PAGO;
-            using (var db = new NVEntities())
+            using (var db = crearContexto())
             {
                 db.Configuration.LazyLoadingEnabled = false;
                 db.Configuration.ProxyCreationEnabled = false;

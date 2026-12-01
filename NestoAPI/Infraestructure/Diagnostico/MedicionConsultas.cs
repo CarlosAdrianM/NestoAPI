@@ -1,0 +1,524 @@
+using Hangfire;
+using NestoAPI.Infraestructure.Facturas;
+using NestoAPI.Infraestructure.Facturas.Agrupacion;
+using NestoAPI.Infraestructure.Informes;
+using NestoAPI.Infraestructure.Pagos;
+using NestoAPI.Infraestructure.PedidosVenta.Autorizaciones;
+using NestoAPI.Models;
+using NestoAPI.Models.Informes;
+using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace NestoAPI.Infraestructure.Diagnostico
+{
+    // Carlos 01/12/26: «que las lance el servidor de noche». Las consultas nuevas del día que no se han podido medir contra datos reales
+    // (en horario no se recorren tablas grandes de producción) se miden por Hangfire fuera de horario, UNA detrás de otra, por su camino
+    // real y SOLO LECTURA. El resultado, en ELMAH (prefijo «[Medición de consultas 01/12/26]») y en Modificaciones (Tabla
+    // «MedicionConsultas»). Ver docs/claude/plataforma-avisos.md.
+
+    /// <summary>Lo que devuelve una consulta medida: cuántas filas y, si hace falta, una frase.</summary>
+    public class MedidaConsulta
+    {
+        public int? Filas { get; set; }
+        public string Detalle { get; set; }
+    }
+
+    /// <summary>Una consulta de la lista: su nombre, el camino por el que se llama y la llamada.</summary>
+    public class ConsultaAMedir
+    {
+        public string Nombre { get; set; }
+        public string Camino { get; set; }
+        [JsonIgnore]
+        public Func<Task<MedidaConsulta>> Ejecutar { get; set; }
+    }
+
+    public class ResultadoConsultaMedida
+    {
+        public string Nombre { get; set; }
+        public string Camino { get; set; }
+        public long Milisegundos { get; set; }
+        public int? Filas { get; set; }
+        public string Detalle { get; set; }
+        /// <summary>Null si ha ido bien.</summary>
+        public string Error { get; set; }
+        public bool Fallo => Error != null;
+    }
+
+    /// <summary>Una medición entera (lo que se guarda en Modificaciones y devuelve GET api/Diagnostico/MedirConsultas/Ultima).</summary>
+    public class MedicionConsultasDTO
+    {
+        public DateTime Inicio { get; set; }
+        public DateTime Fin { get; set; }
+        /// <summary>Quién la programó (null: nadie).</summary>
+        public string Usuario { get; set; }
+        public List<ResultadoConsultaMedida> Consultas { get; set; } = new List<ResultadoConsultaMedida>();
+        /// <summary>El mismo texto que queda en ELMAH: cabecera y una línea por consulta.</summary>
+        public string Texto { get; set; }
+    }
+
+    /// <summary>POST api/Diagnostico/MedirConsultas.</summary>
+    public class LanzamientoMedicionConsultasDTO
+    {
+        /// <summary>Null en ensayo.</summary>
+        public string JobId { get; set; }
+        public bool Ensayo { get; set; }
+        /// <summary>Cuándo arranca (o arrancaría), hora de Madrid.</summary>
+        public DateTime Programado { get; set; }
+        /// <summary>«Nombre — camino», en el orden en que se miden.</summary>
+        public List<string> Consultas { get; set; } = new List<string>();
+        public string Mensaje { get; set; }
+    }
+
+    /// <summary>El medidor: una detrás de otra, nunca en paralelo; el fallo de una no para las demás.</summary>
+    public static class MedidorConsultas
+    {
+        public const string PREFIJO = "[Medición de consultas 01/12/26]";
+
+        public static async Task<MedicionConsultasDTO> MedirAsync(IEnumerable<ConsultaAMedir> consultas, Func<DateTime> ahora, string usuario)
+        {
+            var medicion = new MedicionConsultasDTO { Inicio = ahora(), Usuario = usuario };
+            foreach (ConsultaAMedir consulta in consultas ?? Enumerable.Empty<ConsultaAMedir>())
+            {
+                var resultado = new ResultadoConsultaMedida { Nombre = consulta.Nombre, Camino = consulta.Camino };
+                Stopwatch reloj = Stopwatch.StartNew();
+                try
+                {
+                    MedidaConsulta medida = await consulta.Ejecutar().ConfigureAwait(false);
+                    reloj.Stop();
+                    resultado.Filas = medida?.Filas;
+                    resultado.Detalle = medida?.Detalle;
+                }
+                catch (Exception ex)
+                {
+                    reloj.Stop();
+                    resultado.Error = MensajeCompleto(ex);
+                }
+                resultado.Milisegundos = reloj.ElapsedMilliseconds;
+                medicion.Consultas.Add(resultado);
+            }
+            medicion.Fin = ahora();
+            medicion.Texto = Texto(medicion);
+            return medicion;
+        }
+
+        public static string Linea(ResultadoConsultaMedida r)
+        {
+            if (r.Fallo)
+            {
+                return $"- {r.Nombre}: ERROR tras {r.Milisegundos} ms: {r.Error}";
+            }
+            string filas = r.Filas.HasValue ? $"{r.Filas.Value} filas" : "sin filas";
+            return $"- {r.Nombre}: {r.Milisegundos} ms, {filas}." + (string.IsNullOrWhiteSpace(r.Detalle) ? string.Empty : " " + r.Detalle.Trim());
+        }
+
+        public static string Texto(MedicionConsultasDTO m)
+        {
+            int fallos = m.Consultas.Count(c => c.Fallo);
+            string quien = string.IsNullOrWhiteSpace(m.Usuario) ? string.Empty : $", programada por {m.Usuario}";
+            string cabecera = $"{PREFIJO} {m.Consultas.Count} consultas, una detrás de otra, del {m.Inicio:dd/MM/yyyy HH:mm} a las {m.Fin:HH:mm}{quien}; " +
+                (fallos == 0 ? "ninguna con error." : $"{fallos} con error.");
+            return cabecera + Environment.NewLine + string.Join(Environment.NewLine, m.Consultas.Select(Linea));
+        }
+
+        internal static string MensajeCompleto(Exception ex)
+        {
+            var partes = new List<string>();
+            for (Exception e = ex; e != null; e = e.InnerException)
+            {
+                partes.Add(e.Message);
+            }
+            return string.Join(" → ", partes.Distinct());
+        }
+    }
+
+    /// <summary>
+    /// El contraste del resumen de ventas con Unión Láser aparte (sugerencia 1533): (sin UL + UL) por vendedor y grupo frente al
+    /// oficial, la parte de UL que se descarta por no tener fila en el oficial y las filas donde UL pasa del oficial. Pura.
+    /// </summary>
+    public static class ContrasteUnionLaser
+    {
+        public static string Frase(IList<ResumenVentasDTO> oficial, IList<VentaUnionLaserDTO> unionLaser)
+        {
+            oficial = oficial ?? new List<ResumenVentasDTO>();
+            unionLaser = unionLaser ?? new List<VentaUnionLaserDTO>();
+            List<ResumenVentasUnionLaserDTO> separado = GestorResumenVentasUnionLaser.Separar(oficial, unionLaser);
+            decimal mayor = 0;
+            string donde = null;
+            int ulMayorQueOficial = 0;
+            for (int i = 0; i < oficial.Count; i++)
+            {
+                ResumenVentasComparativaDTO comparativa = GeneradorPdfResumenVentas.Comparar(oficial[i]);
+                ResumenVentasUnionLaserDTO s = separado[i];
+                decimal diferencia = Math.Max(Math.Abs(s.AnnoActual + s.UnionLaserActual - comparativa.AnnoActual),
+                    Math.Abs(s.AnnoAnterior + s.UnionLaserAnterior - comparativa.AnnoAnterior));
+                if (diferencia > mayor)
+                {
+                    mayor = diferencia;
+                    donde = $"{oficial[i].Vendedor?.Trim()}/{oficial[i].Grupo?.Trim()}";
+                }
+                if ((s.UnionLaserActual > 0 && s.AnnoActual < 0) || (s.UnionLaserAnterior > 0 && s.AnnoAnterior < 0))
+                {
+                    ulMayorQueOficial++;
+                }
+            }
+            var claves = new HashSet<string>(oficial.Select(o => Clave(o.Vendedor, o.Grupo)), StringComparer.OrdinalIgnoreCase);
+            List<VentaUnionLaserDTO> descartadas = unionLaser.Where(u => !claves.Contains(Clave(u.Vendedor, u.Grupo))).ToList();
+
+            string cuadre = mayor == 0
+                ? $"CUADRA: sin UL + UL = oficial en las {oficial.Count} filas por vendedor y grupo."
+                : $"NO CUADRA: la mayor diferencia es de {mayor:N2} € ({donde}).";
+            string ul = unionLaser.Count == 0
+                ? "ATENCIÓN: 0 filas de Unión Láser en todo el periodo: el filtro de familia no casa (o no se ha vendido nada de Unión Láser)."
+                : $"Unión Láser: {unionLaser.Count} filas, {unionLaser.Where(u => !u.Anterior).Sum(u => u.Venta):N2} € este periodo y " +
+                  $"{unionLaser.Where(u => u.Anterior).Sum(u => u.Venta):N2} € el año anterior.";
+            string resto = $" Descartadas por no tener fila en el oficial: {descartadas.Count} ({descartadas.Sum(u => u.Venta):N2} €). " +
+                $"Filas donde UL pasa del oficial (sin UL negativo): {ulMayorQueOficial}.";
+            return cuadre + " " + ul + resto;
+        }
+
+        private static string Clave(string vendedor, string grupo) => (vendedor ?? "").Trim() + "|" + (grupo ?? "").Trim();
+    }
+
+    /// <summary>
+    /// La lista de consultas de hoy (01/12/26), cada una por su camino real y de SOLO LECTURA: cada una abre su contexto con
+    /// <see cref="TIEMPO_ESPERA"/> s de espera y lo cierra SIN SaveChanges. Nada de avisos, correos, campana ni rastro de «ya avisado».
+    /// </summary>
+    public static class CatalogoMedicionConsultas
+    {
+        public const int TIEMPO_ESPERA = 120;
+        private static readonly string[] EMPRESAS = { "1", "3" };
+
+        internal static NVEntities Contexto()
+        {
+            var db = new NVEntities();
+            db.Database.CommandTimeout = TIEMPO_ESPERA;
+            return db;
+        }
+
+        /// <param name="ahora">Hora de Madrid del arranque: el mes anterior y el corte del fin de mes salen de aquí.</param>
+        public static List<ConsultaAMedir> Crear(DateTime ahora)
+        {
+            DateTime hoy = ahora.Date;
+            DateTime mesAnterior = ReglaRetencionFinDeMes.MesAnterior(hoy);
+            DateTime finMesAnterior = mesAnterior.AddMonths(1).AddDays(-1);
+            DateTime primeroDeAnno = new DateTime(finMesAnterior.Year, 1, 1);
+            string nombreMes = $"{mesAnterior:MM/yyyy}";
+            var lista = new List<ConsultaAMedir>();
+
+            // a. Albaranes del mes anterior sin facturar.
+            foreach (string empresa in EMPRESAS)
+            {
+                lista.Add(new ConsultaAMedir
+                {
+                    Nombre = $"a. Albaranes sin facturar de {nombreMes}, empresa {empresa}",
+                    Camino = "LectorAlbaranesSinFacturarEf.Leer y .Nombres",
+                    Ejecutar = () =>
+                    {
+                        using (NVEntities db = Contexto())
+                        {
+                            var lector = new LectorAlbaranesSinFacturarEf(db);
+                            IList<AlbaranSinFacturar> albaranes = lector.Leer(empresa, mesAnterior);
+                            List<string> clientes = albaranes.Select(x => x.Cliente).Distinct().ToList();
+                            IDictionary<string, string> nombres = lector.Nombres(empresa, clientes);
+                            return Task.FromResult(new MedidaConsulta
+                            {
+                                Filas = albaranes.Count,
+                                Detalle = $"{clientes.Count} clientes ({nombres.Count} con nombre), {albaranes.Sum(x => x.Base):N2} € de base."
+                            });
+                        }
+                    }
+                });
+            }
+
+            // b. «Ya avisado» del aviso de albaranes pendientes (solo la lectura).
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "b. «Ya avisado» de los albaranes sin facturar (Modificaciones)",
+                Camino = "AvisoAlbaranesSinFacturarJobsService.YaAvisado",
+                Ejecutar = () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        bool ya = AvisoAlbaranesSinFacturarJobsService.YaAvisado(db, hoy);
+                        return Task.FromResult(new MedidaConsulta { Filas = ya ? 1 : 0, Detalle = ya ? "Hoy ya se había avisado." : "Hoy no se había avisado." });
+                    }
+                }
+            });
+
+            // c. Prepagos huérfanos: la principal y, para un huérfano, los posibles destinos.
+            FilaPrepagoVigilado huerfano = null;
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "c1. Prepagos huérfanos (consulta principal)",
+                Camino = "LectorPrepagosHuerfanosSql.Leer (sin el aviso)",
+                Ejecutar = () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        List<FilaPrepagoVigilado> filas = new LectorPrepagosHuerfanosSql(db).Leer(ReglaPrepagosHuerfanos.DESDE);
+                        List<FilaPrepagoVigilado> huerfanos = filas.Where(f => ReglaPrepagosHuerfanos.Clasificar(f, ahora) != null).ToList();
+                        huerfano = huerfanos.FirstOrDefault(f => ReglaPrepagosHuerfanos.Clasificar(f, ahora) != ReglaPrepagosHuerfanos.CASO_PEDIDO_FACTURADO);
+                        return Task.FromResult(new MedidaConsulta { Filas = filas.Count, Detalle = $"{huerfanos.Count} huérfanos." });
+                    }
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "c2. Prepagos huérfanos: posibles destinos de uno",
+                Camino = "LectorPrepagosHuerfanosSql.PosiblesDestinos",
+                Ejecutar = () =>
+                {
+                    if (huerfano == null)
+                    {
+                        return Task.FromResult(new MedidaConsulta { Detalle = "No hay ningún huérfano (sin facturar): no se ha medido." });
+                    }
+                    using (NVEntities db = Contexto())
+                    {
+                        List<int> destinos = new LectorPrepagosHuerfanosSql(db).PosiblesDestinos(huerfano.Empresa?.Trim(), huerfano.Cliente?.Trim(), huerfano.Pedido);
+                        return Task.FromResult(new MedidaConsulta { Filas = destinos.Count, Detalle = $"Prepago {huerfano.Id} (pedido {huerfano.Pedido})." });
+                    }
+                }
+            });
+
+            // d. Estado de un cobro con tarjeta: el último PagosTPV autorizado.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "d. Estado del último cobro con tarjeta autorizado",
+                Camino = "LectorEstadoCobroTPVEf.LeerPago y .LeerEstado",
+                Ejecutar = async () =>
+                {
+                    int id;
+                    using (NVEntities db = Contexto())
+                    {
+                        string autorizado = Constantes.EstadosPagoTPV.AUTORIZADO;
+                        id = db.PagosTPV.Where(p => p.Estado == autorizado).OrderByDescending(p => p.Id).Select(p => p.Id).FirstOrDefault();
+                    }
+                    if (id == 0)
+                    {
+                        return new MedidaConsulta { Detalle = "No hay ningún PagosTPV autorizado: no se ha medido." };
+                    }
+                    var lector = new LectorEstadoCobroTPVEf(Contexto);
+                    PagoTPV pago = await lector.LeerPago(id).ConfigureAwait(false);
+                    DatosEstadoCobroTPV estado = await lector.LeerEstado(pago).ConfigureAwait(false);
+                    return new MedidaConsulta
+                    {
+                        Filas = estado.Apuntes.Count + estado.Prepagos.Count + estado.PendienteEfectos.Count,
+                        Detalle = $"Pago {id}: {estado.Apuntes.Count} apuntes, {estado.Prepagos.Count} prepagos, {estado.PendienteEfectos.Count} efectos."
+                    };
+                }
+            });
+
+            // e. Resumen de ventas con Unión Láser aparte, y el oficial para contrastar.
+            AgregarResumenVentas(lista, $"{nombreMes}", mesAnterior, finMesAnterior);
+            AgregarResumenVentas(lista, $"{primeroDeAnno:dd/MM/yyyy}-{finMesAnterior:dd/MM/yyyy}", primeroDeAnno, finMesAnterior);
+
+            // f. Vista previa del fin de mes (solo lectura) y g. el cambio de plazos de un grupo en ENSAYO.
+            GrupoPreviaFinDeMes grupoEnsayo = null;
+            foreach (string empresa in EMPRESAS)
+            {
+                lista.Add(new ConsultaAMedir
+                {
+                    Nombre = $"f. Vista previa del fin de mes, empresa {empresa}, corte {hoy:dd/MM/yyyy}",
+                    Camino = "ServicioFacturarFinDeMes.Previa",
+                    Ejecutar = () =>
+                    {
+                        using (NVEntities db = Contexto())
+                        {
+                            PreviaFinDeMes previa = ServicioFinDeMes(db).Previa(new OpcionesFinDeMes { Empresa = empresa, FechaCorte = hoy });
+                            int sinCalcular = previa.Grupos.Count(g => g.PlazoLegal == null || !g.PlazoLegal.Calculable);
+                            if (grupoEnsayo == null)
+                            {
+                                grupoEnsayo = previa.Grupos.FirstOrDefault(g => !string.IsNullOrWhiteSpace(g.PlazosPago));
+                            }
+                            return Task.FromResult(new MedidaConsulta
+                            {
+                                Filas = previa.Grupos.Count,
+                                Detalle = $"{previa.Grupos.Count} grupos: {previa.GruposQueSuperanPlazoLegal?.Cantidad ?? 0} superan los 60 días, " +
+                                    $"{sinCalcular} sin calcular. {previa.Saltados.Count} saltados, {previa.Retenidos?.Count ?? 0} retenidos, " +
+                                    $"{previa.Errores.Count} errores, {previa.Avisos.Count} avisos."
+                            });
+                        }
+                    }
+                });
+            }
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "g. Cambio de plazos de un grupo del fin de mes, en ENSAYO",
+                Camino = "ServicioFacturarFinDeMes.CambiarPlazosGrupo (Ensayo = true, los mismos plazos)",
+                Ejecutar = () =>
+                {
+                    if (grupoEnsayo == null)
+                    {
+                        return Task.FromResult(new MedidaConsulta { Detalle = "La vista previa no ha dado ningún grupo con plazos: no se ha medido." });
+                    }
+                    using (NVEntities db = Contexto())
+                    {
+                        CambioPlazosGrupoFinDeMes cambio = ServicioFinDeMes(db).CambiarPlazosGrupo(new OpcionesCambioPlazosFinDeMes
+                        {
+                            Empresa = grupoEnsayo.Empresa,
+                            FechaCorte = hoy,
+                            Clave = grupoEnsayo.Clave,
+                            Huella = grupoEnsayo.Huella,
+                            PlazosPago = grupoEnsayo.PlazosPago,
+                            FormaPago = null,
+                            Ensayo = true
+                        }, "Sistema (medición de consultas)");
+                        return Task.FromResult(new MedidaConsulta { Filas = cambio.Pedidos.Count, Detalle = $"Grupo {grupoEnsayo.Clave}." });
+                    }
+                }
+            });
+
+            // h. Autorizaciones pendientes (las pendientes no tienen límite de fecha).
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "h. Autorizaciones de pedidos pendientes",
+                Camino = "RepositorioAutorizacionesPedido.Listado (soloPendientes), la consulta de ServicioAutorizacionesPedido.Listado",
+                Ejecutar = async () =>
+                {
+                    var repositorio = new RepositorioAutorizacionesPedido(Contexto);
+                    List<FilaAutorizacionPedido> filas = await repositorio.Listado(hoy.AddDays(-ReglasAutorizacionPedido.DIAS_LISTADO), true).ConfigureAwait(false);
+                    return new MedidaConsulta { Filas = filas?.Count ?? 0 };
+                }
+            });
+
+            return lista;
+        }
+
+        private static void AgregarResumenVentas(List<ConsultaAMedir> lista, string periodo, DateTime desde, DateTime hasta)
+        {
+            List<VentaUnionLaserDTO> unionLaser = null;
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = $"e. Resumen de ventas, solo Unión Láser, {periodo} (solo facturas)",
+                Camino = "InformesService.LeerResumenVentasUnionLaserAsync (GestorResumenVentasUnionLaser.SQL_UNION_LASER)",
+                Ejecutar = async () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        unionLaser = await new InformesService(db).LeerResumenVentasUnionLaserAsync(desde, hasta, true).ConfigureAwait(false);
+                        return new MedidaConsulta
+                        {
+                            Filas = unionLaser.Count,
+                            Detalle = unionLaser.Count == 0 ? "ATENCIÓN: 0 filas de Unión Láser: el filtro de familia no casa." : null
+                        };
+                    }
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = $"e. Resumen de ventas oficial, {periodo} (solo facturas), y contraste",
+                Camino = "InformesService.LeerResumenVentasAsync (prdInformeResumenVentas) y GestorResumenVentasUnionLaser.Separar",
+                Ejecutar = async () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        List<ResumenVentasDTO> oficial = await new InformesService(db).LeerResumenVentasAsync(desde, hasta, true).ConfigureAwait(false);
+                        string contraste = unionLaser == null
+                            ? "Sin contraste: la consulta de Unión Láser ha fallado."
+                            : ContrasteUnionLaser.Frase(oficial, unionLaser);
+                        return new MedidaConsulta { Filas = oficial.Count, Detalle = contraste };
+                    }
+                }
+            });
+        }
+
+        /// <summary>Como lo crea FacturacionRutasController (CrearServicioFinDeMes).</summary>
+        private static ServicioFacturarFinDeMes ServicioFinDeMes(NVEntities db) =>
+            new ServicioFacturarFinDeMes(db, new EstrategiaAgrupacionFinDeMes(db), new MotorAgrupacionPedidos(db), new ServicioFacturas(db));
+    }
+
+    public interface IProgramadorMedicionConsultas
+    {
+        string Programar(DateTime cuandoMadrid, string usuario);
+    }
+
+    public class ProgramadorMedicionConsultasHangfire : IProgramadorMedicionConsultas
+    {
+        public string Programar(DateTime cuandoMadrid, string usuario)
+        {
+            DateTime utc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(cuandoMadrid, DateTimeKind.Unspecified), Startup.ZonaHorariaPeninsular());
+            return BackgroundJob.Schedule(() => MedicionConsultasJobsService.Medir(usuario), new DateTimeOffset(utc, TimeSpan.Zero));
+        }
+    }
+
+    /// <summary>El trabajo de Hangfire (sin reintentos: es una medición, se relanza a mano si hace falta).</summary>
+    public static class MedicionConsultasJobsService
+    {
+        public const string TABLA = "MedicionConsultas";
+        public const string COLA = IndicadoresStock.IndicadoresStockJobsService.COLA;
+        internal const string USUARIO_ELMAH = "Sistema (medición de consultas)";
+        /// <summary>La última medición se busca en Modificaciones de los últimos 30 días (acota la lectura).</summary>
+        internal const int DIAS_ULTIMA = 30;
+
+        internal static DateTime AhoraMadrid() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Startup.ZonaHorariaPeninsular());
+
+        [Queue(COLA)]
+        [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
+        [DisableConcurrentExecution(timeoutInSeconds: 3600)]
+        public static async Task Medir(string usuario)
+        {
+            _ = await Ejecutar(CatalogoMedicionConsultas.Crear(AhoraMadrid()), usuario, AhoraMadrid,
+                ex => ElmahHelper.Log(ex, USUARIO_ELMAH), Guardar).ConfigureAwait(false);
+        }
+
+        /// <summary>Mide, deja UNA entrada en ELMAH con el texto y la guarda. Nunca lanza.</summary>
+        internal static async Task<MedicionConsultasDTO> Ejecutar(IEnumerable<ConsultaAMedir> consultas, string usuario, Func<DateTime> ahora,
+            Action<Exception> registrar, Action<MedicionConsultasDTO> guardar)
+        {
+            MedicionConsultasDTO medicion;
+            try
+            {
+                medicion = await MedidorConsultas.MedirAsync(consultas, ahora, usuario).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception($"{MedidorConsultas.PREFIJO} La medición ha fallado: {ex.Message}", ex));
+                return null;
+            }
+            registrar(new Exception(medicion.Texto));
+            try
+            {
+                guardar(medicion);
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception($"{MedidorConsultas.PREFIJO} No se ha podido guardar la medición en Modificaciones: {ex.Message}", ex));
+            }
+            return medicion;
+        }
+
+        internal static void Guardar(MedicionConsultasDTO medicion)
+        {
+            using (var db = new NVEntities())
+            {
+                _ = db.Modificaciones.Add(new Modificacion
+                {
+                    Tabla = TABLA,
+                    Anterior = $"{medicion.Inicio:yyyy-MM-dd HH:mm}",
+                    Nuevo = JsonConvert.SerializeObject(medicion),
+                    Usuario = "NestoAPI"
+                });
+                _ = db.SaveChanges();
+            }
+        }
+
+        /// <summary>La última medición guardada (null: ninguna en los últimos <see cref="DIAS_ULTIMA"/> días).</summary>
+        public static MedicionConsultasDTO LeerUltima()
+        {
+            using (var db = new NVEntities())
+            {
+                DateTime desde = DateTime.Now.Date.AddDays(-DIAS_ULTIMA);
+                string json = db.Modificaciones
+                    .Where(m => m.Fecha >= desde && m.Tabla == TABLA)
+                    .OrderByDescending(m => m.id)
+                    .Select(m => m.Nuevo)
+                    .FirstOrDefault();
+                return string.IsNullOrWhiteSpace(json) ? null : JsonConvert.DeserializeObject<MedicionConsultasDTO>(json);
+            }
+        }
+    }
+}

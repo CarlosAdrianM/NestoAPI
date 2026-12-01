@@ -102,3 +102,17 @@ Related files:
   token, `RastroLlamadasSinToken.Apuntar` (`Infraestructure/RastroLlamadasSinToken.cs`) deja en ELMAH «[Sin token] {ruta} desde {IP}, User-Agent {…}» como mucho
   UNA vez al día natural por endpoint e IP (`MemoriaRastroSinToken`, en memoria: tras reiniciar el sitio se vuelve a apuntar). IP: X-Forwarded-For o
   UserHostAddress. La respuesta no cambia; nunca lanza. Para cerrarlos: buscar «[Sin token]» en ELMAH unos días y avisar a quien salga.
+
+### Medir de noche las consultas nuevas del día (POST api/Diagnostico/MedirConsultas, 01/12/26)
+- Carlos: «que las lance el servidor de noche». Las consultas nuevas que no se han podido medir contra datos reales (en horario no se recorren tablas
+  grandes) las mide Hangfire fuera de horario. `DiagnosticoController` (Dirección e Informática, `CalidadPedidoPerfectoController.PuedeVer`):
+  `POST api/Diagnostico/MedirConsultas?hora=&ensayo=` programa UN trabajo (`BackgroundJob.Schedule`, cola «indicadores», sin reintentos). Sin `hora`,
+  las 22:30 de hoy (Madrid) o, si ya han pasado, a los 5 minutos; con `hora`, ni pasada, ni en horario (L-V 8-20), ni a más de 7 días. `ensayo=true`
+  no programa nada y devuelve la lista. `GET api/Diagnostico/MedirConsultas/Ultima`: la última guardada (404 si no hay en 30 días).
+- El trabajo (`Infraestructure/Diagnostico/MedicionConsultas.cs`) ejecuta UNA detrás de otra las consultas de `CatalogoMedicionConsultas` por su
+  camino real, cada una con su contexto a 120 s y SIN SaveChanges (nada de avisos, correos, campana ni rastro): albaranes sin facturar del mes anterior
+  (empresas 1 y 3), «ya avisado» de ese aviso, prepagos huérfanos y sus posibles destinos, estado del último cobro TPV autorizado, resumen de ventas
+  con Unión Láser aparte (mes anterior y año, solo facturas) contrastado con el oficial, vista previa del fin de mes (1 y 3), cambio de plazos de un
+  grupo en ENSAYO y autorizaciones pendientes. Mide con `Stopwatch`, cuenta filas y apunta el error de cada una sin parar las demás.
+- Resultado: UNA entrada en ELMAH «[Medición de consultas 01/12/26]» (usuario «Sistema (medición de consultas)») con una línea por consulta, y lo
+  mismo en `Modificaciones` (Tabla «MedicionConsultas», JSON en Nuevo). Para otro día: añadir o cambiar entradas en `CatalogoMedicionConsultas.Crear`.
