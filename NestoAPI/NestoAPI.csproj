@@ -507,6 +507,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Controllers\CalidadAlmacenController.cs" />
+    <Compile Include="Controllers\DiagnosticoController.cs" />
     <Compile Include="Controllers\CalidadEncuestasController.cs" />
     <Compile Include="Controllers\CalidadPedidoPerfectoController.cs" />
     <Compile Include="Infraestructure\Calidad\Almacen\FaltaQueSiEstaba.cs" />
@@ -1881,6 +1882,7 @@
     <Compile Include="Infraestructure\PedidosVenta\ConvertidorPedidoAPlantilla.cs" />
     <Compile Include="Controllers\DireccionesController.cs" />
     <Compile Include="Infraestructure\DiagnosticoBloqueos.cs" />
+    <Compile Include="Infraestructure\Diagnostico\MedicionConsultas.cs" />
     <Compile Include="Infraestructure\CodigosPostales\GestorMantenimientoCodigosPostales.cs" />
     <Compile Include="Infraestructure\Direcciones\CodigoPostal.cs" />
     <Compile Include="Infraestructure\Direcciones\ServicioDireccionesGoogle.cs" />
