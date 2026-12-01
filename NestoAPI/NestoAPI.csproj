@@ -766,6 +766,7 @@
     <Compile Include="Controllers\ParametrosUsuarioController.cs" />
     <Compile Include="Controllers\PedidosCompraController.cs" />
     <Compile Include="Controllers\PedidosVentaController.cs" />
+    <Compile Include="Controllers\PrepagosController.cs" />
     <Compile Include="Controllers\PedidosVentaTransferenciaController.cs" />
     <Compile Include="Controllers\PedidosVentaSolicitudesController.cs" />
     <Compile Include="Controllers\PedidosVentaCondicionesCampanaController.cs" />
@@ -1814,6 +1815,7 @@
     <Compile Include="Infraestructure\Pagos\ToleranciaRedondeoCobro.cs" />
     <Compile Include="Infraestructure\Pagos\IServicioPagos.cs" />
     <Compile Include="Infraestructure\Pagos\ServicioPagos.cs" />
+    <Compile Include="Infraestructure\Pagos\PrepagosHuerfanos.cs" />
     <Compile Include="Infraestructure\Pagos\FirmadorRedsys.cs" />
     <Compile Include="Infraestructure\Pagos\PoliticaPagoCanal.cs" />
     <Compile Include="Infraestructure\Pagos\PoliticaImporteMinimoEfecto.cs" />

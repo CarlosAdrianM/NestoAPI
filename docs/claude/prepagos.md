@@ -42,3 +42,24 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   - **Nesto viejo** y los procedimientos de la BD (`prdAgruparAlbaranesVta` del fin de mes de Nesto viejo, capado #898) mueven líneas sin
     pasar por la API: los cubre solo el vigilante (medida 2).
 - Tests: `PrepagosSiguenLineasTests`.
+
+## Vigilante diario de prepagos huérfanos (medida 2, Carlos/Dirección 01/12/26)
+- Job de Hangfire `prepagos-huerfanos` (`Infraestructure/Pagos/PrepagosHuerfanos.cs`, `VigilantePrepagosHuerfanosJobsService`), de lunes a
+  viernes a las 7:20 y solo los laborables (festivos #779, Algete). Sin reintentos de Hangfire (un reintento duplicaría el correo).
+- LA REGLA (pura, `ReglaPrepagosHuerfanos.Clasificar`): prepago sin facturar, importe ≠ 0, con FechaModificacion o FechaCobro desde el
+  01/11/2026, tocado hace más de 2 horas, y: el pedido NO EXISTE («PedidoNoExiste»), o existe sin ninguna línea viva (−1 a 2) ni de
+  presupuesto: con alguna facturada es «PedidoFacturado» (el pedido está facturado y este prepago no se aplicó, dicho aparte) y si no,
+  «SinLineas». No hay momento real de «pedido recién creado sin líneas»: el POST guarda líneas y prepagos en el mismo SaveChanges y los
+  cobros (app, enlace, financiera) exigen que el pedido exista; las 2 horas son solo prudencia. Un pedido con solo presupuesto (−3) no
+  cuenta (puede convertirse).
+- Consulta barata (`LectorPrepagosHuerfanosSql.SqlLeer`): parte de `Prepagos` sin facturar, LEFT JOIN a su cabecera y OUTER APPLY a las
+  líneas DE ESE pedido por (Empresa, Número), el principio de la clave de LinPedidoVta; sin la columna FechaCobro, solo por
+  FechaModificacion. Posibles destinos (solo de los huérfanos, no de los facturados): hasta 3 pedidos del mismo cliente con líneas vivas, los
+  copiados del huérfano (`PedidoOrigen`) primero y luego los de número más cercano (en «Unir» el destino es el original, normalmente cercano).
+- Aviso UNA vez por prepago (rastro por prepago en `Modificaciones`, Tabla «PrepagosHuerfanos», Anterior «Id:n», Nuevo el resumen): correo a
+  `administracion@` (`Constantes.Correos.CORREO_ADMON`) con pedido, cliente, importe, cuenta, concepto, fecha de cobro (o del apunte),
+  factura del pedido, posibles destinos y QUÉ HACER por caso; y campana a los miembros del grupo Administración del dominio. Sin ninguno
+  nuevo, nada. Si un huérfano se arregla y vuelve a quedarse huérfano, no se repite el aviso (está en el GET).
+- A demanda, solo lectura: `GET api/Prepagos/Huerfanos` (`PrepagosController`, [Authorize]; Administración, Dirección o Informática; 403
+  de usted si no) devuelve TODOS los huérfanos, avisados o no.
+- Tests: `PrepagosHuerfanosTests`.

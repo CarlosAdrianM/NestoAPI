@@ -621,6 +621,9 @@ Related files:
     rastro). Por qué en sombra: la issue pedía estudiarlo antes con Administración (pegas: el prepago se borra con el pedido —la API ya no
     deja borrar un pedido con prepagos, Nesto viejo sí—, y la fecha del banco: ahora va en `FechaCobro`, falta comprobar que
     `prdCrearFacturaVta` la use). Sin script.
+    **NO ENCENDER (Carlos 01/12/26) hasta que estén publicadas las medidas 1 y 2 de `docs/claude/prepagos.md`** (el prepago sigue a las
+    líneas al unir/agrupar y el vigilante diario de prepagos huérfanos): con el interruptor encendido el cobro del enlace deja de ir al
+    extracto y pasa a depender de que el pedido se facture con su prepago.
 - Para Nesto y NestoApp (no cambia nada si no lo mandan): al crear un enlace de pago desde un pedido o eligiendo un pedido, mandar
   `"PedidoRelacionado": 932185` en el cuerpo de `POST api/Pagos` (y enseñar el aviso `PedidoNoGuardado` si vuelve). Nesto hoy manda
   Empresa, Cliente, Importe, Descripcion «Pago pedido N de Nueva Visión», Correo y Movil (`PedidoVentaService.EnviarCobroTarjeta`).
