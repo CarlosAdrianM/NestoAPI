@@ -31,6 +31,14 @@ namespace NestoAPI.Models.Facturas
         /// (algo ha cambiado desde la previa) el grupo no se factura y sale en «Saltados» con el motivo. Lista vacía: 400.
         /// </summary>
         public List<GrupoConfirmadoFinDeMesDTO> GruposConfirmados { get; set; }
+
+        /// <summary>
+        /// Carlos 01/12/26 (opcional, solo al facturar y con GruposConfirmados): las claves de los grupos que superan el plazo legal de
+        /// pago (60 días desde la entrega, Ley 3/2004) y que el usuario ha aceptado facturar igualmente. Un grupo que supera y no está
+        /// aquí no se factura: sale en Saltados con Codigo = PLAZO_LEGAL_SIN_ACEPTAR. Sin GruposConfirmados (Nesto anterior) se ignora:
+        /// se factura y se avisa a Administración igualmente.
+        /// </summary>
+        public List<string> PlazoLegalAceptado { get; set; }
     }
 
     /// <summary>Sugerencia 1522: un grupo de la vista previa que el usuario confirma (copiar Clave y Huella de la previa).</summary>

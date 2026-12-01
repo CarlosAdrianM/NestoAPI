@@ -45,6 +45,27 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         internal Func<string, string, bool> ClienteExigeSuPedido { get; set; } =
             (empresa, cliente) => new Clientes.RepositorioSuPedidoObligatorio().ExigeSincronoSeguro(empresa, cliente);
 
+        /// <summary>Carlos 01/12/26: la fecha de la factura (CrearFactura pasa DateTime.Today a prdCrearFacturaVta). Se fakea en los tests.</summary>
+        internal Func<DateTime> Hoy { get; set; } = () => DateTime.Today;
+
+        /// <summary>Carlos 01/12/26: lecturas (agrupadas) para los vencimientos previstos. Se fakea en los tests.</summary>
+        internal ILectorPlazoLegalFinDeMes LectorPlazoLegal
+        {
+            get => lectorPlazoLegal ?? (lectorPlazoLegal = new LectorPlazoLegalFinDeMesEf(db));
+            set => lectorPlazoLegal = value;
+        }
+        private ILectorPlazoLegalFinDeMes lectorPlazoLegal;
+
+        /// <summary>
+        /// Carlos 01/12/26: encola (Hangfire) el aviso a Administración de las facturas por encima del plazo legal. Se fakea en los
+        /// tests. Lo diferido, siempre por Hangfire.
+        /// </summary>
+        internal Action<AvisoPlazoLegalFinDeMes> EncolarAvisoPlazoLegal { get; set; } =
+            aviso => Hangfire.BackgroundJob.Enqueue(() => AvisadorPlazoLegalFinDeMes.Enviar(aviso));
+
+        internal const string MOTIVO_SIN_CONFIRMACION_PLAZO_LEGAL = "Facturado sin confirmación (versión de Nesto anterior); se ha avisado a Administración.";
+        internal const string AVISO_PLAZO_LEGAL_NO_COMPROBADO = "No se ha podido comprobar el plazo legal de pago (60 días desde la entrega): no se ha comprobado en ningún grupo.";
+
         internal const string MOTIVO_EXCLUIDO = "Excluido al lanzar el fin de mes";
         internal const string MOTIVO_NO_CONFIRMADO = "No estaba entre los grupos confirmados en la vista previa: no se ha facturado.";
         internal const string MOTIVO_CAMBIADO = "Ha cambiado desde la vista previa (pedidos, albaranes, importes o destino): no se ha facturado. Vuelva a sacar la vista previa, revíselo y facture.";
@@ -75,8 +96,15 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     .GroupBy(g => g.Clave.Trim(), StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First().Huella?.Trim(), StringComparer.OrdinalIgnoreCase);
             var clavesVistas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Carlos 01/12/26: solo con el flujo de la vista previa se puede aceptar (o no) el plazo legal.
+            var plazoLegalAceptado = new HashSet<string>(
+                (opciones.PlazoLegalAceptado ?? new List<string>()).Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            var filasPlazoLegal = new List<FilaAvisoPlazoLegal>();
 
-            foreach (GrupoPedidosFinDeMes grupo in estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList())
+            List<GrupoPedidosFinDeMes> grupos = estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList();
+            DatosPlazoLegalFinDeMes datosPlazoLegal = LeerDatosPlazoLegal(opciones.Empresa, grupos, resultado.Avisos);
+            foreach (GrupoPedidosFinDeMes grupo in grupos)
             {
                 List<int> numeros = (grupo.Pedidos ?? new List<CabPedidoVta>()).Select(p => p.Número).ToList();
                 if (!numeros.Any())
@@ -92,7 +120,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 try
                 {
                     // Sugerencia 1522: la MISMA decisión que la vista previa (excluidos, P.O. obligatorio, sin IVA, destino).
-                    plan = Planificar(grupo, opciones);
+                    plan = Planificar(grupo, opciones, datosPlazoLegal);
                     if (plan.MotivoSalto != null)
                     {
                         Saltar(resultado.Saltados, grupo, numeros, plan.MotivoSalto);
@@ -109,6 +137,24 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                             Saltar(resultado.Saltados, grupo, numeros, motivoConfirmacion);
                             continue;
                         }
+                    }
+
+                    // Carlos 01/12/26 (Ley 3/2004): por encima de 60 días desde la entrega, solo si el usuario lo ha aceptado en la
+                    // vista previa. Sin GruposConfirmados (Nesto anterior, que no puede confirmar nada) se factura y se avisa igual.
+                    PlazoLegalPago plazoLegal = plan.PlazoLegal;
+                    bool superaPlazoLegal = plazoLegal?.Supera == true;
+                    bool plazoLegalConfirmado = false;
+                    if (superaPlazoLegal && confirmados != null)
+                    {
+                        if (!plazoLegalAceptado.Contains(grupo.Clave))
+                        {
+                            plan.DeshacerContacto();
+                            Saltar(resultado.Saltados, grupo, numeros,
+                                plazoLegal.Texto + " No se ha facturado: para facturarlo igualmente, acéptelo al confirmar la vista previa.",
+                                ReglaPlazoLegalPago.CODIGO_SIN_ACEPTAR, plazoLegal);
+                            continue;
+                        }
+                        plazoLegalConfirmado = true;
                     }
 
                     destino = plan.Destino;
@@ -155,7 +201,20 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                             PedidoDestino = destino.Número,
                             Contacto = destino.Contacto?.Trim(),
                             PedidosReunidos = numeros,
-                            LineasMovidas = lineasMovidas.Select(l => l.Nº_Orden).ToList()
+                            LineasMovidas = lineasMovidas.Select(l => l.Nº_Orden).ToList(),
+                            // Carlos 01/12/26: rastro de la factura por encima del plazo legal y de cómo se aceptó (null si no supera).
+                            PlazoLegal = superaPlazoLegal
+                                ? new
+                                {
+                                    plazoLegal.Dias,
+                                    plazoLegal.DiasDeExceso,
+                                    plazoLegal.AlbaranMasAntiguo,
+                                    FechaEntregaMasAntigua = plazoLegal.FechaEntregaMasAntigua?.ToString("yyyy-MM-dd"),
+                                    UltimoVencimiento = plazoLegal.UltimoVencimiento?.ToString("yyyy-MM-dd"),
+                                    plazoLegal.PlazosPago,
+                                    Aceptado = plazoLegalConfirmado ? "Aceptado en la vista previa" : "Sin confirmación (versión de Nesto anterior)"
+                                }
+                                : null
                         }),
                         Usuario = usuario
                     });
@@ -199,8 +258,34 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         PedidosReunidos = numeros,
                         LineasMovidas = lineasMovidas.Count,
                         NumeroFactura = factura.NumeroFactura,
-                        Aviso = aviso
+                        Aviso = aviso,
+                        PlazoLegal = plazoLegal
                     });
+
+                    if (superaPlazoLegal)
+                    {
+                        filasPlazoLegal.Add(new FilaAvisoPlazoLegal
+                        {
+                            Empresa = factura.Empresa ?? grupo.Empresa,
+                            Cliente = grupo.Cliente,
+                            Contacto = destino.Contacto?.Trim(),
+                            Factura = factura.NumeroFactura?.Trim(),
+                            AlbaranMasAntiguo = plazoLegal.AlbaranMasAntiguo,
+                            FechaEntregaMasAntigua = plazoLegal.FechaEntregaMasAntigua,
+                            UltimoVencimiento = plazoLegal.UltimoVencimiento,
+                            Dias = plazoLegal.Dias,
+                            DiasDeExceso = plazoLegal.DiasDeExceso,
+                            PlazosPago = plazoLegal.PlazosPago,
+                            FormaPago = plazoLegal.FormaPago,
+                            Confirmado = plazoLegalConfirmado,
+                            AceptadoPor = usuario,
+                            AceptadoEl = DateTime.Now
+                        });
+                        if (!plazoLegalConfirmado)
+                        {
+                            resultado.Avisos.Add($"Factura {factura.NumeroFactura?.Trim()}: {plazoLegal.Texto} {MOTIVO_SIN_CONFIRMACION_PLAZO_LEGAL}");
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -238,7 +323,117 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 }
             }
 
+            AvisarPlazoLegal(opciones, fechaCorte, usuario, filasPlazoLegal);
             return resultado;
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26: UN aviso resumen a Administración (correo y campana, por Hangfire) con las facturas por encima del plazo
+        /// legal. Nunca rompe la facturación: si falla, ELMAH.
+        /// </summary>
+        private void AvisarPlazoLegal(OpcionesFinDeMes opciones, DateTime fechaCorte, string usuario, List<FilaAvisoPlazoLegal> filas)
+        {
+            if (!filas.Any())
+            {
+                return;
+            }
+            try
+            {
+                PonerNombres(filas);
+                EncolarAvisoPlazoLegal(new AvisoPlazoLegalFinDeMes
+                {
+                    Empresa = opciones.Empresa,
+                    FechaCorte = fechaCorte,
+                    Usuario = usuario,
+                    Facturas = filas
+                });
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, plazo legal] No se ha podido encolar el aviso a Administración de {filas.Count} facturas por encima de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días ({string.Join(", ", filas.Select(f => f.Factura))}): {ex.Message}", ex));
+            }
+        }
+
+        /// <summary>Los nombres de las fichas, en una sola consulta (si falla, el aviso sale sin ellos).</summary>
+        private void PonerNombres(List<FilaAvisoPlazoLegal> filas)
+        {
+            try
+            {
+                string empresa = filas[0].Empresa;
+                List<string> clientes = filas.Select(f => f.Cliente).Distinct().ToList();
+                var fichas = db.Clientes
+                    .Where(c => c.Empresa == empresa && clientes.Contains(c.Nº_Cliente))
+                    .Select(c => new { c.Nº_Cliente, c.Contacto, c.Nombre })
+                    .ToList();
+                foreach (FilaAvisoPlazoLegal fila in filas)
+                {
+                    fila.Nombre = fichas.FirstOrDefault(c => string.Equals(c.Nº_Cliente?.Trim(), fila.Cliente, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(c.Contacto?.Trim(), fila.Contacto, StringComparison.OrdinalIgnoreCase))?.Nombre?.Trim();
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, plazo legal] No se han podido leer los nombres para el aviso: {ex.Message}", ex));
+            }
+        }
+
+        /// <summary>Carlos 01/12/26: las lecturas de todos los grupos de una vez. Si fallan, null (no se comprueba) y un aviso.</summary>
+        private DatosPlazoLegalFinDeMes LeerDatosPlazoLegal(string empresa, List<GrupoPedidosFinDeMes> grupos, IList<string> avisos)
+        {
+            try
+            {
+                List<CabPedidoVta> pedidos = grupos.SelectMany(g => g.Pedidos ?? new List<CabPedidoVta>()).ToList();
+                if (!pedidos.Any())
+                {
+                    return new DatosPlazoLegalFinDeMes();
+                }
+                return LectorPlazoLegal.Leer(empresa,
+                    grupos.Select(g => g.Cliente).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                    pedidos.Select(p => p.Número).Distinct().ToList());
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, plazo legal] No se han podido leer los plazos de pago para comprobar el plazo legal: {ex.Message}", ex));
+                avisos.Add(AVISO_PLAZO_LEGAL_NO_COMPROBADO);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26: el plazo legal de la factura que saldría del grupo: los albaranes que entran y los vencimientos previstos
+        /// (<see cref="CalculadoraVencimientosPrevistos"/>, con la forma y plazos de pago del destino y la fecha de hoy). Nunca lanza.
+        /// </summary>
+        private PlazoLegalPago CalcularPlazoLegal(PlanGrupo plan, DateTime fechaCorte, DatosPlazoLegalFinDeMes datos)
+        {
+            GrupoPedidosFinDeMes grupo = plan.Grupo;
+            CabPedidoVta destino = plan.Destino;
+            try
+            {
+                List<LinPedidoVta> lineas = grupo.Pedidos
+                    .SelectMany(p => (p.LinPedidoVtas ?? new List<LinPedidoVta>()).Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte)))
+                    .ToList();
+                List<AlbaranEntregado> albaranes = lineas
+                    .Where(l => l.Fecha_Albarán.HasValue)
+                    .Select(l => new AlbaranEntregado { Albaran = l.Nº_Albarán, Fecha = l.Fecha_Albarán.Value })
+                    .ToList();
+                DateTime hoy = Hoy().Date;
+                List<DateTime> vencimientos = null;
+                if (datos != null)
+                {
+                    string contactoCobro = string.IsNullOrWhiteSpace(destino.ContactoCobro) ? destino.Contacto : destino.ContactoCobro;
+                    _ = datos.Plazos.TryGetValue((destino.PlazosPago ?? string.Empty).Trim(), out DatosPlazosPago plazos);
+                    _ = datos.DiasPago.TryGetValue(DatosPlazoLegalFinDeMes.ClaveDiasPago(grupo.Cliente, contactoCobro), out List<int> diasPago);
+                    _ = datos.Efectos.TryGetValue(destino.Número, out List<EfectoPrevisto> efectos);
+                    vencimientos = CalculadoraVencimientosPrevistos.Calcular(grupo.Empresa, hoy, plazos, destino.FijarPrimerVto,
+                        destino.Primer_Vencimiento, diasPago, lineas.Sum(l => l.Total), efectos);
+                }
+                return ReglaPlazoLegalPago.Evaluar(grupo.Cliente, destino.Contacto, albaranes, vencimientos, hoy, destino.PlazosPago, destino.Forma_Pago);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, plazo legal] No se ha podido calcular el plazo legal del grupo {grupo.Clave}: {ex.Message}", ex));
+                return ReglaPlazoLegalPago.Evaluar(grupo.Cliente, destino?.Contacto, null, null, Hoy().Date, destino?.PlazosPago, destino?.Forma_Pago);
+            }
         }
 
         public PreviaFinDeMes Previa(OpcionesFinDeMes opciones)
@@ -255,7 +450,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 previa.Avisos.Add(avisoPreferencias);
             }
 
-            foreach (GrupoPedidosFinDeMes grupo in estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList())
+            List<GrupoPedidosFinDeMes> grupos = estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList();
+            DatosPlazoLegalFinDeMes datosPlazoLegal = LeerDatosPlazoLegal(opciones.Empresa, grupos, previa.Avisos);
+            foreach (GrupoPedidosFinDeMes grupo in grupos)
             {
                 List<int> numeros = (grupo.Pedidos ?? new List<CabPedidoVta>()).Select(p => p.Número).ToList();
                 if (!numeros.Any())
@@ -265,7 +462,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 PlanGrupo plan = null;
                 try
                 {
-                    plan = Planificar(grupo, opciones);
+                    plan = Planificar(grupo, opciones, datosPlazoLegal);
                     if (plan.MotivoSalto != null)
                     {
                         Saltar(previa.Saltados, grupo, numeros, plan.MotivoSalto);
@@ -309,6 +506,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
             previa.BaseImponible = previa.Grupos.Sum(g => g.BaseImponible);
             previa.Total = previa.Grupos.Sum(g => g.Total);
+            List<string> superan = previa.Grupos.Where(g => g.PlazoLegal?.Supera == true).Select(g => g.Clave).ToList();
+            previa.GruposQueSuperanPlazoLegal = new ResumenPlazoLegalFinDeMes { Cantidad = superan.Count, Claves = superan };
             return previa;
         }
 
@@ -316,7 +515,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         /// Sugerencia 1522: lo que se decide de un grupo ANTES de tocar nada, común a la previa y a la ejecución. Puede cambiar en
         /// memoria el contacto del destino (cliente que junta sus contactos: el principal); <see cref="PlanGrupo.DeshacerContacto"/> lo deshace.
         /// </summary>
-        private PlanGrupo Planificar(GrupoPedidosFinDeMes grupo, OpcionesFinDeMes opciones)
+        private PlanGrupo Planificar(GrupoPedidosFinDeMes grupo, OpcionesFinDeMes opciones, DatosPlazoLegalFinDeMes datosPlazoLegal)
         {
             DateTime fechaCorte = opciones.FechaCorte.Date;
             var plan = new PlanGrupo { Grupo = grupo };
@@ -365,6 +564,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             plan.DestinoConPendientes = (plan.Destino.LinPedidoVtas ?? new List<LinPedidoVta>())
                 .Any(l => l.Estado == Constantes.EstadosLineaVenta.PENDIENTE || l.Estado == Constantes.EstadosLineaVenta.EN_CURSO);
             plan.Huella = CalcularHuella(grupo, plan.Destino, fechaCorte);
+            plan.PlazoLegal = CalcularPlazoLegal(plan, fechaCorte, datosPlazoLegal);
             return plan;
         }
 
@@ -458,6 +658,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             {
                 avisos.Add($"No se encuentra la ficha {grupo.Cliente}/{contactoFactura}.");
             }
+            resumen.PlazoLegal = plan.PlazoLegal;
+            if (plan.PlazoLegal?.Supera == true)
+            {
+                avisos.Add(plan.PlazoLegal.Texto);
+            }
             resumen.Aviso = avisos.Any() ? string.Join(" ", avisos) : null;
             return resumen;
         }
@@ -485,6 +690,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             public List<LinPedidoVta> LineasMovidas { get; set; } = new List<LinPedidoVta>();
             public bool DestinoConPendientes { get; set; }
             public string Huella { get; set; }
+            /// <summary>Carlos 01/12/26: el plazo legal de pago de la factura que saldría.</summary>
+            public PlazoLegalPago PlazoLegal { get; set; }
 
             public void DeshacerContacto()
             {
@@ -495,7 +702,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             }
         }
 
-        private static void Saltar(IList<ClienteFinDeMesSaltado> saltados, GrupoPedidosFinDeMes grupo, List<int> numeros, string motivo)
+        private static void Saltar(IList<ClienteFinDeMesSaltado> saltados, GrupoPedidosFinDeMes grupo, List<int> numeros, string motivo,
+            string codigo = null, PlazoLegalPago plazoLegal = null)
         {
             saltados.Add(new ClienteFinDeMesSaltado
             {
@@ -504,7 +712,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 Contacto = grupo.Contacto,
                 Clave = grupo.Clave,
                 Pedidos = numeros,
-                Motivo = motivo
+                Motivo = motivo,
+                Codigo = codigo,
+                PlazoLegal = plazoLegal
             });
         }
 

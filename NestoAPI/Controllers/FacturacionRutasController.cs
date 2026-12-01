@@ -639,7 +639,9 @@ namespace NestoAPI.Controllers
         /// <remarks>
         /// PERMISOS REQUERIDOS: Administración, Facturación, Dirección o Informática. Detrás de Facturacion:FinDeMesPorApi (apagado: 400).
         /// Body: { Empresa, FechaCorte (yyyy-MM-dd; por defecto HOY: entran todos los albaranes, no puede haberlos con fecha futura), Cliente?, Contacto?,
-        /// ClientesExcluidos? (lista), GruposConfirmados? ([{Clave, Huella}] de la vista previa) }.
+        /// ClientesExcluidos? (lista), GruposConfirmados? ([{Clave, Huella}] de la vista previa), PlazoLegalAceptado? (claves de los
+        /// grupos que superan los 60 días desde la entrega, Ley 3/2004, y se aceptan; sin aceptar → Saltados con Codigo
+        /// PLAZO_LEGAL_SIN_ACEPTAR) }. Las facturas por encima del plazo legal se avisan a Administración (correo y campana).
         /// </remarks>
         [HttpPost]
         [Route("FinDeMes")]
@@ -855,7 +857,9 @@ namespace NestoAPI.Controllers
                 Cliente = cliente,
                 Contacto = contacto,
                 ClientesExcluidos = excluidos,
-                GruposConfirmados = facturar ? request.GruposConfirmados : null
+                GruposConfirmados = facturar ? request.GruposConfirmados : null,
+                // Carlos 01/12/26: solo cuenta con GruposConfirmados (el servicio lo ignora sin ellos).
+                PlazoLegalAceptado = facturar ? request.PlazoLegalAceptado : null
             };
             return null;
         }

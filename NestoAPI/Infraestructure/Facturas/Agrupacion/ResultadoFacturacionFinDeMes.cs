@@ -1,4 +1,4 @@
-using NestoAPI.Models.Facturas;
+﻿using NestoAPI.Models.Facturas;
 using System;
 using System.Collections.Generic;
 
@@ -17,6 +17,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public IList<string> ClientesExcluidos { get; set; } = new List<string>();
         /// <summary>Solo al facturar: null = sin comprobar; con lista, solo esos grupos y con la misma huella.</summary>
         public IList<GrupoConfirmadoFinDeMesDTO> GruposConfirmados { get; set; }
+        /// <summary>
+        /// Carlos 01/12/26 (solo al facturar): claves de los grupos que superan el plazo legal de pago (60 días) y el usuario ha
+        /// aceptado facturar igualmente. Solo cuenta con <see cref="GruposConfirmados"/>.
+        /// </summary>
+        public IList<string> PlazoLegalAceptado { get; set; }
     }
 
     /// <summary>
@@ -48,6 +53,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public string NumeroFactura { get; set; }
         /// <summary>Algo que revisar aunque la factura esté hecha (o null).</summary>
         public string Aviso { get; set; }
+        /// <summary>Carlos 01/12/26: el plazo legal de pago (Ley 3/2004) de esta factura (null si no se ha podido mirar).</summary>
+        public PlazoLegalPago PlazoLegal { get; set; }
     }
 
     public class ClienteFinDeMesSaltado
@@ -60,6 +67,10 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public string Clave { get; set; }
         public IList<int> Pedidos { get; set; } = new List<int>();
         public string Motivo { get; set; }
+        /// <summary>Carlos 01/12/26: código del salto, si lo tiene (PLAZO_LEGAL_SIN_ACEPTAR); null en los demás.</summary>
+        public string Codigo { get; set; }
+        /// <summary>Carlos 01/12/26: el plazo legal del grupo cuando se salta por él (Codigo = PLAZO_LEGAL_SIN_ACEPTAR).</summary>
+        public PlazoLegalPago PlazoLegal { get; set; }
     }
 
     public class ErrorFinDeMes
@@ -91,6 +102,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public IList<string> Avisos { get; } = new List<string>();
         public decimal BaseImponible { get; set; }
         public decimal Total { get; set; }
+        /// <summary>
+        /// Carlos 01/12/26: cuántos grupos superan el plazo legal de pago (60 días desde la entrega) y sus claves. Para facturarlos hay
+        /// que mandar sus claves en PlazoLegalAceptado (además de en GruposConfirmados).
+        /// </summary>
+        public ResumenPlazoLegalFinDeMes GruposQueSuperanPlazoLegal { get; set; } = new ResumenPlazoLegalFinDeMes();
     }
 
     public class GrupoPreviaFinDeMes
@@ -123,6 +139,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public string Provincia { get; set; }
         /// <summary>Algo que revisar (o null).</summary>
         public string Aviso { get; set; }
+        /// <summary>
+        /// Carlos 01/12/26: el plazo legal de pago (Ley 3/2004): albarán más antiguo, último vencimiento previsto, días, exceso, si
+        /// supera y el texto para el usuario. Si Supera, hay que pedir confirmación y mandar la Clave en PlazoLegalAceptado.
+        /// </summary>
+        public PlazoLegalPago PlazoLegal { get; set; }
     }
 
     public class PedidoPreviaFinDeMes

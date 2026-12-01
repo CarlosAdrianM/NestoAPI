@@ -327,6 +327,51 @@ Related files:
 - Respuesta (aditivo): `Facturas/Saltados/Errores` llevan `Contacto` y `Clave`; `Avisos`. Nesto 1.10.69.0 sigue funcionando sin cambios (con el
   nuevo defecto). Pendiente la gemela de Nesto (previa en «Facturar fin de mes», casilla en la ficha, lista de excluidos).
 
+### Fin de mes: plazo legal de pago de 60 días desde la entrega (Ley 3/2004, Carlos 01/12/26)
+- Por qué: la Ley 3/2004 de morosidad (art. 4) no deja pasar de 60 días naturales desde la entrega, ni por acuerdo. El fin de mes junta
+  albaranes de todo el mes y admite cualquier plazo de pago pactado. Carlos: se sigue permitiendo, pero hay que calcular el máximo legal y, si se
+  supera, que el usuario lo confirme y que Administración sepa (correo y campana) que financiamos por encima del límite.
+- LA REGLA (pura) `ReglaPlazoLegalPago.Evaluar` (`Infraestructure/Facturas/ReglaPlazoLegalPago.cs`; `DIAS_MAXIMOS_LEGALES = 60`): CRITERIO
+  PRUDENTE, del albarán MÁS ANTIGUO de la factura (las líneas que entran, `Fecha_Albarán`) al ÚLTIMO vencimiento. La ley, para facturas
+  agrupadas en periodos de hasta 15 días, cuenta desde la mitad del periodo, pero el fin de mes agrupa un mes entero. `Dias` = días naturales,
+  `Supera` = Dias > 60 (60 justo no), `DiasDeExceso` = Dias − 60. Contado (`CONTADO`, `CR`, `PRE`) y vencimientos que no pasan de la fecha de
+  la factura nunca superan. Sin albaranes con fecha o sin vencimientos calculables: `Calculable` = false, no supera (no bloquea). Texto: «El
+  cliente 12345/0 pagaría a 78 días de la entrega más antigua (albarán 732380 del 03/11/2026, último vencimiento 20/01/2027): supera en 18 días
+  el máximo legal de 60 días desde la entrega (Ley 3/2004).».
+- Vencimientos previstos SIN crear la factura: `CalculadoraVencimientosPrevistos` (mismo fichero, pura) REIMPLEMENTA lo que hace
+  `prdCrearFacturaVta` (en C# no había equivalente: `GestorFacturas.CalcularVencimientos` es el de la proforma, sin días de pago):
+  (1) efectos a mano del pedido destino (`EfectosPedidoVenta`) si suman el total de lo que entra; (2) si no, primer vencimiento: con
+  `FijarPrimerVto` o en las empresas 2, 5 y 6, el «Primer vencimiento» del pedido; si no, fecha de la factura (HOY: CrearFactura pasa
+  `DateTime.Today`) + DíasPrimerPlazo + MesesPrimerPlazo ajustado a los días de pago (como `PedidosVentaController` al crear el pedido; el
+  procedimiento usa `prdCalcularFechaPrimerVto`, cuyo código no está en el repo); los siguientes, sumando MesesEntrePlazos y luego
+  DíasEntrePlazos al anterior (con «señal», el segundo en la fecha del primero) y ajustando cada uno a los días de pago del contacto de cobro
+  (`DíasPagoClientes`: el primer día de pago no anterior en el mes, si no el primero del siguiente; un 31 en un mes de 30 = el último;
+  reimplementa `prdAjustarDíasPagoCliente`, tampoco en el repo). RIESGO: si esos dos procedimientos hacen algo más (orden días/meses del primer
+  plazo, vacaciones…), la fecha prevista puede diferir unos días de la real.
+- Lecturas agrupadas (`LectorPlazoLegalFinDeMesEf`, sin seguimiento): UNA vez por fin de mes, plazos de pago de la empresa, días de pago de los
+  clientes de todos los grupos y efectos a mano de todos los pedidos (en trozos de 500). Si fallan: ELMAH, ningún grupo se comprueba y aviso
+  «No se ha podido comprobar el plazo legal de pago…» en `Avisos`.
+- Contrato para la pantalla de Nesto (todo ADITIVO; Nesto 1.10.70.0 sigue igual):
+  - `POST …/FinDeMes/Previa` → cada `Grupos[i].PlazoLegal` {Calculable, Supera, DiasMaximos, AlbaranMasAntiguo, FechaEntregaMasAntigua,
+    UltimoVencimiento, Dias, DiasDeExceso, Vencimientos[], FormaPago, PlazosPago, Texto} (si supera, el Texto también va en `Aviso`) y
+    `GruposQueSuperanPlazoLegal` {Cantidad, Claves[], DiasMaximos}. La pantalla debe pedir confirmación de esos grupos (enseñando el Texto).
+  - `POST …/FinDeMes` con `GruposConfirmados` y `PlazoLegalAceptado` = [Clave…] (las mismas claves): un grupo que supera y NO está en
+    `PlazoLegalAceptado` no se factura y sale en `Saltados` con `Codigo` = `PLAZO_LEGAL_SIN_ACEPTAR`, `PlazoLegal` y Motivo = Texto + «No se ha
+    facturado: para facturarlo igualmente, acéptelo al confirmar la vista previa.»; el resto se factura. Los aceptados se facturan normal.
+  - SIN `GruposConfirmados` (Nesto 1.10.70.0, que no puede confirmar): se factura como antes; por cada factura que supera, un aviso en `Avisos`
+    «Factura X: {Texto} Facturado sin confirmación (versión de Nesto anterior); se ha avisado a Administración.» y entra en el aviso.
+    Sin `GruposConfirmados`, `PlazoLegalAceptado` se ignora.
+  - `Facturas[i].PlazoLegal` con el mismo bloque (o null).
+- Aviso a Administración: si se ha facturado algo por encima, UN aviso resumen encolado con Hangfire (`AvisadorPlazoLegalFinDeMes.Enviar`, sin
+  reintentos): correo de `nesto@nuevavision.es` («Nesto - Nueva Visión», remitente de los avisos internos) a `Constantes.Correos.CORREO_ADMON`,
+  asunto «Fin de mes: N facturas por encima del plazo legal de pago (60 días)», tabla con cliente/contacto, nombre, factura, albarán más antiguo
+  y fecha, último vencimiento, días, exceso, plazos (y forma) de pago, quién lo aceptó y cuándo (o «facturado sin confirmación»); y la campana
+  de Nesto (`GuardarEnBuzonDeUsuario`, tipo `FinDeMesPlazoLegal`) a cada miembro directo del grupo Administración del dominio
+  (`MiembrosGrupoDominio`). Un fallo al encolar o al avisar va a ELMAH y no rompe la facturación.
+- Rastro: en la fila de `Modificaciones` del fin de mes (Tabla «Pedidos»), `Nuevo.PlazoLegal` {Dias, DiasDeExceso, AlbaranMasAntiguo,
+  FechaEntregaMasAntigua, UltimoVencimiento, PlazosPago, Aceptado «Aceptado en la vista previa» | «Sin confirmación (versión de Nesto
+  anterior)»} (null si no supera). Sin tablas ni scripts nuevos.
+
 ### Facturar «Al completar el pedido» con líneas sin albarán: el mensaje habla del modo de facturación (NestoAPI#915, 01/12/26)
 - prdCrearFacturaVta no factura un pedido con `MantenerJunto` = 1 (modo de facturación 2, «Al completar el pedido») con líneas en estado < 2 y lo
   dice con «[WARNING] No se puede facturar porque tiene marcado el servir junto y hay líneas que no tienen el albarán creado». Engañoso: «Servir

@@ -1240,6 +1240,7 @@
     <Compile Include="Infraestructure\Facturas\Agrupacion\MotorAgrupacionPedidos.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ReglaPOAgrupacion.cs" />
     <Compile Include="Infraestructure\Facturas\POEntera.cs" />
+    <Compile Include="Infraestructure\Facturas\ReglaPlazoLegalPago.cs" />
     <Compile Include="Infraestructure\Facturas\ReglaBloqueoModoFacturacion.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\IPersistenciaMovimientoLineas.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\PersistenciaMovimientoLineasSql.cs" />
@@ -1257,6 +1258,7 @@
     <Compile Include="Infraestructure\Facturas\Agrupacion\ResultadoFacturacionFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\IServicioFacturarFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ServicioFacturarFinDeMes.cs" />
+    <Compile Include="Infraestructure\Facturas\Agrupacion\PlazoLegalFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\InterruptorFinDeMesPorApi.cs" />
     <Compile Include="Models\Facturas\FacturarFinDeMesRequestDTO.cs" />
     <Compile Include="Infraestructure\GestorPrecios.cs" />

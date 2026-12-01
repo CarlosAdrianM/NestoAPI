@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -195,6 +196,21 @@ namespace NestoAPI.Tests.Controllers
             });
 
             A.CallTo(() => servicioFinDeMes.Facturar(A<OpcionesFinDeMes>.That.Matches(o => o.GruposConfirmados.Count == 1), A<string>._))
+                .MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task FinDeMes_PlazoLegalAceptado_LoPasaAlServicio()
+        {
+            FacturacionRutasController controller = Controlador(Constantes.GruposSeguridad.ADMINISTRACION);
+
+            _ = await controller.FacturarFinDeMes(new FacturarFinDeMesRequestDTO
+            {
+                GruposConfirmados = new List<GrupoConfirmadoFinDeMesDTO> { new GrupoConfirmadoFinDeMesDTO { Clave = "1|2341|0|G21", Huella = "abc" } },
+                PlazoLegalAceptado = new List<string> { "1|2341|0|G21" }
+            });
+
+            A.CallTo(() => servicioFinDeMes.Facturar(A<OpcionesFinDeMes>.That.Matches(o => o.PlazoLegalAceptado.Single() == "1|2341|0|G21"), A<string>._))
                 .MustHaveHappenedOnceExactly();
         }
 
