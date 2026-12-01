@@ -48,6 +48,28 @@ namespace NestoAPI.Models.Facturas
         public string Huella { get; set; }
     }
 
+    /// <summary>
+    /// Carlos 01/12/26 (Facturación): body de PUT api/FacturacionRutas/FinDeMes/Grupos/Plazos. Cambia la forma y los plazos de pago
+    /// de TODOS los pedidos del grupo de la vista previa.
+    /// </summary>
+    public class CambiarPlazosGrupoFinDeMesRequestDTO
+    {
+        /// <summary>Por defecto, la empresa por defecto.</summary>
+        public string Empresa { get; set; }
+        /// <summary>yyyy-MM-dd, la MISMA de la vista previa (por defecto hoy, como en la previa).</summary>
+        public string FechaCorte { get; set; }
+        /// <summary>La Clave del grupo en la vista previa.</summary>
+        public string Clave { get; set; }
+        /// <summary>La Huella del grupo en la vista previa: si no coincide, 409.</summary>
+        public string Huella { get; set; }
+        /// <summary>Opcional: null o vacía = no cambia la forma de pago.</summary>
+        public string FormaPago { get; set; }
+        /// <summary>Obligatorio.</summary>
+        public string PlazosPago { get; set; }
+        /// <summary>true = no escribe nada: devuelve cómo quedaría el grupo (sobre todo su PlazoLegal).</summary>
+        public bool Ensayo { get; set; }
+    }
+
     /// <summary>Sugerencia 1522: body de PUT api/FacturacionRutas/FinDeMes/Clientes/{cliente}.</summary>
     public class ClienteFinDeMesRequestDTO
     {

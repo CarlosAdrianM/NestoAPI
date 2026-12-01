@@ -324,6 +324,59 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(HttpStatusCode.Forbidden, ((StatusCodeResult)resultado).StatusCode);
         }
 
+        // ----- Carlos 01/12/26: PUT FinDeMes/Grupos/Plazos -----
+
+        [TestMethod]
+        public void PutPlazosGrupo_Almacen_Retorna403()
+        {
+            var resultado = Controlador(Constantes.GruposSeguridad.ALMACEN).PutPlazosGrupoFinDeMes(new CambiarPlazosGrupoFinDeMesRequestDTO { Clave = "1|2341|0|G21", PlazosPago = "60D" });
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, ((StatusCodeResult)resultado).StatusCode);
+            A.CallTo(() => servicioFinDeMes.CambiarPlazosGrupo(A<OpcionesCambioPlazosFinDeMes>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void PutPlazosGrupo_PasaLosParametrosConLaFechaDeCorteDeHoy()
+        {
+            A.CallTo(() => servicioFinDeMes.CambiarPlazosGrupo(A<OpcionesCambioPlazosFinDeMes>._, A<string>._)).Returns(new CambioPlazosGrupoFinDeMes());
+
+            var resultado = Controlador(Constantes.GruposSeguridad.FACTURACION).PutPlazosGrupoFinDeMes(new CambiarPlazosGrupoFinDeMesRequestDTO
+            {
+                Clave = " 1|2341|0|G21 ",
+                Huella = "abc",
+                FormaPago = " ",
+                PlazosPago = " 60D ",
+                Ensayo = true
+            });
+
+            Assert.IsInstanceOfType(resultado, typeof(OkNegotiatedContentResult<CambioPlazosGrupoFinDeMes>));
+            A.CallTo(() => servicioFinDeMes.CambiarPlazosGrupo(A<OpcionesCambioPlazosFinDeMes>.That.Matches(o =>
+                    o.Empresa == "1" && o.FechaCorte == new DateTime(2026, 11, 3) && o.Clave == "1|2341|0|G21" && o.Huella == "abc"
+                    && o.FormaPago == null && o.PlazosPago == "60D" && o.Ensayo), "NUEVAVISION\\Test"))
+                .MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void PutPlazosGrupo_GrupoCambiado_409ConElMensaje()
+        {
+            A.CallTo(() => servicioFinDeMes.CambiarPlazosGrupo(A<OpcionesCambioPlazosFinDeMes>._, A<string>._))
+                .Throws(new NestoAPI.Infraestructure.Exceptions.NestoBusinessException("cambiado") { StatusCode = HttpStatusCode.Conflict });
+
+            var resultado = Controlador(Constantes.GruposSeguridad.FACTURACION).PutPlazosGrupoFinDeMes(new CambiarPlazosGrupoFinDeMesRequestDTO { Clave = "1|2341|0|G21", PlazosPago = "60D" });
+
+            var contenido = (NegotiatedContentResult<string>)resultado;
+            Assert.AreEqual(HttpStatusCode.Conflict, contenido.StatusCode);
+            Assert.AreEqual("cambiado", contenido.Content);
+        }
+
+        [TestMethod]
+        public void PutPlazosGrupo_SinPlazos_400()
+        {
+            var resultado = Controlador(Constantes.GruposSeguridad.FACTURACION).PutPlazosGrupoFinDeMes(new CambiarPlazosGrupoFinDeMesRequestDTO { Clave = "1|2341|0|G21" });
+
+            Assert.IsInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
+        }
+
         private FacturacionRutasController Controlador(string grupo)
         {
             var controller = new FacturacionRutasController(db, A.Fake<IServicioPedidosParaFacturacion>(), A.Fake<IServicioAgruparPorPO>(),

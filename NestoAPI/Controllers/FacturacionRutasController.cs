@@ -816,20 +816,9 @@ namespace NestoAPI.Controllers
             if (contacto != null && cliente == null)
                 return BadRequest("Para facturar un solo contacto indique también el cliente.");
 
-            DateTime hoy = Hoy().Date;
-            DateTime fechaCorte;
-            if (string.IsNullOrWhiteSpace(request.FechaCorte))
-            {
-                // Carlos 30/10/26: el fin de mes se hace el último día laborable y entran TODOS los albaranes (no puede
-                // haberlos con fecha futura). Antes era el último día del mes anterior y había que cambiarlo a mano.
-                fechaCorte = hoy;
-            }
-            else if (!DateTime.TryParseExact(request.FechaCorte.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out fechaCorte))
-            {
-                return BadRequest($"La fecha de corte «{request.FechaCorte}» no es válida: use el formato yyyy-MM-dd.");
-            }
-            if (fechaCorte.Date > hoy)
-                return BadRequest($"La fecha de corte ({fechaCorte:dd/MM/yyyy}) no puede ser posterior a hoy.");
+            string errorFecha = LeerFechaCorte(request.FechaCorte, out DateTime fechaCorte);
+            if (errorFecha != null)
+                return BadRequest(errorFecha);
 
             // Sugerencia 1522: excluidos, todos los que no existen en una sola respuesta.
             List<string> excluidos = (request.ClientesExcluidos ?? new List<string>())
@@ -862,6 +851,75 @@ namespace NestoAPI.Controllers
                 PlazoLegalAceptado = facturar ? request.PlazoLegalAceptado : null
             };
             return null;
+        }
+
+        /// <summary>La fecha de corte del fin de mes (yyyy-MM-dd; vacía = hoy). Devuelve el error o null.</summary>
+        private string LeerFechaCorte(string texto, out DateTime fechaCorte)
+        {
+            DateTime hoy = Hoy().Date;
+            if (string.IsNullOrWhiteSpace(texto))
+            {
+                // Carlos 30/10/26: el fin de mes se hace el último día laborable y entran TODOS los albaranes (no puede
+                // haberlos con fecha futura). Antes era el último día del mes anterior y había que cambiarlo a mano.
+                fechaCorte = hoy;
+            }
+            else if (!DateTime.TryParseExact(texto.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out fechaCorte))
+            {
+                return $"La fecha de corte «{texto}» no es válida: use el formato yyyy-MM-dd.";
+            }
+            if (fechaCorte.Date > hoy)
+                return $"La fecha de corte ({fechaCorte:dd/MM/yyyy}) no puede ser posterior a hoy.";
+            fechaCorte = fechaCorte.Date;
+            return null;
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26 (Facturación): cambia la forma y los plazos de pago de TODOS los pedidos de un grupo de la vista previa,
+        /// para que la factura salga con ellos sea cual sea el destino (o, con Ensayo, dice cómo quedaría, sobre todo el PlazoLegal).
+        /// Body: { Empresa?, FechaCorte? (la de la previa), Clave, Huella, FormaPago? (null = no cambia), PlazosPago, Ensayo }.
+        /// Devuelve { Ensayo, Grupo (como en la previa, con Huella nueva y PlazoLegal), Pedidos [{Pedido, FormaPagoAnterior,
+        /// PlazosPagoAnterior, PrimerVencimientoAnterior, FormaPago, PlazosPago, PrimerVencimiento, CccCambiada}], Avisos }.
+        /// 400: forma o plazos que no existen, forma que exige CCC y un pedido sin él (ni en la ficha), vencimientos a mano.
+        /// 409: el grupo ha cambiado desde la previa (huella) o ya no está. Mismos permisos e interruptor que el fin de mes.
+        /// </summary>
+        [HttpPut]
+        [Route("FinDeMes/Grupos/Plazos")]
+        public IHttpActionResult PutPlazosGrupoFinDeMes([FromBody] CambiarPlazosGrupoFinDeMesRequestDTO request)
+        {
+            if (!TienePermisosFinDeMes())
+                return StatusCode(HttpStatusCode.Forbidden);
+            if (!FinDeMesPorApi())
+                return BadRequest(InterruptorFinDeMesPorApi.MOTIVO_APAGADO);
+            if (request == null || string.IsNullOrWhiteSpace(request.Clave) || string.IsNullOrWhiteSpace(request.PlazosPago))
+                return BadRequest("Falta el cuerpo: { Empresa, FechaCorte, Clave, Huella, FormaPago, PlazosPago, Ensayo } (Clave y PlazosPago obligatorios).");
+            string errorFecha = LeerFechaCorte(request.FechaCorte, out DateTime fechaCorte);
+            if (errorFecha != null)
+                return BadRequest(errorFecha);
+            string usuario = ObtenerUsuarioActual();
+            if (string.IsNullOrEmpty(usuario))
+                return Unauthorized();
+            try
+            {
+                return Ok(servicioFinDeMes.CambiarPlazosGrupo(new OpcionesCambioPlazosFinDeMes
+                {
+                    Empresa = LimpiarEmpresa(request.Empresa),
+                    FechaCorte = fechaCorte,
+                    Clave = request.Clave.Trim(),
+                    Huella = request.Huella?.Trim(),
+                    FormaPago = string.IsNullOrWhiteSpace(request.FormaPago) ? null : request.FormaPago.Trim(),
+                    PlazosPago = request.PlazosPago.Trim(),
+                    Ensayo = request.Ensayo
+                }, usuario));
+            }
+            catch (Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                return Content(ex.StatusCode == 0 ? HttpStatusCode.BadRequest : ex.StatusCode, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
         }
 
         /// <summary>

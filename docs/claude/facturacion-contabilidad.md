@@ -417,3 +417,28 @@ Related files:
   Nesto). Nada lo impide: no hay estado estático por empresa y la clave del grupo empieza por la empresa («empresa|cliente|contacto|IVA»), así
   que la 1 y la 3 no chocan en `GruposConfirmados`. OJO: en cualquier empresa, un pedido con IVA de cabecera vacío se salta («no tienen IVA (van
   a la empresa espejo): facture estos pedidos desde Nesto»); en la 3 los pedidos traspasados llevan IVA (el traspaso pone `IVA_POR_DEFECTO`).
+
+### Fin de mes: cambiar forma y plazos de pago de un grupo desde la vista previa (Facturación, Carlos 01/12/26)
+- Por qué: Facturación quiere «ver los pedidos agrupados antes de facturar, para cambiar plazos de pago»; hasta ahora había que abrir cada pedido.
+- `PUT api/FacturacionRutas/FinDeMes/Grupos/Plazos` (permisos e interruptor del fin de mes) con `{ Empresa?, FechaCorte? (yyyy-MM-dd, LA
+  MISMA de la previa; vacía = hoy, como la previa), Clave, Huella, FormaPago? (null/vacía = no cambia), PlazosPago, Ensayo }` →
+  `{ Ensayo, Grupo (el `GrupoPreviaFinDeMes` recalculado, con su Huella nueva y su PlazoLegal), Pedidos [{Pedido, FormaPagoAnterior,
+  PlazosPagoAnterior, PrimerVencimientoAnterior, FormaPago, PlazosPago, PrimerVencimiento, CccCambiada}], Avisos }`.
+  400 (texto): sin Clave o sin PlazosPago, clave que no es «empresa|cliente|contacto|IVA», forma o plazos que no existen en la empresa,
+  forma que exige CCC y pedidos sin él ni en el pedido ni en la ficha de su contacto (los dice todos), pedidos con vencimientos a mano
+  (`EfectosPedidoVenta`: mandan sobre los plazos al facturar, así que el cambio no serviría; se cambian o quitan en el pedido).
+  409 (texto): el grupo ya no está en el fin de mes, ya no se facturaría (excluido, retenido, P.O. obligatorio…) o la `Huella` no coincide
+  («…actualice la vista previa y vuelva a intentarlo.»).
+- Qué hace (`ServicioFacturarFinDeMes.CambiarPlazosGrupo`, partial `ServicioFacturarFinDeMes.Plazos.cs`; regla pura
+  `ReglaCambioPlazosFinDeMes`): a TODOS los pedidos del grupo (no solo al destino, para que la factura salga con esos plazos sea cual sea el
+  destino) lo mínimo del PUT del pedido con esos campos: `Forma_Pago` (si viene) y `CCC` como el PUT (si la forma lo exige, el del pedido o
+  el de la ficha de su contacto; si no, ninguno), `PlazosPago`, `Primer_Vencimiento` recalculado como al crear el pedido (fecha del pedido +
+  días + meses del primer plazo, ajustado a los días de pago del contacto de cobro; con `FijarPrimerVto` no se toca y se avisa), `Usuario` y
+  `Fecha_Modificación`. NO manda correos, no toca líneas ni `vtoBuenoPlazosPago`. Comprobado el disparador `trgCabPedidoVtaUpd`: pone
+  MantenerJunto = 1 si los plazos no son de la ficha salvo contado, CR y periodo FDM; los pedidos del fin de mes son FDM, así que no cambia
+  su modo de facturación. «Contado con Mantener junto» (#686) se rechaza como en el PUT (con FDM no se da).
+- La `Huella` del grupo lleva desde hoy también la forma y los plazos del destino: si alguien los cambia después de la previa (aquí o en el
+  pedido), el grupo confirmado no se factura («Ha cambiado desde la vista previa…»), porque el plazo legal aceptado ya no valdría.
+- `Ensayo` = true: se aplica en memoria, se recalcula el grupo (sobre todo el `PlazoLegal`) y se deja todo como estaba; no graba nada.
+- Rastro: una fila en `Modificaciones` (Tabla «Pedidos», Proceso «Fin de mes: forma y plazos de pago del grupo desde la vista previa»,
+  Anterior = clave y por pedido forma/plazos/primer vencimiento; Nuevo = lo nuevo, CccCambiada, huella y plazo legal; Usuario).

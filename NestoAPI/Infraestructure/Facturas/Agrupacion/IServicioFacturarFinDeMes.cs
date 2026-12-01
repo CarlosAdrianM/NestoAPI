@@ -13,5 +13,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
         /// <summary>Sugerencia 1522: lo que haría <see cref="Facturar"/> con las mismas opciones, sin escribir nada.</summary>
         PreviaFinDeMes Previa(OpcionesFinDeMes opciones);
+
+        /// <summary>
+        /// Carlos 01/12/26: cambia la forma y los plazos de pago de TODOS los pedidos de un grupo de la vista previa (o, con Ensayo,
+        /// dice cómo quedaría). Lanza NestoBusinessException (400; 409 si el grupo ha cambiado o ya no está).
+        /// </summary>
+        CambioPlazosGrupoFinDeMes CambiarPlazosGrupo(OpcionesCambioPlazosFinDeMes opciones, string usuario);
     }
 }

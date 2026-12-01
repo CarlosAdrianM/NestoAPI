@@ -17,7 +17,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
     /// agrupación por P.O.), lo apunta en Modificaciones y factura el destino con <see cref="IServicioFacturas.CrearFactura"/>.
     /// El motor marca el destino <c>Agrupada = true</c>, que es lo que hace que CrearFactura deje de contestar «FDM» y facture.
     /// </summary>
-    public class ServicioFacturarFinDeMes : IServicioFacturarFinDeMes
+    public partial class ServicioFacturarFinDeMes : IServicioFacturarFinDeMes
     {
         internal const string TABLA_MODIFICACIONES = "Pedidos";
 
@@ -578,6 +578,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         {
             var texto = new StringBuilder();
             _ = texto.Append(grupo.Clave).Append('#').Append(destino?.Número).Append('#').Append(destino?.Contacto?.Trim());
+            // Carlos 01/12/26: también la forma y los plazos de pago del destino (los de la factura): si se cambian desde la vista
+            // previa (PUT …/FinDeMes/Grupos/Plazos) o en el pedido, el plazo legal aceptado ya no vale.
+            _ = texto.Append('#').Append(destino?.Forma_Pago?.Trim()).Append('#').Append(destino?.PlazosPago?.Trim());
             foreach (CabPedidoVta pedido in grupo.Pedidos.OrderBy(p => p.Número))
             {
                 foreach (LinPedidoVta linea in (pedido.LinPedidoVtas ?? new List<LinPedidoVta>())
