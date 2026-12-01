@@ -132,3 +132,30 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   picking), salvo que su tipo lo diga (`Cupones.ReduceBasePortes`, por defecto 0). Ver «El cupón no hace pagar portes» en `pedidos-venta.md`.
 - Los cart_rule ya activos en PrestaShop siguen con su `minimum_amount` viejo hasta que se vuelvan a espejar (la tienda pregunta igualmente a
   `ComprobarCarrito`). No se reenvió ningún correo: el texto nuevo es para los próximos.
+
+### Cupones pendientes por vendedor: la pestaña «Cupones» de Rapports (sugerencia 1539, OK de Carlos 01/12/26)
+- Calca la pestaña «Cheques regalo» (`GET api/ChequesRegalo/Resumen` y `/Pendientes`, `ChequesRegaloController` +
+  `Infraestructure/ChequesRegalo/EstadisticaChequesRegalo.cs`): mismas formas, mismos permisos. Código: `CuponesController` +
+  `Infraestructure/Cupones/EstadisticaCupones.cs` (`ReglasEstadisticaCupones`, `ServicioEstadisticaCupones`, `RepositorioEstadisticaCupones`).
+- Permisos (los del cheque, `IServicioVendedoresVisibles`): con `vendedor`, 403 si no lo puede ver (`PuedeVer`); sin él, Dirección todos, jefe
+  de ventas su equipo, el resto el suyo (`LeerVisibles`). Token con claim «cliente», 403. 403 con el texto «Solo puedes ver los cupones de tu
+  vendedor o de los vendedores de tu equipo.».
+- Dueño del cupón: `Clientes.Vendedor` (estética) del contacto del cupón o, si no tiene o ya no existe, del principal. Sin vendedor → fila «(sin vendedor)».
+- **`GET api/Cupones/Resumen?vendedor=&desde=&origen=&empresa=1`** (todos opcionales; `desde` = FechaEmision ≥ ese día; `origen` = `Evento`
+  o `Manual`; sin ellos, todos los cupones de la empresa) → `ResumenCuponesDTO` { `Desde`, `Origen`, `Vendedores`: [fila], `Total`: fila }.
+  Fila (`ResumenCuponesVendedorDTO`): `Vendedor`, `Nombre`, `Emitidos` (= Usados + Pendientes + Caducados; los anulados aparte), `Usados`
+  (= EnPedido + Servidos), `EnPedido`, `Servidos`, `Pendientes` (incluye `AunNoValen`), `AunNoValen`, `Caducados`, `Anulados`,
+  `ImportePendiente` (IVA incluido, de los Pendientes). Con visibles salen todos aunque no tengan ninguno; ordenadas por nombre. Sin
+  campaña: nunca 404 (si no hay cupones, filas a 0).
+- **`GET api/Cupones/Pendientes?vendedor=&todos=false&desde=&origen=&empresa=1`** → `[CuponPendienteDTO]`, el que caduca antes primero (luego
+  vendedor y nombre): `Id`, `Codigo`, `Empresa`, `Cliente`, `Contacto`, `Nombre`, `PersonaContacto`, `Direccion`, `CodigoPostal`, `Poblacion`,
+  `Provincia`, `Telefono` (tal cual la ficha, con «/»), `Vendedor`, `NombreVendedor`, `Estado` (`Pendiente` | `AunNoVale`; con todos=true también
+  `EnPedido`, `Servido`, `Caducado`, `Anulado`), `SePuedeUsar`, `AunNoVale`, `Importe`, `PedidoMinimo` (el de hoy, `ReglasCupon.PedidoMinimo`),
+  `Origen`, `EventoId`, `Evento` (título), `FechaEvento`, `ValidoDesde`, `Caducidad`, `DiasParaCaducar` (0 = hoy es el último día; 0 en los no
+  pendientes), `Adelantado` (de evento y `ValidoDesde` < día del evento, #885), `FechaEmision`, `UsadoEnPedido` (solo usados),
+  `FechaUltimoContacto`, `DiasDesdeUltimoContacto`, `FechaUltimoIntento` (rapports T/V/W, como el cheque).
+- LA REGLA (pura) `ReglasEstadisticaCupones.Clasificar`: sobre `ReglasCupon.EstadoEfectivo` (no se reescribe la vigencia): Emitido → AunNoVale,
+  Activo → Pendiente, Usado → EnPedido si está en un pedido de Nesto con la línea sin servir y sin `FacturaUso`, si no Servido (también el gastado
+  en PrestaShop sin pedido), Caducado, Anulado. El usado cuyo pedido ya no tiene la línea, Pendiente (libre, como siempre).
+- UNA consulta (`RepositorioEstadisticaCupones.SQL_CUPONES`: `RepositorioCupones.LISTA_COLUMNAS` + `ORIGEN`, tolerante a las columnas opcionales,
+  más ficha, vendedor, persona de contacto y rapports) y el reparto en memoria, como el cheque; sin la tabla, nada. Sin script.

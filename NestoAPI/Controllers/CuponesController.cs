@@ -1,7 +1,11 @@
 using NestoAPI.Infraestructure.Cupones;
 using NestoAPI.Infraestructure.Seguridad;
+using NestoAPI.Infraestructure.Vendedores;
 using NestoAPI.Models;
+using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
 using System.Net;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -69,6 +73,105 @@ namespace NestoAPI.Controllers
         {
             return Ok(await servicio.LeerPorCodigo(codigo, User).ConfigureAwait(false));
         }
+
+        internal Func<DateTime> Ahora { get; set; } = () => DateTime.Now;
+
+        private ServicioEstadisticaCupones servicioEstadistica;
+        /// <summary>Sugerencia 1539: resumen y pendientes por vendedor. Inyectable en los tests.</summary>
+        internal ServicioEstadisticaCupones ServicioEstadistica
+        {
+            get => servicioEstadistica ?? (servicioEstadistica = new ServicioEstadisticaCupones(new RepositorioEstadisticaCupones(db)));
+            set => servicioEstadistica = value;
+        }
+
+        private IServicioVendedoresVisibles vendedoresVisibles;
+        internal IServicioVendedoresVisibles VendedoresVisibles
+        {
+            get => vendedoresVisibles ?? (vendedoresVisibles = new ServicioVendedoresVisibles(db));
+            set => vendedoresVisibles = value;
+        }
+
+        public const string MENSAJE_SIN_PERMISO_ESTADISTICA = "Solo puedes ver los cupones de tu vendedor o de los vendedores de tu equipo.";
+
+        // GET api/Cupones/Resumen?vendedor=JGP&desde=2026-10-01&origen=Evento&empresa=1
+        /// <summary>
+        /// Sugerencia 1539 (01/12/26), calcando GET api/ChequesRegalo/Resumen: por vendedor (el de estética de la ficha del cliente
+        /// del cupón: su contacto o el principal), cuántos cupones se han emitido, usado (en pedido o ya servidos), quedan
+        /// pendientes (los que aún no valen incluidos) y han caducado, con el importe pendiente y el total. Sin vendedor: Dirección
+        /// ve todos; un jefe de ventas, el suyo y los de su equipo; el resto, el suyo (<see cref="IServicioVendedoresVisibles"/>).
+        /// Con un vendedor que no puede ver, o un cliente de la tienda, 403. <c>desde</c> (FechaEmision) y <c>origen</c> (Evento/Manual) opcionales.
+        /// </summary>
+        [HttpGet]
+        [Authorize]
+        [Route("api/Cupones/Resumen")]
+        [ResponseType(typeof(ResumenCuponesDTO))]
+        public async Task<IHttpActionResult> GetResumen(string vendedor = null, DateTime? desde = null, string origen = null,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            empresa = EmpresaOPorDefecto(empresa);
+            List<VendedorVisibleDTO> visibles = null;
+            if (!await LeerAlcance(empresa, vendedor, v => visibles = v).ConfigureAwait(false))
+            {
+                return ResponseMessage(Request.CreateErrorResponse(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_ESTADISTICA));
+            }
+            return Ok(await ServicioEstadistica.LeerResumen(empresa, visibles, desde, origen, Ahora()).ConfigureAwait(false));
+        }
+
+        // GET api/Cupones/Pendientes?vendedor=JGP&todos=false&desde=&origen=&empresa=1
+        /// <summary>
+        /// Sugerencia 1539, calcando GET api/ChequesRegalo/Pendientes: los cupones sin usar (los que valen y los que aún no valen,
+        /// marcados con AunNoVale) para llamar a esos clientes, el que caduca antes primero. Con todos=true, todos con su estado.
+        /// Mismas reglas de visibilidad que <see cref="GetResumen"/>.
+        /// </summary>
+        [HttpGet]
+        [Authorize]
+        [Route("api/Cupones/Pendientes")]
+        [ResponseType(typeof(List<CuponPendienteDTO>))]
+        public async Task<IHttpActionResult> GetPendientes(string vendedor = null, bool todos = false, DateTime? desde = null, string origen = null,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            empresa = EmpresaOPorDefecto(empresa);
+            List<VendedorVisibleDTO> visibles = null;
+            if (!await LeerAlcance(empresa, vendedor, v => visibles = v).ConfigureAwait(false))
+            {
+                return ResponseMessage(Request.CreateErrorResponse(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_ESTADISTICA));
+            }
+            ISet<string> vendedores = visibles == null
+                ? null
+                : new HashSet<string>(visibles.Select(v => ReglasEstadisticaCupones.Vendedor(v.Vendedor)), StringComparer.OrdinalIgnoreCase);
+            return Ok(await ServicioEstadistica.LeerPendientes(empresa, vendedores, todos, desde, origen, Ahora()).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Las mismas reglas que ChequesRegaloController: false si no puede ver lo que pide (o es un cliente de la tienda). Si puede,
+        /// devuelve los vendedores visibles (null = todos, Dirección sin pedir vendedor).
+        /// </summary>
+        private async Task<bool> LeerAlcance(string empresa, string vendedor, Action<List<VendedorVisibleDTO>> visibles)
+        {
+            if ((User?.Identity as ClaimsIdentity)?.FindFirst("cliente") != null)
+            {
+                return false;
+            }
+            if (!string.IsNullOrWhiteSpace(vendedor))
+            {
+                if (!await VendedoresVisibles.PuedeVer(User, empresa, vendedor).ConfigureAwait(false))
+                {
+                    return false;
+                }
+                visibles(new List<VendedorVisibleDTO> { new VendedorVisibleDTO { Vendedor = ReglasEstadisticaCupones.Vendedor(vendedor) } });
+                return true;
+            }
+            if (ServicioVendedoresVisibles.EsDireccion(User))
+            {
+                visibles(null);
+                return true;
+            }
+            visibles(await VendedoresVisibles.LeerVisibles(User, empresa).ConfigureAwait(false) ?? new List<VendedorVisibleDTO>());
+            return true;
+        }
+
+        private static string EmpresaOPorDefecto(string empresa)
+            => string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
 
         // POST api/Cupones   { Empresa, Cliente, Contacto?, Importe, Motivo, ValidoDesde?, PedidoMinimo? }
         /// <summary>

@@ -157,7 +157,7 @@ OUTER APPLY (SELECT CAST(ReduceBasePortes AS bit) AS Valor FROM dbo.Cupones cr W
 
         private const string COLUMNAS = LISTA_COLUMNAS + " " + ORIGEN;
 
-        private const string VACIO = @"SELECT CAST(0 AS int) AS Id, CAST(NULL AS varchar(20)) AS Codigo, CAST(NULL AS varchar(3)) AS Empresa,
+        internal const string VACIO = @"SELECT CAST(0 AS int) AS Id, CAST(NULL AS varchar(20)) AS Codigo, CAST(NULL AS varchar(3)) AS Empresa,
        CAST(NULL AS varchar(10)) AS Cliente, CAST(NULL AS varchar(3)) AS Contacto, CAST(0 AS decimal(10,2)) AS Importe, CAST(NULL AS varchar(10)) AS Origen,
        CAST(NULL AS int) AS EventoInscripcionId, CAST(NULL AS int) AS EventoId, CAST(NULL AS nvarchar(100)) AS Evento,
        CAST(NULL AS varchar(3)) AS EmpresaFacturaOrigen, CAST(NULL AS varchar(10)) AS FacturaOrigen, CAST(NULL AS nvarchar(500)) AS Motivo,
