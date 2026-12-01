@@ -1,0 +1,91 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-01",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Fin de mes: vista previa antes de facturar",
+      "Descripcion": "«Facturar fin de mes» enseña primero lo que se va a facturar, cliente a cliente (una fila es una factura), con las empresas 1 y 3 juntas. Se marca lo que se factura, se puede excluir o retener un cliente, elegir si sus contactos van en una factura o en varias, y cambiar la forma y los plazos de pago sin salir de la pantalla. Nada se factura hasta confirmar. Por defecto sale una factura por contacto.",
+      "Perfiles": [ "Administración", "Almacén" ],
+      "SugerenciaId": 1522
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Fin de mes: retener un cliente hasta el día 15",
+      "Descripcion": "Un cliente se puede apartar del fin de mes indicando el motivo. Queda retenido como mucho hasta el día 15 del mes siguiente, que es el plazo legal para facturar lo entregado. Del 8 al 15, Nesto avisa cada mañana de los albaranes del mes anterior que siguen sin facturar.",
+      "Perfiles": [ "Administración", "Almacén", "Vendedores" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Aviso cuando una factura vence a más de 60 días de la entrega",
+      "Descripcion": "La ley no permite cobrar a más de 60 días desde la entrega de la mercancía. Al facturar un pedido o un fin de mes que lo supera, Nesto lo avisa y pide confirmarlo. Si se factura igualmente, Administración recibe un resumen.",
+      "Perfiles": [ "Administración", "Almacén" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Detalle del pedido: «Facturar lo servido»",
+      "Descripcion": "Quien tenga el permiso puede facturar lo que ya está en albarán aunque el pedido no esté completo o sus plazos de pago no sean los de la ficha. Antes de facturar se ve qué entra en la factura y qué se queda pendiente en el pedido. Está en el menú «Más».",
+      "Perfiles": [ "Administración", "Almacén" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Facturación del pedido: mensajes más claros",
+      "Descripcion": "Si un modo de facturación no se puede elegir, debajo del selector se explica por qué. Antes de crear la factura se dice cuántas líneas entran y cuántas quedan sin servir. Y cuando el modo «Al completar el pedido» impide facturar, el aviso lo dice así y explica qué hacer, en lugar de hablar de «servir junto».",
+      "Perfiles": [ "Administración", "Almacén", "Tiendas", "Vendedores" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Enviar el pedido con precios al correo de facturación del cliente",
+      "Descripcion": "En el menú «Más» del pedido, «Enviar valorado al correo de facturación» manda el pedido con sus precios solo a la persona de facturación del cliente. Si la ficha del cliente indica que sus documentos van sin valorar, Nesto lo avisa y pide confirmación. El documento que se descarga no cambia.",
+      "Perfiles": [ "Vendedores", "Tiendas", "Administración" ],
+      "SugerenciaId": 1534
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Lista de pedidos: aviso de los pedidos pendientes de autorización",
+      "Descripcion": "Encima de la lista de pedidos aparece un aviso cuando hay pedidos esperando autorización, con el cliente, el importe y desde cuándo, y un botón para abrir la solicitud. Además, quien puede autorizarlos recibe un recordatorio si pasa más de un día laborable.",
+      "Perfiles": [ "Vendedores", "Tiendas", "Almacén" ],
+      "SugerenciaId": 1523
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Buscador de clientes: avisa si no encuentra a nadie y ofrece darlo de alta",
+      "Descripcion": "Cuando la búsqueda no encuentra ningún cliente, ahora lo dice en lugar de quedarse con lo escrito. En un pedido nuevo ofrece además dar de alta al cliente con el teléfono, el correo o el nombre que se había escrito, y al terminar lo deja elegido en el pedido.",
+      "Perfiles": [ "Tiendas", "Vendedores" ],
+      "SugerenciaId": 1538
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Un cupón ya no hace que el pedido pague portes",
+      "Descripcion": "Si los productos del pedido llegan al mínimo para no pagar portes, usar un cupón de evento ya no los añade. Se ha corregido tanto el cálculo que se ve en el pedido como el que hacía el picking.",
+      "Perfiles": [ "Vendedores", "Tiendas", "Almacén" ],
+      "SugerenciaId": 1537
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Resumen de ventas con Unión Láser aparte",
+      "Descripcion": "El botón «Ventas» de los informes tiene ahora una flecha con el «Resumen de ventas con Unión Láser aparte»: las columnas de siempre sin los aparatos de Unión Láser y tres columnas más para ellos, comparando con el año anterior. El informe de siempre no cambia.",
+      "Perfiles": [ "Administración" ],
+      "SugerenciaId": 1533
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Prepagos: los cobros automáticos quedan protegidos",
+      "Descripcion": "Los prepagos que vienen de un cobro con tarjeta, un enlace de pago, Amazon, la tienda online o un pago a plazos llevan su origen y no se pueden modificar ni borrar, porque son lo que hay en el banco. Si un pedido con prepago se une a otro o se agrupa para facturar, el prepago va con él. Los prepagos apuntados a mano se siguen editando como siempre.",
+      "Perfiles": [ "Administración", "Almacén", "Tiendas" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ofertas N+M mezclando productos de la misma familia",
+      "Descripcion": "Un pedido puede completar una oferta N+M con productos distintos de la misma familia que tengan autorizada esa misma oferta. Se regala el de menor precio.",
+      "Perfiles": [ "Vendedores", "Tiendas" ],
+      "SugerenciaId": 583
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Menos avisos de «fecha en riesgo» que se resuelven solos",
+      "Descripcion": "Si lo que le falta a un pedido viene de una tienda en la reposición de hoy o del siguiente día laborable, Nesto ya no avisa en el momento: espera a que llegue y solo avisa si sigue faltando.",
+      "Perfiles": [ "Vendedores", "Almacén" ]
+    }
+  ]
+}
