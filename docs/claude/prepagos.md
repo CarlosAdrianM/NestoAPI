@@ -37,8 +37,9 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   - **Copiar pedido / copiar factura / rectificativas / abonos** (`GestorCopiaPedidos`, `CopiarFacturaLineasController`): COPIAN líneas a un
     pedido nuevo, no las quitan del origen. Sin cambio.
   - **Traspaso a la empresa espejo** (`ServicioTraspasoEmpresa.TraspasarPedidoAEmpresa`): NO se mueve el prepago (no es seguro: la cuenta
-    y el asiento son de la empresa de origen). Si el origen se queda sin líneas borra la cabecera: si un prepago lo impide o queda colgando,
-    lo verá el vigilante (medida 2). Pendiente de decidir con Administración.
+    y el asiento son de la empresa de origen). PELIGRO: si el origen se queda sin líneas, BORRA su cabecera y, por la FK de Prepagos a
+    CabPedidoVta con ON DELETE CASCADE, sus prepagos desaparecen SIN RASTRO (ni el vigilante los ve: la fila ya no existe). Pendiente de
+    decidir con Administración (con el disparador opcional de la medida 3, ese traspaso fallaría entero si hay un prepago automático).
   - **Nesto viejo** y los procedimientos de la BD (`prdAgruparAlbaranesVta` del fin de mes de Nesto viejo, capado #898) mueven líneas sin
     pasar por la API: los cubre solo el vigilante (medida 2).
 - Tests: `PrepagosSiguenLineasTests`.
@@ -47,7 +48,8 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
 - Job de Hangfire `prepagos-huerfanos` (`Infraestructure/Pagos/PrepagosHuerfanos.cs`, `VigilantePrepagosHuerfanosJobsService`), de lunes a
   viernes a las 7:20 y solo los laborables (festivos #779, Algete). Sin reintentos de Hangfire (un reintento duplicaría el correo).
 - LA REGLA (pura, `ReglaPrepagosHuerfanos.Clasificar`): prepago sin facturar, importe ≠ 0, con FechaModificacion o FechaCobro desde el
-  01/11/2026, tocado hace más de 2 horas, y: el pedido NO EXISTE («PedidoNoExiste»), o existe sin ninguna línea viva (−1 a 2) ni de
+  01/11/2026, tocado hace más de 2 horas, y: el pedido NO EXISTE («PedidoNoExiste»; con la FK en cascada casi no puede darse: borrar el
+  pedido borra el prepago), o existe sin ninguna línea viva (−1 a 2) ni de
   presupuesto: con alguna facturada es «PedidoFacturado» (el pedido está facturado y este prepago no se aplicó, dicho aparte) y si no,
   «SinLineas». No hay momento real de «pedido recién creado sin líneas»: el POST guarda líneas y prepagos en el mismo SaveChanges y los
   cobros (app, enlace, financiera) exigen que el pedido exista; las 2 horas son solo prudencia. Un pedido con solo presupuesto (−3) no
@@ -91,3 +93,19 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   los cobros del carrito que no llegan a pedido. Para un prepago `APP` o `ENLACE_TPV` ya apuntado NO hay camino de devolución que lo anule o
   ajuste (hoy tampoco: se hacía a mano); `CANAL_EXTERNO` tampoco (la devolución va por el canal y una rectificativa). Pendiente de decidir.
 - Tests: `OrigenPrepagosTests`.
+
+## Disparador opcional trgPrepagosProteger (medida 3, en la BD; SIN LANZAR, lo revisa Carlos)
+- `Scripts/Prepagos_Disparador_Proteger.sql` (vuelta atrás: `Prepagos_Disparador_Proteger_VueltaAtras.sql`), porque Nesto viejo y los
+  scripts escriben directo en la BD. AFTER UPDATE, DELETE con ROLLBACK + THROW 50051, solo para prepagos con `Origen` no nulo y sin facturar:
+  no cambia Importe, CuentaContable, FechaCobro (salvo poner la primera), ni Origen; no se borran con importe ≠ 0 (tampoco por la cascada
+  al borrar su pedido). Los prepagos a mano no se tocan (se corrigen a mano a diario; alcance mínimo de «no dejar borrar un prepago con
+  cobro real sin pasar por una devolución»).
+- Pasa siempre: INSERT, facturar y deshacer la factura (`prdCrearFacturaVta`/`prdDeshacerFacturaVta` solo cambian Factura), mover de
+  pedido (medida 1), poner el origen por primera vez. La API, para lo que su camino automático sí puede (cancelar/ajustar un pago a
+  plazos), pone `SESSION_CONTEXT(N'NestoAPI.PrepagoAutomatico') = 1` en su propia conexión (`PermisoPrepagosAutomaticos`). Un sa lo salta con
+  `DISABLE TRIGGER` (limpiezas como la del 01/12/26, que va ANTES; repuntes de cuentas como Issue390).
+- Riesgos: error técnico en Nesto viejo al tocar uno automático; borrar en Nesto viejo un pedido con prepago automático sin facturar falla;
+  el traspaso a la empresa espejo (`ServicioTraspasoEmpresa`, que borra la cabecera vacía) falla entero si hay uno; la API sin la medida 3
+  publicada no podría cancelar/ajustar el prepago de un pago a plazos.
+- Orden de los scripts: 1) `OneShot_20261201_Prepagos_BorrarHuerfanosAnterioresNov26.sql` (repo principal); 2) `Prepagos_Origen.sql`;
+  3) publicar la API; 4) opcional, el disparador.
