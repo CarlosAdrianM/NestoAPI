@@ -86,3 +86,35 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   camino en la reposición 81463 de Alcobendas» (`CalculadoraFechaEntregaAgencia.DeCamino`). Correo resumen: solo va lo recalculado sin
   error en `RevisarAntesDelCorreo` (`PedidosRevisados`) o lo detectado después de empezar (`ReglaCorreoPromesaRiesgo.PuedeIr`); lo demás
   espera al siguiente correo, nunca sale el porqué de hace horas.
+
+### Promesa en riesgo: esperar a la reposición (NestoAPI#693, Carlos 01/12/26)
+- Caso: del 19/11 al 01/12, 110 avisos por la campana, 42 resueltos solos en menos de 4 h y 54 con «Vuelve a cumplir la fecha prometida».
+  Pedido 932144 (prometido el miércoles 02/12), martes 01/12 a las 09:14: «Faltan 2 productos: 37569 viene de Alcobendas (miércoles 02/12) y
+  37582 viene de Reina (miércoles 02/12). Sale el jueves 03/12 (seguro). Va todo junto.» → campana; a las 11:15 se resolvió solo. Pedido
+  932183, igual, resuelto a las 11:29 al contabilizarse la reposición 81742. Nadie tenía que hacer nada.
+- LA REGLA (pura, `ReglaEsperarReposicion.SoloFaltaLaReposicion`, en `EvaluadorPromesaRiesgo.cs`): el pedido va tarde, tiene fecha nueva, no
+  lo retiene su fecha de entrega ni lo pendiente del cliente (modo 6), y TODOS los culpables (`TextosPromesaRiesgo.Culpables`) son, con
+  certeza Segura o CasiSegura (nunca Aproximada ni Orientativa) y con `PuedeSalirEl`: `Tienda` cuya reposición llega a Algete
+  (`LlegaAAlgete`, la PRÓXIMA del calendario #867 que ya elige el motor) HOY o el siguiente laborable de Algete (fines de semana y festivos);
+  `EnCamino` (ya viene en una reposición terminada); o un pack `Montaje` que solo espera un componente de una de esas dos. Ejemplo: martes
+  01/12 → límite miércoles 02/12: «viene de Alcobendas (miércoles 02/12)» calla; «viene de Reina (jueves 03/12)» avisa. Viernes → vale la del
+  lunes (o la del martes con el lunes festivo). Falta algo del proveedor, sin stock, sin fecha o sin calendario → se avisa en el acto.
+- Se reutiliza la observación de «todo en Algete» (`EnObservacion` = 1, fuera del listado de Nesto, del correo resumen y de la revisión de
+  antes del correo), pero SIN `TodoListoDesde`: eso distingue «espera la reposición» (`EvaluadorPromesaRiesgo.EsperaReposicion`) de la
+  observación de siempre. Acción `EsperarReposicion`: inserta la fila con la frase de siempre (`Motivo`), la fecha nueva y la causa original
+  (lo que falta), sin campana (`ResultadoPromesaRiesgo.EsperandoReposicion`).
+- Al recalcular (los EVENTOS que ya recalculan: reposición terminada o contabilizada, pedido grabado, movimientos; la revisión de antes del
+  correo no la ve; y la pasada nocturna; sin temporizadores): cumple → se resuelve sin ruido (ni buena noticia ni campana, no cuenta en
+  `Resueltos`); todo en Algete pero sigue tarde → «Llegó la reposición que se esperaba» y pasa a la observación de siempre (la que avisa si
+  vence el día laborable); sigue solo esperando la reposición y sin empeorar → `Actualizar` en silencio; si no
+  (`EmpeoraLoEsperado`: fecha posterior a la observada o sin fecha, un producto que no faltaba al empezar a esperar; o ya no es solo la
+  reposición: mandaron menos y lo que queda viene más tarde, del proveedor…; o el interruptor apagado) → se resuelve con «Fin de la espera a
+  la reposición: no basta con ella» y se registra y avisa como un riesgo normal, con el texto de siempre. «Debería haber llegado» sale solo:
+  si la reposición no sale, el motor pasa a la del siguiente día y la fecha se corre → empeora (en el siguiente evento o, como tarde, en la
+  pasada nocturna).
+- Lo que ya se había avisado no cambia (las filas avisadas siguen como hasta ahora). La observación de «todo en Algete» a la que le aparece
+  un culpable sigue avisando en el acto, como antes.
+- Interruptor: `Pedidos:AvisoPromesaRiesgo:EsperarReposicion` del Web.config (`InterruptorAvisoPromesaRiesgo.EsperarReposicion`). Sin clave,
+  ENCENDIDO; «No», «Apagado», «False» o «0» → como antes (las filas que esperaban avisan en su siguiente recálculo). Ojo: el Web.config del
+  servidor se pisa al publicar (vuelve a encendido). Sin las columnas de `Scripts/PromesaRiesgo_CausaOriginal.sql`, como antes.
+- Tests: `PromesaRiesgoEsperarReposicionTests` (los dos ejemplos, mandan menos, proveedor, orientativa, empeora, interruptor).

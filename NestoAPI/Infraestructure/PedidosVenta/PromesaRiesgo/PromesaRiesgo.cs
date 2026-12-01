@@ -30,6 +30,29 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         public static ModoAvisoPromesaRiesgo Modo => Interpretar(Leer(CLAVE));
 
+        /// <summary>
+        /// Carlos (01/12/26, «Esperar a la reposición»): si lo único que falta viene en la reposición de hoy o del siguiente laborable, no se
+        /// avisa en el acto (<see cref="ReglaEsperarReposicion"/>). Encendido sin la clave; «No» (o Apagado, False, 0) vuelve a lo de antes
+        /// sin publicar (ojo: el Web.config del servidor se pisa al publicar y vuelve a encendido).
+        /// </summary>
+        public const string CLAVE_ESPERAR_REPOSICION = "Pedidos:AvisoPromesaRiesgo:EsperarReposicion";
+
+        public static bool EsperarReposicion => InterpretarEsperarReposicion(Leer(CLAVE_ESPERAR_REPOSICION));
+
+        internal static bool InterpretarEsperarReposicion(string valor)
+        {
+            switch (valor?.Trim().ToUpperInvariant())
+            {
+                case "NO":
+                case "APAGADO":
+                case "FALSE":
+                case "0":
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
         internal static ModoAvisoPromesaRiesgo Interpretar(string valor)
         {
             switch (valor?.Trim().ToUpperInvariant())

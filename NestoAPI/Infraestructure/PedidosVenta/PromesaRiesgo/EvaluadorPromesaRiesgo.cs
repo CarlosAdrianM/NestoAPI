@@ -1,5 +1,6 @@
 using NestoAPI.Models.PedidosVenta;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace NestoAPI.Infraestructure.PedidosVenta
@@ -31,7 +32,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// En observación y ya ha pasado un día laborable completo de Algete sin salir: se avisa al vendedor («Está todo en Algete desde
         /// el lunes 16/11 y sigue sin salir…»), una vez (y otra si empeora, como el resto).
         /// </summary>
-        SigueSinSalir
+        SigueSinSalir,
+        /// <summary>
+        /// Carlos (01/12/26, «Esperar a la reposición»): va tarde, pero TODO lo que falta viene de una tienda en la reposición de hoy o del
+        /// siguiente día laborable (<see cref="ReglaEsperarReposicion"/>): fila «en observación» sin <see cref="RiesgoPromesa.TodoListoDesde"/>,
+        /// sin aviso. Solo avisa si, al recalcular, el riesgo empeora o ya no es solo la reposición.
+        /// </summary>
+        EsperarReposicion
     }
 
     public class DecisionPromesaRiesgo
@@ -67,6 +74,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public const string RESUELTO_RENEGOCIADO = "Fecha prometida renegociada";
         public const string RESUELTO_LLEGO = "Ha llegado lo que faltaba";
         public const string RESUELTO_FIN_OBSERVACION = "Fin de la observación: ya falta algo";
+        /// <summary>Carlos (01/12/26): esperaba una reposición y ya no es solo eso (empeora, falta otra cosa o no llegó): pasa a aviso.</summary>
+        public const string RESUELTO_FIN_ESPERA_REPOSICION = "Fin de la espera a la reposición: no basta con ella";
+        /// <summary>Carlos (01/12/26): esperaba una reposición, llegó y lo tiene todo en Algete (sigue tarde): pasa a la observación de siempre.</summary>
+        public const string RESUELTO_LLEGO_REPOSICION = "Llegó la reposición que se esperaba";
 
         /// <summary>
         /// Carlos (18/11/26): en riesgo Y con algo que contar al vendedor en el acto: algún culpable (lo que no está listo en Algete y sale
@@ -124,8 +135,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <param name="quedaPendiente">Si le queda algo pendiente de servir.</param>
         /// <param name="registrado">La fila sin resolver (avisada o en observación), o null.</param>
         /// <param name="observacionVencida">Solo con una fila en observación: si ya ha pasado el día laborable (<see cref="ObservacionVencida"/>).</param>
+        /// <param name="soloFaltaReposicion">
+        /// Carlos (01/12/26): <see cref="ReglaEsperarReposicion.SoloFaltaLaReposicion"/> con el interruptor encendido (false = como antes).
+        /// </param>
         public static DecisionPromesaRiesgo Decidir(DateTime? prometida, FechaEntregaAgenciaDTO calculo, bool quedaPendiente, RiesgoPromesa registrado,
-            bool observacionVencida = false)
+            bool observacionVencida = false, bool soloFaltaReposicion = false)
         {
             if (registrado != null)
             {
@@ -136,7 +150,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 if (!prometida.HasValue || prometida.Value.Date != registrado.FechaPrometida.Date)
                 {
                     var renegociada = Resolver(RESUELTO_RENEGOCIADO);
-                    renegociada.AccionTrasRenegociar = prometida.HasValue ? PrimeraVez(prometida.Value, calculo) : AccionPromesaRiesgo.Nada;
+                    renegociada.AccionTrasRenegociar = prometida.HasValue ? PrimeraVez(prometida.Value, calculo, soloFaltaReposicion) : AccionPromesaRiesgo.Nada;
                     return renegociada;
                 }
                 if (!EstaEnRiesgo(prometida.Value, calculo))
@@ -144,6 +158,25 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     return Resolver(RESUELTO_CUMPLE);
                 }
                 bool merece = MereceAviso(prometida.Value, calculo);
+                if (EsperaReposicion(registrado))
+                {
+                    if (!merece)
+                    {
+                        // Llegó lo de la tienda y ya está todo en Algete, pero sigue tarde: la observación de siempre (sin ruido).
+                        var llego = Resolver(RESUELTO_LLEGO_REPOSICION);
+                        llego.AccionTrasRenegociar = AccionPromesaRiesgo.Observar;
+                        return llego;
+                    }
+                    if (soloFaltaReposicion && !EmpeoraLoEsperado(registrado, prometida.Value, calculo))
+                    {
+                        // Sigue esperando la misma reposición (o una fecha mejor): se actualiza en silencio.
+                        return new DecisionPromesaRiesgo { Accion = AccionPromesaRiesgo.Actualizar };
+                    }
+                    // No llegó, mandaron menos, se corrió la fecha, falta otra cosa o el interruptor está apagado: aviso normal.
+                    var fin = Resolver(RESUELTO_FIN_ESPERA_REPOSICION);
+                    fin.AccionTrasRenegociar = AccionPromesaRiesgo.Registrar;
+                    return fin;
+                }
                 if (registrado.EnObservacion)
                 {
                     if (merece)
@@ -180,20 +213,132 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             {
                 return new DecisionPromesaRiesgo { Accion = AccionPromesaRiesgo.Nada };
             }
-            return new DecisionPromesaRiesgo { Accion = PrimeraVez(prometida.Value, calculo) };
+            return new DecisionPromesaRiesgo { Accion = PrimeraVez(prometida.Value, calculo, soloFaltaReposicion) };
         }
 
-        /// <summary>Sin fila: Registrar si merece aviso, Observar si va tarde con todo en Algete, si no Nada.</summary>
-        private static AccionPromesaRiesgo PrimeraVez(DateTime prometida, FechaEntregaAgenciaDTO calculo)
+        /// <summary>
+        /// Carlos (01/12/26): la fila espera una reposición (en observación, pero no la de «todo en Algete», que lleva
+        /// <see cref="RiesgoPromesa.TodoListoDesde"/>).
+        /// </summary>
+        public static bool EsperaReposicion(RiesgoPromesa registrado) =>
+            registrado != null && registrado.EnObservacion && !registrado.TodoListoDesde.HasValue;
+
+        /// <summary>
+        /// Carlos (01/12/26): respecto a lo que se esperaba de la reposición, va peor: sale más tarde que la fecha observada (o sin fecha), o
+        /// falta un producto que no faltaba al empezar a esperar (un culpable nuevo).
+        /// </summary>
+        public static bool EmpeoraLoEsperado(RiesgoPromesa registrado, DateTime prometida, FechaEntregaAgenciaDTO calculo)
+        {
+            if (registrado == null || calculo == null)
+            {
+                return true;
+            }
+            if (!calculo.FechaEntregaAgencia.HasValue || Empeora(registrado.FechaNueva, calculo.FechaEntregaAgencia)
+                || (!registrado.FechaNueva.HasValue))
+            {
+                return true;
+            }
+            var esperados = new HashSet<string>(CausaOriginalPromesaRiesgo.Leer(registrado.CausaOriginal).Select(f => f.Producto.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            return TextosPromesaRiesgo.Culpables(prometida, calculo)
+                .Any(p => !string.IsNullOrWhiteSpace(p.Producto) && !esperados.Contains(p.Producto.Trim()));
+        }
+
+        /// <summary>
+        /// Sin fila: Registrar si merece aviso (o EsperarReposicion si solo falta la reposición), Observar si va tarde con todo en Algete,
+        /// si no Nada.
+        /// </summary>
+        private static AccionPromesaRiesgo PrimeraVez(DateTime prometida, FechaEntregaAgenciaDTO calculo, bool soloFaltaReposicion)
         {
             if (!EstaEnRiesgo(prometida, calculo))
             {
                 return AccionPromesaRiesgo.Nada;
             }
-            return MereceAviso(prometida, calculo) ? AccionPromesaRiesgo.Registrar : AccionPromesaRiesgo.Observar;
+            if (!MereceAviso(prometida, calculo))
+            {
+                return AccionPromesaRiesgo.Observar;
+            }
+            return soloFaltaReposicion ? AccionPromesaRiesgo.EsperarReposicion : AccionPromesaRiesgo.Registrar;
         }
 
         private static DecisionPromesaRiesgo Resolver(string motivo) =>
             new DecisionPromesaRiesgo { Accion = AccionPromesaRiesgo.Resolver, MotivoResolucion = motivo };
+    }
+
+    /// <summary>
+    /// Carlos (01/12/26, «Esperar a la reposición»): la mitad de los avisos de la promesa en riesgo se resolvían solos en unas horas porque
+    /// lo único que faltaba venía de Reina o de Alcobendas en la reposición del día siguiente (pedidos 932144 y 932183). Puro.
+    /// </summary>
+    public static class ReglaEsperarReposicion
+    {
+        /// <summary>
+        /// True si el pedido va tarde y TODO lo que falta (los culpables de <see cref="TextosPromesaRiesgo.Culpables"/>) viene de una tienda
+        /// con fecha segura o casi segura (nunca «Aproximada» ni «Orientativa»):
+        /// <list type="bullet">
+        /// <item><c>Tienda</c> con fecha y con la reposición que lo trae llegando a Algete (<see cref="PartidaFechaEntregaAgenciaDTO.LlegaAAlgete"/>)
+        /// HOY o el siguiente día laborable de Algete (el motor ya elige la PRÓXIMA reposición del calendario #867 de esa tienda; si esa
+        /// cae más lejos, por calendario o por festivos, se avisa como siempre);</item>
+        /// <item><c>EnCamino</c>: ya viene en una reposición terminada;</item>
+        /// <item>un pack (<c>Montaje</c>) que solo espera un componente que llega de una de esas dos formas.</item>
+        /// </list>
+        /// Falso (se avisa en el acto, como siempre) si el pedido queda sin fecha, si lo retiene su fecha de entrega o lo pendiente del cliente
+        /// (modo 6), o si falta algo del proveedor, sin stock, sin fecha o sin calendario.
+        /// </summary>
+        /// <param name="hoy">El día del recálculo.</param>
+        /// <param name="esFestivoAlgete">Fines de semana y festivos de Algete (null: solo fines de semana).</param>
+        public static bool SoloFaltaLaReposicion(DateTime prometida, FechaEntregaAgenciaDTO calculo, DateTime hoy, Func<DateTime, bool> esFestivoAlgete)
+        {
+            if (calculo == null || !calculo.FechaEntregaAgencia.HasValue || !EvaluadorPromesaRiesgo.EstaEnRiesgo(prometida, calculo)
+                || TextosPromesaRiesgo.TieneFechaEntregaPosterior(calculo) || TextosPromesaRiesgo.LoRetrasaLoPendienteDelCliente(prometida, calculo))
+            {
+                return false;
+            }
+            var culpables = TextosPromesaRiesgo.Culpables(prometida, calculo);
+            if (!culpables.Any())
+            {
+                return false;
+            }
+            DateTime limite = SiguienteLaborable(hoy.Date, esFestivoAlgete);
+            return culpables.All(p => VieneEnLaReposicion(p, limite));
+        }
+
+        /// <summary>El primer laborable de Algete posterior a <paramref name="dia"/>.</summary>
+        public static DateTime SiguienteLaborable(DateTime dia, Func<DateTime, bool> esFestivoAlgete)
+        {
+            Func<DateTime, bool> festivo = esFestivoAlgete ?? (d => d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday);
+            DateTime laborable = dia.Date.AddDays(1);
+            for (int i = 0; i < 30 && festivo(laborable); i++)
+            {
+                laborable = laborable.AddDays(1);
+            }
+            return laborable;
+        }
+
+        private static bool VieneEnLaReposicion(PartidaFechaEntregaAgenciaDTO p, DateTime limite)
+        {
+            if (p == null || !p.PuedeSalirEl.HasValue)
+            {
+                return false;
+            }
+            if (p.Origen == PartidaFechaEntregaAgenciaDTO.ORIGEN_MONTAJE)
+            {
+                PartidaFechaEntregaAgenciaDTO componente = MontajeKits.ComoComponente(p);
+                return componente != null && componente.Origen != PartidaFechaEntregaAgenciaDTO.ORIGEN_MONTAJE && VieneEnLaReposicion(componente, limite);
+            }
+            string certeza = p.Certeza ?? TextosCertezaFechaEntrega.Certeza(p);
+            if (certeza != PartidaFechaEntregaAgenciaDTO.CERTEZA_SEGURA && certeza != PartidaFechaEntregaAgenciaDTO.CERTEZA_CASI_SEGURA)
+            {
+                return false;
+            }
+            switch (p.Origen)
+            {
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_EN_CAMINO:
+                    return true;
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA:
+                    return !string.IsNullOrWhiteSpace(p.Tienda) && p.LlegaAAlgete.HasValue && p.LlegaAAlgete.Value.Date <= limite;
+                default:
+                    return false;
+            }
+        }
     }
 }
