@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Web.Http;
@@ -1075,6 +1076,86 @@ namespace NestoAPI.Tests.Controllers
 
             Assert.AreEqual(300, durante, "Uno mayor no se baja");
             Assert.AreEqual(300, actual);
+        }
+
+        // ----- Sugerencia 1533 (01/12/26): Unión Láser aparte -----
+
+        [TestMethod]
+        public async Task GetResumenVentas_SinSepararUnionLaser_NoLeeLaParteDeUnionLaserYDevuelveElOficial()
+        {
+            var lista = new List<ResumenVentasDTO> { new ResumenVentasDTO { Grupo = "FAC", Vendedor = "AM", VtaNV = 10m, VtaTotal = 10m } };
+            A.CallTo(() => _servicio.LeerResumenVentasAsync(A<DateTime>.Ignored, A<DateTime>.Ignored, A<bool>.Ignored)).Returns(lista);
+
+            var resultado = await _controller.GetResumenVentas(new DateTime(2026, 11, 1), new DateTime(2026, 11, 30), true);
+
+            Assert.IsInstanceOfType(resultado, typeof(OkNegotiatedContentResult<List<ResumenVentasDTO>>));
+            Assert.AreSame(lista, ((OkNegotiatedContentResult<List<ResumenVentasDTO>>)resultado).Content);
+            A.CallTo(() => _servicio.LeerResumenVentasUnionLaserAsync(A<DateTime>.Ignored, A<DateTime>.Ignored, A<bool>.Ignored)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task GetResumenVentas_SepararUnionLaser_DevuelveElOficialYLaSeparacion()
+        {
+            DateTime desde = new DateTime(2026, 11, 1), hasta = new DateTime(2026, 11, 30);
+            A.CallTo(() => _servicio.LeerResumenVentasAsync(desde, hasta, false))
+                .Returns(new List<ResumenVentasDTO> { new ResumenVentasDTO { Grupo = "FAC", Vendedor = "AM ", VtaNV = 1000m, VtaCV = 800m, VtaTotal = 200m } });
+            A.CallTo(() => _servicio.LeerResumenVentasUnionLaserAsync(desde, hasta, false))
+                .Returns(new List<VentaUnionLaserDTO>
+                {
+                    new VentaUnionLaserDTO { Vendedor = "AM", Grupo = "FAC", Anterior = false, Venta = 400m },
+                    new VentaUnionLaserDTO { Vendedor = "AM", Grupo = "FAC", Anterior = true, Venta = 100m }
+                });
+
+            var resultado = await _controller.GetResumenVentas(desde, hasta, false, separarUnionLaser: true);
+
+            var fila = ((OkNegotiatedContentResult<List<ResumenVentasUnionLaserDTO>>)resultado).Content.Single();
+            Assert.AreEqual(1000m, fila.VtaNV, "El oficial, sin tocar");
+            Assert.AreEqual(600m, fila.AnnoActual);
+            Assert.AreEqual(700m, fila.AnnoAnterior);
+            Assert.AreEqual(-100m, fila.DiferenciaEuros);
+            Assert.AreEqual(300m, fila.UnionLaserDiferencia);
+        }
+
+        [TestMethod]
+        public async Task GetResumenVentas_SepararUnionLaserAntesDe2022_Da400()
+        {
+            A.CallTo(() => _servicio.LeerResumenVentasAsync(A<DateTime>.Ignored, A<DateTime>.Ignored, A<bool>.Ignored)).Returns(new List<ResumenVentasDTO>());
+
+            try
+            {
+                await _controller.GetResumenVentas(new DateTime(2021, 1, 1), new DateTime(2021, 12, 31), true, separarUnionLaser: true);
+                Assert.Fail("Debía lanzar");
+            }
+            catch (NestoAPI.Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, ex.StatusCode);
+                Assert.AreEqual(InformesController.MENSAJE_UNION_LASER_ANTES_2022, ex.Message);
+            }
+            A.CallTo(() => _servicio.LeerResumenVentasUnionLaserAsync(A<DateTime>.Ignored, A<DateTime>.Ignored, A<bool>.Ignored)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task GetResumenVentasPdf_SepararUnionLaser_DevuelvePdfYLeeLaParteDeUnionLaser()
+        {
+            DateTime desde = new DateTime(2026, 11, 1), hasta = new DateTime(2026, 11, 30);
+            A.CallTo(() => _servicio.LeerResumenVentasAsync(desde, hasta, true))
+                .Returns(new List<ResumenVentasDTO> { new ResumenVentasDTO { Grupo = "FAC", Vendedor = "AM", NombreVendedor = "Ana", VtaNV = 1000m, VtaTotal = 1000m } });
+            A.CallTo(() => _servicio.LeerResumenVentasUnionLaserAsync(desde, hasta, true)).Returns(new List<VentaUnionLaserDTO>());
+
+            var respuesta = await _controller.GetResumenVentasPdf(desde, hasta, true, separarUnionLaser: true);
+
+            Assert.AreEqual("application/pdf", respuesta.Content.Headers.ContentType.MediaType);
+            A.CallTo(() => _servicio.LeerResumenVentasUnionLaserAsync(desde, hasta, true)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task GetResumenVentasPdf_SinSepararUnionLaser_NoLeeLaParteDeUnionLaser()
+        {
+            A.CallTo(() => _servicio.LeerResumenVentasAsync(A<DateTime>.Ignored, A<DateTime>.Ignored, A<bool>.Ignored)).Returns(new List<ResumenVentasDTO>());
+
+            await _controller.GetResumenVentasPdf(new DateTime(2026, 11, 1), new DateTime(2026, 11, 30), true);
+
+            A.CallTo(() => _servicio.LeerResumenVentasUnionLaserAsync(A<DateTime>.Ignored, A<DateTime>.Ignored, A<bool>.Ignored)).MustNotHaveHappened();
         }
     }
 }

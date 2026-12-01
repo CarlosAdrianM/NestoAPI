@@ -64,6 +64,107 @@ namespace NestoAPI.Infraestructure.Informes
         }
 
         /// <summary>
+        /// Sugerencia 1533 (01/12/26): la variante con Unión Láser aparte, en horizontal y con el subtítulo «Unión Láser aparte» para
+        /// que no se confunda con el oficial. Las filas ya vienen separadas (<see cref="GestorResumenVentasUnionLaser.Separar"/>).
+        /// </summary>
+        public ByteArrayContent GenerarPdfUnionLaserAparte(List<ResumenVentasUnionLaserDTO> filas, DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
+        {
+            List<ResumenVentasUnionLaserDTO> filasSeguro = filas ?? new List<ResumenVentasUnionLaserDTO>();
+
+            var documento = Document.Create(container =>
+            {
+                container.Page(page =>
+                {
+                    page.Size(PageSizes.A4.Landscape());
+                    page.MarginVertical(0.8f, Unit.Centimetre);
+                    page.MarginHorizontal(0.8f, Unit.Centimetre);
+                    page.DefaultTextStyle(x => x.FontSize(10));
+
+                    page.Header().Element(c => ComponerCabecera(c, fechaDesde, fechaHasta, soloFacturas, SUBTITULO_UNION_LASER_APARTE));
+                    page.Content().Element(c => ComponerTablaUnionLaserAparte(c, filasSeguro, soloFacturas));
+                    page.Footer().Element(ComponerPie);
+                });
+            });
+
+            return new ByteArrayContent(documento.GeneratePdf());
+        }
+
+        public const string SUBTITULO_UNION_LASER_APARTE = "Unión Láser aparte";
+
+        private void ComponerTablaUnionLaserAparte(IContainer container, List<ResumenVentasUnionLaserDTO> filas, bool soloFacturas)
+        {
+            container.Table(table =>
+            {
+                table.ColumnsDefinition(columns =>
+                {
+                    columns.RelativeColumn(3);    // Vendedor
+                    columns.ConstantColumn(85);   // Año Actual (sin UL)
+                    columns.ConstantColumn(85);   // Año Anterior (sin UL)
+                    columns.ConstantColumn(85);   // Diferencia (€) (sin UL)
+                    columns.ConstantColumn(62);   // Diferencia (%) (sin UL)
+                    columns.ConstantColumn(85);   // UL actual
+                    columns.ConstantColumn(85);   // UL año anterior
+                    columns.ConstantColumn(85);   // Diferencia UL
+                });
+
+                table.Header(header =>
+                {
+                    CeldaCabecera(header.Cell(), "Vendedor", derecha: false);
+                    CeldaCabecera(header.Cell(), "Año Actual", derecha: true);
+                    CeldaCabecera(header.Cell(), "Año Anterior", derecha: true);
+                    CeldaCabecera(header.Cell(), "Diferencia (€)", derecha: true);
+                    CeldaCabecera(header.Cell(), "Diferencia (%)", derecha: true);
+                    CeldaCabecera(header.Cell(), "UL actual", derecha: true);
+                    CeldaCabecera(header.Cell(), "UL año anterior", derecha: true);
+                    CeldaCabecera(header.Cell(), "Diferencia UL", derecha: true);
+                });
+
+                foreach (var grupo in filas.GroupBy(f => f.Grupo).OrderByDescending(g => g.Key))
+                {
+                    table.Cell().ColumnSpan(8u).PaddingTop(6).PaddingBottom(2)
+                        .Text(NombreGrupo(grupo.Key)).Bold().FontSize(12);
+
+                    foreach (ResumenVentasUnionLaserDTO fila in grupo)
+                    {
+                        string color = DebeMarcarseEnRojo(soloFacturas, fila.AnnoActual, fila.AnnoAnterior) ? Colors.Red.Medium : null;
+
+                        CeldaTexto(table.Cell(), fila.NombreVendedor?.Trim() ?? "", derecha: false, color);
+                        CeldaTexto(table.Cell(), fila.AnnoActual.ToString("N2"), derecha: true, color);
+                        CeldaTexto(table.Cell(), fila.AnnoAnterior.ToString("N2"), derecha: true, color);
+                        CeldaTexto(table.Cell(), fila.DiferenciaEuros.ToString("N2"), derecha: true, color);
+                        CeldaTexto(table.Cell(), FormatearPorcentaje(fila.DiferenciaPorcentaje), derecha: true, color);
+                        CeldaTexto(table.Cell(), fila.UnionLaserActual.ToString("N2"), derecha: true, null);
+                        CeldaTexto(table.Cell(), fila.UnionLaserAnterior.ToString("N2"), derecha: true, null);
+                        CeldaTexto(table.Cell(), fila.UnionLaserDiferencia.ToString("N2"), derecha: true, null);
+                    }
+
+                    ComponerFilaTotalesUnionLaserAparte(table, $"Subtotal {NombreGrupo(grupo.Key)}", grupo.ToList(), Colors.Grey.Lighten1, negrita: false);
+                }
+
+                if (filas.Any())
+                {
+                    ComponerFilaTotalesUnionLaserAparte(table, "TOTAL", filas, Colors.Grey.Darken1, negrita: true);
+                }
+            });
+        }
+
+        // Como en el oficial: el % del subtotal/total se recalcula con los importes sumados.
+        private static void ComponerFilaTotalesUnionLaserAparte(TableDescriptor table, string etiqueta, List<ResumenVentasUnionLaserDTO> filas, string colorBorde, bool negrita)
+        {
+            decimal sumActual = filas.Sum(f => f.AnnoActual);
+            decimal sumAnterior = filas.Sum(f => f.AnnoAnterior);
+
+            CeldaTotal(table.Cell(), etiqueta, derecha: false, colorBorde, negrita);
+            CeldaTotal(table.Cell(), sumActual.ToString("N2"), derecha: true, colorBorde, negrita);
+            CeldaTotal(table.Cell(), sumAnterior.ToString("N2"), derecha: true, colorBorde, negrita);
+            CeldaTotal(table.Cell(), filas.Sum(f => f.DiferenciaEuros).ToString("N2"), derecha: true, colorBorde, negrita);
+            CeldaTotal(table.Cell(), FormatearPorcentaje(CalcularDiferenciaPorcentaje(sumActual, sumAnterior)), derecha: true, colorBorde, negrita);
+            CeldaTotal(table.Cell(), filas.Sum(f => f.UnionLaserActual).ToString("N2"), derecha: true, colorBorde, negrita);
+            CeldaTotal(table.Cell(), filas.Sum(f => f.UnionLaserAnterior).ToString("N2"), derecha: true, colorBorde, negrita);
+            CeldaTotal(table.Cell(), filas.Sum(f => f.UnionLaserDiferencia).ToString("N2"), derecha: true, colorBorde, negrita);
+        }
+
+        /// <summary>
         /// Transforma las filas crudas del SP en la vista comparativa. Función pura (testeable).
         /// </summary>
         public static List<ResumenVentasComparativaDTO> Transformar(List<ResumenVentasDTO> datos)
@@ -110,11 +211,15 @@ namespace NestoAPI.Infraestructure.Informes
             return annoActual / annoAnterior - 1m;
         }
 
-        private void ComponerCabecera(IContainer container, DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
+        private void ComponerCabecera(IContainer container, DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas, string subtitulo = null)
         {
             container.PaddingBottom(5).Column(column =>
             {
                 column.Item().Text("Resumen de ventas").Bold().FontSize(14);
+                if (subtitulo != null)
+                {
+                    column.Item().Text(subtitulo).Bold().FontSize(11);
+                }
                 column.Item().Text($"Desde {fechaDesde:dd/MM/yyyy} hasta {fechaHasta:dd/MM/yyyy}").FontSize(8);
                 column.Item().Text(soloFacturas ? "Solo facturas" : "Facturas y albaranes").FontSize(8);
             });

@@ -507,11 +507,48 @@ namespace NestoAPI.Controllers
         [HttpGet]
         [Route("api/Informes/ResumenVentas")]
         [ResponseType(typeof(List<ResumenVentasDTO>))]
-        public async Task<IHttpActionResult> GetResumenVentas(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
+        public async Task<IHttpActionResult> GetResumenVentas(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas, bool separarUnionLaser = false)
         {
             List<ResumenVentasDTO> lista = await LeerResumenVentasAsync(fechaDesde, fechaHasta, soloFacturas).ConfigureAwait(false);
 
-            return Ok(lista);
+            if (!separarUnionLaser)
+            {
+                return Ok(lista);
+            }
+
+            // Sugerencia 1533: el oficial tal cual y, al lado, la parte de Unión Láser restada (campos aditivos).
+            return Ok(await SepararUnionLaserAsync(lista, fechaDesde, fechaHasta, soloFacturas).ConfigureAwait(false));
+        }
+
+        internal const string MENSAJE_UNION_LASER_ANTES_2022 = "El informe con Unión Láser aparte solo está disponible para periodos desde el 01/01/2022.";
+
+        /// <summary>
+        /// Sugerencia 1533 (01/12/26): la variante del jefe de ventas. El oficial ya está leído (no cambia ni un céntimo); se lee aparte
+        /// solo la parte de Unión Láser y se resta (<see cref="GestorResumenVentasUnionLaser.Separar"/>). Antes de 2022 el procedimiento
+        /// devuelve otra cosa (una columna por empresa) y la variante no tiene sentido.
+        /// </summary>
+        private async Task<List<ResumenVentasUnionLaserDTO>> SepararUnionLaserAsync(List<ResumenVentasDTO> oficial, DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
+        {
+            if (!GeneradorPdfResumenVentas.UsarLayoutComparativo(fechaDesde))
+            {
+                throw new NestoBusinessException(MENSAJE_UNION_LASER_ANTES_2022) { StatusCode = HttpStatusCode.BadRequest };
+            }
+
+            List<VentaUnionLaserDTO> unionLaser;
+            try
+            {
+                unionLaser = await _servicio.LeerResumenVentasUnionLaserAsync(fechaDesde, fechaHasta, soloFacturas).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (InformesService.EsTiempoDeEspera(ex))
+            {
+                throw new NestoBusinessException(MENSAJE_INFORME_TARDA, ex)
+                {
+                    StatusCode = HttpStatusCode.ServiceUnavailable,
+                    RegistrarEnLog = true
+                };
+            }
+
+            return GestorResumenVentasUnionLaser.Separar(oficial, unionLaser);
         }
 
         internal const string MENSAJE_INFORME_TARDA = "El informe está tardando más de lo normal: vuelva a pedirlo en un momento o acorte el periodo.";
@@ -542,11 +579,23 @@ namespace NestoAPI.Controllers
         /// </summary>
         [HttpGet]
         [Route("api/Informes/ResumenVentas/Pdf")]
-        public async Task<HttpResponseMessage> GetResumenVentasPdf(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
+        public async Task<HttpResponseMessage> GetResumenVentasPdf(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas, bool separarUnionLaser = false)
         {
             List<ResumenVentasDTO> datos = await LeerResumenVentasAsync(fechaDesde, fechaHasta, soloFacturas).ConfigureAwait(false);
 
             GeneradorPdfResumenVentas generador = new GeneradorPdfResumenVentas();
+            if (separarUnionLaser)
+            {
+                // Sugerencia 1533: PDF aparte, en horizontal y con el subtítulo «Unión Láser aparte». El oficial no pasa por aquí.
+                List<ResumenVentasUnionLaserDTO> filas = await SepararUnionLaserAsync(datos, fechaDesde, fechaHasta, soloFacturas).ConfigureAwait(false);
+                HttpResponseMessage variante = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = generador.GenerarPdfUnionLaserAparte(filas, fechaDesde, fechaHasta, soloFacturas)
+                };
+                variante.Content.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+                return variante;
+            }
+
             HttpResponseMessage result = new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = generador.GenerarPdf(datos, fechaDesde, fechaHasta, soloFacturas)

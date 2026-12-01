@@ -532,6 +532,7 @@
     <Compile Include="Controllers\EnvioDocumentosCorreoControllerTests.cs" />
     <Compile Include="Controllers\DocumentosControllerTests.cs" />
     <Compile Include="Infraestructure\GestorEnvioDocumentosCorreoTests.cs" />
+    <Compile Include="Infraestructure\EnvioValoradoAFacturacionTests.cs" />
     <Compile Include="Controllers\VideosProductosControllerTests.cs" />
     <Compile Include="Controllers\VideosControllerBorrarTests.cs" />
     <Compile Include="Infraestructure\Videos\GestorBorradoVideosTests.cs" />
@@ -561,6 +562,7 @@
     <Compile Include="Infraestructure\Informes\InformeClientesNuevosTests.cs" />
     <Compile Include="Infraestructure\Informes\MotorSaldoCuentaTests.cs" />
     <Compile Include="Infraestructure\Informes\GestorFacturacionTiendaTests.cs" />
+    <Compile Include="Infraestructure\Informes\GestorResumenVentasUnionLaserTests.cs" />
     <Compile Include="Infraestructure\Informes\GestorAltasBajasTiendaTests.cs" />
     <Compile Include="Infraestructure\Informes\GestorPerdidaDesconocidaTests.cs" />
     <Compile Include="Controllers\InformesControllerPerdidaDesconocidaTests.cs" />

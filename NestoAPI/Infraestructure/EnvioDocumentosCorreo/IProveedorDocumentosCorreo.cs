@@ -32,6 +32,13 @@ namespace NestoAPI.Infraestructure.EnvioDocumentosCorreo
     {
         /// <summary>El PDF del pedido (el mismo «Descargar PDF» del detalle del pedido). Null si el pedido no existe.</summary>
         Task<DocumentoParaCorreo> PdfPedido(string empresa, int numero, string usuario);
+        /// <summary>
+        /// Incidencia 1534: el PDF del pedido CON precios aunque la ficha diga «sin valorar». SOLO para el envío al correo de
+        /// facturación (cargo 22) con confirmación; nunca para una descarga. Null si el pedido no existe.
+        /// </summary>
+        Task<DocumentoParaCorreo> PdfPedidoValorado(string empresa, int numero, string usuario);
+        /// <summary>Incidencia 1534: el pedido, la casilla «Albarán valorado» de su contacto y sus personas de contacto. Null si no existe.</summary>
+        Task<DatosValoradoFacturacion> DatosValoradoFacturacion(string empresa, int numero);
         /// <summary>El PDF del mandato SEPA de esa cuenta (sin cuenta, la del contacto). Null si no existe el cliente o la cuenta.</summary>
         Task<DocumentoParaCorreo> PdfMandato(string empresa, string cliente, string contacto, string ccc);
         /// <summary>Correos de las personas de contacto activas del cliente/contacto, sin repetir.</summary>

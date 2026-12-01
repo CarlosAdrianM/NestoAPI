@@ -586,3 +586,27 @@ Related files:
   importe e intento; Nuevo = resultado y detalle). Sin tablas ni scripts nuevos.
 - Lo que NO cambia: el apunte del reintento lleva la fecha del día en que se hace (como la notificación: `DateTime.Today`); una notificación
   repetida de Redsys que vuelva a fallar encola otra cadena de reintentos (cada uno comprueba antes de apuntar).
+
+### Resumen de ventas con Unión Láser aparte (sugerencia 1533 del jefe de ventas, Carlos 01/12/26)
+- Por qué: el jefe de ventas quiere ver las ventas de cada vendedor SIN los aparatos de Unión Láser y, al lado, los de Unión Láser. El
+  informe oficial (`prdInformeResumenVentas` → `prdInformeResumenVentas2022`) es EL INFORME OFICIAL DE VENTAS: no se toca ni un céntimo ni
+  el procedimiento.
+- Contrato (aditivo): `GET api/Informes/ResumenVentas/Pdf` y `GET api/Informes/ResumenVentas` con `separarUnionLaser` opcional (bool, por
+  defecto false = el oficial, igual que siempre). Con true: el PDF va en horizontal con el subtítulo «Unión Láser aparte» y las columnas
+  Año Actual, Año Anterior, Diferencia (€), Diferencia (%) (todas SIN Unión Láser) y UL actual, UL año anterior, Diferencia UL; el JSON
+  devuelve `ResumenVentasUnionLaserDTO` (los campos oficiales VtaNV/VtaCV/VtaVC/VtaUL/VtaTotal sin tocar, más AnnoActual, AnnoAnterior,
+  DiferenciaEuros, DiferenciaPorcentaje sin UL y UnionLaserActual, UnionLaserAnterior, UnionLaserDiferencia). Antes de 2022: 400 «El
+  informe con Unión Láser aparte solo está disponible para periodos desde el 01/01/2022.» (el procedimiento antiguo da una columna por
+  empresa). Tiempo de espera agotado: el mismo 503 que el oficial.
+- Cuadra por construcción: se llama al procedimiento oficial como siempre y aparte `GestorResumenVentasUnionLaser.SQL_UNION_LASER` (SQL
+  parametrizado fuera del EDMX, 120 s como el oficial) calcula SOLO la parte de Unión Láser con las mismas reglas del procedimiento (mismas
+  tablas y uniones, clientes excluidos 3433/11736/11948, empresa 1 y la 3 con origen 1 en facturas, solo la 1 en albaranes FDM en estado 2,
+  día completo y el año anterior con DATEADD(yy, -1), año anterior solo facturas, suma por documento a money). Las columnas sin UL se
+  obtienen RESTANDO (`Separar`, regla pura con tests): (sin UL) + (UL) = oficial en año actual, anterior y diferencia. El % sin UL usa
+  `CalcularDiferenciaPorcentaje` del oficial (anterior 0: +100 % / -100 % / 0 %).
+- «Unión Láser» = el criterio de las comisiones (`EtiquetaUnionLaser.PredicadoFiltro`) sobre la misma vista `vstLinPedidoVtaComisiones`
+  (EXISTS por `Nº Orden`): `LOWER(Familia) = 'unionlaser'` y grupo distinto de «otros aparatos» (grupo NULL cuenta, como EF6). SIN el
+  renting al 75 % de las comisiones: solo base imponible facturada (y albaranada si `soloFacturas` = false).
+- Rareza del procedimiento que se respeta: la fila del año anterior de FAC no se crea si el vendedor ya tiene otra fila (p. ej. este año solo
+  ALB; `v2.Grupo = v2.Grupo`). Esa parte de UL no tiene fila oficial y `Separar` la descarta para que siga cuadrando.
+- PENDIENTE (Carlos): medir la consulta en producción y contrastar un mes real contra el oficial (sin UL + UL = oficial por vendedor).

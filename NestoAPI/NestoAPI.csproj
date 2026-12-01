@@ -1299,7 +1299,9 @@
     <Compile Include="Infraestructure\EnvioDocumentosCorreo\GestorEnvioDocumentosCorreo.cs" />
     <Compile Include="Infraestructure\EnvioDocumentosCorreo\IProveedorDocumentosCorreo.cs" />
     <Compile Include="Infraestructure\EnvioDocumentosCorreo\ProveedorDocumentosCorreo.cs" />
+    <Compile Include="Infraestructure\EnvioDocumentosCorreo\ReglaValoradoAFacturacion.cs" />
     <Compile Include="Models\EnvioDocumentoCorreoDTO.cs" />
+    <Compile Include="Models\EnvioValoradoFacturacionDTO.cs" />
     <Compile Include="Infraestructure\EnlacesDescarga\EnlacesDescargaDocumentos.cs" />
     <Compile Include="Infraestructure\EnlacesDescarga\ProveedorDocumentosEnlace.cs" />
     <Compile Include="Infraestructure\EnlacesDescarga\RepositorioEnlacesDescargaSql.cs" />
@@ -1764,6 +1766,7 @@
     <Compile Include="Infraestructure\Informes\GeneradorPdfKitsQueSePuedenMontar.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfMontarKitProductos.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfResumenVentas.cs" />
+    <Compile Include="Infraestructure\Informes\GestorResumenVentasUnionLaser.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfPicking.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfReposicion.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfPacking.cs" />
@@ -2596,6 +2599,7 @@
     <Compile Include="Models\Informes\PickingDTO.cs" />
     <Compile Include="Models\Informes\ResumenVentasComparativaDTO.cs" />
     <Compile Include="Models\Informes\ResumenVentasDTO.cs" />
+    <Compile Include="Models\Informes\ResumenVentasUnionLaserDTO.cs" />
     <Compile Include="Models\Informes\SaldoCuenta555\ApunteCuentaDto.cs" />
     <Compile Include="Models\Informes\SaldoCuenta555\GrupoAbiertoDto.cs" />
     <Compile Include="Models\Informes\SaldoCuenta555\SaldoCuenta555ResultadoDto.cs" />

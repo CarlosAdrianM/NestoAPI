@@ -9,6 +9,9 @@ namespace NestoAPI.Infraestructure.Informes
     public interface IInformesService
     {
         Task<List<ResumenVentasDTO>> LeerResumenVentasAsync(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas);
+        /// <summary>Sugerencia 1533: solo la parte de Unión Láser del resumen de ventas, con las reglas del procedimiento oficial
+        /// (ver <see cref="GestorResumenVentasUnionLaser"/>).</summary>
+        Task<List<VentaUnionLaserDTO>> LeerResumenVentasUnionLaserAsync(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas);
         Task<List<ControlPedidosDTO>> LeerControlPedidosAsync();
         Task<List<DetalleRapportsDTO>> LeerDetalleRapportsAsync(DateTime fechaDesde, DateTime fechaHasta, string listaVendedores);
         Task<List<ExtractoContableDTO>> LeerExtractoContableAsync(string empresa, string cuenta, DateTime fechaDesde, DateTime fechaHasta);
