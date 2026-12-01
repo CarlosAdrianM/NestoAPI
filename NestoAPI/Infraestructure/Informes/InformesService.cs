@@ -145,6 +145,16 @@ namespace NestoAPI.Infraestructure.Informes
                     .ToListAsync()).ConfigureAwait(false);
         }
 
+        // Sugerencia 1533 (01/12/26): solo la parte de Unión Láser, con el mismo tiempo de espera que el oficial.
+        public async Task<List<VentaUnionLaserDTO>> LeerResumenVentasUnionLaserAsync(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
+        {
+            return await ConTiempoDeEsperaAsync(() => db.Database.CommandTimeout, t => db.Database.CommandTimeout = t, TIEMPO_ESPERA_RESUMEN_VENTAS,
+                () => db.Database
+                    .SqlQuery<VentaUnionLaserDTO>(GestorResumenVentasUnionLaser.SQL_UNION_LASER,
+                        GestorResumenVentasUnionLaser.Parametros(fechaDesde, fechaHasta, soloFacturas))
+                    .ToListAsync()).ConfigureAwait(false);
+        }
+
         public async Task<List<ControlPedidosDTO>> LeerControlPedidosAsync()
         {
             return await db.Database

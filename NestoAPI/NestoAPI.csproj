@@ -1760,6 +1760,7 @@
     <Compile Include="Infraestructure\Informes\GeneradorPdfKitsQueSePuedenMontar.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfMontarKitProductos.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfResumenVentas.cs" />
+    <Compile Include="Infraestructure\Informes\GestorResumenVentasUnionLaser.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfPicking.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfReposicion.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfPacking.cs" />
@@ -2591,6 +2592,7 @@
     <Compile Include="Models\Informes\PickingDTO.cs" />
     <Compile Include="Models\Informes\ResumenVentasComparativaDTO.cs" />
     <Compile Include="Models\Informes\ResumenVentasDTO.cs" />
+    <Compile Include="Models\Informes\ResumenVentasUnionLaserDTO.cs" />
     <Compile Include="Models\Informes\SaldoCuenta555\ApunteCuentaDto.cs" />
     <Compile Include="Models\Informes\SaldoCuenta555\GrupoAbiertoDto.cs" />
     <Compile Include="Models\Informes\SaldoCuenta555\SaldoCuenta555ResultadoDto.cs" />
