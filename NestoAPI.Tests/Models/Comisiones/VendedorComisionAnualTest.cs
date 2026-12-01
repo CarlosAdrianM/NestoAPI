@@ -579,6 +579,35 @@ namespace NestoAPI.Tests.Models.Comisiones
         }
 
         [TestMethod]
+        public void VendedorComisionAnual_MesCerrado_LosTotalesAcumuladosNoCuentanElMesDosVecesNiLosPosteriores()
+        {
+            // Regresión 01/12/26: el mes cerrado viene dentro de Resumenes y además como ResumenMesActual; se sumaba dos veces.
+            ResumenComisionesMes Mes(int numero, decimal venta, decimal comision)
+            {
+                var etiqueta = A.Fake<IEtiquetaComisionVentaAcumulada>();
+                _ = A.CallTo(() => etiqueta.Nombre).Returns("General");
+                _ = A.CallTo(() => etiqueta.EsComisionAcumulada).Returns(true);
+                _ = A.CallTo(() => etiqueta.SumaEnTotalVenta).Returns(true);
+                _ = A.CallTo(() => etiqueta.Venta).Returns(venta);
+                _ = A.CallTo(() => etiqueta.Comision).Returns(comision);
+                return new ResumenComisionesMes { Anno = 2018, Mes = numero, Vendedor = "NV", Etiquetas = new Collection<IEtiquetaComision> { etiqueta } };
+            }
+            _ = A.CallTo(() => comisiones.LeerResumenAnno("NV", 2018, false)).Returns(
+                new Collection<ResumenComisionesMes> { Mes(1, 1000, 100), Mes(2, 2000, 200), Mes(3, 4000, 400) });
+            _ = A.CallTo(() => comisiones.LeerTramosComisionAnno("NV")).Returns(new Collection<TramoComision>
+            {
+                new TramoComision { Desde = 0, Hasta = decimal.MaxValue, Tipo = .1M, TipoExtra = 0 }
+            });
+
+            VendedorComisionAnual febrero = new VendedorComisionAnual(comisiones, "NV", 2018, 2, true);
+
+            Assert.AreEqual(3000, febrero.TotalVentasAcumuladas, "enero + febrero, una vez cada uno y sin marzo");
+            Assert.AreEqual(300, febrero.TotalComisionesAcumuladas);
+            Assert.AreEqual(3000, febrero.ResumenMesActual.TotalVentaAcumulada);
+            Assert.AreEqual(300, febrero.ResumenMesActual.TotalComisionAcumulada);
+        }
+
+        [TestMethod]
         public void VendedorComisionAnual_CrearResumenMesActual_LoQueFaltaParaSaltoEnEneroEsLaDiferenciaEntreDoce()
         {
             _ = A.CallTo(() => etiquetaGeneral.LeerVentaMes("NV", 2018, 1, true, A<bool>.Ignored)).Returns(20000);

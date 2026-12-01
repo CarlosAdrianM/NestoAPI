@@ -81,15 +81,18 @@ namespace NestoAPI.Models.Comisiones
         public ICollection<ResumenComisionesMes> Resumenes { get; private set; }
         public ResumenComisionesMes ResumenMesActual { get; private set; }
 
+        // Acumulado HASTA el mes que se mira: los meses guardados ANTERIORES más el propio mes. El mes que se mira, si ya está
+        // cerrado, viene también dentro de Resumenes: antes se sumaba dos veces (y con él los meses posteriores ya guardados),
+        // así que «Ventas acumuladas» y «Comisión real» de un mes cerrado salían inflados (visto el 01/12/26 con noviembre).
+        private IEnumerable<ResumenComisionesMes> ResumenesHastaElMes =>
+            Resumenes.Where(r => r.Mes < mes && !ReferenceEquals(r, ResumenMesActual))
+                .Concat(ResumenMesActual == null ? Enumerable.Empty<ResumenComisionesMes>() : new[] { ResumenMesActual });
+
         public decimal TotalVentasAcumuladas =>
-            Resumenes.Sum(r => r.Etiquetas.OfType<IEtiquetaComisionVenta>()
+            ResumenesHastaElMes.Sum(r => r.Etiquetas.OfType<IEtiquetaComisionVenta>()
                 .Where(e => e.SumaEnTotalVenta)
-                .Sum(e => e.Venta)) +
-            (ResumenMesActual?.Etiquetas.OfType<IEtiquetaComisionVenta>()
-                .Where(e => e.SumaEnTotalVenta)
-                .Sum(e => e.Venta) ?? 0);
-        public decimal TotalComisionesAcumuladas => Resumenes.Sum(r => r.Etiquetas.Sum(e => e.Comision)) +
-                       (ResumenMesActual?.Etiquetas.Sum(e => e.Comision) ?? 0);
+                .Sum(e => e.Venta));
+        public decimal TotalComisionesAcumuladas => ResumenesHastaElMes.Sum(r => r.Etiquetas.Sum(e => e.Comision));
 
         private ResumenComisionesMes CrearResumenMesActual(bool incluirAlbaranes, bool incluirPicking)
         {
