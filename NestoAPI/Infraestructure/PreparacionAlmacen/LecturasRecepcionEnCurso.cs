@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Data.SqlClient;
+using System.Globalization;
 using System.Linq;
 using System.Security.Principal;
 using System.Threading.Tasks;
@@ -26,6 +27,8 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
     public class FilaLecturaRecepcionEnCurso
     {
         public long Id { get; set; }
+        /// <summary>NestoAPI#645 corte 2: el del apunte (para encontrar la lectura que se mueve a otra reposición).</summary>
+        public Guid IdCliente { get; set; }
         public Guid IdRecepcion { get; set; }
         public string Producto { get; set; }
         public string CodigoBulto { get; set; }
@@ -103,7 +106,7 @@ SELECT @IdCliente, @Empresa, @Tipo, @Documento, @Almacen, @IdRecepcion, @Product
 WHERE NOT EXISTS (SELECT 1 FROM " + TABLA + @" WHERE IdCliente = @IdCliente)";
 
         internal const string SQL_LEER = @"
-SELECT Id, IdRecepcion, RTRIM(Producto) AS Producto, RTRIM(CodigoBulto) AS CodigoBulto, Cantidad, RTRIM(Usuario) AS Usuario,
+SELECT Id, IdCliente, IdRecepcion, RTRIM(Producto) AS Producto, RTRIM(CodigoBulto) AS CodigoBulto, Cantidad, RTRIM(Usuario) AS Usuario,
        RTRIM(Dispositivo) AS Dispositivo, Fecha
 FROM " + TABLA + @"
 WHERE " + CLAVE + @" AND Estado = '" + EN_CURSO + @"' AND IdRecepcion = @IdRecepcion
@@ -329,6 +332,12 @@ ELSE
         Task<LecturasRecepcionEnCursoDTO> Anotar(string tipo, string empresa, string almacen, string documento,
             IEnumerable<LecturaRecepcionEnCursoDTO> lecturas, IPrincipal usuario);
         Task<LecturasRecepcionEnCursoDTO> Descartar(string tipo, string empresa, string almacen, string documento, IPrincipal usuario, string dispositivo);
+        /// <summary>
+        /// NestoAPI#645 corte 2: «cuéntalo en esa». La lectura ya apuntada en <paramref name="documento"/> se quita de ella y se apunta en la
+        /// otra reposición pendiente (mismo origen y destino, con ese producto). Null si no hay tabla.
+        /// </summary>
+        Task<ResultadoMoverLecturaRecepcionDTO> Mover(string tipo, string empresa, string almacen, string documento, MoverLecturaRecepcionDTO mover,
+            IPrincipal usuario, string dispositivo);
     }
 
     /// <summary>
@@ -347,16 +356,25 @@ ELSE
         /// <summary>Sugerencia 778: un código de barras se apunta como la referencia de su producto (lo ven así todos los equipos).</summary>
         private readonly TraductorCodigosRecepcion traductor;
 
+        /// <summary>NestoAPI#645 corte 2: las otras reposiciones pendientes del mismo origen (mezclas). Null: ni se detecta ni se mueve (como antes).</summary>
+        private readonly IRepositorioOtraReposicion otras;
+
+        /// <summary>NestoAPI#645 corte 2: la señal de calidad al mover (tipo, usuario, empresa, documento, detalle). Los tests la cambian.</summary>
+        internal Action<string, string, string, string, object> ApuntarCalidad { get; set; } = (tipo, usuario, empresa, documento, detalle) =>
+            Calidad.RegistroCalidad.Apuntar(tipo, usuario, empresa, documento: documento, detalle: detalle);
+
         /// <param name="codigos">Sugerencia 778: para apuntar un código de barras como su producto. Sin él, se apunta tal cual.</param>
+        /// <param name="otras">NestoAPI#645 corte 2: producto de otra reposición pendiente del mismo origen. Sin él, como antes.</param>
         public ServicioLecturasRecepcion(IEnumerable<IOrigenRecepcion> origenes, IRepositorioLecturasRecepcion repositorio,
-            Productos.IRepositorioCodigosBarras codigos = null)
-            : this(origenes, repositorio, null, codigos)
+            Productos.IRepositorioCodigosBarras codigos = null, IRepositorioOtraReposicion otras = null)
+            : this(origenes, repositorio, null, codigos, otras)
         {
         }
 
         internal ServicioLecturasRecepcion(IEnumerable<IOrigenRecepcion> origenes, IRepositorioLecturasRecepcion repositorio, Func<DateTime> ahora,
-            Productos.IRepositorioCodigosBarras codigos = null)
+            Productos.IRepositorioCodigosBarras codigos = null, IRepositorioOtraReposicion otras = null)
         {
+            this.otras = otras;
             this.origenes = (origenes ?? Enumerable.Empty<IOrigenRecepcion>())
                 .ToDictionary(o => o.Tipo.Trim().ToUpperInvariant(), o => o);
             this.repositorio = repositorio;
@@ -390,7 +408,155 @@ ELSE
             {
                 nueva.Producto = TraductorCodigosRecepcion.Producto(traducidos, nueva.Producto);
             }
-            return Sumar(await repositorio.Anotar(clave, nombre, nuevas).ConfigureAwait(false));
+            LecturasRecepcionEnCursoDTO enCurso = Sumar(await repositorio.Anotar(clave, nombre, nuevas).ConfigureAwait(false));
+            enCurso.OtraReposicion = await BuscarOtraReposicion(clave, nuevas).ConfigureAwait(false);
+            return enCurso;
+        }
+
+        /// <summary>
+        /// NestoAPI#645 corte 2: solo REPO y solo lo leído en este POST (productos, en positivo): la primera lectura, en orden, cuyo producto
+        /// no es de esta reposición y sí está pendiente en otra del mismo origen y destino (<see cref="ReglaOtraReposicion"/>). UNA consulta.
+        /// Nunca rompe la lectura (que ya está apuntada): si falla, ELMAH y null.
+        /// </summary>
+        private async Task<OtraReposicionDTO> BuscarOtraReposicion(ClaveRecepcionEnCurso clave, List<LecturaRecepcionEnCursoNueva> nuevas)
+        {
+            if (otras == null || clave.Tipo != OrigenRecepcionReposiciones.TIPO
+                || !int.TryParse(clave.Documento, NumberStyles.None, CultureInfo.InvariantCulture, out int traspaso))
+            {
+                return null;
+            }
+            List<LecturaRecepcionEnCursoNueva> leidas = nuevas.Where(n => n.Producto != null && n.Cantidad > 0).ToList();
+            if (!leidas.Any())
+            {
+                return null;
+            }
+            try
+            {
+                List<CandidataOtraReposicion> candidatas = await otras.Buscar(clave.Empresa, clave.Almacen, traspaso,
+                    leidas.Select(l => l.Producto).Distinct(StringComparer.OrdinalIgnoreCase).ToList()).ConfigureAwait(false);
+                if (candidatas == null || !candidatas.Any())
+                {
+                    return null;
+                }
+                foreach (LecturaRecepcionEnCursoNueva leida in leidas)
+                {
+                    CandidataOtraReposicion elegida = ReglaOtraReposicion.Elegir(candidatas, leida.Producto);
+                    if (elegida != null)
+                    {
+                        return ReglaOtraReposicion.Construir(elegida, leida.IdCliente);
+                    }
+                }
+                return null;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Recepción #645] No se pudo mirar si lo leído en la reposición {traspaso} es de otra: {ex.Message}", ex));
+                return null;
+            }
+        }
+
+        public async Task<ResultadoMoverLecturaRecepcionDTO> Mover(string tipo, string empresa, string almacen, string documento, MoverLecturaRecepcionDTO mover,
+            IPrincipal usuario, string dispositivo)
+        {
+            if (!Preparar(tipo, empresa, almacen, documento, usuario, out ClaveRecepcionEnCurso clave, out string nombre))
+            {
+                return null;
+            }
+            if (clave.Tipo != OrigenRecepcionReposiciones.TIPO || otras == null)
+            {
+                throw new NestoBusinessException("Solo se puede contar una lectura en otra recepción cuando se recibe una reposición.");
+            }
+            if (mover == null || mover.IdCliente == Guid.Empty)
+            {
+                throw new NestoBusinessException("Falta el IdCliente de la lectura que se quiere contar en la otra reposición.");
+            }
+            string otra = mover.Documento?.Trim();
+            if (!int.TryParse(clave.Documento, NumberStyles.None, CultureInfo.InvariantCulture, out int traspaso)
+                || !int.TryParse(otra, NumberStyles.None, CultureInfo.InvariantCulture, out int traspasoOtra) || traspasoOtra <= 0)
+            {
+                throw new NestoBusinessException($"«{mover.Documento}» no es un número de traspaso.");
+            }
+            if (traspasoOtra == traspaso)
+            {
+                throw new NestoBusinessException($"La lectura ya está en la reposición {traspaso}.");
+            }
+            var claveOtra = new ClaveRecepcionEnCurso
+            {
+                Empresa = clave.Empresa,
+                Tipo = clave.Tipo,
+                Documento = traspasoOtra.ToString(CultureInfo.InvariantCulture),
+                Almacen = clave.Almacen
+            };
+            string equipo = string.IsNullOrWhiteSpace(mover.Dispositivo) ? dispositivo?.Trim() : mover.Dispositivo.Trim();
+
+            // Solo a una que de verdad lo tenga pendiente: mismo origen y destino, enviada, con ese producto y que no sea de esta (la misma
+            // consulta que el aviso), con el producto de la lectura guardada en lo en curso de esta reposición. Si ya no está ahí (otro
+            // almacén, terminada…), lo decide Mover (404/409) sin tocar nada.
+            string producto = await ProductoDeLaLectura(clave, nombre, equipo, mover.IdCliente).ConfigureAwait(false);
+            CandidataOtraReposicion destino = null;
+            if (producto != null)
+            {
+                destino = (await otras.Buscar(clave.Empresa, clave.Almacen, traspaso, new[] { producto }).ConfigureAwait(false) ?? new List<CandidataOtraReposicion>())
+                    .FirstOrDefault(c => c.Traspaso == traspasoOtra);
+                if (destino == null)
+                {
+                    throw new NestoBusinessException($"El {producto} no está pendiente en la reposición {traspasoOtra} del mismo origen que la {traspaso}: " +
+                        "no se puede contar en esa.");
+                }
+            }
+            ResultadoMoverLecturaRepositorio resultado = await otras.Mover(clave, claveOtra, mover.IdCliente, nombre, equipo, ahora()).ConfigureAwait(false);
+            string tipoOtra = ReglaOtraReposicion.Tipo(destino?.Herramienta);
+            bool movida = resultado.Decision == ReglaMoverLectura.Decision.Mover;
+            if (movida)
+            {
+                ApuntarSenalCalidad(nombre, clave, traspasoOtra, resultado.Original, destino, mover.IdCliente);
+            }
+            return new ResultadoMoverLecturaRecepcionDTO
+            {
+                Movida = movida,
+                Producto = PlanificadorRecepcionCompra.Normalizar(resultado.Original?.Producto),
+                Cantidad = resultado.Original?.Cantidad ?? 0,
+                Documento = claveOtra.Documento,
+                Texto = movida
+                    ? $"Contado en la {ReglaOtraReposicion.Nombre(tipoOtra, traspasoOtra)}."
+                    : $"Ya estaba contado en la {ReglaOtraReposicion.Nombre(tipoOtra, traspasoOtra)}: no se ha vuelto a mover.",
+                Lecturas = Sumar(resultado.FilasDocumento),
+                LecturasOtra = Sumar(resultado.FilasOtra)
+            };
+        }
+
+        /// <summary>El producto de la lectura con ese IdCliente si sigue en lo en curso de esta reposición; null si no (ya movida, u otra cosa: lo decide Mover).</summary>
+        private async Task<string> ProductoDeLaLectura(ClaveRecepcionEnCurso clave, string nombre, string dispositivo, Guid idCliente)
+        {
+            List<FilaLecturaRecepcionEnCurso> filas = await repositorio.Abrir(clave, nombre, dispositivo).ConfigureAwait(false) ?? new List<FilaLecturaRecepcionEnCurso>();
+            FilaLecturaRecepcionEnCurso fila = filas.FirstOrDefault(f => f.IdCliente == idCliente);
+            return fila == null || string.IsNullOrWhiteSpace(fila.Producto) ? null : PlanificadorRecepcionCompra.Normalizar(fila.Producto);
+        }
+
+        /// <summary>
+        /// NestoAPI#645 corte 2: un bulto de una reposición traía un producto de otra (error de quien la preparó). Señal INFORMATIVA en
+        /// dbo.CalidadEventos (tipo sin CHECK: sin script). Usuario = quien lo mueve; Imputado vacío (quien preparó no se sabe aquí con certeza).
+        /// </summary>
+        private void ApuntarSenalCalidad(string usuario, ClaveRecepcionEnCurso clave, int traspasoOtra, LecturaAMover original, CandidataOtraReposicion destino, Guid idCliente)
+        {
+            try
+            {
+                ApuntarCalidad?.Invoke(Calidad.TiposEventoCalidad.PRODUCTO_DE_OTRA_REPOSICION, usuario, clave.Empresa, "Traspaso " + clave.Documento, new
+                {
+                    Traspaso = clave.Documento,
+                    OtraReposicion = traspasoOtra,
+                    Producto = PlanificadorRecepcionCompra.Normalizar(original?.Producto),
+                    Cantidad = original?.Cantidad,
+                    Origen = destino?.Origen,
+                    Destino = clave.Almacen,
+                    LeidoPor = original?.Usuario,
+                    IdCliente = idCliente
+                });
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+            }
         }
 
         public async Task<LecturasRecepcionEnCursoDTO> Descartar(string tipo, string empresa, string almacen, string documento, IPrincipal usuario, string dispositivo)

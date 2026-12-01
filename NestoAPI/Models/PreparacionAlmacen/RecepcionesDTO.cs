@@ -316,6 +316,64 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public List<string> CodigosBulto { get; set; } = new List<string>();
         /// <summary>Quién ha leído algo en esta recepción y cuándo por última vez (lo más reciente primero).</summary>
         public List<EquipoRecepcionDTO> Equipos { get; set; } = new List<EquipoRecepcionDTO>();
+        /// <summary>
+        /// NestoAPI#645 corte 2 (mezclas): SOLO en la respuesta del POST …/REPO/{traspaso}/Lecturas. Si un producto leído en ese POST no
+        /// es de esta reposición pero sí está pendiente en otra del MISMO origen y destino, cuál («¿lo cuento en esa?»). Null si no.
+        /// La lectura YA está apuntada en esta reposición: para contarla en la otra, POST …/Lecturas/Mover.
+        /// </summary>
+        public OtraReposicionDTO OtraReposicion { get; set; }
+    }
+
+    /// <summary>
+    /// NestoAPI#645 corte 2 (decisión 4 de Carlos, 15/10/26): el producto leído al recibir es de otra reposición pendiente del mismo origen
+    /// (caso: Paloma metió los productos de la puntual dentro de la caja de la automática).
+    /// </summary>
+    public class OtraReposicionDTO
+    {
+        /// <summary>El número de traspaso de la otra reposición («81011»): el Documento que se manda a …/Lecturas/Mover.</summary>
+        public string Documento { get; set; }
+        /// <summary>«Puntual», «Automatica» u otra herramienta de ReposicionesTraspasos; null si no consta (las de Nesto viejo).</summary>
+        public string Tipo { get; set; }
+        public bool EsPuntual { get; set; }
+        /// <summary>El almacén de origen (el mismo que el de la reposición que se está recibiendo).</summary>
+        public string Origen { get; set; }
+        /// <summary>El almacén que recibe.</summary>
+        public string Destino { get; set; }
+        public string Producto { get; set; }
+        /// <summary>Lo pendiente de ese producto en la otra: lo enviado que sigue en el diario menos lo ya leído en su recepción en curso.</summary>
+        public int CantidadPendiente { get; set; }
+        /// <summary>El IdCliente de la lectura que lo ha hecho saltar (el que se manda a …/Lecturas/Mover).</summary>
+        public Guid IdCliente { get; set; }
+        /// <summary>«Este producto es de la reposición puntual 81011; ¿lo cuento en esa?».</summary>
+        public string Texto { get; set; }
+    }
+
+    /// <summary>NestoAPI#645 corte 2: POST …/REPO/{traspaso}/Lecturas/Mover. «Cuéntalo en esa».</summary>
+    public class MoverLecturaRecepcionDTO
+    {
+        /// <summary>El IdCliente de la lectura ya apuntada en esta reposición (el de <see cref="OtraReposicionDTO.IdCliente"/>).</summary>
+        public Guid IdCliente { get; set; }
+        /// <summary>El traspaso de la otra reposición (<see cref="OtraReposicionDTO.Documento"/>).</summary>
+        public string Documento { get; set; }
+        /// <summary>Opcional: el equipo que lo pide (si no, la cabecera X-Dispositivo).</summary>
+        public string Dispositivo { get; set; }
+    }
+
+    /// <summary>NestoAPI#645 corte 2: la respuesta de …/Lecturas/Mover.</summary>
+    public class ResultadoMoverLecturaRecepcionDTO
+    {
+        /// <summary>False si ya estaba movida (un reintento): no se ha vuelto a mover nada.</summary>
+        public bool Movida { get; set; }
+        public string Producto { get; set; }
+        public int Cantidad { get; set; }
+        /// <summary>El traspaso donde ahora cuenta.</summary>
+        public string Documento { get; set; }
+        /// <summary>«Contado en la reposición puntual 81011.»</summary>
+        public string Texto { get; set; }
+        /// <summary>Lo leído en curso de ESTA reposición, después de mover (lo mismo que el GET …/Lecturas).</summary>
+        public LecturasRecepcionEnCursoDTO Lecturas { get; set; }
+        /// <summary>Lo leído en curso de la OTRA reposición, después de mover.</summary>
+        public LecturasRecepcionEnCursoDTO LecturasOtra { get; set; }
     }
 
     /// <summary>Ariadna#51: un usuario en un dispositivo que ha leído algo en la recepción en curso.</summary>

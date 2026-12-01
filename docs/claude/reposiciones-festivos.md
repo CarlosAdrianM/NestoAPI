@@ -60,6 +60,43 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   R): 409 {Message «No se puede cambiar el número de bultos: la reposición 81010 la lleva Andre en la furgoneta desde las 9:42 (R81010-1). Que la descargue
   o la entregue primero.»} antes de tocar nada ni imprimir. Sin el script de #772 o si la lectura falla (ELMAH), como antes.
 
+### Producto de otra reposición al recibir: «¿lo cuento en esa?» (NestoAPI#645 corte 2, decisión 4 de Carlos del 15/10/26; hecho el 01/12/26)
+- Caso: Paloma metió los dos productos de la reposición PUNTUAL dentro de la caja de la AUTOMÁTICA (ALC→ALG) y Andre se equivocó al darla de entrada.
+- **Hoy (sin cambios por defecto)**: `POST api/Almacen/Recepciones/REPO/{traspaso}/Lecturas` apunta CUALQUIER producto (no valida contra lo enviado);
+  al Terminar, lo que no venía es «Ajeno»: entra en el destino como lo leído y queda como diferencia (#634) avisando al origen. Eso sigue igual.
+- **Aviso, ADITIVO**: la respuesta de ese POST (`LecturasRecepcionEnCursoDTO`) lleva `OtraReposicion` (null si no hay; solo en el POST, no en GET ni
+  DELETE; solo REPO). Salta con la PRIMERA lectura del POST (en orden; producto y cantidad > 0) cuyo producto (ya traducido de su EAN) NO es de la
+  reposición que se recibe (ni pendiente en su diario ni dado de alta en una recepción en parte suya) y SÍ está pendiente en otra con el MISMO origen
+  (Delegación de las filas de entrada) y destino, ya salida (`SalidaReposicionSql.YA_HA_SALIDO`) y con pendiente = lo que sigue en el diario − lo ya
+  leído en SU recepción en curso > 0. Varias: la más antigua (fecha de envío y traspaso menor). Conservador (decisión 01/12/26): un producto que SÍ es
+  de esta reposición y se lee de más NO salta (lo normal es haberlo contado dos veces; sigue siendo la diferencia «de más» de siempre).
+  UNA consulta por POST (`RepositorioOtraReposicionSql.SQL_CANDIDATAS`, ≤ 20 productos; PreExtrProducto es pequeña, lo demás por clave). Si falla:
+  ELMAH y null (la lectura ya está apuntada). LA REGLA pura: `ReglaOtraReposicion` (`PreparacionAlmacen/OtraReposicionRecepcion.cs`).
+  `OtraReposicion` = {`Documento` «81011», `Tipo` «Puntual»|«Automatica»|otra herramienta|null (sin cabecera ReposicionesTraspasos), `EsPuntual`,
+  `Origen` «ALC», `Destino` «ALG», `Producto`, `CantidadPendiente`, `IdCliente` (el de la lectura que lo hizo saltar), `Texto` «Este producto es de la
+  reposición puntual 81011; ¿lo cuento en esa?» (automática: «…de la reposición automática 81010…»; sin tipo: «…de la reposición 81009…»)}.
+- **Mover («cuéntalo en esa»)**: `POST api/Almacen/Recepciones/REPO/{traspaso}/Lecturas/Mover?almacen=ALG&empresa=1` {`IdCliente` (el de
+  OtraReposicion), `Documento` «81011», `Dispositivo`? (si no, cabecera X-Dispositivo)} → 200 `ResultadoMoverLecturaRecepcionDTO` {`Movida`
+  (false = reintento, no se ha movido nada otra vez), `Producto`, `Cantidad`, `Documento`, `Texto` «Contado en la reposición puntual 81011.» / «Ya estaba
+  contado en…», `Lecturas` (lo en curso de ESTA, como el GET), `LecturasOtra` (lo en curso de la OTRA)}. Con `Movida`, SignalR «ha cambiado» a los
+  equipos de las DOS recepciones. Errores: 400 (no es REPO, falta IdCliente, Documento no numérico o el mismo, la otra no lo tiene pendiente del mismo
+  origen —la misma consulta que el aviso—, la lectura es una etiqueta o un apunte que quita); 403 sin permiso de recibir en ese almacén (los mismos
+  que …/Lecturas: AlmacénPedidoVta = el destino); 404 sin la tabla o si esa lectura no está en este almacén; 409 si es de otra reposición, ya no está
+  en curso (terminada o descartada) o ya se quitó a mano.
+- Cómo mueve (la tabla es de apuntes y no se borra ni se reescribe: es la constancia de lo leído): en UNA transacción, un apunte −cantidad en ESTA
+  (quien lo mueve, ahora) y +cantidad en la OTRA (abriendo su recepción en curso si no la tiene, como un GET; con el usuario, el dispositivo y la fecha
+  de la lectura original). Los dos con IdCliente DERIVADO del de la lectura (`ReglaMoverLectura.IdQuitar/IdPoner`, MD5): un reintento lo ve hecho y
+  el índice único lo garantiza también con dos peticiones a la vez. La lectura original se lee con UPDLOCK; LA REGLA pura `ReglaMoverLectura.Decidir`.
+- **Etiqueta del bulto (corte 1) — decisión 01/12/26**: mover NO toca la regla de la etiqueta. La reposición que se recibe sigue exigiendo su etiqueta
+  al terminar (el producto venía DENTRO de su caja, cuya etiqueta se leyó), y la OTRA también la suya cuando se termine: no hay ningún camino nuevo para
+  terminar una reposición sin leer su bulto. ⚠️ Duda para Carlos: si la otra reposición se quedó SIN caja física (todo su contenido iba en la caja de la
+  primera) y se cerró con bultos, su etiqueta no se podrá leer; hoy eso solo se resuelve como hasta ahora (descartar/rehacer bultos). No se ha inventado
+  una excepción.
+- Señal de calidad: `ProductoDeOtraReposicion` en dbo.CalidadEventos (`docs/claude/calidad-kpi.md`), una por lectura movida (el reintento no). Sin script.
+- Nesto («Recibir reposición», `ServicioRecepcionReposiciones.GuardarLecturas`) y Ariadna (Recibir) ya llaman al POST …/Lecturas: el campo nuevo se
+  ignora hasta que lo pinten. Gemelas: preguntar con `Texto` al recibir `OtraReposicion` != null y, si dice que sí, llamar a …/Lecturas/Mover y pintar
+  `Lecturas` (y avisar si `Movida` es false). Sin script de BD.
+
 ### Diferencias de reposición «En discusión» y quién pierde (NestoAPI#906, sugerencia 1433, Carlos 25/11/26: decide el sistema, no Dirección)
 - Solo FALTAS pendientes: el ORIGEN (permiso de resolver) abre `POST api/Reposiciones/Diferencias/{id}/Discusion` {Comentario obligatorio}; campana al
   destino (tipo `DiscusionDiferenciaReposicion`); plazo ParametrosUsuario «(defecto)» `Reposiciones.DiscusionPlazoHoras` (48), recordatorio 24 h antes.

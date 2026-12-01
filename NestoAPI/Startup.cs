@@ -276,6 +276,8 @@ namespace NestoAPI
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IServicioRecepciones, Infraestructure.PreparacionAlmacen.ServicioRecepciones>();
             // Ariadna#51 (corte 2): lo leído de una recepción en curso, en el servidor (Nesto y Ariadna ven lo mismo)
             _ = services.AddSingleton<Infraestructure.PreparacionAlmacen.IRepositorioLecturasRecepcion, Infraestructure.PreparacionAlmacen.RepositorioLecturasRecepcionSql>();
+            // NestoAPI#645 corte 2: producto de otra reposición pendiente del mismo origen (aviso en el POST …/Lecturas y …/Lecturas/Mover)
+            _ = services.AddSingleton<Infraestructure.PreparacionAlmacen.IRepositorioOtraReposicion, Infraestructure.PreparacionAlmacen.RepositorioOtraReposicionSql>();
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IServicioLecturasRecepcion, Infraestructure.PreparacionAlmacen.ServicioLecturasRecepcion>();
             // NestoAPI#762: lo que llega sin etiqueta a una reposición (se recibe solo escaneando): aviso al origen y a Compras
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IAvisadorSinEtiqueta, Infraestructure.PreparacionAlmacen.AvisadorSinEtiqueta>();

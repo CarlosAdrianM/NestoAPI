@@ -212,6 +212,46 @@ namespace NestoAPI.Controllers
             }
         }
 
+        // POST api/Almacen/Recepciones/REPO/81010/Lecturas/Mover?almacen=ALG&empresa=1   { IdCliente, Documento: "81011", Dispositivo }
+        /// <summary>
+        /// NestoAPI#645 corte 2 (mezclas): «cuéntalo en esa». La lectura (por su IdCliente, ya apuntada en esta reposición; la que devolvió
+        /// OtraReposicion en el POST …/Lecturas) se quita de esta y se apunta en la otra, que tiene que estar pendiente en el mismo almacén,
+        /// venir del mismo origen y tener ese producto pendiente. Idempotente: un reintento devuelve 200 con Movida = false. Avisa por
+        /// SignalR a los equipos de las DOS recepciones. 400 (no es REPO, falta IdCliente, la otra no lo tiene pendiente, no es un producto);
+        /// 403 sin permiso de recibir en ese almacén; 404 sin la tabla o si la lectura no está; 409 si ya no está en curso o ya se quitó.
+        /// </summary>
+        [HttpPost]
+        [Route("{tipo}/{documento}/Lecturas/Mover")]
+        [ResponseType(typeof(ResultadoMoverLecturaRecepcionDTO))]
+        public async Task<IHttpActionResult> PostMoverLectura(string tipo, string documento, [FromBody] MoverLecturaRecepcionDTO mover,
+            string almacen = Constantes.Almacenes.ALGETE, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (lecturas == null)
+            {
+                return SinLecturasEnServidor();
+            }
+            try
+            {
+                string dispositivo = Dispositivo(mover?.Dispositivo);
+                ResultadoMoverLecturaRecepcionDTO resultado = await lecturas
+                    .Mover(tipo, Empresa(empresa), Almacen(almacen), documento?.Trim(), mover, User, dispositivo).ConfigureAwait(false);
+                if (resultado == null)
+                {
+                    return SinLecturasEnServidor();
+                }
+                if (resultado.Movida)
+                {
+                    Avisar(tipo, documento, almacen, dispositivo);
+                    Avisar(tipo, resultado.Documento, almacen, dispositivo);
+                }
+                return Ok(resultado);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return Prohibido(ex);
+            }
+        }
+
         // DELETE api/Almacen/Recepciones/REPO/81119/Lecturas?almacen=ALC&empresa=1&dispositivo=PDA-03
         /// <summary>
         /// Ariadna#51 (corte 2): «Descartar lo leído». Lo en curso queda como descartado (no se borra) y se abre la recepción con
