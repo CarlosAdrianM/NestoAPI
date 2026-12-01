@@ -1,5 +1,5 @@
 /*
-    01/12/26: seis globos de Nesto para la versión 1.10.71.0 (lo nuevo que nadie ha visto todavía).
+    01/12/26: siete globos de Nesto para la versión 1.10.71.0 (lo nuevo que nadie ha visto todavía).
       1) Ventana «Facturar fin de mes», lista de grupos (ancla FacturarFinDeMes.Lista): la vista previa, cliente a cliente, con las
          empresas 1 y 3 juntas; no se factura nada hasta confirmar. La ventana es un diálogo que no bloquea Nesto: su pantalla se
          llama FacturarFinDeMes (Globo.Pantalla en su raíz, porque el tipo no acaba en «View»).
@@ -17,6 +17,11 @@
       6) Barra de menú (cinta), Informes › «Ventas» (ancla MenuBar.Ventas): la flecha nueva con el resumen con Unión Láser aparte.
          Solo quien ve ese botón: Dirección y Alfredo (MenuBarViewModel.InicializarVisibilidad). Espera a que se abra la pestaña
          Informes. Con el menú lateral la cinta está colapsada y este globo no sale (allí la variante ya es un botón aparte).
+      7) Remesas, pestaña Cartera viva, línea «Esta remesa: N llamadas (X € en riesgo), M WhatsApp…» (ancla Remesas.QueHacer): el
+         riesgo de que vuelva cada recibo y la columna «Qué hacer» (llamar, WhatsApp o solo el correo). La pantalla se llama Remesas
+         (Globo.Pantalla en su raíz, porque el tipo no acaba en «View»); una columna de la rejilla no puede llevar ancla, así que
+         apunta a esa línea, que solo se ve cuando la API manda qué hacer (hasta entonces el globo espera). Para Administración,
+         Dirección e Informática (NestoAPI#896, Carlos 01/12/26).
     Las anclas van en Nesto 1.10.71.0: con un Nesto anterior no hay ancla. Lanzar DESPUÉS de publicar Nesto 1.10.71.0; si la versión
     que se publica es otra, cámbiela aquí ANTES de lanzarlo.
     Orden: los siguientes al mayor que haya para Nesto. Duran 45 días. Grupos: separados por «;» (grupos de dominio o roles, sin
@@ -50,7 +55,10 @@ INSERT INTO @g VALUES
  NULL, @orden + 50),
 ('Nesto', '1.10.71.0', 'MenuBar', 'MenuBar.Ventas', N'Nuevo: ventas con Unión Láser aparte',
  N'En la flecha de este botón tiene el «Resumen de ventas con Unión Láser aparte». El clic normal sigue sacando el informe de siempre.',
- N'Dirección;Alfredo', @orden + 60);
+ N'Dirección;Alfredo', @orden + 60),
+('Nesto', '1.10.71.0', 'Remesas', 'Remesas.QueHacer', N'Nuevo: el riesgo de que vuelva cada recibo',
+ N'Nesto calcula para cada recibo la probabilidad de que el banco lo devuelva, con lo que ha pasado antes con ese cliente. Es una estimación: de cada dos recibos marcados para llamar, vuelve uno. La columna «Qué hacer» le dice lo mínimo para evitar el mayor importe de impagados: LLAMAR antes de girar a los de riesgo alto (30 % o más, o recibos de más de 1.000 € con un 10 % o más): son muy pocos, menos de uno al día. Mandar un WHATSAPP con confirmación de lectura a los intermedios (del 5 al 30 %). Y a los demás, solo el correo de siempre, que se envía a todos. Si al llamar el cliente no puede pagar, saque el recibo de la remesa y acuerde con él otra fecha.',
+ N'Administración;Dirección;Informática', @orden + 70);
 
 INSERT INTO dbo.Globos (Aplicacion, VersionDesde, Pantalla, Ancla, Titulo, Texto, Grupos, FechaDesde, FechaHasta, Orden)
 SELECT g.Aplicacion, g.VersionDesde, g.Pantalla, g.Ancla, g.Titulo, g.Texto, g.Grupos, @hoy, @fin, g.Orden

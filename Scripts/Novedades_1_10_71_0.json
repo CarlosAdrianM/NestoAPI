@@ -86,6 +86,13 @@
       "Titulo": "Menos avisos de «fecha en riesgo» que se resuelven solos",
       "Descripcion": "Si lo que le falta a un pedido viene de una tienda en la reposición de hoy o del siguiente día laborable, Nesto ya no avisa en el momento: espera a que llegue y solo avisa si sigue faltando.",
       "Perfiles": [ "Vendedores", "Almacén" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Rapports: pestaña «Cupones» con los clientes que tienen un cupón sin gastar",
+      "Descripcion": "En la lista de rapports, junto a «Cheques regalo», tiene una pestaña «Cupones» con los cupones de masterclass o evento que sus clientes aún no han gastado, por vendedor. Al pinchar en un vendedor verá cada cliente con su teléfono, el importe, el pedido mínimo, el evento y hasta cuándo vale el cupón, los que caducan antes primero. Así puede llamarlos antes de que se les caduque.",
+      "Perfiles": [ "Vendedores", "Tiendas" ],
+      "SugerenciaId": 1539
     }
   ]
 }
