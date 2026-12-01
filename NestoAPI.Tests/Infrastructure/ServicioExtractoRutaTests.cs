@@ -663,5 +663,100 @@ namespace NestoAPI.Tests.Infrastructure
                 e.Importe == 196.66m
             ))).MustHaveHappenedOnceExactly();
         }
+
+        private static ExtractoCliente ApunteGB2601898(string contacto, string tipoApunte, string efecto, int orden, decimal importe)
+            => new ExtractoCliente
+            {
+                Empresa = "3  ",
+                Nº_Orden = orden,
+                Número = "5825      ",
+                Contacto = contacto,
+                Nº_Documento = "GB2601898",
+                TipoApunte = tipoApunte,
+                Efecto = efecto,
+                Fecha = new DateTime(2026, 11, 30),
+                Importe = importe,
+                FechaVto = new DateTime(2026, 11, 30),
+                FormaPago = "EFC"
+            };
+
+        private static CabPedidoVta Pedido931932() => new CabPedidoVta
+        {
+            Empresa = "1  ",
+            Número = 931932,
+            Nº_Cliente = "5825      ",
+            Contacto = "15 ",
+            Comentarios = "",
+            Ruta = "AT "
+        };
+
+        // ELMAH 30/11/26 (Facturar rutas): pedido 931932 del cliente 5825 contacto 15, factura GB2601898 traspasada a la empresa 3.
+        // La factura (TipoApunte 1) y su apunte 0 estaban en el contacto 15, pero el EFECTO (TipoApunte 2, Efecto 1, 51,64 €) en el
+        // contacto 0: «No se encontró el efecto en ExtractoCliente…», la factura quedó sin ExtractoRuta ni impresión.
+        [TestMethod]
+        public async Task InsertarDesdeFactura_Caso931932_EfectoEnOtroContacto_LoEncuentraYLaFilaLlevaElContactoDelPedido()
+        {
+            var pedido = Pedido931932();
+            var mockExtractosCliente = A.Fake<DbSet<ExtractoCliente>>(opt => opt.Implements<IQueryable<ExtractoCliente>>().Implements<IDbAsyncEnumerable<ExtractoCliente>>());
+            A.CallTo(() => _db.ExtractosCliente).Returns(mockExtractosCliente);
+            ConfigurarDbSetFalso(mockExtractosCliente, new List<ExtractoCliente>
+            {
+                ApunteGB2601898("15 ", "0", null, 4100001, 0m),
+                ApunteGB2601898("15 ", "1", null, 4100002, 51.64m),
+                ApunteGB2601898("0  ", "2", "1", 4100003, 51.64m)
+            });
+            var mockExtractoRutas = A.Fake<DbSet<ExtractoRuta>>(opt => opt.Implements<IQueryable<ExtractoRuta>>().Implements<IDbAsyncEnumerable<ExtractoRuta>>());
+            A.CallTo(() => _db.ExtractoRutas).Returns(mockExtractoRutas);
+            ExtractoRuta insertado = null;
+            A.CallTo(() => mockExtractoRutas.Add(A<ExtractoRuta>._)).Invokes((ExtractoRuta e) => insertado = e);
+
+            await _servicio.InsertarDesdeFactura(pedido, "GB2601898", "Alfredo", "3  ", autoSave: true);
+
+            Assert.IsNotNull(insertado, "Debe insertar la fila de ExtractoRuta");
+            Assert.AreEqual("3  ", insertado.Empresa);
+            Assert.AreEqual(4100003, insertado.Nº_Orden, "El Nº de orden del efecto");
+            Assert.AreEqual("5825      ", insertado.Número);
+            Assert.AreEqual("15 ", insertado.Contacto, "El contacto del pedido, no el del efecto");
+            Assert.AreEqual(51.64m, insertado.Importe);
+            Assert.AreEqual(51.64m, insertado.ImportePdte);
+            A.CallTo(() => _db.SaveChangesAsync()).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task InsertarDesdeFactura_EfectoEnElContactoDelPedidoYEnOtro_ManaElDelPedido()
+        {
+            var pedido = Pedido931932();
+            var mockExtractosCliente = A.Fake<DbSet<ExtractoCliente>>(opt => opt.Implements<IQueryable<ExtractoCliente>>().Implements<IDbAsyncEnumerable<ExtractoCliente>>());
+            A.CallTo(() => _db.ExtractosCliente).Returns(mockExtractosCliente);
+            ConfigurarDbSetFalso(mockExtractosCliente, new List<ExtractoCliente>
+            {
+                ApunteGB2601898("0  ", "2", "1", 4100001, 10m),
+                ApunteGB2601898("15 ", "2", "1", 4100005, 51.64m)
+            });
+            var mockExtractoRutas = A.Fake<DbSet<ExtractoRuta>>(opt => opt.Implements<IQueryable<ExtractoRuta>>().Implements<IDbAsyncEnumerable<ExtractoRuta>>());
+            A.CallTo(() => _db.ExtractoRutas).Returns(mockExtractoRutas);
+            ExtractoRuta insertado = null;
+            A.CallTo(() => mockExtractoRutas.Add(A<ExtractoRuta>._)).Invokes((ExtractoRuta e) => insertado = e);
+
+            await _servicio.InsertarDesdeFactura(pedido, "GB2601898", "Alfredo", "3  ", autoSave: true);
+
+            Assert.AreEqual(4100005, insertado.Nº_Orden);
+            Assert.AreEqual(51.64m, insertado.Importe);
+        }
+
+        [TestMethod]
+        public async Task InsertarDesdeFactura_FacturaDeCeroEurosEnOtroContactoSinEfecto_NoLanzaNiInserta()
+        {
+            var pedido = Pedido931932();
+            var mockExtractosCliente = A.Fake<DbSet<ExtractoCliente>>(opt => opt.Implements<IQueryable<ExtractoCliente>>().Implements<IDbAsyncEnumerable<ExtractoCliente>>());
+            A.CallTo(() => _db.ExtractosCliente).Returns(mockExtractosCliente);
+            ConfigurarDbSetFalso(mockExtractosCliente, new List<ExtractoCliente> { ApunteGB2601898("0  ", "1", null, 4100002, 0m) });
+            var mockExtractoRutas = A.Fake<DbSet<ExtractoRuta>>(opt => opt.Implements<IQueryable<ExtractoRuta>>().Implements<IDbAsyncEnumerable<ExtractoRuta>>());
+            A.CallTo(() => _db.ExtractoRutas).Returns(mockExtractoRutas);
+
+            await _servicio.InsertarDesdeFactura(pedido, "GB2601898", "Alfredo", "3  ");
+
+            A.CallTo(() => mockExtractoRutas.Add(A<ExtractoRuta>._)).MustNotHaveHappened();
+        }
     }
 }

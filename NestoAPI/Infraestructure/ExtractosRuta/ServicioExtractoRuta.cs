@@ -44,25 +44,41 @@ namespace NestoAPI.Infraestructure.ExtractosRuta
 
             // Buscar el primer efecto de la factura (TipoApunte = 2 "Cartera", Efecto = "1")
             // Este registro tiene el importe a cobrar por el repartidor y la fecha de vencimiento correcta
+            string documento = numeroFactura.Trim();
             var extractoEfecto = await db.ExtractosCliente
                 .Where(e => e.Empresa == empresaBusqueda &&
                            e.Número == pedido.Nº_Cliente &&
                            e.Contacto == pedido.Contacto &&
-                           e.Nº_Documento == numeroFactura.Trim() &&
+                           e.Nº_Documento == documento &&
                            e.TipoApunte == Constantes.Clientes.TiposExtracto.TIPO_CARTERA &&
                            e.Efecto == "1")
                 .FirstOrDefaultAsync();
 
             if (extractoEfecto == null)
             {
+                // ELMAH 30/11/26 (Facturar rutas, pedido 931932 del 5825 contacto 15, factura GB2601898 traspasada a la
+                // empresa 3): la factura y su apunte estaban en el contacto 15, pero el EFECTO (51,64 €) en el contacto 0.
+                // Si no está en el contacto del pedido, vale el efecto de esa factura en cualquier contacto del cliente.
+                extractoEfecto = await db.ExtractosCliente
+                    .Where(e => e.Empresa == empresaBusqueda &&
+                               e.Número == pedido.Nº_Cliente &&
+                               e.Nº_Documento == documento &&
+                               e.TipoApunte == Constantes.Clientes.TiposExtracto.TIPO_CARTERA &&
+                               e.Efecto == "1")
+                    .OrderBy(e => e.Nº_Orden)
+                    .FirstOrDefaultAsync();
+            }
+
+            if (extractoEfecto == null)
+            {
                 // Una factura de 0 € (muestras, regalos) no genera efecto: no hay nada que cobrar, así
                 // que tampoco hay cobro para el repartidor. No es un error (ELMAH 01/10/26, NV2616079:
-                // la facturación de rutas la daba por fallida y no la imprimía).
+                // la facturación de rutas la daba por fallida y no la imprimía). Como el efecto, en
+                // cualquier contacto del cliente.
                 bool facturaDeCeroEuros = await db.ExtractosCliente
                     .AnyAsync(e => e.Empresa == empresaBusqueda &&
                                    e.Número == pedido.Nº_Cliente &&
-                                   e.Contacto == pedido.Contacto &&
-                                   e.Nº_Documento == numeroFactura.Trim() &&
+                                   e.Nº_Documento == documento &&
                                    e.TipoApunte == Constantes.Clientes.TiposExtracto.TIPO_FACTURA &&
                                    e.Importe == 0);
                 if (facturaDeCeroEuros)
@@ -80,10 +96,12 @@ namespace NestoAPI.Infraestructure.ExtractosRuta
                 Empresa = extractoEfecto.Empresa,
                 Nº_Orden = extractoEfecto.Nº_Orden,
                 Número = extractoEfecto.Número,
-                Contacto = extractoEfecto.Contacto,
+                // El contacto del PEDIDO (a quien se entrega y cobra), aunque el efecto esté en otro (caso GB2601898: la fila
+                // que se arregló a mano llevaba el Nº de orden del efecto y el contacto 15 del pedido)
+                Contacto = pedido.Contacto ?? extractoEfecto.Contacto,
                 CodPostal = null, // No está en ExtractoCliente, podría obtenerse del cliente si es necesario
                 Fecha = extractoEfecto.Fecha,
-                Nº_Documento = numeroFactura.Trim().PadRight(10),
+                Nº_Documento = documento.PadRight(10),
                 Efecto = extractoEfecto.Efecto,
                 Concepto = ConceptoDesdeComentarios(pedido.Comentarios),
                 Importe = extractoEfecto.Importe,
