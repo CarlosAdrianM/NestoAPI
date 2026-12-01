@@ -136,8 +136,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             pedidos.Add(Pedido(200, "50000", "0", Linea(2, Constantes.EstadosLineaVenta.ALBARAN, new DateTime(2026, 11, 4))));
             IServicioFacturas facturas = A.Fake<IServicioFacturas>();
             var facturados = new List<int>();
-            A.CallTo(() => facturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._))
-                .ReturnsLazily((string e, int p, string u, string ua) => { facturados.Add(p); return Task.FromResult(new CrearFacturaResponseDTO { Empresa = e, NumeroPedido = p, NumeroFactura = "NV" + p }); });
+            A.CallTo(() => facturas.CrearFactura(A<string>._, A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
+                .ReturnsLazily((string e, int p, string u, string ua, OpcionesPlazoLegalFactura o) => { facturados.Add(p); return Task.FromResult(new CrearFacturaResponseDTO { Empresa = e, NumeroPedido = p, NumeroFactura = "NV" + p }); });
             IRepositorioClientesFinDeMes preferencias = A.Fake<IRepositorioClientesFinDeMes>();
             A.CallTo(() => preferencias.TablaExiste()).Returns(true);
             A.CallTo(() => preferencias.ClientesQueJuntanContactos(A<string>._)).Returns(new HashSet<string>());
