@@ -90,4 +90,56 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public string Almacen { get; set; }
         public int Pendientes { get; set; }
     }
+
+    /// <summary>
+    /// NestoAPI#634 (recordatorio, 01/12/26): lo que el job <c>reposiciones-diferencias-sin-resolver</c> manda (o mandaría) hoy.
+    /// GET api/Reposiciones/Diferencias/Recordatorio.
+    /// </summary>
+    public class RecordatorioDiferenciasReposicionDTO
+    {
+        public DateTime Fecha { get; set; }
+        /// <summary>Días laborables enteros sin resolver a partir de los cuales se recuerda (ParametrosUsuario «(defecto)» Reposiciones.DiferenciasRecordatorioDias).</summary>
+        public int DiasLaborables { get; set; }
+        /// <summary>Hoy es laborable en Algete (si no, el job no manda nada).</summary>
+        public bool EsLaborable { get; set; }
+        /// <summary>Las que entran hoy y no se han recordado ya hoy.</summary>
+        public List<DiferenciaARecordarDTO> Diferencias { get; set; } = new List<DiferenciaARecordarDTO>();
+        /// <summary>Un aviso por persona, con todas las suyas.</summary>
+        public List<AvisoRecordatorioDiferenciasDTO> Avisos { get; set; } = new List<AvisoRecordatorioDiferenciasDTO>();
+        /// <summary>Las que entrarían pero ya se recordaron hoy.</summary>
+        public int YaRecordadasHoy { get; set; }
+        /// <summary>Pendientes en discusión (NestoAPI#906) que no entran: tienen su propio plazo y recordatorio.</summary>
+        public int EnDiscusion { get; set; }
+        /// <summary>True si se ha mandado (job); false si solo se ha calculado (GET).</summary>
+        public bool Enviado { get; set; }
+    }
+
+    public class DiferenciaARecordarDTO
+    {
+        public int Id { get; set; }
+        public int Traspaso { get; set; }
+        public string Origen { get; set; }
+        public string Destino { get; set; }
+        public string Producto { get; set; }
+        public string Descripcion { get; set; }
+        public int Enviado { get; set; }
+        public int Leido { get; set; }
+        public int Diferencia { get; set; }
+        public DateTime FechaRecepcion { get; set; }
+        public string Preparador { get; set; }
+        /// <summary>Días laborables enteros desde la recepción (sin contar el de la recepción ni hoy).</summary>
+        public int DiasLaborablesSinResolver { get; set; }
+        /// <summary>La línea del aviso.</summary>
+        public string Linea { get; set; }
+        public List<string> Destinatarios { get; set; } = new List<string>();
+    }
+
+    public class AvisoRecordatorioDiferenciasDTO
+    {
+        /// <summary>Con dominio (NUEVAVISION\usuario).</summary>
+        public string Usuario { get; set; }
+        public string Titulo { get; set; }
+        public string Cuerpo { get; set; }
+        public List<int> Diferencias { get; set; } = new List<int>();
+    }
 }

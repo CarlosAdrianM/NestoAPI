@@ -1959,6 +1959,21 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'autorizaciones-pedido-pendientes' configurado (L-V 9:20)");
 
+            // NestoAPI#634 (01/12/26): de lunes a viernes a las 8:50 (no en festivos de Algete) recuerda las diferencias de reposición
+            // Pendientes con N días laborables enteros sin resolver (ParametrosUsuario «(defecto)» Reposiciones.DiferenciasRecordatorioDias,
+            // 2) al grupo Almacén, a quien la preparó y a la gente de la tienda de origen: un aviso por persona, cada diferencia una vez
+            // por día (rastro en Modificaciones). Las que están «En discusión» (#906) no entran. Sin pendientes, nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Reposiciones.RecordatorioDiferenciasReposicionJobsService.ID_JOB,
+                () => Infraestructure.Reposiciones.RecordatorioDiferenciasReposicionJobsService.Avisar(),
+                Infraestructure.Reposiciones.RecordatorioDiferenciasReposicionJobsService.CRON, // Cron: de lunes a viernes a las 8:50
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'reposiciones-diferencias-sin-resolver' configurado (L-V 8:50)");
+
             RecurringJob.AddOrUpdate(
                 Infraestructure.PedidosVenta.PromesaRiesgoJobsService.ID_JOB_NOCTURNO,
                 () => Infraestructure.PedidosVenta.PromesaRiesgoJobsService.PasadaNocturna(),
