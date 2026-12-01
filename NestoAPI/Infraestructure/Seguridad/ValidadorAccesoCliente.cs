@@ -36,15 +36,32 @@ namespace NestoAPI.Infraestructure.Seguridad
         /// Antes, GET api/PedidosVenta?empresa&numero devolvía cualquier pedido a cualquier token válido.
         /// </summary>
         public static bool PuedeVerPedidoDe(System.Security.Principal.IPrincipal usuario, string clienteDelPedido)
+            => PuedeVerDatosDeCliente(usuario, clienteDelPedido);
+
+        /// <summary>
+        /// NestoAPI#190 (01/12/26): ¿puede quien llama ver los datos de <paramref name="cliente"/> (su plantilla, sus direcciones,
+        /// sus pedidos)? Un cliente de la tienda, solo los de su cliente; empleados, vendedores y llamadas sin token, como siempre.
+        /// </summary>
+        public static bool PuedeVerDatosDeCliente(System.Security.Principal.IPrincipal usuario, string cliente)
         {
             if (!EsClienteTienda(usuario))
             {
                 return true;
             }
             string suyo = (usuario.Identity as ClaimsIdentity)?.FindFirst("cliente")?.Value?.Trim();
-            return !string.IsNullOrWhiteSpace(clienteDelPedido)
-                && string.Equals(suyo, clienteDelPedido.Trim(), System.StringComparison.OrdinalIgnoreCase);
+            return !string.IsNullOrWhiteSpace(cliente)
+                && string.Equals(suyo, cliente.Trim(), System.StringComparison.OrdinalIgnoreCase);
         }
+
+        /// <summary>
+        /// NestoAPI#190 (01/12/26): mensaje del 403 de una acción interna (listados, guardar, borrar, autorizar, documentos…)
+        /// pedida con un token de cliente de la tienda. Lo pone <see cref="CerradoAClientesTiendaAttribute"/>.
+        /// </summary>
+        public const string MENSAJE_OPERACION_INTERNA = "Esta operación no está disponible para clientes de la tienda. " +
+            "Si necesita algo de un pedido, póngase en contacto con nosotros.";
+
+        /// <summary>NestoAPI#190 (01/12/26): mensaje del 403 cuando un cliente de la tienda pide los datos de otro cliente.</summary>
+        public const string MENSAJE_OTRO_CLIENTE = "Solo puede consultar los datos de su propio cliente.";
 
         /// <summary>Mensaje del 403 de un endpoint interno pedido con un token de cliente de la tienda.</summary>
         public const string MENSAJE_SOLO_INTERNO = "Esta consulta no está disponible para clientes de la tienda.";

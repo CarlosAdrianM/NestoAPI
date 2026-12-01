@@ -116,3 +116,39 @@ Related files:
   grupo en ENSAYO y autorizaciones pendientes. Mide con `Stopwatch`, cuenta filas y apunta el error de cada una sin parar las demás.
 - Resultado: UNA entrada en ELMAH «[Medición de consultas 01/12/26]» (usuario «Sistema (medición de consultas)») con una línea por consulta, y lo
   mismo en `Modificaciones` (Tabla «MedicionConsultas», JSON en Nuevo). Para otro día: añadir o cambiar entradas en `CatalogoMedicionConsultas.Crear`.
+
+### Clientes de la tienda (TNV) en PedidosVenta y PlantillaVentas (NestoAPI#190, 01/12/26)
+- El token de la app de clientes (`/api/auth/token`, `/api/auth/prestashop-login`; claim «cliente», `ValidadorAccesoCliente.EsClienteTienda`)
+  entraba en TODO `PedidosVentaController` (solo exige `[Authorize]`): listar los pedidos de cualquier vendedor o cliente, leer importes, guardar,
+  borrar, retener, unir, cambiar el cliente, documentos de impresión, facturas… Y en `PlantillaVentasController` (SIN `[Authorize]`) los datos de
+  cualquier cliente por parámetro. Lo primero se cerró en f6f77a1a (`GetPedidoVenta` y `GetVersionPedido`, 404 al ajeno); esto es el resto.
+- UNA pieza: `[CerradoAClientesTienda]` (`Infraestructure/Seguridad/CerradoAClientesTiendaAttribute.cs`, filtro de autorización). Con token de
+  cliente de la tienda → 403 «Esta operación no está disponible para clientes de la tienda. Si necesita algo de un pedido, póngase en contacto con
+  nosotros.» (`MENSAJE_OPERACION_INTERNA`) sin ejecutar la acción. LA REGLA (pura) `SeCierra(usuario, abierta)`. Empleados (Nesto), vendedores
+  (NestoApp) y llamadas sin token: el filtro deja pasar SIEMPRE; no se ha añadido ningún `[Authorize]`.
+- En `PedidosVentaController` va EN LA CLASE: toda acción nueva nace cerrada a los clientes. Se abren con `[AbiertoAClientesTienda]` (y la acción
+  comprueba que sea lo suyo con `ValidadorAccesoCliente.PuedeVerDatosDeCliente`/`PuedeVerPedidoDe`). Abrir otra es una decisión: el test
+  `PedidosVenta_SoloSuPedidoSuVersionYLosPortesEstanAbiertos` lo recuerda.
+- Solo actúa en el pipeline HTTP: `PedidosClienteController` (#436, el carrito de TNV) sigue creando pedidos llamando a `PostPedidoVenta` en
+  directo, sin pasar por el filtro.
+- Qué usa TNV (repositorio, 01/12/26): `POST api/PedidosVenta/CalcularPortes` (PortesService) y `GET api/PlantillaVentas?empresa&cliente`
+  (Productos comprados, con SU cliente). Sus pedidos van por `api/Pedidos/Cliente…` (PedidosClienteController), que no se ha tocado.
+
+| Acción (ruta) | Con token de cliente de la tienda, antes | Ahora |
+|---|---|---|
+| `GET api/PedidosVenta?empresa&numero` (GetPedidoVenta) | cualquier pedido | solo los suyos; ajeno → 404 (f6f77a1a) |
+| `GET api/PedidosVenta/{empresa}/{numero}/Version` | cualquier pedido | solo los suyos; ajeno → 404 (f6f77a1a) |
+| `POST api/PedidosVenta/CalcularPortes` | cálculo puro (CP y base) | igual: abierto, lo usa TNV |
+| `GET api/PedidosVenta` (sin parámetros, `?vendedor`, `?vendedor&cliente`, `?vendedor&estado`) | pedidos, importes y direcciones de cualquier vendedor/cliente | 403 |
+| `GET …/ParaAgencia`, `…/ParaAgencia/SituacionLineas`, `GET/POST …/ParaPlantilla`, `GET …/PendientesEntregar(/Excel)`, `GET …/{empresa}/{pedido}/NotasEntregaSinFecha`, `GET/POST …/FechaEntregaAgencia`, `GET …/{empresa}/{numero}/Retencion`, `GET …/Retenidos`, `GET …/ImporteReembolso`, `…/AvisoReembolso`, `…/PrepagosPendientes`, `…/PorReferenciaCanal`, `…/PorCanalExterno`, `GET …/CalcularPortes?empresa&pedido`, `…/{empresa}/{numeroPedido}/DocumentosImpresion`, `…/ClientePorFactura`, `…/BuscarLineas`, `…/Almacenes`, `…/Series`, `…/GruposProducto`, `…/FechaAjustada`, `…/DebeImprimirDocumento`, `GET …/PonerDescuentoTodasLasLineas` (devuelve las líneas de un pedido con el descuento, no guarda) | leer pedidos, líneas, importes, datos de envío o de facturas de cualquier cliente (y listas internas) | 403 |
+| `POST …/ModoServicioSugerido`, `…/ModoFacturacionSugerido`, `…/OpcionesModos`, `…/OfertasSugeridas`, `…/SePuedeServirPorAgencia` | simulaciones con un pedido inventado o ajeno | 403 |
+| `POST api/PedidosVenta` (PostPedidoVentaUnaVez), `PUT api/PedidosVenta`, `DELETE api/PedidosVenta` | crear, modificar o borrar cualquier pedido | 403 (TNV crea por `api/Pedidos/Cliente`) |
+| `POST …/{empresa}/{nota}/FechaEntrega`, `…/ServirPendienteAlHaberStock`, `…/CambiarCliente`, `…/Retener`, `…/Liberar`, `…/AvisarLogisticaAplazamiento`, `…/UnirPedidos`, `…/CopiarFactura` | modificar pedidos ajenos, avisar a logística, copiar facturas | 403 |
+| `GET api/PlantillaVentas?empresa&cliente` | la plantilla (lo comprado) de cualquier cliente | solo la suya; otro → 403 «Solo puede consultar los datos de su propio cliente.» (`MENSAJE_OTRO_CLIENTE`) |
+| `GET api/PlantillaVentas` direcciones (`clienteDirecciones`), últimas ventas (`clienteUltimasVentas`), `GetCargarPrecio` (`cliente`), pedidos pendientes (`clientePendientes`), `…/PedidosPendientesDetalle` | direcciones, precios y pedidos de cualquier cliente | 403 (por acción; la app no los usa) |
+| Resto de PlantillaVentas (buscar producto, stock, condiciones, PonerStock, ProductosBonificables) | datos de producto, no de un cliente | sin tocar |
+
+- Pendiente / dudas: los módulos de PrestaShop reciben el MISMO token (prestashop-login) y no hay clon local para comprobar qué llaman; si alguno usa
+  un endpoint de PedidosVenta distinto de CalcularPortes, ahora recibe 403 (buscar 403 de clientes en los registros de IIS). `PlantillaVentasController`
+  sigue SIN `[Authorize]`: sin token se lee todo (no se ha tocado: cerrarlo afecta a NestoApp y Nesto y es otra decisión). Si una cuenta de Identity de un empleado tuviera un
+  claim «cliente» en AspNetUserClaims, se la trataría como cliente de la tienda (mismo criterio que el resto de `EsClienteTienda`).

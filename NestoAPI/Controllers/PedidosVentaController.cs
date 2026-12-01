@@ -46,6 +46,9 @@ namespace NestoAPI.Controllers
     // NestoApp (interceptor Bearer + refresh transparente desde v2.17.2). TiendasNuevaVision no
     // llama a este controller. Ninguna ruta necesita ser anónima.
     [Authorize]
+    // NestoAPI#190 (01/12/26): con un token de cliente de la tienda (TNV), todo 403 salvo lo marcado [AbiertoAClientesTienda]
+    // (su pedido por número, su versión y el cálculo de portes que usa la app). A empleados y vendedores no les cambia nada.
+    [Infraestructure.Seguridad.CerradoAClientesTienda]
     public class PedidosVentaController : ApiController
     {
         /// <summary>Pedido 929031 (22/10/26): una CCC en blanco no es una cuenta; sin cuenta es NULL (si no, la factura revienta con FK_CabFacturaVta_CCC).</summary>
@@ -542,6 +545,7 @@ namespace NestoAPI.Controllers
 
         // GET: api/PedidosVenta/5
         [ResponseType(typeof(PedidoVentaDTO))]
+        [Infraestructure.Seguridad.AbiertoAClientesTienda] // NestoAPI#190: solo SUS pedidos (404 a los ajenos, abajo)
         public async Task<IHttpActionResult> GetPedidoVenta(string empresa, int numero)
         {
             // NestoAPI#873: la versión se lee ANTES que el pedido: si alguien guarda entre medias, la versión es la de antes y el
@@ -567,6 +571,7 @@ namespace NestoAPI.Controllers
         /// </summary>
         [HttpGet]
         [Route("api/PedidosVenta/{empresa}/{numero:int}/Version")]
+        [Infraestructure.Seguridad.AbiertoAClientesTienda] // NestoAPI#190: solo SUS pedidos (404 a los ajenos, abajo)
         public IHttpActionResult GetVersionPedido(string empresa, int numero)
         {
             // NestoAPI#190 (01/12/26): igual que el pedido, la versión de un pedido ajeno no se le da a un cliente de la tienda
@@ -4724,6 +4729,7 @@ namespace NestoAPI.Controllers
 
         [ResponseType(typeof(ResultadoPortes))]
         [Route("api/PedidosVenta/CalcularPortes")]
+        [Infraestructure.Seguridad.AbiertoAClientesTienda] // NestoAPI#190: lo usa TNV (PortesService); no lee datos de ningún cliente
         public IHttpActionResult CalcularPortes(PedidoPortesInput input)
         {
             if (input == null)
