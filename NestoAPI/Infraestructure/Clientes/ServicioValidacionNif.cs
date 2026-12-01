@@ -198,6 +198,13 @@ namespace NestoAPI.Infraestructure.Clientes
                 // (la factura F1 fallará por otra validación; las simplificadas están excluidas).
                 return estadoActual;
             }
+            if (string.IsNullOrWhiteSpace(nombre))
+            {
+                // ELMAH 30/11/26 (facturas CV2600811 y CV2600813, ficha sin nombre): el censo valida el PAR NIF/nombre; sin
+                // nombre no hay nada que preguntar. Se queda sin validar, como sin NIF (antes reventaba dentro de
+                // ComprobarNifNombre y se apuntaba como «VNifV2 no disponible», que no era verdad).
+                return estadoActual;
+            }
 
             // NestoAPI#339: un identificador extranjero (NIF-IVA intracomunitario "IT012...",
             // etc.) NUNCA validará contra el censo español — sin esta guarda daría falso

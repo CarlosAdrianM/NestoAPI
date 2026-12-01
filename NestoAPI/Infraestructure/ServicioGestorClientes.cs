@@ -52,13 +52,21 @@ namespace NestoAPI.Infraestructure
         // degradado — sin él, cada validación metía su propio error y ensuciaba el log.
         private static DateTime _fechaUltimoAvisoDegradado = DateTime.MinValue;
 
+        /// <summary>
+        /// Lo que viaja al censo: en mayúsculas y sin espacios alrededor (con la conversión de codificación de siempre). Null
+        /// cuenta como vacío: ELMAH 30/11/26 (facturas CV2600811 y CV2600813), una ficha sin nombre reventaba aquí con
+        /// «Referencia a cadena no establecida… Nombre del parámetro: s» (Encoding.GetBytes(null)).
+        /// </summary>
+        internal static string NormalizarParaCenso(string valor)
+        {
+            byte[] bytes = Encoding.Default.GetBytes((valor ?? string.Empty).ToUpper().Trim());
+            return Encoding.UTF8.GetString(bytes);
+        }
+
         public async Task<RespuestaNifNombreCliente> ComprobarNifNombre(string nif, string nombre)
         {
-            byte[] bytesNif = Encoding.Default.GetBytes(nif?.ToUpper().Trim());
-            nif = Encoding.UTF8.GetString(bytesNif);
-
-            byte[] bytesNombre = Encoding.Default.GetBytes(nombre?.ToUpper().Trim());
-            nombre = Encoding.UTF8.GetString(bytesNombre);
+            nif = NormalizarParaCenso(nif);
+            nombre = NormalizarParaCenso(nombre);
 
             HttpWebRequest request;
             try

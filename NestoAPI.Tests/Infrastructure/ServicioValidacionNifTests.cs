@@ -248,6 +248,39 @@ namespace NestoAPI.Tests.Infrastructure
             A.CallTo(() => aeat.ComprobarNifNombre(A<string>.Ignored, A<string>.Ignored)).MustNotHaveHappened();
         }
 
+        // ELMAH 30/11/26 (facturas CV2600811 y CV2600813): la ficha sin nombre reventaba dentro de ComprobarNifNombre
+        // (Encoding.GetBytes(null)) y se apuntaba «ValidacionNif: VNifV2 no disponible», que era mentira.
+        [TestMethod]
+        public async Task ValidarSiHaceFalta_FichaSinNombre_QuedaSinValidarSinPreguntarALaAeat()
+        {
+            ConFicha(Ficha(nif: "05231909H", nombre: null));
+
+            var resultado = await servicio.ValidarSiHaceFalta("1", "30676", "0", "carlos");
+
+            Assert.AreEqual(EstadoValidacionNif.SinValidar, resultado.Estado);
+            A.CallTo(() => aeat.ComprobarNifNombre(A<string>.Ignored, A<string>.Ignored)).MustNotHaveHappened();
+            A.CallTo(() => almacen.Guardar(A<ValidacionNifRegistro>.Ignored)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task ValidarSiHaceFalta_FichaConNombreEnBlanco_QuedaSinValidarSinPreguntarALaAeat()
+        {
+            ConFicha(Ficha(nif: "05231909H", nombre: "     "));
+
+            var resultado = await servicio.ValidarSiHaceFalta("1", "30676", "0", "carlos");
+
+            Assert.AreEqual(EstadoValidacionNif.SinValidar, resultado.Estado);
+            A.CallTo(() => aeat.ComprobarNifNombre(A<string>.Ignored, A<string>.Ignored)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void NormalizarParaCenso_NuloOVacio_DevuelveCadenaVaciaSinReventar()
+        {
+            Assert.AreEqual(string.Empty, ServicioGestorClientes.NormalizarParaCenso(null));
+            Assert.AreEqual(string.Empty, ServicioGestorClientes.NormalizarParaCenso("   "));
+            Assert.AreEqual("ANA ISABEL", ServicioGestorClientes.NormalizarParaCenso("  ana isabel "));
+        }
+
         // NestoAPI#327 / Nesto#417: corrección centralizada — "ponerlo en un sitio y se arregla todo"
 
         private void ConMasFakes()
