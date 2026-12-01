@@ -71,6 +71,12 @@ namespace NestoAPI.Infraestructure.Cupones
         /// <see cref="ReglasCupon.PedidoMinimo(CuponLeido)"/>.
         /// </summary>
         public decimal? PedidoMinimo { get; set; }
+        /// <summary>
+        /// Incidencia 1537 (Carlos 01/12/26): el cupón SÍ reduce la base con la que se mira el mínimo de portes (Cupones.ReduceBasePortes,
+        /// script Incidencia1537_CuponesReduceBasePortes.sql). Por defecto, y sin la columna, false: el cupón no cuenta para los portes
+        /// (si sin él el pedido llega al mínimo, no hay portes). Lo decide quien emite cada tipo de cupón; hoy ninguno lo pone.
+        /// </summary>
+        public bool ReduceBasePortes { get; set; }
     }
 
     /// <summary>NestoAPI#613: lo que ven Nesto, NestoApp y TNV.</summary>

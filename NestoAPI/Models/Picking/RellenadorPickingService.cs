@@ -236,8 +236,17 @@ namespace NestoAPI.Models.Picking
                 EsPrecioPublicoFinal = (p.LinPedidoVtas.FirstOrDefault(l => Constantes.FormasVenta.PRECIO_PUBLICO_FINAL.Contains(l.Forma_Venta)) != null) && p.Cliente.Estado == Constantes.Clientes.Estados.PUBLICO_FINAL && p.Vendedor != null &&  p.Vendedor.Trim() == "NV",
                 EsProductoYaFacturado = p.LinPedidoVtas.FirstOrDefault(l => l.YaFacturado) != null,
                 EsNotaEntrega = p.NotaEntrega && p.LinPedidoVtas.FirstOrDefault(l => l.YaFacturado) == null,
-                ImporteOriginalSobrePedido = db.LinPedidoVtas.Where(l => l.Número == p.Número && l.EstadoProducto != Constantes.Productos.ESTADO_NO_SOBRE_PEDIDO && !l.LineaParcial).Select(l => l.Base_Imponible).DefaultIfEmpty(0).Sum(),
-                ImporteOriginalNoSobrePedido = db.LinPedidoVtas.Where(l => l.Número == p.Número && (l.EstadoProducto == Constantes.Productos.ESTADO_NO_SOBRE_PEDIDO || l.LineaParcial)).Select(l => l.Base_Imponible).DefaultIfEmpty(0).Sum(),
+                // Incidencia 1537 (01/12/26): las líneas del pedido entero, para sacar los importes originales con LA regla de los
+                // portes (RellenarImportesOriginales, cuando ya se sabe cuál es el cupón y cuáles los cheques). Antes se sumaba aquí
+                // la base de TODAS las líneas, cupón, cheque y portes incluidos.
+                LineasOriginalesPortes = db.LinPedidoVtas.Where(l => l.Número == p.Número)
+                    .Select(l => new Infraestructure.PedidosVenta.LineaOriginalPortes
+                    {
+                        TipoLinea = l.TipoLinea,
+                        Producto = l.Producto,
+                        EsSobrePedido = l.EstadoProducto != Constantes.Productos.ESTADO_NO_SOBRE_PEDIDO && !l.LineaParcial,
+                        BaseImponible = l.Base_Imponible
+                    }).ToList(),
                 CodigoPostal = p.Cliente.CodPostal,
                 Fecha = p.Fecha,
                 Ruta = p.Ruta,
@@ -274,6 +283,7 @@ namespace NestoAPI.Models.Picking
 
             RellenarChequesRegalo(resultado);
             RellenarCupones(resultado);
+            RellenarImportesOriginales(resultado, productosChequeCampanas);
             RellenarRetenciones(resultado);
             RellenarJuntoConPendiente(resultado, pendientesDelCliente);
             return resultado;
@@ -307,6 +317,26 @@ namespace NestoAPI.Models.Picking
             }
         }
 
+        /// <summary>Incidencia 1537: los productos de cheque regalo de las campañas leídas en <see cref="RellenarChequesRegalo"/>.</summary>
+        private List<string> productosChequeCampanas = new List<string>();
+
+        /// <summary>
+        /// Incidencia 1537 (pedido 931694, Carlos 01/12/26): los importes originales del pedido (los que miran «los productos del pedido
+        /// original llegaban al importe sin portes» y «al mínimo»), con LA regla de los portes (<see cref="Infraestructure.PedidosVenta.ReglaBasePortes"/>):
+        /// sin el cupón (salvo uno que reduzca la base), sin el cheque regalo y sin las cuentas de portes y reembolso.
+        /// </summary>
+        internal static void RellenarImportesOriginales(List<PedidoPicking> pedidosPicking, ICollection<string> productosCheque)
+        {
+            string productoCupon = Infraestructure.Cupones.ReglasCupon.ProductoCupon;
+            foreach (PedidoPicking pedido in pedidosPicking.Where(p => p.LineasOriginalesPortes != null))
+            {
+                (decimal sobrePedido, decimal noSobrePedido) = Infraestructure.PedidosVenta.ReglaBasePortes.ImportesOriginales(
+                    pedido.LineasOriginalesPortes, productoCupon, productosCheque, pedido.Cupon?.ReduceBasePortes ?? false);
+                pedido.ImporteOriginalSobrePedido = sobrePedido;
+                pedido.ImporteOriginalNoSobrePedido = noSobrePedido;
+            }
+        }
+
         /// <summary>
         /// NestoAPI#593 (c4): marca la línea del cheque regalo y lo que suma para su mínimo en los pedidos que lo llevan, y
         /// lee lo que ya se les ha entregado. Si falla, el picking sigue como antes (la línea saldría en esta pasada) y
@@ -318,6 +348,8 @@ namespace NestoAPI.Models.Picking
             {
                 List<Infraestructure.ChequesRegalo.CampanaCanjeChequeRegalo> campanas =
                     new Infraestructure.ChequesRegalo.RepositorioCanjeChequesRegalo(db).LeerCampanasSincrono();
+                productosChequeCampanas = (campanas ?? new List<Infraestructure.ChequesRegalo.CampanaCanjeChequeRegalo>())
+                    .Select(c => c.Producto?.Trim()).Where(c => !string.IsNullOrEmpty(c)).Distinct().ToList();
                 ChequesRegaloPicking.Rellenar(pedidosPicking, campanas, LeerProductosChequeRegalo, LeerLineasYaEntregadas);
             }
             catch (Exception ex)
@@ -375,12 +407,19 @@ namespace NestoAPI.Models.Picking
                 .ToList();
         }
 
-        private CuponUsadoPicking LeerCuponUsado(int pedido)
+        private CuponUsadoPicking LeerCuponUsado(int pedido) => LeerCuponUsado(db, pedido);
+
+        /// <summary>
+        /// El cupón usado en el pedido. NestoAPI#613 (29/10/26): con su pedido mínimo (APPLY_PEDIDO_MINIMO: NULL si todavía no existe la
+        /// columna). Incidencia 1537 (01/12/26): y si reduce la base de los portes (sin la columna, no); también la usa la consulta de
+        /// portes del detalle del pedido.
+        /// </summary>
+        internal static CuponUsadoPicking LeerCuponUsado(NVEntities db, int pedido)
         {
-            // NestoAPI#613 (29/10/26): con su pedido mínimo (APPLY_PEDIDO_MINIMO: NULL si todavía no existe la columna)
             return db.Database.SqlQuery<CuponUsadoPicking>(
-                "IF OBJECT_ID('dbo.Cupones') IS NULL SELECT CAST(0 AS decimal(10,2)) AS Importe, CAST(NULL AS decimal(10,2)) AS PedidoMinimo, CAST(NULL AS datetime) AS FechaUso WHERE 1 = 0 " +
-                "ELSE SELECT TOP 1 c.Importe, pmc.Valor AS PedidoMinimo, c.FechaUso FROM dbo.Cupones c" + Infraestructure.Cupones.RepositorioCupones.APPLY_PEDIDO_MINIMO +
+                "IF OBJECT_ID('dbo.Cupones') IS NULL SELECT CAST(0 AS decimal(10,2)) AS Importe, CAST(NULL AS decimal(10,2)) AS PedidoMinimo, CAST(NULL AS datetime) AS FechaUso, CAST(0 AS bit) AS ReduceBasePortes WHERE 1 = 0 " +
+                "ELSE SELECT TOP 1 c.Importe, pmc.Valor AS PedidoMinimo, c.FechaUso, CAST(ISNULL(rpc.Valor, 0) AS bit) AS ReduceBasePortes FROM dbo.Cupones c" +
+                Infraestructure.Cupones.RepositorioCupones.APPLY_PEDIDO_MINIMO + Infraestructure.Cupones.RepositorioCupones.APPLY_REDUCE_BASE_PORTES +
                 " WHERE c.UsadoEnPedido = @p0 AND c.Estado = 'Usado'",
                 new System.Data.SqlClient.SqlParameter("@p0", pedido)).FirstOrDefault();
         }

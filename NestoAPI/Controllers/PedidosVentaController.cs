@@ -3143,7 +3143,7 @@ namespace NestoAPI.Controllers
                 ProductosPendientesDeAlmacen = ampliacion.ProductosPendientesDeAlmacen // caso 931007
             };
             gestor.Avisos.AddRange(avisosCorreoModificacion);
-            await gestor.EnviarCorreo("Modificación");
+            await EnviarCorreoPedidoSinFallar(gestor, "Modificación").ConfigureAwait(true);
 
             // NestoAPI#715: señales de anomalía en sombra (interruptor Anomalias:Modo), en segundo plano y best-effort: ni cambia la
             // respuesta ni la retrasa. Solo mira las líneas nuevas o que cambian respecto a lineasAntesAnomalias.
@@ -4113,8 +4113,10 @@ namespace NestoAPI.Controllers
                 gestor.Avisos.Add(avisoMuestrasQuitadas.Mensaje);
             }
             crono.Marcar("sugerencias y aviso de campaña solo en stock");
-            await gestor.EnviarCorreo();
-            crono.Marcar("correo del pedido");
+            // Pedidos lentos (Carlos 01/12/26): el correo se monta aquí y sale por Hangfire (interruptor PedidoVenta.CorreoPorHangfire);
+            // la fase pasa a ser «encolar». Un fallo del correo nunca rompe el alta.
+            await EnviarCorreoPedidoSinFallar(gestor, null).ConfigureAwait(true);
+            crono.Marcar(gestor.CorreoEncolado ? "correo del pedido (montar y encolar)" : "correo del pedido");
 
             // NestoAPI#327: al meter un pedido de un cliente sin validar, se valida su NIF
             // contra el censo de la AEAT (una sola vez; queda cacheado en ValidacionesNif).
@@ -4633,6 +4635,30 @@ namespace NestoAPI.Controllers
             return Ok(resultado);
         }
 
+        /// <summary>
+        /// Pedidos lentos (01/12/26): el correo interno del pedido (alta: <paramref name="tipoCorreo"/> null; modificación: «Modificación»).
+        /// Si falla algo al montarlo, ELMAH y el pedido sigue: ya está guardado.
+        /// </summary>
+        private static async Task EnviarCorreoPedidoSinFallar(GestorPresupuestos gestor, string tipoCorreo)
+        {
+            try
+            {
+                if (tipoCorreo == null)
+                {
+                    await gestor.EnviarCorreo().ConfigureAwait(true);
+                }
+                else
+                {
+                    await gestor.EnviarCorreo(tipoCorreo).ConfigureAwait(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Correo del pedido] No se ha podido montar o mandar el correo interno ({tipoCorreo ?? "Nuevo"}); " +
+                    $"el pedido está guardado. {ex.Message}", ex));
+            }
+        }
+
         [HttpGet]
         [ResponseType(typeof(ResultadoPortes))]
         [Route("api/PedidosVenta/CalcularPortes")]
@@ -4651,17 +4677,12 @@ namespace NestoAPI.Controllers
 
             bool esCanalExterno = EsCanalExternoParaPortes(cabecera.Serie, cabecera.Ruta, cabecera.LinPedidoVtas.Select(l => l.Forma_Venta));
 
-            // Excluir líneas sobre-pedido (EstadoProducto != 0 y no parcial) y líneas de portes/reembolso
-            decimal baseImponibleProductos = cabecera.LinPedidoVtas
-                .Where(l => l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE &&
-                            l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO &&
-                            (l.EstadoProducto == Constantes.Productos.ESTADO_NO_SOBRE_PEDIDO || l.LineaParcial) &&
-                            (l.TipoLinea == Constantes.TiposLineaVenta.PRODUCTO ||
-                             (l.TipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE &&
-                              l.Producto != null &&
-                              !l.Producto.Trim().StartsWith("624") &&
-                              l.Producto.Trim() != Constantes.Cuentas.CUENTA_PORTES_VENTA_GENERAL)))
-                .Sum(l => l.Base_Imponible);
+            // Excluir líneas sobre-pedido (EstadoProducto != 0 y no parcial) y las que no cuentan para los portes (portes, reembolso,
+            // cupón y cheque regalo). Incidencia 1537 (pedido 931694, 01/12/26): antes el cupón restaba y el detalle decía «faltan…».
+            string productoCupon = Infraestructure.Cupones.ReglasCupon.ProductoCupon;
+            decimal baseImponibleProductos = GestorPortes.BaseImponibleProductosGuardado(cabecera.LinPedidoVtas, productoCupon,
+                ProductosChequeParaPortes(cabecera.LinPedidoVtas),
+                CuponReduceBasePortes(cabecera.LinPedidoVtas, cabecera.Número, productoCupon));
 
             var input = new PedidoPortesInput
             {
@@ -4684,6 +4705,50 @@ namespace NestoAPI.Controllers
 
             var resultado = GestorPortes.CalcularPortes(input);
             return Ok(resultado);
+        }
+
+        /// <summary>
+        /// Incidencia 1537: los productos de cheque regalo de las campañas, solo si el pedido lleva alguna línea de producto con importe
+        /// negativo (la del cheque); si no, ni se leen. Si falla la lectura, ninguno (y ELMAH): el cálculo sigue como antes.
+        /// </summary>
+        private List<string> ProductosChequeParaPortes(IEnumerable<LinPedidoVta> lineas)
+        {
+            if (lineas == null || !lineas.Any(l => l.TipoLinea == Constantes.TiposLineaVenta.PRODUCTO && l.Base_Imponible < 0))
+            {
+                return new List<string>();
+            }
+            try
+            {
+                return (new Infraestructure.ChequesRegalo.RepositorioCanjeChequesRegalo(db).LeerCampanasSincrono()
+                        ?? new List<Infraestructure.ChequesRegalo.CampanaCanjeChequeRegalo>())
+                    .Select(c => c.Producto?.Trim()).Where(c => !string.IsNullOrEmpty(c)).Distinct().ToList();
+            }
+            catch (Exception ex)
+            {
+                Infraestructure.ElmahHelper.Log(new Exception($"[Portes, incidencia 1537] No se han podido leer los productos del cheque regalo: {ex.Message}", ex));
+                return new List<string>();
+            }
+        }
+
+        /// <summary>
+        /// Incidencia 1537: el cupón del pedido reduce la base de los portes (Cupones.ReduceBasePortes). Solo se lee si el pedido lleva la
+        /// línea del cupón; sin ella, sin la columna o si falla, no (lo de por defecto).
+        /// </summary>
+        private bool CuponReduceBasePortes(IEnumerable<LinPedidoVta> lineas, int pedido, string productoCupon)
+        {
+            if (lineas == null || !lineas.Any(l => Infraestructure.Cupones.ReglasCupon.EsLineaCupon(l.TipoLinea, l.Producto, productoCupon)))
+            {
+                return false;
+            }
+            try
+            {
+                return Models.Picking.RellenadorPickingService.LeerCuponUsado(db, pedido)?.ReduceBasePortes ?? false;
+            }
+            catch (Exception ex)
+            {
+                Infraestructure.ElmahHelper.Log(new Exception($"[Portes, incidencia 1537] No se ha podido leer el cupón del pedido {pedido}: {ex.Message}", ex));
+                return false;
+            }
         }
 
         /// <summary>

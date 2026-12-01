@@ -134,7 +134,7 @@ namespace NestoAPI.Infraestructure.Cupones
                  THEN 1 ELSE 0 END AS bit) AS PedidoUsoTieneLaLinea,
        CAST(CASE WHEN c.UsadoEnPedido IS NOT NULL AND EXISTS (SELECT 1 FROM LinPedidoVta l WHERE l.[Número] = c.UsadoEnPedido AND l.Producto = @prod AND l.Estado >= 2)
                  THEN 1 ELSE 0 END AS bit) AS LineaUsoServida,
-       pmc.Valor AS PedidoMinimo";
+       pmc.Valor AS PedidoMinimo, CAST(ISNULL(rpc.Valor, 0) AS bit) AS ReduceBasePortes";
 
         /// <summary>
         /// NestoAPI#613 (29/10/26): Cupones.PedidoMinimo SIN romper la consulta si todavía no existe la columna (script
@@ -145,7 +145,15 @@ namespace NestoAPI.Infraestructure.Cupones
 CROSS APPLY (SELECT CAST(NULL AS decimal(10, 2)) AS PedidoMinimo) pmd
 OUTER APPLY (SELECT CAST(PedidoMinimo AS decimal(10, 2)) AS Valor FROM dbo.Cupones cm WHERE cm.Id = c.Id) pmc";
 
-        internal const string ORIGEN = "FROM dbo.Cupones c LEFT JOIN dbo.Eventos e ON e.Id = c.EventoId" + APPLY_PEDIDO_MINIMO;
+        /// <summary>
+        /// Incidencia 1537 (01/12/26): Cupones.ReduceBasePortes con el mismo truco que <see cref="APPLY_PEDIDO_MINIMO"/>: sin la columna
+        /// (script Incidencia1537_CuponesReduceBasePortes.sql sin lanzar), «ReduceBasePortes» sin prefijo es la de rpd (0, no reduce).
+        /// </summary>
+        internal const string APPLY_REDUCE_BASE_PORTES = @"
+CROSS APPLY (SELECT CAST(0 AS bit) AS ReduceBasePortes) rpd
+OUTER APPLY (SELECT CAST(ReduceBasePortes AS bit) AS Valor FROM dbo.Cupones cr WHERE cr.Id = c.Id) rpc";
+
+        internal const string ORIGEN = "FROM dbo.Cupones c LEFT JOIN dbo.Eventos e ON e.Id = c.EventoId" + APPLY_PEDIDO_MINIMO + APPLY_REDUCE_BASE_PORTES;
 
         private const string COLUMNAS = LISTA_COLUMNAS + " " + ORIGEN;
 
@@ -157,7 +165,7 @@ OUTER APPLY (SELECT CAST(PedidoMinimo AS decimal(10, 2)) AS Valor FROM dbo.Cupon
        CAST(NULL AS varchar(3)) AS EmpresaUso, CAST(NULL AS int) AS UsadoEnPedido, CAST(NULL AS varchar(3)) AS EmpresaFacturaUso,
        CAST(NULL AS varchar(10)) AS FacturaUso, CAST(NULL AS datetime) AS FechaUso, CAST(NULL AS varchar(20)) AS CanalUso,
        CAST(NULL AS nvarchar(200)) AS MotivoAnulacion, CAST(NULL AS varchar(50)) AS Usuario, CAST(0 AS bit) AS PedidoUsoTieneLaLinea,
-       CAST(0 AS bit) AS LineaUsoServida, CAST(NULL AS decimal(10, 2)) AS PedidoMinimo WHERE 1 = 0";
+       CAST(0 AS bit) AS LineaUsoServida, CAST(NULL AS decimal(10, 2)) AS PedidoMinimo, CAST(0 AS bit) AS ReduceBasePortes WHERE 1 = 0";
 
         /// <summary>Consulta protegida: si no existe la tabla, nada. <paramref name="donde"/> usa @p0/@p1 (y @prod, el producto).</summary>
         // Sin la tabla, la rama del ELSE no se ejecuta (resolución diferida de nombres): no hace falta SQL dinámico.

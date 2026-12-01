@@ -128,5 +128,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   pedido vale el mínimo de antes (`PedidoMinimoEnElPedido`): el PUT del 931694 se sigue guardando, su picking sale como antes y su DTO enseña 0. Añadir un
   cupón (línea nueva en el guardado) siempre con la regla; y uno aplicado desde el 27/11 tampoco deja bajar el pedido por debajo del cupón quitando
   líneas (el mínimo se mira en cada guardado). Hueco aceptado: un cupón añadido el 27/11 tras publicar queda como «de antes».
+- Portes (incidencia 1537, 01/12/26): el cupón no resta de la base del mínimo de portes en ningún camino (guardado, detalle del pedido y
+  picking), salvo que su tipo lo diga (`Cupones.ReduceBasePortes`, por defecto 0). Ver «El cupón no hace pagar portes» en `pedidos-venta.md`.
 - Los cart_rule ya activos en PrestaShop siguen con su `minimum_amount` viejo hasta que se vuelvan a espejar (la tienda pregunta igualmente a
   `ComprobarCarrito`). No se reenvió ningún correo: el texto nuevo es para los próximos.

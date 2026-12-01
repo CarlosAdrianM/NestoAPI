@@ -22,6 +22,8 @@ namespace NestoAPI.Models.Picking
         /// cupón, <see cref="ReglasCupon.PedidoMinimo(decimal, decimal?, DateTime?)"/>); null, el de hoy.
         /// </summary>
         public DateTime? FechaUso { get; set; }
+        /// <summary>Incidencia 1537: el cupón SÍ reduce la base de los portes (Cupones.ReduceBasePortes; por defecto no).</summary>
+        public bool ReduceBasePortes { get; set; }
     }
 
     /// <summary>
@@ -75,6 +77,7 @@ namespace NestoAPI.Models.Picking
                 pedido.Cupon = new CuponPicking
                 {
                     PedidoMinimo = ReglasCupon.PedidoMinimo(importe, usado?.PedidoMinimo, usado?.FechaUso),
+                    ReduceBasePortes = usado?.ReduceBasePortes ?? false,
                     TotalComputableYaEntregado = entregadas
                         .Where(e => ReglasCupon.ComputaParaMinimo(Constantes.TiposLineaVenta.PRODUCTO, ReglasCupon.Buscar(productos, e.Producto)))
                         .Sum(e => e.Total)
