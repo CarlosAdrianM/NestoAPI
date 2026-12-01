@@ -1350,6 +1350,7 @@
     <Compile Include="Infraestructure\PedidosVenta\ServicioPendientesEntregar.cs" />
     <Compile Include="Infraestructure\PedidosVenta\GeneradorExcelPendientesEntregar.cs" />
     <Compile Include="Infraestructure\PedidosVenta\GestorPortes.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\ReglaBasePortes.cs" />
     <Compile Include="Infraestructure\PedidosVenta\TiendasRecogida.cs" />
     <Compile Include="Infraestructure\PedidosVenta\MensajeModelStatePedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\PorcentajesIvaLinea.cs" />

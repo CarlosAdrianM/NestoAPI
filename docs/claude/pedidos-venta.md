@@ -323,6 +323,32 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   - Abierto para Carlos: el descuento pronto pago es de cabecera y alcanza también a los portes (no se toca); un vendedor que AÑADE portes a un
     pedido que no los lleva, o una segunda línea de portes, sigue entrando.
 
+### El cupón no hace pagar portes: UNA regla para el mínimo de portes (incidencia 1537, pedido 931694, 01/12/26)
+- El caso: pedido 931694 (cliente 34893, Murcia, ruta 00), 101,39 € de productos y la línea del cupón de evento (`CUPONEVENTO`, tipo 1, −1,
+  base −82,64). Se guardó SIN portes (la regla del guardado ya sacaba el cupón, #593/#613), pero el detalle del pedido (`GET
+  api/PedidosVenta/CalcularPortes`) decía 18,75 €, 7 € de portes y «faltan 81,25 €», y el picking de esa mañana los AÑADÍA (luego alguien
+  los borró a mano): `RellenadorPickingService` sumaba en `ImporteOriginalSobrePedido/NoSobrePedido` la base de TODAS las líneas del pedido
+  (cupón, cheque y portes incluidos) y `GestorImportesMinimos.ImporteEntrega` la de todas las de la pasada (el cupón sale con la entrega que
+  llega a su mínimo): 18,75 < 75 y < 150 → `hayQueSumarPortes` = true.
+- LA REGLA (pura): `Infraestructure/PedidosVenta/ReglaBasePortes.Cuenta` — cuentan las líneas de producto y las de cuenta contable que no son
+  portes ni reembolso (624…, `CUENTA_PORTES_VENTA_GENERAL`); NO cuentan el cheque regalo (nunca) ni el cupón (salvo uno con
+  `ReduceBasePortes`). Sobrecargas sobre `LineaPedidoVentaDTO` (marca `EsCupon`, `CodigoCupon` o el producto del cupón; `EsChequeRegalo`),
+  `LinPedidoVta` (producto del cupón; productos de las campañas de cheque) y `LineaPedidoPicking` (marcas del rellenador o el producto).
+  La usan: el guardado y el carrito de la app (`GestorPortes.CalcularBaseImponibleProductos`, más la exclusión de cursos #691), el detalle
+  (`GestorPortes.BaseImponibleProductosGuardado`: además, como antes, solo líneas vivas y no sobre pedido) y el picking
+  (`GestorImportesMinimos.LineasQueCuentan` y `ReglaBasePortes.ImportesOriginales` sobre `PedidoPicking.LineasOriginalesPortes`, en
+  `RellenadorPickingService.RellenarImportesOriginales`, ya rellenos cupón y cheques). Lo pendiente del modo 6 ya solo sumaba cantidades > 0.
+- Cambios de comportamiento a sabiendas: en el picking el cheque regalo que sale con la entrega tampoco resta ya (como en el guardado), y los
+  importes originales ya no suman portes ni reembolso guardados («los productos del pedido original llegaban…»).
+- **El tipo del cupón decide** (Carlos: «quizá haya que marcar en el propio tipo del cupón si afecta a portes o no»): columna
+  `Cupones.ReduceBasePortes` bit NOT NULL DEFAULT 0 (`Scripts/Incidencia1537_CuponesReduceBasePortes.sql`). Cupones de evento y manuales hoy
+  → 0 (no reduce). Un tipo que deba reducir la base se emite con 1 (o UPDATE a mano). Se lee como `CuponLeido.ReduceBasePortes` con el truco
+  de APPLY de `PedidoMinimo` (`RepositorioCupones.APPLY_REDUCE_BASE_PORTES`): sin el script, 0 y todo funciona. Llega a la línea en
+  `ServicioCanjeCupones.NormalizarLineas` (`LineaPedidoVentaDTO.CuponReduceBasePortes`, JsonIgnore; sin código en un PUT, el cupón del
+  pedido), al picking por `CuponUsadoPicking`/`CuponPicking.ReduceBasePortes` y al detalle por `RellenadorPickingService.LeerCuponUsado`
+  (solo si el pedido lleva la línea del cupón).
+- Tests: `ReglaBasePortesTests` (el 931694 en guardado, detalle y picking; cupón que reduce; cheque y portes guardados; NormalizarLineas).
+
 ### Pedido duplicado en el POST y por qué tarda (pedidos 932041 y 932042, 30/11/26)
 - El caso: Carlos creó desde la plantilla de Nesto un pedido de 16 líneas (cliente 24236, 1.029,49 €) y salieron DOS idénticos. IIS: dos
   `POST api/PedidosVenta` del mismo usuario, de 12.129 y 11.848 ms; el segundo salió ~5 s después del primero, con el primero aún en curso. En Nesto

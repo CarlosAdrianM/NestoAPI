@@ -863,15 +863,31 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         private static IEnumerable<Models.PedidosVenta.LineaPedidoVentaDTO> LineasParaBasePortes(
             IEnumerable<Models.PedidosVenta.LineaPedidoVentaDTO> lineas)
         {
+            // Incidencia 1537 (01/12/26): la regla es UNA para el guardado, la consulta del detalle y el picking (ReglaBasePortes).
+            string productoCupon = Cupones.ReglasCupon.ProductoCupon;
             return lineas
-                .Where(l => !l.EsChequeRegalo && !l.EsCupon)
+                .Where(l => l != null)
                 // NestoAPI#691: los cursos de la plantilla van en un pedido aparte: no suman para los portes del de productos
                 .Where(l => !Eventos.ReglasCursosPlantilla.EsLineaConEvento(l))
-                .Where(l => l.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO ||
-                           (l.tipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE &&
-                            l.Producto != null &&
-                            !l.Producto.Trim().StartsWith("624") &&
-                            l.Producto.Trim() != Constantes.Cuentas.CUENTA_PORTES_VENTA_GENERAL));
+                .Where(l => ReglaBasePortes.Cuenta(l, productoCupon));
+        }
+
+        /// <summary>
+        /// Incidencia 1537 (pedido 931694, 01/12/26): la base de portes de un pedido YA GUARDADO, la que enseña el detalle del pedido
+        /// (GET api/PedidosVenta/CalcularPortes). Líneas vivas (pendiente a en curso) que no son sobre pedido (o son parciales) y
+        /// que cuentan según <see cref="ReglaBasePortes"/>: el cupón y el cheque regalo no restan (antes el cupón sí: el 931694, con
+        /// 101,39 € de productos y un cupón de −82,64, decía «faltan 81,25 €» y 7 € de portes que el guardado no había puesto).
+        /// </summary>
+        public static decimal BaseImponibleProductosGuardado(IEnumerable<LinPedidoVta> lineas, string productoCupon,
+            ICollection<string> productosCheque, bool cuponReduceBasePortes)
+        {
+            return (lineas ?? Enumerable.Empty<LinPedidoVta>())
+                .Where(l => l != null &&
+                            l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE &&
+                            l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO &&
+                            (l.EstadoProducto == Constantes.Productos.ESTADO_NO_SOBRE_PEDIDO || l.LineaParcial))
+                .Where(l => ReglaBasePortes.Cuenta(l, productoCupon, productosCheque, cuponReduceBasePortes))
+                .Sum(l => l.Base_Imponible);
         }
 
         // Una línea de PRODUCTO es "sobre pedido en el almacén" si el estado del PRODUCTO != 0 y no

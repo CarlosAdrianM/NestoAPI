@@ -113,9 +113,30 @@ namespace NestoAPI.Infraestructure.Cupones
             Dictionary<string, ProductoParaCupon> productos = await repositorio.LeerProductos(pedido.empresa, new[] { ProductoCupon }).ConfigureAwait(false);
             string ivaProducto = ReglasCupon.Buscar(productos, ProductoCupon)?.IvaRepercutido;
             PorcentajesIvaCupon porcentajes = cupon == null ? null : await Porcentajes(pedido.empresa, pedido.iva, ivaProducto).ConfigureAwait(false);
+            // Incidencia 1537 (01/12/26): si el cupón reduce la base de los portes. Sin código (un PUT que no lo vuelve a mandar), el
+            // del pedido; si no se sabe, no la reduce (lo de por defecto).
+            bool reduceBasePortes = cupon?.ReduceBasePortes ?? await CuponDelPedidoReduceBasePortes(pedido.numero).ConfigureAwait(false);
             foreach (LineaPedidoVentaDTO linea in lineasCupon)
             {
                 ReglasCupon.Normalizar(linea, cupon, ProductoCupon, ivaProducto, pedido.iva != null, porcentajes);
+                linea.CuponReduceBasePortes = reduceBasePortes;
+            }
+        }
+
+        private async Task<bool> CuponDelPedidoReduceBasePortes(int pedido)
+        {
+            if (pedido == 0)
+            {
+                return false;
+            }
+            try
+            {
+                return (await repositorio.LeerDelPedido(pedido).ConfigureAwait(false))?.ReduceBasePortes ?? false;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Portes, incidencia 1537] No se ha podido leer el cupón del pedido {pedido}: {ex.Message}", ex));
+                return false;
             }
         }
 

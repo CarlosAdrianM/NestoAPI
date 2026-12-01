@@ -32,6 +32,8 @@ namespace NestoAPI.Models.Picking
         public decimal TotalComputableConEstaEntrega { get; set; }
         /// <summary>True si en esta pasada no se llega al mínimo y la línea del cupón se queda en el pedido.</summary>
         public bool Retenido { get; set; }
+        /// <summary>Incidencia 1537: el cupón SÍ reduce la base de los portes (por defecto no: no cuenta para el mínimo de portes).</summary>
+        public bool ReduceBasePortes { get; set; }
     }
 
     public class PedidoPicking
@@ -60,6 +62,11 @@ namespace NestoAPI.Models.Picking
         public bool EsProductoYaFacturado { get; set; }
         public decimal ImporteOriginalSobrePedido { get; set; }
         public decimal ImporteOriginalNoSobrePedido { get; set; }
+        /// <summary>
+        /// Incidencia 1537: las líneas del pedido entero (servidas o no) con las que el rellenador saca
+        /// <see cref="ImporteOriginalSobrePedido"/> y <see cref="ImporteOriginalNoSobrePedido"/> con la regla de los portes. Null fuera del rellenador.
+        /// </summary>
+        public System.Collections.Generic.List<Infraestructure.PedidosVenta.LineaOriginalPortes> LineasOriginalesPortes { get; set; }
         public string CodigoPostal { get; set; }
         /// <summary>NestoAPI#488: fecha del pedido (CabPedidoVta.Fecha), decide el importe de los portes provinciales.</summary>
         public System.DateTime? Fecha { get; set; }

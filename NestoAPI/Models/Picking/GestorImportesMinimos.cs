@@ -47,7 +47,7 @@ namespace NestoAPI.Models.Picking
             }
 
             
-            return pedido.Lineas.Where(l => l.EsSobrePedido && (l.Cantidad != 0 || l.CantidadRecogida != 0)).Sum(BaseQueSeFactura) >= importeMinimo;
+            return LineasQueCuentan().Where(l => l.EsSobrePedido && (l.Cantidad != 0 || l.CantidadRecogida != 0)).Sum(BaseQueSeFactura) >= importeMinimo;
 
         }
 
@@ -82,7 +82,21 @@ namespace NestoAPI.Models.Picking
         }
 
         /// <summary>Sugerencia 1340: lo que se factura de este pedido en esta pasada (para sumarlo al grupo que viaja junto).</summary>
-        public decimal ImporteEntrega() => pedido.Lineas.Sum(BaseQueSeFactura);
+        public decimal ImporteEntrega() => LineasQueCuentan().Sum(BaseQueSeFactura);
+
+        /// <summary>
+        /// Incidencia 1537 (pedido 931694, Carlos 01/12/26): las líneas de esta pasada que cuentan para el mínimo de portes, con LA
+        /// regla de siempre (<see cref="Infraestructure.PedidosVenta.ReglaBasePortes"/>): ni el cupón (salvo uno que reduzca la base)
+        /// ni el cheque regalo ni las cuentas de portes y reembolso. Antes el cupón que salía con la entrega la bajaba (101,39 € de
+        /// productos con un cupón de −82,64 → 18,75 € y portes que el guardado no había puesto).
+        /// </summary>
+        private System.Collections.Generic.IEnumerable<LineaPedidoPicking> LineasQueCuentan()
+        {
+            bool cuponReduce = pedido.Cupon?.ReduceBasePortes ?? false;
+            string productoCupon = Infraestructure.Cupones.ReglasCupon.ProductoCupon;
+            return (pedido.Lineas ?? new System.Collections.Generic.List<LineaPedidoPicking>())
+                .Where(l => Infraestructure.PedidosVenta.ReglaBasePortes.Cuenta(l, cuponReduce, productoCupon));
+        }
 
         public bool LaEntregaLlegaAlImporteMinimo()
         {

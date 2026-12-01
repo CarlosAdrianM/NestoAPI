@@ -79,6 +79,14 @@ namespace NestoAPI.Models.PedidosVenta
         [JsonIgnore]
         public bool EsCupon { get; set; }
 
+        /// <summary>
+        /// Incidencia 1537 (Carlos 01/12/26): el cupón de esta línea SÍ reduce la base de los portes (Cupones.ReduceBasePortes; por
+        /// defecto no). Lo pone el servidor al normalizar la línea del cupón (<c>ServicioCanjeCupones.NormalizarLineas</c>). Derivada:
+        /// no va en el JSON. Decide <see cref="Infraestructure.PedidosVenta.ReglaBasePortes"/>.
+        /// </summary>
+        [JsonIgnore]
+        public bool CuponReduceBasePortes { get; set; }
+
         // Carlos 23/10/25: para controlar en modificaciones qué líneas son nuevas o tienen cantidad modificada
         [JsonIgnore]
         public int? CantidadAnterior { get; set; }
