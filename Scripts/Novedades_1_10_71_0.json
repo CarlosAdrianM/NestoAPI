@@ -99,6 +99,12 @@
       "Titulo": "Almacenes ficticios: consulta y entregar o recoger contra su almacén",
       "Descripcion": "En Productos › Almacén › «Almacenes ficticios» puede ver lo que tiene cada almacén ficticio (los de los vendedores, PRV, AMZ…) y, si le corresponde, entregar o recoger productos siempre contra su almacén. Primero pulse «Comprobar» para ver el hueco de cada línea y lo que quedará, y después «Confirmar». Sustituye a «Altas y bajas de almacén ficticio» de Nesto viejo.",
       "Perfiles": [ "Almacén", "Tiendas", "Vendedores" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Unidades incompletas y «Sacar una pieza»",
+      "Descripcion": "Nueva ventana en Productos › Almacén › «Unidades incompletas». Cuando saque una pieza de un producto (por ejemplo, el cable de un aparato), hágalo con «Sacar una pieza» en vez de con un inventario: la unidad queda apartada como incompleta, deja de contar como disponible y sale su etiqueta «INCOMPLETO». Desde la misma ventana puede completarla cuando llegue la pieza, darla de baja si no tiene arreglo o volver a imprimir la etiqueta.",
+      "Perfiles": [ "Almacén", "Tiendas" ]
     }
   ]
 }
