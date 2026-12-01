@@ -843,6 +843,38 @@ namespace NestoAPI.Controllers
             }
         }
 
+        // ---------------------------------------------------------------- NestoAPI#634: recordatorio de las diferencias sin resolver
+
+        private ServicioRecordatorioDiferenciasReposicion recordatorioDiferencias;
+
+        internal ServicioRecordatorioDiferenciasReposicion RecordatorioDiferencias
+        {
+            get => recordatorioDiferencias ?? (recordatorioDiferencias = ServicioRecordatorioDiferenciasReposicion.DeProduccion(db));
+            set => recordatorioDiferencias = value;
+        }
+
+        // GET api/Reposiciones/Diferencias/Recordatorio?almacen=ALG&empresa=1
+        /// <summary>
+        /// NestoAPI#634: lo que el job <c>reposiciones-diferencias-sin-resolver</c> mandaría hoy (solo lectura: no manda ni apunta nada).
+        /// Las diferencias Pendientes (sin discusión abierta) con N días laborables enteros sin resolver que no se han recordado ya hoy, a
+        /// quién va cada una y el aviso de cada persona. Mismos permisos que la lista: Almacén y Dirección, todas (o las de
+        /// <paramref name="almacen"/>); los demás, solo las de su almacén; otro, 403.
+        /// </summary>
+        [HttpGet]
+        [Route("Diferencias/Recordatorio")]
+        [ResponseType(typeof(RecordatorioDiferenciasReposicionDTO))]
+        public async Task<IHttpActionResult> GetRecordatorioDiferencias(string almacen = null, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            try
+            {
+                return Ok(await RecordatorioDiferencias.Consultar(empresa, almacen, User, DateTime.Now).ConfigureAwait(false));
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return Prohibido(ex);
+            }
+        }
+
         // ---------------------------------------------------------------- NestoAPI#906: «En discusión»
 
         private ServicioDiscusionesDiferencias discusiones;

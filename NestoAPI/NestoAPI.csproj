@@ -1702,6 +1702,7 @@
     <Compile Include="Infraestructure\Reposiciones\RecogidaReposiciones.cs" />
     <Compile Include="Infraestructure\Reposiciones\SeguimientoReposiciones.cs" />
     <Compile Include="Infraestructure\Reposiciones\DiferenciasReposicion.cs" />
+    <Compile Include="Infraestructure\Reposiciones\RecordatorioDiferenciasReposicion.cs" />
     <Compile Include="Infraestructure\Reposiciones\ExcesoReposicion.cs" />
     <Compile Include="Infraestructure\AlmacenesFicticios\AlmacenesFicticios.cs" />
     <Compile Include="Infraestructure\AlmacenesFicticios\RepositorioAlmacenesFicticiosSql.cs" />

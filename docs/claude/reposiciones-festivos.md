@@ -33,6 +33,26 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   línea (null = no consta). Todo en LA REGLA (`PasaFiltros`, `TextoFiltros`) y, para no leer de más, también en la MISMA consulta (LIKE con ESCAPE '!',
   `@stockMinimo`; la CTE `ventas` solo si se pide).
 
+### Recordatorio de las diferencias de reposición sin resolver (NestoAPI#634, lo último de la issue, 01/12/26)
+- La issue: «Si pasan N días sin resolver, recordatorio (configurable)»; no dice N. Job `reposiciones-diferencias-sin-resolver`
+  (`RecordatorioDiferenciasReposicionJobsService`, L-V 8:50 hora local; en festivo de Algete no hace nada, `JobsFestivos.SaltarSiFestivo`).
+- LA REGLA (pura) `ReglaRecordatorioDiferenciasReposicion` (`Reposiciones/RecordatorioDiferenciasReposicion.cs`): entran las Pendientes SIN discusión
+  abierta (las «En discusión» de #906 no: tienen su plazo, su recordatorio y la decisión automática; salen aparte en `EnDiscusion`) con N o más días
+  laborables ENTEROS desde la recepción (sin contar ni el de la recepción ni hoy; sin fines de semana ni festivos de Algete: recibida el lunes, con N = 2
+  sale el jueves). N = ParametrosUsuario «(defecto)», empresa 1, `Reposiciones.DiferenciasRecordatorioDias` (1..30; sin fila o mal escrito, 2).
+- A quién: los mismos que el aviso de la recepción (`AvisadorReposiciones`): quien la preparó, el grupo Almacén y, si el origen es una tienda, su gente
+  (AlmacénPedidoVta); con dominio, sin repetir, sin los «(…)». UN aviso por persona con todas las suyas (título «Tiene 3 diferencias de reposición sin
+  resolver desde hace 2 días laborables o más», una línea por diferencia y el pie «Compruébelas en el almacén de origen y resuélvalas en la lista
+  «Diferencias de reposición» de Nesto o de Ariadna.»), a la campana de Nesto y al buzón de Ariadna (sin dominio), Tipo
+  `RecordatorioDiferenciasReposicion`, `Datos["vista"] = "DiferenciasReposicion"` (abre la lista, como el aviso de la recepción).
+- Repetición, calcada de `autorizaciones-pedido-pendientes` (Nesto#657): cada diferencia UNA vez por día mientras siga pendiente; rastro en
+  Modificaciones (Tabla `DiferenciaReposicionRecordada`, Anterior «Diferencia 12 2026-12-03», Nuevo = JSON con los avisados). Un aviso que falla va a
+  ELMAH y no frena el resto ni el rastro. Sin script ni tabla nuevos.
+- `GET api/Reposiciones/Diferencias/Recordatorio?almacen=&empresa=1` (solo lectura: no manda ni apunta) → {Fecha, DiasLaborables, EsLaborable,
+  Diferencias [{Id, Traspaso, Origen, Destino, Producto, Descripcion, Enviado, Leido, Diferencia, FechaRecepcion, Preparador, DiasLaborablesSinResolver,
+  Linea, Destinatarios}], Avisos [{Usuario, Titulo, Cuerpo, Diferencias}], YaRecordadasHoy, EnDiscusion, Enviado=false}. Permisos de la lista
+  (Almacén y Dirección, todas o las de un almacén; los demás, solo las de su AlmacénPedidoVta; otro, 403).
+
 ### Bultos de una reposición: no se cambian si alguno va en una furgoneta (NestoAPI#645, Carlos 26/11/26)
 - `POST api/Reposiciones/{n}/Bultos` (`ServicioBultosReposicion.Crear`, `PreparacionAlmacen/BultosReposicion.cs`) rehace los bultos R{n}-{b}: 409 si alguno
   se ha leído al recibir (como siempre) y, además, si alguno tiene como último movimiento Cargado o Recogido en RepartoBultosMovimientos (LA REGLA

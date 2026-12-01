@@ -124,8 +124,13 @@ Related files:
   dos con la misma selección). Respuesta: `UnidadesCopiadas` y `ImporteCopiado` (aditivos, de `LineasCopiadas`).
 - `GET api/PedidosVenta/CopiarFactura/Lineas?empresa=&factura=` (`CopiarFacturaLineasController`, cualquier empleado; cliente de la tienda 403; 400 sin
   datos; 404 sin factura; vale el número de pedido de una sola factura) → {Empresa, Factura, Albaranes, Lineas [{Pedido, NumeroOrden, Albaran,
-  FechaAlbaran, TipoLinea, EsCuentaContable, EsGastosEnvio, Producto, Texto, Cantidad, YaAbonada, QuedanPorAbonar, Precio, BaseImponible}]}. Sin
-  códigos de barras todavía (los pedía #863 para leer con la pistola).
+  FechaAlbaran, TipoLinea, EsCuentaContable, EsGastosEnvio, Producto, Texto, Cantidad, YaAbonada, QuedanPorAbonar, Precio, BaseImponible,
+  CodigosBarras}]}.
+- **Códigos de barras en el GET de líneas (#863, 01/12/26)**: `CodigosBarras` [string] en cada línea (aditivo, nunca null): todos los activos del
+  producto (ProductosCodigosBarras activos + `Productos.CodBarras`), el principal el primero y solo GTIN válidos, para marcar la línea leyendo con la
+  pistola. Con el núcleo de Ariadna (`CompletadorCodigosBarras` + `RepositorioCodigosBarras.CodigosActivos`): UNA lectura para todos los productos de
+  la respuesta (en tandas de 500). Las de cuenta contable (portes, comisión) van vacías y ni se buscan. Si la lectura falla: ELMAH y la lista sin
+  códigos (no se pierde el GET). Lo hace `CopiarFacturaLineasController.CompletarCodigos`, no el gestor. El corte 2 de `LineasNoVendibles` sigue igual.
 - Gemela en Nesto (#638): en «Copiar factura», marcar albaranes o líneas y cantidad, con lo ya abonado (el GET) y la casilla «no vendible».
 
 ### Abonar solo lo comprado (NestoAPI#891, Carlos 24/11/26; EN SOMBRA, no frena nada)
