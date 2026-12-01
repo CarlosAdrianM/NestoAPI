@@ -1,4 +1,5 @@
 using NestoAPI.Infraestructure;
+using NestoAPI.Infraestructure.ValidadoresPedido;
 using NestoAPI.Models;
 using NestoAPI.Models.OfertasCombinadas;
 using System;
@@ -32,15 +33,23 @@ namespace NestoAPI.Controllers
     public class OfertasPermitidasProductoController : ApiController
     {
         private readonly NVEntities db;
+        private readonly IRepositorioAcumulaPrecioEspecial acumulables;
 
         public OfertasPermitidasProductoController()
+            : this(new NVEntities())
         {
-            db = new NVEntities();
         }
 
         public OfertasPermitidasProductoController(NVEntities context)
+            : this(context, new RepositorioAcumulaPrecioEspecial())
+        {
+        }
+
+        /// <param name="acumulables">NestoAPI#589 corte 2: la casilla «Acumulable con precio especial», fuera del EDMX.</param>
+        public OfertasPermitidasProductoController(NVEntities context, IRepositorioAcumulaPrecioEspecial acumulables)
         {
             db = context;
+            this.acumulables = acumulables ?? new RepositorioAcumulaPrecioEspecial();
         }
 
         /// <param name="incluirCaducadas">Las que ya pasaron su FechaHasta. Por defecto no salen.</param>
@@ -59,7 +68,9 @@ namespace NestoAPI.Controllers
             }
 
             Dictionary<string, string> nombres = await NombresDe(ofertas).ConfigureAwait(false);
-            return Ok(ofertas.Select(o => ADto(o, nombres, hoy)).ToList());
+            // Una sola lectura para todas las filas (sin la columna, vacía: todas en false).
+            HashSet<int> marcadas = await acumulables.MarcadasAsync(db).ConfigureAwait(false);
+            return Ok(ofertas.Select(o => ADto(o, nombres, hoy, marcadas.Contains(o.NºOrden))).ToList());
         }
 
         [HttpPost]
@@ -88,9 +99,11 @@ namespace NestoAPI.Controllers
             };
 
             _ = db.OfertasPermitidas.Add(oferta);
-            _ = await db.SaveChangesAsync().ConfigureAwait(false);
+            bool acumula = await acumulables.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
+                dto.AcumulaPrecioEspecial ?? false).ConfigureAwait(false);
+            OfertasQueAcumulanPrecioEspecial.Invalidar();
 
-            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today));
+            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula));
         }
 
         [HttpPut]
@@ -120,9 +133,12 @@ namespace NestoAPI.Controllers
             oferta.Usuario = UsuarioAuditoriaHelper.Resolver(User, null);
             oferta.FechaModificación = DateTime.Now;
 
-            _ = await db.SaveChangesAsync().ConfigureAwait(false);
+            // null = cliente que no manda el campo: la marca se queda como esté.
+            bool acumula = await acumulables.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
+                dto.AcumulaPrecioEspecial).ConfigureAwait(false);
+            OfertasQueAcumulanPrecioEspecial.Invalidar();
 
-            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today));
+            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula));
         }
 
         [HttpDelete]
@@ -137,6 +153,7 @@ namespace NestoAPI.Controllers
 
             _ = db.OfertasPermitidas.Remove(oferta);
             _ = await db.SaveChangesAsync().ConfigureAwait(false);
+            OfertasQueAcumulanPrecioEspecial.Invalidar();
 
             return Ok();
         }
@@ -190,6 +207,11 @@ namespace NestoAPI.Controllers
             if (dto.CantidadRegalo < 1)
             {
                 return "La cantidad de regalo tiene que ser al menos 1";
+            }
+            if (dto.Denegar && dto.AcumulaPrecioEspecial == true)
+            {
+                // Nesto#506: una oferta denegada no autoriza nada, así que no puede acumular el precio especial.
+                return "Una oferta denegada no puede ser acumulable con precio especial";
             }
             string errorFechas = Vigencia.ErrorDeRango(dto.FechaDesde, dto.FechaHasta);
             if (errorFechas != null)
@@ -245,7 +267,7 @@ namespace NestoAPI.Controllers
             return Vigencia.SeSolapan(desdeA, hastaA, desdeB, hastaB);
         }
 
-        private static OfertaPermitidaProductoDTO ADto(OfertaPermitida oferta, Dictionary<string, string> nombres, DateTime hoy)
+        private static OfertaPermitidaProductoDTO ADto(OfertaPermitida oferta, Dictionary<string, string> nombres, DateTime hoy, bool acumulaPrecioEspecial)
         {
             string producto = oferta.Número?.Trim();
             return new OfertaPermitidaProductoDTO
@@ -258,6 +280,7 @@ namespace NestoAPI.Controllers
                 CantidadRegalo = oferta.CantidadRegalo,
                 Denegar = oferta.Denegar,
                 FiltroProducto = oferta.FiltroProducto?.Trim(),
+                AcumulaPrecioEspecial = acumulaPrecioEspecial,
                 FechaDesde = oferta.FechaDesde,
                 FechaHasta = oferta.FechaHasta,
                 Vigente = Vigencia.EsVigente(oferta, hoy),

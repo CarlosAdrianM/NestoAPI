@@ -19,6 +19,7 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
     {
         internal const string TABLA = "OfertasPermitidas";
         internal const string COLUMNA = "AcumulaPrecioEspecial";
+        internal const string SQL_MARCADAS = "SELECT NºOrden FROM dbo.OfertasPermitidas WHERE AcumulaPrecioEspecial = 1";
         internal static readonly TimeSpan CADUCIDAD = TimeSpan.FromMinutes(5);
 
         /// <summary>De dónde salen los Nº Orden de las ofertas marcadas (sustituible en los tests). Nunca debe lanzar.</summary>
@@ -63,7 +64,7 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             }
         }
 
-        /// <summary>Tira la caché (tests, y al cambiar la marca de una oferta).</summary>
+        /// <summary>Tira la caché (tests, y al guardar o borrar una oferta en OfertasPermitidasProductoController, #589 corte 2).</summary>
         internal static void Invalidar()
         {
             lock (cerrojo)
@@ -82,7 +83,7 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                     return new HashSet<int>();
                 }
                 List<int> ids = db.Database
-                    .SqlQuery<int>("SELECT NºOrden FROM dbo.OfertasPermitidas WHERE AcumulaPrecioEspecial = 1")
+                    .SqlQuery<int>(SQL_MARCADAS)
                     .ToList();
                 return new HashSet<int>(ids);
             }
