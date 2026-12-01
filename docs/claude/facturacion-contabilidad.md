@@ -395,6 +395,45 @@ Related files:
 - Facturar rutas: su comprobación previa (`PuedeFacturarPedido`) usa el mismo texto (`GestorFacturacionRutas.MotivoFacturaPendiente`, ya no
   «MantenerJunto=1 y hay N línea(s)»; si lo que falta es el P.O. que exige el cliente o es otro pedido de la misma P.O., lo dice así). Si llega por
   CrearFactura, `DetectarSeveridad` trata la `NestoBusinessException` con `IsWarning` como Warning (no va a ELMAH como Error).
+- **El camino real (01/12/26)**: el texto acababa en «cambie el modo de facturación a «Por entregas»», que con plazos distintos de la ficha NO
+  está permitido (`ModosFacturacionPermitidos`). Ahora (`ReglaBloqueoModoFacturacion.Mensaje(n, puedeFacturarLoServido, porEntregasPermitido)`):
+  con el permiso `PermitirFacturarLoServido` «Para facturar solo lo servido, puede usar «Facturar lo servido»[ o cambiar el modo de facturación a
+  «Por entregas»].»; sin él «…pídaselo a Facturación («Facturar lo servido»).» (o «cambie … a «Por entregas» o pídaselo a Facturación…»).
+  «Por entregas» solo se recomienda si está permitido (`PorEntregasPermitido`: contado, CR o fin de mes, o plazos de la ficha). En CrearFactura
+  (`MensajeBloqueoAlCompletar`, solo en el camino del error) se lee el permiso de quien factura y una consulta a CondPagoClientes; si fallan, ni
+  permiso ni «Por entregas». Facturar rutas lee el permiso una vez por tanda y no consulta los plazos (no recomienda «Por entregas»).
+
+### Facturar lo servido (Carlos 01/12/26, Dirección)
+- Por qué: un pedido «Al completar el pedido» (MantenerJunto = 1), o con plazos de pago distintos de los de la ficha (los triggers lo dejan
+  «al completar»: regla «una sola factura»), no se factura hasta completarlo y hay pedidos meses con mercancía entregada sin facturar. Es
+  ilegal: hay que facturar antes del día 16 del mes siguiente a la entrega. Alfredo y Santiago (Facturación/Almacén) facturan lo que ya está en
+  albarán, avisados antes de qué entra y qué queda.
+- Permiso: ParametrosUsuario `PermitirFacturarLoServido` (`Constantes.ParametrosUsuario.PERMITIR_FACTURAR_LO_SERVIDO`), SOLO la fila del propio
+  usuario («1»; leer no crea filas; la de «(defecto)» = 0 no da permiso). Empieza por «Permitir»: solo Dirección/Informática lo cambian por la API.
+  `Scripts/FacturarLoServido_Permiso.sql` (idempotente; «(defecto)» = 0, Alfredo y Santiago = 1). Sin el script nadie lo tiene (403).
+- `POST api/Facturas/FacturarLoServido` `[Authorize]` `{ Empresa, Pedido, Ensayo, PlazoLegalAceptado (bool?) }` → `FacturarLoServidoDTO`
+  { Empresa, Pedido, Ensayo, Cliente, Contacto, ModoFacturacion (nombre), SePuedeFacturar, Motivo, Albaranes [{ Albaran, Fecha, BaseImponible,
+  Total, Lineas [{ Linea, Producto, Descripcion, Cantidad, BaseImponible, Total, Estado, Picking }] }], BaseImponible, Total, LineasPendientes
+  [mismas líneas], BaseImponiblePendiente, TotalPendiente, FormaPago, PlazosPago, Vencimientos [fechas], PlazoLegal (el bloque de los 60 días o
+  null), NumeroFactura y EmpresaFactura (null en el ensayo), Avisos }. Errores (sobre de GlobalExceptionFilter `{ error: { code, message,
+  details } }`): 403 texto «No tiene permiso para facturar lo servido de un pedido sin completar: pídaselo a Facturación.»; 400 sin empresa o
+  pedido; 404 si no existe; 400 `FACTURAR_LO_SERVIDO_NO_SE_PUEDE` (nota de entrega; fin de mes sin agrupar: «lo servido se factura en el fin
+  de mes»; sin IVA, va a la empresa espejo: «Facture el pedido desde Nesto»; nada en albarán); 400 `FACTURACION_PO_NO_ENTERA` (la regla de la
+  P.O., NO se salta: con P.O. y algo pendiente, el texto de `ReglaPOEntera`); 409 `PLAZO_LEGAL_SIN_ACEPTAR` con `PlazoLegalAceptado` = false
+  y por encima de 60 días (`error.details.PlazoLegal`, texto + «No se ha facturado: para facturarlo igualmente, acéptelo y vuelva a
+  facturar.»); y los de «Crear factura».
+- `Ensayo` = true: no escribe nada; con `SePuedeFacturar` = false da el `Motivo` en vez de error. Sin ensayo: `MantenerJuntoTemporal.Quitar`
+  (la pieza común con el fin de mes, extraída de `ServicioFacturarFinDeMes`), rastro en `Modificaciones` (Tabla «Pedidos»; Anterior: Proceso
+  «Facturar lo servido», pedido, modo, MantenerJunto, LineasPendientes; Nuevo: albaranes, LineasFacturadas, importes,
+  MantenerJuntoQuitadoYRepuesto y PlazoLegal si supera con «Aceptado por el usuario» | «Sin confirmación»; Usuario = quien llama),
+  `CrearFactura` con el MISMO contexto (como el fin de mes) y `MantenerJuntoTemporal.Restaurar` (también si la factura falla; si no se puede, un
+  aviso «póngaselo a mano»). Lo que queda sigue en el pedido con su modo tal como estaba (trgCabPedidoVtaModoFacturacion acompaña el bit: 2 → 1 →
+  2). Un pedido «Por entregas» o «Todo ahora» también vale: factura lo que haya en albarán, como «Crear factura».
+- El plazo legal (vencimientos previstos y los 60 días) sale del NÚCLEO COMÚN `CalculoPlazoLegalPedido` (también lo usa ya el fin de mes):
+  `Calcular(empresa, cliente, pedido, líneas que entran, datos, hoy, contactoCobroFicha)` y, para un pedido, `CalcularParaPedido` con
+  `LectorPlazoLegalPedidoEf` (las tres lecturas del fin de mes para ese cliente y pedido + Clientes.ContactoCobro de la ficha). Abonos (total
+  ≤ 0) y pedidos sin nada en albarán: PlazoLegal null. Si falla la lectura: ELMAH y «no calculable» (no bloquea).
+- Pendiente: la gemela de Nesto (botón «Facturar lo servido» en el pedido con el ensayo delante y la confirmación del plazo legal).
 
 ### Interbloqueo al crear líneas de contabilidad (ELMAH 30/11/26)
 - `ContabilidadService.CrearLineas(List)` y `CrearLineasYContabilizarDiario(List)` abren su contexto (y su transacción) en cada intento y se

@@ -1242,6 +1242,9 @@
     <Compile Include="Infraestructure\Facturas\POEntera.cs" />
     <Compile Include="Infraestructure\Facturas\ReglaPlazoLegalPago.cs" />
     <Compile Include="Infraestructure\Facturas\ReglaBloqueoModoFacturacion.cs" />
+    <Compile Include="Infraestructure\Facturas\CalculoPlazoLegalPedido.cs" />
+    <Compile Include="Infraestructure\Facturas\MantenerJuntoTemporal.cs" />
+    <Compile Include="Infraestructure\Facturas\FacturarLoServido\ServicioFacturarLoServido.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\IPersistenciaMovimientoLineas.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\PersistenciaMovimientoLineasSql.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\CambiosPendientesContexto.cs" />
@@ -2253,6 +2256,7 @@
     <Compile Include="Models\Facturas\DireccionFactura.cs" />
     <Compile Include="Models\Facturas\CartaChequeRegaloDTO.cs" />
     <Compile Include="Models\Facturas\CrearFacturaResponseDTO.cs" />
+    <Compile Include="Models\Facturas\FacturarLoServidoDTO.cs" />
     <Compile Include="Models\Facturas\Factura.cs" />
     <Compile Include="Models\Facturas\AlbaranCreadoDTO.cs" />
     <Compile Include="Models\Facturas\DocumentoCreadoDTO.cs" />

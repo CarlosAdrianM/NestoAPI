@@ -848,6 +848,7 @@
     <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesPorContactoTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesPlazoLegalTests.cs" />
     <Compile Include="Infrastructure\Facturas\ReglaPlazoLegalPagoTests.cs" />
+    <Compile Include="Infrastructure\Facturas\FacturarLoServidoTests.cs" />
     <Compile Include="Controllers\FacturacionRutasControllerFinDeMesTests.cs" />
     <Compile Include="Infrastructure\GestorKitsTests.cs" />
     <Compile Include="Infrastructure\Filters\GlobalExceptionFilterContextTests.cs" />

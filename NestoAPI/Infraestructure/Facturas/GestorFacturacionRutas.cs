@@ -619,7 +619,8 @@ namespace NestoAPI.Infraestructure.Facturas
         /// si espera el P.O. que exige el cliente (NestoAPI#723), ese motivo; si no (P.O. con líneas sin albarán en este pedido o en
         /// otro de la misma P.O.), dicho así, sin hablar de MantenerJunto (antes decía «MantenerJunto=1 y hay 0 línea(s)»).
         /// </summary>
-        internal static string MotivoFacturaPendiente(bool mantenerJunto, int lineasSinAlbaran, int numeroAlbaran, string motivoSuPedido = null)
+        internal static string MotivoFacturaPendiente(bool mantenerJunto, int lineasSinAlbaran, int numeroAlbaran, string motivoSuPedido = null,
+            bool puedeFacturarLoServido = false)
         {
             string albaran = $"Se ha creado el albarán {numeroAlbaran}; la factura queda pendiente.";
             if (!string.IsNullOrWhiteSpace(motivoSuPedido))
@@ -628,9 +629,33 @@ namespace NestoAPI.Infraestructure.Facturas
             }
             if (mantenerJunto && lineasSinAlbaran > 0)
             {
-                return $"{ReglaBloqueoModoFacturacion.Mensaje(lineasSinAlbaran)} {albaran}";
+                return $"{ReglaBloqueoModoFacturacion.Mensaje(lineasSinAlbaran, puedeFacturarLoServido)} {albaran}";
             }
             return $"No se puede facturar todavía: hay líneas sin albarán en este pedido o en otro de su misma P.O. {albaran}";
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26: si quien lanza las rutas tiene el permiso PermitirFacturarLoServido, el aviso de «Al completar» le dice que lo
+        /// use; si no, que se lo pida a Facturación. Se lee una vez por tanda (y solo si hace falta). Sustituible en los tests.
+        /// </summary>
+        internal Func<string, string, bool> PermisoFacturarLoServido { get; set; } = FacturarLoServido.PermisoFacturarLoServido.Tiene;
+        private bool? puedeFacturarLoServido;
+
+        private bool PuedeFacturarLoServido(string empresa, string usuario)
+        {
+            if (!puedeFacturarLoServido.HasValue)
+            {
+                try
+                {
+                    puedeFacturarLoServido = PermisoFacturarLoServido(empresa, usuario);
+                }
+                catch (Exception ex)
+                {
+                    ElmahHelper.Log(new Exception($"[Facturar rutas] No se ha podido leer el permiso {FacturarLoServido.PermisoFacturarLoServido.CLAVE} de {usuario}: {ex.Message}", ex));
+                    puedeFacturarLoServido = false;
+                }
+            }
+            return puedeFacturarLoServido.Value;
         }
 
         private async Task ProcesarFacturaNRM(
@@ -677,7 +702,8 @@ namespace NestoAPI.Infraestructure.Facturas
                     ? Clientes.ReglaSuPedidoObligatorio.MotivoAlFacturar(pedido.Nº_Cliente, pedido.Número, pedido.SuPedido, true)
                     : null;
 
-                RegistrarError(pedido, "Factura", MotivoFacturaPendiente(pedido.MantenerJunto, lineasSinAlbaran, numeroAlbaran, motivoSuPedido),
+                RegistrarError(pedido, "Factura", MotivoFacturaPendiente(pedido.MantenerJunto, lineasSinAlbaran, numeroAlbaran, motivoSuPedido,
+                        pedido.MantenerJunto && lineasSinAlbaran > 0 && motivoSuPedido == null && PuedeFacturarLoServido(pedido.Empresa, usuario)),
                     response,
                     NivelSeveridad.Warning);
 

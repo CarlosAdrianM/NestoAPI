@@ -883,7 +883,7 @@ namespace NestoAPI.Infraestructure.Facturas
                 if (ReglaBloqueoModoFacturacion.EsBloqueoAlCompletar(sqlEx.Message))
                 {
                     throw new FacturacionException(
-                        ReglaBloqueoModoFacturacion.Mensaje(ReglaBloqueoModoFacturacion.LineasSinAlbaran(cabPedido?.LinPedidoVtas)),
+                        MensajeBloqueoAlCompletar(cabPedido, usuarioAutenticado ?? usuario),
                         ReglaBloqueoModoFacturacion.CODIGO,
                         empresa: empresa,
                         pedido: pedido,
@@ -921,6 +921,56 @@ namespace NestoAPI.Infraestructure.Facturas
                     usuario: usuario)
                     .WithData("SeAplicoAutoFixPreventivo", seAplicoAutoFix);
             }
+        }
+
+        /// <summary>Carlos 01/12/26: el permiso de «Facturar lo servido» de quien factura (para el mensaje de #915). Sustituible en los tests.</summary>
+        internal Func<string, bool> PermisoFacturarLoServido { get; set; } =
+            usuario => FacturarLoServido.PermisoFacturarLoServido.Tiene(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuario);
+
+        /// <summary>
+        /// Carlos 01/12/26: ¿los plazos del pedido son de la ficha (CondPagoClientes del contacto de cobro)? Para saber si «Por entregas»
+        /// está permitido. Null (siempre en producción) = una consulta con este contexto. Devolver null = no se sabe.
+        /// </summary>
+        internal Func<CabPedidoVta, bool?> PlazosSonDeLaFicha { get; set; }
+
+        /// <summary>
+        /// NestoAPI#915 y Carlos 01/12/26: el mensaje del bloqueo «Al completar el pedido» con el camino real: «Facturar lo servido» si
+        /// quien factura tiene el permiso (si no, que se lo pida a Facturación) y «Por entregas» solo si está permitido para el pedido.
+        /// Solo en el camino del error (una lectura del permiso y otra de CondPagoClientes). Nunca lanza.
+        /// </summary>
+        internal string MensajeBloqueoAlCompletar(CabPedidoVta cabPedido, string usuario)
+        {
+            int lineas = ReglaBloqueoModoFacturacion.LineasSinAlbaran(cabPedido?.LinPedidoVtas);
+            bool permiso = false;
+            try
+            {
+                permiso = PermisoFacturarLoServido(usuario);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[#915] No se ha podido leer el permiso {FacturarLoServido.PermisoFacturarLoServido.CLAVE} de {usuario}: {ex.Message}", ex));
+            }
+            bool? plazosDeLaFicha = null;
+            try
+            {
+                plazosDeLaFicha = PlazosSonDeLaFicha != null ? PlazosSonDeLaFicha(cabPedido) : LeerPlazosSonDeLaFicha(cabPedido);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[#915] No se ha podido saber si los plazos del pedido {cabPedido?.Número} son de la ficha: {ex.Message}", ex));
+            }
+            return ReglaBloqueoModoFacturacion.Mensaje(lineas, permiso, ReglaBloqueoModoFacturacion.PorEntregasPermitido(cabPedido, plazosDeLaFicha));
+        }
+
+        private bool? LeerPlazosSonDeLaFicha(CabPedidoVta pedido)
+        {
+            if (pedido == null)
+            {
+                return null;
+            }
+            string contactoCobro = string.IsNullOrWhiteSpace(pedido.ContactoCobro) ? pedido.Contacto : pedido.ContactoCobro;
+            return db.CondPagoClientes.Any(c => c.Empresa == pedido.Empresa && c.Nº_Cliente == pedido.Nº_Cliente
+                && c.Contacto == contactoCobro && c.PlazosPago == pedido.PlazosPago);
         }
 
         /// <summary>

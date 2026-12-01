@@ -1094,6 +1094,13 @@ namespace NestoAPI.Models
             /// tiene gente que puede forzar precios pero que NO debe vender familias restringidas.
             /// </summary>
             public const string PERMITIR_VENDER_FAMILIAS_RESTRINGIDAS = "PermitirVenderFamiliasRestringidas";
+
+            /// <summary>
+            /// Carlos 01/12/26: facturar lo que ya está en albarán de un pedido que no está completo (modo «Al completar el pedido» o
+            /// plazos distintos de la ficha): POST api/Facturas/FacturarLoServido. Solo la fila del propio usuario («1»); la de
+            /// «(defecto)» (0) no da permiso. Lo tienen Alfredo y Santiago (Scripts/FacturarLoServido_Permiso.sql).
+            /// </summary>
+            public const string PERMITIR_FACTURAR_LO_SERVIDO = "PermitirFacturarLoServido";
         }
         public static class PlazosPago
         {
