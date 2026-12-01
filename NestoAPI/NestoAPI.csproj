@@ -1743,6 +1743,7 @@
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\MetricasModeloImpagos.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\RasgosImpagos.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\ReglaImpagos.cs" />
+    <Compile Include="Infraestructure\Remesas\ModeloImpagados\ReglaAccionImpago.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\RepositorioModeloImpagos.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\RiesgoImpagosEfectos.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\ServicioModeloImpagos.cs" />

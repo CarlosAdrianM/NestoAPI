@@ -22,6 +22,7 @@ namespace NestoAPI.Controllers
     public class RemesasModeloImpagadosController : ApiController
     {
         public const string MENSAJE_SIN_PERMISO = "Solo Dirección o Informática pueden ver el modelo de impagados de las remesas.";
+        public const string MENSAJE_SIN_PERMISO_CANDIDATOS = "Solo Dirección, Administración o Informática pueden ver el riesgo de devolución de los recibos antes de girar.";
         public const string MENSAJE_SIN_PERMISO_ENTRENAR = "Solo Dirección o Informática pueden entrenar el modelo de impagados de las remesas.";
 
         private readonly Func<IRepositorioModeloImpagos> repositorio;
@@ -53,6 +54,13 @@ namespace NestoAPI.Controllers
             usuario != null && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
                 || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
 
+        /// <summary>
+        /// 01/12/26 (Carlos): el riesgo antes de girar (Candidatos) lo ve también Administración, que es quien llama o manda el WhatsApp.
+        /// Solo ese endpoint: la comparación y el entrenamiento siguen siendo de Dirección e Informática.
+        /// </summary>
+        internal static bool PuedeVerCandidatos(IPrincipal usuario) =>
+            PuedeVer(usuario) || (usuario != null && usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.ADMINISTRACION));
+
         // GET api/Remesas/ModeloImpagados/Comparacion?semanas=12
         /// <summary>
         /// El último entrenamiento (métricas de validación del modelo y de LA REGLA simple), lo REAL de la sombra en las últimas
@@ -80,7 +88,8 @@ namespace NestoAPI.Controllers
 
         // GET api/Remesas/ModeloImpagados/Candidatos?empresa=1&hasta=2026-11-30
         /// <summary>
-        /// NestoAPI#896 (27/11/26): el riesgo de devolución de los efectos candidatos a remesa ANTES de girar (Dirección e Informática).
+        /// NestoAPI#896 (27/11/26): el riesgo de devolución de los efectos candidatos a remesa ANTES de girar (Dirección, Informática y,
+        /// desde el 01/12/26, Administración), con qué hacer con cada uno (llamar, WhatsApp o solo el correo; <see cref="ReglaAccionImpago"/>).
         /// Mismos parámetros y candidatos que GET api/Remesas/EfectosCandidatos; para cada uno, lo mismo que apuntaría la sombra si la
         /// remesa se creara hoy. No depende del interruptor de enseñar y no escribe nada. 503 sin el script.
         /// </summary>
@@ -90,9 +99,9 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(CandidatosRiesgoImpagosDTO))]
         public async Task<IHttpActionResult> GetCandidatos(string empresa, DateTime? hasta = null)
         {
-            if (!PuedeVer(User))
+            if (!PuedeVerCandidatos(User))
             {
-                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO);
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_CANDIDATOS);
             }
             IRepositorioModeloImpagos repo = repositorio();
             if (!repo.TablaEntrenamientosExiste() || !repo.TablaPrediccionesExiste())

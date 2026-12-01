@@ -97,13 +97,35 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
-        public async Task Candidatos_SinGrupo_403DeUstedYNoLeeLosCandidatos()
+        public async Task Candidatos_Vendedor_403DeUstedYNoLeeLosCandidatos()
         {
-            var resultado = (NegotiatedContentResult<string>)await Controller("Administración", "Almacén").GetCandidatos("1");
+            var resultado = (NegotiatedContentResult<string>)await Controller("Vendedores", "Almacén").GetCandidatos("1");
 
             Assert.AreEqual(HttpStatusCode.Forbidden, resultado.StatusCode);
-            Assert.AreEqual(RemesasModeloImpagadosController.MENSAJE_SIN_PERMISO, resultado.Content);
+            Assert.AreEqual(RemesasModeloImpagadosController.MENSAJE_SIN_PERMISO_CANDIDATOS, resultado.Content);
             A.CallTo(() => remesas.LeerEfectosCandidatosSepaAsync(A<string>._, A<DateTime?>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Candidatos_Administracion_LosVe_01dic26()
+        {
+            var resultado = await Controller("Administración").GetCandidatos("1") as OkNegotiatedContentResult<CandidatosRiesgoImpagosDTO>;
+
+            Assert.IsNotNull(resultado);
+            A.CallTo(() => remesas.LeerEfectosCandidatosSepaAsync("1", null)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void Administracion_SigueSinVerComparacionNiEntrenar_01dic26()
+        {
+            var comparacion = (NegotiatedContentResult<string>)Controller("Administración").GetComparacion();
+            var entrenar = (NegotiatedContentResult<string>)Controller("Administración").PostEntrenar();
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, comparacion.StatusCode);
+            Assert.AreEqual(RemesasModeloImpagadosController.MENSAJE_SIN_PERMISO, comparacion.Content);
+            Assert.AreEqual(HttpStatusCode.Forbidden, entrenar.StatusCode);
+            Assert.AreEqual(RemesasModeloImpagadosController.MENSAJE_SIN_PERMISO_ENTRENAR, entrenar.Content);
+            A.CallTo(() => programador.Encolar(A<string>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
@@ -151,6 +173,10 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual("impagos-1", resultado.Content.VersionModelo);
             Assert.AreEqual("15-30 %", resultado.Content.Efectos.Single().Tramo);
             Assert.AreEqual(24m, resultado.Content.Total.ImporteEnRiesgo);
+            Assert.AreEqual("WhatsApp", resultado.Content.Efectos.Single().Accion);
+            Assert.AreEqual(24m, resultado.Content.Efectos.Single().ImporteEnRiesgo);
+            Assert.AreEqual(1, resultado.Content.Total.WhatsApps);
+            Assert.AreEqual(0, resultado.Content.Total.Llamadas);
             A.CallTo(() => remesas.LeerEfectosCandidatosSepaAsync("1", null)).MustHaveHappenedOnceExactly();
         }
 

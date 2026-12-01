@@ -70,6 +70,14 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public double? ProbabilidadRegla { get; set; }
         public string Tramo { get; set; }
         public List<string> Motivos { get; set; } = new List<string>();
+        /// <summary>01/12/26 (<see cref="ReglaAccionImpago"/>): "Llamar", "WhatsApp" o "Correo"; null sin modelo.</summary>
+        public string Accion { get; set; }
+        /// <summary>El texto de la acción, de usted, para enseñarlo tal cual; null sin modelo.</summary>
+        public string TextoAccion { get; set; }
+        /// <summary>Solo cuando se llama por el importe («recibo de 1.384,12 € con un 11,6 % de riesgo»); si no, null.</summary>
+        public string MotivoAccion { get; set; }
+        /// <summary>Probabilidad × importe, a céntimos; null sin modelo.</summary>
+        public decimal? ImporteEnRiesgo { get; set; }
     }
 
     public class TotalRiesgoImpagosDTO
@@ -80,6 +88,12 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public double? DevolucionesEsperadas { get; set; }
         /// <summary>Suma de importe × probabilidad (2 decimales); null sin probabilidades.</summary>
         public decimal? ImporteEnRiesgo { get; set; }
+        /// <summary>01/12/26: recibos de «Llamar» (0 sin modelo).</summary>
+        public int Llamadas { get; set; }
+        /// <summary>01/12/26: recibos de «WhatsApp» (0 sin modelo).</summary>
+        public int WhatsApps { get; set; }
+        /// <summary>01/12/26: suma de importe × probabilidad de los de llamar (2 decimales, como <see cref="ImporteEnRiesgo"/>); 0 sin modelo.</summary>
+        public decimal ImporteEnRiesgoLlamadas { get; set; }
     }
 
     public class TramoRiesgoImpagosDTO
@@ -100,6 +114,8 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public TotalRiesgoImpagosDTO Total { get; set; } = new TotalRiesgoImpagosDTO();
         public List<TramoRiesgoImpagosDTO> Tramos { get; set; } = new List<TramoRiesgoImpagosDTO>();
         public List<EfectoRiesgoImpagoDTO> Efectos { get; set; } = new List<EfectoRiesgoImpagoDTO>();
+        /// <summary>01/12/26: los umbrales de <see cref="ReglaAccionImpago"/>, para que la pantalla diga los números sin copiarlos.</summary>
+        public UmbralesAccionImpagoDTO Umbrales { get; set; } = new UmbralesAccionImpagoDTO();
     }
 
     /// <summary>
@@ -221,7 +237,40 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
                     });
                 }
             }
+            PonerAcciones(dto);
             return dto;
+        }
+
+        /// <summary>
+        /// 01/12/26: qué hacer con cada recibo (<see cref="ReglaAccionImpago"/>) y sus recuentos. Solo con modelo: con la regla sola (o
+        /// sin nada) no hay acciones y los recuentos se quedan a 0.
+        /// </summary>
+        private static void PonerAcciones(CandidatosRiesgoImpagosDTO dto)
+        {
+            if (!dto.ConModelo)
+            {
+                return;
+            }
+            decimal riesgoLlamadas = 0m;
+            foreach (EfectoRiesgoImpagoDTO e in dto.Efectos.Where(x => x.Probabilidad.HasValue))
+            {
+                double p = e.Probabilidad.Value;
+                AccionImpago accion = ReglaAccionImpago.Decidir(p, e.Importe);
+                e.Accion = accion.ToString();
+                e.TextoAccion = ReglaAccionImpago.Texto(accion);
+                e.MotivoAccion = ReglaAccionImpago.Motivo(p, e.Importe);
+                e.ImporteEnRiesgo = ReglaAccionImpago.ImporteEnRiesgo(p, e.Importe);
+                if (accion == AccionImpago.Llamar)
+                {
+                    dto.Total.Llamadas++;
+                    riesgoLlamadas += e.Importe * (decimal)p;
+                }
+                else if (accion == AccionImpago.WhatsApp)
+                {
+                    dto.Total.WhatsApps++;
+                }
+            }
+            dto.Total.ImporteEnRiesgoLlamadas = Math.Round(riesgoLlamadas, 2, MidpointRounding.AwayFromZero);
         }
 
         /// <summary>El tramo de <see cref="CalculoMetricasImpagos"/> (los mismos cuatro límites) en que cae una probabilidad.</summary>

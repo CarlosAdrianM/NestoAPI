@@ -264,5 +264,84 @@ namespace NestoAPI.Tests.Infrastructure.Remesas
             Assert.AreEqual("≥ 30 %", CandidatosRiesgoImpagos.NombreTramo(0.30));
             Assert.AreEqual("≥ 30 %", CandidatosRiesgoImpagos.NombreTramo(1));
         }
+
+        // 01/12/26: qué hacer con cada recibo (ReglaAccionImpago) y sus recuentos.
+
+        [TestMethod]
+        public void ReglaAccion_LimitesDeProbabilidad()
+        {
+            Assert.AreEqual(AccionImpago.WhatsApp, ReglaAccionImpago.Decidir(0.2999, 100m));
+            Assert.AreEqual(AccionImpago.Llamar, ReglaAccionImpago.Decidir(0.30, 100m));
+            Assert.AreEqual(AccionImpago.Correo, ReglaAccionImpago.Decidir(0.0499, 100m));
+            Assert.AreEqual(AccionImpago.WhatsApp, ReglaAccionImpago.Decidir(0.05, 100m));
+            Assert.AreEqual(AccionImpago.Correo, ReglaAccionImpago.Decidir(0, 5000m));
+        }
+
+        [TestMethod]
+        public void ReglaAccion_ReciboGrande()
+        {
+            Assert.AreEqual(AccionImpago.Llamar, ReglaAccionImpago.Decidir(0.10, 1000m));
+            Assert.AreEqual(AccionImpago.WhatsApp, ReglaAccionImpago.Decidir(0.0999, 1000m));
+            Assert.AreEqual(AccionImpago.WhatsApp, ReglaAccionImpago.Decidir(0.20, 999.99m));
+            Assert.AreEqual("recibo de 1.384,12 € con un 11,6 % de riesgo", ReglaAccionImpago.Motivo(0.116, 1384.12m));
+            Assert.IsNull(ReglaAccionImpago.Motivo(0.35, 1384.12m), "se llama por la probabilidad, no por el importe");
+            Assert.IsNull(ReglaAccionImpago.Motivo(0.20, 999.99m));
+            Assert.AreEqual(160.56m, ReglaAccionImpago.ImporteEnRiesgo(0.116, 1384.12m));
+        }
+
+        [TestMethod]
+        public void Armar_AccionesRecuentosYUmbrales()
+        {
+            var candidatos = new List<EfectoCandidatoDTO>
+            {
+                Candidato(1, "1", "A", 100m), Candidato(2, "2", "B", 200m), Candidato(3, "3", "C", 1384.12m),
+                Candidato(4, "4", "D", 400m), Candidato(5, "5", "E", 500m)
+            };
+            Dictionary<int, RiesgoEfectoImpago> riesgos = Riesgos((1, 0.01, 0.02), (2, 0.05, 0.02), (3, 0.116, 0.1), (4, 0.2999, 0.2), (5, 0.30, 0.5));
+
+            CandidatosRiesgoImpagosDTO dto = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, riesgos, null);
+
+            // El orden no cambia: de mayor a menor probabilidad.
+            CollectionAssert.AreEqual(new[] { 5, 4, 3, 2, 1 }, dto.Efectos.Select(e => e.NumOrden).ToList());
+            CollectionAssert.AreEqual(new[] { "Llamar", "WhatsApp", "Llamar", "WhatsApp", "Correo" }, dto.Efectos.Select(e => e.Accion).ToList());
+            CollectionAssert.AreEqual(new[] { ReglaAccionImpago.TEXTO_LLAMAR, ReglaAccionImpago.TEXTO_WHATSAPP, ReglaAccionImpago.TEXTO_LLAMAR,
+                ReglaAccionImpago.TEXTO_WHATSAPP, ReglaAccionImpago.TEXTO_CORREO }, dto.Efectos.Select(e => e.TextoAccion).ToList());
+            Assert.AreEqual("Llamar antes de girar", ReglaAccionImpago.TEXTO_LLAMAR);
+            Assert.AreEqual("WhatsApp con confirmación de lectura", ReglaAccionImpago.TEXTO_WHATSAPP);
+            Assert.AreEqual("Solo el correo de siempre", ReglaAccionImpago.TEXTO_CORREO);
+            Assert.IsNull(dto.Efectos[0].MotivoAccion);
+            Assert.AreEqual("recibo de 1.384,12 € con un 11,6 % de riesgo", dto.Efectos[2].MotivoAccion);
+            Assert.IsTrue(new[] { 0, 1, 3, 4 }.All(i => dto.Efectos[i].MotivoAccion == null));
+            CollectionAssert.AreEqual(new decimal?[] { 150m, 119.96m, 160.56m, 10m, 1m }, dto.Efectos.Select(e => e.ImporteEnRiesgo).ToList());
+            Assert.AreEqual(2, dto.Total.Llamadas);
+            Assert.AreEqual(2, dto.Total.WhatsApps);
+            // 150 + 160,55792
+            Assert.AreEqual(310.56m, dto.Total.ImporteEnRiesgoLlamadas);
+            // 1 + 10 + 160,55792 + 119,96 + 150
+            Assert.AreEqual(441.52m, dto.Total.ImporteEnRiesgo);
+            Assert.AreEqual(0.30, dto.Umbrales.LlamarDesde);
+            Assert.AreEqual(0.05, dto.Umbrales.WhatsAppDesde);
+            Assert.AreEqual(1000m, dto.Umbrales.ImporteGrande);
+            Assert.AreEqual(0.10, dto.Umbrales.LlamarImporteGrandeDesde);
+        }
+
+        [TestMethod]
+        public void Armar_SinModelo_SinAccionesYRecuentosACero()
+        {
+            var candidatos = new List<EfectoCandidatoDTO> { Candidato(1, "1", "A", 2000m), Candidato(2, "2", "B", 200m) };
+
+            CandidatosRiesgoImpagosDTO soloRegla = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, Riesgos((1, null, 0.5), (2, null, 0.2)), null);
+            CandidatosRiesgoImpagosDTO nada = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, new Dictionary<int, RiesgoEfectoImpago>(), "x");
+
+            foreach (CandidatosRiesgoImpagosDTO dto in new[] { soloRegla, nada })
+            {
+                Assert.IsFalse(dto.ConModelo);
+                Assert.IsTrue(dto.Efectos.All(e => e.Accion == null && e.TextoAccion == null && e.MotivoAccion == null && e.ImporteEnRiesgo == null));
+                Assert.AreEqual(0, dto.Total.Llamadas);
+                Assert.AreEqual(0, dto.Total.WhatsApps);
+                Assert.AreEqual(0m, dto.Total.ImporteEnRiesgoLlamadas);
+                Assert.IsNotNull(dto.Umbrales);
+            }
+        }
     }
 }

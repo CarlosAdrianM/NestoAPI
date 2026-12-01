@@ -274,6 +274,22 @@ Related files:
   cartera (como la sombra); lo que se enseña y suma es el ImportePendiente del candidato. Respuesta: Fecha, VersionModelo, ConModelo, Mensaje, Total
   (Recibos, Importe, DevolucionesEsperadas, ImporteEnRiesgo), Tramos (los cuatro de `CalculoMetricasImpagos`) y Efectos de mayor a menor probabilidad
   (Probabilidad = la del modelo; sin él, la de la regla con ConModelo false; sin regla ni modelo, null y Mensaje).
+- **Qué hacer con cada recibo y Administración lo ve (Carlos, 01/12/26)**: «abrimos a las de administración para que vean el riesgo… con el mínimo
+  número de llamadas eviten el mayor importe de impagado… A todos los clientes se les manda un email. Y a los intermedios quizá un WhatsApp con
+  confirmación de lectura.» Permiso: `Candidatos` lo ve también el grupo Administración (`PuedeVerCandidatos`; 403 de usted
+  `MENSAJE_SIN_PERMISO_CANDIDATOS`); `Comparacion`, `Entrenar` y lo demás siguen siendo de Dirección e Informática (`PuedeVer`). Regla PURA
+  `ReglaAccionImpago` (`Infraestructure/Remesas/ModeloImpagados/ReglaAccionImpago.cs`, TODAS las constantes ahí): **Llamar** («Llamar antes de
+  girar») con probabilidad ≥ 30 % (`LLAMAR_DESDE`) O recibo ≥ 1.000 € (`IMPORTE_GRANDE`) con ≥ 10 % (`LLAMAR_IMPORTE_GRANDE_DESDE`; MotivoAccion
+  «recibo de 1.384,12 € con un 11,6 % de riesgo», caso real: 160 € en riesgo, más que casi todos los altos); **WhatsApp** («WhatsApp con
+  confirmación de lectura») con ≥ 5 % (`WHATSAPP_DESDE`) y que no sea de llamar; **Correo** («Solo el correo de siempre», que se manda a todos) el
+  resto. De dónde salen (validación del 29/11, 6 meses): < 5 % 3.855 recibos / 49 devueltos; 5-15 % 238 / 21; 15-30 % 119 / 30; ≥ 30 % 96 / 45
+  → llamar los ≥ 30 % son ~4 llamadas por semana que recogen el 31 % de las devoluciones; WhatsApp de 5 a 30 %, ~14 por semana, otro 35 %. Son un
+  PUNTO DE PARTIDA: revisarlos en enero con los resultados reales. Respuesta ADITIVA (Nesto 1.10.70.0 la lee y no cambia nada; orden igual, de
+  mayor a menor probabilidad): en cada efecto `Accion` ("Llamar" | "WhatsApp" | "Correo"), `TextoAccion`, `MotivoAccion` (null salvo llamada por
+  importe) e `ImporteEnRiesgo` (probabilidad × importe pendiente a céntimos); en `Total`, `Llamadas`, `WhatsApps` e `ImporteEnRiesgoLlamadas`
+  (suma sin redondear y redondeada al final, como `Total.ImporteEnRiesgo`); bloque `Umbrales` { LlamarDesde 0.30, WhatsAppDesde 0.05,
+  ImporteGrande 1000, LlamarImporteGrandeDesde 0.10 } siempre, para que la pantalla y el globo digan los números sin copiarlos. Sin modelo
+  (`ConModelo` false, aunque haya regla): acciones null y recuentos a 0. El interruptor de enseñar, la sombra y el entrenamiento no cambian.
 - `Scripts/Issue896_RemesasModeloImpagos.sql` (sa; las dos tablas, índices, GRANT y el interruptor a «0»). Sin él: remesas igual, jobs sin hacer nada
   (ELMAH una vez), endpoints 503. Tras lanzarlo hay que entrenar una vez (domingo o POST Entrenar) para que la sombra empiece a apuntar.
 
