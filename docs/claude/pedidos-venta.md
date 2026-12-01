@@ -362,3 +362,26 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
      el pedido; 16 INSERT con disparadores de sincronización.
 - Tests: `GuardaPedidoDuplicadoTests` (huella, en curso, tras terminar, fallo, otro usuario, fuera de ventana, 409, concurrencia, el endpoint),
   `CronometroFasesPedidoTests`, `CorreoPedidoFotosALaVezTests`. Sin script.
+
+### «Todo ahora» elegido con el albarán ya hecho: aviso, NO «facturar ahora lo pendiente» fuera del picking (Carlos 01/12/26)
+- Caso (30/11/26, pedidos 931412, 931784 y 931867): el pedido YA tenía un albarán y líneas pendientes (-1, sin picking); se pasó a «Todo
+  ahora, lo pendiente se entrega después» (modo de facturación 3, #542), se pulsó «Crear factura» y solo se facturó el albarán, sin aviso.
+- El modo 3 actúa en el PICKING: `GestorFacturarTodoAhora` (en memoria) pasa a Recoger lo que no hay, `GeneradorPendientes.EscribirLoQueSeRecoge`
+  lo escribe en `LinPedidoVta.Recoger` (la línea en curso, aún sin picking: el trigger trgLinPedidoVtaUpd no deja cambiar Recoger con picking),
+  `AsignadorPicking` le da número de picking en el mismo SaveChanges, `prdCrearAlbaránVta` factura la cantidad completa, mueve solo
+  `Cantidad − Recoger` y marca YaFacturado, y `CreadorNotaEntregaPendiente.TrasAlbaran` crea la nota de entrega de lo pendiente.
+- Se estudió hacerlo FUERA del picking (marcar a recoger, albarán por `ServicioAlbaranesVenta`, factura y nota) y NO es seguro:
+  1. `prdCrearAlbaránVta` (Carlos 21/06/23): «No se puede crear albarán de líneas sin picking en un pedido que tiene líneas con picking»
+     (`#LinPedidoVta` = TODAS las líneas del pedido, también las ya albaranadas). Justo el caso real: el albarán que ya tiene vino de un
+     picking, así que albaranear lo pendiente sin picking falla. Darle un número de picking a mano es replicar `GestorPicking`/`AsignadorPicking`
+     (reservas por antigüedad, ubicaciones reservadas, «tras reponer de tiendas», prepago, retenciones), que es lo que no hay que duplicar.
+  2. El albarán solo coge líneas con `Fecha Entrega` ≤ la del albarán: habría que cambiar fechas de entrega.
+  3. La nota de lo pendiente depende del interruptor `NotaEntregaAutomatica` (apagado o sombra = facturado y sin nota: se pierde la entrega).
+  4. Las reglas que el picking aplica antes de convertir (`SeConvierte`: prepago, «tras reponer de tiendas», nota de entrega) habría que repetirlas.
+- Lo hecho: `POST api/PedidosVenta/OpcionesModos` → `Facturacion.AvisoTodoAhora` (aditivo, null si no aplica; `OpcionesModosPedido.AvisoTodoAhora`,
+  pura): con el modo 3 elegido en un pedido GUARDADO que tiene líneas -1/1 SIN picking y alguna en albarán: «Lo que ya está en albarán se
+  facturará ahora; lo pendiente se facturará cuando el pedido pase por el picking.»; si lo servido ya está facturado (4) y no hay albarán (2):
+  «Lo ya servido está facturado; lo pendiente se facturará cuando el pedido pase por el picking.». Solo entonces se leen sus líneas (una
+  consulta; si falla, ELMAH y sin aviso). Nesto debe enseñarlo al elegir el modo 3 (pendiente la gemela).
+- Corregido el comentario de `Constantes.Pedidos.ModosFacturacion.TODO_AHORA_Y_LO_PENDIENTE_DESPUES` («Corte 1: solo el dato…»: el corte 2
+  está hecho). Tests: `AvisoTodoAhoraTests` y `OpcionesModosPedidoTests.PostOpcionesModos_TodoAhoraConAlbaranYPendientesSinPicking_Aviso`.

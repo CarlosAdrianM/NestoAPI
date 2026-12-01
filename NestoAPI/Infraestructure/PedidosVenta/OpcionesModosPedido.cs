@@ -1,4 +1,6 @@
 using NestoAPI.Models;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace NestoAPI.Infraestructure.PedidosVenta
 {
@@ -23,6 +25,18 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public bool Visible { get; set; }
         /// <summary>Por qué no se enseña. Null si se enseña.</summary>
         public string MotivoOculta { get; set; }
+        /// <summary>
+        /// Carlos 01/12/26 (pedidos 931412, 931784, 931867): con «Todo ahora» elegido en un pedido que YA tiene albarán y líneas
+        /// pendientes sin picking, qué se factura ahora y qué después (el modo 3 actúa en el picking). Null si no aplica.
+        /// </summary>
+        public string AvisoTodoAhora { get; set; }
+    }
+
+    /// <summary>Lo que hace falta de una línea guardada para el aviso de «Todo ahora».</summary>
+    public class LineaAvisoTodoAhora
+    {
+        public short Estado { get; set; }
+        public int? Picking { get; set; }
     }
 
     /// <summary>NestoAPI#688: la casilla «¿Servir lo pendiente en cuanto haya stock?».</summary>
@@ -109,6 +123,38 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             return todoJunto
                 ? new OpcionServirPendienteAlHaberStockDTO { Visible = false, Valor = valor, Motivo = MOTIVO_CASILLA_TODO_JUNTO }
                 : new OpcionServirPendienteAlHaberStockDTO { Visible = true, Valor = valor };
+        }
+
+        internal const string AVISO_TODO_AHORA_CON_ALBARAN =
+            "Lo que ya está en albarán se facturará ahora; lo pendiente se facturará cuando el pedido pase por el picking.";
+        internal const string AVISO_TODO_AHORA_YA_FACTURADO =
+            "Lo ya servido está facturado; lo pendiente se facturará cuando el pedido pase por el picking.";
+
+        /// <summary>
+        /// Carlos 01/12/26 (pedidos 931412, 931784 y 931867, 30/11/26): el modo 3 («Todo ahora, lo pendiente se entrega después») actúa
+        /// en el PICKING (GestorFacturarTodoAhora pasa a Recoger lo que no hay y el albarán lleva la cantidad completa). Si se elige en un
+        /// pedido que YA tiene albarán (o factura) y líneas pendientes sin picking, «Crear factura» solo factura lo que está en albarán y
+        /// nadie lo decía. Aviso, sin bloquear. No se hace fuera del picking: prdCrearAlbaránVta no deja albaranear líneas sin picking en
+        /// un pedido que ya tiene líneas con picking (ver docs/claude/facturacion-contabilidad.md). Pura.
+        /// </summary>
+        public static string AvisoTodoAhora(byte modoFacturacionElegido, bool esNotaEntrega, IEnumerable<LineaAvisoTodoAhora> lineasGuardadas)
+        {
+            if (esNotaEntrega || !Constantes.Pedidos.ModosFacturacion.EsTodoAhora(modoFacturacionElegido))
+            {
+                return null;
+            }
+            List<LineaAvisoTodoAhora> lineas = (lineasGuardadas ?? Enumerable.Empty<LineaAvisoTodoAhora>()).Where(l => l != null).ToList();
+            bool pendientesSinPicking = lineas.Any(l => (l.Estado == Constantes.EstadosLineaVenta.PENDIENTE || l.Estado == Constantes.EstadosLineaVenta.EN_CURSO)
+                && (l.Picking ?? 0) == 0);
+            if (!pendientesSinPicking)
+            {
+                return null;
+            }
+            if (lineas.Any(l => l.Estado == Constantes.EstadosLineaVenta.ALBARAN))
+            {
+                return AVISO_TODO_AHORA_CON_ALBARAN;
+            }
+            return lineas.Any(l => l.Estado == Constantes.EstadosLineaVenta.FACTURA) ? AVISO_TODO_AHORA_YA_FACTURADO : null;
         }
 
         /// <summary>Decisión 12: con «Todo ahora», lo informado; si no, lo guardado; si no, marcada.</summary>

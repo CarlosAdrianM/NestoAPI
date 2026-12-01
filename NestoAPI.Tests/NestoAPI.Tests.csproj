@@ -1106,6 +1106,7 @@
     <Compile Include="Infrastructure\PedidosVenta\ReembolsoContadoMantenerJuntoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\Issue718IvaLineasNuevasGlobalTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\OpcionesModosPedidoTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\AvisoTodoAhoraTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesLineasVivasTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesPortesVaciadosTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesImporteProtegidoTests.cs" />

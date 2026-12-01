@@ -792,9 +792,34 @@ namespace NestoAPI.Controllers
                     anterior.Value, esNota);
             }
 
-            return Ok(OpcionesModosPedido.Calcular(servicio, facturacion, modoServicio, modoFacturacion,
-                pedido.servirPendienteAlHaberStock, almacenado, esNota));
+            OpcionesModosPedidoDTO opciones = OpcionesModosPedido.Calcular(servicio, facturacion, modoServicio, modoFacturacion,
+                pedido.servirPendienteAlHaberStock, almacenado, esNota);
+            // Carlos 01/12/26: «Todo ahora» en un pedido que ya tiene albarán y pendientes sin picking (solo entonces se leen sus líneas).
+            if (guardado != null && !esNota && Constantes.Pedidos.ModosFacturacion.EsTodoAhora(modoFacturacion))
+            {
+                try
+                {
+                    opciones.Facturacion.AvisoTodoAhora = OpcionesModosPedido.AvisoTodoAhora(modoFacturacion, esNota, LineasParaAvisoTodoAhora(pedido.empresa, pedido.numero));
+                }
+                catch (Exception ex)
+                {
+                    // Un aviso nunca rompe las opciones de los modos.
+                    ElmahHelper.Log(new Exception($"[Todo ahora] No se han podido leer las líneas del pedido {pedido.numero} para el aviso: {ex.Message}", ex));
+                }
+            }
+            return Ok(opciones);
         }
+
+        /// <summary>Carlos 01/12/26: el estado y el picking de las líneas guardadas (para el aviso de «Todo ahora»). Sustituible en los tests.</summary>
+        internal Func<string, int, List<LineaAvisoTodoAhora>> LineasParaAvisoTodoAhora
+        {
+            get => lineasParaAvisoTodoAhora ?? ((empresa, numero) => db.LinPedidoVtas
+                .Where(l => l.Empresa == empresa && l.Número == numero)
+                .Select(l => new LineaAvisoTodoAhora { Estado = l.Estado, Picking = l.Picking })
+                .ToList());
+            set => lineasParaAvisoTodoAhora = value;
+        }
+        private Func<string, int, List<LineaAvisoTodoAhora>> lineasParaAvisoTodoAhora;
 
         /// <summary>NestoAPI#688: la casilla guardada en el pedido (null si no tiene o la columna aún no existe).</summary>
         private bool? LeerServirPendienteGuardado(string empresa, int numero) => RepositorioServirPendiente.Leer(empresa, numero);
