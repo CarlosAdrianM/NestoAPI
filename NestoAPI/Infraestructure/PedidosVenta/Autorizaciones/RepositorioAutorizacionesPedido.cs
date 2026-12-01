@@ -27,6 +27,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         IDisposable BloquearParaAutorizar(int id);
         /// <summary>Fila en Modificaciones (Tabla «PedidoAutorizado»). Nunca lanza.</summary>
         Task Rastro(string tabla, string anterior, string nuevo, string usuario);
+        /// <summary>
+        /// Nesto#657: los Modificaciones.Anterior de <paramref name="tabla"/> desde <paramref name="desde"/> (los recordatorios ya
+        /// hechos hoy, para no repetirlos).
+        /// </summary>
+        Task<List<string>> RastrosDesde(string tabla, DateTime desde);
     }
 
     /// <summary>Novedades 1258: a quién avisar de una solicitud (sustituible en los tests).</summary>
@@ -58,7 +63,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         internal const string SQL_LEER = "SELECT " + COLUMNAS + ", a.PedidoJson FROM dbo." + TABLA + " a" + JOIN_CLIENTE + " WHERE a.Id = @id";
 
         internal const string SQL_LISTADO = "SELECT " + COLUMNAS + ", CAST(NULL AS nvarchar(max)) AS PedidoJson FROM dbo." + TABLA + " a WITH (NOLOCK)" +
-            JOIN_CLIENTE + " WHERE a.FechaSolicitud >= @desde AND (@soloPendientes = 0 OR a.Estado = 'Pendiente') ORDER BY a.FechaSolicitud DESC, a.Id DESC";
+            JOIN_CLIENTE + " WHERE (a.Estado = 'Pendiente' OR a.FechaSolicitud >= @desde) AND (@soloPendientes = 0 OR a.Estado = 'Pendiente') " +
+            "ORDER BY a.FechaSolicitud DESC, a.Id DESC";
+
+        /// <summary>Nesto#657: las claves de los recordatorios ya hechos desde <c>@desde</c> (Modificaciones.Anterior de la tabla de rastro).</summary>
+        internal const string SQL_RASTROS_DESDE = "SELECT CAST(m.Anterior AS nvarchar(200)) FROM dbo.Modificaciones m WITH (NOLOCK) " +
+            "WHERE m.Tabla = @tabla AND m.Fecha >= @desde";
+
+        /// <summary>Nesto#657: rastro (Modificaciones.Tabla) de cada recordatorio de una solicitud pendiente; Anterior = «Solicitud {id} {día}».</summary>
+        public const string TABLA_RASTRO_RECORDATORIO = "PedidoAutorizacionRecordada";
 
         internal const string SQL_RESOLVER = "UPDATE dbo." + TABLA + " SET Estado = @estado, UsuarioResolucion = @usuario, FechaResolucion = @cuando, " +
             "MotivoResolucion = @motivo, PedidoCreado = @pedido WHERE Id = @id AND Estado = 'Pendiente'";
@@ -240,6 +253,17 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             catch (Exception ex)
             {
                 ElmahHelper.Log(new Exception($"[Autorizaciones de pedidos, Novedades 1258] No se ha podido dejar el rastro «{tabla}»: {ex.Message}", ex));
+            }
+        }
+
+        public async Task<List<string>> RastrosDesde(string tabla, DateTime desde)
+        {
+            using (NVEntities db = crearContexto())
+            {
+                return await db.Database.SqlQuery<string>(SQL_RASTROS_DESDE,
+                    new SqlParameter("@tabla", SqlDbType.NVarChar, 50) { Value = tabla },
+                    new SqlParameter("@desde", SqlDbType.DateTime) { Value = desde })
+                    .ToListAsync().ConfigureAwait(false);
             }
         }
 

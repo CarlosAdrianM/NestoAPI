@@ -94,6 +94,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public PedidoVentaDTO Pedido { get; set; }
     }
 
+    /// <summary>Nesto#657: lo que ha hecho una pasada del recordatorio de las pendientes.</summary>
+    public class ResultadoRecordatorioAutorizacionesPedido
+    {
+        public List<int> Recordadas { get; set; } = new List<int>();
+        /// <summary>Cuántos avisos a los que pueden autorizar (sin contar al solicitante).</summary>
+        public int Avisados { get; set; }
+    }
+
     /// <summary>200 de Autorizar, Denegar y DELETE.</summary>
     public class ResolucionAutorizacionPedidoDTO
     {
@@ -196,8 +204,24 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public const int LARGO_TEXTO = 500;
         /// <summary>Una solicitud idéntica de las últimas 24 h no se repite (409 YA_SOLICITADA).</summary>
         public static readonly TimeSpan VENTANA_IDENTICA = TimeSpan.FromHours(24);
-        /// <summary>El listado mira 30 días atrás.</summary>
+        /// <summary>El listado mira 30 días atrás (solo las resueltas: las pendientes no caducan, Nesto#657).</summary>
         public const int DIAS_LISTADO = 30;
+
+        /// <summary>
+        /// Si una solicitud sale en el listado (lo mismo que hace <see cref="RepositorioAutorizacionesPedido.SQL_LISTADO"/>). Nesto#657
+        /// (Carlos 01/12/26): las PENDIENTES salen siempre, tengan los días que tengan (una de más de 30 días seguía sin resolver y
+        /// desaparecía del aviso de Nesto y de la ventana); las resueltas, solo las de <paramref name="desde"/> en adelante (30 días).
+        /// Con <paramref name="soloPendientes"/>, solo las pendientes.
+        /// </summary>
+        public static bool EntraEnListado(FilaAutorizacionPedido fila, DateTime desde, bool soloPendientes)
+        {
+            if (fila == null)
+            {
+                return false;
+            }
+            bool pendiente = fila.Estado == EstadosAutorizacionPedido.PENDIENTE;
+            return soloPendientes ? pendiente : (pendiente || fila.FechaSolicitud >= desde);
+        }
 
         /// <summary>Si quien pregunta es quien la pidió (mismo usuario, con o sin dominio, sin mayúsculas).</summary>
         public static bool EsDe(string solicitante, string usuario)
@@ -319,8 +343,61 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
 
         internal const string DOMINIO = "NUEVAVISION\\";
 
+        /// <summary>
+        /// Nesto#657: a quién se avisa de que ya está resuelta: los destinatarios del aviso inicial menos quien la ha resuelto (ya lo sabe)
+        /// y menos quien la pidió (tiene su propio aviso, o la ha anulado él). Sin repetir. Pura.
+        /// </summary>
+        public static List<string> DemasAlResolver(IEnumerable<string> destinatarios, string quienResuelve, string solicitante)
+            => (destinatarios ?? Enumerable.Empty<string>())
+                .Where(u => !string.IsNullOrWhiteSpace(u))
+                .Select(u => u.Trim())
+                .Where(u => !EsDe(u, quienResuelve) && !EsDe(u, solicitante))
+                .GroupBy(u => ReglaOmitirValidacionPedido.SinDominio(u), StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .ToList();
+
+        /// <summary>
+        /// Nesto#657: el usuario de Nesto (con dominio, como los destinatarios) de quien pidió la autorización, para su campana. Null
+        /// si no hay solicitante o es un correo (un cliente de la tienda no tiene campana de Nesto).
+        /// </summary>
+        public static string UsuarioDeNesto(string solicitante)
+        {
+            string limpio = solicitante?.Trim();
+            if (string.IsNullOrEmpty(limpio) || limpio.Contains("@") || limpio.StartsWith("(", StringComparison.Ordinal))
+            {
+                return null;
+            }
+            return limpio.Contains("\\") ? limpio : DOMINIO + limpio;
+        }
+
         private static bool SinDominioIgual(string a, string b)
             => string.Equals(ReglaOmitirValidacionPedido.SinDominio(a), ReglaOmitirValidacionPedido.SinDominio(b), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Nesto#657 (sugerencia 1523, Carlos 01/12/26): LA REGLA del recordatorio de las solicitudes que nadie resuelve. Se recuerda una
+    /// Pendiente que lleva MÁS DE UN DÍA LABORABLE (<see cref="JobsFestivos.MasDeUnDiaLaborable"/>: la misma hora del siguiente laborable,
+    /// sin fines de semana ni festivos de Algete) y que no se ha recordado ya ese día. Pura.
+    /// </summary>
+    public static class ReglaRecordatorioAutorizacionPedido
+    {
+        /// <summary>La clave del rastro de un recordatorio (Modificaciones.Anterior): «Solicitud 7 2026-12-01».</summary>
+        public static string Clave(int id, DateTime dia)
+            => "Solicitud " + id.ToString(CultureInfo.InvariantCulture) + " " + dia.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        public static List<FilaAutorizacionPedido> ARecordar(IEnumerable<FilaAutorizacionPedido> filas, DateTime ahora, Func<DateTime, bool> esFestivo,
+            IEnumerable<string> yaRecordadas)
+        {
+            var hechas = new HashSet<string>((yaRecordadas ?? Enumerable.Empty<string>()).Where(c => c != null).Select(c => c.Trim()), StringComparer.OrdinalIgnoreCase);
+            return (filas ?? Enumerable.Empty<FilaAutorizacionPedido>())
+                .Where(f => f != null && f.Estado == EstadosAutorizacionPedido.PENDIENTE)
+                .GroupBy(f => f.Id)
+                .Select(g => g.First())
+                .Where(f => JobsFestivos.MasDeUnDiaLaborable(f.FechaSolicitud, ahora, esFestivo))
+                .Where(f => !hechas.Contains(Clave(f.Id, ahora.Date)))
+                .OrderBy(f => f.FechaSolicitud)
+                .ToList();
+        }
     }
 
     /// <summary>Una fila propia de ParametrosUsuario (para los destinatarios).</summary>
@@ -418,6 +495,92 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 datos["pedido"] = f.PedidoCreado.Value.ToString(CultureInfo.InvariantCulture);
             }
             return new NotificacionPushDTO { Titulo = titulo, Cuerpo = cuerpo, Tipo = TIPO_RESUELTA, Datos = datos };
+        }
+
+        /// <summary>
+        /// Nesto#657: a los DEMÁS que podían autorizarla, cuando otro la autoriza, la deniega o quien la pidió la anula. Aviso discreto (NO
+        /// urgente) en la campana; al guardarse, sus Nesto reciben «hayNotificacionesNuevas» y el aviso de encima de la lista de pedidos
+        /// se vuelve a leer. Con el pedido creado lleva Datos["pedido"]: la campana lo abre como cualquier aviso de un pedido.
+        /// </summary>
+        public const string TIPO_CERRADA = "AutorizacionPedidoCerrada";
+
+        /// <summary>«del cliente 32690» (sin el nombre, como lo pidió Carlos el 01/12/26).</summary>
+        private static string DelCliente(FilaAutorizacionPedido f)
+        {
+            string cliente = Cliente(f.Cliente, f.Contacto, null);
+            return cliente.StartsWith("el ", StringComparison.Ordinal) ? "del " + cliente.Substring(3) : "de " + cliente;
+        }
+
+        /// <summary>«el viernes 27/11» (con el año si no es el de <paramref name="ahora"/>).</summary>
+        public static string Dia(DateTime fecha, DateTime ahora)
+            => "el " + fecha.ToString("dddd", castellano) + " " + fecha.ToString(fecha.Year == ahora.Year ? "dd/MM" : "dd/MM/yyyy", castellano);
+
+        /// <summary>
+        /// Nesto#657: el recordatorio a los que pueden autorizarla. «Lleva pendiente de autorizar desde el viernes 27/11 el pedido del
+        /// cliente 32690 (256,28 €), que pidió DLopez.» Mismo tipo que el aviso inicial: al pulsarlo se abre la ventana en esa solicitud.
+        /// </summary>
+        public static NotificacionPushDTO Recordatorio(FilaAutorizacionPedido f, DateTime ahora)
+        {
+            string quien = ReglaOmitirValidacionPedido.SinDominio(f.Solicitante) ?? "alguien";
+            Dictionary<string, string> datos = Datos(TIPO_PEDIDA, f);
+            datos["recordatorio"] = "1";
+            return new NotificacionPushDTO
+            {
+                Titulo = $"Autorización de pedido sin resolver: {quien}",
+                Cuerpo = $"Lleva pendiente de autorizar desde {Dia(f.FechaSolicitud, ahora)} el pedido {DelCliente(f)} ({Importe(f.Importe)}), que pidió {quien}.",
+                Tipo = TIPO_PEDIDA,
+                Datos = datos
+            };
+        }
+
+        /// <summary>Nesto#657: el recordatorio a quien la pidió (sigue pendiente). Al pulsarlo, la ventana en esa solicitud.</summary>
+        public static NotificacionPushDTO RecordatorioAlSolicitante(FilaAutorizacionPedido f, DateTime ahora, bool hayQuienAutorice)
+        {
+            Dictionary<string, string> datos = Datos(TIPO_PEDIDA, f);
+            datos["recordatorio"] = "1";
+            return new NotificacionPushDTO
+            {
+                Titulo = "Su pedido sigue pendiente de autorizar",
+                Cuerpo = $"Su pedido {DelCliente(f)} ({Importe(f.Importe)}) lleva pendiente de autorizar desde {Dia(f.FechaSolicitud, ahora)}. "
+                    + (hayQuienAutorice
+                        ? "Se lo hemos vuelto a recordar a quien puede autorizarlo."
+                        : "No hay nadie que pueda autorizarlo: avise a Dirección."),
+                Tipo = TIPO_PEDIDA,
+                Datos = datos
+            };
+        }
+
+        /// <summary>
+        /// Nesto#657: a los demás que podían autorizarla, ya resuelta. «El pedido del cliente 32690 que pedía autorización ya lo ha
+        /// autorizado Carlos: es el pedido 931200.» / «… ya lo ha denegado Carlos.» / «… ya no hace falta: lo ha anulado DLopez, que lo pidió.»
+        /// </summary>
+        public static NotificacionPushDTO CerradaParaLosDemas(FilaAutorizacionPedido f)
+        {
+            string quien = ReglaOmitirValidacionPedido.SinDominio(f.UsuarioResolucion) ?? "alguien";
+            string inicio = $"El pedido {DelCliente(f)} que pedía autorización";
+            string cuerpo;
+            switch (f.Estado)
+            {
+                case EstadosAutorizacionPedido.AUTORIZADA:
+                    cuerpo = $"{inicio} ya lo ha autorizado {quien}" + (f.PedidoCreado.HasValue ? $": es el pedido {f.PedidoCreado.Value}." : ".");
+                    break;
+                case EstadosAutorizacionPedido.DENEGADA:
+                    cuerpo = $"{inicio} ya lo ha denegado {quien}.";
+                    break;
+                case EstadosAutorizacionPedido.ANULADA:
+                    cuerpo = $"{inicio} ya no hace falta: lo ha anulado {quien}, que lo pidió.";
+                    break;
+                default:
+                    cuerpo = $"{inicio} ya no está pendiente ({f.Estado}).";
+                    break;
+            }
+            Dictionary<string, string> datos = Datos(TIPO_CERRADA, f);
+            datos["estado"] = f.Estado;
+            if (f.PedidoCreado.HasValue)
+            {
+                datos["pedido"] = f.PedidoCreado.Value.ToString(CultureInfo.InvariantCulture);
+            }
+            return new NotificacionPushDTO { Titulo = "Autorización de pedido resuelta", Cuerpo = cuerpo, Tipo = TIPO_CERRADA, Datos = datos };
         }
 
         /// <summary>«notificacionResuelta» a los demás que podían autorizarla (Nesto la quita de la campana).</summary>

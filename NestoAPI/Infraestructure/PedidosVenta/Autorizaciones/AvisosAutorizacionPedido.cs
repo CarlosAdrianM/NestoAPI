@@ -13,6 +13,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         /// <summary>Campana de Nesto (NO urgente) a los que pueden autorizar.</summary>
         Task Pedida(IReadOnlyCollection<string> destinatarios, NotificacionPushDTO aviso);
         /// <summary>
+        /// Nesto#657: campana de Nesto (NO urgente) a esos usuarios: los recordatorios de las pendientes y el «ya lo ha resuelto otro».
+        /// Al guardarse, sus Nesto reciben «hayNotificacionesNuevas» y refrescan la campana y el aviso de la lista de pedidos.
+        /// </summary>
+        Task Campana(IReadOnlyCollection<string> destinatarios, NotificacionPushDTO aviso);
+        /// <summary>
         /// Campana de Nesto a quien la pidió y push de NestoApp al vendedor del pedido (si lo tiene) y, Carlos 26/11/26, también a quien la
         /// pidió si es otra persona y tiene NestoApp (<see cref="ReglaPushAutorizacionResuelta"/>).
         /// </summary>
@@ -32,7 +37,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             this.tiempoReal = new Lazy<IAvisosTiempoReal>(() => tiempoReal ?? new AvisosTiempoReal());
         }
 
-        public async Task Pedida(IReadOnlyCollection<string> destinatarios, NotificacionPushDTO aviso)
+        public Task Pedida(IReadOnlyCollection<string> destinatarios, NotificacionPushDTO aviso) => Campana(destinatarios, aviso);
+
+        public async Task Campana(IReadOnlyCollection<string> destinatarios, NotificacionPushDTO aviso)
         {
             if (aviso == null)
             {

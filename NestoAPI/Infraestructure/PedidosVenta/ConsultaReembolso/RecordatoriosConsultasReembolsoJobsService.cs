@@ -55,32 +55,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.ConsultaReembolso
         /// True si desde <paramref name="desde"/> ha pasado más de un día laborable: ya es (o ha pasado) la misma hora del siguiente
         /// día laborable. Consulta el miércoles a las 8:38 → desde el jueves a las 8:38; el viernes a las 12:00 → desde el lunes a las 12:00.
         /// </summary>
+        /// <remarks>Desde el 01/12/26 vive en <see cref="JobsFestivos.MasDeUnDiaLaborable"/> (la usan también las autorizaciones de pedidos).</remarks>
         public static bool MasDeUnDiaLaborable(DateTime desde, DateTime ahora, Func<DateTime, bool> esFestivo)
-        {
-            DateTime dia = desde.Date.AddDays(1);
-            for (int i = 0; i < 30 && !EsLaborable(dia, esFestivo); i++)
-            {
-                dia = dia.AddDays(1);
-            }
-            return ahora >= dia + desde.TimeOfDay;
-        }
+            => JobsFestivos.MasDeUnDiaLaborable(desde, ahora, esFestivo);
 
-        internal static bool EsLaborable(DateTime dia, Func<DateTime, bool> esFestivo)
-        {
-            if (dia.DayOfWeek == DayOfWeek.Saturday || dia.DayOfWeek == DayOfWeek.Sunday)
-            {
-                return false;
-            }
-            try
-            {
-                return esFestivo == null || !esFestivo(dia.Date);
-            }
-            catch
-            {
-                // Sin calendario, como laborable: antes avisar a Dirección un día antes que no avisarla.
-                return true;
-            }
-        }
+        internal static bool EsLaborable(DateTime dia, Func<DateTime, bool> esFestivo) => JobsFestivos.EsLaborable(dia, esFestivo);
     }
 
     /// <summary>

@@ -626,6 +626,226 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             A.CallTo(() => push.EnviarAUsuario("NUEVAVISION\\Luis", A<string>._, A<NotificacionPushDTO>._)).MustNotHaveHappened();
         }
 
+        // ---------- Nesto#657 (sugerencia 1523, Carlos 01/12/26): que no se queden olvidadas ----------
+
+        private static readonly DateTime viernes27 = new DateTime(2026, 11, 27, 10, 0, 0);
+        private static bool SinFestivos(DateTime dia) => false;
+
+        private FilaAutorizacionPedido PendienteDeDaniel(int id = 21, DateTime? cuando = null)
+        {
+            FilaAutorizacionPedido f = Fila(id);
+            f.Cliente = "32690";
+            f.Solicitante = "NUEVAVISION\\DLopez";
+            f.Importe = 256.28M;
+            f.FechaSolicitud = cuando ?? viernes27;
+            return f;
+        }
+
+        [TestMethod]
+        public void Recordatorio_Regla_MasDeUnDiaLaborable_YSoloPendientes()
+        {
+            FilaAutorizacionPedido viernes = PendienteDeDaniel(1);
+            FilaAutorizacionPedido denegada = PendienteDeDaniel(2);
+            denegada.Estado = EstadosAutorizacionPedido.DENEGADA;
+            FilaAutorizacionPedido deHoy = PendienteDeDaniel(3, new DateTime(2026, 12, 1, 8, 0, 0));
+            var filas = new[] { viernes, denegada, deHoy };
+
+            // Lunes 30/11 a las 9:20: del viernes a las 10:00 aún no ha pasado un día laborable (hasta el lunes a las 10:00)
+            Assert.AreEqual(0, ReglaRecordatorioAutorizacionPedido.ARecordar(filas, new DateTime(2026, 11, 30, 9, 20, 0), SinFestivos, null).Count);
+            // Martes 01/12 a las 9:20: sí, y solo la pendiente del viernes (ni la denegada ni la de hoy)
+            CollectionAssert.AreEqual(new[] { 1 },
+                ReglaRecordatorioAutorizacionPedido.ARecordar(filas, new DateTime(2026, 12, 1, 9, 20, 0), SinFestivos, null).Select(f => f.Id).ToList());
+            // Con el lunes festivo, el día laborable siguiente es el martes: el martes a las 9:20 todavía no
+            Assert.AreEqual(0, ReglaRecordatorioAutorizacionPedido.ARecordar(filas, new DateTime(2026, 12, 1, 9, 20, 0),
+                d => d == new DateTime(2026, 11, 30), null).Count);
+        }
+
+        [TestMethod]
+        public void Recordatorio_Regla_UnaVezPorSolicitudYDia()
+        {
+            FilaAutorizacionPedido viernes = PendienteDeDaniel(21);
+            DateTime martes = new DateTime(2026, 12, 1, 9, 20, 0);
+            Assert.AreEqual("Solicitud 21 2026-12-01", ReglaRecordatorioAutorizacionPedido.Clave(21, martes.Date));
+
+            Assert.AreEqual(0, ReglaRecordatorioAutorizacionPedido.ARecordar(new[] { viernes }, martes, SinFestivos, new[] { "Solicitud 21 2026-12-01" }).Count);
+            // La de ayer no cuenta: hoy se vuelve a recordar
+            Assert.AreEqual(1, ReglaRecordatorioAutorizacionPedido.ARecordar(new[] { viernes }, martes, SinFestivos, new[] { "Solicitud 21 2026-11-30" }).Count);
+        }
+
+        [TestMethod]
+        public void Recordatorio_Texto_DeUsted()
+        {
+            NotificacionPushDTO n = TextosAutorizacionPedido.Recordatorio(PendienteDeDaniel(), new DateTime(2026, 12, 1, 9, 20, 0));
+
+            Assert.AreEqual("Lleva pendiente de autorizar desde el viernes 27/11 el pedido del cliente 32690 (256,28 €), que pidió DLopez.", n.Cuerpo);
+            Assert.AreEqual(TextosAutorizacionPedido.TIPO_PEDIDA, n.Tipo, "al pulsarlo, la ventana en esa solicitud, como el aviso inicial");
+            Assert.AreEqual("21", n.Datos["id"]);
+            Assert.IsFalse(NotificacionesUrgentes.EsUrgente(n), "un recordatorio no es una alarma");
+            StringAssert.StartsWith(TextosAutorizacionPedido.RecordatorioAlSolicitante(PendienteDeDaniel(), new DateTime(2026, 12, 1, 9, 20, 0), true).Cuerpo,
+                "Su pedido del cliente 32690 (256,28 €) lleva pendiente de autorizar desde el viernes 27/11.");
+        }
+
+        [TestMethod]
+        public async Task Recordatorio_AvisaALosQuePuedenAutorizarYAlSolicitante_YDejaRastro()
+        {
+            DateTime martes = new DateTime(2026, 12, 1, 9, 20, 0);
+            A.CallTo(() => repositorio.Listado(A<DateTime>._, true)).Returns(new List<FilaAutorizacionPedido> { PendienteDeDaniel() });
+            A.CallTo(() => repositorio.RastrosDesde(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO, martes.Date)).Returns(new List<string>());
+
+            ResultadoRecordatorioAutorizacionesPedido r = await Servicio().RecordarPendientes(martes, SinFestivos, null);
+
+            CollectionAssert.AreEqual(new[] { 21 }, r.Recordadas);
+            // Los mismos destinatarios del aviso inicial (sin el solicitante)
+            A.CallTo(() => destinatarios.Leer("1", A<IReadOnlyCollection<string>>.That.Contains("ALG"), null, "NUEVAVISION\\DLopez")).MustHaveHappenedOnceExactly();
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>.That.Matches(l => l.Count == 2 && l.Contains("NUEVAVISION\\Carlos") && l.Contains("NUEVAVISION\\Alfredo")),
+                A<NotificacionPushDTO>.That.Matches(n => n.Cuerpo.StartsWith("Lleva pendiente de autorizar desde el viernes 27/11")))).MustHaveHappenedOnceExactly();
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>.That.Matches(l => l.Count == 1 && l.Contains("NUEVAVISION\\DLopez")),
+                A<NotificacionPushDTO>.That.Matches(n => n.Cuerpo.StartsWith("Su pedido del cliente 32690")))).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repositorio.Rastro(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO, "Solicitud 21 2026-12-01", A<string>._, A<string>._))
+                .MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Recordatorio_YaRecordadaHoy_NoRepite()
+        {
+            DateTime martes = new DateTime(2026, 12, 1, 9, 20, 0);
+            A.CallTo(() => repositorio.Listado(A<DateTime>._, true)).Returns(new List<FilaAutorizacionPedido> { PendienteDeDaniel() });
+            A.CallTo(() => repositorio.RastrosDesde(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO, martes.Date))
+                .Returns(new List<string> { "Solicitud 21 2026-12-01" });
+
+            ResultadoRecordatorioAutorizacionesPedido r = await Servicio().RecordarPendientes(martes.AddHours(2), SinFestivos, null);
+
+            Assert.AreEqual(0, r.Recordadas.Count);
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>._, A<NotificacionPushDTO>._)).MustNotHaveHappened();
+            A.CallTo(() => repositorio.Rastro(A<string>._, A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Recordatorio_SinPendientes_NoMandaNada()
+        {
+            A.CallTo(() => repositorio.Listado(A<DateTime>._, true)).Returns(new List<FilaAutorizacionPedido>());
+
+            ResultadoRecordatorioAutorizacionesPedido r = await Servicio().RecordarPendientes(new DateTime(2026, 12, 1, 9, 20, 0), SinFestivos, null);
+
+            Assert.AreEqual(0, r.Recordadas.Count);
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>._, A<NotificacionPushDTO>._)).MustNotHaveHappened();
+            A.CallTo(() => repositorio.RastrosDesde(A<string>._, A<DateTime>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Recordatorio_SinNadieQuePuedaAutorizar_AvisaAlSolicitanteYLoApunta()
+        {
+            var errores = new List<Exception>();
+            A.CallTo(() => repositorio.Listado(A<DateTime>._, true)).Returns(new List<FilaAutorizacionPedido> { PendienteDeDaniel() });
+            A.CallTo(() => destinatarios.Leer(A<string>._, A<IReadOnlyCollection<string>>._, A<string>._, A<string>._)).Returns(new List<string>());
+
+            ResultadoRecordatorioAutorizacionesPedido r = await Servicio().RecordarPendientes(new DateTime(2026, 12, 1, 9, 20, 0), SinFestivos, errores.Add);
+
+            Assert.AreEqual(1, r.Recordadas.Count);
+            Assert.AreEqual(1, errores.Count);
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>.That.Matches(l => l.Single() == "NUEVAVISION\\DLopez"),
+                A<NotificacionPushDTO>.That.Matches(n => n.Cuerpo.EndsWith("No hay nadie que pueda autorizarlo: avise a Dirección.")))).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void Recordatorio_JobDeLunesAViernesPorLaManana()
+        {
+            Assert.AreEqual("autorizaciones-pedido-pendientes", RecordatorioAutorizacionesPedidoJobsService.ID_JOB);
+            Assert.AreEqual("20 9 * * 1-5", RecordatorioAutorizacionesPedidoJobsService.CRON);
+        }
+
+        [TestMethod]
+        public void UsuarioDeNesto_ConDominio_YNuncaUnCorreo()
+        {
+            Assert.AreEqual("NUEVAVISION\\DLopez", ReglasAutorizacionPedido.UsuarioDeNesto("NUEVAVISION\\DLopez"));
+            Assert.AreEqual("NUEVAVISION\\Carlos", ReglasAutorizacionPedido.UsuarioDeNesto("Carlos"));
+            Assert.IsNull(ReglasAutorizacionPedido.UsuarioDeNesto("cliente@correo.es"));
+            Assert.IsNull(ReglasAutorizacionPedido.UsuarioDeNesto(" "));
+        }
+
+        [TestMethod]
+        public void Listado_LasPendientesNoCaducan_LasResueltasSiguenConSusTreintaDias()
+        {
+            DateTime desde = ahora.Date.AddDays(-ReglasAutorizacionPedido.DIAS_LISTADO);
+            FilaAutorizacionPedido vieja = Fila(1);
+            vieja.FechaSolicitud = ahora.AddDays(-45);
+            FilaAutorizacionPedido viejaResuelta = Fila(2, EstadosAutorizacionPedido.AUTORIZADA);
+            viejaResuelta.FechaSolicitud = ahora.AddDays(-45);
+            FilaAutorizacionPedido resueltaReciente = Fila(3, EstadosAutorizacionPedido.DENEGADA);
+
+            Assert.IsTrue(ReglasAutorizacionPedido.EntraEnListado(vieja, desde, soloPendientes: true));
+            Assert.IsTrue(ReglasAutorizacionPedido.EntraEnListado(vieja, desde, soloPendientes: false));
+            Assert.IsFalse(ReglasAutorizacionPedido.EntraEnListado(viejaResuelta, desde, soloPendientes: false));
+            Assert.IsTrue(ReglasAutorizacionPedido.EntraEnListado(resueltaReciente, desde, soloPendientes: false));
+            Assert.IsFalse(ReglasAutorizacionPedido.EntraEnListado(resueltaReciente, desde, soloPendientes: true));
+            // La consulta hace lo mismo
+            StringAssert.Contains(RepositorioAutorizacionesPedido.SQL_LISTADO, "(a.Estado = 'Pendiente' OR a.FechaSolicitud >= @desde)");
+            StringAssert.Contains(RepositorioAutorizacionesPedido.SQL_LISTADO, "(@soloPendientes = 0 OR a.Estado = 'Pendiente')");
+        }
+
+        [TestMethod]
+        public void DemasAlResolver_SinQuienLaResuelveNiElSolicitanteNiRepetidos()
+        {
+            List<string> demas = ReglasAutorizacionPedido.DemasAlResolver(
+                new[] { "NUEVAVISION\\Carlos", "NUEVAVISION\\Alfredo", "nuevavision\\alfredo", "NUEVAVISION\\Ana", " " }, "Carlos", "NUEVAVISION\\Ana");
+
+            CollectionAssert.AreEqual(new[] { "NUEVAVISION\\Alfredo" }, demas);
+        }
+
+        [TestMethod]
+        public async Task Denegar_LosDemasReciben_UnAvisoDiscreto_SinElQueLaDeniega()
+        {
+            A.CallTo(() => repositorio.Leer(7)).Returns(Fila());
+
+            _ = await Servicio().Denegar(Usuario("NUEVAVISION\\Carlos", "Dirección"), 7, new DenegarPedidoRequest { Motivo = "El 20 % no" });
+
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>.That.Matches(l => l.Count == 1 && l.Contains("NUEVAVISION\\Alfredo")),
+                A<NotificacionPushDTO>.That.Matches(n => n.Tipo == TextosAutorizacionPedido.TIPO_CERRADA
+                    && n.Cuerpo == "El pedido del cliente 15191 que pedía autorización ya lo ha denegado Carlos."
+                    && !NotificacionesUrgentes.EsUrgente(n)))).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Autorizar_LosDemasReciben_ElAvisoConElPedidoCreado()
+        {
+            A.CallTo(() => repositorio.Leer(7)).Returns(Fila());
+
+            _ = await Servicio().Autorizar(Usuario("NUEVAVISION\\Alfredo", "Dirección"), 7, new AutorizarPedidoRequest(), (p, u) =>
+            {
+                p.numero = 931500;
+                return Task.FromResult<IHttpActionResult>(new CreatedAtRouteNegotiatedContentResult<PedidoVentaDTO>("DefaultApi",
+                    new Dictionary<string, object>(), p, new FakeController()));
+            });
+
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>.That.Matches(l => l.Count == 1 && l.Contains("NUEVAVISION\\Carlos")),
+                A<NotificacionPushDTO>.That.Matches(n => n.Cuerpo == "El pedido del cliente 15191 que pedía autorización ya lo ha autorizado Alfredo: es el pedido 931500."
+                    && n.Datos["pedido"] == "931500"))).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Anular_LosQuePodianAutorizarla_SeEnteran()
+        {
+            A.CallTo(() => repositorio.Leer(7)).Returns(Fila());
+
+            _ = await Servicio().Anular(Usuario("NUEVAVISION\\Ana"), 7);
+
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>.That.Matches(l => l.Count == 2 && l.Contains("NUEVAVISION\\Carlos") && l.Contains("NUEVAVISION\\Alfredo")),
+                A<NotificacionPushDTO>.That.Matches(n => n.Cuerpo == "El pedido del cliente 15191 que pedía autorización ya no hace falta: lo ha anulado Ana, que lo pidió.")))
+                .MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task AvisosCampana_GuardaEnElBuzonDeNesto()
+        {
+            var push = A.Fake<IServicioNotificacionesPush>();
+            var avisosReales = new AvisosAutorizacionPedido(push, A.Fake<IAvisosTiempoReal>());
+            var aviso = new NotificacionPushDTO { Titulo = "t", Cuerpo = "c" };
+
+            await avisosReales.Campana(new List<string> { "NUEVAVISION\\Carlos" }, aviso);
+
+            A.CallTo(() => push.GuardarEnBuzonDeUsuario("NUEVAVISION\\Carlos", Constantes.Aplicaciones.NESTO, aviso)).MustHaveHappenedOnceExactly();
+        }
+
         private class FakeController : ApiController
         {
             public FakeController()

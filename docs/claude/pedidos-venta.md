@@ -24,7 +24,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   Pendiente/Autorizada/Denegada/Anulada (CHECK) y, además del contrato, Huella, PermisoNecesario, Importe, NumeroLineas, Vendedor y Almacenes.
 - `PedidosVentaAutorizacionesController`: `POST api/PedidosVenta/Autorizaciones` {Pedido, Comentario?} (la API VUELVE a validar con `GestorPrecios.EsPedidoValido`:
   si pasa, 400 «no necesita autorización»; Pendiente idéntica del mismo solicitante —`ReglasAutorizacionPedido.Huella`: cliente, contacto y líneas sin
-  orden— en 24 h → 409 {Message, Codigo YA_SOLICITADA, Id}) → 201 {Id, Estado, Motivos, Errores, Destinatarios}; `GET …?pendientes=true&mias=false` (30 días;
+  orden— en 24 h → 409 {Message, Codigo YA_SOLICITADA, Id}) → 201 {Id, Estado, Motivos, Errores, Destinatarios}; `GET …?pendientes=true&mias=false` (30 días las resueltas; las Pendientes, siempre, Nesto#657;
   ve las suyas y las que LA REGLA le deja autorizar), `GET …/{id}` (+ Pedido; 403), `POST …/{id}/Autorizar` {Comentario?}, `POST …/{id}/Denegar` {Motivo 1..500},
   `DELETE …/{id}` (solo quien la pidió). 409 si ya no está Pendiente.
 - **`PuedeAutorizar` y `PuedeAnular` (NestoAPI#909, para NestoApp#294, 26/11/26)**: aditivos en cada `AutorizacionPedidoDTO` de los dos GET, para QUIEN
@@ -41,6 +41,26 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (Tipo `AutorizacionPedidoPedida`, Referencia = Id) a los demás; al anular, solo `notificacionResuelta`.
   Push de NestoApp también a quien la pidió (Carlos 26/11/26) si tiene dispositivo de NestoApp y no es el vendedor del pedido (LA REGLA
   `ReglaPushAutorizacionResuelta.PushAlSolicitante`: ninguno de sus dispositivos es del vendedor; si alguno lo es, es la misma persona y no se duplica). La campana no cambia.
+
+### Autorizaciones que no se quedan olvidadas (Nesto#657, sugerencia 1523, Carlos 01/12/26)
+- Caso: desde el 23/11, 11 autorizadas en 35 min de media, una denegada a las 46 h y una Pendiente del viernes 27/11 sin resolver; solo se avisaba al pedirla.
+- **Recordatorio**: job Hangfire `autorizaciones-pedido-pendientes` (`RecordatorioAutorizacionesPedidoJobsService`, L-V a las 9:20, nada en festivos de
+  Algete por `JobsFestivos.SaltarSiFestivo`) → `ServicioAutorizacionesPedido.RecordarPendientes`. LA REGLA (pura) `ReglaRecordatorioAutorizacionPedido.ARecordar`:
+  Pendiente desde hace MÁS DE UN DÍA LABORABLE (`JobsFestivos.MasDeUnDiaLaborable`, la misma hora del siguiente laborable; sacada de las consultas de
+  reembolso #734, que ahora la llaman) y no recordada ese día. Campana NO urgente (`IAvisosAutorizacionPedido.Campana`) a los MISMOS destinatarios del aviso
+  inicial (`IDestinatariosAutorizacionPedido.Leer`: Dirección, Almacén, Tiendas de ese almacén y filas propias de ParametrosUsuario, sin el solicitante) con el
+  tipo del aviso inicial (`AutorizacionPedidoPedida` + Datos["recordatorio"]="1": abre la ventana en la solicitud): «Lleva pendiente de autorizar desde el viernes
+  27/11 el pedido del cliente 32690 (256,28 €), que pidió DLopez.» (el usuario sin dominio: la API no tiene el nombre completo); y a quien la pidió
+  (`ReglasAutorizacionPedido.UsuarioDeNesto`: con dominio; un correo no) «Su pedido … lleva pendiente de autorizar desde …». Sin nadie que pueda autorizarla:
+  ELMAH y al solicitante «avise a Dirección». Sin pendientes, nada. Rastro y «no repetir»: `dbo.Modificaciones` Tabla `PedidoAutorizacionRecordada`,
+  Anterior = «Solicitud {id} {yyyy-MM-dd}» (`RepositorioAutorizacionesPedido.RastrosDesde`); sin columna nueva ni script.
+- **Las pendientes no caducan en el listado**: `SQL_LISTADO` = `(Estado = 'Pendiente' OR FechaSolicitud >= hoy − 30)`; con `pendientes=true`, todas las
+  pendientes sin límite (`ReglasAutorizacionPedido.EntraEnListado`, la misma regla en C#). Las resueltas, sus 30 días de siempre.
+- **Al resolverse se enteran los demás**: al autorizar, denegar o anular, además de `notificacionResuelta` (SignalR), `Campana` con tipo NUEVO
+  `AutorizacionPedidoCerrada` (Datos id, empresa, cliente, estado y, si se autorizó, pedido: la campana de Nesto lo abre como cualquier aviso de un pedido) a
+  `ReglasAutorizacionPedido.DemasAlResolver` (destinatarios del aviso inicial sin quien la resuelve ni el solicitante): «El pedido del cliente X que pedía
+  autorización ya lo ha autorizado Y: es el pedido N.» / «… ya lo ha denegado Y.» / «… ya no hace falta: lo ha anulado Y, que lo pidió.». Al guardarse
+  en el buzón, sus Nesto reciben `hayNotificacionesNuevas` y el aviso de la lista de pedidos (Nesto#657) se vuelve a leer.
 
 ### Recoge en tienda (NestoAPI#571, cortes 1 y 2, 11/11/26)
 - Sin columna: la ruta es la verdad. `TiendasRecogida.EsRutaDeRecogida` (AM, ALC, REI). `PedidoVentaDTO.RecogeEnTienda` (bool?): al leer,

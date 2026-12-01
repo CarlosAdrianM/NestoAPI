@@ -1931,6 +1931,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'consultas-reembolso-sin-contestar' configurado (L-V 10:30 y 15:30)");
 
+            // Nesto#657 (sugerencia 1523, Carlos 01/12/26): de lunes a viernes a las 9:20 (no en festivos de Algete) recuerda por la
+            // campana las solicitudes de autorización de pedidos Pendientes desde hace más de un día laborable a los que pueden
+            // autorizarlas y a quien las pidió, una vez por solicitud y día (rastro en Modificaciones). Sin la tabla no hace nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.PedidosVenta.Autorizaciones.RecordatorioAutorizacionesPedidoJobsService.ID_JOB,
+                () => Infraestructure.PedidosVenta.Autorizaciones.RecordatorioAutorizacionesPedidoJobsService.Avisar(),
+                Infraestructure.PedidosVenta.Autorizaciones.RecordatorioAutorizacionesPedidoJobsService.CRON, // Cron: de lunes a viernes a las 9:20
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'autorizaciones-pedido-pendientes' configurado (L-V 9:20)");
+
             RecurringJob.AddOrUpdate(
                 Infraestructure.PedidosVenta.PromesaRiesgoJobsService.ID_JOB_NOCTURNO,
                 () => Infraestructure.PedidosVenta.PromesaRiesgoJobsService.PasadaNocturna(),
