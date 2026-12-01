@@ -266,5 +266,31 @@ namespace NestoAPI.Tests.Infrastructure.Seguridad
         }
 
         #endregion
+
+        // NestoAPI#190 (01/12/26): GET api/PedidosVenta?empresa&numero devolvía cualquier pedido a un token de cliente de la tienda
+        private static System.Security.Claims.ClaimsPrincipal Usuario190(params System.Security.Claims.Claim[] claims)
+            => new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(claims, "test"));
+
+        [TestMethod]
+        public void PuedeVerPedidoDe_ClienteDeLaTienda_SoloLosSuyos()
+        {
+            var cliente = Usuario190(new System.Security.Claims.Claim("cliente", "15191"));
+
+            Assert.IsTrue(ValidadorAccesoCliente.PuedeVerPedidoDe(cliente, "15191     "), "el suyo, aunque venga con relleno");
+            Assert.IsFalse(ValidadorAccesoCliente.PuedeVerPedidoDe(cliente, "24236"), "el de otro cliente");
+            Assert.IsFalse(ValidadorAccesoCliente.PuedeVerPedidoDe(cliente, null), "sin cliente conocido (el pedido no existe)");
+            Assert.IsFalse(ValidadorAccesoCliente.PuedeVerPedidoDe(cliente, "  "));
+        }
+
+        [TestMethod]
+        public void PuedeVerPedidoDe_EmpleadoOVendedor_ComoSiempre()
+        {
+            var empleado = Usuario190(new System.Security.Claims.Claim("IsEmployee", "true"));
+            var vendedor = Usuario190(new System.Security.Claims.Claim("IsVendedor", "true"), new System.Security.Claims.Claim("Vendedor", "IM"));
+
+            Assert.IsTrue(ValidadorAccesoCliente.PuedeVerPedidoDe(empleado, "24236"));
+            Assert.IsTrue(ValidadorAccesoCliente.PuedeVerPedidoDe(vendedor, "24236"));
+            Assert.IsTrue(ValidadorAccesoCliente.PuedeVerPedidoDe(null, "24236"), "sin usuario decide el [Authorize], no esta regla");
+        }
     }
 }

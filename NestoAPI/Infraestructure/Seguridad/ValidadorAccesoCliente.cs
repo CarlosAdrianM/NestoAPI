@@ -30,6 +30,22 @@ namespace NestoAPI.Infraestructure.Seguridad
         public static bool EsClienteTienda(System.Security.Principal.IPrincipal usuario)
             => !string.IsNullOrWhiteSpace((usuario?.Identity as ClaimsIdentity)?.FindFirst("cliente")?.Value);
 
+        /// <summary>
+        /// NestoAPI#190 (01/12/26): ¿puede quien llama ver un pedido de <paramref name="clienteDelPedido"/>? Un cliente de la tienda
+        /// (token con claim "cliente") solo los suyos; empleados y vendedores, como siempre (esta regla no les cambia nada).
+        /// Antes, GET api/PedidosVenta?empresa&numero devolvía cualquier pedido a cualquier token válido.
+        /// </summary>
+        public static bool PuedeVerPedidoDe(System.Security.Principal.IPrincipal usuario, string clienteDelPedido)
+        {
+            if (!EsClienteTienda(usuario))
+            {
+                return true;
+            }
+            string suyo = (usuario.Identity as ClaimsIdentity)?.FindFirst("cliente")?.Value?.Trim();
+            return !string.IsNullOrWhiteSpace(clienteDelPedido)
+                && string.Equals(suyo, clienteDelPedido.Trim(), System.StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>Mensaje del 403 de un endpoint interno pedido con un token de cliente de la tienda.</summary>
         public const string MENSAJE_SOLO_INTERNO = "Esta consulta no está disponible para clientes de la tienda.";
 

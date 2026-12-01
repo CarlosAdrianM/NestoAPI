@@ -552,6 +552,11 @@ namespace NestoAPI.Controllers
             {
                 return NotFound();
             }
+            // NestoAPI#190 (01/12/26): un cliente de la tienda solo ve SUS pedidos. 404 y no 403: no se le dice ni que existe.
+            if (!Infraestructure.Seguridad.ValidadorAccesoCliente.PuedeVerPedidoDe(User, pedido.cliente))
+            {
+                return NotFound();
+            }
             pedido.Version = version;
             return Ok(pedido);
         }
@@ -564,6 +569,16 @@ namespace NestoAPI.Controllers
         [Route("api/PedidosVenta/{empresa}/{numero:int}/Version")]
         public IHttpActionResult GetVersionPedido(string empresa, int numero)
         {
+            // NestoAPI#190 (01/12/26): igual que el pedido, la versión de un pedido ajeno no se le da a un cliente de la tienda
+            if (Infraestructure.Seguridad.ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                string clienteDelPedido = db.CabPedidoVtas.Where(c => c.Empresa == empresa && c.Número == numero)
+                    .Select(c => c.Nº_Cliente).FirstOrDefault();
+                if (!Infraestructure.Seguridad.ValidadorAccesoCliente.PuedeVerPedidoDe(User, clienteDelPedido))
+                {
+                    return NotFound();
+                }
+            }
             DatosVersionPedido datos = LeerDatosVersionSinFallar(empresa, numero);
             if (datos == null)
             {
