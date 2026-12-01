@@ -527,17 +527,20 @@ namespace NestoAPI.Infraestructure.Facturas
             // 3. Verificar si hay que traspasar a empresa destino
             if (servicioTraspaso.HayQueTraspasar(pedido))
             {
+                List<string> avisosTraspaso = null;
                 try
                 {
                     System.Diagnostics.Debug.WriteLine($"  → Traspasando pedido {pedido.Número} a empresa espejo");
 
                     // El traspaso maneja su propia transacción y hace SaveChanges internamente
                     // El ExtractoRuta del albarán se guarda dentro de la transacción del traspaso
-                    await servicioTraspaso.TraspasarPedidoAEmpresa(
+                    var resultadoTraspaso = await servicioTraspaso.TraspasarPedidoAEmpresa(
                         pedido,
                         Constantes.Empresas.EMPRESA_POR_DEFECTO,
                         Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO,
                         usuario);
+                    // Carlos 01/12/26: el prepago sin facturar que se queda en el pedido de origen, dicho a quien factura (aviso).
+                    avisosTraspaso = resultadoTraspaso?.Avisos;
 
                     System.Diagnostics.Debug.WriteLine($"  ✓ Traspaso completado exitosamente");
 
@@ -559,6 +562,13 @@ namespace NestoAPI.Infraestructure.Facturas
 
                     // Reemplazar la referencia al pedido para seguir trabajando con el recargado
                     pedido = pedidoRecargado;
+                    foreach (string aviso in avisosTraspaso ?? new List<string>())
+                    {
+                        if (!string.IsNullOrWhiteSpace(aviso))
+                        {
+                            RegistrarError(pedido, "Traspaso", aviso, response, NivelSeveridad.Warning);
+                        }
+                    }
                     System.Diagnostics.Debug.WriteLine($"  ✓ Pedido recargado con empresa {pedido.Empresa}");
                 }
                 catch (Exception ex)

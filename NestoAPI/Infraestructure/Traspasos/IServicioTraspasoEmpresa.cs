@@ -25,13 +25,14 @@ namespace NestoAPI.Infraestructure.Traspasos
         /// <param name="empresaOrigen">Empresa de origen (ej: "1")</param>
         /// <param name="empresaDestino">Empresa de destino (ej: "3")</param>
         /// <param name="usuario">Usuario que ejecuta la operación (para leer parámetros de usuario)</param>
-        /// <returns>Task</returns>
+        /// <returns>Los avisos para quien traspasa (p. ej. un prepago sin facturar que se queda en el pedido de origen,
+        /// Carlos 01/12/26, <see cref="ReglaTraspasoConPrepagos"/>); lista vacía lo normal.</returns>
         /// <exception cref="System.ArgumentNullException">Si pedido es null</exception>
         /// <exception cref="System.ArgumentException">Si empresaOrigen o empresaDestino son null/vacías o iguales</exception>
         /// <exception cref="System.InvalidOperationException">Si el pedido no pertenece a empresaOrigen</exception>
         /// <exception cref="System.NotImplementedException">
         /// Actualmente no implementado. Pendiente de implementación futura.
         /// </exception>
-        Task TraspasarPedidoAEmpresa(CabPedidoVta pedido, string empresaOrigen, string empresaDestino, string usuario);
+        Task<ResultadoTraspasoEmpresa> TraspasarPedidoAEmpresa(CabPedidoVta pedido, string empresaOrigen, string empresaDestino, string usuario);
     }
 }

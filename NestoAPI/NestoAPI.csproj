@@ -1866,6 +1866,7 @@
     <Compile Include="Infraestructure\Sincronizacion\SyncTableRouter.cs" />
     <Compile Include="Infraestructure\Sincronizacion\MessageRetryManager.cs" />
     <Compile Include="Infraestructure\Traspasos\IServicioTraspasoEmpresa.cs" />
+    <Compile Include="Infraestructure\Traspasos\ReglaTraspasoConPrepagos.cs" />
     <Compile Include="Infraestructure\Traspasos\ServicioTraspasoEmpresa.cs" />
     <Compile Include="Infraestructure\Rectificativas\IGestorCopiaPedidos.cs" />
     <Compile Include="Infraestructure\Rectificativas\GestorCopiaPedidos.cs" />

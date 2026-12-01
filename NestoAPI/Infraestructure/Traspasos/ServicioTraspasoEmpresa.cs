@@ -257,7 +257,8 @@ namespace NestoAPI.Infraestructure.Traspasos
         ///    e. Si NO existe: INSERT cabecera en empresa destino (copia completa)
         ///    f. UPDATE líneas: cambiar Empresa a destino (SQL directo - funciona con albaranadas)
         ///    g. Verificar si quedan líneas en empresa origen
-        ///    h. Si NO quedan líneas: DELETE cabecera huérfana de empresa origen
+        ///    h. Si NO quedan líneas: DELETE cabecera huérfana de empresa origen, SALVO que tenga prepagos sin facturar
+        ///       (Carlos 01/12/26, ReglaTraspasoConPrepagos: se conserva vacía con su prepago, rastro y aviso)
         ///    h. Refrescar objetos en memoria (Detach + Reload)
         ///    i. Recalcular importes con ParámetrosIVA de empresa destino
         ///    j. SaveChanges() para guardar importes recalculados
@@ -273,8 +274,10 @@ namespace NestoAPI.Infraestructure.Traspasos
         /// - No hay riesgo de perder datos (UPDATE en lugar de INSERT + DELETE)
         /// - Todo dentro de una transacción - si falla, rollback automático
         /// </summary>
-        public async Task TraspasarPedidoAEmpresa(CabPedidoVta pedido, string empresaOrigen, string empresaDestino, string usuario)
+        public async Task<ResultadoTraspasoEmpresa> TraspasarPedidoAEmpresa(CabPedidoVta pedido, string empresaOrigen, string empresaDestino, string usuario)
         {
+            var resultado = new ResultadoTraspasoEmpresa();
+
             // 1. Validaciones de parámetros
             if (pedido == null)
             {
@@ -590,7 +593,32 @@ namespace NestoAPI.Infraestructure.Traspasos
                                 new SqlParameter("@NumeroPedido", SqlDbType.Int) { Value = numeroPedido }
                             );
 
-                            if (lineasRestantesOrigen == 0)
+                            // Carlos 01/12/26: la cabecera con prepagos sin facturar NO se borra (la cascada de la FK se los llevaba
+                            // sin rastro). Se queda vacía con su prepago, con rastro en Modificaciones y aviso a quien traspasa; el
+                            // vigilante de huérfanos la saca al día siguiente. Ver ReglaTraspasoConPrepagos.
+                            List<PrepagoPendientePedido> prepagosOrigen = lineasRestantesOrigen == 0
+                                ? await LeerPrepagosPendientesAsync(connection, transaction.UnderlyingTransaction, empresaOrigen.Trim(), numeroPedido)
+                                : new List<PrepagoPendientePedido>();
+
+                            if (lineasRestantesOrigen == 0 && !ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(lineasRestantesOrigen, prepagosOrigen))
+                            {
+                                string usuarioRastro = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
+                                foreach (PrepagoPendientePedido prepago in ReglaTraspasoConPrepagos.PrepagosPendientes(prepagosOrigen))
+                                {
+                                    _ = await ExecuteSqlCommandAsync(
+                                        connection,
+                                        transaction.UnderlyingTransaction,
+                                        TrasladoPrepagos.SQL_RASTRO,
+                                        new SqlParameter("@tabla", ReglaPrepagosSiguenLineas.TABLA_RASTRO),
+                                        new SqlParameter("@anterior", ReglaTraspasoConPrepagos.RastroAnterior(prepago)),
+                                        new SqlParameter("@nuevo", ReglaTraspasoConPrepagos.RastroNuevo(numeroPedido, empresaDestino)),
+                                        new SqlParameter("@usuario", (object)usuarioRastro ?? DBNull.Value)
+                                    );
+                                }
+                                resultado.Avisos.Add(ReglaTraspasoConPrepagos.Aviso(numeroPedido, prepagosOrigen));
+                                System.Diagnostics.Debug.WriteLine($"  ⚠ Cabecera de origen sin líneas pero con prepagos sin facturar: se conserva");
+                            }
+                            else if (lineasRestantesOrigen == 0)
                             {
                                 System.Diagnostics.Debug.WriteLine($"  → Eliminando cabecera huérfana de empresa origen");
 
@@ -696,6 +724,43 @@ namespace NestoAPI.Infraestructure.Traspasos
             // O alternativamente, podríamos retornar el pedidoActualizado, pero eso
             // cambiaría la firma del método (void → Task<CabPedidoVta>)
             System.Diagnostics.Debug.WriteLine($"NOTA: El pedido {numeroPedido} fue traspasado a empresa {empresaDestino}. El objeto parámetro quedó Detached.");
+            return resultado;
+        }
+
+        /// <summary>
+        /// Los prepagos sin facturar del pedido de origen (la consulta de la medida 1, <see cref="TrasladoPrepagos"/>), en la conexión y
+        /// la transacción del traspaso.
+        /// </summary>
+        private static async Task<List<PrepagoPendientePedido>> LeerPrepagosPendientesAsync(
+            DbConnection connection, DbTransaction transaction, string empresa, int pedido)
+        {
+            var prepagos = new List<PrepagoPendientePedido>();
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = TrasladoPrepagos.SQL_PREPAGOS_PENDIENTES;
+                cmd.CommandType = CommandType.Text;
+                cmd.CommandTimeout = 60;
+                _ = cmd.Parameters.Add(new SqlParameter("@empresa", SqlDbType.NVarChar, 10) { Value = empresa });
+                _ = cmd.Parameters.Add(new SqlParameter("@pedido", SqlDbType.Int) { Value = pedido });
+                using (var reader = await cmd.ExecuteReaderAsync())
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        prepagos.Add(new PrepagoPendientePedido
+                        {
+                            Id = Convert.ToInt32(reader["Id"]),
+                            Empresa = reader["Empresa"] as string,
+                            Pedido = Convert.ToInt32(reader["Pedido"]),
+                            Importe = Convert.ToDecimal(reader["Importe"]),
+                            Factura = reader["Factura"] as string,
+                            CuentaContable = reader["CuentaContable"] as string,
+                            ConceptoAdicional = reader["ConceptoAdicional"] as string
+                        });
+                    }
+                }
+            }
+            return prepagos;
         }
     }
 }

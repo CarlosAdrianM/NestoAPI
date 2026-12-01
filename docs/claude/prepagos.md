@@ -37,9 +37,20 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   - **Copiar pedido / copiar factura / rectificativas / abonos** (`GestorCopiaPedidos`, `CopiarFacturaLineasController`): COPIAN líneas a un
     pedido nuevo, no las quitan del origen. Sin cambio.
   - **Traspaso a la empresa espejo** (`ServicioTraspasoEmpresa.TraspasarPedidoAEmpresa`): NO se mueve el prepago (no es seguro: la cuenta
-    y el asiento son de la empresa de origen). PELIGRO: si el origen se queda sin líneas, BORRA su cabecera y, por la FK de Prepagos a
-    CabPedidoVta con ON DELETE CASCADE, sus prepagos desaparecen SIN RASTRO (ni el vigilante los ve: la fila ya no existe). Pendiente de
-    decidir con Administración (con el disparador opcional de la medida 3, ese traspaso fallaría entero si hay un prepago automático).
+    y el asiento son de la empresa de origen). ANTES: si el origen se quedaba sin líneas, BORRABA su cabecera y, por la FK de Prepagos a
+    CabPedidoVta con ON DELETE CASCADE, sus prepagos desaparecían SIN RASTRO. AHORA (Carlos 01/12/26, regla pura
+    `ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera`, `Infraestructure/Traspasos/ReglaTraspasoConPrepagos.cs`): si la cabecera de origen
+    tiene prepagos sin facturar (Factura NULL, Importe ≠ 0, la consulta de `TrasladoPrepagos`), NO se borra: se queda vacía con su
+    prepago, en la misma transacción del traspaso, que sigue igual en todo lo demás (las líneas y el albarán van a la espejo y se factura
+    allí, sin aplicar ese prepago). Rastro en `Modificaciones` por prepago (Tabla «Prepagos», como la medida 1: Anterior = el prepago;
+    Nuevo = mismo pedido, `LineasTraspasadasAEmpresa` y motivo; Usuario = quien traspasa). Aviso de usted a quien factura: «El pedido
+    {n} tenía un cobro por adelantado de {importe} € que no se ha traspasado a la otra empresa: se queda en el pedido original. Avise a
+    Administración.» (el traspaso devuelve ahora `ResultadoTraspasoEmpresa.Avisos`; en la facturación de rutas va como aviso —Warning,
+    tipo «Traspaso»— en `PedidosConErrores`; en `CrearFactura`, en `CrearFacturaResponseDTO.Avisos`; contratos HTTP sin cambios). Y
+    Administración lo ve al día siguiente en el vigilante (medida 2) como «SinLineas»: OJO, sus «posibles destinos» son de la misma
+    empresa, así que el pedido traspasado (en la espejo) no sale ahí. Con el disparador opcional de la medida 3, el traspaso ya no falla
+    por un prepago automático sin facturar (no se borra). PENDIENTE de decidir con Administración: mover el prepago a la espejo (cuenta y
+    asiento) o aplicarlo de otra forma. Tests: `ReglaTraspasoConPrepagosTests`.
   - **Nesto viejo** y los procedimientos de la BD (`prdAgruparAlbaranesVta` del fin de mes de Nesto viejo, capado #898) mueven líneas sin
     pasar por la API: los cubre solo el vigilante (medida 2).
 - Tests: `PrepagosSiguenLineasTests`.
@@ -105,7 +116,7 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   plazos), pone `SESSION_CONTEXT(N'NestoAPI.PrepagoAutomatico') = 1` en su propia conexión (`PermisoPrepagosAutomaticos`). Un sa lo salta con
   `DISABLE TRIGGER` (limpiezas como la del 01/12/26, que va ANTES; repuntes de cuentas como Issue390).
 - Riesgos: error técnico en Nesto viejo al tocar uno automático; borrar en Nesto viejo un pedido con prepago automático sin facturar falla;
-  el traspaso a la empresa espejo (`ServicioTraspasoEmpresa`, que borra la cabecera vacía) falla entero si hay uno; la API sin la medida 3
+  (el traspaso a la empresa espejo ya no borra una cabecera con prepagos sin facturar, 01/12/26); la API sin la medida 3
   publicada no podría cancelar/ajustar el prepago de un pago a plazos.
 - Orden de los scripts: 1) `OneShot_20261201_Prepagos_BorrarHuerfanosAnterioresNov26.sql` (repo principal); 2) `Prepagos_Origen.sql`;
   3) publicar la API; 4) opcional, el disparador.
