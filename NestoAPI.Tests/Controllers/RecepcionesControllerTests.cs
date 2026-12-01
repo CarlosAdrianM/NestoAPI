@@ -246,6 +246,38 @@ namespace NestoAPI.Tests.Controllers
             A.CallTo(() => avisos.HaCambiado("recepcion:REPO:81119:ALC", A<string>.Ignored, null, "PDA-03")).MustHaveHappenedOnceExactly();
         }
 
+        // NestoAPI#645 corte 2: «cuéntalo en esa» avisa a los equipos de las DOS recepciones; un reintento (Movida = false), a nadie
+        [TestMethod]
+        public async Task Lecturas_Mover_AvisaALasDosRecepciones_YElReintentoANadie()
+        {
+            var (conLecturas, lecturas, avisos) = ConLecturas();
+            var mover = new MoverLecturaRecepcionDTO { IdCliente = Guid.NewGuid(), Documento = "81011", Dispositivo = "PDA-03" };
+            var movida = new ResultadoMoverLecturaRecepcionDTO { Movida = true, Documento = "81011" };
+            A.CallTo(() => lecturas.Mover("REPO", "1", "ALG", "81010", mover, A<IPrincipal>.Ignored, "PDA-03")).Returns(movida);
+
+            IHttpActionResult resultado = await conLecturas.PostMoverLectura("REPO", "81010", mover, "ALG");
+
+            Assert.AreSame(movida, ((OkNegotiatedContentResult<ResultadoMoverLecturaRecepcionDTO>)resultado).Content);
+            A.CallTo(() => avisos.HaCambiado("recepcion:REPO:81010:ALG", A<string>.Ignored, null, "PDA-03")).MustHaveHappenedOnceExactly();
+            A.CallTo(() => avisos.HaCambiado("recepcion:REPO:81011:ALG", A<string>.Ignored, null, "PDA-03")).MustHaveHappenedOnceExactly();
+
+            movida.Movida = false;
+            _ = await conLecturas.PostMoverLectura("REPO", "81010", mover, "ALG");
+            A.CallTo(() => avisos.HaCambiado(A<string>.Ignored, A<string>.Ignored, A<string>.Ignored, A<string>.Ignored)).MustHaveHappenedTwiceExactly();
+        }
+
+        [TestMethod]
+        public async Task Lecturas_Mover_SinPermiso_403()
+        {
+            var (conLecturas, lecturas, _) = ConLecturas();
+            A.CallTo(() => lecturas.Mover(A<string>.Ignored, A<string>.Ignored, A<string>.Ignored, A<string>.Ignored, A<MoverLecturaRecepcionDTO>.Ignored,
+                A<IPrincipal>.Ignored, A<string>.Ignored)).Throws(new UnauthorizedAccessException("No tiene permiso para recibir reposiciones en ALG."));
+
+            IHttpActionResult resultado = await conLecturas.PostMoverLectura("REPO", "81010", new MoverLecturaRecepcionDTO(), "ALG");
+
+            Assert.AreEqual(System.Net.HttpStatusCode.Forbidden, ((ResponseMessageResult)resultado).Response.StatusCode);
+        }
+
         [TestMethod]
         public async Task Lecturas_Get_NoAvisa()
         {

@@ -52,6 +52,13 @@ namespace NestoAPI.Infraestructure.Calidad
         /// INFORMATIVO: no es culpa de uno solo (no cuenta en los indicadores oficiales del preparador).
         /// </summary>
         public const string LECTURA_DE_MAS = "LecturaDeMas";
+        /// <summary>
+        /// NestoAPI#645 corte 2 (01/12/26): al recibir una reposición, un producto leído era de OTRA reposición pendiente del mismo origen (venía en
+        /// el bulto equivocado) y se contó en esa (POST …/Recepciones/REPO/{traspaso}/Lecturas/Mover). Una vez por lectura movida (un reintento no).
+        /// Usuario = quien lo mueve; Documento «Traspaso N» (la que traía el producto); Detalle {Traspaso, OtraReposicion, Producto, Cantidad, Origen,
+        /// Destino, LeidoPor, IdCliente}; Imputado vacío. INFORMATIVO (error de quien preparó en el origen).
+        /// </summary>
+        public const string PRODUCTO_DE_OTRA_REPOSICION = "ProductoDeOtraReposicion";
 
         /// <summary>Los que dicen que el pedido se tocó después del picking (motivo TocadoTrasElPicking).</summary>
         public static readonly IReadOnlyList<string> TOCADO_TRAS_EL_PICKING = new[] { QUITAR_PICKING, AMPLIACION_CON_PICKING_MISMO_PEDIDO };
