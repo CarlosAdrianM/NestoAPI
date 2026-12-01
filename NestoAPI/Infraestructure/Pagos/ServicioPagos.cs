@@ -342,38 +342,15 @@ namespace NestoAPI.Infraestructure.Pagos
                         // como Prepago del pedido, igual que hace CanalesExternos con PrestaShop, y
                         // se aplica al facturarlo. Contabilizarlo por los dos sitios seria contarlo
                         // dos veces.
-                        // NestoAPI#728: el destino depende del Tipo del pago, NUNCA del método
-                        // (tarjeta, Bizum, Apple Pay o Google Pay): todos son cobros por el mismo
-                        // terminal y entran igual. Ver DestinoDelCobro.
-                        DestinoCobro destino = DestinoDelCobro(pago);
-                        if (destino == DestinoCobro.Ninguno)
-                        {
-                            // NestoAPI#178: 0 EUR solo para tokenizar. El token ya está guardado
-                            // (GuardarTarjetaDeLaNotificacion); no hay dinero que apuntar.
-                        }
-                        else if (destino == DestinoCobro.PrepagoPedido)
-                        {
-                            await AnadirPrepagoAlPedido(pago, db).ConfigureAwait(false);
-                        }
-                        else if (destino == DestinoCobro.PendienteDeCrearPedido)
-                        {
-                            // TNV#68: cobro de la tienda que todavía no tiene pedido al que
-                            // pertenecer (el del carrito, que se cobra ANTES de crearlo). No hay
-                            // nada que apuntar aquí: el prepago lo pone AplicarCobroAlPedido
-                            // cuando la app pide crear el pedido, que es el único momento en que
-                            // se sabe a qué pedido corresponde este dinero. Lo que NO puede pasar
-                            // es caer en ContabilizarCobro y apuntarlo contra el extracto, porque
-                            // luego se contaría otra vez como prepago.
-                        }
-                        else
-                        {
-                            await ContabilizarCobro(pago).ConfigureAwait(false);
-                        }
+                        await AplicarCobroSegunDestino(pago, db).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
                         errorContabilizacion = ObtenerMensajeCompletoExcepcion(ex);
                         _logService.LogError($"[ProcesarNotificacion] Error al contabilizar cobro. Orden: {pago.NumeroOrden}, Error: {errorContabilizacion}", ex);
+                        // Carlos 01/12/26 (PagoTPV F32B71C40222, 30/11/26: interbloqueo tras los 3 reintentos): además del correo,
+                        // reintentos por Hangfire a los 5, 15 y 60 minutos, comprobando antes que nadie lo haya resuelto a mano.
+                        EncolarPrimerReintentoContabilizacion(pago);
                     }
 
                     // Issue #139/#142/#143: Correo post-cobro a administración (siempre, incluso si falló la contabilización)
@@ -1211,6 +1188,57 @@ namespace NestoAPI.Infraestructure.Pagos
         }
 
         /// <summary>
+        /// Carlos 01/12/26: el camino del dinero de un cobro autorizado según su destino. Lo usan la notificación de Redsys y su
+        /// reintento (<see cref="ReintentoContabilizacionCobroTPV"/>), para que el reintento haga exactamente lo mismo.
+        /// </summary>
+        internal async Task AplicarCobroSegunDestino(PagoTPV pago, NVEntities db)
+        {
+            // NestoAPI#436: el cobro de un pedido de la app NO va por el circuito del enlace de pago (que apunta un cobro contra el
+            // extracto del cliente): entra como Prepago del pedido y se aplica al facturarlo. Contabilizarlo por los dos sitios
+            // sería contarlo dos veces. NestoAPI#728: el destino depende del Tipo del pago, NUNCA del método (tarjeta, Bizum,
+            // Apple Pay o Google Pay): todos son cobros por el mismo terminal y entran igual. Ver DestinoDelCobro.
+            DestinoCobro destino = DestinoDelCobro(pago);
+            if (destino == DestinoCobro.Ninguno)
+            {
+                // NestoAPI#178: 0 EUR solo para tokenizar. El token ya está guardado (GuardarTarjetaDeLaNotificacion); no hay
+                // dinero que apuntar.
+            }
+            else if (destino == DestinoCobro.PrepagoPedido)
+            {
+                await AnadirPrepagoAlPedido(pago, db).ConfigureAwait(false);
+            }
+            else if (destino == DestinoCobro.PendienteDeCrearPedido)
+            {
+                // TNV#68: cobro de la tienda que todavía no tiene pedido al que pertenecer (el del carrito, que se cobra ANTES de
+                // crearlo). No hay nada que apuntar aquí: el prepago lo pone AplicarCobroAlPedido cuando la app pide crear el
+                // pedido, que es el único momento en que se sabe a qué pedido corresponde este dinero. Lo que NO puede pasar es caer
+                // en ContabilizarCobro y apuntarlo contra el extracto, porque luego se contaría otra vez como prepago.
+            }
+            else
+            {
+                await ContabilizarCobro(pago).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>Carlos 01/12/26: encola (Hangfire) el primer reintento (id del pago, intento). Sustituible en tests.</summary>
+        internal Action<int, int> EncolarReintentoContabilizacion { get; set; } = ReintentoContabilizacionCobroTPV.Encolar;
+
+        private void EncolarPrimerReintentoContabilizacion(PagoTPV pago)
+        {
+            try
+            {
+                if (ReglaReintentoCobroTPV.HayQueReintentar(DestinoDelCobro(pago)))
+                {
+                    EncolarReintentoContabilizacion(pago.Id, 1);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logService.LogError($"[ProcesarNotificacion] No se ha podido programar el reintento de contabilizar el cobro {pago.NumeroOrden}: {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>
         /// NestoAPI#728: a dónde va el dinero de un cobro autorizado.
         /// </summary>
         internal enum DestinoCobro
@@ -1399,11 +1427,8 @@ namespace NestoAPI.Infraestructure.Pagos
             }
 
             string empresa = pago.Empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO;
-            string concepto = $"Pago TPV {pago.Descripcion}";
-            if (concepto.Length > 50)
-            {
-                concepto = concepto.Substring(0, 50);
-            }
+            // Carlos 01/12/26: el mismo concepto que busca el reintento para no apuntarlo dos veces.
+            string concepto = ReglaReintentoCobroTPV.ConceptoContabilizacion(pago.Descripcion);
 
             // NestoAPI#824 (929852, 05/11/26): el enlace de pago de un pedido (Nesto/NestoApp, sin efectos) liquida la factura del
             // pedido si ya está facturado y lo cobrado cuadra con su pendiente (o se queda a céntimos de redondeo); si no, a cuenta

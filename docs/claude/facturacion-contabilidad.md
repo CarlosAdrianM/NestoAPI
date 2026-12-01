@@ -479,3 +479,28 @@ Related files:
   dominio Facturación y Administración; y a cada usuario que retuvo, solo lo suyo (campana y correo a su `CorreoDefecto` si lo tiene). Dice
   cuántos días quedan; el 15, «ÚLTIMO DÍA». Una vez por día (fila en `Modificaciones`, Tabla «AvisoAlbaranesSinFacturar», Anterior =
   yyyy-MM-dd). Sin nada pendiente no manda nada. Un fallo va a ELMAH y no rompe nada; sin reintentos de Hangfire.
+
+### Cobro con tarjeta que no se contabiliza: reintentos idempotentes (PagoTPV F32B71C40222, Carlos 01/12/26)
+- Caso (30/11/26, ELMAH): notificación de Redsys de un cobro autorizado (orden F32B71C40222, cliente 40222, 197,31 €). `ProcesarNotificacion`
+  → `ContabilizarCobro` → `ContabilidadService.CrearLineasYContabilizarDiario` falló por interbloqueo (1205) tras sus 3 reintentos. El cobro
+  quedó en el banco y SIN apuntar; solo salió el correo post-cobro con el error y alguien puso a mano un prepago en el pedido 932185
+  (Prepagos.Importe 197,31, «por TARJETA pedido 932185»).
+- Ahora (`ServicioPagos.AplicarCobroSegunDestino`, el MISMO camino para la notificación y el reintento): si falla, además del correo de
+  siempre, `ReintentoContabilizacionCobroTPV.Encolar(pago, 1)` (Hangfire `Schedule`) a los 5 minutos; si vuelve a fallar, a los 15 y a los
+  60; después se rinde: correo a `administracion@` «ERROR: cobro con tarjeta X SIN contabilizar: hágalo a mano» («No se ha podido
+  contabilizar tras 4 intentos…», con el último error). Solo para los destinos que apuntan dinero (`PrepagoPedido` y `ContabilizarCobro`);
+  el alta de tarjeta (0 €) y el carrito sin pedido no se reintentan (no fallan: no apuntan nada). El job no tiene reintentos de Hangfire.
+- IDEMPOTENCIA (LA REGLA, pura: `ReglaReintentoCobroTPV.Resolver`), antes de cada reintento. OJO: `PagoTPV.ExtractoClienteId` NO es una
+  marca de contabilizado (es el efecto que paga el enlace) y la contabilización no deja marca en `PagosTPV`: la fuente de verdad es el
+  extracto. No apunta si: (1) el pedido de la app ya tiene el prepago de la API (su concepto lleva la orden); (2) hay apuntes de pago del
+  cliente desde el día del cobro con el concepto que pone `ContabilizarCobro` («Pago TPV …», `ConceptoContabilizacion`) que suman el importe
+  (lo hizo la API); (3) hay un apunte de pago por el mismo importe desde el día del cobro con la orden (entera o los 10 últimos caracteres,
+  como el Nº de documento que pone la API) o el documento del cobro en el concepto o en el documento (a mano); (4) alguien ha puesto un
+  prepago por el mismo importe en un pedido del cliente DESPUÉS del cobro (el caso real); (5) los efectos que pagaba el enlace ya no tienen
+  pendiente (dudoso). En todos: no apunta, rastro y correo a Administración («…ya estaba apuntado» o «…lo da por resuelto a mano», con el
+  motivo). Si contabiliza en un reintento, también lo dice («…contabilizado en el reintento N. No hay que hacer nada.»).
+- Lecturas (`LectorEstadoCobroTPVEf`): apuntes de pago (TipoApunte 3) del cliente desde el día del cobro, prepagos de sus pedidos desde ese
+  día (y los del pedido de la app), y el pendiente de sus efectos. Rastro: `Modificaciones` (Tabla «PagosTPV», Anterior = pago, orden, cliente,
+  importe e intento; Nuevo = resultado y detalle). Sin tablas ni scripts nuevos.
+- Lo que NO cambia: el apunte del reintento lleva la fecha del día en que se hace (como la notificación: `DateTime.Today`); una notificación
+  repetida de Redsys que vuelva a fallar encola otra cadena de reintentos (cada uno comprueba antes de apuntar).

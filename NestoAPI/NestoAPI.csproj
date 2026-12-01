@@ -1267,6 +1267,7 @@
     <Compile Include="Infraestructure\Facturas\Agrupacion\AlbaranesSinFacturar.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ConsultaAlbaranesSinFacturar.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\AvisoAlbaranesSinFacturarJobsService.cs" />
+    <Compile Include="Infraestructure\Pagos\ReintentoContabilizacionCobroTPV.cs" />
     <Compile Include="Models\Facturas\FacturarFinDeMesRequestDTO.cs" />
     <Compile Include="Infraestructure\GestorPrecios.cs" />
     <Compile Include="Infraestructure\CondicionesPrecio\OtrosAparatosNoPuedeLlevarDescuento.cs" />
