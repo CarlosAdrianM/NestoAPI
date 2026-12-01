@@ -6,6 +6,8 @@ using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Models;
 using NestoAPI.Models.Rectificativas;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 using System.Web.Http;
@@ -23,16 +25,22 @@ namespace NestoAPI.Controllers
     {
         private readonly NVEntities db;
         private IGestorCopiaPedidos gestor;
+        private readonly Func<string, IEnumerable<Models.PreparacionAlmacen.IConCodigosBarras>, Task> completarCodigos;
 
         public CopiarFacturaLineasController()
         {
             db = new NVEntities();
             db.Configuration.LazyLoadingEnabled = false;
+            completarCodigos = (empresa, lineas) => Infraestructure.Productos.CompletadorCodigosBarras.Completar(
+                new Infraestructure.Productos.RepositorioCodigosBarras(db), empresa, lineas);
         }
 
-        internal CopiarFacturaLineasController(IGestorCopiaPedidos gestor)
+        /// <param name="completarCodigos">NestoAPI#863: los códigos de barras de las líneas (una lectura para todas). Null: no se ponen.</param>
+        internal CopiarFacturaLineasController(IGestorCopiaPedidos gestor,
+            Func<string, IEnumerable<Models.PreparacionAlmacen.IConCodigosBarras>, Task> completarCodigos = null)
         {
             this.gestor = gestor ?? throw new ArgumentNullException(nameof(gestor));
+            this.completarCodigos = completarCodigos;
         }
 
         internal IGestorCopiaPedidos Gestor => gestor ?? (gestor = new GestorCopiaPedidos(
@@ -61,7 +69,33 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.NotFound, new HttpError($"No se ha encontrado la factura {factura.Trim()}."));
             }
+            await CompletarCodigos(empresa.Trim(), lineas).ConfigureAwait(false);
             return Ok(lineas);
+        }
+
+        /// <summary>
+        /// NestoAPI#863: los códigos de barras de cada producto (no de las de cuenta contable), en UNA lectura para todas las líneas
+        /// (<see cref="Infraestructure.Productos.CompletadorCodigosBarras"/>, el mismo que usa Ariadna). Si falla, ELMAH y las líneas sin
+        /// códigos: no se deja sin la lista por no poder leerlos.
+        /// </summary>
+        internal async Task CompletarCodigos(string empresa, LineasFacturaParaCopiarDTO lineas)
+        {
+            List<LineaFacturaParaCopiarDTO> conProducto = (lineas?.Lineas ?? new List<LineaFacturaParaCopiarDTO>())
+                .Where(l => l != null && !l.EsCuentaContable && !string.IsNullOrWhiteSpace(l.Producto))
+                .ToList();
+            if (completarCodigos == null || conProducto.Count == 0)
+            {
+                return;
+            }
+            try
+            {
+                await completarCodigos(empresa, conProducto).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Infraestructure.ElmahHelper.Log(new Exception($"[Copiar factura #863] No se han podido leer los códigos de barras de la factura {lineas.Factura}: {ex.Message}", ex));
+                conProducto.ForEach(l => l.CodigosBarras = new List<string>());
+            }
         }
 
         protected override void Dispose(bool disposing)

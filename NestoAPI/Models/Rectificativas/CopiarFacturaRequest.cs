@@ -156,8 +156,17 @@ namespace NestoAPI.Models.Rectificativas
         public List<LineaFacturaParaCopiarDTO> Lineas { get; set; } = new List<LineaFacturaParaCopiarDTO>();
     }
 
-    public class LineaFacturaParaCopiarDTO
+    public class LineaFacturaParaCopiarDTO : PreparacionAlmacen.IConCodigosBarras
     {
+        /// <summary>
+        /// NestoAPI#863: todos los códigos de barras activos del producto (el principal, el primero; solo GTIN válidos), para marcar
+        /// la línea leyendo con la pistola. Vacía en las de cuenta contable o si el producto no tiene. Aditivo.
+        /// </summary>
+        public List<string> CodigosBarras { get; set; } = new List<string>();
+
+        /// <summary>El principal ya viene el primero en <see cref="CodigosBarras"/> (lo ordena la lectura); no se repite en la respuesta.</summary>
+        string PreparacionAlmacen.IConCodigosBarras.CodigoBarras => null;
+
         public int Pedido { get; set; }
         public int NumeroOrden { get; set; }
         public int? Albaran { get; set; }
