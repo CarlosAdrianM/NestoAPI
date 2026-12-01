@@ -193,5 +193,69 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             Assert.AreEqual(new DateTime(2026, 11, 30), CalculadoraVencimientosPrevistos.AjustarDiasPago(new DateTime(2026, 11, 20), new[] { 31 }));
             Assert.AreEqual(new DateTime(2026, 11, 20), CalculadoraVencimientosPrevistos.AjustarDiasPago(new DateTime(2026, 11, 20), null));
         }
+
+        // ----- Contraste con los procedimientos reales (01/12/26) -----
+
+        [TestMethod]
+        public void PrimerVencimiento_PrimeroLosMesesYDespuesLosDias()
+        {
+            // prdCalcularFechaPrimerVto: 31/01 + 1 mes = 28/02, + 30 días = 30/03. Al revés (días y luego meses) saldría 02/04.
+            DateTime primero = CalculadoraVencimientosPrevistos.PrimerVencimiento(new DateTime(2027, 1, 31), Plazos(1, 30, mesesPrimero: 1), null);
+
+            Assert.AreEqual(new DateTime(2027, 3, 30), primero);
+        }
+
+        [TestMethod]
+        public void Vencimientos_Senal_ElPrimeroEsLaFechaSinSumarNiAjustar()
+        {
+            // Con señal, prdCalcularFechaPrimerVto devuelve la fecha tal cual aunque el plazo tenga días y el cliente días de pago;
+            // el segundo no suma nada y sí se ajusta (prdCrearFacturaVta llama a prdAjustarDíasPagoCliente).
+            List<DateTime> v = CalculadoraVencimientosPrevistos.Calcular("1", FACTURA, Plazos(3, 30, 30, senal: true), false, null, new[] { 5 });
+
+            CollectionAssert.AreEqual(new[] { FACTURA, new DateTime(2026, 12, 5), new DateTime(2027, 1, 5) }, v.ToArray());
+        }
+
+        [TestMethod]
+        public void Vencimientos_PrimerVencimientoFijadoAnteriorALaFactura_LaFechaDeLaFactura()
+        {
+            List<DateTime> v = CalculadoraVencimientosPrevistos.Calcular("1", FACTURA, Plazos(2, 30, 30), true, new DateTime(2026, 10, 1), null);
+
+            CollectionAssert.AreEqual(new[] { FACTURA, FACTURA.AddDays(30) }, v.ToArray());
+        }
+
+        [TestMethod]
+        public void Vencimientos_ElPrimeroConLosDiasDePagoDeLaFicha_LosDemasConLosDelPedido()
+        {
+            // 30/11 + 30 = 30/12: ficha (cobro de la ficha) día 10 → 10/01; los siguientes, con el día 25 del contacto de cobro del pedido.
+            List<DateTime> v = CalculadoraVencimientosPrevistos.Calcular("1", FACTURA, Plazos(2, 30, 30), false, null, new[] { 25 },
+                diasPagoPrimerVencimiento: new[] { 10 });
+
+            CollectionAssert.AreEqual(new[] { new DateTime(2027, 1, 10), new DateTime(2027, 2, 25) }, v.ToArray());
+        }
+
+        [TestMethod]
+        public void AjustarDiasPago_SegundoDiaQueElMesNoTiene_PasaAlPrimerDiaDelMesSiguiente()
+        {
+            // Días 15 y 31, 20/11: el 31 no existe en noviembre (solo se recorta el PRIMER día de pago) → el 15 de diciembre, no el 30/11.
+            Assert.AreEqual(new DateTime(2026, 12, 15), CalculadoraVencimientosPrevistos.AjustarDiasPago(new DateTime(2026, 11, 20), new[] { 15, 31 }));
+            // Días 10 y 30 en febrero: el 15/02 → 10/03.
+            Assert.AreEqual(new DateTime(2027, 3, 10), CalculadoraVencimientosPrevistos.AjustarDiasPago(new DateTime(2027, 2, 15), new[] { 10, 30 }));
+        }
+
+        [TestMethod]
+        public void AjustarDiasPago_PrimerDiaQueElMesNoTiene_ElUltimoDelMes()
+        {
+            Assert.AreEqual(new DateTime(2027, 2, 28), CalculadoraVencimientosPrevistos.AjustarDiasPago(new DateTime(2027, 2, 15), new[] { 30 }));
+            Assert.AreEqual(new DateTime(2028, 2, 29), CalculadoraVencimientosPrevistos.AjustarDiasPago(new DateTime(2028, 2, 15), new[] { 31 }));
+        }
+
+        [TestMethod]
+        public void AjustarDiasPago_DespuesDelUltimoDia_ElPrimerDiaSinRecortar_SaltaFebrero()
+        {
+            // Día 30 y el 31/01: no cabe en enero; se avanza hasta un día 30 → febrero no lo tiene → 30/03 (así lo hace el procedimiento).
+            Assert.AreEqual(new DateTime(2027, 3, 30), CalculadoraVencimientosPrevistos.AjustarDiasPago(new DateTime(2027, 1, 31), new[] { 30 }));
+            // Y lo normal: días 5 y 20, el 25/01 → 05/02.
+            Assert.AreEqual(new DateTime(2027, 2, 5), CalculadoraVencimientosPrevistos.AjustarDiasPago(new DateTime(2027, 1, 25), new[] { 5, 20 }));
+        }
     }
 }

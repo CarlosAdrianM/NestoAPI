@@ -348,6 +348,16 @@ Related files:
   (`DíasPagoClientes`: el primer día de pago no anterior en el mes, si no el primero del siguiente; un 31 en un mes de 30 = el último;
   reimplementa `prdAjustarDíasPagoCliente`, tampoco en el repo). RIESGO: si esos dos procedimientos hacen algo más (orden días/meses del primer
   plazo, vacaciones…), la fecha prevista puede diferir unos días de la real.
+- **Contrastada con los procedimientos reales (01/12/26)**: con las definiciones de producción de `prdCrearFacturaVta`,
+  `prdCalcularFechaPrimerVto` y `prdAjustarDíasPagoCliente` se corrigió lo que difería: (1) el primer plazo suma PRIMERO los meses y DESPUÉS
+  los días (31/01 + 1 mes + 30 días = 30/03, no 02/04); (2) con «señal» el primer vencimiento es la fecha de la factura, SIN sumar el primer
+  plazo NI ajustar a los días de pago; (3) un primer vencimiento anterior a la fecha de la factura (el fijado en el pedido) pasa a ser esa
+  fecha (`if @PrimerVto < @Fecha`); (4) `AjustarDiasPago` reproduce el procedimiento paso a paso: solo el PRIMER día de pago se recorta al
+  último día del mes (30 en febrero = 28/02); un día posterior que el mes no tiene (días 15 y 31, el 20/11) NO da el 30/11 sino el 15/12; y
+  después del último día de pago se avanza hasta el primero SIN recortar (día 30 y el 31/01 → 30/03, saltando febrero). Además
+  `Calcular(…, diasPagoPrimerVencimiento)`: el procedimiento ajusta el primero con los días del contacto de cobro de la FICHA
+  (`Clientes.ContactoCobro`) y los demás con los del contacto de cobro del PEDIDO; el fin de mes pasa los del pedido para los dos (suelen
+  coincidir). Sin vacaciones ni nada más: no hay más reglas en los tres procedimientos. Tests en `ReglaPlazoLegalPagoTests` («Contraste…»).
 - Lecturas agrupadas (`LectorPlazoLegalFinDeMesEf`, sin seguimiento): UNA vez por fin de mes, plazos de pago de la empresa, días de pago de los
   clientes de todos los grupos y efectos a mano de todos los pedidos (en trozos de 500). Si fallan: ELMAH, ningún grupo se comprueba y aviso
   «No se ha podido comprobar el plazo legal de pago…» en `Avisos`.

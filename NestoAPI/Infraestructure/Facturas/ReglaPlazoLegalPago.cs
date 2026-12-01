@@ -167,21 +167,27 @@ namespace NestoAPI.Infraestructure.Facturas
 
     /// <summary>
     /// Carlos 01/12/26: los vencimientos que tendría la factura de un pedido, SIN crearla. Es una reimplementación en C# de lo que hace
-    /// prdCrearFacturaVta (no hay un equivalente fiable en C#: los vencimientos los genera el procedimiento):
+    /// prdCrearFacturaVta (no hay un equivalente fiable en C#: los vencimientos los genera el procedimiento). Contrastada el 01/12/26
+    /// con las definiciones REALES de prdCrearFacturaVta, prdCalcularFechaPrimerVto y prdAjustarDíasPagoCliente:
     /// (1) si el pedido tiene efectos a mano (EfectosPedidoVenta) que suman el total de la factura, sus fechas;
     /// (2) si no, el primer vencimiento: con FijarPrimerVto, o en las empresas 2, 5 y 6, el «Primer vencimiento» del pedido; si no,
-    /// prdCalcularFechaPrimerVto con la fecha de la factura (aquí: fecha + DíasPrimerPlazo + MesesPrimerPlazo y los días de pago del
-    /// cliente, como al crear el pedido en PedidosVentaController); los siguientes, sumando MesesEntrePlazos y después DíasEntrePlazos
-    /// al anterior SIN ajustar (con «señal», el segundo cae en la misma fecha que el primero) y ajustando cada uno a los días de pago
-    /// del contacto de cobro (prdAjustarDíasPagoCliente). Pura.
+    /// prdCalcularFechaPrimerVto con la fecha de la factura (hoy): PRIMERO los meses y DESPUÉS los días del primer plazo, ajustado a
+    /// los días de pago del contacto de cobro de la FICHA (Clientes.ContactoCobro); con «señal», la propia fecha SIN sumar ni ajustar.
+    /// Un primer vencimiento anterior a la fecha de la factura pasa a ser la fecha de la factura. El primer efecto lleva ese
+    /// vencimiento tal cual (sin volver a ajustarlo); los siguientes suman MesesEntrePlazos y después DíasEntrePlazos al anterior SIN
+    /// ajustar (con «señal», el segundo no suma nada) y se ajustan a los días de pago del contacto de cobro del PEDIDO. Pura.
     /// </summary>
     public static class CalculadoraVencimientosPrevistos
     {
         private static readonly string[] EMPRESAS_SIN_RECALCULO = { "2", "5", "6" };
 
+        /// <param name="diasPago">Días de pago del contacto de cobro del pedido (CabPedidoVta.ContactoCobro, o su contacto).</param>
+        /// <param name="diasPagoPrimerVencimiento">Días de pago con los que prdCalcularFechaPrimerVto ajusta el primero: los del
+        /// contacto de cobro de la ficha (Clientes.ContactoCobro del cliente y contacto del pedido). Null = los de <paramref name="diasPago"/>.</param>
         /// <returns>Los vencimientos, o una lista vacía si no se pueden calcular (sin plazos de pago o sin primer vencimiento).</returns>
         public static List<DateTime> Calcular(string empresa, DateTime fechaFactura, DatosPlazosPago plazos, bool fijarPrimerVto,
-            DateTime? primerVencimientoPedido, IEnumerable<int> diasPago, decimal total = 0, IEnumerable<EfectoPrevisto> efectosAMano = null)
+            DateTime? primerVencimientoPedido, IEnumerable<int> diasPago, decimal total = 0, IEnumerable<EfectoPrevisto> efectosAMano = null,
+            IEnumerable<int> diasPagoPrimerVencimiento = null)
         {
             List<EfectoPrevisto> efectos = (efectosAMano ?? Enumerable.Empty<EfectoPrevisto>()).Where(e => e != null).ToList();
             if (efectos.Any() && efectos.Sum(e => e.Importe) == total)
@@ -193,12 +199,13 @@ namespace NestoAPI.Infraestructure.Facturas
                 return new List<DateTime>();
             }
             List<int> dias = (diasPago ?? Enumerable.Empty<int>()).ToList();
+            DateTime fecha = fechaFactura.Date;
 
             DateTime primero;
             bool recalcular = !fijarPrimerVto && !EMPRESAS_SIN_RECALCULO.Contains((empresa ?? string.Empty).Trim());
             if (recalcular)
             {
-                primero = AjustarDiasPago(fechaFactura.Date.AddDays(plazos.DiasPrimerPlazo).AddMonths(plazos.MesesPrimerPlazo), dias);
+                primero = PrimerVencimiento(fecha, plazos, diasPagoPrimerVencimiento ?? dias);
             }
             else if (primerVencimientoPedido.HasValue)
             {
@@ -207,6 +214,11 @@ namespace NestoAPI.Infraestructure.Facturas
             else
             {
                 return new List<DateTime>();
+            }
+            // prdCrearFacturaVta: «if @PrimerVto < @Fecha set @PrimerVto = @Fecha».
+            if (primero < fecha)
+            {
+                primero = fecha;
             }
 
             var vencimientos = new List<DateTime> { primero };
@@ -223,30 +235,76 @@ namespace NestoAPI.Infraestructure.Facturas
         }
 
         /// <summary>
-        /// Los días de pago del cliente (DíasPagoClientes.Número, día del mes): el primero que no sea anterior a la fecha en ese mes;
-        /// si no hay, el primero del mes siguiente. Un día que el mes no tiene (31 en noviembre) es el último del mes. Sin días de
-        /// pago, la misma fecha. Reimplementa prdAjustarDíasPagoCliente (cuyo código no está en el repositorio).
+        /// prdCalcularFechaPrimerVto: fecha + MesesPrimerPlazo y DESPUÉS + DíasPrimerPlazo («para que no se nos fastidie el 28 de
+        /// febrero»), ajustado a los días de pago. Con «señal» (una entrada) el primer vencimiento es la propia fecha: ni suma ni ajusta.
+        /// </summary>
+        public static DateTime PrimerVencimiento(DateTime fecha, DatosPlazosPago plazos, IEnumerable<int> diasPago)
+        {
+            if (plazos == null)
+            {
+                return fecha.Date;
+            }
+            if (plazos.Senal)
+            {
+                return fecha.Date;
+            }
+            return AjustarDiasPago(fecha.Date.AddMonths(plazos.MesesPrimerPlazo).AddDays(plazos.DiasPrimerPlazo), diasPago);
+        }
+
+        /// <summary>
+        /// prdAjustarDíasPagoCliente, paso a paso (contrastado con su definición real el 01/12/26). Con los días de pago ordenados:
+        /// <list type="bullet">
+        /// <item>Si el primer día de pago es mayor que los días del mes de la fecha (30 en febrero), se toma el último día del mes;
+        /// SOLO el primero (los demás no se recortan).</item>
+        /// <item>Se busca el intervalo (día de pago anterior, día de pago] en el que cae el día de la fecha y se avanza día a día hasta
+        /// el día de pago SIN salir del mes. Si el día de pago no existe en ese mes (31 en noviembre, siendo el segundo o posterior),
+        /// se llega al día 1 del mes siguiente y la fecha no queda ajustada.</item>
+        /// <item>Si no ha quedado ajustada (cae después del último día de pago, o pasó al mes siguiente), se avanza día a día hasta el
+        /// PRIMER día de pago, sin recortar: con el 30 como primer día y la fecha en enero después del 30, se salta febrero y cae el
+        /// 30 de marzo.</item>
+        /// </list>
+        /// Sin días de pago, la misma fecha. Los días fuera de 1..31 se ignoran (el procedimiento se quedaría dando vueltas).
         /// </summary>
         public static DateTime AjustarDiasPago(DateTime fecha, IEnumerable<int> diasPago)
         {
             List<int> dias = (diasPago ?? Enumerable.Empty<int>()).Where(d => d >= 1 && d <= 31).Distinct().OrderBy(d => d).ToList();
+            DateTime resultado = fecha.Date;
             if (!dias.Any())
             {
-                return fecha.Date;
+                return resultado;
             }
-            DateTime mes = new DateTime(fecha.Year, fecha.Month, 1);
-            foreach (int d in dias)
+            int mes = resultado.Month;
+            int diasDelMes = DateTime.DaysInMonth(resultado.Year, resultado.Month);
+            bool ajustado = false;
+            int diaAnterior = 0;
+            for (int k = 0; k < dias.Count && !ajustado; k++)
             {
-                DateTime candidato = DiaDelMes(mes, d);
-                if (candidato >= fecha.Date)
+                int numero = dias[k];
+                if (k == 0 && diasDelMes < numero)
                 {
-                    return candidato;
+                    numero = diasDelMes;
+                }
+                if (resultado.Day > diaAnterior && resultado.Day <= numero)
+                {
+                    while (resultado.Day != numero && resultado.Month == mes)
+                    {
+                        resultado = resultado.AddDays(1);
+                    }
+                }
+                if (resultado.Day == numero)
+                {
+                    ajustado = true;
+                }
+                diaAnterior = numero;
+            }
+            if (!ajustado)
+            {
+                while (resultado.Day != dias[0])
+                {
+                    resultado = resultado.AddDays(1);
                 }
             }
-            return DiaDelMes(mes.AddMonths(1), dias[0]);
+            return resultado;
         }
-
-        private static DateTime DiaDelMes(DateTime primeroDeMes, int dia)
-            => new DateTime(primeroDeMes.Year, primeroDeMes.Month, Math.Min(dia, DateTime.DaysInMonth(primeroDeMes.Year, primeroDeMes.Month)));
     }
 }
