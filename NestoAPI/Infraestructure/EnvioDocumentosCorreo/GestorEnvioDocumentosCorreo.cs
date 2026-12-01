@@ -58,6 +58,64 @@ namespace NestoAPI.Infraestructure.EnvioDocumentosCorreo
                 $"Pedido {numero}", $"Pedido {numero} enviado por correo a", vendedorDelToken).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Incidencia 1534 (Carlos 01/12/26): el pedido CON precios, solo a las personas de contacto con cargo 22 (factura por
+        /// correo) del contacto del pedido. Ensayo: no envía, dice si se puede y a quién. Si la ficha dice «sin valorar», hace falta
+        /// <see cref="EnvioValoradoFacturacionDTO.Confirmado"/> (si no, 409 con el aviso). Mismo asunto, texto, remitente a nombre de
+        /// quien lo manda (sugerencia 1167) y copia al usuario que el envío del pedido de siempre; rastro en Modificaciones.
+        /// </summary>
+        /// <exception cref="NestoBusinessException">404 si el pedido no existe; 403 si el documento no se puede descargar; 400 si no
+        /// hay persona con cargo 22 o es una nota de entrega; 409 si falta la confirmación; 502 si el servidor de correo no lo acepta.</exception>
+        public async Task<ResultadoValoradoFacturacionDTO> EnviarValoradoAFacturacion(string empresa, int numero, EnvioValoradoFacturacionDTO envio,
+            string usuario, System.Func<string, string, bool> clientePermitido = null, string vendedorDelToken = null)
+        {
+            envio = envio ?? new EnvioValoradoFacturacionDTO();
+            DatosValoradoFacturacion datos = await proveedor.DatosValoradoFacturacion(empresa, numero).ConfigureAwait(false);
+            ResultadoValoradoFacturacionDTO resultado = ReglaValoradoAFacturacion.Evaluar(datos, numero);
+            if (resultado == null)
+            {
+                throw new NestoBusinessException($"No existe el pedido {numero}.") { StatusCode = HttpStatusCode.NotFound };
+            }
+            if (clientePermitido != null && !clientePermitido(empresa, datos.Cliente?.Trim()))
+            {
+                throw new NestoBusinessException(Seguridad.ClientesDelVendedor.MOTIVO_SOLO_SUS_CLIENTES) { StatusCode = HttpStatusCode.Forbidden };
+            }
+            if (envio.Ensayo)
+            {
+                return resultado;
+            }
+            if (!resultado.SePuede)
+            {
+                throw new NestoBusinessException(resultado.Motivo)
+                {
+                    StatusCode = datos.NoSeSirve ? HttpStatusCode.Forbidden : HttpStatusCode.BadRequest
+                };
+            }
+            if (resultado.NecesitaConfirmacion && !envio.Confirmado)
+            {
+                throw new NestoBusinessException(resultado.Aviso) { StatusCode = HttpStatusCode.Conflict };
+            }
+
+            DocumentoParaCorreo documento = await proveedor.PdfPedidoValorado(empresa, numero, usuario).ConfigureAwait(false);
+            if (documento == null)
+            {
+                throw new NestoBusinessException($"No existe el pedido {numero}.") { StatusCode = HttpStatusCode.NotFound };
+            }
+            string rastro = datos.AlbaranValorado
+                ? $"Pedido {numero} con precios (ficha valorada) enviado al correo de facturación (cargo 22) a"
+                : $"Pedido {numero} CON PRECIOS con la ficha «sin valorar», confirmado por el usuario, enviado al correo de facturación (cargo 22) a";
+            ResultadoEnvioDocumentoCorreoDTO enviado = await Enviar(empresa, documento,
+                new EnvioDocumentoCorreoDTO { Destinatarios = resultado.Destinatarios }, usuario,
+                $"Pedido nº {numero}", $"Adjunto le enviamos el pedido nº {numero}.", "Pedidos", $"Pedido {numero}", rastro,
+                vendedorDelToken).ConfigureAwait(false);
+
+            resultado.Enviado = true;
+            resultado.Destinatarios = enviado.Destinatarios;
+            resultado.Adjunto = enviado.Adjunto;
+            resultado.Mensaje = enviado.Mensaje;
+            return resultado;
+        }
+
         public async Task<ResultadoEnvioDocumentoCorreoDTO> EnviarMandato(string empresa, string cliente, string contacto, EnvioMandatoCorreoDTO envio, string usuario, string vendedorDelToken = null)
         {
             DocumentoParaCorreo documento = await proveedor.PdfMandato(empresa, cliente, contacto, envio?.Ccc).ConfigureAwait(false);

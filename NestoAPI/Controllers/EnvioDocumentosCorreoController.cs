@@ -92,6 +92,18 @@ namespace NestoAPI.Controllers
             => Ejecutar(EmpresaOPorDefecto(empresa), null, () => gestor.EnviarPedido(EmpresaOPorDefecto(empresa), numero,
                 envio ?? new EnvioDocumentoCorreoDTO(), User?.Identity?.Name, ClientePermitido(), VendedorDelToken()));
 
+        // POST api/PedidosVenta/1/929498/EnviarValoradoAFacturacion   { "Ensayo": true }  /  { "Ensayo": false, "Confirmado": true }
+        /// <summary>
+        /// Incidencia 1534 (Carlos 01/12/26): el pedido CON precios solo al correo de facturación (cargo 22) del cliente, aunque su
+        /// ficha diga «sin valorar» (con confirmación). La descarga del PDF no cambia: sin valorar sigue saliendo sin precios.
+        /// </summary>
+        [HttpPost]
+        [Route("api/PedidosVenta/{empresa}/{pedido:int}/EnviarValoradoAFacturacion")]
+        [ResponseType(typeof(ResultadoValoradoFacturacionDTO))]
+        public Task<IHttpActionResult> EnviarValoradoAFacturacion(string empresa, int pedido, [FromBody] EnvioValoradoFacturacionDTO envio)
+            => Ejecutar(EmpresaOPorDefecto(empresa), null, () => gestor.EnviarValoradoAFacturacion(EmpresaOPorDefecto(empresa), pedido,
+                envio ?? new EnvioValoradoFacturacionDTO(), User?.Identity?.Name, ClientePermitido(), VendedorDelToken()));
+
         // POST api/Clientes/1/15191/0/Mandato/EnviarPorCorreo   { "Ccc": "1", "Motor": "QuestPDF", "Destinatarios": [...] }
         [HttpPost]
         [Route("api/Clientes/{empresa}/{cliente}/{contacto}/Mandato/EnviarPorCorreo")]
@@ -116,7 +128,7 @@ namespace NestoAPI.Controllers
             return Ok(correos ?? new List<string>());
         }
 
-        private async Task<IHttpActionResult> Ejecutar(string empresa, string cliente, Func<Task<ResultadoEnvioDocumentoCorreoDTO>> envio)
+        private async Task<IHttpActionResult> Ejecutar<T>(string empresa, string cliente, Func<Task<T>> envio)
         {
             IHttpActionResult rechazo = Rechazo(empresa, cliente);
             if (rechazo != null)

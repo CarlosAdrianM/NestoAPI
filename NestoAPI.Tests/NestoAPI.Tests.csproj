@@ -532,6 +532,7 @@
     <Compile Include="Controllers\EnvioDocumentosCorreoControllerTests.cs" />
     <Compile Include="Controllers\DocumentosControllerTests.cs" />
     <Compile Include="Infraestructure\GestorEnvioDocumentosCorreoTests.cs" />
+    <Compile Include="Infraestructure\EnvioValoradoAFacturacionTests.cs" />
     <Compile Include="Controllers\VideosProductosControllerTests.cs" />
     <Compile Include="Controllers\VideosControllerBorrarTests.cs" />
     <Compile Include="Infraestructure\Videos\GestorBorradoVideosTests.cs" />

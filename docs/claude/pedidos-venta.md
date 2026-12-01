@@ -362,3 +362,29 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
      el pedido; 16 INSERT con disparadores de sincronización.
 - Tests: `GuardaPedidoDuplicadoTests` (huella, en curso, tras terminar, fallo, otro usuario, fuera de ventana, 409, concurrencia, el endpoint),
   `CronometroFasesPedidoTests`, `CorreoPedidoFotosALaVezTests`. Sin script.
+
+## Pedido CON precios a un cliente «sin valorar», solo al correo de facturación (incidencia 1534, Carlos 01/12/26)
+- Por qué: con «Albarán valorado» desmarcado (`Clientes.AlbaranValorado` = 0) el cliente no quiere que sus empleados vean precios en
+  ningún papel, y el documento del pedido sale sin precios. Una vendedora necesitaba mandarle a la dueña el pedido con importes. Decisión
+  de Carlos: sacar precios a un cliente así es peligroso; SOLO cuando lo mandamos nosotros por correo a la persona de contacto con cargo 22
+  (factura por correo, `CARGO_FACTURA_POR_CORREO`) del contacto del pedido, avisando y con confirmación.
+- La descarga NO cambia: el PDF del pedido de un cliente sin valorar sigue saliendo sin precios siempre. `GestorFacturas.LeerPedido(e, p)`
+  es el de siempre; solo `LeerPedido(e, p, forzarPrecios: true)` (internal, lo usa únicamente `ProveedorDocumentosCorreo.PdfPedidoValorado`)
+  pone precios. Regla pura `GestorFacturas.PonerPreciosPedido`: proforma siempre, nota de entrega nunca, pedido si la ficha es valorada o
+  se fuerza.
+- Contrato (`EnvioDocumentosCorreoController`, `[Authorize]`, empleados; vendedores de NestoApp solo sus clientes, como «EnviarPorCorreo»):
+  `POST api/PedidosVenta/{empresa}/{pedido}/EnviarValoradoAFacturacion` con `{ Ensayo, Confirmado }` →
+  `ResultadoValoradoFacturacionDTO { SePuede, Motivo, AlbaranValorado, NecesitaConfirmacion, Destinatarios[], NombreContacto, Aviso,
+  Enviado, Adjunto, Mensaje }`.
+  - `Ensayo = true`: no envía; 200 con `SePuede` y, si no, `Motivo`: sin persona activa con cargo 22 y correo válido en el contacto del
+    pedido («El cliente no tiene ninguna persona de contacto con el cargo «factura por correo» (22)…»; sin caer a otra persona), documento que
+    no se descarga (`ReglaDocumentoNoDescargable`: «El documento N no se puede descargar.») o nota de entrega.
+  - `Ensayo = false`: 400 sin cargo 22 o nota de entrega; 403 si no se descarga; 404 si no existe; si la ficha es «sin valorar» y no viene
+    `Confirmado`, 409 con el aviso «La ficha de este cliente indica que sus documentos van sin valorar (sin precios). Se enviará con precios
+    únicamente a {correos}. Confirme para continuar.». Con la ficha valorada, sin confirmación.
+  - Envío: el mismo de «EnviarPorCorreo» (`GestorEnvioDocumentosCorreo.Enviar`): asunto «Pedido nº N», texto «Adjunto le enviamos el
+    pedido nº N.», a nombre de quien lo manda (sugerencia 1167/#854) con copia a su correo, SOLO a los correos del cargo 22.
+  - Rastro en `Modificaciones` (tabla Pedidos, «Pedido N»): «Pedido N CON PRECIOS con la ficha «sin valorar», confirmado por el usuario,
+    enviado al correo de facturación (cargo 22) a {correos} (por {usuario})» (o «con precios (ficha valorada)»).
+- Regla pura `ReglaValoradoAFacturacion` (Destinatarios, NecesitaConfirmacion, Aviso, Evaluar) con tests en `EnvioValoradoAFacturacionTests`.
+- PENDIENTE: el botón en Nesto (ensayo → diálogo con el aviso → confirmar).

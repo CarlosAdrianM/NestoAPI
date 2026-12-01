@@ -1295,7 +1295,9 @@
     <Compile Include="Infraestructure\EnvioDocumentosCorreo\GestorEnvioDocumentosCorreo.cs" />
     <Compile Include="Infraestructure\EnvioDocumentosCorreo\IProveedorDocumentosCorreo.cs" />
     <Compile Include="Infraestructure\EnvioDocumentosCorreo\ProveedorDocumentosCorreo.cs" />
+    <Compile Include="Infraestructure\EnvioDocumentosCorreo\ReglaValoradoAFacturacion.cs" />
     <Compile Include="Models\EnvioDocumentoCorreoDTO.cs" />
+    <Compile Include="Models\EnvioValoradoFacturacionDTO.cs" />
     <Compile Include="Infraestructure\EnlacesDescarga\EnlacesDescargaDocumentos.cs" />
     <Compile Include="Infraestructure\EnlacesDescarga\ProveedorDocumentosEnlace.cs" />
     <Compile Include="Infraestructure\EnlacesDescarga\RepositorioEnlacesDescargaSql.cs" />

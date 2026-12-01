@@ -530,7 +530,14 @@ namespace NestoAPI.Infraestructure.Facturas
             return factura;
         }
 
-        public Factura LeerPedido(string empresa, int pedido)
+        public Factura LeerPedido(string empresa, int pedido) => LeerPedido(empresa, pedido, false);
+
+        /// <summary>
+        /// Incidencia 1534 (Carlos 01/12/26): <paramref name="forzarPrecios"/> pone precios aunque la ficha diga «sin valorar». SOLO
+        /// lo usa el envío del pedido con precios al correo de facturación (cargo 22, con confirmación): ni la descarga ni ningún
+        /// otro camino lo pasan. Ver <see cref="PonerPreciosPedido"/>.
+        /// </summary>
+        internal Factura LeerPedido(string empresa, int pedido, bool forzarPrecios)
         {
             CabPedidoVta cabPedido = servicio.CargarCabPedido(empresa, pedido);
             if (cabPedido == null)
@@ -570,7 +577,7 @@ namespace NestoAPI.Infraestructure.Facturas
             string tipoDocumento = cabPedido.LinPedidoVtas.Any(l => l.Estado == Constantes.EstadosLineaVenta.PRESUPUESTO)
                 ? Constantes.Facturas.TiposDocumento.FACTURA_PROFORMA
                 : cabPedido.NotaEntrega ? Constantes.Facturas.TiposDocumento.NOTA_ENTREGA : Constantes.Facturas.TiposDocumento.PEDIDO;
-            bool ponerPrecios = tipoDocumento == Constantes.Facturas.TiposDocumento.FACTURA_PROFORMA || (!cabPedido.NotaEntrega && clienteEntrega.AlbaranValorado);
+            bool ponerPrecios = PonerPreciosPedido(tipoDocumento, cabPedido.NotaEntrega, clienteEntrega.AlbaranValorado, forzarPrecios);
 
             List<LineaFactura> lineas = new List<LineaFactura>();
             foreach (LinPedidoVta linea in cabPedido.LinPedidoVtas?.OrderBy(l => l.Nº_Orden))
@@ -688,6 +695,14 @@ namespace NestoAPI.Infraestructure.Facturas
 
             return factura;
         }
+
+        /// <summary>
+        /// ¿El documento del pedido lleva precios? La proforma siempre; la nota de entrega nunca; el pedido, si la ficha del cliente
+        /// de entrega tiene «albarán valorado» o si se fuerza (incidencia 1534: solo el envío al correo de facturación, con
+        /// confirmación). Sin forzar es exactamente la regla de siempre.
+        /// </summary>
+        internal static bool PonerPreciosPedido(string tipoDocumento, bool notaEntrega, bool albaranValorado, bool forzarPrecios)
+            => tipoDocumento == Constantes.Facturas.TiposDocumento.FACTURA_PROFORMA || (!notaEntrega && (albaranValorado || forzarPrecios));
 
         public static List<VencimientoFactura> CalcularVencimientos(List<EfectoPedidoVenta> efectos)
         {

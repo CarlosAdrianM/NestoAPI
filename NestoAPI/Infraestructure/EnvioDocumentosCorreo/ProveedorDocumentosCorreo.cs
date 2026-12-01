@@ -18,7 +18,49 @@ namespace NestoAPI.Infraestructure.EnvioDocumentosCorreo
     /// </summary>
     public class ProveedorDocumentosCorreo : IProveedorDocumentosCorreo
     {
-        public async Task<DocumentoParaCorreo> PdfPedido(string empresa, int numero, string usuario)
+        public Task<DocumentoParaCorreo> PdfPedido(string empresa, int numero, string usuario)
+            => PdfPedido(empresa, numero, usuario, false);
+
+        // Incidencia 1534: con precios aunque la ficha diga «sin valorar» (solo el envío al correo de facturación)
+        public Task<DocumentoParaCorreo> PdfPedidoValorado(string empresa, int numero, string usuario)
+            => PdfPedido(empresa, numero, usuario, true);
+
+        public async Task<DatosValoradoFacturacion> DatosValoradoFacturacion(string empresa, int numero)
+        {
+            using (var db = new NVEntities())
+            {
+                db.Configuration.LazyLoadingEnabled = false;
+                var cab = await db.CabPedidoVtas
+                    .Where(c => c.Empresa == empresa && c.Número == numero)
+                    .Select(c => new { c.Nº_Cliente, c.Contacto, c.IVA, c.NotaEntrega })
+                    .FirstOrDefaultAsync().ConfigureAwait(false);
+                if (cab == null)
+                {
+                    return null;
+                }
+                bool albaranValorado = await db.Clientes
+                    .Where(c => c.Empresa == empresa && c.Nº_Cliente == cab.Nº_Cliente && c.Contacto == cab.Contacto)
+                    .Select(c => c.AlbaranValorado)
+                    .FirstOrDefaultAsync().ConfigureAwait(false);
+                List<PersonaCorreoFacturacion> personas = await db.PersonasContactoClientes
+                    .Where(p => p.Empresa == empresa && p.NºCliente == cab.Nº_Cliente && p.Contacto == cab.Contacto
+                        && p.CorreoElectrónico != null)
+                    .OrderBy(p => p.Número)
+                    .Select(p => new PersonaCorreoFacturacion { Nombre = p.Nombre, Correo = p.CorreoElectrónico, Cargo = p.Cargo, Estado = p.Estado })
+                    .ToListAsync().ConfigureAwait(false);
+                return new DatosValoradoFacturacion
+                {
+                    Cliente = cab.Nº_Cliente?.Trim(),
+                    Contacto = cab.Contacto?.Trim(),
+                    NoSeSirve = ReglaDocumentoNoDescargable.NoSeSirvePedido(empresa, cab.IVA),
+                    NotaEntrega = cab.NotaEntrega,
+                    AlbaranValorado = albaranValorado,
+                    Personas = personas
+                };
+            }
+        }
+
+        private async Task<DocumentoParaCorreo> PdfPedido(string empresa, int numero, string usuario, bool forzarPrecios)
         {
             string serie;
             string cliente;
@@ -45,7 +87,7 @@ namespace NestoAPI.Infraestructure.EnvioDocumentosCorreo
             }
 
             var gestor = new GestorFacturas();
-            Factura pedido = gestor.LeerPedido(empresa, numero);
+            Factura pedido = gestor.LeerPedido(empresa, numero, forzarPrecios);
             byte[] pdf = await gestor.FacturasEnPDF(new List<Factura> { pedido }, false, usuario)
                 .ReadAsByteArrayAsync().ConfigureAwait(false);
             ISerieFactura serieFactura = GestorFacturas.LeerSerie(serie?.Trim());
