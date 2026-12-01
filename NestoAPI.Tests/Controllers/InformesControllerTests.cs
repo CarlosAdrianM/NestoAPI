@@ -995,5 +995,86 @@ namespace NestoAPI.Tests.Controllers
 
             Assert.AreEqual(System.Net.HttpStatusCode.NotFound, respuesta.StatusCode);
         }
+
+        // ----- ELMAH 30/11/26: resumen de ventas de 01/01 a 30/11/2026 (solo facturas), tiempo de espera a los 30,5 s y 500 pelado -----
+
+        private static Exception TiempoDeEsperaDeSql()
+            => new System.Data.Entity.Core.EntityCommandExecutionException("Error al ejecutar la definición del comando.",
+                new Exception("envuelta", NestoAPI.Tests.Infrastructure.SqlExceptionsDePrueba.Crear(-2)));
+
+        [TestMethod]
+        public async Task GetResumenVentasPdf_SiSeAgotaElTiempoDeEspera_MensajeDeUstedY503()
+        {
+            A.CallTo(() => _servicio.LeerResumenVentasAsync(A<DateTime>._, A<DateTime>._, A<bool>._)).ThrowsAsync(TiempoDeEsperaDeSql());
+
+            var ex = await Assert.ThrowsExceptionAsync<NestoAPI.Infraestructure.Exceptions.NestoBusinessException>(() =>
+                _controller.GetResumenVentasPdf(new DateTime(2026, 1, 1), new DateTime(2026, 11, 30), true));
+
+            Assert.AreEqual("El informe está tardando más de lo normal: vuelva a pedirlo en un momento o acorte el periodo.", ex.Message);
+            Assert.AreEqual(System.Net.HttpStatusCode.ServiceUnavailable, ex.StatusCode);
+            Assert.IsTrue(ex.RegistrarEnLog, "Sigue yendo a ELMAH");
+            Assert.IsTrue(InformesService.EsTiempoDeEspera(ex), "Con el error de SQL dentro");
+        }
+
+        [TestMethod]
+        public async Task GetResumenVentas_SiSeAgotaElTiempoDeEspera_ElMismoMensaje()
+        {
+            A.CallTo(() => _servicio.LeerResumenVentasAsync(A<DateTime>._, A<DateTime>._, A<bool>._)).ThrowsAsync(TiempoDeEsperaDeSql());
+
+            var ex = await Assert.ThrowsExceptionAsync<NestoAPI.Infraestructure.Exceptions.NestoBusinessException>(() =>
+                _controller.GetResumenVentas(new DateTime(2026, 1, 1), new DateTime(2026, 11, 30), true));
+
+            Assert.AreEqual(InformesController.MENSAJE_INFORME_TARDA, ex.Message);
+        }
+
+        [TestMethod]
+        public async Task GetResumenVentasPdf_OtroError_SaleTalCual()
+        {
+            var otro = new InvalidOperationException("otra cosa");
+            A.CallTo(() => _servicio.LeerResumenVentasAsync(A<DateTime>._, A<DateTime>._, A<bool>._)).ThrowsAsync(otro);
+
+            var ex = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                _controller.GetResumenVentasPdf(new DateTime(2026, 1, 1), new DateTime(2026, 11, 30), true));
+
+            Assert.AreSame(otro, ex);
+        }
+
+        [TestMethod]
+        public void EsTiempoDeEspera_SqlMenos2OWin32_258_EnLaCadena_YNadaMas()
+        {
+            Assert.IsTrue(InformesService.EsTiempoDeEspera(TiempoDeEsperaDeSql()));
+            Assert.IsTrue(InformesService.EsTiempoDeEspera(new Exception("x",
+                new System.ComponentModel.Win32Exception(258, "Tiempo de espera de la operación de espera agotado"))));
+            Assert.IsFalse(InformesService.EsTiempoDeEspera(new Exception("x", NestoAPI.Tests.Infrastructure.SqlExceptionsDePrueba.Crear(1205))));
+            Assert.IsFalse(InformesService.EsTiempoDeEspera(new Exception("x", new System.ComponentModel.Win32Exception(5))));
+            Assert.IsFalse(InformesService.EsTiempoDeEspera(null));
+        }
+
+        [TestMethod]
+        public async Task ConTiempoDeEspera_LoSubeSoloDuranteLaConsulta_YLoDejaComoEstaba()
+        {
+            int? actual = null;   // el de EF por defecto (30 s)
+            int? durante = 0;
+
+            int resultado = await InformesService.ConTiempoDeEsperaAsync(() => actual, t => actual = t, InformesService.TIEMPO_ESPERA_RESUMEN_VENTAS,
+                () => { durante = actual; return Task.FromResult(5); });
+
+            Assert.AreEqual(5, resultado);
+            Assert.AreEqual(120, durante);
+            Assert.IsNull(actual, "El resto del contexto sigue con el suyo");
+        }
+
+        [TestMethod]
+        public async Task ConTiempoDeEspera_SiFallaTambienLoRestaura_YNoBajaUnoMayor()
+        {
+            int? actual = 300;
+            int? durante = 0;
+
+            _ = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => InformesService.ConTiempoDeEsperaAsync<int>(() => actual, t => actual = t, 120,
+                () => { durante = actual; throw new InvalidOperationException("falla"); }));
+
+            Assert.AreEqual(300, durante, "Uno mayor no se baja");
+            Assert.AreEqual(300, actual);
+        }
     }
 }

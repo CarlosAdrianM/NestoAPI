@@ -81,6 +81,47 @@ namespace NestoAPI.Infraestructure.Informes
             return GestorPerdidaDesconocida.Construir(filas, hasta);
         }
 
+        /// <summary>
+        /// ELMAH 30/11/26: el resumen de ventas del 01/01 al 30/11/2026 (solo facturas) agotó los 30 s por defecto de EF y dio 500; la
+        /// misma petición 4 s después tardó 5,5 s (caché caliente) y con un mes tarda menos de un segundo. Esta consulta, 120 s.
+        /// </summary>
+        internal const int TIEMPO_ESPERA_RESUMEN_VENTAS = 120;
+
+        /// <summary>
+        /// ¿El error es un tiempo de espera agotado de SQL? SqlException -2 o, debajo, la Win32Exception 258 («Tiempo de espera de la
+        /// operación de espera agotado»), en cualquier punto de la cadena.
+        /// </summary>
+        internal static bool EsTiempoDeEspera(Exception ex)
+        {
+            for (Exception e = ex; e != null; e = e.InnerException)
+            {
+                if ((e is SqlException sql && sql.Number == -2)
+                    || (e is System.ComponentModel.Win32Exception win32 && win32.NativeErrorCode == 258))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Ejecuta <paramref name="consulta"/> con al menos <paramref name="segundos"/> de tiempo de espera y deja el del contexto como
+        /// estaba (también si falla): el resto de consultas del contexto siguen con el suyo. Si ya era mayor, no se baja.
+        /// </summary>
+        internal static async Task<T> ConTiempoDeEsperaAsync<T>(Func<int?> leer, Action<int?> poner, int segundos, Func<Task<T>> consulta)
+        {
+            int? anterior = leer();
+            poner(Math.Max(anterior ?? 0, segundos));
+            try
+            {
+                return await consulta().ConfigureAwait(false);
+            }
+            finally
+            {
+                poner(anterior);
+            }
+        }
+
         public async Task<List<ResumenVentasDTO>> LeerResumenVentasAsync(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
         {
             SqlParameter fechaDesdeParam = new SqlParameter("@FechaDesde", SqlDbType.DateTime)
@@ -96,12 +137,12 @@ namespace NestoAPI.Infraestructure.Informes
                 Value = soloFacturas
             };
 
-            return await db.Database
-                .SqlQuery<ResumenVentasDTO>(
-                    "prdInformeResumenVentas @FechaDesde, @FechaHasta, @soloFacturas",
-                    fechaDesdeParam, fechaHastaParam, soloFacturasParam)
-                .ToListAsync()
-                .ConfigureAwait(false);
+            return await ConTiempoDeEsperaAsync(() => db.Database.CommandTimeout, t => db.Database.CommandTimeout = t, TIEMPO_ESPERA_RESUMEN_VENTAS,
+                () => db.Database
+                    .SqlQuery<ResumenVentasDTO>(
+                        "prdInformeResumenVentas @FechaDesde, @FechaHasta, @soloFacturas",
+                        fechaDesdeParam, fechaHastaParam, soloFacturasParam)
+                    .ToListAsync()).ConfigureAwait(false);
         }
 
         public async Task<List<ControlPedidosDTO>> LeerControlPedidosAsync()
