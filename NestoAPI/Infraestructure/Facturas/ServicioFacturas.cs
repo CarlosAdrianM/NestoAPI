@@ -541,16 +541,19 @@ namespace NestoAPI.Infraestructure.Facturas
             // Verificar si hay que traspasar a empresa espejo
             // NOTA: Solo traspasar si NO estamos usando db externo (para evitar doble traspaso
             // cuando se llama desde GestorFacturacionRutas que ya maneja el traspaso)
+            var avisosTraspaso = new List<string>();
             if (!dbEsExterno)
             {
                 var servicioTraspaso = new Infraestructure.Traspasos.ServicioTraspasoEmpresa(db);
                 if (servicioTraspaso.HayQueTraspasar(cabPedido))
                 {
-                    await servicioTraspaso.TraspasarPedidoAEmpresa(
+                    var resultadoTraspaso = await servicioTraspaso.TraspasarPedidoAEmpresa(
                         cabPedido,
                         Constantes.Empresas.EMPRESA_POR_DEFECTO,
                         Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO,
                         usuario);
+                    // Carlos 01/12/26: el prepago sin facturar que se queda en el pedido de origen, dicho a quien factura.
+                    avisosTraspaso.AddRange((resultadoTraspaso?.Avisos ?? new List<string>()).Where(a => !string.IsNullOrWhiteSpace(a)));
 
                     // Actualizar empresa para el stored procedure
                     empresa = Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO;
@@ -842,6 +845,8 @@ namespace NestoAPI.Infraestructure.Facturas
                     Empresa = empresa,
                     NumeroPedido = pedido
                 };
+
+                respuestaFactura.Avisos.AddRange(avisosTraspaso);
 
                 // Gate Verifactu #39: el que factura tiene que enterarse del cambio de serie.
                 if (avisoSerieRectificativa != null)
