@@ -23,6 +23,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public int Observados { get; set; }
         /// <summary>Observados que pasan a aviso: un día laborable completo con todo en Algete y sin salir.</summary>
         public int SiguenSinSalir { get; set; }
+        /// <summary>Carlos (01/12/26): filas nuevas que esperan la reposición de hoy o del siguiente laborable (sin aviso todavía).</summary>
+        public int EsperandoReposicion { get; set; }
         public List<int> PedidosAvisados { get; set; } = new List<int>();
         /// <summary>
         /// Pedido 930942 (19/11/26): solo en <see cref="ServicioPromesaRiesgo.RevisarAntesDelCorreo"/>, los pedidos recalculados sin error.
@@ -49,12 +51,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         private readonly Func<ModoAvisoPromesaRiesgo> modo;
         private readonly Action<Exception> registrar;
         private readonly Func<DateTime, bool> esFestivoAlgete;
+        private readonly Func<bool> esperarReposicion;
 
         /// <param name="esFestivoAlgete">Fines de semana y festivos de Algete (para «un día laborable completo»). Null: GestorFestivos.</param>
+        /// <param name="esperarReposicion">Carlos (01/12/26): el interruptor «Esperar a la reposición». Null: el Web.config (encendido sin clave).</param>
         public ServicioPromesaRiesgo(IRepositorioPromesaRiesgo repositorio, IServicioFechaEntregaAgencia fechas, IAvisadorPromesaRiesgo avisador,
             Func<DateTime> reloj = null, Func<ModoAvisoPromesaRiesgo> modo = null, Action<Exception> registrar = null,
-            Func<DateTime, bool> esFestivoAlgete = null)
+            Func<DateTime, bool> esFestivoAlgete = null, Func<bool> esperarReposicion = null)
         {
+            this.esperarReposicion = esperarReposicion ?? (() => InterruptorAvisoPromesaRiesgo.EsperarReposicion);
             this.esFestivoAlgete = esFestivoAlgete ?? (d => Models.RecursosHumanos.GestorFestivos.EsFestivo(d, Models.Constantes.Almacenes.ALGETE));
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.fechas = fechas ?? throw new ArgumentNullException(nameof(fechas));
@@ -231,9 +236,16 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         {
             bool vencida = registrado != null && registrado.EnObservacion && registrado.TodoListoDesde.HasValue
                 && EvaluadorPromesaRiesgo.ObservacionVencida(registrado.TodoListoDesde.Value, ahora, esFestivoAlgete);
-            DecisionPromesaRiesgo decision = EvaluadorPromesaRiesgo.Decidir(prometida, calculo, quedaPendiente, registrado, vencida);
+            // Sin las columnas de la observación (script sin lanzar) no hay dónde esperar: se avisa como antes.
+            bool soloReposicion = prometida.HasValue && calculo != null && quedaPendiente && EsperarReposicionEncendido()
+                && repositorio.ColumnasNuevasExisten()
+                && ReglaEsperarReposicion.SoloFaltaLaReposicion(prometida.Value, calculo, ahora.Date, esFestivoAlgete);
+            DecisionPromesaRiesgo decision = EvaluadorPromesaRiesgo.Decidir(prometida, calculo, quedaPendiente, registrado, vencida, soloReposicion);
             switch (decision.Accion)
             {
+                case AccionPromesaRiesgo.EsperarReposicion:
+                    await EsperarReposicion(empresa, pedido, prometida.Value, calculo, descripcion, ahora, resultado).ConfigureAwait(false);
+                    break;
                 case AccionPromesaRiesgo.Registrar:
                     avisar.Add(new Aviso { Riesgo = await Registrar(empresa, pedido, prometida.Value, calculo, descripcion, ahora).ConfigureAwait(false) });
                     resultado.Registrados++;
@@ -349,8 +361,51 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     {
                         await Observar(empresa, pedido, prometida.Value, calculo, descripcion, ahora, resultado).ConfigureAwait(false);
                     }
+                    else if (decision.AccionTrasRenegociar == AccionPromesaRiesgo.EsperarReposicion)
+                    {
+                        await EsperarReposicion(empresa, pedido, prometida.Value, calculo, descripcion, ahora, resultado).ConfigureAwait(false);
+                    }
                     break;
             }
+        }
+
+        private bool EsperarReposicionEncendido()
+        {
+            try
+            {
+                return esperarReposicion();
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Carlos (01/12/26): fila «en observación» SIN TodoListoDesde (eso la distingue de la de «todo en Algete»): lo que falta viene en la
+        /// reposición de hoy o del siguiente laborable. Guarda la frase de siempre, la fecha y lo que falta, para avisar con ellos si al
+        /// recalcular ya no basta con la reposición. Solo se llega aquí con las columnas nuevas (si no, se avisa como antes).
+        /// </summary>
+        private async Task EsperarReposicion(string empresa, int pedido, DateTime prometida, FechaEntregaAgenciaDTO calculo, string descripcion,
+            DateTime ahora, ResultadoPromesaRiesgo resultado)
+        {
+            Explicacion explicacion = await Explicar(empresa, pedido, prometida, calculo).ConfigureAwait(false);
+            var observado = new RiesgoPromesa
+            {
+                Empresa = empresa,
+                Pedido = pedido,
+                FechaPrometida = prometida.Date,
+                FechaNueva = calculo.FechaEntregaAgencia?.Date,
+                Motivo = explicacion.Motivo,
+                CausaOriginal = CausaOriginalPromesaRiesgo.Serializar(explicacion.Faltas),
+                Evento = descripcion,
+                Detectado = ahora,
+                Actualizado = ahora,
+                TodoListoDesde = null,
+                EnObservacion = true
+            };
+            observado.Id = await repositorio.Insertar(observado).ConfigureAwait(false);
+            resultado.EsperandoReposicion++;
         }
 
         /// <summary>
