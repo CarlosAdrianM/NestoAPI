@@ -401,3 +401,19 @@ Related files:
   tardando más de lo normal: vuelva a pedirlo en un momento o acorte el periodo.» (NestoBusinessException con RegistrarEnLog).
 - Mismo riesgo, sin tocar: DetalleRapports (prdInformeRapportEstado9), extracto contable, facturación de tienda anual, altas y bajas y
   pérdida desconocida (rangos largos con los 30 s por defecto).
+
+### Fin de mes: «Al completar» sin completar, fecha de cada albarán y las dos empresas (Facturación, Carlos 01/12/26)
+- Por qué: el fin de mes factura lo servido de los pedidos «Al completar el pedido» (`MantenerJunto`; al destino se le quita y se le repone)
+  y solo lo decía en el `Aviso` del grupo. Facturación quiere verlos y decidir uno a uno.
+- LA REGLA (pura) `ReglaSinCompletarFinDeMes` (`Infraestructure/Facturas/Agrupacion/ReglaSinCompletarFinDeMes.cs`): un pedido del grupo
+  (destino o no) con `MantenerJunto` y líneas en estado -1..1 (pendiente / en curso; el presupuesto no cuenta).
+- Contrato (aditivo) de `POST …/FinDeMes/Previa`: cada `Grupos[i]` lleva `SinCompletar` (bool) y `PedidosSinCompletar`
+  [{Pedido, LineasPendientes}] (vacía si no hay); la respuesta, `GruposSinCompletar` {Cantidad, Claves[]}. Cada `Grupos[i].Pedidos[j]`
+  lleva además `AlbaranesDetalle` [{Numero, Fecha}] (la fecha más antigua de las líneas de ese albarán que entran); `Albaranes` (enteros)
+  sigue igual.
+- Al facturar no cambia nada: con `GruposConfirmados` solo se factura lo confirmado (la pantalla de Nesto deja sin marcar los grupos de
+  `GruposSinCompletar`); sin `GruposConfirmados` (Nesto 1.10.70.0) se factura lo servido como hasta ahora.
+- Las dos empresas: `Empresa` vacía sigue siendo la 1. Para la 1 y la 3 (espejo) el cliente hace UNA LLAMADA POR EMPRESA, seguidas (así lo hace
+  Nesto). Nada lo impide: no hay estado estático por empresa y la clave del grupo empieza por la empresa («empresa|cliente|contacto|IVA»), así
+  que la 1 y la 3 no chocan en `GruposConfirmados`. OJO: en cualquier empresa, un pedido con IVA de cabecera vacío se salta («no tienen IVA (van
+  a la empresa espejo): facture estos pedidos desde Nesto»); en la 3 los pedidos traspasados llevan IVA (el traspaso pone `IVA_POR_DEFECTO`).

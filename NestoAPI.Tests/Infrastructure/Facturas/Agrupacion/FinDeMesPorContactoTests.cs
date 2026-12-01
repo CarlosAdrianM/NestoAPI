@@ -445,6 +445,81 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             Assert.AreNotEqual(antes, conOtraLinea);
         }
 
+        // ----- Carlos 01/12/26: «Al completar» sin completar y fecha de cada albarán -----
+
+        [TestMethod]
+        public void ReglaSinCompletar_SoloAlCompletarConPendientesOEnCurso()
+        {
+            CabPedidoVta alCompletar = Pedido(100, "2341", "0",
+                Linea(1, Constantes.EstadosLineaVenta.ALBARAN, EN_NOVIEMBRE),
+                Linea(2, Constantes.EstadosLineaVenta.PENDIENTE, null),
+                Linea(3, Constantes.EstadosLineaVenta.EN_CURSO, null),
+                Linea(4, Constantes.EstadosLineaVenta.PRESUPUESTO, null));
+            alCompletar.MantenerJunto = true;
+            CabPedidoVta alCompletarServido = Pedido(200, "2341", "0", Linea(5, Constantes.EstadosLineaVenta.ALBARAN, EN_NOVIEMBRE));
+            alCompletarServido.MantenerJunto = true;
+            CabPedidoVta porEntregas = Pedido(300, "2341", "0", Linea(6, Constantes.EstadosLineaVenta.PENDIENTE, null));
+
+            List<PedidoSinCompletarFinDeMes> sinCompletar = ReglaSinCompletarFinDeMes.PedidosSinCompletar(new[] { porEntregas, alCompletarServido, alCompletar, null });
+
+            Assert.AreEqual(1, sinCompletar.Count);
+            Assert.AreEqual(100, sinCompletar[0].Pedido);
+            Assert.AreEqual(2, sinCompletar[0].LineasPendientes, "pendiente y en curso; el presupuesto no cuenta");
+        }
+
+        [TestMethod]
+        public void Previa_AlCompletarConParteServida_MarcaElGrupoYLoResume()
+        {
+            CabPedidoVta destino = Pedido(100, "2341", "0", LineaConImporte(1, Constantes.EstadosLineaVenta.ALBARAN, EN_NOVIEMBRE, 10m, 12.1m, 7001));
+            CabPedidoVta alCompletar = Pedido(200, "2341", "0",
+                LineaConImporte(2, Constantes.EstadosLineaVenta.ALBARAN, new DateTime(2026, 11, 3), 5m, 6.05m, 7002),
+                LineaConImporte(3, Constantes.EstadosLineaVenta.ALBARAN, new DateTime(2026, 11, 2), 5m, 6.05m, 7002),
+                LineaConImporte(4, Constantes.EstadosLineaVenta.PENDIENTE, null, 9m, 9m, null));
+            alCompletar.MantenerJunto = true;
+            CabPedidoVta otroContacto = Pedido(300, "2341", "2", Linea(5, Constantes.EstadosLineaVenta.ALBARAN, EN_NOVIEMBRE));
+            pedidos.AddRange(new[] { destino, alCompletar, otroContacto });
+
+            PreviaFinDeMes previa = Servicio().Previa(Opciones());
+
+            GrupoPreviaFinDeMes g0 = previa.Grupos.Single(g => g.Contacto == "0");
+            Assert.IsTrue(g0.SinCompletar);
+            Assert.AreEqual(200, g0.PedidosSinCompletar.Single().Pedido);
+            Assert.AreEqual(1, g0.PedidosSinCompletar.Single().LineasPendientes);
+            Assert.IsFalse(previa.Grupos.Single(g => g.Contacto == "2").SinCompletar);
+            Assert.AreEqual(0, previa.Grupos.Single(g => g.Contacto == "2").PedidosSinCompletar.Count);
+            Assert.AreEqual(1, previa.GruposSinCompletar.Cantidad);
+            CollectionAssert.AreEqual(new[] { g0.Clave }, previa.GruposSinCompletar.Claves.ToArray());
+
+            PedidoPreviaFinDeMes p200 = g0.Pedidos.Single(p => p.Pedido == 200);
+            CollectionAssert.AreEqual(new[] { 7002 }, p200.Albaranes.ToArray(), "Albaranes sigue igual");
+            Assert.AreEqual(7002, p200.AlbaranesDetalle.Single().Numero);
+            Assert.AreEqual(new DateTime(2026, 11, 2), p200.AlbaranesDetalle.Single().Fecha, "la fecha más antigua de sus líneas");
+        }
+
+        [TestMethod]
+        public async Task Facturar_SinConfirmar_AlCompletarConParteServida_SeFacturaComoAntes()
+        {
+            CabPedidoVta alCompletar = Pedido(100, "2341", "0",
+                Linea(1, Constantes.EstadosLineaVenta.ALBARAN, EN_NOVIEMBRE),
+                Linea(2, Constantes.EstadosLineaVenta.PENDIENTE, null));
+            alCompletar.MantenerJunto = true;
+            pedidos.Add(alCompletar);
+
+            ResultadoFacturacionFinDeMes resultado = await Servicio().Facturar(Opciones(), "usuario");
+
+            CollectionAssert.AreEqual(new[] { 100 }, facturados, "Nesto 1.10.70.0: sin GruposConfirmados, se factura lo servido como hasta ahora");
+            Assert.AreEqual(0, resultado.Saltados.Count);
+        }
+
+        [TestMethod]
+        public void ClavesDeGrupo_NoChocanEntreEmpresas()
+        {
+            var en1 = new GrupoPedidosFinDeMes { Empresa = "1", Cliente = "2341", Contacto = "0", IVA = "G21" };
+            var en3 = new GrupoPedidosFinDeMes { Empresa = "3", Cliente = "2341", Contacto = "0", IVA = "G21" };
+
+            Assert.AreNotEqual(en1.Clave, en3.Clave, "la clave empieza por la empresa: la 1 y la 3 se pueden lanzar seguidas");
+        }
+
         // ----- helpers -----
 
         private ServicioFacturarFinDeMes Servicio(params string[] clientesQueJuntan)

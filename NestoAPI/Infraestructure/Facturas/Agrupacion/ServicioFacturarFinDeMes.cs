@@ -508,6 +508,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             previa.Total = previa.Grupos.Sum(g => g.Total);
             List<string> superan = previa.Grupos.Where(g => g.PlazoLegal?.Supera == true).Select(g => g.Clave).ToList();
             previa.GruposQueSuperanPlazoLegal = new ResumenPlazoLegalFinDeMes { Cantidad = superan.Count, Claves = superan };
+            List<string> sinCompletar = previa.Grupos.Where(g => g.SinCompletar).Select(g => g.Clave).ToList();
+            previa.GruposSinCompletar = new ResumenGruposFinDeMes { Cantidad = sinCompletar.Count, Claves = sinCompletar };
             return previa;
         }
 
@@ -623,6 +625,12 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     Pedido = pedido.Número,
                     Contacto = plan.ContactosAnteriores.TryGetValue(pedido.Número, out string c) ? c : pedido.Contacto?.Trim(),
                     Albaranes = lineas.Where(l => l.Nº_Albarán.HasValue).Select(l => l.Nº_Albarán.Value).Distinct().OrderBy(n => n).ToList(),
+                    // Carlos 01/12/26: con su fecha (aditivo; Albaranes se queda como estaba).
+                    AlbaranesDetalle = lineas.Where(l => l.Nº_Albarán.HasValue)
+                        .GroupBy(l => l.Nº_Albarán.Value)
+                        .OrderBy(g => g.Key)
+                        .Select(g => new AlbaranPreviaFinDeMes { Numero = g.Key, Fecha = g.Min(l => l.Fecha_Albarán) })
+                        .ToList(),
                     Lineas = lineas.Count,
                     BaseImponible = lineas.Sum(l => l.Base_Imponible),
                     Total = lineas.Sum(l => l.Total)
@@ -630,6 +638,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             }
             resumen.BaseImponible = resumen.Pedidos.Sum(p => p.BaseImponible);
             resumen.Total = resumen.Pedidos.Sum(p => p.Total);
+            // Carlos 01/12/26 (Facturación): «Al completar el pedido» con parte servida, para decidir uno a uno.
+            resumen.PedidosSinCompletar = ReglaSinCompletarFinDeMes.PedidosSinCompletar(grupo.Pedidos);
+            resumen.SinCompletar = resumen.PedidosSinCompletar.Any();
 
             Cliente ficha = db.Clientes
                 .Where(f => f.Empresa == grupo.Empresa && f.Nº_Cliente == grupo.Cliente)

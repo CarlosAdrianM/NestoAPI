@@ -1260,6 +1260,7 @@
     <Compile Include="Infraestructure\Facturas\Agrupacion\ServicioFacturarFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\PlazoLegalFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\InterruptorFinDeMesPorApi.cs" />
+    <Compile Include="Infraestructure\Facturas\Agrupacion\ReglaSinCompletarFinDeMes.cs" />
     <Compile Include="Models\Facturas\FacturarFinDeMesRequestDTO.cs" />
     <Compile Include="Infraestructure\GestorPrecios.cs" />
     <Compile Include="Infraestructure\CondicionesPrecio\OtrosAparatosNoPuedeLlevarDescuento.cs" />

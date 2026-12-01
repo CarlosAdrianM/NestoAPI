@@ -107,6 +107,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         /// que mandar sus claves en PlazoLegalAceptado (además de en GruposConfirmados).
         /// </summary>
         public ResumenPlazoLegalFinDeMes GruposQueSuperanPlazoLegal { get; set; } = new ResumenPlazoLegalFinDeMes();
+        /// <summary>
+        /// Carlos 01/12/26 (Facturación): grupos con algún pedido «Al completar el pedido» al que le quedan líneas sin albarán. El
+        /// fin de mes factura lo servido; la pantalla los deja sin marcar para que se decida uno a uno.
+        /// </summary>
+        public ResumenGruposFinDeMes GruposSinCompletar { get; set; } = new ResumenGruposFinDeMes();
     }
 
     public class GrupoPreviaFinDeMes
@@ -144,6 +149,10 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         /// supera y el texto para el usuario. Si Supera, hay que pedir confirmación y mandar la Clave en PlazoLegalAceptado.
         /// </summary>
         public PlazoLegalPago PlazoLegal { get; set; }
+        /// <summary>Carlos 01/12/26: algún pedido del grupo es «Al completar el pedido» y le quedan líneas sin albarán.</summary>
+        public bool SinCompletar { get; set; }
+        /// <summary>Carlos 01/12/26: esos pedidos, con cuántas líneas les quedan (vacía si no hay).</summary>
+        public IList<PedidoSinCompletarFinDeMes> PedidosSinCompletar { get; set; } = new List<PedidoSinCompletarFinDeMes>();
     }
 
     public class PedidoPreviaFinDeMes
@@ -152,6 +161,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public string Contacto { get; set; }
         /// <summary>Los números de albarán (distintos) de las líneas que entran.</summary>
         public IList<int> Albaranes { get; set; } = new List<int>();
+        /// <summary>Carlos 01/12/26: los mismos albaranes con su fecha (la más antigua de sus líneas que entran).</summary>
+        public IList<AlbaranPreviaFinDeMes> AlbaranesDetalle { get; set; } = new List<AlbaranPreviaFinDeMes>();
         public int Lineas { get; set; }
         public decimal BaseImponible { get; set; }
         public decimal Total { get; set; }
