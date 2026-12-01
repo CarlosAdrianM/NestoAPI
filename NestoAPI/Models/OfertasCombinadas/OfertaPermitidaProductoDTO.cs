@@ -36,6 +36,12 @@ namespace NestoAPI.Models.OfertasCombinadas
 
         public string FiltroProducto { get; set; }
 
+        /// <summary>
+        /// NestoAPI#589 corte 2 (01/12/26): «Acumulable con precio especial» (OfertasPermitidas.AcumulaPrecioEspecial):
+        /// el N+M admite además el precio especial del producto. False si la columna no existe.
+        /// </summary>
+        public bool AcumulaPrecioEspecial { get; set; }
+
         /// <summary>Nulas = sin límite por ese lado. Inclusivas: hasta el 30/09 vale todo el día 30.</summary>
         public DateTime? FechaDesde { get; set; }
         public DateTime? FechaHasta { get; set; }
@@ -57,5 +63,11 @@ namespace NestoAPI.Models.OfertasCombinadas
         public string FiltroProducto { get; set; }
         public DateTime? FechaDesde { get; set; }
         public DateTime? FechaHasta { get; set; }
+
+        /// <summary>
+        /// NestoAPI#589 corte 2: null (cliente que no manda el campo) = en el PUT no se toca la marca y en el POST
+        /// queda en false. No puede ir a true con Denegar.
+        /// </summary>
+        public bool? AcumulaPrecioEspecial { get; set; }
     }
 }

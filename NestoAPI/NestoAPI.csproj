@@ -1921,6 +1921,7 @@
     <Compile Include="Infraestructure\ValidadoresPedido\OfertaMezclada.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasPermitidas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\OfertasQueAcumulanPrecioEspecial.cs" />
+    <Compile Include="Infraestructure\ValidadoresPedido\RepositorioAcumulaPrecioEspecial.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ReglasOfertasPermitidas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasYDescuentosPermitidos.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOtrosAparatosSiempreSinDescuento.cs" />

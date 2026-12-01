@@ -1,6 +1,8 @@
 using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Controllers;
+using NestoAPI.Infraestructure;
+using NestoAPI.Infraestructure.ValidadoresPedido;
 using NestoAPI.Models;
 using NestoAPI.Models.OfertasCombinadas;
 using NestoAPI.Tests.Helpers;
@@ -26,6 +28,9 @@ namespace NestoAPI.Tests.Controllers
         private DbSet<OfertaPermitida> fakeOfertas;
         private DbSet<Producto> fakeProductos;
         private OfertasPermitidasProductoController controller;
+        private RepositorioAcumulaPrecioEspecialFalso acumulables;
+        private Func<HashSet<int>> lectorAnterior;
+        private Func<DateTime> ahoraAnterior;
 
         [TestInitialize]
         public void Inicializar()
@@ -42,7 +47,19 @@ namespace NestoAPI.Tests.Controllers
                 new Producto { Empresa = "1", Número = "44724", Nombre = "SERUM LEVEL LASH" }
             }.AsQueryable());
 
-            controller = new OfertasPermitidasProductoController(db);
+            acumulables = new RepositorioAcumulaPrecioEspecialFalso();
+            controller = new OfertasPermitidasProductoController(db, acumulables);
+            lectorAnterior = OfertasQueAcumulanPrecioEspecial.Lector;
+            ahoraAnterior = OfertasQueAcumulanPrecioEspecial.Ahora;
+        }
+
+        [TestCleanup]
+        public void Limpiar()
+        {
+            ColumnasOpcionales.ForzarParaTests = null;
+            OfertasQueAcumulanPrecioEspecial.Lector = lectorAnterior;
+            OfertasQueAcumulanPrecioEspecial.Ahora = ahoraAnterior;
+            OfertasQueAcumulanPrecioEspecial.Invalidar();
         }
 
         private void Configurar(params OfertaPermitida[] ofertas)
@@ -268,6 +285,175 @@ namespace NestoAPI.Tests.Controllers
             Assert.IsTrue(OfertasPermitidasProductoController.SeSolapan(
                 new DateTime(2026, 9, 1), new DateTime(2026, 10, 1),
                 new DateTime(2026, 10, 1), new DateTime(2026, 10, 31)));
+        }
+
+        // ------------------------------------------------------------------
+        // NestoAPI#589 corte 2 (01/12/26): la casilla «Acumulable con precio especial»
+        // ------------------------------------------------------------------
+
+        [TestMethod]
+        public async Task GetOfertas_ConLaColumna_DevuelveLaMarcaDeCadaFilaEnUnaSolaLectura()
+        {
+            Configurar(Oferta(792, "44724"), Oferta(793, "44724", filtro: "SERUM"));
+            _ = acumulables.Marcadas.Add(792);
+
+            List<OfertaPermitidaProductoDTO> ofertas = Listado(await controller.GetOfertasPermitidasProducto());
+
+            Assert.IsTrue(ofertas.Single(o => o.NOrden == 792).AcumulaPrecioEspecial);
+            Assert.IsFalse(ofertas.Single(o => o.NOrden == 793).AcumulaPrecioEspecial);
+            Assert.AreEqual(1, acumulables.Lecturas, "Una lectura para todas las filas, sin N+1");
+        }
+
+        [TestMethod]
+        public async Task GetOfertas_SinLaColumna_TodoComoHoyYEnFalse()
+        {
+            ColumnasOpcionales.ForzarParaTests = false;
+            controller = new OfertasPermitidasProductoController(db, new RepositorioAcumulaPrecioEspecial());
+            Configurar(Oferta(792, "44724"));
+
+            OfertaPermitidaProductoDTO oferta = Listado(await controller.GetOfertasPermitidasProducto()).Single();
+
+            Assert.IsFalse(oferta.AcumulaPrecioEspecial);
+            Assert.AreEqual("SERUM LEVEL LASH", oferta.ProductoNombre);
+        }
+
+        [TestMethod]
+        public async Task Post_ConLaCasilla_LaGuardaJuntoConLaOferta()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.AcumulaPrecioEspecial = true;
+
+            OfertaPermitidaProductoDTO creada = Creada(await controller.PostOfertaPermitidaProducto(dto));
+
+            Assert.AreEqual(true, acumulables.UltimoValor);
+            Assert.IsTrue(acumulables.GuardoLaOferta, "La marca va en el mismo guardado que la oferta");
+            Assert.IsTrue(creada.AcumulaPrecioEspecial);
+            A.CallTo(() => db.SaveChangesAsync()).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Post_SinElCampo_QuedaEnFalse()
+        {
+            OfertaPermitidaProductoDTO creada = Creada(await controller.PostOfertaPermitidaProducto(Nueva()));
+
+            Assert.AreEqual(false, acumulables.UltimoValor, "En el POST, null = false");
+            Assert.IsFalse(creada.AcumulaPrecioEspecial);
+        }
+
+        [TestMethod]
+        public async Task Post_DenegadaYAcumulable_Rechaza()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Denegar = true;
+            dto.AcumulaPrecioEspecial = true;
+
+            StringAssert.Contains(MensajeDe(await controller.PostOfertaPermitidaProducto(dto)), "denegada");
+            Assert.IsFalse(acumulables.GuardoLaOferta);
+        }
+
+        [TestMethod]
+        public async Task Put_ConElCampo_LoGuarda()
+        {
+            Configurar(Oferta(792, "44724"));
+            _ = acumulables.Marcadas.Add(792);
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.AcumulaPrecioEspecial = false;
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, dto));
+
+            Assert.AreEqual(false, acumulables.UltimoValor);
+            Assert.AreEqual(792, acumulables.UltimoNOrden);
+            Assert.IsFalse(guardada.AcumulaPrecioEspecial, "Apagarla a propósito sí vale");
+        }
+
+        /// <summary>Un cliente viejo (Nesto sin la casilla) no manda el campo: no puede apagar una casilla encendida.</summary>
+        [TestMethod]
+        public async Task Put_SinElCampo_NoTocaLaMarca()
+        {
+            Configurar(Oferta(792, "44724"));
+            _ = acumulables.Marcadas.Add(792);
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, Nueva()));
+
+            Assert.IsTrue(acumulables.GuardoLaOferta);
+            Assert.IsNull(acumulables.UltimoValor, "null = no tocar");
+            Assert.IsTrue(guardada.AcumulaPrecioEspecial, "Devuelve la marca que sigue en la fila");
+        }
+
+        [TestMethod]
+        public async Task Put_SinLaColumna_GuardaLaOfertaYDevuelveFalse()
+        {
+            ColumnasOpcionales.ForzarParaTests = false;
+            controller = new OfertasPermitidasProductoController(db, new RepositorioAcumulaPrecioEspecial());
+            Configurar(Oferta(792, "44724"));
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.AcumulaPrecioEspecial = true;
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, dto));
+
+            A.CallTo(() => db.SaveChangesAsync()).MustHaveHappenedOnceExactly();
+            Assert.IsFalse(guardada.AcumulaPrecioEspecial);
+        }
+
+        /// <summary>La plantilla (OfertasQueAcumulanPrecioEspecial, caché de 5 min) ve el cambio sin esperar.</summary>
+        [TestMethod]
+        public async Task Guardar_InvalidaLaCacheDeLaPlantilla()
+        {
+            int lecturas = 0;
+            DateTime ahora = new DateTime(2026, 12, 1, 10, 0, 0);
+            OfertasQueAcumulanPrecioEspecial.Ahora = () => ahora;
+            OfertasQueAcumulanPrecioEspecial.Lector = () => { lecturas++; return new HashSet<int>(); };
+            OfertasQueAcumulanPrecioEspecial.Invalidar();
+            _ = OfertasQueAcumulanPrecioEspecial.Marcadas();
+            _ = OfertasQueAcumulanPrecioEspecial.Marcadas();
+            Assert.AreEqual(1, lecturas, "Sin guardar, sale de la caché");
+
+            Configurar(Oferta(792, "44724"));
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.AcumulaPrecioEspecial = true;
+            _ = await controller.PutOfertaPermitidaProducto(792, dto);
+            _ = OfertasQueAcumulanPrecioEspecial.Marcadas();
+
+            Assert.AreEqual(2, lecturas, "Tras guardar se vuelve a leer");
+        }
+
+        private static OfertaPermitidaProductoDTO Creada(System.Web.Http.IHttpActionResult r) =>
+            (r as OkNegotiatedContentResult<OfertaPermitidaProductoDTO>)?.Content;
+
+        /// <summary>Hace lo que el de verdad con la columna, sin base de datos: llama al guardado y apunta la marca.</summary>
+        private class RepositorioAcumulaPrecioEspecialFalso : IRepositorioAcumulaPrecioEspecial
+        {
+            public HashSet<int> Marcadas { get; } = new HashSet<int>();
+            public int Lecturas { get; private set; }
+            public bool GuardoLaOferta { get; private set; }
+            public bool? UltimoValor { get; private set; }
+            public int UltimoNOrden { get; private set; }
+
+            public Task<HashSet<int>> MarcadasAsync(NVEntities db)
+            {
+                Lecturas++;
+                return Task.FromResult(new HashSet<int>(Marcadas));
+            }
+
+            public async Task<bool> GuardarAsync(NVEntities db, Func<Task> guardarOferta, Func<int> nOrden, bool? acumula)
+            {
+                await guardarOferta();
+                GuardoLaOferta = true;
+                UltimoValor = acumula;
+                UltimoNOrden = nOrden();
+                if (acumula.HasValue)
+                {
+                    if (acumula.Value)
+                    {
+                        _ = Marcadas.Add(UltimoNOrden);
+                    }
+                    else
+                    {
+                        _ = Marcadas.Remove(UltimoNOrden);
+                    }
+                }
+                return Marcadas.Contains(UltimoNOrden);
+            }
         }
 
         private static void ConfigurarFakeDbSet<T>(DbSet<T> fakeDbSet, IQueryable<T> data) where T : class

@@ -24,6 +24,15 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - `GET api/PlantillaVentas/CargarPrecio` admite `cantidadOferta` (opcional): con unidades de oferta, `aplicarDescuento` = false y la oferta
   marcada, devuelve el precio especial sin descuento (`AplicarPrecioEspecialQueAcumulaConLaOferta`). Nesto y NestoApp solo mandan ese dato.
   Las sugerencias de N+M siguen exigiendo precio de ficha (no proponen el 6+1 en un producto con precio especial).
+- **La casilla por la API (#589 corte 2, 01/12/26; para Nesto#506)**: `api/OfertasPermitidasProducto` (`[Authorize]`, sin más permisos: la
+  issue no dice quién la marca, así que los mismos que el resto del guardado) lleva el campo JSON `AcumulaPrecioEspecial`. GET: `bool` en cada
+  fila (una sola lectura `SQL_MARCADAS` para todas; sin la columna, false). POST `api/OfertasPermitidasProducto` y PUT
+  `api/OfertasPermitidasProducto/{nOrden}`: `bool?` (null = en el POST false, en el PUT NO se toca: un Nesto viejo no apaga la casilla); la
+  respuesta trae el valor que queda en la fila. `Denegar` + `AcumulaPrecioEspecial: true` → 400 «Una oferta denegada no puede ser acumulable con
+  precio especial» (solo si llega true; un PUT con null y Denegar no la apaga). Escritura por SQL (`RepositorioAcumulaPrecioEspecial`, fuera del
+  EDMX) en la MISMA transacción que el SaveChanges de la oferta (en el POST, tras tener el NºOrden). Sin la columna se guarda la oferta y se
+  ignora la casilla (respuesta false). Al guardar o borrar se invalida la caché de `OfertasQueAcumulanPrecioEspecial`. Sin script nuevo (la
+  columna es la de Novedades1263). No avisa de la acumulable de familia: esta pantalla solo tiene ofertas de producto.
 
 ### Oferta N+M mezclando productos (NestoAPI#904, sugerencia 583 de Paloma; regla de Manuel 24/11/26; llevada a master el 01/12/26)
 - Solo VALIDACIÓN (ni sugerencias ni tienda). Cuando el producto a producto falla (`ValidadorOfertasPermitidas`: «La oferta máxima…» o «No se
