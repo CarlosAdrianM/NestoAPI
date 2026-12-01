@@ -824,6 +824,7 @@
     <Compile Include="Infraestructure\Agencias\RepartoPropio\InformeReparto.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\AutorizacionesPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\AvisosAutorizacionPedido.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\RecordatorioAutorizacionesPedidoJobsService.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ReglaOmitirValidacionPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\RepositorioAutorizacionesPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ServicioAutorizacionesPedido.cs" />
@@ -1905,6 +1906,7 @@
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorMuestrasYMaterialPromocional.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasCombinadas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasEscalonadas.cs" />
+    <Compile Include="Infraestructure\ValidadoresPedido\OfertaMezclada.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasPermitidas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\OfertasQueAcumulanPrecioEspecial.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ReglasOfertasPermitidas.cs" />

@@ -182,13 +182,34 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 };
             }
 
-            return new RespuestaValidacion
+            RespuestaValidacion rechazo = new RespuestaValidacion
             {
                 ValidacionSuperada = false,
                 Motivo = "No se encuentra autorizado el descuento del " + oferta.descuentoReal.Value.ToString("P2")
                     + " para el producto " + producto.Número.Trim(),
                 ProductoId = producto.Número.Trim()
             };
+
+            // NestoAPI#904: un producto que solo va de regalo puede ser la unidad gratis de un N+M mezclado (3 cobradas de
+            // otros productos de su familia con la misma oferta + 1 de este).
+            if (oferta.cantidad == 0 && oferta.cantidadOferta > 0)
+            {
+                ResultadoOfertaMezclada mezcla = OfertaMezcladaPedido.Evaluar(producto, pedido, servicio);
+                if (mezcla.Admitida)
+                {
+                    return new RespuestaValidacion
+                    {
+                        ValidacionSuperada = true,
+                        Motivo = mezcla.Motivo
+                    };
+                }
+                if (mezcla.MotivoEspecifico && !string.IsNullOrEmpty(mezcla.Motivo))
+                {
+                    rechazo.Motivo = mezcla.Motivo;
+                }
+            }
+
+            return rechazo;
         }
 
         /// <summary>

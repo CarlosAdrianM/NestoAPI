@@ -378,13 +378,83 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             {
                 List<string> todos = await destinatarios.Leer(fila.Empresa, fila.ListaAlmacenes(), fila.PermisoNecesario, fila.Solicitante).ConfigureAwait(true)
                     ?? new List<string>();
-                avisos.QuitarDeLosDemas(todos.Where(u => !ReglasAutorizacionPedido.EsDe(u, quien)).ToList(), TextosAutorizacionPedido.NotificacionResuelta(fila));
+                List<string> demas = ReglasAutorizacionPedido.DemasAlResolver(todos, quien, fila.Solicitante);
+                avisos.QuitarDeLosDemas(demas, TextosAutorizacionPedido.NotificacionResuelta(fila));
+                // Nesto#657 (Carlos 01/12/26): además, un aviso discreto en su campana; al guardarse, sus Nesto reciben «hayNotificacionesNuevas»
+                // y el aviso de la lista de pedidos se corrige sin esperar a que vuelvan a entrar.
+                if (demas.Count > 0)
+                {
+                    await avisos.Campana(demas, TextosAutorizacionPedido.CerradaParaLosDemas(fila)).ConfigureAwait(true);
+                }
             }
             catch (Exception ex)
             {
                 ElmahHelper.Log(new Exception($"[Autorizaciones de pedidos, Novedades 1258] Solicitud {fila.Id}: notificacionResuelta: {ex.Message}", ex));
             }
         }
+
+        // ----- Nesto#657: recordatorio de las pendientes (job autorizaciones-pedido-pendientes) -----
+
+        /// <summary>
+        /// Nesto#657 (sugerencia 1523, Carlos 01/12/26): a cada solicitud Pendiente desde hace más de un día laborable que no se haya
+        /// recordado hoy (<see cref="ReglaRecordatorioAutorizacionPedido"/>), un recordatorio en la campana a los que pueden autorizarla
+        /// (los mismos destinatarios del aviso inicial, <see cref="IDestinatariosAutorizacionPedido"/>) y otro a quien la pidió; y el
+        /// rastro en Modificaciones (Tabla <see cref="RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO"/>) para no repetirlo
+        /// ese día. Sin pendientes, no manda nada. Lo que falla en una solicitud va a <paramref name="registrar"/> y sigue con la siguiente.
+        /// </summary>
+        public async Task<ResultadoRecordatorioAutorizacionesPedido> RecordarPendientes(DateTime cuando, Func<DateTime, bool> esFestivo, Action<Exception> registrar)
+        {
+            var resultado = new ResultadoRecordatorioAutorizacionesPedido();
+            if (!repositorio.TablaExiste())
+            {
+                return resultado;
+            }
+            List<FilaAutorizacionPedido> pendientes = await repositorio.Listado(cuando.Date.AddDays(-ReglasAutorizacionPedido.DIAS_LISTADO), true)
+                .ConfigureAwait(false) ?? new List<FilaAutorizacionPedido>();
+            if (pendientes.Count == 0)
+            {
+                return resultado;
+            }
+            List<string> yaRecordadas = await repositorio.RastrosDesde(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO, cuando.Date)
+                .ConfigureAwait(false) ?? new List<string>();
+
+            foreach (FilaAutorizacionPedido fila in ReglaRecordatorioAutorizacionPedido.ARecordar(pendientes, cuando, esFestivo, yaRecordadas))
+            {
+                try
+                {
+                    List<string> quienes = await destinatarios.Leer(fila.Empresa, fila.ListaAlmacenes(), fila.PermisoNecesario, fila.Solicitante)
+                        .ConfigureAwait(false) ?? new List<string>();
+                    if (quienes.Count > 0)
+                    {
+                        await avisos.Campana(quienes, TextosAutorizacionPedido.Recordatorio(fila, cuando)).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        registrar?.Invoke(new Exception($"[Autorizaciones de pedidos, Nesto#657] Solicitud {fila.Id}: pendiente desde {fila.FechaSolicitud:dd/MM/yyyy HH:mm} " +
+                            "y no hay nadie que pueda autorizarla."));
+                    }
+                    string solicitante = ReglasAutorizacionPedido.UsuarioDeNesto(fila.Solicitante);
+                    if (solicitante != null)
+                    {
+                        await avisos.Campana(new List<string> { solicitante }, TextosAutorizacionPedido.RecordatorioAlSolicitante(fila, cuando, quienes.Count > 0))
+                            .ConfigureAwait(false);
+                    }
+                    await repositorio.Rastro(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO,
+                        ReglaRecordatorioAutorizacionPedido.Clave(fila.Id, cuando.Date),
+                        JsonConvert.SerializeObject(new { Solicitud = fila.Id, fila.Cliente, fila.Solicitante, fila.FechaSolicitud, Avisados = quienes }),
+                        USUARIO_RECORDATORIO).ConfigureAwait(false);
+                    resultado.Recordadas.Add(fila.Id);
+                    resultado.Avisados += quienes.Count;
+                }
+                catch (Exception ex)
+                {
+                    registrar?.Invoke(new Exception($"[Autorizaciones de pedidos, Nesto#657] Solicitud {fila.Id}: no se ha podido recordar: {ex.Message}", ex));
+                }
+            }
+            return resultado;
+        }
+
+        internal const string USUARIO_RECORDATORIO = "Sistema (autorizaciones de pedidos)";
 
         // ----- piezas -----
 

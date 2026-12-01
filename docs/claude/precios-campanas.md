@@ -25,6 +25,17 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   marcada, devuelve el precio especial sin descuento (`AplicarPrecioEspecialQueAcumulaConLaOferta`). Nesto y NestoApp solo mandan ese dato.
   Las sugerencias de N+M siguen exigiendo precio de ficha (no proponen el 6+1 en un producto con precio especial).
 
+### Oferta N+M mezclando productos (NestoAPI#904, sugerencia 583 de Paloma; regla de Manuel 24/11/26; llevada a master el 01/12/26)
+- Solo VALIDACIÓN (ni sugerencias ni tienda). Cuando el producto a producto falla (`ValidadorOfertasPermitidas`: «La oferta máxima…» o «No se
+  encuentra autorización…»; `ValidadorDescuentosPermitidos`: el producto que SOLO va de regalo), se prueba LA REGLA (pura) `ReglaOfertaMezclada`
+  (`ValidadoresPedido/OfertaMezclada.cs`; lectura en `OfertaMezcladaPedido`). Grupo = productos del pedido de la MISMA familia con el MISMO N y M
+  autorizado (propia si la tiene, si no la de familia sin producto; filtros de cliente y denegaciones #564 de siempre; SIN las filas con
+  `FiltroProducto`, que ya mezclaban por nombre desde antes con la «oferta combinada» del validador y no se tocan), al menos dos productos.
+  Vale si cobradas·M ≥ regaladas·N y regaladas ≥ M (2 tónicos 40396 + 1 gel 40400 cobrados y 1 de regalo = 3+1; 6+2 = dos 3+1). Cobradas a ficha y
+  sin descuento (con AcumulaPrecioEspecial, el precio especial admitido de 1263); el que solo lleva cobradas con su descuento no cuenta, el que además
+  lleva regalo tumba la mezcla. Se regala el de MENOR PVP de ficha: si no, «En una oferta mezclada se regala el producto de menor precio: …». Los demás
+  motivos, los de siempre. Sin scripts ni datos: usa las filas de OfertasPermitidas que ya hay. Familia sin N+M autorizado: no se mezcla nada.
+
 ### Campaña en bloque (Black Friday 2026, 20/11/26)
 - `POST api/Campanas/Bloque?ensayo=true&incluirLineas=false` (`[Authorize]`, como crear campañas; ensayo por defecto: no escribe nada) y
   `POST api/Campanas/Bloque/Excel` (siempre ensayo; hojas «Productos» con TODAS las líneas y «Resumen»). Cuerpo `PeticionCampanaBloqueDTO`

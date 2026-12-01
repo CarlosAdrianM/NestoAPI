@@ -42,5 +42,38 @@ namespace NestoAPI.Infraestructure
             traza(new Exception(mensaje), usuarioSistema);
             return true;
         }
+
+        /// <summary>
+        /// True si desde <paramref name="desde"/> ha pasado más de un día laborable (sin sábados, domingos ni festivos): ya es (o ha
+        /// pasado) la misma hora del siguiente día laborable. Miércoles a las 8:38 → desde el jueves a las 8:38; viernes a las 12:00 →
+        /// desde el lunes a las 12:00. La usan el recordatorio de consultas de reembolso (#734) y el de autorizaciones de pedidos
+        /// (Nesto#657). Si el calendario falla, el día cuenta como laborable (antes avisar un día antes que no avisar).
+        /// </summary>
+        public static bool MasDeUnDiaLaborable(DateTime desde, DateTime ahora, Func<DateTime, bool> esFestivo)
+        {
+            DateTime dia = desde.Date.AddDays(1);
+            for (int i = 0; i < 30 && !EsLaborable(dia, esFestivo); i++)
+            {
+                dia = dia.AddDays(1);
+            }
+            return ahora >= dia + desde.TimeOfDay;
+        }
+
+        /// <summary>De lunes a viernes y no festivo; si el calendario falla, laborable.</summary>
+        public static bool EsLaborable(DateTime dia, Func<DateTime, bool> esFestivo)
+        {
+            if (dia.DayOfWeek == DayOfWeek.Saturday || dia.DayOfWeek == DayOfWeek.Sunday)
+            {
+                return false;
+            }
+            try
+            {
+                return esFestivo == null || !esFestivo(dia.Date);
+            }
+            catch
+            {
+                return true;
+            }
+        }
     }
 }
