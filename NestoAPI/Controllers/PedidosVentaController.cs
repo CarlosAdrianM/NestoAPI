@@ -63,6 +63,8 @@ namespace NestoAPI.Controllers
 
 
         private readonly NVEntities db;
+        /// <summary>Medida 1 de los prepagos (01/12/26): el contexto del controlador, para mover prepagos en la misma transacción que la unión.</summary>
+        internal NVEntities Contexto => db;
         private readonly ServicioPedidosVenta servicio = new ServicioPedidosVenta(); // inyectar para tests
         private readonly IServicioVendedores servicioVendedores;
         private readonly IServicioValidarServirJunto servicioValidarServirJunto;

@@ -1269,6 +1269,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         {
             ComprobarPOAlUnir(pedidoOriginal, pedidoAmpliacion);
             MoverLineasAmpliacionAPedidoOriginal(pedidoOriginal, pedidoAmpliacion);
+            MoverPrepagosAmpliacionNueva(pedidoOriginal, pedidoAmpliacion);
 
             // NestoAPI#324: el pedido que se valida al persistir la unión es el ORIGINAL (con las
             // líneas ya movidas), pero el "unir de todas formas" que confirma el usuario viaja en la
@@ -1394,7 +1395,30 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             using (PedidosVentaController controller = new PedidosVentaController())
             {
                 await PersistirUnionCon(controller.PutPedidoVenta, pedidoOriginal, pedidoAmpliacion).ConfigureAwait(true);
+                // Medida 1 de los prepagos (Carlos 01/12/26): si la ampliación se ha quedado sin líneas vivas, sus prepagos sin facturar
+                // pasan al original, en la MISMA transacción (el TransactionScope de UnirPedidos) y con el mismo contexto.
+                TrasladarPrepagosAlUnir(controller.Contexto, pedidoOriginal, pedidoAmpliacion);
             }
+        }
+
+        /// <summary>
+        /// Medida 1 de los prepagos (Carlos 01/12/26): tras guardar la unión de dos pedidos que ya existían, los prepagos sin facturar de la
+        /// ampliación, si se ha quedado sin líneas vivas, pasan al original (<see cref="TrasladoPrepagos.SiQuedaSinLineas"/>). Una ampliación
+        /// nueva (de la plantilla, número 0) no tiene prepagos guardados.
+        /// </summary>
+        internal static List<PrepagoPendientePedido> TrasladarPrepagosAlUnir(NVEntities db, PedidoVentaDTO pedidoOriginal, PedidoVentaDTO pedidoAmpliacion)
+        {
+            if (db == null || pedidoOriginal == null || pedidoAmpliacion == null || pedidoAmpliacion.numero == 0)
+            {
+                return new List<PrepagoPendientePedido>();
+            }
+            string empresa = pedidoAmpliacion.empresa?.Trim();
+            if (empresa != pedidoOriginal.empresa?.Trim())
+            {
+                return new List<PrepagoPendientePedido>(); // nunca entre empresas
+            }
+            return TrasladoPrepagos.SiQuedaSinLineas(db, empresa, pedidoAmpliacion.numero, pedidoOriginal.numero,
+                pedidoOriginal.Usuario ?? pedidoAmpliacion.Usuario, TrasladoPrepagos.MOTIVO_UNIR);
         }
 
         /// <summary>
@@ -1524,6 +1548,30 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     Pedido = pedidoOriginal.numero,
                     Cliente = pedidoOriginal.cliente
                 });
+            }
+        }
+
+        /// <summary>
+        /// Medida 1 de los prepagos (Carlos 01/12/26): una ampliación NUEVA (número 0, de la plantilla) no se guarda nunca como pedido, así
+        /// que los prepagos que traiga se perdían por el camino. Pasan al DTO del original (sin repetir concepto), que los guarda en su PUT.
+        /// </summary>
+        internal static void MoverPrepagosAmpliacionNueva(PedidoVentaDTO pedidoOriginal, PedidoVentaDTO pedidoAmpliacion)
+        {
+            if (pedidoOriginal == null || pedidoAmpliacion == null || pedidoAmpliacion.numero != 0 || pedidoAmpliacion.Prepagos == null)
+            {
+                return;
+            }
+            if (pedidoOriginal.Prepagos == null)
+            {
+                pedidoOriginal.Prepagos = new List<PrepagoDTO>();
+            }
+            foreach (PrepagoDTO prepago in pedidoAmpliacion.Prepagos.Where(p => p != null && p.Factura == null && p.Importe != 0).ToList())
+            {
+                if (!pedidoOriginal.Prepagos.Any(p => p != null && p.Factura == null && p.ConceptoAdicional == prepago.ConceptoAdicional))
+                {
+                    prepago.Pedido = pedidoOriginal.numero;
+                    pedidoOriginal.Prepagos.Add(prepago);
+                }
             }
         }
 

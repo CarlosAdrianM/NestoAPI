@@ -1498,8 +1498,10 @@ namespace NestoAPI.Infraestructure.Pagos
                 throw new InvalidOperationException(mensaje);
             }
 
+            // Medida 1 de los prepagos (Carlos 01/12/26): por el concepto (lleva la orden de Redsys, única) en CUALQUIER pedido de la
+            // empresa, no solo en este: si el prepago se movió al pedido donde acabaron las líneas, un reintento no debe duplicarlo aquí.
             bool yaEstaba = await db.Prepagos
-                .AnyAsync(pre => pre.Empresa == empresa && pre.Pedido == numeroPedido && pre.ConceptoAdicional == concepto)
+                .AnyAsync(pre => pre.Empresa == empresa && pre.ConceptoAdicional == concepto)
                 .ConfigureAwait(false);
             if (yaEstaba)
             {

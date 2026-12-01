@@ -395,8 +395,10 @@ namespace NestoAPI.Infraestructure.Pagos.PagoAPlazos
                 {
                     return null;
                 }
+                // Medida 1 de los prepagos (01/12/26): por el concepto (lleva la referencia de la financiera) en cualquier pedido de la
+                // empresa: si el prepago siguió a las líneas a otro pedido, un reintento no lo duplica en el original.
                 Prepago prepago = await db.Prepagos
-                    .FirstOrDefaultAsync(p => p.Empresa == empresa && p.Pedido == pedido && p.ConceptoAdicional == concepto)
+                    .FirstOrDefaultAsync(p => p.Empresa == empresa && p.ConceptoAdicional == concepto)
                     .ConfigureAwait(false);
                 bool creado = prepago == null;
                 if (creado)
