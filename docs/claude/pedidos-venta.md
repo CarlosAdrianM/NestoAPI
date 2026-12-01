@@ -300,6 +300,11 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   la repone con el importe calculado. Endurecido: «ya lleva portes» (`GestorPortes.LlevaPortesVivos`) no cuenta la línea marcada como borrada en este PUT
   (antes dependía de que EF la quitase de la colección de la cabecera).
 - El lado NestoApp va en NestoApp#304.
+- **Ya guardado, nunca la foto del ChangeTracker** (ELMAH 30/11/26, dos uniones de pedidos desde NestoApp: «The object is in a detached state»).
+  `ChangeTracker.Entries()` toma la foto de las entradas al llamarlo; `lineasVivasTrasElPut` es una consulta perezosa sobre esa foto y tras el
+  SaveChanges las entradas borradas en el PUT (líneas movidas o quitadas, efectos…) quedan desprendidas: volver a recorrerla lanza. Pasaba en
+  cualquier PUT que borrase algo, no solo al unir (comprobado con EF 6.5.1 fuera de la BD). Ahora el correo toma las líneas guardadas de
+  `cabPedidoVta.LinPedidoVtas` (`ReglaEstadoLineasCorreo.AplicarLineasGuardadas`, que quita los portes que no quedan y copia la situación).
 - **El importe de los portes tampoco lo cambia un vendedor** (Carlos 30/11/26: «Sí, crea esa regla»). Quién: la MISMA regla que suprimirlos
   (`UsuarioPuedeSuprimirPortes`: Almacén y Compras sí; los demás no). En qué pedidos: `PedidosVentaController.DebeProtegerImportePortes`; fuera
   Reina y Alcobendas (sin portes), Glovo y canales externos (sus portes son suyos), igual que el bloque de portes automáticos.

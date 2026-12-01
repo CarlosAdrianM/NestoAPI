@@ -2797,6 +2797,9 @@ namespace NestoAPI.Controllers
             // NestoAPI#503: guardia final. Pase lo que pase arriba, entre las líneas editables del pedido
             // (activas y sin picking) no puede quedar PRESUPUESTO junto a PENDIENTE/EN_CURSO. Se mira el
             // ChangeTracker para incluir las líneas añadidas en este PUT y excluir las borradas.
+            // ¡Solo ANTES del guardado! ChangeTracker.Entries() toma la foto de las entradas al llamarlo (aquí) y la consulta perezosa
+            // la vuelve a recorrer en cada uso: tras el SaveChanges las entradas borradas quedan desprendidas y leerlas lanza «The object
+            // is in a detached state» (ELMAH 30/11/26, unir pedidos). Después del guardado, las líneas salen de cabPedidoVta.LinPedidoVtas.
             var lineasVivasTrasElPut = db.ChangeTracker.Entries<LinPedidoVta>()
                 .Where(e => e.State != EntityState.Deleted && e.State != EntityState.Detached)
                 .Select(e => e.Entity)
@@ -3097,9 +3100,10 @@ namespace NestoAPI.Controllers
             // con lo que mandó el cliente; sin nada por entregar, sin bloque de entrega. Nunca rompe el PUT.
             try
             {
-                // Pedido 932043 (30/11/26): los portes del correo, los que han quedado guardados (sin la línea vaciada que se ha sustituido)
-                _ = GestorPortes.QuitarLineasPortesQueNoQuedan(pedido.Lineas, lineasVivasTrasElPut.Select(l => l.Nº_Orden).ToList());
-                Infraestructure.PedidosVenta.ReglaEstadoLineasCorreo.CopiarSituacionGuardada(pedido.Lineas, cabPedidoVta.LinPedidoVtas);
+                // Pedido 932043 (30/11/26): los portes del correo, los que han quedado guardados (sin la línea vaciada que se ha sustituido).
+                // ELMAH 30/11/26 (unir pedidos): las líneas guardadas salen de la cabecera ya guardada, no de lineasVivasTrasElPut, cuya
+                // foto del ChangeTracker tiene las entradas borradas en este PUT, desprendidas tras el guardado.
+                Infraestructure.PedidosVenta.ReglaEstadoLineasCorreo.AplicarLineasGuardadas(pedido.Lineas, cabPedidoVta.LinPedidoVtas);
             }
             catch (Exception ex)
             {

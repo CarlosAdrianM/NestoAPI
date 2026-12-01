@@ -260,5 +260,38 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             LineaPedidoVentaDTO linea = Facturada(1, "17404", "NV26/012345", new DateTime(2026, 10, 28));
             Assert.IsNull(linea.CopiaParaPartir().SituacionGuardada);
         }
+
+        // ELMAH 30/11/26 (unir pedidos desde NestoApp): el PUT volvía a recorrer, ya guardado, la foto del ChangeTracker tomada antes
+        // del SaveChanges; las entradas borradas en ese PUT (líneas que se mueven o se quitan) quedan desprendidas y leerlas lanza
+        // «The object is in a detached state». Ahora las líneas guardadas salen de la cabecera ya guardada (cabPedidoVta.LinPedidoVtas).
+        [TestMethod]
+        public void AplicarLineasGuardadas_UnirPedidos_UsaLasLineasDeLaCabeceraGuardada()
+        {
+            var cabecera = new CabPedidoVta { Empresa = "1", Número = 932100 };
+            cabecera.LinPedidoVtas.Add(new LinPedidoVta { Empresa = "1", Número = 932100, Nº_Orden = 5, Estado = Constantes.EstadosLineaVenta.PENDIENTE });
+            cabecera.LinPedidoVtas.Add(new LinPedidoVta { Empresa = "1", Número = 932100, Nº_Orden = 9, Estado = Constantes.EstadosLineaVenta.EN_CURSO });
+            LineaPedidoVentaDTO producto = Linea(5, "17404", Constantes.EstadosLineaVenta.PENDIENTE, new DateTime(2026, 11, 30));
+            LineaPedidoVentaDTO movida = Linea(9, "40123", Constantes.EstadosLineaVenta.PENDIENTE, new DateTime(2026, 11, 30));
+            var portesQueYaNoEsta = new LineaPedidoVentaDTO { id = 7, tipoLinea = Constantes.TiposLineaVenta.CUENTA_CONTABLE, Producto = "62400002",
+                texto = "Portes", Cantidad = 1, PrecioUnitario = 5 };
+            var lineasCorreo = new List<LineaPedidoVentaDTO> { producto, movida, portesQueYaNoEsta };
+
+            ReglaEstadoLineasCorreo.AplicarLineasGuardadas(lineasCorreo, cabecera.LinPedidoVtas);
+
+            CollectionAssert.AreEqual(new[] { producto, movida }, lineasCorreo, "Los portes borrados en el PUT no salen en el correo");
+            Assert.AreEqual((short)Constantes.EstadosLineaVenta.EN_CURSO, movida.SituacionGuardada.Estado);
+            Assert.AreEqual((short)Constantes.EstadosLineaVenta.PENDIENTE, producto.SituacionGuardada.Estado);
+        }
+
+        [TestMethod]
+        public void AplicarLineasGuardadas_SinLineasGuardadasONulas_NoFalla()
+        {
+            var lineasCorreo = new List<LineaPedidoVentaDTO> { Linea(5, "17404", Constantes.EstadosLineaVenta.PENDIENTE, new DateTime(2026, 11, 30)) };
+            ReglaEstadoLineasCorreo.AplicarLineasGuardadas(lineasCorreo, null);
+            ReglaEstadoLineasCorreo.AplicarLineasGuardadas(lineasCorreo, new LinPedidoVta[] { null });
+            ReglaEstadoLineasCorreo.AplicarLineasGuardadas(null, new List<LinPedidoVta>());
+            Assert.AreEqual(1, lineasCorreo.Count);
+            Assert.IsNull(lineasCorreo[0].SituacionGuardada);
+        }
     }
 }

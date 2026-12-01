@@ -179,6 +179,19 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 $"{lineasTexto} «{PENDIENTE_DE_ENTREGAR}».";
         }
 
+        /// <summary>
+        /// El PUT, ya guardado: deja las líneas del correo como han quedado en la BD. Quita los portes que ya no están (pedido 932043,
+        /// <see cref="GestorPortes.QuitarLineasPortesQueNoQuedan"/>) y copia a cada línea su situación guardada. Las líneas guardadas
+        /// son las de la cabecera tras el SaveChanges (ELMAH 30/11/26: recorrer otra vez la foto del ChangeTracker tomada antes del
+        /// guardado lanzaba «The object is in a detached state» si el PUT había borrado algo, p. ej. al unir pedidos).
+        /// </summary>
+        public static void AplicarLineasGuardadas(ICollection<LineaPedidoVentaDTO> lineasCorreo, IEnumerable<LinPedidoVta> lineasGuardadas)
+        {
+            List<LinPedidoVta> guardadas = (lineasGuardadas ?? Enumerable.Empty<LinPedidoVta>()).Where(l => l != null).ToList();
+            _ = GestorPortes.QuitarLineasPortesQueNoQuedan(lineasCorreo, guardadas.Select(l => l.Nº_Orden).ToList());
+            CopiarSituacionGuardada(lineasCorreo, guardadas);
+        }
+
         /// <summary>El PUT: copia a cada línea del correo (por Nº de orden) cómo ha quedado en la BD. Las nuevas (id 0) no se tocan.</summary>
         public static void CopiarSituacionGuardada(IEnumerable<LineaPedidoVentaDTO> lineasCorreo, IEnumerable<LinPedidoVta> lineasGuardadas)
         {
