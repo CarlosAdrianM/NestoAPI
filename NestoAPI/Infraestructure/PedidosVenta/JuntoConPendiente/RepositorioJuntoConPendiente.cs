@@ -37,6 +37,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         bool ModoAdmitido();
         /// <summary>Lo pendiente (sin filtrar por la regla) de esos clientes en esa empresa, en UNA consulta. Nunca null.</summary>
         List<PendienteDelCliente> LeerPendientes(string empresa, IEnumerable<ClaveClienteContacto> claves);
+        /// <summary>
+        /// Lo mismo que <see cref="LeerPendientes"/>, pero SIN bloqueos compartidos (READ UNCOMMITTED): solo para OFRECER el modo 6
+        /// (ModoServicioSugerido y OpcionesModos), que es orientativo. Interbloqueo del 30/11/26 (1205 en OpcionesModos): una lectura
+        /// informativa no debe poder ser víctima de un interbloqueo. Lo que DECIDE (guardar, portes, picking, fecha, avisos) usa la normal.
+        /// </summary>
+        List<PendienteDelCliente> LeerPendientesSinBloqueos(string empresa, IEnumerable<ClaveClienteContacto> claves);
         /// <summary>Los pedidos vivos en modo 6 que entraron en él antes de <paramref name="limite"/> y aún no se han avisado.</summary>
         List<PedidoEsperandoJunto> LeerEsperandoSinAvisar(DateTime limite);
         /// <summary>Apunta el aviso (una sola vez por pedido). True si lo ha apuntado ESTA llamada.</summary>
@@ -142,6 +148,12 @@ WHERE c.ModoServicio = 6 AND c.ServirJunto = 1
         }
 
         public List<PendienteDelCliente> LeerPendientes(string empresa, IEnumerable<ClaveClienteContacto> claves)
+            => Leer(empresa, claves, sinBloqueos: false);
+
+        public List<PendienteDelCliente> LeerPendientesSinBloqueos(string empresa, IEnumerable<ClaveClienteContacto> claves)
+            => Leer(empresa, claves, sinBloqueos: true);
+
+        private List<PendienteDelCliente> Leer(string empresa, IEnumerable<ClaveClienteContacto> claves, bool sinBloqueos)
         {
             List<string> clientes = (claves ?? Enumerable.Empty<ClaveClienteContacto>())
                 .Where(c => c != null && !string.IsNullOrWhiteSpace(c.Cliente))
@@ -153,33 +165,68 @@ WHERE c.ModoServicio = 6 AND c.ServirJunto = 1
             {
                 return new List<PendienteDelCliente>();
             }
+            if (!sinBloqueos)
+            {
+                using (NVEntities db = crearContexto())
+                {
+                    return Agrupar(empresaLimpia, LeerFilas(db, empresaLimpia, clientes));
+                }
+            }
+            // Fuera de cualquier transacción ambiente y con READ UNCOMMITTED en la conexión (como LectorRepartoStock.SinBloqueos).
+            using (new System.Transactions.TransactionScope(System.Transactions.TransactionScopeOption.Suppress))
             using (NVEntities db = crearContexto())
             {
-                var filas = db.LinPedidoVtas.AsNoTracking()
-                    .Where(l => l.Empresa == empresaLimpia && clientes.Contains(l.Nº_Cliente)
-                        && l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO)
-                    .Select(l => new FilaPendiente
+                System.Data.Common.DbConnection conexion = db.Database.Connection;
+                conexion.Open();
+                try
+                {
+                    _ = db.Database.ExecuteSqlCommand(TransactionalBehavior.DoNotEnsureTransaction, "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED");
+                    return Agrupar(empresaLimpia, LeerFilas(db, empresaLimpia, clientes));
+                }
+                finally
+                {
+                    // La conexión vuelve al pool: que no se lleve el nivel de aislamiento a quien la coja después.
+                    try
                     {
-                        Pedido = l.Número,
-                        TipoLinea = l.TipoLinea,
-                        Producto = l.Producto,
-                        Texto = l.Texto,
-                        Cantidad = l.Cantidad,
-                        Recoger = l.Recoger,
-                        FechaEntrega = l.Fecha_Entrega,
-                        BaseImponible = l.Base_Imponible,
-                        Picking = l.Picking,
-                        Almacen = l.Almacén,
-                        Estado = l.Estado,
-                        Cliente = l.CabPedidoVta.Nº_Cliente,
-                        Contacto = l.CabPedidoVta.Contacto,
-                        NotaEntrega = l.CabPedidoVta.NotaEntrega,
-                        ModoServicio = l.CabPedidoVta.ModoServicio,
-                        ServirJunto = l.CabPedidoVta.ServirJunto
-                    })
-                    .ToList();
-                return Agrupar(empresaLimpia, filas);
+                        if (conexion.State == System.Data.ConnectionState.Open)
+                        {
+                            _ = db.Database.ExecuteSqlCommand(TransactionalBehavior.DoNotEnsureTransaction, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+                        }
+                    }
+                    catch
+                    {
+                        // Si falla, la conexión se cierra igual; no tapa el error de la lectura.
+                    }
+                    conexion.Close();
+                }
             }
+        }
+
+        private static List<FilaPendiente> LeerFilas(NVEntities db, string empresaLimpia, List<string> clientes)
+        {
+            return db.LinPedidoVtas.AsNoTracking()
+                .Where(l => l.Empresa == empresaLimpia && clientes.Contains(l.Nº_Cliente)
+                    && l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO)
+                .Select(l => new FilaPendiente
+                {
+                    Pedido = l.Número,
+                    TipoLinea = l.TipoLinea,
+                    Producto = l.Producto,
+                    Texto = l.Texto,
+                    Cantidad = l.Cantidad,
+                    Recoger = l.Recoger,
+                    FechaEntrega = l.Fecha_Entrega,
+                    BaseImponible = l.Base_Imponible,
+                    Picking = l.Picking,
+                    Almacen = l.Almacén,
+                    Estado = l.Estado,
+                    Cliente = l.CabPedidoVta.Nº_Cliente,
+                    Contacto = l.CabPedidoVta.Contacto,
+                    NotaEntrega = l.CabPedidoVta.NotaEntrega,
+                    ModoServicio = l.CabPedidoVta.ModoServicio,
+                    ServirJunto = l.CabPedidoVta.ServirJunto
+                })
+                .ToList();
         }
 
         /// <summary>Una fila de la lectura (línea + su cabecera).</summary>

@@ -340,3 +340,19 @@ Related files:
 - Facturar rutas: su comprobación previa (`PuedeFacturarPedido`) usa el mismo texto (`GestorFacturacionRutas.MotivoFacturaPendiente`, ya no
   «MantenerJunto=1 y hay N línea(s)»; si lo que falta es el P.O. que exige el cliente o es otro pedido de la misma P.O., lo dice así). Si llega por
   CrearFactura, `DetectarSeveridad` trata la `NestoBusinessException` con `IsWarning` como Warning (no va a ELMAH como Error).
+
+### Interbloqueo al crear líneas de contabilidad (ELMAH 30/11/26)
+- `ContabilidadService.CrearLineas(List)` y `CrearLineasYContabilizarDiario(List)` abren su contexto (y su transacción) en cada intento y se
+  reintentan 3 veces ante un 1205 (#273), ahora con espera al azar (`aleatorio`, como #646). Agotados los intentos, `ReintentarSiDeadlockYDecirlo`
+  lanza «No se ha podido contabilizar: otro proceso estaba usando las mismas tablas… (interbloqueo); diario X de la empresa Y (n líneas, asiento,
+  usuario, fecha, primera cuenta)…» con el 1205 dentro; el error de `CrearLineas(db, …)` también dice qué se contabilizaba (`DescribirLineas`).
+- Los overloads con `NVEntities` NO reintentan: la transacción es del llamador (cierre de caja y cobro de deuda del reparto, señal de evento en
+  caja, tramitar/pagar/modificar reembolsos y el reembolso al entregar, recepción de compras, remesas). El reintento, si hace falta, va en él.
+
+### Resumen de ventas con un año entero: tiempo de espera propio (ELMAH 30/11/26)
+- `prdInformeResumenVentas` (GET api/Informes/ResumenVentas y …/Pdf) con 01/01-30/11/2026 agotó los 30 s de EF (500); repetida, 5,5 s.
+  `InformesService.LeerResumenVentasAsync` le da 120 s (`TIEMPO_ESPERA_RESUMEN_VENTAS`, `ConTiempoDeEsperaAsync` lo restaura después; no
+  baja uno mayor). Si aun así se agota (`EsTiempoDeEspera`: SqlException -2 o Win32Exception 258), el controlador da 503 «El informe está
+  tardando más de lo normal: vuelva a pedirlo en un momento o acorte el periodo.» (NestoBusinessException con RegistrarEnLog).
+- Mismo riesgo, sin tocar: DetalleRapports (prdInformeRapportEstado9), extracto contable, facturación de tienda anual, altas y bajas y
+  pérdida desconocida (rangos largos con los 30 s por defecto).

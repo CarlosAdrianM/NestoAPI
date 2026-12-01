@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Web.Http;
 using System.Web.Http.Description;
 using NestoAPI.Infraestructure;
+using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.Informes;
 using NestoAPI.Infraestructure.PedidosCompra;
 using NestoAPI.Infrastructure;
@@ -508,11 +509,31 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(List<ResumenVentasDTO>))]
         public async Task<IHttpActionResult> GetResumenVentas(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
         {
-            List<ResumenVentasDTO> lista = await _servicio
-                .LeerResumenVentasAsync(fechaDesde, fechaHasta, soloFacturas)
-                .ConfigureAwait(false);
+            List<ResumenVentasDTO> lista = await LeerResumenVentasAsync(fechaDesde, fechaHasta, soloFacturas).ConfigureAwait(false);
 
             return Ok(lista);
+        }
+
+        internal const string MENSAJE_INFORME_TARDA = "El informe está tardando más de lo normal: vuelva a pedirlo en un momento o acorte el periodo.";
+
+        /// <summary>
+        /// ELMAH 30/11/26: con un año entero el procedimiento agotó el tiempo de espera y Nesto recibió un 500 pelado. Ahora, ante un
+        /// tiempo de espera, un 503 con un mensaje para el usuario (va a ELMAH igual, con el error de SQL dentro).
+        /// </summary>
+        private async Task<List<ResumenVentasDTO>> LeerResumenVentasAsync(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
+        {
+            try
+            {
+                return await _servicio.LeerResumenVentasAsync(fechaDesde, fechaHasta, soloFacturas).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (InformesService.EsTiempoDeEspera(ex))
+            {
+                throw new NestoBusinessException(MENSAJE_INFORME_TARDA, ex)
+                {
+                    StatusCode = HttpStatusCode.ServiceUnavailable,
+                    RegistrarEnLog = true
+                };
+            }
         }
 
         /// <summary>
@@ -523,9 +544,7 @@ namespace NestoAPI.Controllers
         [Route("api/Informes/ResumenVentas/Pdf")]
         public async Task<HttpResponseMessage> GetResumenVentasPdf(DateTime fechaDesde, DateTime fechaHasta, bool soloFacturas)
         {
-            List<ResumenVentasDTO> datos = await _servicio
-                .LeerResumenVentasAsync(fechaDesde, fechaHasta, soloFacturas)
-                .ConfigureAwait(false);
+            List<ResumenVentasDTO> datos = await LeerResumenVentasAsync(fechaDesde, fechaHasta, soloFacturas).ConfigureAwait(false);
 
             GeneradorPdfResumenVentas generador = new GeneradorPdfResumenVentas();
             HttpResponseMessage result = new HttpResponseMessage(HttpStatusCode.OK)

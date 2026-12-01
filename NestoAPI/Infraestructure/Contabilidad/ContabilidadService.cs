@@ -293,9 +293,33 @@ namespace NestoAPI.Infraestructure.Contabilidad
             }
             catch (Exception ex)
             {
-                throw new Exception("No se ha podido contabilizar el diario", ex);
+                // ELMAH 30/11/26 (1205 a las 16:36, sin usuario): que el error diga QUÉ se estaba contabilizando.
+                throw new Exception("No se ha podido contabilizar el " + DescribirLineas(lineas), ex);
             }
 
+        }
+
+        /// <summary>
+        /// Qué se estaba contabilizando, para los errores de ELMAH: diario, empresa, número de líneas, asiento, usuario, fecha y primera
+        /// cuenta (si hay varios valores, todos). «diario _Reembolsos de la empresa 1 (2 líneas, asiento ?, usuario …)».
+        /// </summary>
+        internal static string DescribirLineas(List<PreContabilidad> lineas)
+        {
+            List<PreContabilidad> todas = (lineas ?? new List<PreContabilidad>()).Where(l => l != null).ToList();
+            if (!todas.Any())
+            {
+                return "diario (sin líneas)";
+            }
+            string Valores(Func<PreContabilidad, string> campo)
+            {
+                List<string> distintos = todas.Select(l => campo(l)?.Trim()).Where(v => !string.IsNullOrEmpty(v))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                return distintos.Any() ? string.Join(", ", distintos) : "?";
+            }
+            string asientos = Valores(l => l.Asiento?.ToString());
+            return $"diario {Valores(l => l.Diario)} de la empresa {Valores(l => l.Empresa)} " +
+                $"({todas.Count} {(todas.Count == 1 ? "línea" : "líneas")}, asiento {asientos}, usuario {Valores(l => l.Usuario)}, " +
+                $"fecha {Valores(l => l.Fecha.ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture))}, primera cuenta {todas[0].Nº_Cuenta?.Trim()})";
         }
 
         /// <summary>
@@ -311,14 +335,46 @@ namespace NestoAPI.Infraestructure.Contabilidad
 
         public async Task<int> CrearLineas(List<PreContabilidad> lineas)
         {
-            return await ReintentarSiDeadlock(async () =>
+            return await ReintentarSiDeadlockYDecirlo(async () =>
             {
                 using (NVEntities db = new NVEntities())
                 {
                     return await CrearLineas(db, lineas);
                 }
-            }).ConfigureAwait(false);
+            }, () => DescribirLineas(lineas)).ConfigureAwait(false);
         }
+
+        /// <summary>
+        /// ELMAH 30/11/26: el reintento de siempre (#273) y, si SQL Server la sigue eligiendo víctima en todos los intentos, un error
+        /// que lo dice (el 1205 sigue dentro: EsVictimaDeDeadlock y el diagnóstico de GlobalExceptionFilter lo siguen viendo).
+        /// Cualquier otro error sale tal cual, sin reintentar.
+        /// </summary>
+        /// <param name="queSeHacia">Qué se estaba haciendo (diario, empresa, usuario…), para el texto del error.</param>
+        internal static async Task<T> ReintentarSiDeadlockYDecirlo<T>(Func<Task<T>> operacion, Func<string> queSeHacia = null,
+            int maxIntentos = INTENTOS_DEADLOCK, int retrasoBaseMs = 200)
+        {
+            try
+            {
+                return await ReintentarSiDeadlock(operacion, maxIntentos, retrasoBaseMs).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (EsVictimaDeDeadlock(ex))
+            {
+                string que = null;
+                try
+                {
+                    que = queSeHacia?.Invoke();
+                }
+                catch
+                {
+                    // Describir nunca tapa el error de verdad.
+                }
+                throw new Exception($"No se ha podido contabilizar: otro proceso estaba usando las mismas tablas y SQL Server ha interrumpido " +
+                    $"la operación {maxIntentos} veces seguidas (interbloqueo){(string.IsNullOrWhiteSpace(que) ? "" : $"; {que}")}. " +
+                    $"Vuelva a intentarlo en un momento. Detalle: {ex.Message}", ex);
+            }
+        }
+
+        internal const int INTENTOS_DEADLOCK = 3;
 
         // Issue #273: los apuntes concurrentes (Cajas/TPV/Bancos) deadlockean con la contabilización
         // (víctima 1205, ~10 casos entre el 29/06 y el 09/07). Un deadlock es transitorio por
@@ -328,9 +384,10 @@ namespace NestoAPI.Infraestructure.Contabilidad
         // que recibe el NVEntities: ahí la transacción es del llamante y el reintento le corresponde.
         // #288 punto 2: la implementación vive ahora en la policy Polly compartida ReintentosSql
         // (segundo caso: GestorClientes.ObtenerClientes); aquí se delega para conservar la firma.
+        // ELMAH 30/11/26: con espera al azar (como #646), para que dos apuntes que han chocado no vuelvan a chocar a la vez.
         internal static Task<T> ReintentarSiDeadlock<T>(Func<Task<T>> operacion, int maxIntentos = 3, int retrasoBaseMs = 200)
         {
-            return ReintentosSql.ReintentarSiDeadlockAsync(operacion, maxIntentos, retrasoBaseMs);
+            return ReintentosSql.ReintentarSiDeadlockAsync(operacion, maxIntentos, retrasoBaseMs, aleatorio: true);
         }
 
         // ¿Hay un SqlException 1205 (elegido como víctima de interbloqueo) en la cadena?
@@ -343,7 +400,7 @@ namespace NestoAPI.Infraestructure.Contabilidad
         {
             // Issue #273: reintento ante deadlock de la operación COMPLETA (transacción nueva en cada
             // intento; la víctima se revierte entera, no queda nada a medias).
-            return await ReintentarSiDeadlock(() => CrearLineasYContabilizarDiarioUnaVez(lineas)).ConfigureAwait(false);
+            return await ReintentarSiDeadlockYDecirlo(() => CrearLineasYContabilizarDiarioUnaVez(lineas), () => DescribirLineas(lineas)).ConfigureAwait(false);
         }
 
         private async Task<int> CrearLineasYContabilizarDiarioUnaVez(List<PreContabilidad> lineas)

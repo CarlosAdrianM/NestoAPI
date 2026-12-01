@@ -29,20 +29,27 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         /// <summary>Con lo que se juntaría ese pedido (o el que se está montando: <paramref name="pedido"/> 0). Lanza si falla la lectura.</summary>
         public List<PendienteDelCliente> ConLoQueSeJunta(string empresa, int pedido, string cliente, string contacto)
+            => ConLoQueSeJunta(empresa, pedido, cliente, contacto, sinBloqueos: false);
+
+        /// <param name="sinBloqueos">Solo para OFRECER el 6 (orientativo): lectura sin bloqueos compartidos (interbloqueo del 30/11/26).</param>
+        private List<PendienteDelCliente> ConLoQueSeJunta(string empresa, int pedido, string cliente, string contacto, bool sinBloqueos)
         {
             if (string.IsNullOrWhiteSpace(cliente))
             {
                 return new List<PendienteDelCliente>();
             }
             string empresaLimpia = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
-            List<PendienteDelCliente> pendientes = repositorio.LeerPendientes(empresaLimpia,
-                new[] { new ClaveClienteContacto { Cliente = cliente.Trim(), Contacto = contacto?.Trim() } });
+            var claves = new[] { new ClaveClienteContacto { Cliente = cliente.Trim(), Contacto = contacto?.Trim() } };
+            List<PendienteDelCliente> pendientes = sinBloqueos
+                ? repositorio.LeerPendientesSinBloqueos(empresaLimpia, claves)
+                : repositorio.LeerPendientes(empresaLimpia, claves);
             return ReglaJuntoConPendiente.ConLoQueSeJunta(pendientes, empresaLimpia, pedido, cliente, contacto);
         }
 
         /// <summary>
         /// Decisión 2: la sugerencia con el modo 6 añadido si el contacto tiene algo con lo que juntarse (o el pedido ya está en 6). Sin el
-        /// script, o si falla la lectura, la sugerencia tal cual (nunca lanza).
+        /// script, o si falla la lectura, la sugerencia tal cual (nunca lanza). La lectura es SIN bloqueos (es solo una oferta: al guardar,
+        /// <see cref="MotivoAlEntrar"/> vuelve a leer con la normal); interbloqueo 1205 del 30/11/26 en OpcionesModos.
         /// </summary>
         /// <param name="yaEstaEnModo6">El pedido (guardado o el que manda el cliente) ya está en modo 6.</param>
         public SugeridorModoServicio.Sugerencia Ofrecer(SugeridorModoServicio.Sugerencia sugerencia, PedidoVentaDTO pedido, bool yaEstaEnModo6)
@@ -57,7 +64,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 {
                     return sugerencia;
                 }
-                List<PendienteDelCliente> conLoQueSeJunta = ConLoQueSeJunta(pedido.empresa, pedido.numero, pedido.cliente, pedido.contacto);
+                List<PendienteDelCliente> conLoQueSeJunta = ConLoQueSeJunta(pedido.empresa, pedido.numero, pedido.cliente, pedido.contacto, sinBloqueos: true);
                 ModoServicioPermitidoDTO opcion = ReglaJuntoConPendiente.Opcion(conLoQueSeJunta, yaEstaEnModo6, TipoAlmacen(pedido));
                 return ReglaJuntoConPendiente.ConModoJunto(sugerencia, opcion);
             }

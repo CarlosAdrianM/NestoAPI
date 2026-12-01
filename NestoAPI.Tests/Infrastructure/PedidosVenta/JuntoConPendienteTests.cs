@@ -294,8 +294,13 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             A.CallTo(() => repositorio.ModoAdmitido()).Returns(true);
             A.CallTo(() => repositorio.LeerPendientes(A<string>._, A<IEnumerable<ClaveClienteContacto>>._))
                 .Returns(new List<PendienteDelCliente> { JuntoConPendienteTests.Nota() });
-            servicio = new ServicioJuntoConPendiente(repositorio, _ => { });
+            A.CallTo(() => repositorio.LeerPendientesSinBloqueos(A<string>._, A<IEnumerable<ClaveClienteContacto>>._))
+                .Returns(new List<PendienteDelCliente> { JuntoConPendienteTests.Nota() });
+            registrados = new List<Exception>();
+            servicio = new ServicioJuntoConPendiente(repositorio, registrados.Add);
         }
+
+        private List<Exception> registrados;
 
         private static PedidoVentaDTO Pedido(byte? modo = null, int numero = 0) => new PedidoVentaDTO
         {
@@ -337,12 +342,13 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
 
             Assert.IsFalse(s.Modos.Any(m => m.Modo == S.JUNTO_CON_LO_PENDIENTE));
             A.CallTo(() => repositorio.LeerPendientes(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).MustNotHaveHappened();
+            A.CallTo(() => repositorio.LeerPendientesSinBloqueos(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
         public void Ofrecer_SinNadaPendiente_NoSale()
         {
-            A.CallTo(() => repositorio.LeerPendientes(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).Returns(new List<PendienteDelCliente>());
+            A.CallTo(() => repositorio.LeerPendientesSinBloqueos(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).Returns(new List<PendienteDelCliente>());
 
             Assert.IsFalse(servicio.Ofrecer(Sugerencia(), Pedido(), false).Modos.Any(m => m.Modo == S.JUNTO_CON_LO_PENDIENTE));
         }
@@ -350,10 +356,42 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
         [TestMethod]
         public void Ofrecer_SiFallaLaLectura_LaSugerenciaDeSiempre()
         {
-            A.CallTo(() => repositorio.LeerPendientes(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).Throws(new Exception("BD caída"));
+            A.CallTo(() => repositorio.LeerPendientesSinBloqueos(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).Throws(new Exception("BD caída"));
             SugeridorModoServicio.Sugerencia original = Sugerencia();
 
             Assert.AreSame(original, servicio.Ofrecer(original, Pedido(), false));
+        }
+
+        /// <summary>
+        /// ELMAH 30/11/26: POST api/PedidosVenta/OpcionesModos, SqlException 1205 (víctima de un interbloqueo) en LeerPendientes. Ofrecer
+        /// el 6 es orientativo: se lee SIN bloqueos y, si aun así falla, las opciones de siempre (sin el 6) y una línea en ELMAH.
+        /// </summary>
+        [TestMethod]
+        public void Ofrecer_LeeSinBloqueos_YSiEsVictimaDeUnInterbloqueo_NoRompeYSeApunta()
+        {
+            A.CallTo(() => repositorio.LeerPendientesSinBloqueos(A<string>._, A<IEnumerable<ClaveClienteContacto>>._))
+                .Throws(new Exception("envuelta", SqlExceptionsDePrueba.Crear(1205)));
+            SugeridorModoServicio.Sugerencia original = Sugerencia();
+
+            SugeridorModoServicio.Sugerencia s = servicio.Ofrecer(original, Pedido(), false);
+
+            Assert.AreSame(original, s);
+            Assert.IsFalse(s.Modos.Any(m => m.Modo == S.JUNTO_CON_LO_PENDIENTE), "El 6 no se ofrece");
+            Assert.AreEqual(1, registrados.Count, "Se apunta en ELMAH");
+            StringAssert.Contains(registrados[0].Message, "para ofrecer el modo 6");
+            Assert.IsTrue(ReintentosSql.EsVictimaDeDeadlock(registrados[0]), "Con el 1205 dentro, para el diagnóstico");
+            A.CallTo(() => repositorio.LeerPendientes(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).MustNotHaveHappened();
+        }
+
+        /// <summary>La lectura sin bloqueos es solo para OFRECER: al guardar (entrar en el 6 y portes) se lee con la normal.</summary>
+        [TestMethod]
+        public void AlGuardar_SeLeeConLaLecturaNormal_NuncaSinBloqueos()
+        {
+            Assert.IsNull(servicio.MotivoAlEntrar(Pedido(S.JUNTO_CON_LO_PENDIENTE), S.JUNTO_CON_LO_PENDIENTE, S.TODO_JUNTO));
+            Assert.AreEqual((40M, false), servicio.PortesDeLoPendiente(Pedido(S.JUNTO_CON_LO_PENDIENTE)));
+
+            A.CallTo(() => repositorio.LeerPendientes(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).MustHaveHappenedTwiceExactly();
+            A.CallTo(() => repositorio.LeerPendientesSinBloqueos(A<string>._, A<IEnumerable<ClaveClienteContacto>>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
