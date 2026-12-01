@@ -326,3 +326,11 @@ Related files:
   lista vacía = 400. Sin `GruposConfirmados`, como antes.
 - Respuesta (aditivo): `Facturas/Saltados/Errores` llevan `Contacto` y `Clave`; `Avisos`. Nesto 1.10.69.0 sigue funcionando sin cambios (con el
   nuevo defecto). Pendiente la gemela de Nesto (previa en «Facturar fin de mes», casilla en la ficha, lista de excluidos).
+
+### Interbloqueo al crear líneas de contabilidad (ELMAH 30/11/26)
+- `ContabilidadService.CrearLineas(List)` y `CrearLineasYContabilizarDiario(List)` abren su contexto (y su transacción) en cada intento y se
+  reintentan 3 veces ante un 1205 (#273), ahora con espera al azar (`aleatorio`, como #646). Agotados los intentos, `ReintentarSiDeadlockYDecirlo`
+  lanza «No se ha podido contabilizar: otro proceso estaba usando las mismas tablas… (interbloqueo); diario X de la empresa Y (n líneas, asiento,
+  usuario, fecha, primera cuenta)…» con el 1205 dentro; el error de `CrearLineas(db, …)` también dice qué se contabilizaba (`DescribirLineas`).
+- Los overloads con `NVEntities` NO reintentan: la transacción es del llamador (cierre de caja y cobro de deuda del reparto, señal de evento en
+  caja, tramitar/pagar/modificar reembolsos y el reembolso al entregar, recepción de compras, remesas). El reintento, si hace falta, va en él.

@@ -159,6 +159,86 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual("Error al contabilizar el diario", mensaje);
         }
 
+        // ----- ELMAH 30/11/26: 1205 en CrearLineas a las 16:36, sin usuario; el error no decía qué se contabilizaba -----
+
+        [TestMethod]
+        public async Task ReintentarSiDeadlockYDecirlo_Con1205SeReintenta_YSaleBienAlTercero()
+        {
+            int intentos = 0;
+            int resultado = await ContabilidadService.ReintentarSiDeadlockYDecirlo(() =>
+            {
+                intentos++;
+                if (intentos < 3)
+                {
+                    throw new Exception("No se ha podido contabilizar el diario", CrearSqlException(SQL_DEADLOCK_VICTIM));
+                }
+                return Task.FromResult(7);
+            }, () => "diario _Reembolsos", retrasoBaseMs: 0);
+
+            Assert.AreEqual(7, resultado);
+            Assert.AreEqual(3, intentos);
+        }
+
+        [TestMethod]
+        public async Task ReintentarSiDeadlockYDecirlo_OtroError_NoSeReintentaNiSeEnvuelve()
+        {
+            int intentos = 0;
+            var original = new Exception("PK duplicada", CrearSqlException(2627));
+            Exception lanzada = await Assert.ThrowsExceptionAsync<Exception>(() => ContabilidadService.ReintentarSiDeadlockYDecirlo<int>(() =>
+            {
+                intentos++;
+                throw original;
+            }, () => "diario _Reembolsos", retrasoBaseMs: 0));
+
+            Assert.AreEqual(1, intentos);
+            Assert.AreSame(original, lanzada);
+        }
+
+        [TestMethod]
+        public async Task ReintentarSiDeadlockYDecirlo_SeRindeAlTercero_YDiceQueSeContabilizaba()
+        {
+            int intentos = 0;
+            Exception lanzada = await Assert.ThrowsExceptionAsync<Exception>(() => ContabilidadService.ReintentarSiDeadlockYDecirlo<int>(() =>
+            {
+                intentos++;
+                throw new Exception("No se ha podido contabilizar el diario", CrearSqlException(SQL_DEADLOCK_VICTIM));
+            }, () => "diario _Reembolsos de la empresa 1", retrasoBaseMs: 0));
+
+            Assert.AreEqual(ContabilidadService.INTENTOS_DEADLOCK, intentos);
+            Assert.AreEqual(3, intentos);
+            StringAssert.Contains(lanzada.Message, "3 veces seguidas (interbloqueo)");
+            StringAssert.Contains(lanzada.Message, "diario _Reembolsos de la empresa 1");
+            StringAssert.Contains(lanzada.Message, "Vuelva a intentarlo en un momento.");
+            Assert.IsTrue(ContabilidadService.EsVictimaDeDeadlock(lanzada), "El 1205 sigue en la cadena (diagnóstico de GlobalExceptionFilter)");
+        }
+
+        [TestMethod]
+        public async Task ReintentarSiDeadlockYDecirlo_SiDescribirFalla_NoTapaElError()
+        {
+            Exception lanzada = await Assert.ThrowsExceptionAsync<Exception>(() => ContabilidadService.ReintentarSiDeadlockYDecirlo<int>(
+                () => throw new Exception("x", CrearSqlException(SQL_DEADLOCK_VICTIM)),
+                () => throw new InvalidOperationException("al describir"), retrasoBaseMs: 0));
+
+            Assert.IsTrue(ContabilidadService.EsVictimaDeDeadlock(lanzada));
+            StringAssert.Contains(lanzada.Message, "(interbloqueo)");
+        }
+
+        [TestMethod]
+        public void DescribirLineas_DiceDiarioEmpresaAsientoUsuarioFechaYCuenta()
+        {
+            var lineas = new System.Collections.Generic.List<NestoAPI.Models.PreContabilidad>
+            {
+                new NestoAPI.Models.PreContabilidad { Empresa = "1  ", Diario = "_Reembolsos", Usuario = "Carlos", Fecha = new DateTime(2026, 11, 30), Nº_Cuenta = "4300001   ", Asiento = 1 },
+                new NestoAPI.Models.PreContabilidad { Empresa = "1", Diario = "_Reembolsos", Usuario = "Carlos", Fecha = new DateTime(2026, 11, 30), Nº_Cuenta = "57200001", Asiento = 2 }
+            };
+
+            Assert.AreEqual("diario _Reembolsos de la empresa 1 (2 líneas, asiento 1, 2, usuario Carlos, fecha 30/11/2026, primera cuenta 4300001)",
+                ContabilidadService.DescribirLineas(lineas));
+            Assert.AreEqual("diario (sin líneas)", ContabilidadService.DescribirLineas(null));
+            StringAssert.Contains(ContabilidadService.DescribirLineas(new System.Collections.Generic.List<NestoAPI.Models.PreContabilidad>
+                { new NestoAPI.Models.PreContabilidad { Fecha = new DateTime(2026, 11, 30) } }), "diario ? de la empresa ? (1 línea, asiento ?, usuario ?");
+        }
+
         /// <summary>
         /// SqlException no tiene constructor público: se fabrica por reflection (SqlError interno +
         /// SqlErrorCollection interna + SqlException.CreateException), truco estándar para tests.
