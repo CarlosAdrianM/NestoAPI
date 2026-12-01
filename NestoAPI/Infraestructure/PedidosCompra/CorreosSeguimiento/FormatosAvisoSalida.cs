@@ -188,7 +188,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         // del pedido». No trae número de seguimiento (el enlace «Tracking» es su portal b2b) ni nuestro número: se enlaza con la
         // confirmación del mismo pedido por la fecha de la compra.
         private static readonly Regex HaSalido = new Regex(@"ha\s+salido\s+de\s+nuestro\s+almac[eé]n", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly Regex AlbaranSalida = new Regex(@"(?<![\p{L}\p{N}])WK\s*[/\-]\s*OUT\s*[/\-]\s*\d{3,10}(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // 01/12/26 (correo real «Albarán AM/OUT/09117», que no se guardó): el prefijo del albarán es el del almacén de Weelko que lo saca
+        // (WK, AM…): vale cualquier prefijo de 2 a 4 letras delante de /OUT/. Lo que lo hace suyo sigue siendo la frase «ha salido de
+        // nuestro almacén» junto con ese albarán.
+        private static readonly Regex AlbaranSalida = new Regex(@"(?<![\p{L}\p{N}])[A-Z]{2,4}\s*[/\-]\s*OUT\s*[/\-]\s*\d{3,10}(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex FechaDeLaCompra = new Regex(
             @"fecha\s+de\s+(?:la\s+)?compra[\s\S]{0,160}?(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);

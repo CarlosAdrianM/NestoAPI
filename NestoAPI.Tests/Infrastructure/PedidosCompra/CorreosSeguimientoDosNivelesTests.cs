@@ -324,6 +324,28 @@ Gracias por confiar en SEUR.";
             Assert.IsFalse(a.EsSalidaNuestra);
         }
 
+        private const string WEELKO_SALIDA_AM = "Su Traslado AM-OUT-09117 Hola NUEVA VISION, SA ¡Su pedido está preparado y ha salido de nuestro almacén! Podrá seguir el "
+            + "estado de la entrega a través del siguiente enlace: Tracking Le informamos que en su espacio personal de la B2B ya puede consultar y descargar su factura "
+            + "electrónica. La recibirá también por correo electrónico. Dirección de entrega Fecha de la compra Número de pedido Referencia cliente NUEVA VISION, SA "
+            + "30/11/2026 16:34:00 AM/OUT/09117 21325 El pedido será enviado por: TXT 2026.V2 Resumen del pedido: Producto Cantidad [RZMW002.A33.BA26] AIKA "
+            + "AIKA - WHITE UPPER PART.BEIGE.HEAD SPA 1,00 [A26.1023A] FAST (White) FAST - WHITE.STOOL 2,00 [A66.1025A] NOBLE (Grey) NOBLE - GREY.STOOL 1,00 "
+            + "TXT 2026.V2: Servicio de transporte 1,00 Weelko BlackFriday 26 1,00 ¡Quedamos a su disposición! Hasta pronto. WEELKO BARCELONA, S.L.";
+
+        [TestMethod]
+        public void Weelko_AvisoDeSalida_AlbaranDeOtroAlmacen_AM_CasoReal_TambienSeGuarda()
+        {
+            // Carlos 01/12/26: «Albarán AM/OUT/09117» no se había procesado: el formato solo reconocía el albarán «WK/OUT/…».
+            AnalisisCorreoSeguimiento a = Analizar(Correo("noreply@weelko.com", "Albarán AM/OUT/09117", WEELKO_SALIDA_AM, new DateTime(2026, 12, 1, 9, 0, 0)));
+
+            Assert.IsTrue(a.Guardar);
+            Assert.AreEqual(FormatoAvisoSalidaWeelko.NOMBRE, a.FormatoAviso);
+            Assert.IsTrue(a.AvisoProveedor);
+            Assert.AreEqual("TXT", a.Agencia);
+            Assert.IsFalse(a.Seguimientos.Any(s => !string.IsNullOrEmpty(s.Codigo)), "su albarán AM/OUT no es un número de seguimiento");
+            Assert.AreEqual(new DateTime(2026, 11, 30, 16, 34, 0), a.FechaCompraProveedor);
+            Assert.IsFalse(a.EsSalidaNuestra);
+        }
+
         [TestMethod]
         public void Weelko_AvisoDeSalida_SeEnlazaConLaConfirmacionPorLaFechaDeLaCompra()
         {
