@@ -35,6 +35,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             // Lo que la estrategia haya cambiado en memoria (el contacto del destino) se guarda antes de soltar nada: aquí el
             // contexto aún está sano (ninguna clave tocada).
             _ = db.SaveChanges();
+            // Medida 1 de los prepagos (Carlos 01/12/26): de qué pedidos salen líneas, ANTES de soltarlos (después ya no hay grafo).
+            List<int> origenes = PedidosOrigen(destino, ordenes, pedidosDelGrupo);
             Soltar(pedidosDelGrupo);
 
             using (DbContextTransaction transaccion = db.Database.BeginTransaction())
@@ -44,8 +46,32 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     _ = db.Database.ExecuteSqlCommand(SqlMoverLineas(lote.Count), Parametros(empresa, destino, lote));
                 }
                 _ = db.Database.ExecuteSqlCommand(SQL_MARCAR_AGRUPADA, Parametros(empresa, destino, new List<int>()));
+                // Medida 1 de los prepagos: el origen que se queda sin líneas vivas pasa sus prepagos sin facturar al destino, en la
+                // MISMA transacción (si falla, no se mueve nada y el grupo da error como cualquier otro fallo del motor).
+                string usuario = System.Threading.Thread.CurrentPrincipal?.Identity?.Name;
+                foreach (int origen in origenes)
+                {
+                    _ = NestoAPI.Infraestructure.PedidosVenta.TrasladoPrepagos.SiQuedaSinLineas(db, empresa, origen, destino,
+                        string.IsNullOrWhiteSpace(usuario) ? "Agrupación" : usuario, NestoAPI.Infraestructure.PedidosVenta.TrasladoPrepagos.MOTIVO_AGRUPAR);
+                }
                 transaccion.Commit();
             }
+        }
+
+        /// <summary>
+        /// Medida 1 de los prepagos (01/12/26): los pedidos del grupo (distintos del destino) de los que sale alguna de las
+        /// <paramref name="ordenes"/>. Pura, para los tests.
+        /// </summary>
+        internal static List<int> PedidosOrigen(int destino, IReadOnlyCollection<int> ordenes, IEnumerable<CabPedidoVta> pedidosDelGrupo)
+        {
+            HashSet<int> movidas = new HashSet<int>(ordenes ?? new List<int>());
+            return (pedidosDelGrupo ?? Enumerable.Empty<CabPedidoVta>())
+                .Where(p => p != null && p.Número != destino
+                    && (p.LinPedidoVtas ?? Enumerable.Empty<LinPedidoVta>()).Any(l => movidas.Contains(l.Nº_Orden)))
+                .Select(p => p.Número)
+                .Distinct()
+                .OrderBy(n => n)
+                .ToList();
         }
 
         /// <summary>

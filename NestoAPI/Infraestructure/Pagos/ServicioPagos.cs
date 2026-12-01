@@ -1478,6 +1478,8 @@ namespace NestoAPI.Infraestructure.Pagos
         /// </summary>
         private async Task<bool> ApuntarPrepago(PagoTPV pago, NVEntities db, Prepago prepago, DateTime? fechaCobro)
         {
+            // Medida 3 de los prepagos (01/12/26): con fecha de cobro es el del enlace (#849); sin ella, el de la app (#436/#663).
+            string origen = fechaCobro.HasValue ? PedidosVenta.OrigenesPrepago.ENLACE_TPV : PedidosVenta.OrigenesPrepago.APP;
             int numeroPedido = prepago.Pedido;
             string empresa = prepago.Empresa;
             string concepto = prepago.ConceptoAdicional;
@@ -1498,8 +1500,10 @@ namespace NestoAPI.Infraestructure.Pagos
                 throw new InvalidOperationException(mensaje);
             }
 
+            // Medida 1 de los prepagos (Carlos 01/12/26): por el concepto (lleva la orden de Redsys, única) en CUALQUIER pedido de la
+            // empresa, no solo en este: si el prepago se movió al pedido donde acabaron las líneas, un reintento no debe duplicarlo aquí.
             bool yaEstaba = await db.Prepagos
-                .AnyAsync(pre => pre.Empresa == empresa && pre.Pedido == numeroPedido && pre.ConceptoAdicional == concepto)
+                .AnyAsync(pre => pre.Empresa == empresa && pre.ConceptoAdicional == concepto)
                 .ConfigureAwait(false);
             if (yaEstaba)
             {
@@ -1525,8 +1529,12 @@ namespace NestoAPI.Infraestructure.Pagos
                 {
                     _logService.LogError($"[Enlace de pago #849] Prepago {prepago.Id} del pedido {numeroPedido} apuntado, pero sin su fecha de cobro: {ex.Message}", ex);
                 }
+                // Medida 3: el origen, lo último (nunca lanza)
+                PedidosVenta.RepositorioOrigenPrepagos.MarcarSinLanzar(db, prepago.Id, origen);
                 return true;
             }
+            // Medida 3: el origen (nunca lanza)
+            PedidosVenta.RepositorioOrigenPrepagos.MarcarSinLanzar(db, prepago.Id, origen);
 
             // El prepago tiene que cubrir el total para que el pedido salga en el picking. Si no
             // llega (un pago parcial, o el pedido ha cambiado despues de cobrarlo), mejor saberlo

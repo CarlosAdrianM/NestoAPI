@@ -766,6 +766,7 @@
     <Compile Include="Controllers\ParametrosUsuarioController.cs" />
     <Compile Include="Controllers\PedidosCompraController.cs" />
     <Compile Include="Controllers\PedidosVentaController.cs" />
+    <Compile Include="Controllers\PrepagosController.cs" />
     <Compile Include="Controllers\PedidosVentaTransferenciaController.cs" />
     <Compile Include="Controllers\PedidosVentaSolicitudesController.cs" />
     <Compile Include="Controllers\PedidosVentaCondicionesCampanaController.cs" />
@@ -1415,6 +1416,8 @@
     <Compile Include="Infraestructure\PedidosVenta\MantenerJuntoContado.cs" />
     <Compile Include="Infraestructure\PedidosVenta\OpcionesModosPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\FechaCobroPrepagos.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\PrepagosSiguenLineas.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\OrigenPrepagos.cs" />
     <Compile Include="Infraestructure\PedidosVenta\VersionPedidoVenta.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AvisoPedidoCambiado.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CronometroFasesPedido.cs" />
@@ -1814,6 +1817,7 @@
     <Compile Include="Infraestructure\Pagos\ToleranciaRedondeoCobro.cs" />
     <Compile Include="Infraestructure\Pagos\IServicioPagos.cs" />
     <Compile Include="Infraestructure\Pagos\ServicioPagos.cs" />
+    <Compile Include="Infraestructure\Pagos\PrepagosHuerfanos.cs" />
     <Compile Include="Infraestructure\Pagos\FirmadorRedsys.cs" />
     <Compile Include="Infraestructure\Pagos\PoliticaPagoCanal.cs" />
     <Compile Include="Infraestructure\Pagos\PoliticaImporteMinimoEfecto.cs" />

@@ -1,0 +1,111 @@
+# Prepagos: que no se pierdan ni se toquen
+
+Tabla `dbo.Prepagos` (Id, Empresa, Pedido, Importe, Factura NULL hasta facturar, CuentaContable, ConceptoAdicional, Usuario,
+FechaModificacion, FechaCobro #860 fuera del EDMX). Un prepago es dinero YA cobrado que cuelga de un PEDIDO y se contabiliza cuando ese
+pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `CuentaContable`).
+
+## El prepago sigue a las líneas (medida 1, Carlos/Dirección 01/12/26)
+- Caso: el 01/12/26 había 34 prepagos sin facturar en pedidos sin ninguna línea viva (16 de cobros propios, 5.513 €): al unir o agrupar,
+  las líneas se fueron a otro número y el prepago se quedó en una cabecera muerta, sin contabilizarse nunca. Los anteriores al 01/11/26 los
+  borra `Scripts/OneShot_20261201_Prepagos_BorrarHuerfanosAnterioresNov26.sql` (repo principal; banco cuadrado hasta el 31/10).
+- LA REGLA (pura, `ReglaPrepagosSiguenLineas`, `Infraestructure/PedidosVenta/PrepagosSiguenLineas.cs`): si la operación deja el pedido de
+  ORIGEN sin ninguna línea viva (estados −1 a 2) y tiene prepagos sin facturar (Factura NULL, Importe ≠ 0; un negativo también es dinero),
+  pasan ENTEROS al pedido de DESTINO. Si el origen conserva alguna línea viva, se quedan. Con varios destinos (`ElegirDestino`): al que se
+  lleva más importe, a igualdad el de número menor; nunca se parte un prepago (hoy ningún camino tiene varios destinos, ver abajo).
+- Mover (`TrasladoPrepagos.SiQuedaSinLineas`, SQL con el contexto de quien llama, DENTRO de su transacción) = `UPDATE Prepagos SET Pedido`,
+  nunca la Empresa, y el CONCEPTO NO se toca (lleva el pedido original, y la idempotencia de #849/#436/#864 busca por él). Rastro en
+  `Modificaciones` (Tabla «Prepagos»: Anterior = Id, empresa, pedido, importe, cuenta, concepto; Nuevo = pedido destino y motivo; Usuario).
+- Idempotencia de los cobros, ahora por empresa + concepto en CUALQUIER pedido (`ServicioPagos.ApuntarPrepago`, app #436 y enlace #849;
+  `RepositorioPagoAPlazos.AnadirPrepago`, #864): si el prepago ya siguió a las líneas, un reintento de Redsys o de la financiera no lo
+  duplica en el pedido viejo.
+- Caminos que mueven líneas y qué hacen con el prepago:
+  - **Unir pedidos** (`POST api/PedidosVenta/UnirPedidos` con dos pedidos que existen): la ampliación se guarda sin sus líneas pendientes/en
+    curso; si se queda sin líneas vivas (las de albarán no se mueven y la mantienen viva), sus prepagos pasan al original tras los dos PUT,
+    en el MISMO TransactionScope (`GestorPedidosVenta.TrasladarPrepagosAlUnir`, contexto del controlador). ANTES: se quedaban en la
+    ampliación vacía (el caso de los huérfanos).
+  - **Unir con una ampliación nueva** (la plantilla, número 0): la ampliación nunca se guarda; sus prepagos, si trae, se perdían. Ahora
+    pasan al DTO del original sin repetir concepto (`MoverPrepagosAmpliacionNueva`) y los guarda su PUT.
+  - **Motor de agrupación** (P.O. y fin de mes, `MotorAgrupacionPedidos` → `PersistenciaMovimientoLineasSql.Mover`): cada pedido del grupo
+    que aporta líneas, si se queda sin líneas vivas, pasa sus prepagos al destino en la misma transacción que las líneas. ANTES: se quedaban
+    en el origen vacío. PELIGRO que queda: si el origen conserva líneas pendientes, el prepago se queda allí y la factura del destino sale
+    por el total aunque esas líneas ya estaban pagadas (el prepago se aplica más tarde, con la factura de lo pendiente: el banco cuadra,
+    pero el cliente ve una factura «sin pagar»).
+  - **Separar / pedido nuevo de una ampliación en preparación** (`ServicioAmpliacionPedidoEnPreparacion.Separar`, el «No» de Almacén y el
+    vencimiento): solo se lleva lo añadido; el original conserva las líneas del picking, así que nunca se queda sin líneas vivas. Sin cambio.
+  - **Cambio de cliente y paso de pedidos de #876** (`CambioClientePedido`, `ServicioCambioFiscal.PasarPedidos`): el pedido cambia de cliente
+    con su mismo número: el prepago va con él. Sin cambio.
+  - **Copiar pedido / copiar factura / rectificativas / abonos** (`GestorCopiaPedidos`, `CopiarFacturaLineasController`): COPIAN líneas a un
+    pedido nuevo, no las quitan del origen. Sin cambio.
+  - **Traspaso a la empresa espejo** (`ServicioTraspasoEmpresa.TraspasarPedidoAEmpresa`): NO se mueve el prepago (no es seguro: la cuenta
+    y el asiento son de la empresa de origen). PELIGRO: si el origen se queda sin líneas, BORRA su cabecera y, por la FK de Prepagos a
+    CabPedidoVta con ON DELETE CASCADE, sus prepagos desaparecen SIN RASTRO (ni el vigilante los ve: la fila ya no existe). Pendiente de
+    decidir con Administración (con el disparador opcional de la medida 3, ese traspaso fallaría entero si hay un prepago automático).
+  - **Nesto viejo** y los procedimientos de la BD (`prdAgruparAlbaranesVta` del fin de mes de Nesto viejo, capado #898) mueven líneas sin
+    pasar por la API: los cubre solo el vigilante (medida 2).
+- Tests: `PrepagosSiguenLineasTests`.
+
+## Vigilante diario de prepagos huérfanos (medida 2, Carlos/Dirección 01/12/26)
+- Job de Hangfire `prepagos-huerfanos` (`Infraestructure/Pagos/PrepagosHuerfanos.cs`, `VigilantePrepagosHuerfanosJobsService`), de lunes a
+  viernes a las 7:20 y solo los laborables (festivos #779, Algete). Sin reintentos de Hangfire (un reintento duplicaría el correo).
+- LA REGLA (pura, `ReglaPrepagosHuerfanos.Clasificar`): prepago sin facturar, importe ≠ 0, con FechaModificacion o FechaCobro desde el
+  01/11/2026, tocado hace más de 2 horas, y: el pedido NO EXISTE («PedidoNoExiste»; con la FK en cascada casi no puede darse: borrar el
+  pedido borra el prepago), o existe sin ninguna línea viva (−1 a 2) ni de
+  presupuesto: con alguna facturada es «PedidoFacturado» (el pedido está facturado y este prepago no se aplicó, dicho aparte) y si no,
+  «SinLineas». No hay momento real de «pedido recién creado sin líneas»: el POST guarda líneas y prepagos en el mismo SaveChanges y los
+  cobros (app, enlace, financiera) exigen que el pedido exista; las 2 horas son solo prudencia. Un pedido con solo presupuesto (−3) no
+  cuenta (puede convertirse).
+- Consulta barata (`LectorPrepagosHuerfanosSql.SqlLeer`): parte de `Prepagos` sin facturar, LEFT JOIN a su cabecera y OUTER APPLY a las
+  líneas DE ESE pedido por (Empresa, Número), el principio de la clave de LinPedidoVta; sin la columna FechaCobro, solo por
+  FechaModificacion. Posibles destinos (solo de los huérfanos, no de los facturados): hasta 3 pedidos del mismo cliente con líneas vivas, los
+  copiados del huérfano (`PedidoOrigen`) primero y luego los de número más cercano (en «Unir» el destino es el original, normalmente cercano).
+- Aviso UNA vez por prepago (rastro por prepago en `Modificaciones`, Tabla «PrepagosHuerfanos», Anterior «Id:n», Nuevo el resumen): correo a
+  `administracion@` (`Constantes.Correos.CORREO_ADMON`) con pedido, cliente, importe, cuenta, concepto, fecha de cobro (o del apunte),
+  factura del pedido, posibles destinos y QUÉ HACER por caso; y campana a los miembros del grupo Administración del dominio. Sin ninguno
+  nuevo, nada. Si un huérfano se arregla y vuelve a quedarse huérfano, no se repite el aviso (está en el GET).
+- A demanda, solo lectura: `GET api/Prepagos/Huerfanos` (`PrepagosController`, [Authorize]; Administración, Dirección o Informática; 403
+  de usted si no) devuelve TODOS los huérfanos, avisados o no.
+- Tests: `PrepagosHuerfanosTests`.
+
+## El prepago automático no se toca (medida 3, Carlos/Dirección 01/12/26)
+- Por qué (Carlos): «cuando el prepago es automático (un cobro de un enlace de TPV, CanalesExternos…) no debería poder modificarse: lo
+  que viene de ahí es lo que realmente hay en el banco y el cuadre es exacto (fecha, importe y cuenta)».
+- `Prepagos.Origen` varchar(20) NULL, fuera del EDMX (`Scripts/Prepagos_Origen.sql`; patrón de `FechaCobro`: `RepositorioOrigenPrepagos`,
+  `ColumnasOpcionales`; sin la columna todo funciona como hoy y nada es automático). NULL = a mano. Valores (`OrigenesPrepago`):
+  - `APP`: cobro de la app/TNV con tarjeta o Aplázame (`ServicioPagos.ApuntarPrepago` sin fecha de cobro, #436/#663);
+  - `ENLACE_TPV`: cobro de un enlace de un pedido sin facturar (`ServicioPagos.ApuntarPrepago` con fecha, `AnadirPrepagoDelEnlace`, #849);
+  - `PAGO_PLAZOS`: financiera (`RepositorioPagoAPlazos.AnadirPrepago`, #864);
+  - `CANAL_EXTERNO`: Amazon, Miravia, la tienda online. Esos pedidos los crea NESTO (`CanalesExternos/CanalExternoPedidos*.cs`) por el
+    POST con `Prepagos`: la API marca el que llegue con `PrepagoDTO.Origen` conocido. PENDIENTE en Nesto: mandar `Origen = "CANAL_EXTERNO"`
+    (hasta entonces esos prepagos se quedan NULL, como hoy). En la API no hay importador propio de PrestaShop que cree prepagos.
+- El origen se pone al CREAR el prepago (después de su FechaCobro) y nunca se cambia (`SQL_MARCAR ... AND Origen IS NULL`); un valor
+  desconocido = a mano. Al leer el pedido, `PrepagoDTO.Origen` dice si es automático (aditivo: Nesto y NestoApp lo ignoran hasta usarlo).
+- Qué se rechaza (400 de usted, ANTES de tocar nada, `MotivoPrepagoAutomaticoAlModificar` → regla pura `ReglaPrepagoAutomatico
+  .MotivoAlGuardarPedido`): en el PUT del pedido, un prepago automático emparejado por concepto (como `AplicarPrepagosAlModificar`) que
+  cambia el importe, la cuenta (sin contar espacios de relleno) o la fecha de cobro (solo si el PUT trae fecha y es otro día); y quitar
+  prepagos (PUT sin prepagos con la Version comprobada, #873) si alguno es automático. Mensaje por origen, p. ej. «Este prepago viene de un
+  cobro con tarjeta y no se puede modificar: es lo que hay en el banco. Si hay que devolver el dinero, haga la devolución del cobro.». El
+  concepto no se compara (es la clave del emparejamiento y de la idempotencia). Borrar el pedido ya lo impedía la API con prepagos (suma ≠ 0).
+- Lo que sí: facturarlo (`prdCrearFacturaVta` pone `Factura`), moverlo de pedido (medida 1), y que su propio camino lo corrija: el pago a
+  plazos cancelado (`QuitarPrepago`) o ajustado a lo servido (`AjustarPrepago`), que van con el permiso de sesión
+  (`PermisoPrepagosAutomaticos.ConPermisoAsync`, `sp_set_session_context 'NestoAPI.PrepagoAutomatico'` en la misma conexión) para el
+  disparador opcional.
+- DEVOLUCIONES: `ServicioPagos.DevolverCobro` (Redsys; Aplázame cancela) marca el PagoTPV como DEVUELTO pero NO toca el prepago: sirve para
+  los cobros del carrito que no llegan a pedido. Para un prepago `APP` o `ENLACE_TPV` ya apuntado NO hay camino de devolución que lo anule o
+  ajuste (hoy tampoco: se hacía a mano); `CANAL_EXTERNO` tampoco (la devolución va por el canal y una rectificativa). Pendiente de decidir.
+- Tests: `OrigenPrepagosTests`.
+
+## Disparador opcional trgPrepagosProteger (medida 3, en la BD; SIN LANZAR, lo revisa Carlos)
+- `Scripts/Prepagos_Disparador_Proteger.sql` (vuelta atrás: `Prepagos_Disparador_Proteger_VueltaAtras.sql`), porque Nesto viejo y los
+  scripts escriben directo en la BD. AFTER UPDATE, DELETE con ROLLBACK + THROW 50051, solo para prepagos con `Origen` no nulo y sin facturar:
+  no cambia Importe, CuentaContable, FechaCobro (salvo poner la primera), ni Origen; no se borran con importe ≠ 0 (tampoco por la cascada
+  al borrar su pedido). Los prepagos a mano no se tocan (se corrigen a mano a diario; alcance mínimo de «no dejar borrar un prepago con
+  cobro real sin pasar por una devolución»).
+- Pasa siempre: INSERT, facturar y deshacer la factura (`prdCrearFacturaVta`/`prdDeshacerFacturaVta` solo cambian Factura), mover de
+  pedido (medida 1), poner el origen por primera vez. La API, para lo que su camino automático sí puede (cancelar/ajustar un pago a
+  plazos), pone `SESSION_CONTEXT(N'NestoAPI.PrepagoAutomatico') = 1` en su propia conexión (`PermisoPrepagosAutomaticos`). Un sa lo salta con
+  `DISABLE TRIGGER` (limpiezas como la del 01/12/26, que va ANTES; repuntes de cuentas como Issue390).
+- Riesgos: error técnico en Nesto viejo al tocar uno automático; borrar en Nesto viejo un pedido con prepago automático sin facturar falla;
+  el traspaso a la empresa espejo (`ServicioTraspasoEmpresa`, que borra la cabecera vacía) falla entero si hay uno; la API sin la medida 3
+  publicada no podría cancelar/ajustar el prepago de un pago a plazos.
+- Orden de los scripts: 1) `OneShot_20261201_Prepagos_BorrarHuerfanosAnterioresNov26.sql` (repo principal); 2) `Prepagos_Origen.sql`;
+  3) publicar la API; 4) opcional, el disparador.

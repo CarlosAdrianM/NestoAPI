@@ -63,6 +63,8 @@ namespace NestoAPI.Controllers
 
 
         private readonly NVEntities db;
+        /// <summary>Medida 1 de los prepagos (01/12/26): el contexto del controlador, para mover prepagos en la misma transacción que la unión.</summary>
+        internal NVEntities Contexto => db;
         private readonly ServicioPedidosVenta servicio = new ServicioPedidosVenta(); // inyectar para tests
         private readonly IServicioVendedores servicioVendedores;
         private readonly IServicioValidarServirJunto servicioValidarServirJunto;
@@ -840,6 +842,71 @@ namespace NestoAPI.Controllers
             set => repositorioFechaCobroPrepagos = value;
         }
 
+        // Medida 3 de los prepagos (01/12/26): la columna Prepagos.Origen (fuera del EDMX). Para tests.
+        private IRepositorioOrigenPrepagos repositorioOrigenPrepagos;
+        internal IRepositorioOrigenPrepagos RepositorioOrigenPrepagos
+        {
+            get => repositorioOrigenPrepagos ?? (repositorioOrigenPrepagos = new RepositorioOrigenPrepagos(db));
+            set => repositorioOrigenPrepagos = value;
+        }
+
+        /// <summary>Medida 3 de los prepagos (01/12/26): tras guardar, el origen de los prepagos NUEVOS que lo traían. Nunca lanza.</summary>
+        internal void GuardarOrigenesPrepagos(int pedido, OrigenesPrepagosAGuardar origenes)
+        {
+            try
+            {
+                if (origenes == null || !origenes.HayAlgo)
+                {
+                    return;
+                }
+                RepositorioOrigenPrepagos.Marcar(origenes.PorId());
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Origen del prepago] Pedido {pedido}: no se ha podido guardar: {ex.Message}", ex));
+            }
+        }
+
+        /// <summary>
+        /// Medida 3 de los prepagos (Carlos, Dirección, 01/12/26): ¿el guardado cambia el importe, la cuenta o la fecha de cobro de un prepago
+        /// AUTOMÁTICO, o lo quita? Devuelve el motivo (de usted) para rechazarlo con un 400 ANTES de tocar nada, o null. Mismo emparejamiento
+        /// que <see cref="AplicarPrepagosAlModificar"/> (por concepto). Si no se puede leer el origen, como antes (y ELMAH).
+        /// </summary>
+        internal string MotivoPrepagoAutomaticoAlModificar(CabPedidoVta cabPedidoVta, PedidoVentaDTO pedido, bool versionComprobada)
+        {
+            List<Prepago> sinFactura = (cabPedidoVta?.Prepagos ?? new List<Prepago>()).Where(p => p.Factura == null).ToList();
+            if (!sinFactura.Any())
+            {
+                return null;
+            }
+            Dictionary<int, string> origenes;
+            Dictionary<int, DateTime> fechas;
+            try
+            {
+                origenes = RepositorioOrigenPrepagos.Leer(cabPedidoVta.Empresa, cabPedidoVta.Número);
+                if (origenes == null || !origenes.Any())
+                {
+                    return null;
+                }
+                fechas = RepositorioFechaCobroPrepagos.Leer(cabPedidoVta.Empresa, cabPedidoVta.Número) ?? new Dictionary<int, DateTime>();
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Origen del prepago] Pedido {cabPedidoVta.Número}: no se ha podido comprobar si sus prepagos son automáticos: {ex.Message}", ex));
+                return null;
+            }
+            List<PrepagoGuardado> guardados = sinFactura.Select(p => new PrepagoGuardado
+            {
+                Id = p.Id,
+                Importe = p.Importe,
+                CuentaContable = p.CuentaContable,
+                ConceptoAdicional = p.ConceptoAdicional,
+                FechaCobro = fechas.TryGetValue(p.Id, out DateTime fecha) ? fecha : (DateTime?)null,
+                Origen = origenes.TryGetValue(p.Id, out string origen) ? origen : null
+            }).ToList();
+            return ReglaPrepagoAutomatico.MotivoAlGuardarPedido(guardados, pedido?.Prepagos, versionComprobada);
+        }
+
         /// <summary>
         /// NestoAPI#860: tras guardar el pedido, escribe la fecha real del cobro de los prepagos que la traían. Sin la columna
         /// (script sin lanzar) no hace nada. Nunca lanza: si falla, ELMAH y el prepago se queda sin fecha (al contabilizar, la
@@ -951,7 +1018,7 @@ namespace NestoAPI.Controllers
         /// uno y se apunta en ELMAH. Así un guardado con una copia de antes del prepago no puede borrarlo.
         /// </summary>
         internal List<AvisoPedidoDTO> AplicarPrepagosAlModificar(CabPedidoVta cabPedidoVta, PedidoVentaDTO pedido, bool versionComprobada,
-            FechasCobroPrepagosAGuardar fechasCobroPrepagos)
+            FechasCobroPrepagosAGuardar fechasCobroPrepagos, OrigenesPrepagosAGuardar origenesPrepagos = null)
         {
             var avisosPrepagos = new List<AvisoPedidoDTO>();
             IEnumerable<PrepagoDTO> prepagosDelPedido = (pedido.Prepagos ?? new List<PrepagoDTO>()).Where(p => p != null && p.Factura == null).ToList();
@@ -983,6 +1050,8 @@ namespace NestoAPI.Controllers
                         };
                         cabPedidoVta.Prepagos.Add(prepagoNuevo);
                         fechasCobroPrepagos?.Apuntar(prepagoNuevo, prepagoPedido.FechaCobro);
+                        // Medida 3 de los prepagos: el origen solo se pone al crearlo
+                        origenesPrepagos?.Apuntar(prepagoNuevo, prepagoPedido.Origen);
                     }
                 }
                 return avisosPrepagos;
@@ -2556,12 +2625,20 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(motivoNoAnadirPrepago);
             }
+            // Medida 3 de los prepagos (Carlos 01/12/26): un prepago automático (tarjeta, enlace, financiera, canal externo) no cambia de
+            // importe, cuenta ni fecha de cobro, ni se quita: es lo que hay en el banco.
+            string motivoPrepagoAutomatico = MotivoPrepagoAutomaticoAlModificar(cabPedidoVta, pedido, versionComprobada);
+            if (motivoPrepagoAutomatico != null)
+            {
+                return BadRequest(motivoPrepagoAutomatico);
+            }
 
             // NestoAPI#860: las fechas de cobro que traen los prepagos se escriben tras guardar (columna fuera del EDMX)
             FechasCobroPrepagosAGuardar fechasCobroPrepagos = new FechasCobroPrepagosAGuardar();
+            OrigenesPrepagosAGuardar origenesPrepagos = new OrigenesPrepagosAGuardar();
 
             // NestoAPI#873 (pedido 929555): los que no trae solo se quitan si el guardado mandó la versión y coincidía
-            List<AvisoPedidoDTO> avisosPrepagos = AplicarPrepagosAlModificar(cabPedidoVta, pedido, versionComprobada, fechasCobroPrepagos);
+            List<AvisoPedidoDTO> avisosPrepagos = AplicarPrepagosAlModificar(cabPedidoVta, pedido, versionComprobada, fechasCobroPrepagos, origenesPrepagos);
             avisos.AddRange(avisosPrepagos);
             avisosCorreoModificacion.AddRange(avisosPrepagos.Select(a => a.Mensaje));
 
@@ -2984,6 +3061,8 @@ namespace NestoAPI.Controllers
             GuardarServirPendiente(pedido, servirPendienteAGuardar);
             // NestoAPI#860: la fecha real del cobro de los prepagos (columna fuera del EDMX). Nunca lanza.
             GuardarFechasCobroPrepagos(pedido.numero, fechasCobroPrepagos);
+            // Medida 3 de los prepagos: el origen de los nuevos (columna fuera del EDMX), después de la fecha. Nunca lanza.
+            GuardarOrigenesPrepagos(pedido.numero, origenesPrepagos);
             // NestoAPI#891 (en sombra): el abono de lo que el cliente no ha comprado, solo a ELMAH. Nunca lanza.
             await ApuntarSombraAbonoSoloLoComprado(pedido).ConfigureAwait(true);
             // Caso 931007: ya guardado, la pregunta urgente a Almacén (PedirAlmacen) o el aviso de lo añadido a un pedido que hoy no sale. Nunca lanza.
@@ -3909,6 +3988,7 @@ namespace NestoAPI.Controllers
             }
 
             FechasCobroPrepagosAGuardar fechasCobroPrepagos = new FechasCobroPrepagosAGuardar();
+            OrigenesPrepagosAGuardar origenesPrepagos = new OrigenesPrepagosAGuardar();
             foreach (var prepago in pedido.Prepagos)
             {
                 Prepago prepagoNuevo = new Prepago
@@ -3923,6 +4003,8 @@ namespace NestoAPI.Controllers
                 cabecera.Prepagos.Add(prepagoNuevo);
                 // NestoAPI#860: la fecha real del cobro, si viene (validada al principio de PostPedidoVenta)
                 fechasCobroPrepagos.Apuntar(prepagoNuevo, prepago.FechaCobro);
+                // Medida 3 de los prepagos (01/12/26): de dónde viene (CanalesExternos de Nesto manda «CANAL_EXTERNO»)
+                origenesPrepagos.Apuntar(prepagoNuevo, prepago.Origen);
             }
 
             // Issue #326: cuadrar efectos antes de guardar y enviar correo
@@ -4066,6 +4148,8 @@ namespace NestoAPI.Controllers
             GuardarServirPendiente(pedido, servirPendienteAGuardar);
             // NestoAPI#860: la fecha real del cobro de los prepagos (columna fuera del EDMX). Nunca lanza.
             GuardarFechasCobroPrepagos(pedido.numero, fechasCobroPrepagos);
+            // Medida 3 de los prepagos: el origen (columna fuera del EDMX), después de la fecha. Nunca lanza.
+            GuardarOrigenesPrepagos(pedido.numero, origenesPrepagos);
             // NestoAPI#891 (en sombra): el abono de lo que el cliente no ha comprado, solo a ELMAH. Nunca lanza.
             await ApuntarSombraAbonoSoloLoComprado(pedido).ConfigureAwait(true);
 

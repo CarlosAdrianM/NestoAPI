@@ -988,6 +988,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'fin-de-mes-albaranes-pendientes' configurado (8:00; avisa los laborables del 8 al 15)");
 
+            // Medida 2 de los prepagos (Carlos, Dirección, 01/12/26): de lunes a viernes a las 7:20 (solo laborables), los prepagos sin
+            // facturar desde el 01/11/26 cuyo pedido no existe, se ha quedado sin líneas vivas o está facturado sin aplicarlos, a
+            // Administración (correo y campana), cada prepago una sola vez. Sin ninguno nuevo, nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Pagos.VigilantePrepagosHuerfanosJobsService.JOB_ID,
+                () => Infraestructure.Pagos.VigilantePrepagosHuerfanosJobsService.Ejecutar(),
+                Infraestructure.Pagos.VigilantePrepagosHuerfanosJobsService.CRON, // Cron: de lunes a viernes a las 7:20
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'prepagos-huerfanos' configurado (L-V 7:20, solo laborables)");
+
             // NestoAPI#886: el día 1 de cada mes a las 8:15 de Madrid, a cada tienda (REI, ALC) lo dado de alta y de baja en su stock el
             // mes anterior (inventarios y «No está» al enviar una reposición), a PVP, con copia a Compras. Sin movimientos, nada.
             RecurringJob.AddOrUpdate(

@@ -13,5 +13,12 @@
         /// día. Posterior a hoy → 400.
         /// </summary>
         public System.DateTime? FechaCobro { get; set; }
+        /// <summary>
+        /// Medida 3 de los prepagos (Carlos 01/12/26): de dónde viene (Prepagos.Origen, fuera del EDMX; ver OrigenesPrepago). Null = a mano.
+        /// Al leer el pedido dice si es automático (no se puede cambiar importe, fecha de cobro ni cuenta, ni quitarlo). Al CREAR un prepago
+        /// (POST, o uno nuevo en el PUT) solo se admiten los valores conocidos (CanalesExternos de Nesto: «CANAL_EXTERNO»); en uno que ya
+        /// existe se ignora: el origen no se cambia nunca.
+        /// </summary>
+        public string Origen { get; set; }
     }
 }
