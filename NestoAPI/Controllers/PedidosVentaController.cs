@@ -3143,7 +3143,7 @@ namespace NestoAPI.Controllers
                 ProductosPendientesDeAlmacen = ampliacion.ProductosPendientesDeAlmacen // caso 931007
             };
             gestor.Avisos.AddRange(avisosCorreoModificacion);
-            await gestor.EnviarCorreo("Modificación");
+            await EnviarCorreoPedidoSinFallar(gestor, "Modificación").ConfigureAwait(true);
 
             // NestoAPI#715: señales de anomalía en sombra (interruptor Anomalias:Modo), en segundo plano y best-effort: ni cambia la
             // respuesta ni la retrasa. Solo mira las líneas nuevas o que cambian respecto a lineasAntesAnomalias.
@@ -4113,8 +4113,10 @@ namespace NestoAPI.Controllers
                 gestor.Avisos.Add(avisoMuestrasQuitadas.Mensaje);
             }
             crono.Marcar("sugerencias y aviso de campaña solo en stock");
-            await gestor.EnviarCorreo();
-            crono.Marcar("correo del pedido");
+            // Pedidos lentos (Carlos 01/12/26): el correo se monta aquí y sale por Hangfire (interruptor PedidoVenta.CorreoPorHangfire);
+            // la fase pasa a ser «encolar». Un fallo del correo nunca rompe el alta.
+            await EnviarCorreoPedidoSinFallar(gestor, null).ConfigureAwait(true);
+            crono.Marcar(gestor.CorreoEncolado ? "correo del pedido (montar y encolar)" : "correo del pedido");
 
             // NestoAPI#327: al meter un pedido de un cliente sin validar, se valida su NIF
             // contra el censo de la AEAT (una sola vez; queda cacheado en ValidacionesNif).
@@ -4631,6 +4633,30 @@ namespace NestoAPI.Controllers
             }
             var resultado = GestorPortes.CalcularPortes(input);
             return Ok(resultado);
+        }
+
+        /// <summary>
+        /// Pedidos lentos (01/12/26): el correo interno del pedido (alta: <paramref name="tipoCorreo"/> null; modificación: «Modificación»).
+        /// Si falla algo al montarlo, ELMAH y el pedido sigue: ya está guardado.
+        /// </summary>
+        private static async Task EnviarCorreoPedidoSinFallar(GestorPresupuestos gestor, string tipoCorreo)
+        {
+            try
+            {
+                if (tipoCorreo == null)
+                {
+                    await gestor.EnviarCorreo().ConfigureAwait(true);
+                }
+                else
+                {
+                    await gestor.EnviarCorreo(tipoCorreo).ConfigureAwait(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Correo del pedido] No se ha podido montar o mandar el correo interno ({tipoCorreo ?? "Nuevo"}); " +
+                    $"el pedido está guardado. {ex.Message}", ex));
+            }
         }
 
         [HttpGet]

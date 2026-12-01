@@ -154,7 +154,27 @@ namespace NestoAPI.Infraestructure
             servicioGestorStocks = new ServicioGestorStocks();
             servicioCorreo = new ServicioCorreoElectronico(); // En producción, sin logger
             rutaImagenProvider = ProductoDTO.RutaImagen;
+            // Pedidos lentos (01/12/26): en producción, el interruptor (encendido por defecto)
+            CorreoPorHangfire = PedidosVenta.InterruptorCorreoPedidoHangfire.Encendido;
         }
+
+        /// <summary>
+        /// Pedidos lentos (Carlos 01/12/26): el correo sale por Hangfire (<see cref="PedidosVenta.CorreoPedidoJobs"/>) en vez de dentro de
+        /// la petición. En producción, el interruptor «PedidoVenta.CorreoPorHangfire»; con el constructor de los tests, apagado (como antes).
+        /// </summary>
+        internal Func<bool> CorreoPorHangfire { get; set; } = () => false;
+
+        /// <summary>El enlace de cada producto en la tienda (GET a la web). Sustituible en los tests.</summary>
+        internal Func<string, Task<string>> RutaEnlaceProvider { get; set; } = ProductoDTO.RutaEnlace;
+
+        /// <summary>Encola el correo ya montado y devuelve el id del job. Sustituible en los tests; lanza si Hangfire no lo acepta.</summary>
+        internal Func<PedidosVenta.CorreoPedidoPendiente, string> EncolarCorreo { get; set; } = PedidosVenta.CorreoPedidoJobs.Encolar;
+
+        /// <summary>El último <see cref="EnviarCorreo(string)"/> lo dejó encolado en Hangfire (no salió en la petición).</summary>
+        public bool CorreoEncolado { get; private set; }
+
+        /// <summary>Lo que se encoló (o se mandó en la petición porque no se pudo encolar). Para los tests.</summary>
+        internal PedidosVenta.CorreoPedidoPendiente CorreoPendiente { get; private set; }
 
         public GestorPresupuestos(
             PedidoVentaDTO pedido,
@@ -188,10 +208,22 @@ namespace NestoAPI.Infraestructure
 
         public async Task EnviarCorreo(string tipoCorreo)
         {
+            CorreoEncolado = false;
+            CorreoPendiente = null;
             if (pedido.Lineas.Count == 0)
             {
                 return;
             }
+            bool porHangfire;
+            try
+            {
+                porHangfire = CorreoPorHangfire?.Invoke() ?? false;
+            }
+            catch
+            {
+                porHangfire = false;
+            }
+            PedidosVenta.CorreoPedidoPendiente pendiente = porHangfire ? PedidosVenta.CorreoPedidoPendiente.Nuevo(pedido.numero, pedido.cliente) : null;
 
             MailMessage mail = new MailMessage
             {
@@ -293,7 +325,7 @@ namespace NestoAPI.Infraestructure
             }
 
             mail.Subject = AsuntoCorreo(TEXTO_PEDIDO, pedido);
-            var (tabla, faltaFotoProducto) = await GenerarTablaHTML(pedido, tipoCorreo);
+            var (tabla, faltaFotoProducto) = await GenerarTablaHTML(pedido, tipoCorreo, pendiente);
             mail.Body = tabla.ToString();
             mail.IsBodyHtml = true;
             if (pedido.Lineas.FirstOrDefault().almacen == Constantes.Almacenes.REINA)
@@ -318,6 +350,11 @@ namespace NestoAPI.Infraestructure
                 pedido.Lineas.First().formaVenta == Constantes.FormasVenta.TIENDA_ONLINE)
             {
                 mail.CC.Add(Constantes.Correos.TIENDA_ONLINE);
+            }
+            else if (pendiente != null)
+            {
+                // Pedidos lentos: la foto la mira el job; si falta alguna, pone esta copia él
+                pendiente.CopiaTiendaOnlineSiFaltaFoto = true;
             }
             PlazoPago plazoPagoPedido = db.PlazosPago
                 .SingleOrDefault(f => f.Empresa == pedido.empresa && f.Número == pedido.plazosPago);
@@ -363,6 +400,34 @@ namespace NestoAPI.Infraestructure
                 mail.Priority = MailPriority.High;
                 mail.Subject = "[Financiación a revisar] " + mail.Subject;
                 AnadirAdministracionSiFalta(mail);
+            }
+
+            if (pendiente != null)
+            {
+                // Pedidos lentos (Carlos 01/12/26): el correo ya está montado con los datos de ahora; las fotos y el envío, por Hangfire
+                pendiente.CopiarDe(mail);
+                CorreoPendiente = pendiente;
+                try
+                {
+                    _ = EncolarCorreo(pendiente);
+                    CorreoEncolado = true;
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // Que no se pierda: se manda aquí, como antes
+                    try
+                    {
+                        ElmahHelper.Log(new Exception($"[Correo del pedido] No se ha podido encolar en Hangfire el correo del {mail.Subject}; " +
+                            $"se manda dentro de la petición. {ex.Message}", ex));
+                    }
+                    catch
+                    {
+                        // Sin ELMAH, el correo sigue siendo lo importante
+                    }
+                }
+                await PedidosVenta.CorreoPedidoJobs.CompletarFotos(pendiente, rutaImagenProvider, RutaEnlaceProvider).ConfigureAwait(false);
+                mail = pendiente.AMailMessage();
             }
 
             // Carlos 23/10/25: Usar siempre el servicio de correo (puede ser real o mockeado)
@@ -624,8 +689,13 @@ namespace NestoAPI.Infraestructure
             return resultado;
         }
 
+        /// <param name="fotosDiferidas">
+        /// Pedidos lentos (01/12/26): con el correo por Hangfire, la foto y el enlace de cada producto NO se piden aquí: van como marcas
+        /// de este correo y los pone el job (<see cref="PedidosVenta.CorreoPedidoJobs.CompletarFotos"/>); faltaFoto lo decide el job.
+        /// Null: se piden aquí, como siempre.
+        /// </param>
         private async Task<(StringBuilder tabla, bool faltaFoto)> GenerarTablaHTML(
-            PedidoVentaDTO pedido, string tipoCorreo)
+            PedidoVentaDTO pedido, string tipoCorreo, PedidosVenta.CorreoPedidoPendiente fotosDiferidas = null)
         {
             StringBuilder s = new StringBuilder();
             bool faltaFoto = false;
@@ -772,10 +842,15 @@ namespace NestoAPI.Infraestructure
 
             // Pedidos 932041/932042 (30/11/26): la foto y el enlace de cada producto son dos GET a la web (PHP) por línea; de uno en uno
             // eran 32 viajes seguidos en un pedido de 16 líneas. Se piden a la vez (una vez por producto) y la tabla sale igual.
-            Task<IReadOnlyDictionary<string, string>> pidiendoImagenes = PorProductoALaVez(lineasCorreo, rutaImagenProvider);
-            Task<IReadOnlyDictionary<string, string>> pidiendoEnlaces = PorProductoALaVez(lineasCorreo, ProductoDTO.RutaEnlace);
-            IReadOnlyDictionary<string, string> rutasImagen = await pidiendoImagenes.ConfigureAwait(false);
-            IReadOnlyDictionary<string, string> rutasEnlace = await pidiendoEnlaces.ConfigureAwait(false);
+            IReadOnlyDictionary<string, string> rutasImagen = null;
+            IReadOnlyDictionary<string, string> rutasEnlace = null;
+            if (fotosDiferidas == null)
+            {
+                Task<IReadOnlyDictionary<string, string>> pidiendoImagenes = PorProductoALaVez(lineasCorreo, rutaImagenProvider);
+                Task<IReadOnlyDictionary<string, string>> pidiendoEnlaces = PorProductoALaVez(lineasCorreo, RutaEnlaceProvider);
+                rutasImagen = await pidiendoImagenes.ConfigureAwait(false);
+                rutasEnlace = await pidiendoEnlaces.ConfigureAwait(false);
+            }
 
             for (int indiceLinea = 0; indiceLinea < lineasCorreo.Count; indiceLinea++)
             {
@@ -832,8 +907,10 @@ namespace NestoAPI.Infraestructure
                 _ = s.Append("<tr style=\"color: " + colorCantidad + ";\">");
                 if (linea.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO)
                 {
-                    string rutaImagen = rutasImagen[linea.Producto ?? string.Empty];
-                    if (EsRutaImagenRota(rutaImagen))
+                    string rutaImagen = fotosDiferidas == null
+                        ? rutasImagen[linea.Producto ?? string.Empty]
+                        : fotosDiferidas.MarcaImagen(fotosDiferidas.Indice(linea.Producto));
+                    if (fotosDiferidas == null && EsRutaImagenRota(rutaImagen))
                     {
                         faltaFoto = true;
                     }
@@ -846,7 +923,14 @@ namespace NestoAPI.Infraestructure
                 _ = s.Append("<td>" + linea.Producto + "</td>");
                 // Pedido 929421: en qué está la línea (entregada, facturada; y en un pedido a medias, lo pendiente). Sin nada servido, nada.
                 string marcaEstado = HtmlMarcaEstadoLinea(linea, pedidoAMedias);
-                if (linea.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO)
+                if (linea.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO && fotosDiferidas != null)
+                {
+                    // Pedidos lentos: el job pone «<a href=…>» y «</a>» (o nada, sin URL) en lugar de las marcas
+                    int indiceProducto = fotosDiferidas.Indice(linea.Producto);
+                    _ = s.Append("<td>" + fotosDiferidas.MarcaEnlaceInicio(indiceProducto) + linea.texto
+                        + fotosDiferidas.MarcaEnlaceFin(indiceProducto) + marcaEstado + "</td>");
+                }
+                else if (linea.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO)
                 {
                     // NestoAPI#706: la URL viene limpia (o null) y el correo le pone sus tres UTM; sin URL, sin enlace
                     string rutaEnlace = EnlaceProductoCorreo(rutasEnlace[linea.Producto ?? string.Empty]);

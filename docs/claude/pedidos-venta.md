@@ -380,14 +380,39 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   3. `GestorPedidosVenta.CrearLineaVta`, 5-7 consultas por línea: `LeerDescuentoCliente` (mismos parámetros en todas), el producto leído tres veces
      (`LeerProductoQueExiste`, `LeerTipoExclusiva`, `EsSobrePedido`), grupos comisionables, y `PickingRutasInternasEncendido` por línea. Propuesta:
      leer una vez por pedido/producto.
-  4. SMTP síncrono (`ServicioCorreoElectronico`, `client.Send` a Office 365; 2 s de espera y reintento si falla) dentro de la petición. Propuesta (cambia
-     cuándo sale el correo, decide Carlos): correo por Hangfire después de contestar.
+  4. SMTP síncrono (`ServicioCorreoElectronico`, `client.Send` a Office 365; 2 s de espera y reintento si falla) dentro de la petición. **Hecho (01/12/26)**:
+     correo por Hangfire, ver la sección siguiente.
   5. `ServicioFechaEntregaAgencia.CalcularYGuardarPrometidaAlCrear` (8-12 consultas de conjunto; en modo 6 recalcula los pendientes del cliente).
   6. `GestorPrecios.EsPedidoValido` (con caché por petición; 5-8 consultas por producto distinto).
   7. Menores: NIF contra la AEAT mientras el cliente está «sin validar» (si la AEAT no contesta, cada pedido lo reintenta); `?devolverPedido=true` relee
      el pedido; 16 INSERT con disparadores de sincronización.
 - Tests: `GuardaPedidoDuplicadoTests` (huella, en curso, tras terminar, fallo, otro usuario, fuera de ventana, 409, concurrencia, el endpoint),
   `CronometroFasesPedidoTests`, `CorreoPedidoFotosALaVezTests`. Sin script.
+
+### El correo del pedido, por Hangfire (sospechoso 4 de «[Pedido lento]», Carlos 01/12/26)
+- Partición: DENTRO de la petición se sigue MONTANDO todo el correo (`GestorPresupuestos.EnviarCorreo`: destinatarios —vendedor, jefe,
+  peluquería, usuario, almacenes con reservas, tiendas, Administración—, asunto, prioridad y el cuerpo con stock, reservas, validación,
+  avisos y fechas de ESE momento), porque depende del estado de la BD justo al guardar. FUERA, por Hangfire (`CorreoPedidoJobs.Enviar`,
+  `Infraestructure/PedidosVenta/CorreoPedidoHangfire.cs`): la foto y el enlace de cada producto (GET al PHP de la web) y el SMTP. El cuerpo
+  lleva marcas por producto (`[[nesto-foto:{token}:{i}]]`, `[[nesto-enlace:…]]`/`[[nesto-enlace-fin:…]]`) que el job sustituye exactamente
+  como antes (src vacío sin foto; `<a href>` con UTM o sin enlace) y, si falta alguna foto, añade la copia a la tienda online (#170) si no
+  iba ya por la forma de venta. El job recibe `CorreoPedidoPendiente` (solo cadenas: direcciones, asunto, cuerpo, prioridad, productos;
+  nada de EF). El remitente es nesto@ (este correo no va a nombre de quien lo manda, #854 no aplica) y no lleva adjuntos.
+- Reintentos: `[AutomaticRetry(Attempts = 5)]`; el job lanza solo si el SMTP no lo acepta (tras el reintento interno del servicio), así
+  Hangfire lo reintenta; si ya salió, no lanza (no se manda dos veces). Hueco aceptado: si el proceso muere justo entre el envío y el fin del
+  job, Hangfire lo repetiría.
+- Si el encolado falla: ELMAH «[Correo del pedido] No se ha podido encolar…» y se completa y manda en la petición (mismo correo). Un fallo al
+  montar o mandar el correo nunca rompe el POST ni el PUT (`EnviarCorreoPedidoSinFallar`, ELMAH).
+- Interruptor: ParametrosUsuario «(defecto)» `PedidoVenta.CorreoPorHangfire` (`InterruptorCorreoPedidoHangfire`, solo esa fila, caché de 2
+  min, nunca crea filas): sin fila o «1», por Hangfire (encendido por defecto); «0»/«no»/«false»/«apagado», como antes. Script opcional
+  `Scripts/PedidoVenta_CorreoPorHangfire_Interruptor.sql` (solo crea la fila con «1» para que se vea). Con el constructor de los tests de
+  `GestorPresupuestos`, apagado.
+- «[Pedido lento]»: la fase pasa a llamarse «correo del pedido (montar y encolar)» cuando se encola (sigue midiendo el montaje: lecturas de
+  stock, reservas, vendedores…); «correo del pedido» si salió en la petición. Lo que sale de la petición: las descargas de fotos/enlaces y el
+  SMTP con su espera de 2 s y reintento.
+- Tests: `CorreoPedidoHangfireTests` (se encola sin SMTP ni fotos en la petición; apagado como hoy; el job manda exactamente el mismo correo
+  —asunto, cuerpo, destinatarios, prioridad— que el de siempre, con y sin foto que falta; si falla el encolado, se manda en la petición;
+  el job lanza si el SMTP no lo acepta; serializable; interruptor).
 
 ### «Todo ahora» elegido con el albarán ya hecho: aviso, NO «facturar ahora lo pendiente» fuera del picking (Carlos 01/12/26)
 - Caso (30/11/26, pedidos 931412, 931784 y 931867): el pedido YA tenía un albarán y líneas pendientes (-1, sin picking); se pasó a «Todo
