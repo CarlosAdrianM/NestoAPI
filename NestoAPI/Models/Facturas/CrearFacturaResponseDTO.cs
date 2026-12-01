@@ -44,5 +44,12 @@ namespace NestoAPI.Models.Facturas
         /// generó ninguno). Las imprime el servidor después de la factura, con el mismo interruptor y la misma impresora.
         /// </summary>
         public List<CartaChequeRegaloDTO> CartasChequeRegalo { get; set; } = new List<CartaChequeRegaloDTO>();
+
+        /// <summary>
+        /// Carlos 01/12/26 (Ley 3/2004): si la factura vence a más de 60 días de la entrega más antigua, el bloque del plazo legal
+        /// (Calculable, Supera, Dias, DiasDeExceso, AlbaranMasAntiguo, FechaEntregaMasAntigua, UltimoVencimiento, Vencimientos, FormaPago,
+        /// PlazosPago, Texto); null si no supera o no se ha comprobado. El texto va también en <see cref="Avisos"/>.
+        /// </summary>
+        public Infraestructure.Facturas.PlazoLegalPago PlazoLegal { get; set; }
     }
 }

@@ -326,6 +326,28 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             Assert.IsFalse(r.Content.ServirPendienteAlHaberStock.Valor, "La guardada (desmarcada), no la de por defecto");
         }
 
+        // Carlos 01/12/26 (pedidos 931412, 931784, 931867): «Todo ahora» en un pedido con albarán y pendientes sin picking: el aviso.
+        [TestMethod]
+        public void PostOpcionesModos_TodoAhoraConAlbaranYPendientesSinPicking_Aviso()
+        {
+            PedidosVentaController controller = Controller(new CabPedidoVta { Empresa = "1", Número = 931412, ModoServicio = S.SEGUN_VAYA_ENTRANDO, ModoFacturacion = F.POR_ENTREGAS });
+            controller.LineasParaAvisoTodoAhora = (e, n) => new List<LineaAvisoTodoAhora>
+            {
+                new LineaAvisoTodoAhora { Estado = Constantes.EstadosLineaVenta.ALBARAN, Picking = 51234 },
+                new LineaAvisoTodoAhora { Estado = Constantes.EstadosLineaVenta.PENDIENTE }
+            };
+            PedidoVentaDTO pedido = Pedido("OPC915A", 931412);
+            pedido.modoFacturacion = F.TODO_AHORA_Y_LO_PENDIENTE_DESPUES;
+
+            var r = controller.PostOpcionesModos(pedido) as OkNegotiatedContentResult<OpcionesModosPedidoDTO>;
+
+            Assert.AreEqual(OpcionesModosPedido.AVISO_TODO_AHORA_CON_ALBARAN, r.Content.Facturacion.AvisoTodoAhora);
+
+            pedido.modoFacturacion = F.POR_ENTREGAS;
+            var r2 = controller.PostOpcionesModos(pedido) as OkNegotiatedContentResult<OpcionesModosPedidoDTO>;
+            Assert.IsNull(r2.Content.Facturacion.AvisoTodoAhora);
+        }
+
         [TestMethod]
         public void GuardarServirPendiente_GuardaLoResuelto_YDejaElEfectivoEnElDto()
         {

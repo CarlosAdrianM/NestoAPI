@@ -38,9 +38,38 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         public void Mensaje_ConLineas_DiceCuantasYLosModosConSuNombre()
         {
             Assert.AreEqual("No se puede facturar todavía: el pedido está en modo de facturación «Al completar el pedido» y le quedan 3 " +
-                "líneas sin albarán. Para facturar solo lo servido, cambie el modo de facturación a «Por entregas».",
+                "líneas sin albarán. Para facturar solo lo servido, pídaselo a Facturación («Facturar lo servido»).",
                 ReglaBloqueoModoFacturacion.Mensaje(3));
             StringAssert.Contains(ReglaBloqueoModoFacturacion.Mensaje(1), "y le queda 1 línea sin albarán.");
+        }
+
+        // Carlos 01/12/26: el camino real. Con plazos distintos de la ficha «Por entregas» no está permitido: no se recomienda.
+        [TestMethod]
+        public void Mensaje_ConPermisoFacturarLoServido_LeDiceQueLoUse()
+        {
+            Assert.IsTrue(ReglaBloqueoModoFacturacion.Mensaje(2, puedeFacturarLoServido: true)
+                .EndsWith("Para facturar solo lo servido, puede usar «Facturar lo servido»."));
+            Assert.IsTrue(ReglaBloqueoModoFacturacion.Mensaje(2, puedeFacturarLoServido: true, porEntregasPermitido: true)
+                .EndsWith("puede usar «Facturar lo servido» o cambiar el modo de facturación a «Por entregas»."));
+        }
+
+        [TestMethod]
+        public void Mensaje_SinPermiso_PidaseloAFacturacion_YPorEntregasSoloSiEstaPermitido()
+        {
+            Assert.IsFalse(ReglaBloqueoModoFacturacion.Mensaje(2).Contains("Por entregas"));
+            Assert.IsTrue(ReglaBloqueoModoFacturacion.Mensaje(2, porEntregasPermitido: true)
+                .EndsWith("cambie el modo de facturación a «Por entregas» o pídaselo a Facturación («Facturar lo servido»)."));
+        }
+
+        [TestMethod]
+        public void PorEntregasPermitido_PlazosDeLaFichaOContado_Si_PlazosDistintos_No()
+        {
+            var pedido = new CabPedidoVta { PlazosPago = "60D", Periodo_Facturacion = "NRM" };
+            Assert.IsTrue(ReglaBloqueoModoFacturacion.PorEntregasPermitido(pedido, plazosSonDeLaFicha: true));
+            Assert.IsFalse(ReglaBloqueoModoFacturacion.PorEntregasPermitido(pedido, plazosSonDeLaFicha: false));
+            Assert.IsFalse(ReglaBloqueoModoFacturacion.PorEntregasPermitido(pedido, plazosSonDeLaFicha: null), "si no se sabe, no se recomienda");
+            Assert.IsTrue(ReglaBloqueoModoFacturacion.PorEntregasPermitido(new CabPedidoVta { PlazosPago = "CONTADO", Periodo_Facturacion = "NRM" }, null));
+            Assert.IsFalse(ReglaBloqueoModoFacturacion.PorEntregasPermitido(new CabPedidoVta { PlazosPago = "CONTADO", NotaEntrega = true }, true));
         }
 
         [TestMethod]
@@ -72,6 +101,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         {
             Assert.AreEqual(ReglaBloqueoModoFacturacion.Mensaje(2) + " Se ha creado el albarán 732939; la factura queda pendiente.",
                 GestorFacturacionRutas.MotivoFacturaPendiente(true, 2, 732939));
+            Assert.AreEqual(ReglaBloqueoModoFacturacion.Mensaje(2, puedeFacturarLoServido: true) + " Se ha creado el albarán 732939; la factura queda pendiente.",
+                GestorFacturacionRutas.MotivoFacturaPendiente(true, 2, 732939, puedeFacturarLoServido: true));
         }
 
         [TestMethod]

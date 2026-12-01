@@ -1,6 +1,7 @@
 ﻿using Elmah;
 using NestoAPI.Infraestructure.Clientes;
 using NestoAPI.Infraestructure.Exceptions;
+using NestoAPI.Infraestructure.Facturas.Agrupacion;
 using NestoAPI.Models;
 using NestoAPI.Models.Clientes;
 using NestoAPI.Models.Facturas;
@@ -467,8 +468,31 @@ namespace NestoAPI.Infraestructure.Facturas
             return efectos;
         }
 
-        public async Task<CrearFacturaResponseDTO> CrearFactura(string empresa, int pedido, string usuario, string usuarioAutenticado = null)
+        public Task<CrearFacturaResponseDTO> CrearFactura(string empresa, int pedido, string usuario, string usuarioAutenticado = null)
+            => CrearFactura(empresa, pedido, usuario, usuarioAutenticado, OpcionesPlazoLegalFactura.PorDefecto());
+
+        /// <summary>Carlos 01/12/26: lectura de plazos, días de pago y efectos para el plazo legal. Sustituible en los tests.</summary>
+        internal ILectorPlazoLegalPedido LectorPlazoLegal
         {
+            get => lectorPlazoLegal ?? (lectorPlazoLegal = new LectorPlazoLegalPedidoEf(db));
+            set => lectorPlazoLegal = value;
+        }
+        private ILectorPlazoLegalPedido lectorPlazoLegal;
+
+        /// <summary>
+        /// Carlos 01/12/26: apunta una factura por encima del plazo legal para el resumen del día a Administración (Modificaciones,
+        /// <see cref="RegistroPlazoLegalFacturasSql"/>). Sustituible en los tests.
+        /// </summary>
+        internal Action<FilaAvisoPlazoLegal, string> ApuntarPlazoLegal { get; set; } =
+            (fila, usuario) => RegistroPlazoLegalFacturasSql.DesdeConfiguracion().Apuntar(fila, usuario);
+
+        /// <summary>Carlos 01/12/26: la fecha de la factura (se pasa DateTime.Today al procedimiento). Sustituible en los tests.</summary>
+        internal Func<DateTime> Hoy { get; set; } = () => DateTime.Today;
+
+        public async Task<CrearFacturaResponseDTO> CrearFactura(string empresa, int pedido, string usuario, string usuarioAutenticado,
+            OpcionesPlazoLegalFactura opcionesPlazoLegal)
+        {
+            opcionesPlazoLegal = opcionesPlazoLegal ?? OpcionesPlazoLegalFactura.PorDefecto();
             // Usar el db de la clase (puede ser externo o interno según el constructor)
             // Esto evita conflictos de concurrencia cuando se llama desde GestorFacturacionRutas
             string empresaOriginal = empresa;
@@ -509,6 +533,10 @@ namespace NestoAPI.Infraestructure.Facturas
             // mensaje propio y ANTES de traspasar a la espejo (que no quede nada a medias). Si no se puede leer, sigue: el
             // procedimiento es la última barrera.
             await ComprobarPOEntera(cabPedido, empresa, pedido, usuario);
+
+            // Carlos 01/12/26 (Ley 3/2004): el plazo legal de pago (60 días desde la entrega) también en un pedido suelto. ANTES de
+            // escribir nada (traspaso, serie, visto bueno…): con PlazoLegalAceptado = false y por encima, 409 sin tocar el pedido.
+            PlazoLegalPago plazoLegal = ComprobarPlazoLegal(cabPedido, empresa, pedido, usuarioAutenticado ?? usuario, opcionesPlazoLegal);
 
             // Verificar si hay que traspasar a empresa espejo
             // NOTA: Solo traspasar si NO estamos usando db externo (para evitar doble traspaso
@@ -856,6 +884,9 @@ namespace NestoAPI.Infraestructure.Facturas
                 // NestoAPI#613: si el pedido llevaba un cupón de evento, queda apuntada la factura donde se usó. Best-effort.
                 await ApuntarFacturaDeUsoCupon(empresaOriginal, empresa, pedido, resultadoProcedimiento);
 
+                // Carlos 01/12/26: por encima del plazo legal, el bloque en la respuesta y apuntada para el resumen del día. Best-effort.
+                AnotarPlazoLegal(respuestaFactura, cabPedido, plazoLegal, opcionesPlazoLegal, usuarioAutenticado ?? usuario);
+
                 return respuestaFactura;
             }
             catch (SqlException sqlEx)
@@ -883,7 +914,7 @@ namespace NestoAPI.Infraestructure.Facturas
                 if (ReglaBloqueoModoFacturacion.EsBloqueoAlCompletar(sqlEx.Message))
                 {
                     throw new FacturacionException(
-                        ReglaBloqueoModoFacturacion.Mensaje(ReglaBloqueoModoFacturacion.LineasSinAlbaran(cabPedido?.LinPedidoVtas)),
+                        MensajeBloqueoAlCompletar(cabPedido, usuarioAutenticado ?? usuario),
                         ReglaBloqueoModoFacturacion.CODIGO,
                         empresa: empresa,
                         pedido: pedido,
@@ -921,6 +952,130 @@ namespace NestoAPI.Infraestructure.Facturas
                     usuario: usuario)
                     .WithData("SeAplicoAutoFixPreventivo", seAplicoAutoFix);
             }
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26: el plazo legal de la factura que va a salir (las líneas en albarán; null si no se comprueba, no hay nada, es un
+        /// abono o el pedido está «al completar» con líneas sin albarán, que el procedimiento va a rechazar). Si supera y el usuario dijo
+        /// que NO lo acepta (PlazoLegalAceptado = false), 409 PLAZO_LEGAL_SIN_ACEPTAR con el bloque. Lo demás nunca lanza.
+        /// </summary>
+        internal PlazoLegalPago ComprobarPlazoLegal(CabPedidoVta cabPedido, string empresa, int pedido, string usuario, OpcionesPlazoLegalFactura opciones)
+        {
+            if (opciones?.Comprobar != true || cabPedido == null
+                || (cabPedido.MantenerJunto && ReglaBloqueoModoFacturacion.LineasSinAlbaran(cabPedido.LinPedidoVtas) > 0))
+            {
+                return null;
+            }
+            PlazoLegalPago plazoLegal = CalculoPlazoLegalPedido.CalcularParaPedido(LectorPlazoLegal, empresa, cabPedido,
+                CalculoPlazoLegalPedido.LineasEnAlbaran(cabPedido.LinPedidoVtas), Hoy());
+            if (plazoLegal?.Supera == true && opciones.Aceptado == false)
+            {
+                throw ReglaPlazoLegalPago.SinAceptar(plazoLegal, empresa, pedido, usuario);
+            }
+            return plazoLegal;
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26: la factura ya está hecha. Si supera el plazo legal: el bloque en la respuesta, un aviso para quien factura y
+        /// apuntada para el resumen del día a Administración (con su origen y si se aceptó). Nunca lanza.
+        /// </summary>
+        internal void AnotarPlazoLegal(CrearFacturaResponseDTO respuesta, CabPedidoVta cabPedido, PlazoLegalPago plazoLegal,
+            OpcionesPlazoLegalFactura opciones, string usuario)
+        {
+            if (plazoLegal?.Supera != true || respuesta == null)
+            {
+                return;
+            }
+            respuesta.PlazoLegal = plazoLegal;
+            bool aceptado = opciones?.Aceptado == true;
+            respuesta.Avisos.Add($"Factura {respuesta.NumeroFactura}: {plazoLegal.Texto} " + (aceptado
+                ? "Lo ha aceptado usted: Administración lo verá en el resumen del día."
+                : "Facturado sin confirmación: Administración lo verá en el resumen del día."));
+            try
+            {
+                var fila = new FilaAvisoPlazoLegal
+                {
+                    Origen = opciones?.Origen ?? OrigenesPlazoLegal.PEDIDO_SUELTO,
+                    Pedido = respuesta.NumeroPedido,
+                    Empresa = respuesta.Empresa?.Trim(),
+                    Cliente = cabPedido?.Nº_Cliente?.Trim(),
+                    Contacto = cabPedido?.Contacto?.Trim(),
+                    Factura = respuesta.NumeroFactura?.Trim(),
+                    AlbaranMasAntiguo = plazoLegal.AlbaranMasAntiguo,
+                    FechaEntregaMasAntigua = plazoLegal.FechaEntregaMasAntigua,
+                    UltimoVencimiento = plazoLegal.UltimoVencimiento,
+                    Dias = plazoLegal.Dias,
+                    DiasDeExceso = plazoLegal.DiasDeExceso,
+                    PlazosPago = plazoLegal.PlazosPago,
+                    FormaPago = plazoLegal.FormaPago,
+                    Confirmado = aceptado,
+                    AceptadoPor = usuario,
+                    AceptadoEl = DateTime.Now
+                };
+                try
+                {
+                    fila.Nombre = CargarCliente(cabPedido.Empresa, cabPedido.Nº_Cliente, cabPedido.Contacto)?.Nombre?.Trim();
+                }
+                catch (Exception exNombre)
+                {
+                    ElmahHelper.Log(new Exception($"[Plazo legal] No se ha podido leer el nombre del cliente {fila.Cliente}/{fila.Contacto}: {exNombre.Message}", exNombre));
+                }
+                ApuntarPlazoLegal(fila, usuario);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Plazo legal] La factura {respuesta.NumeroFactura} supera el plazo legal de pago ({plazoLegal.Dias} días) y no se ha podido apuntar para el resumen del día a Administración: {ex.Message}", ex));
+            }
+        }
+
+        /// <summary>Carlos 01/12/26: el permiso de «Facturar lo servido» de quien factura (para el mensaje de #915). Sustituible en los tests.</summary>
+        internal Func<string, bool> PermisoFacturarLoServido { get; set; } =
+            usuario => FacturarLoServido.PermisoFacturarLoServido.Tiene(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuario);
+
+        /// <summary>
+        /// Carlos 01/12/26: ¿los plazos del pedido son de la ficha (CondPagoClientes del contacto de cobro)? Para saber si «Por entregas»
+        /// está permitido. Null (siempre en producción) = una consulta con este contexto. Devolver null = no se sabe.
+        /// </summary>
+        internal Func<CabPedidoVta, bool?> PlazosSonDeLaFicha { get; set; }
+
+        /// <summary>
+        /// NestoAPI#915 y Carlos 01/12/26: el mensaje del bloqueo «Al completar el pedido» con el camino real: «Facturar lo servido» si
+        /// quien factura tiene el permiso (si no, que se lo pida a Facturación) y «Por entregas» solo si está permitido para el pedido.
+        /// Solo en el camino del error (una lectura del permiso y otra de CondPagoClientes). Nunca lanza.
+        /// </summary>
+        internal string MensajeBloqueoAlCompletar(CabPedidoVta cabPedido, string usuario)
+        {
+            int lineas = ReglaBloqueoModoFacturacion.LineasSinAlbaran(cabPedido?.LinPedidoVtas);
+            bool permiso = false;
+            try
+            {
+                permiso = PermisoFacturarLoServido(usuario);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[#915] No se ha podido leer el permiso {FacturarLoServido.PermisoFacturarLoServido.CLAVE} de {usuario}: {ex.Message}", ex));
+            }
+            bool? plazosDeLaFicha = null;
+            try
+            {
+                plazosDeLaFicha = PlazosSonDeLaFicha != null ? PlazosSonDeLaFicha(cabPedido) : LeerPlazosSonDeLaFicha(cabPedido);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[#915] No se ha podido saber si los plazos del pedido {cabPedido?.Número} son de la ficha: {ex.Message}", ex));
+            }
+            return ReglaBloqueoModoFacturacion.Mensaje(lineas, permiso, ReglaBloqueoModoFacturacion.PorEntregasPermitido(cabPedido, plazosDeLaFicha));
+        }
+
+        private bool? LeerPlazosSonDeLaFicha(CabPedidoVta pedido)
+        {
+            if (pedido == null)
+            {
+                return null;
+            }
+            string contactoCobro = string.IsNullOrWhiteSpace(pedido.ContactoCobro) ? pedido.Contacto : pedido.ContactoCobro;
+            return db.CondPagoClientes.Any(c => c.Empresa == pedido.Empresa && c.Nº_Cliente == pedido.Nº_Cliente
+                && c.Contacto == contactoCobro && c.PlazosPago == pedido.PlazosPago);
         }
 
         /// <summary>

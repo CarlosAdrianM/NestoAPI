@@ -653,13 +653,16 @@ namespace NestoAPI.Tests.Infrastructure
                 ClienteExigeSuPedido = (e, c) => false,
                 RecalculoPreventivoLineas = _ => Task.FromResult(false),
                 ProcedimientoCrearFacturaVta = (e, p, u) => throw SqlExceptionFalsa(
-                    "[WARNING] No se puede facturar porque tiene marcado el servir junto y hay líneas que no tienen el albarán creado")
+                    "[WARNING] No se puede facturar porque tiene marcado el servir junto y hay líneas que no tienen el albarán creado"),
+                // Carlos 01/12/26: el camino real (sin permiso de «Facturar lo servido» y con los plazos de la ficha)
+                PermisoFacturarLoServido = u => false,
+                PlazosSonDeLaFicha = p => true
             };
 
             var ex = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 929502, "test"));
 
             Assert.AreEqual("No se puede facturar todavía: el pedido está en modo de facturación «Al completar el pedido» y le quedan 2 líneas " +
-                "sin albarán. Para facturar solo lo servido, cambie el modo de facturación a «Por entregas».", ex.Message);
+                "sin albarán. Para facturar solo lo servido, cambie el modo de facturación a «Por entregas» o pídaselo a Facturación («Facturar lo servido»).", ex.Message);
             Assert.AreEqual(ReglaBloqueoModoFacturacion.CODIGO, ex.Context.ErrorCode);
             Assert.IsNull(ex.InnerException, "Sin el SqlException dentro: Facturar rutas encadena los mensajes internos");
             Assert.IsTrue(ex.IsWarning);

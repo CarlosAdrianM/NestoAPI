@@ -199,11 +199,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     // Carlos 30/10/26: en el fin de mes se factura SOLO lo que está en albarán. Si el destino es «al completar»
                     // (MantenerJunto) y le quedan líneas sin servir, prdCrearFacturaVta se niega («tiene marcado el servir
                     // junto…»): se le quita la marca para esta factura y se le vuelve a poner después.
-                    if (destinoConPendientes && destino.MantenerJunto)
-                    {
-                        destino.MantenerJunto = false;
-                        mantenerJuntoQuitado = true;
-                    }
+                    mantenerJuntoQuitado = destinoConPendientes && MantenerJuntoTemporal.Quitar(destino);
 
                     _ = db.Modificaciones.Add(new Modificacion
                     {
@@ -235,7 +231,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     _ = db.SaveChanges();
                     reunido = true;
 
-                    CrearFacturaResponseDTO factura = await servicioFacturas.CrearFactura(grupo.Empresa, destino.Número, usuario);
+                    // Carlos 01/12/26: el plazo legal ya se ha comprobado (y aceptado) por grupo y se avisa aquí: CrearFactura no lo repite.
+                    CrearFacturaResponseDTO factura = await servicioFacturas.CrearFactura(grupo.Empresa, destino.Número, usuario, null,
+                        OpcionesPlazoLegalFactura.SinComprobar(OrigenesPlazoLegal.FIN_DE_MES));
                     if (factura == null || string.IsNullOrWhiteSpace(factura.NumeroFactura)
                         || factura.NumeroFactura == Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES)
                     {
@@ -280,6 +278,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     {
                         filasPlazoLegal.Add(new FilaAvisoPlazoLegal
                         {
+                            Origen = OrigenesPlazoLegal.FIN_DE_MES,
+                            Pedido = destino.Número,
                             Empresa = factura.Empresa ?? grupo.Empresa,
                             Cliente = grupo.Cliente,
                             Contacto = destino.Contacto?.Trim(),
@@ -426,22 +426,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 List<LinPedidoVta> lineas = grupo.Pedidos
                     .SelectMany(p => (p.LinPedidoVtas ?? new List<LinPedidoVta>()).Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte)))
                     .ToList();
-                List<AlbaranEntregado> albaranes = lineas
-                    .Where(l => l.Fecha_Albarán.HasValue)
-                    .Select(l => new AlbaranEntregado { Albaran = l.Nº_Albarán, Fecha = l.Fecha_Albarán.Value })
-                    .ToList();
-                DateTime hoy = Hoy().Date;
-                List<DateTime> vencimientos = null;
-                if (datos != null)
-                {
-                    string contactoCobro = string.IsNullOrWhiteSpace(destino.ContactoCobro) ? destino.Contacto : destino.ContactoCobro;
-                    _ = datos.Plazos.TryGetValue((destino.PlazosPago ?? string.Empty).Trim(), out DatosPlazosPago plazos);
-                    _ = datos.DiasPago.TryGetValue(DatosPlazoLegalFinDeMes.ClaveDiasPago(grupo.Cliente, contactoCobro), out List<int> diasPago);
-                    _ = datos.Efectos.TryGetValue(destino.Número, out List<EfectoPrevisto> efectos);
-                    vencimientos = CalculadoraVencimientosPrevistos.Calcular(grupo.Empresa, hoy, plazos, destino.FijarPrimerVto,
-                        destino.Primer_Vencimiento, diasPago, lineas.Sum(l => l.Total), efectos);
-                }
-                return ReglaPlazoLegalPago.Evaluar(grupo.Cliente, destino.Contacto, albaranes, vencimientos, hoy, destino.PlazosPago, destino.Forma_Pago);
+                // Carlos 01/12/26: el núcleo común con el pedido suelto y «Facturar lo servido».
+                return CalculoPlazoLegalPedido.Calcular(grupo.Empresa, grupo.Cliente, destino, lineas, datos, Hoy().Date);
             }
             catch (Exception ex)
             {
@@ -861,24 +847,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
         /// <summary>Vuelve a poner «al completar» (MantenerJunto) al destino. Devuelve un aviso si no se ha podido.</summary>
         private string RestaurarMantenerJunto(string empresa, int numero)
-        {
-            try
-            {
-                CabPedidoVta cabecera = db.CabPedidoVtas.FirstOrDefault(c => c.Empresa == empresa && c.Número == numero);
-                if (cabecera != null && !cabecera.MantenerJunto)
-                {
-                    cabecera.MantenerJunto = true;
-                    _ = db.SaveChanges();
-                }
-                return null;
-            }
-            catch (Exception ex)
-            {
-                string aviso = $"Al pedido {numero} se le quitó «facturar al completar» para facturar lo albaraneado y no se le ha podido volver a poner ({ex.Message}): póngaselo a mano.";
-                ElmahHelper.Log(new Exception($"[Fin de mes #727] {aviso}", ex));
-                return aviso;
-            }
-        }
+            => MantenerJuntoTemporal.Restaurar(db, empresa, numero, "Fin de mes #727");
 
         private void DescartarCambiosPendientes()
         {

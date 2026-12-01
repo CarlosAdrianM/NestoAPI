@@ -88,8 +88,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             ConfigurarClientePrincipal("CLI-1", "0");
 
             CabPedidoVta facturado = null;
-            A.CallTo(() => servicioFacturas.CrearFactura("1", A<int>._, A<string>._, A<string>._))
-                .Invokes((string e, int p, string u, string ua) =>
+            A.CallTo(() => servicioFacturas.CrearFactura("1", A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
+                .Invokes((string e, int p, string u, string ua, OpcionesPlazoLegalFactura o) =>
                     facturado = new[] { principal, hermano }.SingleOrDefault(x => x.Número == p))
                 .Returns(Task.FromResult(new CrearFacturaResponseDTO { NumeroFactura = "FAC-1" }));
 
@@ -128,9 +128,9 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
                 (cliente: "CLI-1", contacto: "0"),
                 (cliente: "CLI-2", contacto: "0"));
 
-            A.CallTo(() => servicioFacturas.CrearFactura("1", 100, A<string>._, A<string>._))
+            A.CallTo(() => servicioFacturas.CrearFactura("1", 100, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
                 .Throws(new InvalidOperationException("descuadre"));
-            A.CallTo(() => servicioFacturas.CrearFactura("1", 300, A<string>._, A<string>._))
+            A.CallTo(() => servicioFacturas.CrearFactura("1", 300, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
                 .Returns(Task.FromResult(new CrearFacturaResponseDTO { NumeroFactura = "FAC-2" }));
 
             ResultadoAgrupacionPO resultado = await servicio.EvaluarYProcesar("1", "usuario");
@@ -149,8 +149,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
         private List<int> CapturarPedidosFacturados()
         {
             var facturados = new List<int>();
-            A.CallTo(() => servicioFacturas.CrearFactura("1", A<int>._, A<string>._, A<string>._))
-                .Invokes((string e, int p, string u, string ua) => facturados.Add(p))
+            A.CallTo(() => servicioFacturas.CrearFactura("1", A<int>._, A<string>._, A<string>._, A<OpcionesPlazoLegalFactura>._))
+                .Invokes((string e, int p, string u, string ua, OpcionesPlazoLegalFactura o) => facturados.Add(p))
                 .Returns(Task.FromResult(new CrearFacturaResponseDTO { NumeroFactura = "FAC" }));
             return facturados;
         }

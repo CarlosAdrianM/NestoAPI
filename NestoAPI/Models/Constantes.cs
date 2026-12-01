@@ -767,7 +767,10 @@ namespace NestoAPI.Models
                 public const byte AL_COMPLETAR = 2;
                 /// <summary>Se factura el pedido entero con el primer albarán; lo que no se entrega queda en
                 /// LinPedidoVta.Recoger y pasa a una nota de entrega (YaFacturado) que hereda el modo de servicio.
-                /// Corte 1: solo el dato; el picking y la nota automática llegan en el corte 2.</summary>
+                /// Actúa en el PICKING: GestorFacturarTodoAhora pasa a Recoger lo que no hay, prdCrearAlbaránVta factura la
+                /// cantidad completa y marca YaFacturado, y CreadorNotaEntregaPendiente crea la nota al hacer el albarán (con el
+                /// interruptor NotaEntregaAutomatica). Elegido en un pedido que ya tiene albarán, lo pendiente se factura cuando
+                /// pase por el picking (aviso en OpcionesModos, Carlos 01/12/26).</summary>
                 public const byte TODO_AHORA_Y_LO_PENDIENTE_DESPUES = 3;
 
                 /// <summary>Nombre que ve el usuario (contrato con Nesto y NestoApp).</summary>
@@ -1094,6 +1097,13 @@ namespace NestoAPI.Models
             /// tiene gente que puede forzar precios pero que NO debe vender familias restringidas.
             /// </summary>
             public const string PERMITIR_VENDER_FAMILIAS_RESTRINGIDAS = "PermitirVenderFamiliasRestringidas";
+
+            /// <summary>
+            /// Carlos 01/12/26: facturar lo que ya está en albarán de un pedido que no está completo (modo «Al completar el pedido» o
+            /// plazos distintos de la ficha): POST api/Facturas/FacturarLoServido. Solo la fila del propio usuario («1»); la de
+            /// «(defecto)» (0) no da permiso. Lo tienen Alfredo y Santiago (Scripts/FacturarLoServido_Permiso.sql).
+            /// </summary>
+            public const string PERMITIR_FACTURAR_LO_SERVIDO = "PermitirFacturarLoServido";
         }
         public static class PlazosPago
         {

@@ -851,6 +851,8 @@
     <Compile Include="Infrastructure\Facturas\Agrupacion\RetencionesFinDeMesTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesPlazoLegalTests.cs" />
     <Compile Include="Infrastructure\Facturas\ReglaPlazoLegalPagoTests.cs" />
+    <Compile Include="Infrastructure\Facturas\FacturarLoServidoTests.cs" />
+    <Compile Include="Infrastructure\Facturas\PlazoLegalPedidoSueltoTests.cs" />
     <Compile Include="Controllers\FacturacionRutasControllerFinDeMesTests.cs" />
     <Compile Include="Infrastructure\GestorKitsTests.cs" />
     <Compile Include="Infrastructure\Filters\GlobalExceptionFilterContextTests.cs" />
@@ -1107,6 +1109,7 @@
     <Compile Include="Infrastructure\PedidosVenta\ReembolsoContadoMantenerJuntoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\Issue718IvaLineasNuevasGlobalTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\OpcionesModosPedidoTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\AvisoTodoAhoraTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesLineasVivasTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesPortesVaciadosTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\GestorPortesImporteProtegidoTests.cs" />

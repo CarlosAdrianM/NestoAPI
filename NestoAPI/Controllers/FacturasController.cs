@@ -488,15 +488,83 @@ namespace NestoAPI.Controllers
                 return BadRequest("No se ha especificado el pedido");
             }
 
+            // Carlos 01/12/26 (Ley 3/2004): PlazoLegalAceptado (aditivo, opcional). Sin él (Nesto 1.10.70.0, NestoApp) se factura como
+            // siempre y, si supera los 60 días desde la entrega, va al resumen del día a Administración «sin confirmación»; false = 409
+            // PLAZO_LEGAL_SIN_ACEPTAR sin facturar; true = se factura y consta como aceptado.
+            bool? plazoLegalAceptado = LeerBoolOpcional((object)parametros, "PlazoLegalAceptado");
+
             // Las excepciones se propagan automáticamente al GlobalExceptionFilter
             // que las formatea con información rica de contexto
-            var resultado = await gestor.CrearFactura(empresa, pedido, usuario, usuarioAutenticado);
+            var resultado = plazoLegalAceptado.HasValue
+                ? await gestor.CrearFactura(empresa, pedido, usuario, usuarioAutenticado,
+                    OpcionesPlazoLegalFactura.De(OrigenesPlazoLegal.PEDIDO_SUELTO, plazoLegalAceptado))
+                : await gestor.CrearFactura(empresa, pedido, usuario, usuarioAutenticado);
 
             // NestoAPI#806: la factura en papel, con la misma regla que Facturar rutas (DatosImpresion) y, con el interruptor
             // Facturacion:ImprimirDocumentosEnServidor, impresa ya en la impresora de documentos del usuario. Nunca lanza.
             await DocumentoDetalle.Completar(resultado, UsuarioAuditoriaHelper.Resolver(User, usuario));
             return Ok(resultado);
         }
+
+        // POST api/Facturas/FacturarLoServido   { "Empresa": "1", "Pedido": 931412, "Ensayo": true, "PlazoLegalAceptado": null }
+        /// <summary>
+        /// Carlos 01/12/26: factura lo que ya está en albarán de un pedido que no está completo (modo «Al completar el pedido» o plazos
+        /// distintos de la ficha) y deja el resto en el pedido con su modo de facturación. Solo con el permiso PermitirFacturarLoServido
+        /// (si no, 403). Ensayo = true no escribe nada: qué albaranes y líneas entran, qué se queda, forma y plazos de pago, vencimientos
+        /// previstos y el plazo legal (60 días desde la entrega). Errores con el sobre de GlobalExceptionFilter: 400
+        /// FACTURAR_LO_SERVIDO_NO_SE_PUEDE / FACTURACION_PO_NO_ENTERA (y los de «Crear factura»), 404 si no existe, 409
+        /// PLAZO_LEGAL_SIN_ACEPTAR (con PlazoLegalAceptado = false y por encima de 60 días; el bloque en error.details.PlazoLegal).
+        /// </summary>
+        [Authorize]
+        [HttpPost]
+        [Route("api/Facturas/FacturarLoServido")]
+        [ResponseType(typeof(FacturarLoServidoDTO))]
+        public async Task<IHttpActionResult> FacturarLoServido([FromBody] FacturarLoServidoRequestDTO peticion)
+        {
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, User?.Identity?.Name);
+            if (!TienePermisoFacturarLoServido(usuario))
+            {
+                return Content(HttpStatusCode.Forbidden, Infraestructure.Facturas.FacturarLoServido.PermisoFacturarLoServido.MOTIVO_SIN_PERMISO);
+            }
+            if (peticion == null || string.IsNullOrWhiteSpace(peticion.Empresa) || peticion.Pedido <= 0)
+            {
+                return BadRequest("Indique la empresa y el pedido.");
+            }
+            return Ok(await EjecutarFacturarLoServido(peticion, usuario));
+        }
+
+        /// <summary>Un booleano opcional del cuerpo dinámico (JObject): null si no viene, es null o no se entiende.</summary>
+        internal static bool? LeerBoolOpcional(object parametros, string nombre)
+        {
+            if (!(parametros is Newtonsoft.Json.Linq.JObject cuerpo))
+            {
+                return null;
+            }
+            Newtonsoft.Json.Linq.JToken valor = cuerpo.GetValue(nombre, StringComparison.OrdinalIgnoreCase);
+            if (valor == null || valor.Type == Newtonsoft.Json.Linq.JTokenType.Null)
+            {
+                return null;
+            }
+            if (valor.Type == Newtonsoft.Json.Linq.JTokenType.Boolean)
+            {
+                return (bool)valor;
+            }
+            return bool.TryParse(valor.ToString(), out bool leido) ? leido : (bool?)null;
+        }
+
+        /// <summary>Carlos 01/12/26: el permiso de «Facturar lo servido» (usuario → si lo tiene). Sustituible en los tests.</summary>
+        internal Func<string, bool> TienePermisoFacturarLoServido { get; set; } =
+            usuario => Infraestructure.Facturas.FacturarLoServido.PermisoFacturarLoServido.Tiene(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuario);
+
+        /// <summary>Carlos 01/12/26: «Facturar lo servido» con su propio contexto (el mismo para el servicio y CrearFactura, como el fin de mes). Sustituible en los tests.</summary>
+        internal Func<FacturarLoServidoRequestDTO, string, Task<FacturarLoServidoDTO>> EjecutarFacturarLoServido { get; set; } = async (peticion, usuario) =>
+        {
+            using (var db = new NVEntities())
+            {
+                var servicioLoServido = new Infraestructure.Facturas.FacturarLoServido.ServicioFacturarLoServido(db, new ServicioFacturas(db));
+                return await servicioLoServido.Ejecutar(peticion, usuario);
+            }
+        };
 
         /// <summary>NestoAPI#806: el documento en papel de «Crear factura» (sustituible en los tests).</summary>
         internal DocumentoFacturaDetalle DocumentoDetalle

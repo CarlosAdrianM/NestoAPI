@@ -103,9 +103,15 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         }
     }
 
-    /// <summary>Carlos 01/12/26: una factura del fin de mes por encima del plazo legal, para el aviso a Administración.</summary>
+    /// <summary>
+    /// Carlos 01/12/26: una factura por encima del plazo legal, para el aviso a Administración (la del fin de mes, la de un pedido suelto,
+    /// la de Facturar rutas o la de «Facturar lo servido»: <see cref="Origen"/>).
+    /// </summary>
     public class FilaAvisoPlazoLegal
     {
+        /// <summary>De dónde sale la factura (<see cref="OrigenesPlazoLegal"/>). Null en las del fin de mes anteriores = «Fin de mes».</summary>
+        public string Origen { get; set; }
+        public int? Pedido { get; set; }
         public string Empresa { get; set; }
         public string Cliente { get; set; }
         public string Contacto { get; set; }
@@ -124,9 +130,15 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public DateTime AceptadoEl { get; set; }
     }
 
-    /// <summary>Carlos 01/12/26: el aviso resumen (UNO por fin de mes) a Administración. Viaja a Hangfire como argumento (JSON).</summary>
+    /// <summary>
+    /// Carlos 01/12/26: el aviso resumen a Administración: UNO por fin de mes (inmediato, viaja a Hangfire como argumento JSON) o UNO por
+    /// día con las facturas fuera del fin de mes (<see cref="ResumenDelDia"/>; job de las 19:00). El nombre se queda «FinDeMes» para no
+    /// romper los trabajos ya encolados en Hangfire.
+    /// </summary>
     public class AvisoPlazoLegalFinDeMes
     {
+        /// <summary>Null = el aviso del fin de mes. Con fecha = el resumen del día (pedidos sueltos, rutas y «Facturar lo servido»).</summary>
+        public DateTime? ResumenDelDia { get; set; }
         public string Empresa { get; set; }
         public DateTime FechaCorte { get; set; }
         public string Usuario { get; set; }
@@ -166,19 +178,22 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         [Hangfire.AutomaticRetry(Attempts = 0)]
         public static Task Enviar(AvisoPlazoLegalFinDeMes aviso) => new AvisadorPlazoLegalFinDeMes().Avisar(aviso);
 
-        public async Task Avisar(AvisoPlazoLegalFinDeMes aviso)
+        /// <returns>true si el correo ha salido (la campana es aparte: un fallo en ella no cambia el resultado).</returns>
+        public async Task<bool> Avisar(AvisoPlazoLegalFinDeMes aviso)
         {
             if (aviso?.Facturas == null || !aviso.Facturas.Any())
             {
-                return;
+                return false;
             }
+            bool enviado = false;
             try
             {
                 using (MailMessage mail = ConstruirCorreo(aviso))
                 {
-                    if (!correo.EnviarCorreoSMTP(mail))
+                    enviado = correo.EnviarCorreoSMTP(mail);
+                    if (!enviado)
                     {
-                        ElmahHelper.Log(new Exception($"[Fin de mes, plazo legal] No se ha podido mandar a Administración el correo de {aviso.Facturas.Count} facturas por encima de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días."));
+                        ElmahHelper.Log(new Exception($"[Plazo legal] No se ha podido mandar a Administración el correo de {aviso.Facturas.Count} facturas por encima de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días."));
                     }
                 }
             }
@@ -206,6 +221,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             {
                 ElmahHelper.Log(new Exception($"[Fin de mes, plazo legal] Error al avisar en la campana a Administración: {ex.Message}", ex));
             }
+            return enviado;
         }
 
         internal List<string> Destinatarios()
@@ -221,26 +237,37 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         internal static string Asunto(AvisoPlazoLegalFinDeMes aviso)
         {
             int n = aviso.Facturas.Count;
-            return $"Fin de mes: {n} {(n == 1 ? "factura" : "facturas")} por encima del plazo legal de pago ({ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días)";
+            string facturas = $"{n} {(n == 1 ? "factura" : "facturas")} por encima del plazo legal de pago ({ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días)";
+            return aviso.ResumenDelDia.HasValue
+                ? $"Resumen del {ReglaPlazoLegalPago.Fecha(aviso.ResumenDelDia.Value)}: {facturas}"
+                : $"Fin de mes: {facturas}";
         }
 
         internal static NotificacionPushDTO CrearNotificacion(AvisoPlazoLegalFinDeMes aviso)
         {
             int n = aviso.Facturas.Count;
+            var datos = new Dictionary<string, string>
+            {
+                ["tipo"] = TIPO_NOTIFICACION,
+                ["cantidad"] = n.ToString(),
+                ["empresa"] = aviso.Empresa ?? string.Empty
+            };
+            if (aviso.ResumenDelDia.HasValue)
+            {
+                datos["resumenDelDia"] = aviso.ResumenDelDia.Value.ToString("yyyy-MM-dd");
+            }
             return new NotificacionPushDTO
             {
-                Titulo = "Fin de mes: plazo legal de pago",
+                Titulo = aviso.ResumenDelDia.HasValue ? "Plazo legal de pago: resumen del día" : "Fin de mes: plazo legal de pago",
                 Cuerpo = $"{(n == 1 ? "Se ha facturado 1 factura" : $"Se han facturado {n} facturas")} con vencimiento a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días " +
                     "de la entrega (Ley 3/2004): estamos financiando por encima del límite legal. El detalle va en el correo a administración.",
                 Tipo = TIPO_NOTIFICACION,
-                Datos = new Dictionary<string, string>
-                {
-                    ["tipo"] = TIPO_NOTIFICACION,
-                    ["cantidad"] = n.ToString(),
-                    ["empresa"] = aviso.Empresa ?? string.Empty
-                }
+                Datos = datos
             };
         }
+
+        /// <summary>El origen que se enseña (las filas del fin de mes no lo traían).</summary>
+        internal static string OrigenDe(FilaAvisoPlazoLegal f) => string.IsNullOrWhiteSpace(f.Origen) ? OrigenesPlazoLegal.FIN_DE_MES : f.Origen;
 
         internal static MailMessage ConstruirCorreo(AvisoPlazoLegalFinDeMes aviso)
         {
@@ -262,18 +289,26 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             var sb = new StringBuilder();
             _ = sb.AppendLine("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body style='font-family: Arial, sans-serif; font-size: 13px;'>");
             _ = sb.AppendLine($"<h2>{H(Asunto(aviso))}</h2>");
-            _ = sb.AppendLine($"<p>En el fin de mes de la empresa {H(aviso.Empresa)} (corte {ReglaPlazoLegalPago.Fecha(aviso.FechaCorte)}, lanzado por {H(aviso.Usuario)}) " +
-                $"se han facturado estas facturas cuyo último vencimiento cae a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días naturales de la entrega más antigua. " +
+            string cuales = aviso.ResumenDelDia.HasValue
+                ? $"Fuera del fin de mes (pedidos sueltos, Facturar rutas y «Facturar lo servido»), hasta el {ReglaPlazoLegalPago.Fecha(aviso.ResumenDelDia.Value)} " +
+                    "y sin avisar antes, se han facturado estas facturas"
+                : $"En el fin de mes de la empresa {H(aviso.Empresa)} (corte {ReglaPlazoLegalPago.Fecha(aviso.FechaCorte)}, lanzado por {H(aviso.Usuario)}) se han facturado estas facturas";
+            _ = sb.AppendLine($"<p>{cuales} cuyo último vencimiento cae a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días naturales de la entrega más antigua. " +
                 "La Ley 3/2004 de morosidad (art. 4) no permite pasar de 60 días desde la entrega, ni por acuerdo: estamos financiando a estos clientes por encima del límite legal.</p>");
             _ = sb.AppendLine("<p>Criterio: desde el albarán más antiguo de la factura hasta su último vencimiento.</p>");
             _ = sb.AppendLine("<table border='1' cellpadding='4' cellspacing='0' style='border-collapse: collapse; font-size: 12px;'>");
-            _ = sb.AppendLine("<tr style='background:#eee;'><th>Cliente/contacto</th><th>Nombre</th><th>Factura</th><th>Albarán más antiguo</th><th>Fecha</th>" +
+            _ = sb.AppendLine("<tr style='background:#eee;'><th>Cliente/contacto</th><th>Nombre</th><th>Factura</th><th>Origen</th><th>Albarán más antiguo</th><th>Fecha</th>" +
                 "<th>Último vencimiento</th><th>Días</th><th>Exceso</th><th>Plazos de pago</th><th>Aceptado por</th><th>Cuándo</th></tr>");
             foreach (FilaAvisoPlazoLegal f in aviso.Facturas.OrderByDescending(f => f.DiasDeExceso).ThenBy(f => f.Cliente))
             {
-                string aceptado = f.Confirmado ? H(f.AceptadoPor) : $"{H(f.AceptadoPor)} (facturado sin confirmación: versión de Nesto anterior)";
+                string origen = OrigenDe(f);
+                string sinConfirmar = origen == OrigenesPlazoLegal.FIN_DE_MES
+                    ? "facturado sin confirmación: versión de Nesto anterior"
+                    : "facturado sin confirmación";
+                string aceptado = f.Confirmado ? H(f.AceptadoPor) : $"{H(f.AceptadoPor)} ({sinConfirmar})";
+                string origenConPedido = f.Pedido.HasValue ? $"{origen} (pedido {f.Pedido})" : origen;
                 _ = sb.AppendLine("<tr>" +
-                    $"<td>{H(f.Cliente)}/{H(f.Contacto)}</td><td>{H(f.Nombre)}</td><td>{H(f.Factura)}</td>" +
+                    $"<td>{H(f.Cliente)}/{H(f.Contacto)}</td><td>{H(f.Nombre)}</td><td>{H(f.Factura)}</td><td>{H(origenConPedido)}</td>" +
                     $"<td>{f.AlbaranMasAntiguo?.ToString() ?? string.Empty}</td>" +
                     $"<td>{(f.FechaEntregaMasAntigua.HasValue ? ReglaPlazoLegalPago.Fecha(f.FechaEntregaMasAntigua.Value) : string.Empty)}</td>" +
                     $"<td>{(f.UltimoVencimiento.HasValue ? ReglaPlazoLegalPago.Fecha(f.UltimoVencimiento.Value) : string.Empty)}</td>" +
