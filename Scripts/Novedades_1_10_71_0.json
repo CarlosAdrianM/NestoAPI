@@ -105,6 +105,12 @@
       "Titulo": "Unidades incompletas y «Sacar una pieza»",
       "Descripcion": "Nueva ventana en Productos › Almacén › «Unidades incompletas». Cuando saque una pieza de un producto (por ejemplo, el cable de un aparato), hágalo con «Sacar una pieza» en vez de con un inventario: la unidad queda apartada como incompleta, deja de contar como disponible y sale su etiqueta «INCOMPLETO». Desde la misma ventana puede completarla cuando llegue la pieza, darla de baja si no tiene arreglo o volver a imprimir la etiqueta.",
       "Perfiles": [ "Almacén", "Tiendas" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Recibir reposición: aviso si un producto es de otra reposición",
+      "Descripcion": "Si al recibir lee un producto que no es de esa reposición pero sí está pendiente en otra del mismo origen, aparece un aviso sin dejar de leer: «Este producto es de la reposición puntual 81011; ¿lo cuento en esa?». Pulse «Contarlo en la 81011» para pasarlo a esa reposición o «Dejarlo en esta» para dejarlo como hasta ahora (saldrá como diferencia al terminar).",
+      "Perfiles": [ "Almacén", "Tiendas" ]
     }
   ]
 }
