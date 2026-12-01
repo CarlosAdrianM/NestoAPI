@@ -975,6 +975,19 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'festivos-sin-cargar' configurado (día 1 de cada mes a las 9:00)");
 
+            // Carlos 01/12/26 (RD 1619/2012, art. 11): los laborables del 8 al 15 a las 8:00, los albaranes del mes anterior que siguen
+            // sin facturar (empresas 1 y 3; retenidos y no retenidos, y los de 0 €) a Facturación y a cada uno que retuvo. No factura.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Facturas.Agrupacion.AvisoAlbaranesSinFacturarJobsService.JOB_ID,
+                () => Infraestructure.Facturas.Agrupacion.AvisoAlbaranesSinFacturarJobsService.Ejecutar(),
+                Infraestructure.Facturas.Agrupacion.AvisoAlbaranesSinFacturarJobsService.CRON, // Cron: todos los días a las 8:00 (actúa del 8 al 15)
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'fin-de-mes-albaranes-pendientes' configurado (8:00; avisa los laborables del 8 al 15)");
+
             // NestoAPI#886: el día 1 de cada mes a las 8:15 de Madrid, a cada tienda (REI, ALC) lo dado de alta y de baja en su stock el
             // mes anterior (inventarios y «No está» al enviar una reposición), a PVP, con copia a Compras. Sin movimientos, nada.
             RecurringJob.AddOrUpdate(

@@ -853,6 +853,226 @@ namespace NestoAPI.Controllers
             return null;
         }
 
+        // ----- Carlos 01/12/26: retenciones del fin de mes (tope el día 15 del mes siguiente) y albaranes del mes anterior sin facturar -----
+
+        /// <summary>La tabla dbo.RetencionesFinDeMes (se fakea en los tests).</summary>
+        internal IRepositorioRetencionesFinDeMes RetencionesFinDeMes
+        {
+            get => retencionesFinDeMes ?? (retencionesFinDeMes = new RepositorioRetencionesFinDeMesSql());
+            set => retencionesFinDeMes = value;
+        }
+        private IRepositorioRetencionesFinDeMes retencionesFinDeMes;
+
+        /// <summary>Los albaranes sin facturar de un mes (lee del db del controller; se fakea en los tests).</summary>
+        internal ILectorAlbaranesSinFacturar LectorAlbaranesSinFacturar
+        {
+            get => lectorAlbaranesSinFacturar ?? (lectorAlbaranesSinFacturar = new LectorAlbaranesSinFacturarEf(db));
+            set => lectorAlbaranesSinFacturar = value;
+        }
+        private ILectorAlbaranesSinFacturar lectorAlbaranesSinFacturar;
+
+        /// <summary>El vendedor del usuario (claim «Vendedor» o ParametrosUsuario), como Nesto#458. Se fakea en los tests.</summary>
+        internal Func<string> VendedorDelUsuario { get; set; }
+
+        /// <summary>El equipo de un vendedor (EquiposVenta a hoy; vacío si no es jefe). Se fakea en los tests.</summary>
+        internal Func<string, string, Task<List<string>>> EquipoDelVendedor { get; set; } =
+            (empresa, vendedor) => new Infraestructure.Vendedores.ServicioVendedores().VendedoresEquipoString(empresa, vendedor);
+
+        private ConsultaAlbaranesSinFacturar ConsultaAlbaranes() => new ConsultaAlbaranesSinFacturar(LectorAlbaranesSinFacturar, RetencionesFinDeMes);
+
+        /// <summary>
+        /// Carlos 01/12/26: las retenciones vivas del fin de mes de un mes (por defecto: hasta el día 15, el mes anterior; después, el
+        /// actual), cada una con los albaranes de ese mes que el cliente tiene sin facturar (número, fecha, pedido, base), su FechaTope
+        /// (día 15 del mes siguiente) y los días que quedan. mes = yyyy-MM (o yyyy-MM-dd). Permisos: los del fin de mes o tener vendedor.
+        /// </summary>
+        [HttpGet]
+        [Route("FinDeMes/Retenciones")]
+        public IHttpActionResult GetRetencionesFinDeMes(string empresa = null, string mes = null)
+        {
+            if (!TienePermisosFinDeMes() && string.IsNullOrWhiteSpace(LeerVendedorDelUsuario()))
+                return StatusCode(HttpStatusCode.Forbidden);
+            DateTime hoy = Hoy().Date;
+            string errorMes = LeerMes(mes, ReglaRetencionFinDeMes.MesPorDefecto(hoy), out DateTime primero);
+            if (errorMes != null)
+                return BadRequest(errorMes);
+            try
+            {
+                return Ok(ConsultaAlbaranes().Retenciones(LimpiarEmpresa(empresa), primero, hoy));
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26: retiene (o cambia el motivo de) los albaranes de un mes de un cliente: el fin de mes no lo factura (en Saltados
+        /// con «Retenido por X hasta el DD/MM: motivo» y en Retenidos de la previa). Body: { Empresa?, Mes? (yyyy-MM; por defecto como el
+        /// GET), Motivo }. Tope: el día 15 del mes siguiente (pasado, 400). Quién: Facturación, Administración, Dirección, Informática, el
+        /// vendedor del cliente (de alguno de sus contactos) o su jefe de ventas. 404 si el cliente no existe; 400 si falta la tabla.
+        /// Devuelve la retención con sus albaranes.
+        /// </summary>
+        [HttpPut]
+        [Route("FinDeMes/Retenciones/{cliente}")]
+        public async Task<IHttpActionResult> PutRetencionFinDeMes(string cliente, [FromBody] RetencionFinDeMesRequestDTO request)
+        {
+            if (request == null)
+                return BadRequest("Falta el cuerpo: { Empresa, Mes, Motivo }.");
+            string empresaLimpia = LimpiarEmpresa(request.Empresa);
+            string clienteLimpio = cliente?.Trim();
+            DateTime hoy = Hoy().Date;
+            string errorMes = LeerMes(request.Mes, ReglaRetencionFinDeMes.MesPorDefecto(hoy), out DateTime primero);
+            if (errorMes != null)
+                return BadRequest(errorMes);
+            IHttpActionResult denegado = await ComprobarPermisoRetencion(empresaLimpia, clienteLimpio).ConfigureAwait(true);
+            if (denegado != null)
+                return denegado;
+            string noSePuede = ReglaRetencionFinDeMes.MotivoNoSePuedeRetener(hoy, primero, request.Motivo);
+            if (noSePuede != null)
+                return BadRequest(noSePuede);
+            string usuario = ObtenerUsuarioActual();
+            if (string.IsNullOrEmpty(usuario))
+                return Unauthorized();
+            try
+            {
+                await RetencionesFinDeMes.Guardar(empresaLimpia, clienteLimpio, primero, request.Motivo.Trim(), usuario).ConfigureAwait(true);
+                return Ok(ConsultaAlbaranes().Retenciones(empresaLimpia, primero, hoy)
+                    .FirstOrDefault(r => string.Equals(r.Cliente, clienteLimpio, StringComparison.OrdinalIgnoreCase)));
+            }
+            catch (Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26: levanta la retención del cliente para ese mes (el siguiente fin de mes lo factura). Mismos permisos que el PUT.
+        /// 404 si no había ninguna viva.
+        /// </summary>
+        [HttpDelete]
+        [Route("FinDeMes/Retenciones/{cliente}")]
+        public async Task<IHttpActionResult> DeleteRetencionFinDeMes(string cliente, string empresa = null, string mes = null)
+        {
+            string empresaLimpia = LimpiarEmpresa(empresa);
+            string clienteLimpio = cliente?.Trim();
+            DateTime hoy = Hoy().Date;
+            string errorMes = LeerMes(mes, ReglaRetencionFinDeMes.MesPorDefecto(hoy), out DateTime primero);
+            if (errorMes != null)
+                return BadRequest(errorMes);
+            IHttpActionResult denegado = await ComprobarPermisoRetencion(empresaLimpia, clienteLimpio).ConfigureAwait(true);
+            if (denegado != null)
+                return denegado;
+            string usuario = ObtenerUsuarioActual();
+            if (string.IsNullOrEmpty(usuario))
+                return Unauthorized();
+            try
+            {
+                bool levantada = await RetencionesFinDeMes.Levantar(empresaLimpia, clienteLimpio, primero, usuario).ConfigureAwait(true);
+                if (!levantada)
+                    return Content(HttpStatusCode.NotFound, $"El cliente {clienteLimpio} no tenía retenidos los albaranes de {ReglaRetencionFinDeMes.NombreMes(primero)}.");
+                return Ok($"Levantada la retención del cliente {clienteLimpio} ({ReglaRetencionFinDeMes.NombreMes(primero)}): entrará en el próximo fin de mes.");
+            }
+            catch (Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>
+        /// Carlos 01/12/26: lo mismo que el aviso diario del 8 al 15, cuando se quiera: los albaranes de un mes (por defecto, el anterior)
+        /// que siguen sin facturar, separando retenidos (con quién y por qué) y no retenidos, y aparte los de 0 €, con la FechaTope y los
+        /// días que quedan. empresa vacía = la 1 y la 3. Solo lectura. Permisos del fin de mes.
+        /// </summary>
+        [HttpGet]
+        [Route("AlbaranesMesAnteriorSinFacturar")]
+        public IHttpActionResult GetAlbaranesMesAnteriorSinFacturar(string empresa = null, string mes = null)
+        {
+            if (!TienePermisosFinDeMes())
+                return StatusCode(HttpStatusCode.Forbidden);
+            DateTime hoy = Hoy().Date;
+            string errorMes = LeerMes(mes, ReglaRetencionFinDeMes.MesAnterior(hoy), out DateTime primero);
+            if (errorMes != null)
+                return BadRequest(errorMes);
+            try
+            {
+                IEnumerable<string> empresas = string.IsNullOrWhiteSpace(empresa) ? ConsultaAlbaranesSinFacturar.EMPRESAS_AVISO : new[] { empresa.Trim() };
+                return Ok(ConsultaAlbaranes().Informe(empresas, primero, hoy));
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
+        /// <summary>El mes (yyyy-MM o yyyy-MM-dd; vacío = el de por defecto), como primer día. Devuelve el error o null.</summary>
+        private static string LeerMes(string texto, DateTime porDefecto, out DateTime primero)
+        {
+            primero = ReglaRetencionFinDeMes.PrimerDiaDelMes(porDefecto);
+            if (string.IsNullOrWhiteSpace(texto))
+                return null;
+            if (DateTime.TryParseExact(texto.Trim(), new[] { "yyyy-MM", "yyyy-MM-dd" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime leido))
+            {
+                primero = ReglaRetencionFinDeMes.PrimerDiaDelMes(leido);
+                return null;
+            }
+            return $"El mes «{texto}» no es válido: use el formato yyyy-MM.";
+        }
+
+        private string LeerVendedorDelUsuario()
+        {
+            try
+            {
+                return VendedorDelUsuario != null
+                    ? VendedorDelUsuario()
+                    : Infraestructure.Clientes.ValidadorCambioClienteComercial.VendedorDelUsuario(User, new Infraestructure.Seguridad.ServicioUsuarioVendedor());
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, retenciones] No se ha podido leer el vendedor del usuario: {ex.Message}", ex));
+                return null;
+            }
+        }
+
+        /// <summary>404 si el cliente no existe; 403 si el usuario no puede retenerlo (<see cref="ReglaRetencionFinDeMes.PuedeRetener"/>).</summary>
+        private async Task<IHttpActionResult> ComprobarPermisoRetencion(string empresa, string cliente)
+        {
+            if (string.IsNullOrEmpty(cliente))
+                return Content(HttpStatusCode.NotFound, "Falta el cliente.");
+            List<string> vendedoresCliente = db.Clientes.Where(c => c.Empresa == empresa && c.Nº_Cliente == cliente).Select(c => c.Vendedor).ToList();
+            if (!vendedoresCliente.Any())
+                return Content(HttpStatusCode.NotFound, $"No existe el cliente {cliente} en la empresa {empresa}.");
+            if (TienePermisosFinDeMes())
+                return null;
+            string vendedor = LeerVendedorDelUsuario();
+            List<string> equipo = new List<string>();
+            if (!string.IsNullOrWhiteSpace(vendedor))
+            {
+                try
+                {
+                    equipo = await EquipoDelVendedor(empresa, vendedor.Trim()).ConfigureAwait(true) ?? new List<string>();
+                }
+                catch (Exception ex)
+                {
+                    ElmahHelper.Log(new Exception($"[Fin de mes, retenciones] No se ha podido leer el equipo de {vendedor}: {ex.Message}", ex));
+                }
+            }
+            return ReglaRetencionFinDeMes.PuedeRetener(false, vendedor, equipo, vendedoresCliente)
+                ? null
+                : Content(HttpStatusCode.Forbidden, $"Solo pueden retener los albaranes del cliente {cliente} Facturación, Administración, Dirección, su vendedor o su jefe de ventas.");
+        }
+
         /// <summary>La fecha de corte del fin de mes (yyyy-MM-dd; vacía = hoy). Devuelve el error o null.</summary>
         private string LeerFechaCorte(string texto, out DateTime fechaCorte)
         {

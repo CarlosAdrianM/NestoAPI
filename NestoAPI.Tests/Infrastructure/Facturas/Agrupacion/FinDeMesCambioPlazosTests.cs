@@ -235,6 +235,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             {
                 ClienteExigeSuPedido = (e, c) => false,
                 LectorPlazoLegal = lector,
+                Retenciones = RetencionesFinDeMesTests.Ninguna(),
                 Hoy = () => HOY
             };
         }

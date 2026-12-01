@@ -63,7 +63,20 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         internal Action<AvisoPlazoLegalFinDeMes> EncolarAvisoPlazoLegal { get; set; } =
             aviso => Hangfire.BackgroundJob.Enqueue(() => AvisadorPlazoLegalFinDeMes.Enviar(aviso));
 
-        internal const string MOTIVO_SIN_CONFIRMACION_PLAZO_LEGAL = "Facturado sin confirmación (versión de Nesto anterior); se ha avisado a Administración.";
+        /// <summary>
+        /// Carlos 01/12/26: las retenciones del fin de mes (dbo.RetencionesFinDeMes): un cliente retenido no se factura (en los dos
+        /// flujos) y sale en Saltados con «Retenido por X hasta el DD/MM: motivo». Se fakea en los tests.
+        /// </summary>
+        internal IRepositorioRetencionesFinDeMes Retenciones
+        {
+            get => retenciones ?? (retenciones = new RepositorioRetencionesFinDeMesSql());
+            set => retenciones = value;
+        }
+        private IRepositorioRetencionesFinDeMes retenciones;
+
+        internal const string CODIGO_RETENIDO = "RETENIDO";
+
+        internal const string MOTIVO_SIN_CONFIRMACION_PLAZO_LEGAL ="Facturado sin confirmación (versión de Nesto anterior); se ha avisado a Administración.";
         internal const string AVISO_PLAZO_LEGAL_NO_COMPROBADO = "No se ha podido comprobar el plazo legal de pago (60 días desde la entrega): no se ha comprobado en ningún grupo.";
 
         internal const string MOTIVO_EXCLUIDO = "Excluido al lanzar el fin de mes";
@@ -104,6 +117,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
             List<GrupoPedidosFinDeMes> grupos = estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList();
             DatosPlazoLegalFinDeMes datosPlazoLegal = LeerDatosPlazoLegal(opciones.Empresa, grupos, resultado.Avisos);
+            IList<RetencionFinDeMes> retencionesVivas = LeerRetenciones(opciones.Empresa, fechaCorte, resultado.Avisos);
             foreach (GrupoPedidosFinDeMes grupo in grupos)
             {
                 List<int> numeros = (grupo.Pedidos ?? new List<CabPedidoVta>()).Select(p => p.Número).ToList();
@@ -120,10 +134,10 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 try
                 {
                     // Sugerencia 1522: la MISMA decisión que la vista previa (excluidos, P.O. obligatorio, sin IVA, destino).
-                    plan = Planificar(grupo, opciones, datosPlazoLegal);
+                    plan = Planificar(grupo, opciones, datosPlazoLegal, retencionesVivas);
                     if (plan.MotivoSalto != null)
                     {
-                        Saltar(resultado.Saltados, grupo, numeros, plan.MotivoSalto);
+                        Saltar(resultado.Saltados, grupo, numeros, plan.MotivoSalto, plan.Retencion == null ? null : CODIGO_RETENIDO);
                         continue;
                     }
                     if (confirmados != null)
@@ -452,6 +466,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
             List<GrupoPedidosFinDeMes> grupos = estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList();
             DatosPlazoLegalFinDeMes datosPlazoLegal = LeerDatosPlazoLegal(opciones.Empresa, grupos, previa.Avisos);
+            IList<RetencionFinDeMes> retencionesVivas = LeerRetenciones(opciones.Empresa, fechaCorte, previa.Avisos);
+            var retenidos = new List<PlanGrupo>();
             foreach (GrupoPedidosFinDeMes grupo in grupos)
             {
                 List<int> numeros = (grupo.Pedidos ?? new List<CabPedidoVta>()).Select(p => p.Número).ToList();
@@ -462,10 +478,14 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 PlanGrupo plan = null;
                 try
                 {
-                    plan = Planificar(grupo, opciones, datosPlazoLegal);
+                    plan = Planificar(grupo, opciones, datosPlazoLegal, retencionesVivas);
                     if (plan.MotivoSalto != null)
                     {
-                        Saltar(previa.Saltados, grupo, numeros, plan.MotivoSalto);
+                        Saltar(previa.Saltados, grupo, numeros, plan.MotivoSalto, plan.Retencion == null ? null : CODIGO_RETENIDO);
+                        if (plan.Retencion != null)
+                        {
+                            retenidos.Add(plan);
+                        }
                         continue;
                     }
                     previa.Grupos.Add(ResumirGrupo(plan, fechaCorte));
@@ -504,6 +524,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 });
             }
 
+            previa.Retenidos = ResumirRetenidos(retenidos, fechaCorte);
             previa.BaseImponible = previa.Grupos.Sum(g => g.BaseImponible);
             previa.Total = previa.Grupos.Sum(g => g.Total);
             List<string> superan = previa.Grupos.Where(g => g.PlazoLegal?.Supera == true).Select(g => g.Clave).ToList();
@@ -517,7 +538,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         /// Sugerencia 1522: lo que se decide de un grupo ANTES de tocar nada, común a la previa y a la ejecución. Puede cambiar en
         /// memoria el contacto del destino (cliente que junta sus contactos: el principal); <see cref="PlanGrupo.DeshacerContacto"/> lo deshace.
         /// </summary>
-        private PlanGrupo Planificar(GrupoPedidosFinDeMes grupo, OpcionesFinDeMes opciones, DatosPlazoLegalFinDeMes datosPlazoLegal)
+        private PlanGrupo Planificar(GrupoPedidosFinDeMes grupo, OpcionesFinDeMes opciones, DatosPlazoLegalFinDeMes datosPlazoLegal,
+            IList<RetencionFinDeMes> retencionesVivas = null)
         {
             DateTime fechaCorte = opciones.FechaCorte.Date;
             var plan = new PlanGrupo { Grupo = grupo };
@@ -525,6 +547,16 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 && opciones.ClientesExcluidos.Any(c => string.Equals((c ?? string.Empty).Trim(), grupo.Cliente, StringComparison.OrdinalIgnoreCase)))
             {
                 plan.MotivoSalto = MOTIVO_EXCLUIDO;
+                return plan;
+            }
+
+            // Carlos 01/12/26: retenido (con nombre y tope el día 15 del mes siguiente) para el mes de alguno de sus albaranes que
+            // entran: se excluye solo, como si viniera en ClientesExcluidos (también con Nesto 1.10.70.0).
+            plan.Retencion = ReglaRetencionFinDeMes.RetencionQueAplica(grupo.Empresa, grupo.Cliente,
+                LineasQueEntran(grupo, fechaCorte).Where(l => l.Fecha_Albarán.HasValue).Select(l => l.Fecha_Albarán.Value), retencionesVivas);
+            if (plan.Retencion != null)
+            {
+                plan.MotivoSalto = ReglaRetencionFinDeMes.MotivoSalto(plan.Retencion);
                 return plan;
             }
 
@@ -681,6 +713,89 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             return resumen;
         }
 
+        private static IEnumerable<LinPedidoVta> LineasQueEntran(GrupoPedidosFinDeMes grupo, DateTime fechaCorte)
+            => (grupo.Pedidos ?? new List<CabPedidoVta>())
+                .SelectMany(p => (p.LinPedidoVtas ?? new List<LinPedidoVta>()).Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte)));
+
+        /// <summary>
+        /// Carlos 01/12/26: las retenciones vivas de los meses que puede tocar el corte (hasta un año atrás: la que aplica es la del
+        /// mes de los albaranes que entran). Sin tabla, ninguna y un aviso. Nunca lanza.
+        /// </summary>
+        private IList<RetencionFinDeMes> LeerRetenciones(string empresa, DateTime fechaCorte, IList<string> avisos)
+        {
+            try
+            {
+                if (!Retenciones.TablaExiste())
+                {
+                    avisos.Add(RepositorioRetencionesFinDeMesSql.MOTIVO_SIN_TABLA);
+                    return new List<RetencionFinDeMes>();
+                }
+                DateTime mes = ReglaRetencionFinDeMes.PrimerDiaDelMes(fechaCorte);
+                return Retenciones.Vivas(empresa, mes.AddMonths(-12), mes) ?? new List<RetencionFinDeMes>();
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, retenciones] No se han podido leer: {ex.Message}", ex));
+                avisos.Add(AVISO_RETENCIONES_NO_LEIDAS);
+                return new List<RetencionFinDeMes>();
+            }
+        }
+
+        internal const string AVISO_RETENCIONES_NO_LEIDAS = "No se han podido leer las retenciones del fin de mes: no se ha retenido a nadie.";
+
+        /// <summary>Carlos 01/12/26: el bloque Retenidos de la previa, uno por cliente (y empresa), con sus albaranes y su base.</summary>
+        private IList<RetenidoFinDeMes> ResumirRetenidos(List<PlanGrupo> planes, DateTime fechaCorte)
+        {
+            var resultado = new List<RetenidoFinDeMes>();
+            foreach (IGrouping<string, PlanGrupo> porCliente in planes.GroupBy(p => p.Grupo.Empresa + "|" + p.Grupo.Cliente).OrderBy(g => g.Key))
+            {
+                PlanGrupo primero = porCliente.First();
+                List<AlbaranSinFacturar> albaranes = porCliente
+                    .SelectMany(p => (p.Grupo.Pedidos ?? new List<CabPedidoVta>())
+                        .SelectMany(ped => (ped.LinPedidoVtas ?? new List<LinPedidoVta>())
+                            .Where(l => MotorAgrupacionPedidos.LineaAgrupable(l, fechaCorte))
+                            .Select(l => new { Pedido = ped.Número, Linea = l })))
+                    .GroupBy(x => x.Linea.Nº_Albarán ?? 0)
+                    .Select(g => new AlbaranSinFacturar
+                    {
+                        Empresa = primero.Grupo.Empresa,
+                        Cliente = primero.Grupo.Cliente,
+                        Numero = g.Key,
+                        Fecha = g.Min(x => x.Linea.Fecha_Albarán),
+                        Pedido = g.Min(x => x.Pedido),
+                        Base = g.Sum(x => x.Linea.Base_Imponible)
+                    })
+                    .OrderBy(a => a.Fecha).ThenBy(a => a.Numero)
+                    .ToList();
+                string nombre = null;
+                try
+                {
+                    string empresa = primero.Grupo.Empresa;
+                    string cliente = primero.Grupo.Cliente;
+                    nombre = db.Clientes.Where(c => c.Empresa == empresa && c.Nº_Cliente == cliente).ToList()
+                        .OrderByDescending(c => c.ClientePrincipal).FirstOrDefault()?.Nombre?.Trim();
+                }
+                catch (Exception ex)
+                {
+                    ElmahHelper.Log(new Exception($"[Fin de mes, retenciones] No se ha podido leer el nombre del cliente {primero.Grupo.Cliente}: {ex.Message}", ex));
+                }
+                RetencionFinDeMes retencion = primero.Retencion;
+                resultado.Add(new RetenidoFinDeMes
+                {
+                    Empresa = primero.Grupo.Empresa,
+                    Cliente = primero.Grupo.Cliente,
+                    Nombre = nombre,
+                    Mes = ReglaRetencionFinDeMes.PrimerDiaDelMes(retencion.Mes),
+                    Motivo = retencion.Motivo?.Trim(),
+                    Usuario = retencion.Usuario?.Trim(),
+                    FechaTope = ReglaRetencionFinDeMes.FechaTope(retencion.Mes),
+                    Albaranes = albaranes,
+                    Base = albaranes.Sum(a => a.Base)
+                });
+            }
+            return resultado;
+        }
+
         private string AvisoPreferencias()
         {
             try
@@ -706,6 +821,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             public string Huella { get; set; }
             /// <summary>Carlos 01/12/26: el plazo legal de pago de la factura que saldría.</summary>
             public PlazoLegalPago PlazoLegal { get; set; }
+            /// <summary>Carlos 01/12/26: la retención que lo aparta del fin de mes (o null).</summary>
+            public RetencionFinDeMes Retencion { get; set; }
 
             public void DeshacerContacto()
             {

@@ -67,7 +67,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public string Clave { get; set; }
         public IList<int> Pedidos { get; set; } = new List<int>();
         public string Motivo { get; set; }
-        /// <summary>Carlos 01/12/26: código del salto, si lo tiene (PLAZO_LEGAL_SIN_ACEPTAR); null en los demás.</summary>
+        /// <summary>Carlos 01/12/26: código del salto, si lo tiene (PLAZO_LEGAL_SIN_ACEPTAR, RETENIDO); null en los demás.</summary>
         public string Codigo { get; set; }
         /// <summary>Carlos 01/12/26: el plazo legal del grupo cuando se salta por él (Codigo = PLAZO_LEGAL_SIN_ACEPTAR).</summary>
         public PlazoLegalPago PlazoLegal { get; set; }
@@ -112,6 +112,26 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         /// fin de mes factura lo servido; la pantalla los deja sin marcar para que se decida uno a uno.
         /// </summary>
         public ResumenGruposFinDeMes GruposSinCompletar { get; set; } = new ResumenGruposFinDeMes();
+        /// <summary>
+        /// Carlos 01/12/26: los clientes retenidos (dbo.RetencionesFinDeMes) que este fin de mes no factura, con quién, por qué, el
+        /// tope (día 15 del mes siguiente) y sus albaranes. También salen en Saltados (Codigo = RETENIDO).
+        /// </summary>
+        public IList<RetenidoFinDeMes> Retenidos { get; set; } = new List<RetenidoFinDeMes>();
+    }
+
+    /// <summary>Carlos 01/12/26: un cliente retenido en la vista previa del fin de mes.</summary>
+    public class RetenidoFinDeMes
+    {
+        public string Empresa { get; set; }
+        public string Cliente { get; set; }
+        public string Nombre { get; set; }
+        /// <summary>El mes de la retención (primer día).</summary>
+        public DateTime Mes { get; set; }
+        public string Motivo { get; set; }
+        public string Usuario { get; set; }
+        public DateTime FechaTope { get; set; }
+        public IList<AlbaranSinFacturar> Albaranes { get; set; } = new List<AlbaranSinFacturar>();
+        public decimal Base { get; set; }
     }
 
     public class GrupoPreviaFinDeMes

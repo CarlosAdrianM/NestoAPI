@@ -377,6 +377,127 @@ namespace NestoAPI.Tests.Controllers
             Assert.IsInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
         }
 
+        // ----- Carlos 01/12/26: retenciones del fin de mes -----
+
+        private IRepositorioRetencionesFinDeMes RetencionesFalsas(FacturacionRutasController controller)
+        {
+            IRepositorioRetencionesFinDeMes repositorio = A.Fake<IRepositorioRetencionesFinDeMes>();
+            A.CallTo(() => repositorio.Vivas(A<string>._, A<DateTime>._, A<DateTime>._)).Returns(new List<RetencionFinDeMes>());
+            controller.RetencionesFinDeMes = repositorio;
+            ILectorAlbaranesSinFacturar lector = A.Fake<ILectorAlbaranesSinFacturar>();
+            A.CallTo(() => lector.Leer(A<string>._, A<DateTime>._)).Returns(new List<AlbaranSinFacturar>());
+            controller.LectorAlbaranesSinFacturar = lector;
+            return repositorio;
+        }
+
+        private void ConVendedores()
+        {
+            ConfigurarDbSet(s => A.CallTo(() => db.Clientes).Returns(s), new List<Cliente>
+            {
+                new Cliente { Empresa = "1", Nº_Cliente = "40183", Contacto = "0", ClientePrincipal = true, Vendedor = "JE " },
+                new Cliente { Empresa = "1", Nº_Cliente = "40183", Contacto = "1", ClientePrincipal = false, Vendedor = "PEL" }
+            });
+        }
+
+        [TestMethod]
+        public async Task PutRetencion_Facturacion_LaGuardaConElMesPorDefectoYSuUsuario()
+        {
+            ConVendedores();
+            FacturacionRutasController controller = Controlador(Constantes.GruposSeguridad.FACTURACION);
+            controller.Hoy = () => new DateTime(2026, 12, 3);
+            IRepositorioRetencionesFinDeMes repositorio = RetencionesFalsas(controller);
+
+            var resultado = await controller.PutRetencionFinDeMes(" 40183 ", new RetencionFinDeMesRequestDTO { Motivo = " Albarán a 0 € " });
+
+            Assert.IsInstanceOfType(resultado, typeof(OkNegotiatedContentResult<RetencionFinDeMesDTO>));
+            A.CallTo(() => repositorio.Guardar("1", "40183", new DateTime(2026, 11, 1), "Albarán a 0 €", "NUEVAVISION\\Test")).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task PutRetencion_SuVendedor_Puede_UnoAjeno_No()
+        {
+            ConVendedores();
+            FacturacionRutasController controller = Controlador(Constantes.GruposSeguridad.ALMACEN);
+            IRepositorioRetencionesFinDeMes repositorio = RetencionesFalsas(controller);
+            controller.EquipoDelVendedor = (e, v) => Task.FromResult(new List<string>());
+            controller.VendedorDelUsuario = () => "PEL";
+
+            var suyo = await controller.PutRetencionFinDeMes("40183", new RetencionFinDeMesRequestDTO { Mes = "2026-11", Motivo = "Espera al siguiente pedido" });
+            controller.VendedorDelUsuario = () => "OTRO";
+            var ajeno = await controller.PutRetencionFinDeMes("40183", new RetencionFinDeMesRequestDTO { Mes = "2026-11", Motivo = "x" });
+
+            Assert.IsInstanceOfType(suyo, typeof(OkNegotiatedContentResult<RetencionFinDeMesDTO>));
+            Assert.AreEqual(HttpStatusCode.Forbidden, ((NegotiatedContentResult<string>)ajeno).StatusCode);
+            A.CallTo(() => repositorio.Guardar(A<string>._, A<string>._, A<DateTime>._, A<string>._, A<string>._)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task PutRetencion_SuJefeDeVentas_Puede()
+        {
+            ConVendedores();
+            FacturacionRutasController controller = Controlador(Constantes.GruposSeguridad.ALMACEN);
+            RetencionesFalsas(controller);
+            controller.VendedorDelUsuario = () => "MAN";
+            controller.EquipoDelVendedor = (e, v) => Task.FromResult(new List<string> { "MAN", "JE" });
+
+            var resultado = await controller.PutRetencionFinDeMes("40183", new RetencionFinDeMesRequestDTO { Mes = "2026-11", Motivo = "Resto pequeño" });
+
+            Assert.IsInstanceOfType(resultado, typeof(OkNegotiatedContentResult<RetencionFinDeMesDTO>));
+        }
+
+        [TestMethod]
+        public async Task PutRetencion_TopePasado_400_ClienteQueNoExiste_404()
+        {
+            ConVendedores();
+            FacturacionRutasController controller = Controlador(Constantes.GruposSeguridad.FACTURACION);
+            controller.Hoy = () => new DateTime(2026, 12, 16);
+            IRepositorioRetencionesFinDeMes repositorio = RetencionesFalsas(controller);
+
+            var tarde = await controller.PutRetencionFinDeMes("40183", new RetencionFinDeMesRequestDTO { Mes = "2026-11", Motivo = "x" });
+            var noExiste = await controller.PutRetencionFinDeMes("99999", new RetencionFinDeMesRequestDTO { Mes = "2026-12", Motivo = "x" });
+
+            StringAssert.Contains(((BadRequestErrorMessageResult)tarde).Message, "15/12/2026");
+            Assert.AreEqual(HttpStatusCode.NotFound, ((NegotiatedContentResult<string>)noExiste).StatusCode);
+            A.CallTo(() => repositorio.Guardar(A<string>._, A<string>._, A<DateTime>._, A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task DeleteRetencion_SinNingunaViva_404()
+        {
+            ConVendedores();
+            FacturacionRutasController controller = Controlador(Constantes.GruposSeguridad.ADMINISTRACION);
+            IRepositorioRetencionesFinDeMes repositorio = RetencionesFalsas(controller);
+            A.CallTo(() => repositorio.Levantar(A<string>._, A<string>._, A<DateTime>._, A<string>._)).Returns(Task.FromResult(false));
+
+            var resultado = await controller.DeleteRetencionFinDeMes("40183", null, "2026-11");
+
+            Assert.AreEqual(HttpStatusCode.NotFound, ((NegotiatedContentResult<string>)resultado).StatusCode);
+        }
+
+        [TestMethod]
+        public void AlbaranesMesAnterior_PorDefectoLasDosEmpresasYElMesAnterior()
+        {
+            FacturacionRutasController controller = Controlador(Constantes.GruposSeguridad.FACTURACION);
+            controller.Hoy = () => new DateTime(2026, 12, 9);
+            RetencionesFalsas(controller);
+
+            var resultado = controller.GetAlbaranesMesAnteriorSinFacturar();
+
+            var informe = ((OkNegotiatedContentResult<InformeAlbaranesSinFacturar>)resultado).Content;
+            Assert.AreEqual(new DateTime(2026, 11, 1), informe.Mes);
+            Assert.AreEqual(6, informe.DiasHastaTope);
+            A.CallTo(() => controller.LectorAlbaranesSinFacturar.Leer("1", new DateTime(2026, 11, 1))).MustHaveHappenedOnceExactly();
+            A.CallTo(() => controller.LectorAlbaranesSinFacturar.Leer("3", new DateTime(2026, 11, 1))).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void AlbaranesMesAnterior_Almacen_403()
+        {
+            var resultado = Controlador(Constantes.GruposSeguridad.ALMACEN).GetAlbaranesMesAnteriorSinFacturar();
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, ((StatusCodeResult)resultado).StatusCode);
+        }
+
         private FacturacionRutasController Controlador(string grupo)
         {
             var controller = new FacturacionRutasController(db, A.Fake<IServicioPedidosParaFacturacion>(), A.Fake<IServicioAgruparPorPO>(),

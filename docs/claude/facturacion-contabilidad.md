@@ -442,3 +442,40 @@ Related files:
 - `Ensayo` = true: se aplica en memoria, se recalcula el grupo (sobre todo el `PlazoLegal`) y se deja todo como estaba; no graba nada.
 - Rastro: una fila en `Modificaciones` (Tabla «Pedidos», Proceso «Fin de mes: forma y plazos de pago del grupo desde la vista previa»,
   Anterior = clave y por pedido forma/plazos/primer vencimiento; Nuevo = lo nuevo, CccCambiada, huella y plazo legal; Usuario).
+
+### Fin de mes: clientes retenidos con tope el día 15 y aviso de albaranes del mes anterior sin facturar (Carlos 01/12/26)
+- Por qué (BOE): lo entregado a un profesional se factura antes del día 16 del mes siguiente (RD 1619/2012, art. 11) y una factura que agrupa
+  albaranes solo junta los de un mismo mes natural (art. 13). El jefe de ventas aparta cada mes clientes del fin de mes por motivos comerciales
+  (albarán a 0 €, resto pequeño, espera al siguiente pedido); hasta ahora cambiando a mano el periodo de los pedidos. Decisión de Carlos: se
+  puede, con nombre y con tope el día 15 del mes siguiente; al acercarse el tope SE AVISA (no se factura solo).
+- Tabla `dbo.RetencionesFinDeMes (Id, Empresa, Cliente, Mes date = día 1, Motivo, Usuario, Fecha, UsuarioFin, FechaFin)` fuera del EDMX
+  (`Scripts/Issue1522c_RetencionesFinDeMes.sql`, sa, idempotente; índice único filtrado: una viva por empresa/cliente/mes; GRANT SELECT,
+  INSERT, UPDATE). Viva = sin FechaFin. `RepositorioRetencionesFinDeMesSql` (caché de 5 min de si existe; sin tabla, ninguna, ELMAH una vez y
+  aviso en `Avisos` del fin de mes).
+- LA REGLA (pura) `ReglaRetencionFinDeMes` (`RetencionesFinDeMes.cs`): `FechaTope(mes)` = día 15 del mes siguiente; `DiasHastaTope`;
+  `MesPorDefecto` (hasta el 15, el anterior; después, el actual); `MotivoNoSePuedeRetener` (sin motivo, mes futuro o tope pasado → 400);
+  `PuedeRetener` (Facturación, Administración, Dirección, Informática, el vendedor de alguno de los contactos del cliente o su jefe de ventas:
+  alguien de su equipo de `EquiposVenta` lleva el cliente, como Nesto#458; el vendedor del usuario sale del claim «Vendedor» o de
+  ParametrosUsuario); `RetencionQueAplica` (una viva del cliente para el mes de ALGUNO de los albaranes que entran: el fin de mes de
+  noviembre lanzado el 1 de diciembre sigue respetando la de noviembre); `TocaAvisar` (laborables del 8 al 15).
+- Endpoints: `GET api/FacturacionRutas/FinDeMes/Retenciones?empresa=&mes=yyyy-MM` (permisos del fin de mes o tener vendedor) →
+  [{Empresa, Cliente, Nombre, Mes, Motivo, Usuario, Fecha, FechaTope, DiasHastaTope, Albaranes [{Empresa, Cliente, Numero, Fecha, Pedido,
+  Base, BaseCero}], Base}]; `PUT …/FinDeMes/Retenciones/{cliente}` {Empresa?, Mes? (yyyy-MM, por defecto `MesPorDefecto`), Motivo} (crea o
+  actualiza la viva; devuelve la misma fila del GET; 403 texto si no es suyo, 404 si el cliente no existe, 400 sin motivo / mes futuro /
+  tope pasado / sin tabla); `DELETE …/FinDeMes/Retenciones/{cliente}?empresa=&mes=` (la levanta; 404 si no había). `GET
+  api/FacturacionRutas/AlbaranesMesAnteriorSinFacturar?empresa=&mes=` (permisos del fin de mes; empresa vacía = la 1 y la 3; mes por defecto
+  el anterior) → `InformeAlbaranesSinFacturar` {Mes, FechaTope, DiasHastaTope, Texto, Retenidos[], NoRetenidos[] (cada uno {Empresa,
+  Cliente, Nombre, Albaranes[], Base, Motivo, Usuario, FechaRetencion, Retenido}), AlbaranesBaseCero[], Albaranes, Base}.
+- Albaranes sin facturar de un mes (`LectorAlbaranesSinFacturarEf`, LINQ con proyección): líneas en estado albarán (2) con fecha de albarán
+  en el mes, de pedidos que no son nota de entrega (sin mirar el periodo: también los «normales» que se quedaron sin facturar); por albarán,
+  la fecha más antigua, el pedido y la base.
+- En el fin de mes (los dos flujos, también Nesto 1.10.70.0): el grupo retenido no se factura, sale en `Saltados` con `Codigo` = `RETENIDO` y
+  Motivo «Retenido por manuel hasta el 15/12: motivo», y la previa lo devuelve en `Retenidos` [{Empresa, Cliente, Nombre, Mes, Motivo,
+  Usuario, FechaTope, Albaranes [{Numero, Fecha, Pedido, Base, BaseCero}], Base}].
+- Job `fin-de-mes-albaranes-pendientes` (`AvisoAlbaranesSinFacturarJobsService`, 8:00 diario; solo actúa los laborables del 8 al 15 según
+  `EsLaborableOficina` = festivos de Algete, #779): albaranes del MES ANTERIOR sin facturar de las empresas 1 y 3. Correo de
+  nesto@ a `administracion@` con copia a `alfredo@` (`JEFE_ALMACEN`: no hay buzón de Facturación y Alfredo lanza el fin de mes) con
+  retenidos (quién y motivo), sin retener y aparte los de 0 €; campana (tipo `FinDeMesAlbaranesPendientes`) a los miembros de los grupos del
+  dominio Facturación y Administración; y a cada usuario que retuvo, solo lo suyo (campana y correo a su `CorreoDefecto` si lo tiene). Dice
+  cuántos días quedan; el 15, «ÚLTIMO DÍA». Una vez por día (fila en `Modificaciones`, Tabla «AvisoAlbaranesSinFacturar», Anterior =
+  yyyy-MM-dd). Sin nada pendiente no manda nada. Un fallo va a ELMAH y no rompe nada; sin reintentos de Hangfire.

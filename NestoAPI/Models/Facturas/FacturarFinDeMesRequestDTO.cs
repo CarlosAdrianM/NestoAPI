@@ -70,6 +70,17 @@ namespace NestoAPI.Models.Facturas
         public bool Ensayo { get; set; }
     }
 
+    /// <summary>Carlos 01/12/26: body de PUT api/FacturacionRutas/FinDeMes/Retenciones/{cliente}.</summary>
+    public class RetencionFinDeMesRequestDTO
+    {
+        /// <summary>Por defecto, la empresa por defecto.</summary>
+        public string Empresa { get; set; }
+        /// <summary>yyyy-MM, el mes de los albaranes que se retienen. Por defecto: hasta el día 15, el anterior; después, el actual.</summary>
+        public string Mes { get; set; }
+        /// <summary>Obligatorio: por qué se retiene (albarán a 0 €, resto pequeño, espera al siguiente pedido…).</summary>
+        public string Motivo { get; set; }
+    }
+
     /// <summary>Sugerencia 1522: body de PUT api/FacturacionRutas/FinDeMes/Clientes/{cliente}.</summary>
     public class ClienteFinDeMesRequestDTO
     {

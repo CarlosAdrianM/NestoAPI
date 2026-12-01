@@ -277,7 +277,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             });
             var servicio = new ServicioFacturarFinDeMes(db, new EstrategiaAgrupacionFinDeMes(db, sinTabla),
                 new MotorAgrupacionPedidos(db, A.Fake<IPersistenciaMovimientoLineas>()), servicioFacturas)
-            { ClienteExigeSuPedido = (e, c) => false, LectorPlazoLegal = A.Fake<ILectorPlazoLegalFinDeMes>() };
+            { ClienteExigeSuPedido = (e, c) => false, LectorPlazoLegal = A.Fake<ILectorPlazoLegalFinDeMes>(), Retenciones = RetencionesFinDeMesTests.Ninguna() };
 
             ResultadoFacturacionFinDeMes resultado = await servicio.Facturar("1", CORTE, null, null, "usuario");
 
@@ -529,7 +529,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             {
                 ClienteExigeSuPedido = (e, c) => false,
                 // Carlos 01/12/26: sin plazos de pago leídos (el plazo legal no es calculable y no bloquea); se prueba en FinDeMesPlazoLegalTests.
-                LectorPlazoLegal = A.Fake<ILectorPlazoLegalFinDeMes>()
+                LectorPlazoLegal = A.Fake<ILectorPlazoLegalFinDeMes>(),
+                Retenciones = RetencionesFinDeMesTests.Ninguna()
             };
         }
 

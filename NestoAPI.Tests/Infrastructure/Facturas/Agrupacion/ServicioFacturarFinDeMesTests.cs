@@ -56,7 +56,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
 
             servicio = new ServicioFacturarFinDeMes(db, new EstrategiaAgrupacionFinDeMes(db, Preferencias("CLI-1", "CLI-2", "31367")), new MotorAgrupacionPedidos(db, A.Fake<IPersistenciaMovimientoLineas>()), servicioFacturas)
             {
-                ClienteExigeSuPedido = (e, c) => false
+                ClienteExigeSuPedido = (e, c) => false,
+                Retenciones = RetencionesFinDeMesTests.Ninguna()
             };
         }
 
