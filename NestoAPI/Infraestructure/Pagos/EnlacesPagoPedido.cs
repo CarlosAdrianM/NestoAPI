@@ -361,12 +361,69 @@ namespace NestoAPI.Infraestructure.Pagos
                 empresa?.Trim(), pedido, idPago).ConfigureAwait(false) == 1;
         }
 
+        /// <summary>
+        /// NestoAPI#849 (01/12/26): el pedido guardado en UN enlace (empresa y número), o null si no lo tiene, no está la columna o
+        /// falla la lectura (entonces, como siempre: el concepto). Nunca lanza.
+        /// </summary>
+        public static PedidoGuardadoEnlace PedidoDe(NVEntities db, int idPago)
+        {
+            if (!Existe(db))
+            {
+                return null;
+            }
+            try
+            {
+                PedidoGuardadoEnlace fila = db.Database.SqlQuery<PedidoGuardadoEnlace>(
+                    "SELECT RTRIM(EmpresaPedido) AS Empresa, Pedido FROM dbo.PagosTPV WHERE Id = @p0 AND Pedido IS NOT NULL AND EmpresaPedido IS NOT NULL",
+                    idPago).FirstOrDefault();
+                return fila != null && fila.Pedido > 0 ? fila : null;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Enlaces de pago #849] No se ha podido leer el pedido guardado del enlace {idPago}: {ex.Message}", ex),
+                    "Sistema (enlaces de pago)");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// NestoAPI#849 (01/12/26): el enlace que se regenera tras un pago denegado hereda el pedido del original (sin la columna, o
+        /// sin pedido en el original, nada). Devuelve si lo ha copiado. Nunca lanza.
+        /// </summary>
+        public static async Task<bool> CopiarDe(NVEntities db, int idOriginal, int idNuevo)
+        {
+            if (!Existe(db))
+            {
+                return false;
+            }
+            try
+            {
+                return await db.Database.ExecuteSqlCommandAsync(
+                    "UPDATE n SET EmpresaPedido = o.EmpresaPedido, Pedido = o.Pedido FROM dbo.PagosTPV n " +
+                    "JOIN dbo.PagosTPV o ON o.Id = @p0 WHERE n.Id = @p1 AND o.Pedido IS NOT NULL AND n.Pedido IS NULL",
+                    idOriginal, idNuevo).ConfigureAwait(false) == 1;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Enlaces de pago #849] No se ha podido copiar el pedido del enlace {idOriginal} al {idNuevo}: {ex.Message}", ex),
+                    "Sistema (enlaces de pago)");
+                return false;
+            }
+        }
+
         /// <summary>Para el SqlQuery (propiedades con setter público).</summary>
         public class FilaPedidoGuardado
         {
             public int Id { get; set; }
             public int Pedido { get; set; }
         }
+    }
+
+    /// <summary>NestoAPI#849: el pedido guardado en un enlace (PagosTPV.EmpresaPedido/Pedido).</summary>
+    public class PedidoGuardadoEnlace
+    {
+        public string Empresa { get; set; }
+        public int Pedido { get; set; }
     }
 
     /// <summary>NestoAPI#679: las lecturas de BD de los enlaces de pago de un pedido.</summary>

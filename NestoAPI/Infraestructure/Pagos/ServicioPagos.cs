@@ -195,7 +195,7 @@ namespace NestoAPI.Infraestructure.Pagos
                 await db.SaveChangesAsync().ConfigureAwait(false);
 
                 // NestoAPI#849: el pedido del enlace, guardado (si es seguro) para no tener que adivinarlo del concepto.
-                _ = await GuardarPedidoDelEnlace(pago, solicitud).ConfigureAwait(false);
+                int? pedidoGuardado = await GuardarPedidoDelEnlace(pago, solicitud).ConfigureAwait(false);
 
                 foreach (var efecto in efectos)
                 {
@@ -224,7 +224,13 @@ namespace NestoAPI.Infraestructure.Pagos
                 // NestoAPI#679 (punto 2): si es el enlace de un pedido contra reembolso, se avisa en la respuesta (sin bloquear).
                 List<AvisoEnlacePago> avisos = esCobroDeLaApp
                     ? new List<AvisoEnlacePago>()
-                    : await AvisosAlGenerarEnlace(pago.Empresa, solicitud.Descripcion).ConfigureAwait(false);
+                    : await AvisosAlGenerarEnlace(pago.Empresa, solicitud.Descripcion, pedidoGuardado).ConfigureAwait(false);
+                // NestoAPI#849 (01/12/26): el pedido que mandó quien crea el enlace no se ha podido guardar
+                AvisoEnlacePago avisoPedido = esCobroDeLaApp ? null : AvisoPedidoRelacionadoNoGuardado(solicitud.PedidoRelacionado, pedidoGuardado);
+                if (avisoPedido != null)
+                {
+                    avisos.Add(avisoPedido);
+                }
 
                 // Issue #139: Correo pre-cobro al cliente.
                 // NestoAPI#436: en la app NO. Alli esto no es un enlace de pago que se manda para
@@ -1216,7 +1222,113 @@ namespace NestoAPI.Infraestructure.Pagos
             }
             else
             {
-                await ContabilizarCobro(pago).ConfigureAwait(false);
+                // NestoAPI#849 (corte 2, 01/12/26): el enlace de un pedido sin facturar, al prepago de ese pedido (con el interruptor)
+                int? pedidoPrepago = await PedidoPrepagoDelEnlace(pago, db).ConfigureAwait(false);
+                if (pedidoPrepago.HasValue)
+                {
+                    await AnadirPrepagoDelEnlace(pago, db, pedidoPrepago.Value).ConfigureAwait(false);
+                }
+                else
+                {
+                    await ContabilizarCobro(pago).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>NestoAPI#849 (corte 2): lo que hace falta del pedido guardado en el enlace. Sustituible en tests.</summary>
+        internal Func<PagoTPV, NVEntities, Task<DatosPedidoCobroEnlace>> LeerPedidoCobroEnlace { get; set; } = LectorPedidoCobroEnlace.Leer;
+
+        /// <summary>NestoAPI#849 (corte 2): (anterior, nuevo) → fila en Modificaciones (Tabla «PagosTPV»). Sustituible en tests.</summary>
+        internal Action<string, string> RastroCobroEnlace { get; set; } = (anterior, nuevo) =>
+        {
+            using (var db = new NVEntities())
+            {
+                _ = db.Modificaciones.Add(new Modificacion { Tabla = ReintentoContabilizacionCobroTPV.TABLA_RASTRO, Anterior = anterior, Nuevo = nuevo, Usuario = "NestoAPI" });
+                _ = db.SaveChanges();
+            }
+        };
+
+        /// <summary>NestoAPI#849 (corte 2): apunta el prepago del enlace (pago, empresa, prepago, fecha del cobro). Sustituible en tests.</summary>
+        internal Func<PagoTPV, NVEntities, Prepago, DateTime, Task<bool>> ApuntarPrepagoEnlace { get; set; }
+
+        /// <summary>
+        /// NestoAPI#849 (corte 2): el pedido a cuyo prepago va el cobro de un enlace de pago, o null = como siempre (ContabilizarCobro).
+        /// Según el interruptor <see cref="InterruptorCobroEnlaceAlPrepago"/> (sin fila: sombra, solo deja rastro de lo que habría hecho) y
+        /// LA REGLA <see cref="ReglaCobroEnlaceAlPrepago"/>. Nunca lanza: ante cualquier fallo, como siempre.
+        /// </summary>
+        internal async Task<int?> PedidoPrepagoDelEnlace(PagoTPV pago, NVEntities db)
+        {
+            if (pago == null || !string.Equals(pago.Tipo?.Trim(), TiposPagoTPV.TPV_VIRTUAL, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            try
+            {
+                string empresa = pago.Empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO;
+                ModoCobroEnlaceAlPrepago modo = InterruptorCobroEnlaceAlPrepago.Interpretar(
+                    _lectorParametros?.LeerParametro(empresa, "(defecto)", InterruptorCobroEnlaceAlPrepago.CLAVE));
+                if (modo == ModoCobroEnlaceAlPrepago.Apagado)
+                {
+                    return null;
+                }
+                DatosPedidoCobroEnlace datos = await LeerPedidoCobroEnlace(pago, db).ConfigureAwait(false);
+                DecisionCobroEnlace decision = ReglaCobroEnlaceAlPrepago.Decidir(pago, datos);
+                if (!decision.AlPrepago)
+                {
+                    return null;
+                }
+                if (modo == ModoCobroEnlaceAlPrepago.Sombra)
+                {
+                    RastroDelCobroEnlace(pago, "Sombra: habría ido al prepago del pedido (va al extracto, como siempre)", decision);
+                    return null;
+                }
+                return decision.Pedido;
+            }
+            catch (Exception ex)
+            {
+                _logService.LogError($"[Enlace de pago #849] No se ha podido decidir si el cobro {pago.NumeroOrden} va al prepago de su pedido: " +
+                    $"va al extracto, como siempre. {ex.Message}", ex);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// NestoAPI#849 (corte 2): el cobro del enlace como prepago del pedido, en la cuenta en la que hoy se apunta el cobro del enlace
+        /// (parámetro CuentaBancoTarjeta; sin él, la de Redsys), con la fecha real del cobro (Prepagos.FechaCobro, #860). Idempotente
+        /// por el concepto, que lleva la orden de Redsys (<see cref="ReglaCobroEnlaceAlPrepago.ConceptoPrepago"/>).
+        /// </summary>
+        private async Task AnadirPrepagoDelEnlace(PagoTPV pago, NVEntities db, int numeroPedido)
+        {
+            string empresa = pago.Empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO;
+            string cuenta = _lectorParametros?.LeerParametro(empresa, "(defecto)", Parametros.Claves.CuentaBancoTarjeta)?.Trim();
+            var prepago = new Prepago
+            {
+                Empresa = empresa,
+                Pedido = numeroPedido,
+                Importe = pago.Importe,
+                CuentaContable = string.IsNullOrWhiteSpace(cuenta) ? Constantes.Prepagos.CUENTA_REDSYS : cuenta,
+                ConceptoAdicional = ReglaCobroEnlaceAlPrepago.ConceptoPrepago(numeroPedido, pago.NumeroOrden),
+                Usuario = UsuarioAuditoriaHelper.ParaAuditoria(pago.Usuario)
+            };
+            DateTime fechaCobro = (pago.FechaActualizacion ?? DateTime.Now).Date;
+            bool apuntado = ApuntarPrepagoEnlace != null
+                ? await ApuntarPrepagoEnlace(pago, db, prepago, fechaCobro).ConfigureAwait(false)
+                : await ApuntarPrepago(pago, db, prepago, fechaCobro).ConfigureAwait(false);
+            RastroDelCobroEnlace(pago, apuntado ? "Al prepago del pedido" : "Ya tenía el prepago de este cobro (no se duplica)",
+                new DecisionCobroEnlace { AlPrepago = true, Pedido = numeroPedido, Motivo = prepago.ConceptoAdicional });
+        }
+
+        private void RastroDelCobroEnlace(PagoTPV pago, string resultado, DecisionCobroEnlace decision)
+        {
+            try
+            {
+                RastroCobroEnlace?.Invoke(
+                    JsonConvert.SerializeObject(new { Proceso = "Cobro de un enlace al prepago de su pedido (#849)", Pago = pago.Id, Orden = pago.NumeroOrden?.Trim(), Cliente = pago.Cliente?.Trim(), pago.Importe }),
+                    JsonConvert.SerializeObject(new { Resultado = resultado, decision.Pedido, decision.Motivo }));
+            }
+            catch (Exception ex)
+            {
+                _logService.LogError($"[Enlace de pago #849] No se ha podido dejar el rastro del cobro {pago?.NumeroOrden}: {ex.Message}", ex);
             }
         }
 
@@ -1355,7 +1467,20 @@ namespace NestoAPI.Infraestructure.Pagos
         {
             int numeroPedido = int.Parse(pago.Documento.Trim());
             string empresa = pago.Empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO;
-            string concepto = ConstruirPrepago(pago, numeroPedido, empresa).ConceptoAdicional;
+            _ = await ApuntarPrepago(pago, db, ConstruirPrepago(pago, numeroPedido, empresa), null).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// El núcleo común del prepago de un cobro (el de la app, #436, y el del enlace de un pedido sin facturar, #849): el pedido tiene
+        /// que existir (si no, lanza: el dinero está cobrado y hay que enterarse hoy), idempotente por el concepto (Redsys puede repetir
+        /// la notificación), aviso a quien tenga el pedido abierto (#873), la fecha real del cobro si se da (#860) y ELMAH si no cubre el
+        /// pedido. Devuelve si lo ha apuntado (false = ya estaba).
+        /// </summary>
+        private async Task<bool> ApuntarPrepago(PagoTPV pago, NVEntities db, Prepago prepago, DateTime? fechaCobro)
+        {
+            int numeroPedido = prepago.Pedido;
+            string empresa = prepago.Empresa;
+            string concepto = prepago.ConceptoAdicional;
 
             CabPedidoVta pedido = await db.CabPedidoVtas
                 .FirstOrDefaultAsync(cab => cab.Empresa == empresa && cab.Número == numeroPedido)
@@ -1379,13 +1504,29 @@ namespace NestoAPI.Infraestructure.Pagos
             if (yaEstaba)
             {
                 // Notificacion repetida de Redsys: el cobro no se duplica.
-                return;
+                return false;
             }
 
-            _ = db.Prepagos.Add(ConstruirPrepago(pago, numeroPedido, empresa));
+            _ = db.Prepagos.Add(prepago);
             _ = await db.SaveChangesAsync().ConfigureAwait(false);
             // NestoAPI#873: quien tenga el pedido abierto en Nesto se entera de que tiene un prepago nuevo (nunca lanza)
             PedidosVenta.AvisoPedidoCambiado.CalcularYAvisarEnSegundoPlano(empresa, numeroPedido, pago.Usuario);
+
+            if (fechaCobro.HasValue)
+            {
+                // NestoAPI#849 (corte 2): el enlace de un pedido sin facturar. Ya está apuntado: lo que sigue no puede hacer que se
+                // reintente (y se duplique). La fecha real del cobro (#860, columna fuera del EDMX: sin ella, nada) y nada de avisar
+                // de que no cubre el pedido (un enlace puede ser un pago a cuenta).
+                try
+                {
+                    new PedidosVenta.RepositorioFechaCobroPrepagos(db).Guardar(new Dictionary<int, DateTime> { { prepago.Id, fechaCobro.Value.Date } });
+                }
+                catch (Exception ex)
+                {
+                    _logService.LogError($"[Enlace de pago #849] Prepago {prepago.Id} del pedido {numeroPedido} apuntado, pero sin su fecha de cobro: {ex.Message}", ex);
+                }
+                return true;
+            }
 
             // El prepago tiene que cubrir el total para que el pedido salga en el picking. Si no
             // llega (un pago parcial, o el pedido ha cambiado despues de cobrarlo), mejor saberlo
@@ -1407,6 +1548,7 @@ namespace NestoAPI.Infraestructure.Pagos
                 _logService.LogError($"[Prepago pedido app] El pedido {numeroPedido} sigue retenido en " +
                     $"el picking: cobrado {prepagos:N2} EUR de {totalPedido:N2} EUR (orden {pago.NumeroOrden}).");
             }
+            return true;
         }
 
         private async Task ContabilizarCobro(PagoTPV pago)
@@ -1488,6 +1630,30 @@ namespace NestoAPI.Infraestructure.Pagos
         internal Func<string, string, int, Task<List<ExtractoCliente>>> LeerEfectosFacturaPedido { get; set; } = LeerEfectosPendientesFacturaPedido;
 
         /// <summary>
+        /// NestoAPI#849 (01/12/26): (id del PagoTPV, empresa) → el pedido guardado en el enlace (PagosTPV.Pedido) si es de esa empresa;
+        /// null si no lo tiene, no está la columna o falla la lectura (entonces, el concepto). Sustituible en los tests.
+        /// </summary>
+        internal Func<int, string, Task<int?>> LeerPedidoGuardadoEnlace { get; set; } = LeerPedidoGuardadoEnlaceEnBD;
+
+        private static Task<int?> LeerPedidoGuardadoEnlaceEnBD(int idPago, string empresa)
+        {
+            try
+            {
+                using (var db = new NVEntities())
+                {
+                    PedidoGuardadoEnlace guardado = ColumnaPedidoPagosTPV.PedidoDe(db, idPago);
+                    return Task.FromResult(guardado != null && string.Equals(guardado.Empresa?.Trim(), empresa?.Trim(), StringComparison.OrdinalIgnoreCase)
+                        ? guardado.Pedido : (int?)null);
+                }
+            }
+            catch (Exception)
+            {
+                // Sin BD (o sin la columna): el pedido sale del concepto, como siempre
+                return Task.FromResult<int?>(null);
+            }
+        }
+
+        /// <summary>
         /// NestoAPI#824 (929852, 05/11/26): los efectos de la factura que liquida el enlace de pago de un pedido (el de Nesto/NestoApp,
         /// que no lleva efectos: «Pago pedido 929852 de Nueva Visión»), con la tolerancia de <see cref="ToleranciaRedondeoCobro"/>.
         /// Null (a cuenta, como hasta ahora) si el pago ya lleva sus efectos, no es el enlace de un pedido, el pedido aún no está
@@ -1500,13 +1666,16 @@ namespace NestoAPI.Infraestructure.Pagos
             {
                 return null;
             }
-            int? pedido = EnlacesPagoPedido.PedidoDelConcepto(pago.Descripcion);
-            if (!pedido.HasValue || !EnlacesPagoPedido.EsEnlaceDelPedido(pago.Tipo, pago.Descripcion, pedido.Value))
-            {
-                return null;
-            }
+            int? pedido = null;
             try
             {
+                // NestoAPI#849 (01/12/26): el pedido guardado en el enlace manda; el concepto, de respaldo para los enlaces antiguos
+                int? guardado = LeerPedidoGuardadoEnlace == null ? null : await LeerPedidoGuardadoEnlace(pago.Id, empresa).ConfigureAwait(false);
+                pedido = EnlacesPagoPedido.PedidoDelEnlace(guardado, pago.Descripcion);
+                if (!pedido.HasValue || !EnlacesPagoPedido.EsEnlaceDelPedido(pago.Tipo, pago.Descripcion, pedido.Value, guardado))
+                {
+                    return null;
+                }
                 List<ExtractoCliente> deLaFactura = await LeerEfectosFacturaPedido(empresa, pago.Cliente?.Trim(), pedido.Value).ConfigureAwait(false);
                 return ToleranciaRedondeoCobro.EfectosDelEnlaceDePedido(deLaFactura, pago.Importe);
             }
@@ -1923,15 +2092,39 @@ namespace NestoAPI.Infraestructure.Pagos
                     .ToListAsync()
                     .ConfigureAwait(false);
 
+                // NestoAPI#849 (01/12/26): el pedido guardado en cada enlace (sin la columna, ninguno: el del concepto)
+                var guardados = new Dictionary<int, int>();
+                foreach (var porEmpresa in pagos.GroupBy(p => p.Empresa?.Trim()))
+                {
+                    foreach (KeyValuePair<int, int> g in ColumnaPedidoPagosTPV.PedidosDe(db, porEmpresa.Key, porEmpresa.Select(p => p.Id)))
+                    {
+                        guardados[g.Key] = g.Value;
+                    }
+                }
+
                 return pagos.Select(p =>
                 {
                     var delCliente = clientes.Where(c => c.Empresa?.Trim() == p.Empresa?.Trim() && c.Nº_Cliente?.Trim() == p.Cliente?.Trim()).ToList();
                     var cliente = delCliente.FirstOrDefault(c => c.Contacto?.Trim() == p.Contacto?.Trim())
                         ?? delCliente.FirstOrDefault(c => c.ClientePrincipal)
                         ?? delCliente.FirstOrDefault();
-                    return MapearAuditoria(p, cliente?.Nombre);
+                    PagoTPVAuditoriaDTO dto = MapearAuditoria(p, cliente?.Nombre);
+                    dto.Pedido = PedidoAuditoria(p.Tipo, p.Descripcion, guardados.TryGetValue(p.Id, out int pedido) ? pedido : (int?)null);
+                    return dto;
                 }).ToList();
             }
+        }
+
+        /// <summary>NestoAPI#849: el pedido de un enlace en la auditoría: el guardado y, en los enlaces sin él, el del concepto.</summary>
+        internal static int? PedidoAuditoria(string tipo, string concepto, int? pedidoGuardado)
+        {
+            if (pedidoGuardado.HasValue && pedidoGuardado.Value > 0)
+            {
+                return pedidoGuardado;
+            }
+            return string.Equals(tipo?.Trim(), TiposPagoTPV.TPV_VIRTUAL, StringComparison.OrdinalIgnoreCase)
+                ? EnlacesPagoPedido.PedidoDelConcepto(concepto)
+                : null;
         }
 
         internal static IQueryable<PagoTPV> AplicarFiltroAuditoria(IQueryable<PagoTPV> pagos, FiltroAuditoriaPagosTPV filtro)
@@ -2253,7 +2446,9 @@ namespace NestoAPI.Infraestructure.Pagos
                 }
                 string empresa = (pago.Empresa ?? Empresas.EMPRESA_POR_DEFECTO).Trim();
                 string cliente = pago.Cliente.Trim();
-                int? pedido = await EnlacesPagoPedido.PedidoAGuardar(solicitud.Pedido, esEnlace ? solicitud.Descripcion : null,
+                // 01/12/26: en un enlace, el pedido que manda quien lo crea (PedidoRelacionado) y, sin él, el del concepto
+                int? pedidoSolicitud = solicitud.Pedido ?? (esEnlace ? solicitud.PedidoRelacionado : null);
+                int? pedido = await EnlacesPagoPedido.PedidoAGuardar(pedidoSolicitud, esEnlace ? solicitud.Descripcion : null,
                     p => PedidoEsDelCliente(empresa, cliente, p)).ConfigureAwait(false);
                 if (!pedido.HasValue)
                 {
@@ -2266,6 +2461,24 @@ namespace NestoAPI.Infraestructure.Pagos
                 _logService?.LogError($"[Enlaces de pago #849] No se ha podido guardar el pedido del enlace {pago?.Id}: {ex.Message}", ex);
                 return null;
             }
+        }
+
+        /// <summary>
+        /// NestoAPI#849 (01/12/26): si quien crea el enlace mandó <see cref="SolicitudPagoTPV.PedidoRelacionado"/> y no se ha guardado ese
+        /// pedido (no existe, es de otro cliente o falta la columna), un aviso en la respuesta. El enlace se crea igual.
+        /// </summary>
+        internal static AvisoEnlacePago AvisoPedidoRelacionadoNoGuardado(int? pedidoRelacionado, int? pedidoGuardado)
+        {
+            if (!pedidoRelacionado.HasValue || pedidoRelacionado.Value <= 0 || pedidoGuardado == pedidoRelacionado)
+            {
+                return null;
+            }
+            return new AvisoEnlacePago
+            {
+                Codigo = CodigosAvisoEnlacePago.PEDIDO_NO_GUARDADO,
+                Texto = $"No se ha podido asociar el pedido {pedidoRelacionado.Value} al enlace (no existe o no es de este cliente): " +
+                    "el enlace se ha creado igual, sin pedido."
+            };
         }
 
         private static async Task<bool> PedidoExisteYEsDelCliente(string empresa, string cliente, int pedido)
@@ -2289,11 +2502,12 @@ namespace NestoAPI.Infraestructure.Pagos
         /// NestoAPI#679 (punto 2): los avisos al generar el enlace de pago de un pedido (por el concepto). Nunca lanza: si algo
         /// falla, el enlace sale igual y sin avisos.
         /// </summary>
-        internal async Task<List<AvisoEnlacePago>> AvisosAlGenerarEnlace(string empresa, string concepto)
+        internal async Task<List<AvisoEnlacePago>> AvisosAlGenerarEnlace(string empresa, string concepto, int? pedidoGuardado = null)
         {
             try
             {
-                int? pedido = EnlacesPagoPedido.PedidoDelConcepto(concepto);
+                // NestoAPI#849: el pedido guardado en el enlace manda; el concepto, de respaldo
+                int? pedido = EnlacesPagoPedido.PedidoDelEnlace(pedidoGuardado, concepto);
                 if (!pedido.HasValue)
                 {
                     return new List<AvisoEnlacePago>();
@@ -2332,8 +2546,15 @@ namespace NestoAPI.Infraestructure.Pagos
         {
             try
             {
-                int? pedido = EnlacesPagoPedido.PedidoDelConcepto(pago?.Descripcion);
-                if (!pedido.HasValue || !EnlacesPagoPedido.EsEnlaceDelPedido(pago.Tipo, pago.Descripcion, pedido.Value))
+                if (pago == null || !string.Equals(pago.Tipo?.Trim(), TiposPagoTPV.TPV_VIRTUAL, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+                // NestoAPI#849 (01/12/26): el pedido guardado en el enlace manda; el concepto, de respaldo (la lectura por defecto es
+                // síncrona: Task.FromResult)
+                int? guardado = LeerPedidoGuardadoEnlace?.Invoke(pago.Id, pago.Empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO)?.GetAwaiter().GetResult();
+                int? pedido = EnlacesPagoPedido.PedidoDelEnlace(guardado, pago.Descripcion);
+                if (!pedido.HasValue || !EnlacesPagoPedido.EsEnlaceDelPedido(pago.Tipo, pago.Descripcion, pedido.Value, guardado))
                 {
                     return;
                 }
@@ -2645,6 +2866,9 @@ namespace NestoAPI.Infraestructure.Pagos
 
             db.PagosTPV.Add(nuevoPago);
             await db.SaveChangesAsync().ConfigureAwait(false);
+
+            // NestoAPI#849 (01/12/26): el enlace nuevo es del mismo pedido que el denegado (las columnas están fuera del EDMX)
+            _ = await ColumnaPedidoPagosTPV.CopiarDe(db, pagoDenegado.Id, nuevoPago.Id).ConfigureAwait(false);
 
             // Duplicar efectos
             if (pagoDenegado.PagosTPV_Efectos != null)

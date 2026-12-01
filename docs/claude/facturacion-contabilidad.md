@@ -587,6 +587,47 @@ Related files:
 - Lo que NO cambia: el apunte del reintento lleva la fecha del día en que se hace (como la notificación: `DateTime.Today`); una notificación
   repetida de Redsys que vuelva a fallar encola otra cadena de reintentos (cada uno comprueba antes de apuntar).
 
+### Enlaces de pago: el pedido guardado en el enlace y el cobro de un pedido sin facturar al prepago (NestoAPI#849, Carlos 01/12/26)
+- Ya estaba (corte 1, 11/11/26, commits 1674663e y 5e3de768): columnas `PagosTPV.EmpresaPedido` (nvarchar(2)) y `PagosTPV.Pedido` (int),
+  fuera del EDMX (`Scripts/Issue849_PagosTPV_Pedido.sql`, ya lanzado: se ven en producción), `ColumnaPedidoPagosTPV` (SQL plano; sin la
+  columna, todo por el concepto), relleno hacia atrás de 12 meses y, al crear un enlace TPV virtual (o el cobro de un pedido de la app),
+  se guarda el pedido de la solicitud o el del concepto si existe y es del mismo cliente; `LectorEnlacesPagoPedido` (consulta de reembolso
+  #734, propuesta de envío #824, borrar pedido, pago a plazos…) ya miraba primero la columna.
+- Lo que faltaba y se hace ahora:
+  - **Contrato aditivo** `SolicitudPagoTPV.PedidoRelacionado` (int?, en `POST api/Pagos`): el pedido que paga el enlace, de la empresa de
+    la solicitud. A diferencia de `Pedido` (que el controlador anula: convertiría el enlace en un cobro de la app), NO cambia el Tipo: sigue
+    siendo TPVVirtual (correo previo, reintentos…). Se guarda solo si existe y es del cliente; si no, el enlace se crea igual, sin pedido
+    (NO cae al concepto) y la respuesta trae el aviso `PedidoNoGuardado` («No se ha podido asociar el pedido N al enlace (no existe o no es
+    de este cliente): el enlace se ha creado igual, sin pedido.»). Sin él, como siempre (concepto). Con él, el concepto puede ser libre.
+  - El enlace que se regenera tras un pago denegado hereda el pedido del original (`ColumnaPedidoPagosTPV.CopiarDe`).
+  - Miran primero la columna (el concepto, de respaldo): los avisos al crear el enlace (#679), el aviso de cobro con el envío en reparto
+    con reembolso (`AvisarSiElEnvioVaContraReembolso` y `AvisoCobroEnlaceConReembolso.LeerDeBd`), la factura que liquida el enlace de un
+    pedido ya facturado (`EfectosDelEnlaceDePedido`, #824; `LeerPedidoGuardadoEnlace`) y la auditoría (`GET api/Pagos/Auditoria` devuelve
+    `Pedido`, para la pantalla de enlaces de Nesto).
+- **Corte 2: el cobro de un pedido sin facturar va a su prepago** (`Infraestructure/Pagos/CobroEnlaceAlPrepago.cs`), dentro de
+  `ServicioPagos.AplicarCobroSegunDestino` (el MISMO camino de la notificación y del reintento), solo en el destino ContabilizarCobro de un
+  enlace TPV virtual. LA REGLA (pura) `ReglaCobroEnlaceAlPrepago.Decidir`: al prepago SOLO si el enlace tiene el pedido GUARDADO (nunca
+  adivinado del concepto al cobrar), no paga efectos, el pedido existe y es del mismo cliente, no tiene ninguna línea facturada, tiene algo
+  pendiente/en curso/en albarán y el cobro no pasa de lo que queda (total sin facturar − prepagos sin facturar, +1 céntimo). Si no, como
+  siempre (a cuenta o liquidando la factura del pedido, #824).
+  - Prepago: concepto `Enlace pago pedido {pedido} {orden}` (lleva la orden de Redsys: idempotente como el de la app), cuenta = la del
+    parámetro `CuentaBancoTarjeta` (la misma en la que hoy se apunta el cobro del enlace; sin él, 57200013), `Prepagos.FechaCobro` = día del
+    cobro (#860; sin la columna, nada), Usuario = quien creó el enlace. Núcleo común con el de la app: `ApuntarPrepago` (pedido que no existe
+    → lanza y se reintenta; mismo concepto ya apuntado → no se duplica; aviso #873). Rastro en Modificaciones (Tabla «PagosTPV»).
+  - Un cobro nunca se apunta dos veces: `ReglaReintentoCobroTPV.Resolver` da por resuelto (por la API) un cobro si algún prepago del cliente
+    tiene su orden en el concepto y su importe; el reintento sigue mirando también el extracto (`Pago TPV …`).
+  - **Interruptor** ParametrosUsuario «(defecto)» `Pagos.EnlacesPedidoAlPrepago`: SIN FILA = SOMBRA (el dinero va como siempre y deja una
+    fila en Modificaciones, Tabla «PagosTPV», «Sombra: habría ido al prepago del pedido…»); «1» = activo; «0» = apagado (ni lee ni deja
+    rastro). Por qué en sombra: la issue pedía estudiarlo antes con Administración (pegas: el prepago se borra con el pedido —la API ya no
+    deja borrar un pedido con prepagos, Nesto viejo sí—, y la fecha del banco: ahora va en `FechaCobro`, falta comprobar que
+    `prdCrearFacturaVta` la use). Sin script.
+- Para Nesto y NestoApp (no cambia nada si no lo mandan): al crear un enlace de pago desde un pedido o eligiendo un pedido, mandar
+  `"PedidoRelacionado": 932185` en el cuerpo de `POST api/Pagos` (y enseñar el aviso `PedidoNoGuardado` si vuelve). Nesto hoy manda
+  Empresa, Cliente, Importe, Descripcion «Pago pedido N de Nueva Visión», Correo y Movil (`PedidoVentaService.EnviarCobroTarjeta`).
+- Pendiente: que Nesto/NestoApp manden el campo; la pantalla de enlaces de Nesto con la columna Pedido; revisar con Administración las filas
+  en sombra y decidir encenderlo; lo del corte 2 de la issue que no se ha hecho (cuenta de anticipos separada y aplicar el anticipo en la
+  factura con su fecha, efecto en remesas/Verifactu/cuadre de bancos). Tests: `CobroEnlaceAlPrepago849Tests`, `PedidoEnlacePago849Tests`.
+
 ### Resumen de ventas con Unión Láser aparte (sugerencia 1533 del jefe de ventas, Carlos 01/12/26)
 - Por qué: el jefe de ventas quiere ver las ventas de cada vendedor SIN los aparatos de Unión Láser y, al lado, los de Unión Láser. El
   informe oficial (`prdInformeResumenVentas` → `prdInformeResumenVentas2022`) es EL INFORME OFICIAL DE VENTAS: no se toca ni un céntimo ni

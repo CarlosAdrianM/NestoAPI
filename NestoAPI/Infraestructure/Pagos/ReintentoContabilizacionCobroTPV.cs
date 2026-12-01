@@ -108,6 +108,15 @@ namespace NestoAPI.Infraestructure.Pagos
                 return ResolucionCobroTPV.Hecho(true, $"El pedido ya tiene el prepago de este cobro («{conceptoPrepago.Trim()}»).");
             }
 
+            // NestoAPI#849 (corte 2, 01/12/26): el cobro de un enlace puede haber ido al prepago de su pedido; ese prepago lleva la orden
+            // de Redsys en el concepto («Enlace pago pedido 932185 F32B71C40222») y el importe del cobro.
+            PrepagoCobroTPV prepagoDelCobro = string.IsNullOrWhiteSpace(orden) ? null : datos.Prepagos
+                .FirstOrDefault(p => p != null && Math.Round(p.Importe, 2) == importe && Contiene(p.Concepto, orden));
+            if (prepagoDelCobro != null)
+            {
+                return ResolucionCobroTPV.Hecho(true, $"El pedido {prepagoDelCobro.Pedido} ya tiene el prepago de este cobro («{prepagoDelCobro.Concepto?.Trim()}»).");
+            }
+
             List<ApunteCobroTPV> pagosDesdeElCobro = datos.Apuntes
                 .Where(a => a != null && a.Fecha.Date >= diaCobro && a.TipoApunte?.Trim() == Constantes.ExtractosCliente.TiposApunte.PAGO)
                 .ToList();

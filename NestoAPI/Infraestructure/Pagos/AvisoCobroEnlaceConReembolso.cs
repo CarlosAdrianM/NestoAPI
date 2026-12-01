@@ -277,8 +277,12 @@ namespace NestoAPI.Infraestructure.Pagos
                 db.Configuration.LazyLoadingEnabled = false;
                 db.Configuration.ProxyCreationEnabled = false;
                 PagoTPV pago = await db.PagosTPV.AsNoTracking().FirstOrDefaultAsync(p => p.Id == idPago).ConfigureAwait(false);
-                int? pedido = pago == null ? null : EnlacesPagoPedido.PedidoDelConcepto(pago.Descripcion);
-                if (pedido == null || !EnlacesPagoPedido.EsEnlaceDelPedido(pago.Tipo, pago.Descripcion, pedido.Value) ||
+                // NestoAPI#849 (01/12/26): el pedido guardado en el enlace manda; el concepto, de respaldo para los enlaces antiguos
+                PedidoGuardadoEnlace guardado = pago == null ? null : ColumnaPedidoPagosTPV.PedidoDe(db, pago.Id);
+                int? pedidoGuardado = guardado != null && string.Equals(guardado.Empresa?.Trim(), pago.Empresa?.Trim(), StringComparison.OrdinalIgnoreCase)
+                    ? guardado.Pedido : (int?)null;
+                int? pedido = pago == null ? null : EnlacesPagoPedido.PedidoDelEnlace(pedidoGuardado, pago.Descripcion);
+                if (pedido == null || !EnlacesPagoPedido.EsEnlaceDelPedido(pago.Tipo, pago.Descripcion, pedido.Value, pedidoGuardado) ||
                     !string.Equals(pago.Estado?.Trim(), Constantes.EstadosPagoTPV.AUTORIZADO, StringComparison.OrdinalIgnoreCase))
                 {
                     return null;

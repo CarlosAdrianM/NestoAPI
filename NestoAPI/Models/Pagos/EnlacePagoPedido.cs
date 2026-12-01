@@ -46,5 +46,7 @@ namespace NestoAPI.Models.Pagos
         public const string PEDIDO_CONTRA_REEMBOLSO = "PedidoContraReembolso";
         /// <summary>El pedido ya va en camino con un reembolso: si paga por enlace, la agencia intentará cobrarle otra vez.</summary>
         public const string ENVIO_EN_CAMINO_CON_REEMBOLSO = "EnvioEnCaminoConReembolso";
+        /// <summary>NestoAPI#849: el PedidoRelacionado de la solicitud no se ha guardado (no existe o es de otro cliente).</summary>
+        public const string PEDIDO_NO_GUARDADO = "PedidoNoGuardado";
     }
 }

@@ -30,6 +30,15 @@ namespace NestoAPI.Models.Pagos
         public int? Pedido { get; set; }
 
         /// <summary>
+        /// NestoAPI#849 (01/12/26): el pedido que paga un ENLACE de pago (TPV virtual), de la empresa de la solicitud. A diferencia de
+        /// <see cref="Pedido"/>, NO convierte el enlace en un cobro de la app: sigue siendo un enlace (correo previo, reintentos…) y solo
+        /// se guarda en PagosTPV.EmpresaPedido/Pedido, si el pedido existe y es del mismo cliente (si no, se ignora y la respuesta lo
+        /// avisa). Opcional: sin él, el pedido se saca del concepto («Pago pedido N de Nueva Visión»), como siempre. Con él, el concepto
+        /// puede ser libre («Pago Nueva Visión»).
+        /// </summary>
+        public int? PedidoRelacionado { get; set; }
+
+        /// <summary>
         /// NestoAPI#178 (plan B): la tarjeta guardada con la que se pagará por redirección. La
         /// pone el servidor tras comprobar que es del cliente; NUNCA viene del cuerpo de la
         /// petición (JsonIgnore), para que nadie pueda pagar con la referencia de otro.

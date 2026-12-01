@@ -31,6 +31,11 @@ namespace NestoAPI.Models.Pagos
         public int NumeroEfectos { get; set; }
         /// <summary>Documentos de los efectos que cubre el enlace, separados por comas.</summary>
         public string Documentos { get; set; }
+        /// <summary>
+        /// NestoAPI#849 (01/12/26): el pedido del enlace: el guardado en el enlace (PagosTPV.Pedido) y, en los antiguos sin él, el que
+        /// dice el concepto. Null si no es de ningún pedido.
+        /// </summary>
+        public int? Pedido { get; set; }
     }
 
     /// <summary>
