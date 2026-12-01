@@ -1416,6 +1416,7 @@
     <Compile Include="Infraestructure\PedidosVenta\OpcionesModosPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\FechaCobroPrepagos.cs" />
     <Compile Include="Infraestructure\PedidosVenta\PrepagosSiguenLineas.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\OrigenPrepagos.cs" />
     <Compile Include="Infraestructure\PedidosVenta\VersionPedidoVenta.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AvisoPedidoCambiado.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CronometroFasesPedido.cs" />

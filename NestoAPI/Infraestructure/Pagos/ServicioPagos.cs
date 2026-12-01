@@ -1478,6 +1478,8 @@ namespace NestoAPI.Infraestructure.Pagos
         /// </summary>
         private async Task<bool> ApuntarPrepago(PagoTPV pago, NVEntities db, Prepago prepago, DateTime? fechaCobro)
         {
+            // Medida 3 de los prepagos (01/12/26): con fecha de cobro es el del enlace (#849); sin ella, el de la app (#436/#663).
+            string origen = fechaCobro.HasValue ? PedidosVenta.OrigenesPrepago.ENLACE_TPV : PedidosVenta.OrigenesPrepago.APP;
             int numeroPedido = prepago.Pedido;
             string empresa = prepago.Empresa;
             string concepto = prepago.ConceptoAdicional;
@@ -1527,8 +1529,12 @@ namespace NestoAPI.Infraestructure.Pagos
                 {
                     _logService.LogError($"[Enlace de pago #849] Prepago {prepago.Id} del pedido {numeroPedido} apuntado, pero sin su fecha de cobro: {ex.Message}", ex);
                 }
+                // Medida 3: el origen, lo último (nunca lanza)
+                PedidosVenta.RepositorioOrigenPrepagos.MarcarSinLanzar(db, prepago.Id, origen);
                 return true;
             }
+            // Medida 3: el origen (nunca lanza)
+            PedidosVenta.RepositorioOrigenPrepagos.MarcarSinLanzar(db, prepago.Id, origen);
 
             // El prepago tiene que cubrir el total para que el pedido salga en el picking. Si no
             // llega (un pago parcial, o el pedido ha cambiado despues de cobrarlo), mejor saberlo

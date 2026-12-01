@@ -1058,6 +1058,19 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     {
                         ElmahHelper.Log(new Exception($"[Fecha de cobro del prepago #860] Pedido {numero}: no se ha podido leer: {ex.Message}", ex));
                     }
+                    // Medida 3 de los prepagos (01/12/26): de dónde viene (columna fuera del EDMX). Sin columna o si falla, sin origen.
+                    try
+                    {
+                        Dictionary<int, string> origenes = new RepositorioOrigenPrepagos(db).Leer(empresa, numero);
+                        foreach (var fila in filasPrepago)
+                        {
+                            fila.Dto.Origen = origenes.TryGetValue(fila.Id, out string origen) ? origen : null;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        ElmahHelper.Log(new Exception($"[Origen del prepago] Pedido {numero}: no se ha podido leer: {ex.Message}", ex));
+                    }
                 }
                 List<PrepagoDTO> prepagos = filasPrepago.Select(f => f.Dto).ToList();
 

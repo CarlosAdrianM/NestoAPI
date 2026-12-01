@@ -418,6 +418,8 @@ namespace NestoAPI.Infraestructure.Pagos.PagoAPlazos
                 }
                 // NestoAPI#860: la fecha real del cobro (la columna puede no estar: entonces no se escribe y se factura como siempre)
                 new RepositorioFechaCobroPrepagos(db).Guardar(new Dictionary<int, DateTime> { { prepago.Id, fechaCobro.Date } });
+                // Medida 3 de los prepagos (01/12/26): automático, de una financiera (solo si aún no tiene origen; nunca lanza)
+                RepositorioOrigenPrepagos.MarcarSinLanzar(db, prepago.Id, OrigenesPrepago.PAGO_PLAZOS);
                 return new PrepagoPagoAPlazos { Id = prepago.Id, Creado = creado };
             }
         }
@@ -432,7 +434,9 @@ namespace NestoAPI.Infraestructure.Pagos.PagoAPlazos
                     return false;
                 }
                 _ = db.Prepagos.Remove(prepago);
-                _ = await db.SaveChangesAsync().ConfigureAwait(false);
+                // Medida 3 de los prepagos: el propio camino automático (cancelación del pago a plazos) sí puede quitar su prepago; con el
+                // permiso de sesión que deja pasar el disparador opcional trgPrepagosProteger.
+                _ = await PermisoPrepagosAutomaticos.ConPermisoAsync(db, () => db.SaveChangesAsync()).ConfigureAwait(false);
                 AvisoPedidoCambiado.CalcularYAvisarEnSegundoPlano(prepago.Empresa, prepago.Pedido, "Pago a plazos"); // NestoAPI#873
                 return true;
             }
@@ -448,7 +452,8 @@ namespace NestoAPI.Infraestructure.Pagos.PagoAPlazos
                     return false;
                 }
                 prepago.Importe = importe;
-                _ = await db.SaveChangesAsync().ConfigureAwait(false);
+                // Medida 3 de los prepagos: el ajuste del propio pago a plazos (captura de lo servido) sí cambia el importe
+                _ = await PermisoPrepagosAutomaticos.ConPermisoAsync(db, () => db.SaveChangesAsync()).ConfigureAwait(false);
                 AvisoPedidoCambiado.CalcularYAvisarEnSegundoPlano(prepago.Empresa, prepago.Pedido, "Pago a plazos"); // NestoAPI#873
                 return true;
             }

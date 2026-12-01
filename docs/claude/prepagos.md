@@ -63,3 +63,31 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
 - A demanda, solo lectura: `GET api/Prepagos/Huerfanos` (`PrepagosController`, [Authorize]; Administración, Dirección o Informática; 403
   de usted si no) devuelve TODOS los huérfanos, avisados o no.
 - Tests: `PrepagosHuerfanosTests`.
+
+## El prepago automático no se toca (medida 3, Carlos/Dirección 01/12/26)
+- Por qué (Carlos): «cuando el prepago es automático (un cobro de un enlace de TPV, CanalesExternos…) no debería poder modificarse: lo
+  que viene de ahí es lo que realmente hay en el banco y el cuadre es exacto (fecha, importe y cuenta)».
+- `Prepagos.Origen` varchar(20) NULL, fuera del EDMX (`Scripts/Prepagos_Origen.sql`; patrón de `FechaCobro`: `RepositorioOrigenPrepagos`,
+  `ColumnasOpcionales`; sin la columna todo funciona como hoy y nada es automático). NULL = a mano. Valores (`OrigenesPrepago`):
+  - `APP`: cobro de la app/TNV con tarjeta o Aplázame (`ServicioPagos.ApuntarPrepago` sin fecha de cobro, #436/#663);
+  - `ENLACE_TPV`: cobro de un enlace de un pedido sin facturar (`ServicioPagos.ApuntarPrepago` con fecha, `AnadirPrepagoDelEnlace`, #849);
+  - `PAGO_PLAZOS`: financiera (`RepositorioPagoAPlazos.AnadirPrepago`, #864);
+  - `CANAL_EXTERNO`: Amazon, Miravia, la tienda online. Esos pedidos los crea NESTO (`CanalesExternos/CanalExternoPedidos*.cs`) por el
+    POST con `Prepagos`: la API marca el que llegue con `PrepagoDTO.Origen` conocido. PENDIENTE en Nesto: mandar `Origen = "CANAL_EXTERNO"`
+    (hasta entonces esos prepagos se quedan NULL, como hoy). En la API no hay importador propio de PrestaShop que cree prepagos.
+- El origen se pone al CREAR el prepago (después de su FechaCobro) y nunca se cambia (`SQL_MARCAR ... AND Origen IS NULL`); un valor
+  desconocido = a mano. Al leer el pedido, `PrepagoDTO.Origen` dice si es automático (aditivo: Nesto y NestoApp lo ignoran hasta usarlo).
+- Qué se rechaza (400 de usted, ANTES de tocar nada, `MotivoPrepagoAutomaticoAlModificar` → regla pura `ReglaPrepagoAutomatico
+  .MotivoAlGuardarPedido`): en el PUT del pedido, un prepago automático emparejado por concepto (como `AplicarPrepagosAlModificar`) que
+  cambia el importe, la cuenta (sin contar espacios de relleno) o la fecha de cobro (solo si el PUT trae fecha y es otro día); y quitar
+  prepagos (PUT sin prepagos con la Version comprobada, #873) si alguno es automático. Mensaje por origen, p. ej. «Este prepago viene de un
+  cobro con tarjeta y no se puede modificar: es lo que hay en el banco. Si hay que devolver el dinero, haga la devolución del cobro.». El
+  concepto no se compara (es la clave del emparejamiento y de la idempotencia). Borrar el pedido ya lo impedía la API con prepagos (suma ≠ 0).
+- Lo que sí: facturarlo (`prdCrearFacturaVta` pone `Factura`), moverlo de pedido (medida 1), y que su propio camino lo corrija: el pago a
+  plazos cancelado (`QuitarPrepago`) o ajustado a lo servido (`AjustarPrepago`), que van con el permiso de sesión
+  (`PermisoPrepagosAutomaticos.ConPermisoAsync`, `sp_set_session_context 'NestoAPI.PrepagoAutomatico'` en la misma conexión) para el
+  disparador opcional.
+- DEVOLUCIONES: `ServicioPagos.DevolverCobro` (Redsys; Aplázame cancela) marca el PagoTPV como DEVUELTO pero NO toca el prepago: sirve para
+  los cobros del carrito que no llegan a pedido. Para un prepago `APP` o `ENLACE_TPV` ya apuntado NO hay camino de devolución que lo anule o
+  ajuste (hoy tampoco: se hacía a mano); `CANAL_EXTERNO` tampoco (la devolución va por el canal y una rectificativa). Pendiente de decidir.
+- Tests: `OrigenPrepagosTests`.
