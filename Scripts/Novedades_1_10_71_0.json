@@ -111,6 +111,12 @@
       "Titulo": "Recibir reposición: aviso si un producto es de otra reposición",
       "Descripcion": "Si al recibir lee un producto que no es de esa reposición pero sí está pendiente en otra del mismo origen, aparece un aviso sin dejar de leer: «Este producto es de la reposición puntual 81011; ¿lo cuento en esa?». Pulse «Contarlo en la 81011» para pasarlo a esa reposición o «Dejarlo en esta» para dejarlo como hasta ahora (saldrá como diferencia al terminar).",
       "Perfiles": [ "Almacén", "Tiendas" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Ofertas de producto: casilla «Acumulable con precio especial»",
+      "Descripcion": "En Ofertas, pestaña «Ofertas de Producto», hay una casilla nueva. Normalmente una oferta como el 6+1 solo vale si el producto se cobra a su precio de tarifa; si marca la casilla, la oferta vale también aunque el cliente tenga un precio especial en ese producto. Como suele ser una promoción puntual, si la guarda sin fecha «Hasta» Nesto le recordará que se la ponga. Una oferta marcada como «Denegar» no puede ser acumulable.",
+      "Perfiles": [ "Administración", "Vendedores" ]
     }
   ]
 }
