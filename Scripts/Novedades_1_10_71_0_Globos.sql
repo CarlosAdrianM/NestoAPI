@@ -57,7 +57,7 @@ INSERT INTO @g VALUES
  N'En la flecha de este botón tiene el «Resumen de ventas con Unión Láser aparte». El clic normal sigue sacando el informe de siempre.',
  N'Dirección;Alfredo', @orden + 60),
 ('Nesto', '1.10.71.0', 'Remesas', 'Remesas.QueHacer', N'Nuevo: el riesgo de que vuelva cada recibo',
- N'Nesto calcula para cada recibo la probabilidad de que el banco lo devuelva, con lo que ha pasado antes con ese cliente. Es una estimación: de cada dos recibos marcados para llamar, vuelve uno. La columna «Qué hacer» le dice lo mínimo para evitar el mayor importe de impagados: LLAMAR antes de girar a los de riesgo alto (30 % o más, o recibos de más de 1.000 € con un 10 % o más): son muy pocos, menos de uno al día. Mandar un WHATSAPP con confirmación de lectura a los intermedios (del 5 al 30 %). Y a los demás, solo el correo de siempre, que se envía a todos. Si al llamar el cliente no puede pagar, saque el recibo de la remesa y acuerde con él otra fecha.',
+ N'Nesto calcula la probabilidad de que el banco devuelva cada recibo. Es una estimación: de cada dos marcados para llamar, vuelve uno. La columna «Qué hacer» le dice lo mínimo: LLAMAR antes de girar a los de riesgo alto (30 % o más, o recibos de más de 1.000 € con un 10 % o más; son muy pocos), WHATSAPP con confirmación de lectura a los intermedios (del 5 al 30 %) y, al resto, solo el correo de siempre. Si al llamar el cliente no puede pagar, saque el recibo de la remesa y acuerde otra fecha.',
  N'Administración;Dirección;Informática', @orden + 70);
 
 INSERT INTO dbo.Globos (Aplicacion, VersionDesde, Pantalla, Ancla, Titulo, Texto, Grupos, FechaDesde, FechaHasta, Orden)
