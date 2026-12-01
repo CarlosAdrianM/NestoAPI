@@ -64,6 +64,13 @@ namespace NestoAPI.Controllers
         //public IQueryable<LinPedidoVta> GetLinPedidoVtas()
         public IQueryable<LineaPlantillaVenta> GetPlantillaVentas(string empresa, string cliente)
         {
+            // NestoAPI#190 (01/12/26): la usa TNV («Productos comprados») con SU cliente; la de otro cliente, 403. A empleados,
+            // vendedores y llamadas sin token no les cambia nada.
+            if (!Infraestructure.Seguridad.ValidadorAccesoCliente.PuedeVerDatosDeCliente(User, cliente))
+            {
+                throw new HttpResponseException(Request.CreateErrorResponse(System.Net.HttpStatusCode.Forbidden,
+                    Infraestructure.Seguridad.ValidadorAccesoCliente.MENSAJE_OTRO_CLIENTE));
+            }
             Empresa empresaBuscada = db.Empresas.Where(e => e.Número == empresa).SingleOrDefault();
             if (empresaBuscada.IVA_por_defecto == null)
             {
@@ -204,6 +211,7 @@ namespace NestoAPI.Controllers
 
         // Devuelve las posibles direcciones de entrega del pedido
         [HttpGet]
+        [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
         public IQueryable<DireccionesEntregaClienteDTO> GetDireccionesEntrega(string empresa, string clienteDirecciones)
         {
             IQueryable<DireccionesEntregaClienteDTO> result = GetDireccionesEntrega(empresa, clienteDirecciones, 0);
@@ -211,6 +219,7 @@ namespace NestoAPI.Controllers
         }
         // Devuelve las posibles direcciones de entrega del pedido
         [HttpGet]
+        [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
         public IQueryable<DireccionesEntregaClienteDTO> GetDireccionesEntrega(string empresa, string clienteDirecciones, decimal totalPedido)
         {
             Cliente clienteDireccionPorDefecto = db.Clientes
@@ -283,6 +292,7 @@ namespace NestoAPI.Controllers
         }
 
         [HttpGet]
+        [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
         public IQueryable<UltimasVentasProductoClienteDTO> GetUltimasVentasProductoCliente(string empresa, string clienteUltimasVentas, string productoUltimasVentas)
         {
             Empresa empresaBuscada = db.Empresas.Where(e => e.Número == empresa).SingleOrDefault();
@@ -339,6 +349,7 @@ namespace NestoAPI.Controllers
 
         [HttpGet]
         [ResponseType(typeof(PrecioProductoDTO))]
+        [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
         public async Task<IHttpActionResult> GetCargarPrecio(string empresa, string cliente, string contacto, string productoPrecio, short cantidad, bool aplicarDescuento, short cantidadOferta = 0)
         {
             Empresa empresaBuscada = db.Empresas.Where(e => e.Número == empresa).SingleOrDefault();
@@ -472,6 +483,7 @@ namespace NestoAPI.Controllers
 
         // Devuelve los numeros de los pedidos que tiene pendientes este cliente (lo usa NestoApp; Nesto usa PedidosPendientesDetalle)
         [HttpGet]
+        [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
         public List<int> GetPedidosPendientes(string empresa, string clientePendientes)
         {
             IQueryable<int> pedidos = db.LinPedidoVtas
@@ -489,6 +501,7 @@ namespace NestoAPI.Controllers
         /// </summary>
         [HttpGet]
         [Route("PedidosPendientesDetalle")]
+        [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
         public List<PedidoPendientePlantillaDTO> GetPedidosPendientesDetalle(string empresa, string cliente)
         {
             var lineas = db.LinPedidoVtas
