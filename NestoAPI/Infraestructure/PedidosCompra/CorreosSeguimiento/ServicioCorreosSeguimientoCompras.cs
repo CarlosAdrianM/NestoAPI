@@ -231,6 +231,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         {
             // 20/11/26: las líneas en el aire y las referencias de los proveedores, solo si algún aviso trae líneas (el histórico no: casaría con lo de hoy)
             Func<List<string>, Task<DatosLineasAviso>> lineasDe = casarLineas ? CacheLineasAviso() : null;
+            // 02/12/26: los avisos de salida ya guardados con su albarán, por si la referencia de una agencia lo contiene (el histórico no)
+            CacheAvisosAlbaran avisosAlbaran = casarLineas
+                ? new CacheAvisosAlbaran(repositorio, (correos.Any() ? correos.Where(c => c != null).Select(c => c.Recibido).DefaultIfEmpty(DateTime.Now).Min() : DateTime.Now)
+                    .AddDays(-ReglaReferenciaContieneAlbaran.DIAS_AVISO_ANTES), registrar)
+                : null;
             List<RemitenteMarcado> marcados;
             try
             {
@@ -259,7 +264,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 {
                     AnalisisCorreoSeguimiento analizado = null;
                     CorreoSeguimientoFila fila = await FilaAnalizada(correo, marcados, recordados, pedidosDe, leerPdf, confirmaciones, lineasDe,
-                        a => analizado = a).ConfigureAwait(false);
+                        a => analizado = a, avisosAlbaran).ConfigureAwait(false);
                     if (fila == null)
                     {
                         if (apuntarSinReconocer && analizado?.AgenciaSinReconocer != null
@@ -289,6 +294,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                         resultado.Guardados++;
                         nuevas.Add(fila);
                         originales.Add((correo, fila));
+                        avisosAlbaran?.Anadir(fila);
                     }
                     else
                     {
@@ -305,7 +311,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             Dictionary<string, ResultadoCorreoGuardado> desenlaces = null;
             if (aplicar && aplicacion != null && nuevas.Any())
             {
-                desenlaces = await aplicacion.AlGuardar(nuevas).ConfigureAwait(false); // nunca lanza
+                // 02/12/26: un aviso de salida NUEVO cuyo albarán va en la referencia de un correo de agencia ya guardado y sin aplicar (llegó
+                // antes que el aviso, o en la misma tanda): ese correo queda con el pedido del aviso y se decide con los nuevos
+                List<CorreoSeguimientoFila> enlazadas = await EnlazarAgenciasPorAlbaran(nuevas, pedidosDe).ConfigureAwait(false);
+                desenlaces = await aplicacion.AlGuardar(nuevas.Concat(enlazadas).ToList()).ConfigureAwait(false); // nunca lanza
             }
             if (aplicar && reenviador != null && originales.Any())
             {
@@ -356,7 +365,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         private async Task<CorreoSeguimientoFila> FilaAnalizada(CorreoCompras correo, List<RemitenteMarcado> marcados,
             List<RemitentePaqueteRecordado> recordados, Func<CorreoCompras, Task<List<PedidoCompraEnAire>>> pedidosDe, bool leerPdf,
             List<ConfirmacionPedidoProveedorFila> confirmaciones = null, Func<List<string>, Task<DatosLineasAviso>> lineasDe = null,
-            Action<AnalisisCorreoSeguimiento> alAnalizar = null)
+            Action<AnalisisCorreoSeguimiento> alAnalizar = null, CacheAvisosAlbaran avisosAlbaran = null)
         {
             AnalisisCorreoSeguimiento analisis = AnalizadorCorreoSeguimiento.Analizar(correo, agencias, marcados);
             alAnalizar?.Invoke(analisis);
@@ -411,6 +420,15 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                         datos.Lineas.Where(l => suyos.Contains(l.Proveedor?.Trim() ?? string.Empty)));
                     asignacion = ReglaLineasAvisoSalida.Completar(asignacion, lineas);
                 }
+            }
+            // 02/12/26 (caso TXT 300-8519123 → 221012): la referencia del remitente que da la agencia contiene el albarán de un aviso de salida
+            // ya guardado de SU proveedor y con pedido → ese pedido (criterio fuerte). Job y reanálisis; el histórico no. Antes del origen de la
+            // agencia y del control de pendientes, que no la pisan.
+            if (avisosAlbaran != null && !analisis.EsSalidaNuestra && !analisis.AvisoProveedor && analisis.ReferenciasRemitente.Any() && pedidos != null
+                && ReglaLineasAvisoSalida.Proveedores(asignacion).Count == 1)
+            {
+                asignacion = ReglaReferenciaContieneAlbaran.Completar(asignacion, analisis.ReferenciasRemitente, correo.Recibido, correo.Clave(),
+                    await avisosAlbaran.Avisos().ConfigureAwait(false), pedidos);
             }
             // NestoAPI#857i: si NADA ha dado proveedor, la delegación de origen que va en el código (DB Schenker «ESVIC…») contra lo aprendido
             // (job y reanálisis; el histórico no). Antes del control de pendientes, que puede decidir entre los pedidos de UN proveedor.
@@ -562,6 +580,75 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 }
                 return datos;
             };
+        }
+
+        /// <summary>
+        /// 02/12/26 (el otro orden de llegada: el correo de la agencia antes que el aviso de salida, o los dos en la misma tanda). Con los avisos
+        /// NUEVOS que traen albarán y pedido, los correos de agencia ya guardados del mismo proveedor, sin aplicar ni descartar y de esos días,
+        /// cuya referencia (releída de su extracto con la clase de su agencia) contiene el albarán quedan con ese pedido
+        /// (<see cref="ReglaReferenciaContieneAlbaran"/>). Devuelve los que han cambiado y no eran de la tanda, para decidirlos con ella. Solo el
+        /// job. Nunca lanza.
+        /// </summary>
+        internal async Task<List<CorreoSeguimientoFila>> EnlazarAgenciasPorAlbaran(List<CorreoSeguimientoFila> nuevas,
+            Func<CorreoCompras, Task<List<PedidoCompraEnAire>>> pedidosDe)
+        {
+            var enlazadas = new List<CorreoSeguimientoFila>();
+            try
+            {
+                List<AvisoConAlbaran> avisosNuevos = ReglaReferenciaContieneAlbaran.Avisos(nuevas);
+                if (!avisosNuevos.Any() || !repositorio.AplicacionDisponible())
+                {
+                    return enlazadas;
+                }
+                DateTime primero = avisosNuevos.Min(a => a.Recibido);
+                List<CorreoSeguimientoFila> guardados = await repositorio.LeerCorreos(primero.AddDays(
+                    -(ReglaReferenciaContieneAlbaran.DIAS_AVISO_DESPUES + ReglaReferenciaContieneAlbaran.DIAS_AVISO_ANTES))).ConfigureAwait(false)
+                    ?? new List<CorreoSeguimientoFila>();
+                List<AvisoConAlbaran> avisos = ReglaReferenciaContieneAlbaran.Avisos(guardados);
+                var proveedores = new HashSet<string>(avisosNuevos.Select(a => a.Proveedor), StringComparer.OrdinalIgnoreCase);
+                var deLaTanda = new HashSet<string>(nuevas.Where(n => n?.MensajeId != null).Select(n => n.MensajeId), StringComparer.Ordinal);
+                List<PedidoCompraEnAire> pedidos = null;
+                foreach (CorreoSeguimientoFila fila in guardados.Where(f => ReglaReferenciaContieneAlbaran.Pendiente(f)
+                    && f.Recibido >= primero.AddDays(-ReglaReferenciaContieneAlbaran.DIAS_AVISO_DESPUES)).ToList())
+                {
+                    var asignacion = new AsignacionPedidoCompra
+                    {
+                        ProveedorPropuesto = fila.ProveedorPropuesto, Candidatos = AsignadorPedidosCompra.Deserializar(fila.PedidosCandidatos)
+                    };
+                    List<string> suyos = ReglaLineasAvisoSalida.Proveedores(asignacion);
+                    if (suyos.Count != 1 || !proveedores.Contains(suyos[0]))
+                    {
+                        continue;
+                    }
+                    List<string> referencias = ReglaReferenciaContieneAlbaran.ReferenciasDeFila(fila, agencias);
+                    if (!referencias.Any())
+                    {
+                        continue;
+                    }
+                    pedidos = pedidos ?? await pedidosDe(null).ConfigureAwait(false) ?? new List<PedidoCompraEnAire>();
+                    AsignacionPedidoCompra nueva = ReglaReferenciaContieneAlbaran.Completar(asignacion, referencias, fila.Recibido, fila.MensajeId, avisos, pedidos);
+                    if (ReferenceEquals(nueva, asignacion))
+                    {
+                        continue;
+                    }
+                    string json = AsignadorPedidosCompra.Serializar(nueva.Candidatos);
+                    if (await repositorio.ActualizarAsignacion(fila.Id, nueva.ProveedorPropuesto, json).ConfigureAwait(false))
+                    {
+                        fila.PedidosCandidatos = json;
+                        fila.ProveedorPropuesto = nueva.ProveedorPropuesto;
+                        if (!deLaTanda.Contains(fila.MensajeId ?? string.Empty))
+                        {
+                            enlazadas.Add(fila);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception("[Correos de seguimiento de compras #857] No se han podido enlazar los correos de agencia con el albarán de los avisos nuevos: "
+                    + ex.Message, ex));
+            }
+            return enlazadas;
         }
 
         /// <summary>NestoAPI#857g: las confirmaciones desde ese día. Sin Scripts/Issue857g o si falla, ninguna (se guarda igual, sin enlazar).</summary>
@@ -727,6 +814,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             List<ConfirmacionPedidoProveedorFila> confirmaciones = await LeerConfirmaciones(ahora.AddDays(-dias - ReglaPedidoProveedor.DIAS_CONFIRMACIONES)).ConfigureAwait(false);
             List<PedidoCompraEnAire> pedidos = null;
             Func<List<string>, Task<DatosLineasAviso>> lineasDe = CacheLineasAviso();
+            // 02/12/26: los avisos con albarán de esos días (y los de antes que aún cuentan); también los que llegaron DESPUÉS del correo de la agencia
+            var avisosAlbaran = new CacheAvisosAlbaran(repositorio, ahora.AddDays(-dias - ReglaReferenciaContieneAlbaran.DIAS_AVISO_ANTES), registrar);
             // NestoAPI#857j: los apuntados «sin reconocer» de esos días, para pasar a correos normales los que ahora sí se reconocen
             HashSet<string> sinReconocerPendientes = SinReconocerDisponible() ? await LeerSinReconocerPendientes(ahora.AddDays(-dias)).ConfigureAwait(false) : null;
             string enlace = null;
@@ -749,7 +838,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                         AnalisisCorreoSeguimiento analizado = null;
                         CorreoSeguimientoFila fila = await FilaAnalizada(correo, marcados, recordados,
                             async _ => pedidos ?? (pedidos = await LeerPedidos().ConfigureAwait(false)), leerPdf: true, confirmaciones, lineasDe,
-                            a => analizado = a).ConfigureAwait(false);
+                            a => analizado = a, avisosAlbaran).ConfigureAwait(false);
                         if (fila != null && await repositorio.ActualizarAnalisis(fila).ConfigureAwait(false))
                         {
                             resultado.Actualizados++;
@@ -897,6 +986,53 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public int SinReconocerApuntados { get; set; }
         public int Fallidos { get; set; }
         public string Error { get; set; }
+    }
+
+    /// <summary>
+    /// 02/12/26: los avisos de salida con albarán y pedido guardados desde un día (<see cref="ReglaReferenciaContieneAlbaran"/>), leídos una vez
+    /// por tanda y solo si algún correo de agencia los necesita; lo que se guarda en la tanda se añade. Si no se pueden leer, ninguno (se apunta).
+    /// </summary>
+    internal sealed class CacheAvisosAlbaran
+    {
+        private readonly IRepositorioCorreosSeguimiento repositorio;
+        private readonly DateTime desde;
+        private readonly Action<Exception> registrar;
+        private List<CorreoSeguimientoFila> filas;
+
+        public CacheAvisosAlbaran(IRepositorioCorreosSeguimiento repositorio, DateTime desde, Action<Exception> registrar)
+        {
+            this.repositorio = repositorio;
+            this.desde = desde;
+            this.registrar = registrar ?? (_ => { });
+        }
+
+        public async Task<List<AvisoConAlbaran>> Avisos()
+        {
+            if (filas == null)
+            {
+                try
+                {
+                    filas = repositorio.AplicacionDisponible()
+                        ? await repositorio.LeerCorreos(desde).ConfigureAwait(false) ?? new List<CorreoSeguimientoFila>()
+                        : new List<CorreoSeguimientoFila>();
+                }
+                catch (Exception ex)
+                {
+                    filas = new List<CorreoSeguimientoFila>();
+                    registrar(new Exception("[Correos de seguimiento de compras #857] No se han podido leer los avisos de salida para casar su albarán: " + ex.Message, ex));
+                }
+            }
+            return ReglaReferenciaContieneAlbaran.Avisos(filas);
+        }
+
+        /// <summary>Un correo recién guardado (si ya se leyeron los de la BD; si no, saldrá en la lectura).</summary>
+        public void Anadir(CorreoSeguimientoFila fila)
+        {
+            if (filas != null && fila != null && !filas.Any(f => f.MensajeId == fila.MensajeId))
+            {
+                filas.Add(fila);
+            }
+        }
     }
 
     /// <summary>NestoAPI#857: remitente captado aún sin marcar (para que Compras diga «este es GLS»).</summary>

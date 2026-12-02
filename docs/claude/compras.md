@@ -139,6 +139,26 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   agencia dice Entregado, ya tiene `PedidoReal`, o tiene candidatos (propios o heredados) y ninguno sigue en el aire → no sale en `GET …/PorAsignar`
   (salvo `?incluirLlegados=true`, con `MotivoYaNoPendiente`) ni avisa la campana. Caso DSV ESMNR264773770: los correos de estado que llegan DESPUÉS de
   aplicar el envío no se marcan aplicados (el job sale antes por «ya llegó»/«entregado»); lo resuelve la regla de listado.
+- **El albarán del aviso dentro de la referencia de la agencia (Carlos 02/12/26; caso real del 01/12: Weelko «Albarán AM/OUT/09117» 13:07 → 221012 por
+  sus líneas; TXT «Expedición 300-8519123» 14:44 con «Referencia: SO254374AMOUT09117» se quedó con cuatro pedidos —221029 sugerido, 221012, 220980,
+  220181— y hubo que asignarlo a mano)**: «la referencia que da la agencia contiene el albarán de un aviso de salida ya recogido → es el mismo pedido».
+  El albarán lo lee el FORMATO del aviso (`IFormatoAvisoSalida.Albaran`, null por defecto; Weelko: el «XX/OUT/N» de siempre, sin espacios y en
+  mayúsculas; `FormatosAvisoSalida.Albaran`) del asunto + extracto guardados; la referencia, la clase de la agencia (`DatosEnvioAgencia.ReferenciasRemitente`,
+  ya la daban TXT «Referencia:» y MBE «Ref.:»; no se guardan: en un correo ya guardado se releen de su extracto con su clase, `ReferenciasDeFila`).
+  LA REGLA (pura) `ReglaReferenciaContieneAlbaran` (`AlbaranEnReferencia.cs`): las dos normalizadas (solo letras y cifras, mayúsculas, sin tildes);
+  casa si la referencia CONTIENE el albarán y este tiene ≥ `LONGITUD_MINIMA` (6) caracteres con ≥ `DIGITOS_MINIMOS` (4) cifras; el aviso es del MISMO
+  proveedor que el propuesto para el correo de la agencia (uno solo; sin proveedor, nada), ya tiene pedido (aplicado, o un único candidato por número,
+  PDF, líneas o confirmación) y ese pedido sigue en el aire; recibido hasta `DIAS_AVISO_ANTES` (15) días antes del correo de la agencia o
+  `DIAS_AVISO_DESPUES` (5) después. Avisos de pedidos distintos → no decide. Manda nuestro número, el PDF y las líneas; si hay candidatos por la
+  confirmación del proveedor, solo si su pedido está entre ellos. Efecto: UN candidato con motivo `AlbaranEnReferencia` y `Explicacion` «La referencia
+  SO254374AMOUT09117 contiene el albarán AM/OUT/09117 del aviso de salida del 01/12: es del pedido 221012.» (sale en …/PorAsignar, reenvío y rastro
+  como la de #897). Es CRITERIO FUERTE: inequívoco, el job lo aplica con el interruptor `Compras.CorreosSeguimientoAplicar` (y su sombra de siempre),
+  no deja decidir al control de pendientes y enseña el origen de la agencia (#857i). Dónde: `FilaAnalizada` (job y Reanalizar; el histórico no),
+  tras las líneas del aviso y antes del origen y el control de pendientes, con los avisos de `LeerCorreos` leídos una vez por tanda solo si hace falta
+  (`CacheAvisosAlbaran`). Los dos órdenes: el aviso antes (lo normal) → el correo de la agencia nace con el pedido; la agencia antes o en la misma
+  tanda → al guardar el job un aviso NUEVO con albarán y pedido (`EnlazarAgenciasPorAlbaran`), los correos de agencia guardados de su proveedor, sin
+  aplicar ni descartar, pasan a ese pedido (`ActualizarAsignacion`) y se deciden con la tanda (se aplican); Reanalizar también los deja con el pedido
+  (sin aplicar, como siempre). Sin script. Tests: `CorreosSeguimientoAlbaranEnReferenciaTests` (textos reales).
 
 ### Fechas de recepción y certeza (NestoAPI#853, 12/11/26)
 - Plazo real por proveedor en `dbo.ProveedoresPlazosEntrega` (fuera del EDMX, `Scripts/Issue853_PlazosProveedoresYEnvios.sql`): mediana y P80

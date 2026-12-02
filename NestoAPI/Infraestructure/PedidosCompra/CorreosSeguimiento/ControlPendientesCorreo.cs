@@ -29,7 +29,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             AsignadorPedidosCompra.MOTIVO_NUMERO, AsignadorPedidosCompra.MOTIVO_PDF_ADJUNTO, AsignadorPedidosCompra.MOTIVO_LINEAS_AVISO,
             AsignadorPedidosCompra.MOTIVO_PEDIDO_PROVEEDOR, AsignadorPedidosCompra.MOTIVO_MISMO_ENVIO, AsignadorPedidosCompra.MOTIVO_CONTROL_PENDIENTES,
             // NestoAPI#857i: varios proveedores desde el mismo origen de la agencia: nunca se elige solo
-            AsignadorPedidosCompra.MOTIVO_ORIGEN_AGENCIA_VARIOS
+            AsignadorPedidosCompra.MOTIVO_ORIGEN_AGENCIA_VARIOS,
+            // 02/12/26: la referencia de la agencia contiene el albarán de un aviso de salida con pedido
+            AsignadorPedidosCompra.MOTIVO_ALBARAN_EN_REFERENCIA
         };
 
         private static readonly CultureInfo es = new CultureInfo("es-ES");
