@@ -9,6 +9,7 @@ using System.Net;
 using System.Net.Mail;
 using System.Text;
 using System.Threading.Tasks;
+using System.Transactions;
 
 namespace NestoAPI.Infraestructure
 {
@@ -173,6 +174,12 @@ namespace NestoAPI.Infraestructure
         /// <summary>El último <see cref="EnviarCorreo(string)"/> lo dejó encolado en Hangfire (no salió en la petición).</summary>
         public bool CorreoEncolado { get; private set; }
 
+        /// <summary>
+        /// El último <see cref="EnviarCorreo(string)"/> se hizo dentro de una transacción ambiente (unir pedidos, pedido nuevo de una
+        /// ampliación, cambio de cliente): el correo se encola cuando se confirme y no sale si se deshace.
+        /// </summary>
+        public bool CorreoEsperaATransaccion { get; private set; }
+
         /// <summary>Lo que se encoló (o se mandó en la petición porque no se pudo encolar). Para los tests.</summary>
         internal PedidosVenta.CorreoPedidoPendiente CorreoPendiente { get; private set; }
 
@@ -209,6 +216,7 @@ namespace NestoAPI.Infraestructure
         public async Task EnviarCorreo(string tipoCorreo)
         {
             CorreoEncolado = false;
+            CorreoEsperaATransaccion = false;
             CorreoPendiente = null;
             if (pedido.Lineas.Count == 0)
             {
@@ -407,25 +415,23 @@ namespace NestoAPI.Infraestructure
                 // Pedidos lentos (Carlos 01/12/26): el correo ya está montado con los datos de ahora; las fotos y el envío, por Hangfire
                 pendiente.CopiarDe(mail);
                 CorreoPendiente = pendiente;
-                try
+                Transaction transaccionAmbiente = Transaction.Current;
+                if (transaccionAmbiente != null)
                 {
-                    _ = EncolarCorreo(pendiente);
+                    // Regresión 01/12/26 22:16 (UnirPedidos): Hangfire guarda el job con SU conexión; dentro de un TransactionScope de quien
+                    // llama (unir pedidos, pedido nuevo de una ampliación en preparación, cambio de cliente) esa segunda conexión escala a
+                    // MSDTC, que está deshabilitado, y la transacción entera muere. Se encola cuando la transacción se confirma; si se
+                    // deshace, no hay pedido que contar y no sale correo.
+                    EncolarAlConfirmarse(transaccionAmbiente, pendiente);
+                    CorreoEsperaATransaccion = true;
+                    return;
+                }
+                if (IntentarEncolar(pendiente, "se manda dentro de la petición"))
+                {
                     CorreoEncolado = true;
                     return;
                 }
-                catch (Exception ex)
-                {
-                    // Que no se pierda: se manda aquí, como antes
-                    try
-                    {
-                        ElmahHelper.Log(new Exception($"[Correo del pedido] No se ha podido encolar en Hangfire el correo del {mail.Subject}; " +
-                            $"se manda dentro de la petición. {ex.Message}", ex));
-                    }
-                    catch
-                    {
-                        // Sin ELMAH, el correo sigue siendo lo importante
-                    }
-                }
+                // Que no se pierda: se manda aquí, como antes
                 await PedidosVenta.CorreoPedidoJobs.CompletarFotos(pendiente, rutaImagenProvider, RutaEnlaceProvider).ConfigureAwait(false);
                 mail = pendiente.AMailMessage();
             }
@@ -446,6 +452,65 @@ namespace NestoAPI.Infraestructure
                 {
                     // Si ni ELMAH responde, el pedido sigue siendo lo importante
                 }
+            }
+        }
+
+        /// <summary>Encola el correo ya montado. Si Hangfire no lo acepta, ELMAH y false (quien llama lo manda él).</summary>
+        private bool IntentarEncolar(PedidosVenta.CorreoPedidoPendiente pendiente, string queSeHace)
+        {
+            try
+            {
+                _ = EncolarCorreo(pendiente);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                RegistrarFalloCorreo($"No se ha podido encolar en Hangfire el correo del {pendiente.Asunto}; {queSeHace}. {ex.Message}", ex);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Regresión 01/12/26 (UnirPedidos): con una transacción ambiente, el correo se encola DESPUÉS de que se confirme, fuera de ella
+        /// (Hangfire usa otra conexión: dentro, la transacción escalaría a MSDTC y moriría). Si se deshace, no sale. Si Hangfire no lo
+        /// acepta, se manda en ese momento (fotos y SMTP), igual que sin transacción. Nunca lanza: corre al cerrar la transacción.
+        /// </summary>
+        private void EncolarAlConfirmarse(Transaction transaccion, PedidosVenta.CorreoPedidoPendiente pendiente)
+        {
+            transaccion.TransactionCompleted += (sender, e) =>
+            {
+                try
+                {
+                    if (e.Transaction?.TransactionInformation.Status != TransactionStatus.Committed)
+                    {
+                        return;
+                    }
+                    using (new TransactionScope(TransactionScopeOption.Suppress))
+                    {
+                        if (IntentarEncolar(pendiente, "se manda al confirmarse la transacción"))
+                        {
+                            return;
+                        }
+                        PedidosVenta.CorreoPedidoJobs.Enviar(pendiente, rutaImagenProvider, RutaEnlaceProvider, servicioCorreo);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    RegistrarFalloCorreo($"No se ha podido mandar el correo del {pendiente.Asunto} al confirmarse la transacción. " +
+                        $"El pedido está guardado. {ex.Message}", ex);
+                }
+            };
+        }
+
+        private static void RegistrarFalloCorreo(string mensaje, Exception ex)
+        {
+            try
+            {
+                ElmahHelper.Log(new Exception("[Correo del pedido] " + mensaje, ex));
+            }
+            catch
+            {
+                // Sin ELMAH, el pedido sigue siendo lo importante
             }
         }
 

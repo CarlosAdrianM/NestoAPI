@@ -4220,7 +4220,8 @@ namespace NestoAPI.Controllers
             // Pedidos lentos (Carlos 01/12/26): el correo se monta aquí y sale por Hangfire (interruptor PedidoVenta.CorreoPorHangfire);
             // la fase pasa a ser «encolar». Un fallo del correo nunca rompe el alta.
             await EnviarCorreoPedidoSinFallar(gestor, null).ConfigureAwait(true);
-            crono.Marcar(gestor.CorreoEncolado ? "correo del pedido (montar y encolar)" : "correo del pedido");
+            crono.Marcar(gestor.CorreoEncolado ? "correo del pedido (montar y encolar)"
+                : gestor.CorreoEsperaATransaccion ? "correo del pedido (montar; se encola al confirmar)" : "correo del pedido");
 
             // NestoAPI#327: al meter un pedido de un cliente sin validar, se valida su NIF
             // contra el censo de la AEAT (una sola vez; queda cacheado en ValidacionesNif).

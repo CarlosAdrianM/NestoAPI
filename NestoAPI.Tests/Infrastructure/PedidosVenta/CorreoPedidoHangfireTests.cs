@@ -13,6 +13,7 @@ using System.Data.Entity.Infrastructure;
 using System.Linq;
 using System.Net.Mail;
 using System.Threading.Tasks;
+using System.Transactions;
 
 namespace NestoAPI.Tests.Infraestructure.PedidosVenta
 {
@@ -159,6 +160,7 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             await gestor.EnviarCorreo();
 
             Assert.IsTrue(gestor.CorreoEncolado);
+            Assert.IsFalse(gestor.CorreoEsperaATransaccion, "Sin transacción, al momento, como siempre");
             Assert.AreEqual(0, enviados.Count, "El SMTP no va en la petición");
             Assert.AreEqual(0, fotosPedidas, "Las fotos las pide el job");
             Assert.IsNotNull(encolado);
@@ -285,6 +287,115 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             A.CallTo(() => lector.LeerParametroSinDefecto(A<string>._, A<string>._, A<string>._)).Throws(new Exception("sin BD"));
             InterruptorCorreoPedidoHangfire.Olvidar();
             Assert.IsTrue(InterruptorCorreoPedidoHangfire.Encendido());
+        }
+
+        // Regresión 01/12/26 22:16 (UnirPedidos): el correo se encolaba en Hangfire DENTRO del TransactionScope de la unión; la conexión
+        // de Hangfire escalaba a MSDTC (deshabilitado), la transacción moría y la unión no se hacía.
+
+        private static TransactionScope Transaccion()
+            => new TransactionScope(TransactionScopeOption.Required, TransactionScopeAsyncFlowOption.Enabled);
+
+        [TestMethod]
+        public async Task DentroDeUnaTransaccion_NoSeEncolaDentro_SeEncolaAlConfirmarseYFueraDeElla()
+        {
+            var (servicio, enviados) = Correo();
+            CorreoPedidoPendiente encolado = null;
+            bool encoladoConTransaccion = true;
+            GestorPresupuestos gestor = Gestor(Pedido(), servicio, porHangfire: true, c =>
+            {
+                encolado = c;
+                encoladoConTransaccion = Transaction.Current != null;
+                return "9";
+            });
+
+            using (TransactionScope transaccion = Transaccion())
+            {
+                await gestor.EnviarCorreo("Modificación");
+
+                Assert.IsNull(encolado, "Dentro de la transacción no se toca Hangfire (otra conexión → MSDTC)");
+                Assert.AreEqual(0, enviados.Count);
+                Assert.IsTrue(gestor.CorreoEsperaATransaccion);
+                Assert.IsFalse(gestor.CorreoEncolado);
+                Assert.AreEqual(TransactionStatus.Active, Transaction.Current.TransactionInformation.Status, "La transacción sigue viva");
+                transaccion.Complete();
+            }
+
+            Assert.IsNotNull(encolado, "Confirmada la transacción, se encola");
+            Assert.IsFalse(encoladoConTransaccion, "Se encola fuera de cualquier transacción");
+            Assert.AreSame(gestor.CorreoPendiente, encolado);
+            Assert.AreEqual(0, enviados.Count, "El SMTP lo hace el job");
+        }
+
+        [TestMethod]
+        public async Task DentroDeUnaTransaccionQueSeDeshace_NiSeEncolaNiSeEnvia()
+        {
+            var (servicio, enviados) = Correo();
+            bool encolado = false;
+            GestorPresupuestos gestor = Gestor(Pedido(), servicio, porHangfire: true, c => { encolado = true; return "10"; });
+
+            using (Transaccion())
+            {
+                await gestor.EnviarCorreo();
+                // Sin Complete: la unión falla y se deshace
+            }
+
+            Assert.IsFalse(encolado, "Sin pedido guardado no hay correo");
+            Assert.AreEqual(0, enviados.Count);
+        }
+
+        [TestMethod]
+        public async Task DentroDeUnaTransaccion_SiFallaElEncolado_SeEnviaAlConfirmarse_ElMismoCorreo()
+        {
+            MailMessage deSiempre = await ComoHoy(Pedido());
+            var (servicio, enviados) = Correo();
+            GestorPresupuestos gestor = Gestor(Pedido(), servicio, porHangfire: true, c => throw new InvalidOperationException("Hangfire caído"));
+
+            using (TransactionScope transaccion = Transaccion())
+            {
+                await gestor.EnviarCorreo();
+                Assert.AreEqual(0, enviados.Count, "Ni el respaldo va dentro de la transacción");
+                transaccion.Complete();
+            }
+
+            ComprobarIguales(deSiempre, enviados.Single());
+        }
+
+        [TestMethod]
+        public async Task Apagado_DentroDeUnaTransaccion_SeEnviaEnLaPeticionComoAntes()
+        {
+            var (servicio, enviados) = Correo();
+            bool encolado = false;
+            GestorPresupuestos gestor = Gestor(Pedido(), servicio, porHangfire: false, c => { encolado = true; return "11"; });
+
+            using (TransactionScope transaccion = Transaccion())
+            {
+                await gestor.EnviarCorreo();
+                Assert.AreEqual(1, enviados.Count, "El SMTP no toca la BD: como antes del correo por Hangfire");
+                transaccion.Complete();
+            }
+
+            Assert.IsFalse(encolado);
+            Assert.IsFalse(gestor.CorreoEsperaATransaccion);
+        }
+
+        [TestMethod]
+        public void Interruptor_DentroDeUnaTransaccion_SeLeeFueraDeElla()
+        {
+            bool leidoConTransaccion = true;
+            ILectorParametrosUsuario lector = A.Fake<ILectorParametrosUsuario>();
+            A.CallTo(() => lector.LeerParametroSinDefecto(A<string>._, A<string>._, A<string>._))
+                .ReturnsLazily(() => { leidoConTransaccion = Transaction.Current != null; return "1"; });
+            InterruptorCorreoPedidoHangfire.Lector = lector;
+            InterruptorCorreoPedidoHangfire.Olvidar();
+
+            using (TransactionScope transaccion = Transaccion())
+            {
+                Assert.IsTrue(InterruptorCorreoPedidoHangfire.Encendido());
+                Assert.AreEqual(TransactionStatus.Active, Transaction.Current.TransactionInformation.Status);
+                transaccion.Complete();
+            }
+
+            Assert.IsFalse(leidoConTransaccion, "La lectura (su propio NVEntities) va fuera de la transacción de quien guarda");
         }
     }
 }

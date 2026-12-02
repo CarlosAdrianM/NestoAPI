@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Mail;
 using System.Text;
 using System.Threading.Tasks;
+using System.Transactions;
 
 namespace NestoAPI.Infraestructure.PedidosVenta
 {
@@ -139,8 +140,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             bool encendido;
             try
             {
-                encendido = Interpretar((Lector ?? new LectorParametrosUsuario()).LeerParametroSinDefecto(
-                    Constantes.Empresas.EMPRESA_POR_DEFECTO, USUARIO_DEFECTO, CLAVE));
+                // Regresión 01/12/26 (UnirPedidos): la lectura abre su propio NVEntities; dentro del TransactionScope de quien guarda el
+                // pedido, esa segunda conexión escalaría a MSDTC (deshabilitado) y mataría la transacción. Es una lectura de apoyo: fuera.
+                using (new TransactionScope(TransactionScopeOption.Suppress))
+                {
+                    encendido = Interpretar((Lector ?? new LectorParametrosUsuario()).LeerParametroSinDefecto(
+                        Constantes.Empresas.EMPRESA_POR_DEFECTO, USUARIO_DEFECTO, CLAVE));
+                }
             }
             catch (Exception ex)
             {
