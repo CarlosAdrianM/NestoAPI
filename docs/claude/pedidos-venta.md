@@ -497,3 +497,22 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
     enviado al correo de facturación (cargo 22) a {correos} (por {usuario})» (o «con precios (ficha valorada)»).
 - Regla pura `ReglaValoradoAFacturacion` (Destinatarios, NecesitaConfirmacion, Aviso, Evaluar) con tests en `EnvioValoradoAFacturacionTests`.
 - PENDIENTE: el botón en Nesto (ensayo → diálogo con el aviso → confirmar).
+
+## «Estado» y «Salió» en la lista de pedidos de la ficha del cliente (sugerencia 1551, Carlos 02/12/26)
+Paloma (tienda) quería ver, sin abrir cada pedido, el estado de las líneas y el día en que salió lo facturado. Decisión de Carlos: dos
+columnas nuevas en la pestaña «Pedidos» de la ficha (`ClienteComercial.xaml`), siguiendo UNA línea por pedido.
+- `GET api/PedidosVenta?vendedor=&cliente=` (y la lista de pendientes sin cliente, la de la app) trae en cada `ResumenPedidoVentaDTO`, de
+  forma aditiva: `lineasPorEstado` (`RecuentoEstadosLineasDTO { presupuesto, notaEntrega, pendiente, enCurso, albaran, factura }`),
+  `diasSalida` (`[{ fecha, lineas }]`, en orden), `textoEstado`, `textoSalio` y `detalleSalio` (para el tooltip).
+- Regla pura `EstadoLineasListaPedidos` (tests en `EstadoLineasListaPedidosTests` y `PedidosVentaListadoTests`):
+  - Estado: todas igual → «Facturado», «Albarán», «En curso», «Pendiente», «Nota de entrega» o «Presupuesto»; mezcla → de más avanzado a
+    menos con el número de líneas: «Facturado (15) · En curso (1) · Pendiente (1)».
+  - Salió: la FECHA DE ALBARÁN de las líneas en estado 2 o 4. Un día «27/11/26»; varios «27/11 y 01/12» / «25/11, 27/11 y 01/12»; más de
+    tres «20/11, 25/11, … y 01/12»; nada servido, vacío. Detalle: «27/11/26: 15 líneas · 01/12/26: 1 línea». El mismo día con distinta
+    hora cuenta como un día.
+  - Solo líneas reales: las de texto (`TipoLinea` 0) no cuentan ni en el estado ni en los días.
+- Rendimiento: los recuentos por estado van en la MISMA agrupación por pedido de `ResumirPedidos` (un `COUNT` condicional más por estado).
+  Los días de salida, en UNA consulta más agrupada en SQL (pedido + fecha de albarán) para todos los números de la lista (≤ 50 en la
+  ficha), como los seguimientos; nunca una por pedido. No se hizo con un `GroupBy` anidado dentro de la agrupación para no depender de
+  cómo lo traduzca EF6 sin poder medirlo. En la lista de pendientes (la de la app) no hay nada servido y esa consulta no se lanza. Si
+  falla, ELMAH «[Sugerencia 1551]» y la lista sale igual con «Salió» vacío.

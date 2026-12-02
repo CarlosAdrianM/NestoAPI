@@ -581,6 +581,49 @@ namespace NestoAPI.Models
         public string ultimoSeguimiento { get; set; }
         /// <summary>Sugerencia 1184: el pedido tiene una retención viva en dbo.PedidosRetenidos (NestoAPI#698).</summary>
         public bool estaRetenido { get; set; }
+        /// <summary>Sugerencia 1551: cuántas líneas (sin las de texto) hay en cada estado.</summary>
+        public RecuentoEstadosLineasDTO lineasPorEstado { get; set; }
+        /// <summary>Sugerencia 1551: los días de albarán de lo ya servido (líneas en estado 2 o 4), en orden, con sus líneas.
+        /// Solo en la lista con cliente (ficha); en la de pendientes, vacía.</summary>
+        public List<DiaSalidaPedidoDTO> diasSalida { get; set; }
+        /// <summary>Sugerencia 1551: «Facturado», o con mezcla «Facturado (15) · En curso (1) · Pendiente (1)».</summary>
+        public string textoEstado { get; set; }
+        /// <summary>Sugerencia 1551: «27/11/26», «27/11 y 01/12» o «27/11, 28/11, … y 05/12»; vacío si no ha salido nada.</summary>
+        public string textoSalio { get; set; }
+        /// <summary>Sugerencia 1551: para el tooltip, «27/11/26: 15 líneas · 01/12/26: 1 línea».</summary>
+        public string detalleSalio { get; set; }
+    }
+
+    /// <summary>Sugerencia 1551: líneas de un pedido por estado (Constantes.EstadosLineaVenta), sin las de texto.</summary>
+    public class RecuentoEstadosLineasDTO
+    {
+        public int presupuesto { get; set; }
+        public int notaEntrega { get; set; }
+        public int pendiente { get; set; }
+        public int enCurso { get; set; }
+        public int albaran { get; set; }
+        public int factura { get; set; }
+
+        public int De(int estado)
+        {
+            switch (estado)
+            {
+                case Constantes.EstadosLineaVenta.PRESUPUESTO: return presupuesto;
+                case Constantes.EstadosLineaVenta.NOTA_ENTREGA: return notaEntrega;
+                case Constantes.EstadosLineaVenta.PENDIENTE: return pendiente;
+                case Constantes.EstadosLineaVenta.EN_CURSO: return enCurso;
+                case Constantes.EstadosLineaVenta.ALBARAN: return albaran;
+                case Constantes.EstadosLineaVenta.FACTURA: return factura;
+                default: return 0;
+            }
+        }
+    }
+
+    /// <summary>Sugerencia 1551: un día de salida (fecha de albarán) de un pedido y cuántas de sus líneas salieron ese día.</summary>
+    public class DiaSalidaPedidoDTO
+    {
+        public DateTime fecha { get; set; }
+        public int lineas { get; set; }
     }
     public class StockProductoPlantillaDTO
     {

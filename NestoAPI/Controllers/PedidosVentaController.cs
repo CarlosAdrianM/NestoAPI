@@ -427,7 +427,14 @@ namespace NestoAPI.Controllers
                     total = x.Sum(c => c.Total),
                     // Solo las líneas pendientes/en curso cuentan para "tiene fechas futuras".
                     ultimaEntregaPendiente = x.Where(c => c.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && c.Estado <= Constantes.EstadosLineaVenta.EN_CURSO)
-                        .Max(c => (DateTime?)c.Fecha_Entrega)
+                        .Max(c => (DateTime?)c.Fecha_Entrega),
+                    // Sugerencia 1551: líneas por estado (sin las de texto), en la misma agrupación por pedido
+                    lineasPresupuesto = x.Count(c => c.Estado == Constantes.EstadosLineaVenta.PRESUPUESTO && c.TipoLinea != Constantes.TiposLineaVenta.TEXTO),
+                    lineasNotaEntrega = x.Count(c => c.Estado == Constantes.EstadosLineaVenta.NOTA_ENTREGA && c.TipoLinea != Constantes.TiposLineaVenta.TEXTO),
+                    lineasPendientes = x.Count(c => c.Estado == Constantes.EstadosLineaVenta.PENDIENTE && c.TipoLinea != Constantes.TiposLineaVenta.TEXTO),
+                    lineasEnCurso = x.Count(c => c.Estado == Constantes.EstadosLineaVenta.EN_CURSO && c.TipoLinea != Constantes.TiposLineaVenta.TEXTO),
+                    lineasAlbaran = x.Count(c => c.Estado == Constantes.EstadosLineaVenta.ALBARAN && c.TipoLinea != Constantes.TiposLineaVenta.TEXTO),
+                    lineasFactura = x.Count(c => c.Estado == Constantes.EstadosLineaVenta.FACTURA && c.TipoLinea != Constantes.TiposLineaVenta.TEXTO)
                 })
                 .OrderByDescending(g => g.Número);
 
@@ -444,6 +451,12 @@ namespace NestoAPI.Controllers
                     .GroupBy(e => e.Pedido.Value)
                     .ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.Numero).First().CodigoBarras);
 
+            // Sugerencia 1551: los días de albarán de lo servido, un viaje para todos los pedidos de la lista (agrupado en SQL por
+            // pedido y día). En la lista de pendientes no hay nada servido: ni se pregunta.
+            Dictionary<(string Empresa, int Numero), List<DiaSalidaPedidoDTO>> diasSalida = soloLineasPendientes || numeros.Count == 0
+                ? new Dictionary<(string Empresa, int Numero), List<DiaSalidaPedidoDTO>>()
+                : LeerDiasSalida(numeros);
+
             // La fecha ajustada depende de la ruta (y de la hora): una por ruta distinta. NestoAPI#764: y, en las rutas
             // internas, del código postal de entrega (su día de reparto). Nesto#588: la regla, la de FechasFuturasPedido.
             Dictionary<string, DateTime> fechaAjustadaPorRuta = new Dictionary<string, DateTime>();
@@ -457,7 +470,7 @@ namespace NestoAPI.Controllers
                     fechaEntregaFutura = FechasFuturasPedido.FechaEntregaFutura(ruta, g.CodPostal, g.Empresa, g.Nº_Cliente, g.Contacto);
                     fechaAjustadaPorRuta[claveFecha] = fechaEntregaFutura;
                 }
-                return new ResumenPedidoVentaDTO
+                var resumen = new ResumenPedidoVentaDTO
                 {
                     empresa = g.Empresa?.Trim(),
                     numero = g.Número,
@@ -479,6 +492,18 @@ namespace NestoAPI.Controllers
                     tieneFechasFuturas = FechasFuturasPedido.TieneFechasFuturas(g.ultimaEntregaPendiente, fechaEntregaFutura),
                     ultimoSeguimiento = seguimientos.TryGetValue(g.Número, out string codigoBarras) ? codigoBarras : null
                 };
+                // Sugerencia 1551: «Estado» y «Salió» (la ficha del cliente), con la regla pura
+                _ = diasSalida.TryGetValue((resumen.empresa, resumen.numero), out List<DiaSalidaPedidoDTO> dias);
+                EstadoLineasListaPedidos.Rellenar(resumen, new RecuentoEstadosLineasDTO
+                {
+                    presupuesto = g.lineasPresupuesto,
+                    notaEntrega = g.lineasNotaEntrega,
+                    pendiente = g.lineasPendientes,
+                    enCurso = g.lineasEnCurso,
+                    albaran = g.lineasAlbaran,
+                    factura = g.lineasFactura
+                }, dias);
+                return resumen;
             }).ToList();
 
             // Sugerencia 1184: «Retenido» (etiqueta y casilla de la lista de Nesto), con una consulta de las retenciones vivas.
@@ -487,6 +512,35 @@ namespace NestoAPI.Controllers
             Infraestructure.Clientes.DireccionCompletaCliente.RellenarPorEmpresa(db, resumenes, r => r.empresa, r => r.cliente, r => r.contacto,
                 r => r.direccion, (r, d) => r.direccionCompleta = d);
             return resumenes;
+        }
+
+        /// <summary>
+        /// Sugerencia 1551: por pedido y día de albarán, cuántas líneas (sin las de texto) han salido (estado 2 o 4). Una sola
+        /// consulta agrupada en SQL para todos los números de la lista (como los seguimientos); otra empresa con el mismo número
+        /// se queda fuera al buscar por (empresa, número).
+        /// </summary>
+        private Dictionary<(string Empresa, int Numero), List<DiaSalidaPedidoDTO>> LeerDiasSalida(List<int> numeros)
+        {
+            try
+            {
+                var filas = db.LinPedidoVtas
+                    .Where(l => numeros.Contains(l.Número)
+                        && (l.Estado == Constantes.EstadosLineaVenta.ALBARAN || l.Estado == Constantes.EstadosLineaVenta.FACTURA)
+                        && l.TipoLinea != Constantes.TiposLineaVenta.TEXTO
+                        && l.Fecha_Albarán != null)
+                    .GroupBy(l => new { l.Empresa, l.Número, l.Fecha_Albarán })
+                    .Select(g => new { g.Key.Empresa, g.Key.Número, g.Key.Fecha_Albarán, Lineas = g.Count() })
+                    .ToList();
+                return filas
+                    .GroupBy(f => (Empresa: f.Empresa?.Trim(), Numero: f.Número))
+                    .ToDictionary(g => g.Key, g => g.Select(f => new DiaSalidaPedidoDTO { fecha = f.Fecha_Albarán.Value, lineas = f.Lineas }).ToList());
+            }
+            catch (Exception ex)
+            {
+                // Es información de ayuda: sin ella la lista sale igual, con «Salió» vacío
+                ElmahHelper.Log(new Exception($"[Sugerencia 1551] No se han podido leer los días de salida de la lista de pedidos: {ex.Message}", ex));
+                return new Dictionary<(string Empresa, int Numero), List<DiaSalidaPedidoDTO>>();
+            }
         }
 
         public IQueryable<ResumenPedidoVentaDTO> GetPedidosVenta(string vendedor, int estado)

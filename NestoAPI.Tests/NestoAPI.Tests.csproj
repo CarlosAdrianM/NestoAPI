@@ -1099,6 +1099,7 @@
     <Compile Include="Infrastructure\PedidosVenta\AbonoSoloLoCompradoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\AplazamientoEnvioEnAgenciaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\RetencionPedidosTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\EstadoLineasListaPedidosTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\RetenidosListaPedidosTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ConsultaReembolsoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\RecordatoriosConsultasReembolsoTests.cs" />

@@ -1404,6 +1404,7 @@
     <Compile Include="Infraestructure\PedidosVenta\CondicionesCampana\PlazosProntoPago.cs" />
     <Compile Include="Infraestructure\PedidosVenta\DiasRepartoClientes.cs" />
     <Compile Include="Infraestructure\PedidosVenta\RepositorioDiasRepartoClientes.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\EstadoLineasListaPedidos.cs" />
     <Compile Include="Infraestructure\PedidosVenta\FechasFuturasPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AvisoClienteCierraDiaReparto.cs" />
     <Compile Include="Infraestructure\PedidosVenta\MontajeKitsAlgete.cs" />

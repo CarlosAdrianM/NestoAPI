@@ -196,6 +196,75 @@ namespace NestoAPI.Tests.Controllers
             CollectionAssert.AreEqual(new[] { 925101, 925100 }, lista.Select(p => p.numero).ToArray());
             Assert.IsFalse(lista.Single(p => p.numero == 925100).tieneFechasFuturas, "sin líneas pendientes no hay fechas futuras que valgan");
             Assert.IsTrue(lista.Single(p => p.numero == 925101).tieneFechasFuturas);
+            // Sugerencia 1551: la agrupación por pedido y, para «Salió», UNA consulta más para todos los pedidos (nunca una por pedido)
+            A.CallTo(() => db.LinPedidoVtas).MustHaveHappenedTwiceExactly();
+        }
+
+        private void Linea(int numero, short estado, DateTime? fechaAlbaran, byte tipoLinea = 1, string empresa = "1  ")
+            => lineas.Add(new LinPedidoVta
+            {
+                Empresa = empresa,
+                Número = numero,
+                Estado = estado,
+                TipoLinea = tipoLinea,
+                Picking = 0,
+                Fecha_Entrega = PASADO,
+                Fecha_Albarán = fechaAlbaran,
+                Base_Imponible = 10M,
+                Total = 12.1M
+            });
+
+        [TestMethod]
+        public async Task GetPedidosVenta_DeUnCliente_EstadoYSalio_UnaLineaPorPedido()
+        {
+            // Sugerencia 1551 (Paloma): sin abrir el pedido, el estado de sus líneas y el día en que salió lo servido
+            Pedido(925300, "15191", "NV ");
+            for (int i = 0; i < 3; i++)
+            {
+                Linea(925300, 4, new DateTime(2026, 11, 27, 10, 0, 0));
+            }
+            Linea(925300, 2, new DateTime(2026, 12, 1));
+            Linea(925300, 1, null);
+            Linea(925300, -1, null);
+            Linea(925300, 4, new DateTime(2026, 11, 20), tipoLinea: 0); // texto: no cuenta
+            Pedido(925301, "15191", "NV ", ((short)-1, 10M, PASADO), ((short)-1, 10M, PASADO));
+
+            List<ResumenPedidoVentaDTO> lista = await controller.GetPedidosVenta("", "15191");
+
+            ResumenPedidoVentaDTO mezcla = lista.Single(p => p.numero == 925300);
+            Assert.AreEqual("Facturado (3) · Albarán (1) · En curso (1) · Pendiente (1)", mezcla.textoEstado);
+            Assert.AreEqual("27/11 y 01/12", mezcla.textoSalio);
+            Assert.AreEqual("27/11/26: 3 líneas · 01/12/26: 1 línea", mezcla.detalleSalio);
+            Assert.AreEqual(3, mezcla.lineasPorEstado.factura);
+            Assert.AreEqual(2, mezcla.diasSalida.Count);
+
+            ResumenPedidoVentaDTO pendiente = lista.Single(p => p.numero == 925301);
+            Assert.AreEqual("Pendiente", pendiente.textoEstado);
+            Assert.AreEqual(string.Empty, pendiente.textoSalio);
+            Assert.AreEqual(0, pendiente.diasSalida.Count);
+        }
+
+        [TestMethod]
+        public async Task GetPedidosVenta_DeUnCliente_SalioDeOtraEmpresaConElMismoNumero_NoSeMezcla()
+        {
+            Pedido(925400, "15191", "NV ");
+            Linea(925400, 4, new DateTime(2026, 11, 27));
+            Linea(925400, 4, new DateTime(2026, 11, 30), empresa: "3  "); // otra empresa, sin cabecera de este cliente
+
+            List<ResumenPedidoVentaDTO> lista = await controller.GetPedidosVenta("", "15191");
+
+            Assert.AreEqual("27/11/26", lista.Single(p => p.numero == 925400).textoSalio);
+        }
+
+        [TestMethod]
+        public async Task GetPedidosVenta_ListaDePendientes_EstadoSinPreguntarLosDiasDeSalida()
+        {
+            Pedido(925500, "15191", "NV ", ((short)-1, 10M, PASADO), ((short)1, 10M, PASADO));
+
+            List<ResumenPedidoVentaDTO> lista = await controller.GetPedidosVenta("");
+
+            Assert.AreEqual("En curso (1) · Pendiente (1)", lista.Single().textoEstado);
+            Assert.AreEqual(string.Empty, lista.Single().textoSalio);
             A.CallTo(() => db.LinPedidoVtas).MustHaveHappenedOnceExactly();
         }
     }
