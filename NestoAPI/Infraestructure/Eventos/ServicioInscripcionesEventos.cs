@@ -200,6 +200,21 @@ namespace NestoAPI.Infraestructure.Eventos
         /// <summary>NestoAPI#612: la facturación del curso (pedido, factura, liquidación). Null si no ha empezado.</summary>
         public FacturacionCursoDTO Facturacion { get; set; }
 
+        /// <summary>
+        /// Carlos 02/12/26: el curso ya se ha pasado a cupón con IVA (POST api/Eventos/Inscripciones/{id}/PasarCursoACupon): rectificativa
+        /// del curso y factura del cupón en NV hechas. Solo en las listas de inscripciones (del evento y del cliente).
+        /// </summary>
+        public bool CursoPasadoACupon { get; set; }
+        /// <summary>Carlos 02/12/26: la rectificativa del curso (RC…) si ya se pasó a cupón. Null si no.</summary>
+        public string FacturaRectificativaCursoACupon { get; set; }
+        /// <summary>Carlos 02/12/26: la factura del cupón en NV si ya se pasó a cupón. Null si no.</summary>
+        public string FacturaCuponCursoACupon { get; set; }
+        /// <summary>
+        /// Carlos 02/12/26: quien pregunta puede pasar el curso a cupón y la inscripción lo admite (curso facturado, cupón vivo, factura sin
+        /// corregir, sin hacer). Para que Nesto pinte el botón. El POST lo vuelve a comprobar todo.
+        /// </summary>
+        public bool PuedePasarCursoACupon { get; set; }
+
         /// <summary>NestoAPI#690: Reembolsable, NoReembolsable o Gratuita (las de antes, Reembolsable).</summary>
         [JsonConverter(typeof(StringEnumConverter))]
         public ModalidadInscripcionEvento Modalidad { get; set; }
@@ -487,8 +502,15 @@ GROUP BY RTRIM(c.[Nº Cliente])";
         public static ServicioInscripcionesEventos ParaPeticionDeUsuario(NVEntities db) =>
             new ServicioInscripcionesEventos(db)
             {
-                AutorizadorInscripcion = new AutorizadorInscripcionEventos(new LectorVendedoresInscripcion(db))
+                AutorizadorInscripcion = new AutorizadorInscripcionEventos(new LectorVendedoresInscripcion(db)),
+                MarcasCursoACupon = new LectorCursoACupon(db)
             };
+
+        /// <summary>
+        /// Carlos 02/12/26: lo hecho y lo que se puede hacer de «pasar el curso a cupón» en las listas de inscripciones (solo en la petición de
+        /// un usuario). Null (flujos automáticos y tests): no se mira.
+        /// </summary>
+        internal ILectorCursoACupon MarcasCursoACupon { get; set; }
 
         /// <summary>
         /// NestoAPI#741: quién puede inscribir a quién (<see cref="PermisosEventos.PuedeInscribir"/>). Null (los flujos
@@ -1359,7 +1381,46 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             List<InscripcionEventoDTO> lista = await Completar(inscripciones, new Dictionary<int, Evento> { [evento.Id] = evento }).ConfigureAwait(false);
             await RellenarBaseImponibleDia(lista, evento).ConfigureAwait(false);
             await MarcarMisClientesSinFallar(lista, evento, usuario).ConfigureAwait(false);
+            await MarcarCursoACuponSinFallar(lista, usuario).ConfigureAwait(false);
             return lista.OrderBy(i => OrdenEstado(i.Estado)).ThenBy(i => i.Nombre).ThenBy(i => i.Cliente).ToList();
+        }
+
+        /// <summary>
+        /// Carlos 02/12/26: <see cref="InscripcionEventoDTO.CursoPasadoACupon"/>, sus facturas y <see cref="InscripcionEventoDTO.PuedePasarCursoACupon"/>,
+        /// en UNA consulta para toda la lista y solo para la casa. Lo hecho se ve siempre; «puede» solo con el permiso. Un fallo no rompe la lista.
+        /// </summary>
+        internal async Task MarcarCursoACuponSinFallar(List<InscripcionEventoDTO> lista, IPrincipal usuario)
+        {
+            if (MarcasCursoACupon == null || lista == null || !lista.Any() || PermisosEventos.ClienteDelToken(usuario) != null)
+            {
+                return;
+            }
+            List<int> conFactura = lista.Where(i => !string.IsNullOrWhiteSpace(i.Facturacion?.Factura)).Select(i => i.Id).ToList();
+            if (!conFactura.Any())
+            {
+                return;
+            }
+            try
+            {
+                Dictionary<int, MarcaCursoACupon> marcas = await MarcasCursoACupon.LeerMarcas(conFactura).ConfigureAwait(false)
+                    ?? new Dictionary<int, MarcaCursoACupon>();
+                bool puede = ReglasCursoACupon.PuedePasar(usuario);
+                foreach (InscripcionEventoDTO dto in lista)
+                {
+                    if (!marcas.TryGetValue(dto.Id, out MarcaCursoACupon m))
+                    {
+                        continue;
+                    }
+                    dto.CursoPasadoACupon = ReglasCursoACupon.Hecho(m);
+                    dto.FacturaRectificativaCursoACupon = dto.CursoPasadoACupon ? m.FacturaRectificativa?.Trim() : null;
+                    dto.FacturaCuponCursoACupon = dto.CursoPasadoACupon ? m.FacturaCupon?.Trim() : null;
+                    dto.PuedePasarCursoACupon = puede && ReglasCursoACupon.SePuede(m);
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Curso a cupón] No se ha podido leer lo hecho en las inscripciones: {ex.Message}", ex));
+            }
         }
 
         /// <summary>
@@ -1432,6 +1493,7 @@ GROUP BY RTRIM(c.[Nº Cliente])";
                 .Where(i => contactoLimpio == null || Limpiar(i.Contacto) == contactoLimpio)
                 .ToList();
             List<InscripcionEventoDTO> lista = await Completar(inscripciones, null).ConfigureAwait(false);
+            await MarcarCursoACuponSinFallar(lista, usuario).ConfigureAwait(false);
             return lista.OrderByDescending(i => i.FechaEvento).ThenByDescending(i => i.FechaCreacion).ToList();
         }
 
