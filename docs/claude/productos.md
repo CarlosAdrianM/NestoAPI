@@ -38,3 +38,16 @@ compras, almacén ni precios. Lo nuevo de este tema se apunta aquí, en su secci
   (la BD va con un nivel de compatibilidad antiguo, como el TRY_CONVERT de arriba): `ROW_NUMBER()`.
 - Nesto: botón «Extracto» en la ficha que abre una VENTANA APARTE (como el extracto de cliente; irá creciendo) con filtros de almacén y
   fechas, paginada; columnas Importe y Proveedor solo si llegan.
+
+## Disponible de varios productos de una vez, para la pestaña «Kit» (sugerencia 1555, Carlos, 02/12/26; gemela Nesto)
+- `GET api/Productos/Disponibles?productos=17404,30225` (`DisponiblesProductosController`, `[Authorize]`, solo lectura; cliente de la tienda 403;
+  400 sin productos o con más de 500) → [{Producto, CantidadDisponibleTotal, Almacenes [{Almacen, Stock, PendienteEntregar, PendienteReposicion,
+  CantidadDisponible}]}], uno por producto pedido, en su orden y sin repetir; los almacenes, ALG, REI y ALC (los de la ficha), con ceros si no hay nada.
+- NO es otra fórmula: `ReglaDisponiblesProductos.Montar` (`Infraestructure/Productos/DisponiblesProductos.cs`) monta un `ProductoDTO.StockProducto`
+  por almacén y lee su `CantidadDisponible` (Stock − PendienteEntregar + PendienteReposicion, suelo 0: la «Cantidad Disponible» de la ficha) y
+  `ProductoDTO.CalcularCantidadDisponibleTotal` para el total (Σ stock − Σ pendiente, sin reposición, incidencia 645).
+- UNA consulta (`LectorDisponiblesProductosSql`, ADO con NOLOCK, un parámetro por producto y almacén): `UNION ALL` de ExtractoProducto,
+  LinPedidoVta (Estado −1 y 1) y PreExtrProducto (NºTraspaso > 0) agrupado por producto y almacén, con los filtros de `Kits.ProductoService.CalcularStockBase`
+  (empresas 1 y 3). Para un producto suelto, la ficha sigue con GET api/Productos.
+- Nesto: columna «Disponible» (el del almacén con el que se monta, `AlmacenInventario`; tooltip por almacén), línea con el color de la plantilla
+  de venta (`ColorStockDisponible` en ControlesUsuario, común con `LineaPlantillaVenta.colorStock`) y «Se pueden montar N kits con lo disponible en ALG».

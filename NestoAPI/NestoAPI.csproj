@@ -2673,6 +2673,8 @@
     <Compile Include="Controllers\ProximaEntradaProductoController.cs" />
     <Compile Include="Controllers\VecinosProductoController.cs" />
     <Compile Include="Infraestructure\Productos\VecinosProducto.cs" />
+    <Compile Include="Controllers\DisponiblesProductosController.cs" />
+    <Compile Include="Infraestructure\Productos\DisponiblesProductos.cs" />
     <Compile Include="Controllers\FichaProductoController.cs" />
     <Compile Include="Infraestructure\Productos\ExtractoProductoFicha.cs" />
     <Compile Include="Controllers\DondeEstaLoQueFaltaController.cs" />
