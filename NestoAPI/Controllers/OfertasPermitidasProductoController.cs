@@ -91,11 +91,30 @@ namespace NestoAPI.Controllers
             return Ok(PuedeMarcarAcumulable(User));
         }
 
+        /// <summary>
+        /// Decisión de Carlos (02/12/26): si el usuario puede crear, cambiar o borrar ofertas (Compras, Dirección o Informática;
+        /// <see cref="PermisoOfertas"/>). Para que Nesto apague los botones de guardar y borrar a quien no puede.
+        /// </summary>
+        [HttpGet]
+        [Route("api/OfertasPermitidasProducto/PuedeGuardar")]
+        [ResponseType(typeof(bool))]
+        public IHttpActionResult GetPuedeGuardar()
+        {
+            return Ok(PermisoOfertas.PuedeGuardar(User));
+        }
+
         [HttpPost]
         [Route("api/OfertasPermitidasProducto")]
         [ResponseType(typeof(OfertaPermitidaProductoDTO))]
         public async Task<IHttpActionResult> PostOfertaPermitidaProducto([FromBody] OfertaPermitidaProductoCreateDTO dto)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección. Antes que nada (ni se valida).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             // En una oferta nueva la casilla «guardada» es false: solo un true la cambia.
             if (dto != null && CambiaLaMarca(dto.AcumulaPrecioEspecial, false) && !PuedeMarcarAcumulable(User))
             {
@@ -135,6 +154,12 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaPermitidaProductoDTO))]
         public async Task<IHttpActionResult> PutOfertaPermitidaProducto(int nOrden, [FromBody] OfertaPermitidaProductoCreateDTO dto)
         {
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             OfertaPermitida oferta = await Generales().FirstOrDefaultAsync(o => o.NºOrden == nOrden).ConfigureAwait(false);
             if (oferta == null)
             {
@@ -179,6 +204,12 @@ namespace NestoAPI.Controllers
         [Route("api/OfertasPermitidasProducto/{nOrden:int}")]
         public async Task<IHttpActionResult> DeleteOfertaPermitidaProducto(int nOrden)
         {
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             OfertaPermitida oferta = await Generales().FirstOrDefaultAsync(o => o.NºOrden == nOrden).ConfigureAwait(false);
             if (oferta == null)
             {
@@ -194,11 +225,12 @@ namespace NestoAPI.Controllers
 
         // -----------------------------------------------------------------------------------
 
-        /// <summary>Compras y Dirección (decisión de Carlos, 02/12/26); Informática, como en el resto del repo, para probar.</summary>
-        internal static bool PuedeMarcarAcumulable(IPrincipal usuario) =>
-            usuario != null && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.COMPRAS)
-                || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
-                || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
+        /// <summary>
+        /// Compras y Dirección (decisión de Carlos, 02/12/26); Informática, como en el resto del repo, para probar. La MISMA regla
+        /// que guardar cualquier oferta (<see cref="PermisoOfertas.PuedeGuardar"/>): con el guardado entero cerrado a esos grupos,
+        /// esta comprobación de la casilla ya no se alcanza sin permiso, pero se deja por si un día se separan.
+        /// </summary>
+        internal static bool PuedeMarcarAcumulable(IPrincipal usuario) => PermisoOfertas.PuedeGuardar(usuario);
 
         /// <summary>Si lo que llega cambia la casilla guardada. null (cliente viejo) nunca la cambia.</summary>
         internal static bool CambiaLaMarca(bool? pedido, bool guardado) => pedido.HasValue && pedido.Value != guardado;

@@ -47,6 +47,9 @@ namespace NestoAPI.Tests.Controllers
             }.AsQueryable());
 
             controller = new OfertasPermitidasFamiliaController(db);
+            // Carlos 02/12/26: guardar ofertas solo Compras y Dirección (PermisoOfertas). Por defecto, alguien de Compras
+            // SIN autenticar: el usuario de auditoría sigue cayendo en el parámetro como antes.
+            controller.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, "NUEVAVISION\\Compras") }));
         }
 
         #region GET Tests
@@ -216,7 +219,7 @@ namespace NestoAPI.Tests.Controllers
                 .ReturnsLazily((OfertaPermitida o) => o);
             A.CallTo(() => db.SaveChangesAsync()).Returns(Task.FromResult(1));
 
-            var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "NUEVAVISION\\Carlos") }, "JWT");
+            var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "NUEVAVISION\\Carlos"), new Claim(ClaimTypes.Role, "NUEVAVISION\\Compras") }, "JWT");
             controller.RequestContext = new HttpRequestContext { Principal = new ClaimsPrincipal(identity) };
 
             var dto = new OfertaPermitidaFamiliaCreateDTO
@@ -887,6 +890,30 @@ namespace NestoAPI.Tests.Controllers
         #endregion
 
         #region Helpers
+
+        // Carlos 02/12/26: crear, cambiar o borrar ofertas, solo Compras y Dirección (e Informática). 403 antes de leer nada.
+        [TestMethod]
+        public async Task Guardar_SinSerDeComprasNiDireccion_Devuelve403YNoTocaNada()
+        {
+            controller.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "vendedor"), new Claim(ClaimTypes.Role, "NUEVAVISION\\Vendedores") }, "JWT"));
+
+            foreach (var resultado in new[] { await controller.PostOfertaPermitidaFamilia(new OfertaPermitidaFamiliaCreateDTO(), "u"), await controller.PutOfertaPermitidaFamilia(1, new OfertaPermitidaFamiliaCreateDTO(), "u"), await controller.DeleteOfertaPermitidaFamilia(1) })
+            {
+                var prohibido = resultado as NegotiatedContentResult<string>;
+                Assert.IsNotNull(prohibido, resultado?.GetType().Name);
+                Assert.AreEqual(System.Net.HttpStatusCode.Forbidden, prohibido.StatusCode);
+                Assert.AreEqual("Las ofertas solo las pueden crear o cambiar Compras y Dirección.", prohibido.Content);
+            }
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Guardar_SinUsuario_Devuelve403()
+        {
+            controller.User = null;
+
+            Assert.IsInstanceOfType(await controller.DeleteOfertaPermitidaFamilia(1), typeof(NegotiatedContentResult<string>));
+        }
 
         private void ConfigurarFakeDbSet<T>(DbSet<T> fakeDbSet, IQueryable<T> data) where T : class
         {

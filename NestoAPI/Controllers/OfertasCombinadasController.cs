@@ -78,6 +78,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaCombinadaDTO))]
         public async Task<IHttpActionResult> PostOfertaCombinada([FromBody] OfertaCombinadaCreateDTO dto, [FromUri] string usuario)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
@@ -161,6 +168,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaCombinadaDTO))]
         public async Task<IHttpActionResult> PutOfertaCombinada(int id, [FromBody] OfertaCombinadaCreateDTO dto, [FromUri] string usuario)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
@@ -289,6 +303,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaCombinadaDTO))]
         public async Task<IHttpActionResult> DeleteOfertaCombinada(int id)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             var oferta = await db.OfertasCombinadas
                 .Include("OfertasCombinadasDetalles")
                 .FirstOrDefaultAsync(o => o.Id == id)

@@ -84,6 +84,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaEscalonadaDTO))]
         public async Task<IHttpActionResult> PostOfertaEscalonada([FromBody] OfertaEscalonadaCreateDTO dto, [FromUri] string usuario)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
@@ -159,6 +166,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaEscalonadaDTO))]
         public async Task<IHttpActionResult> PutOfertaEscalonada(int id, [FromBody] OfertaEscalonadaCreateDTO dto, [FromUri] string usuario)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
@@ -294,6 +308,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaEscalonadaDTO))]
         public async Task<IHttpActionResult> DeleteOfertaEscalonada(int id)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             var oferta = await db.OfertasEscalonadas
                 .Include("OfertasEscalonadasProductos")
                 .Include("OfertasEscalonadasTramos")

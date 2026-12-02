@@ -40,6 +40,21 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   el mismo valor que ya tiene, se guarda el resto como siempre (`CambiaLaMarca`, pura). Para que Nesto deshabilite la casilla:
   `GET api/OfertasPermitidasProducto/PuedeMarcarAcumulable` → `bool` JSON (`true`/`false`).
 
+### Guardar ofertas: solo Compras y Dirección (decisión de Carlos, 02/12/26)
+- Crear, modificar y borrar ofertas lo hacen solo Compras y Dirección (e Informática, como en el resto del repo). UN ÚNICO PUNTO:
+  `PermisoOfertas` (`Infraestructure/PermisoOfertas.cs`: `PuedeGuardar(IPrincipal)`, `Comprobar(ApiController)` → null o el 403,
+  `MENSAJE_SIN_PERMISO`); la casilla Acumulable (`PuedeMarcarAcumulable`) llama a la misma regla. 403 texto «Las ofertas solo las pueden
+  crear o cambiar Compras y Dirección.» en la primera línea del método (antes de validar o leer nada).
+- Dónde: POST/PUT/DELETE de `api/OfertasPermitidasProducto`, `api/OfertasPermitidasFamilia`, `api/OfertasCombinadas` y
+  `api/OfertasEscalonadas` (los cuatro de la pantalla de Ofertas de Nesto, `Modulos/OfertasCombinadas`, que manda JWT en todas sus
+  llamadas; Familia y Combinadas no llevan `[Authorize]` de clase: sin token, el guardado da 403 y los GET siguen igual). Los GET, abiertos
+  como siempre. Para que Nesto apague los botones: `GET api/OfertasPermitidasProducto/PuedeGuardar` → `bool` JSON.
+- Ningún flujo automático guarda por estos endpoints (comprobado 02/12/26 en Nesto y NestoApp: solo la pantalla de Ofertas; NestoApp solo lee
+  `api/OfertasAutorizadas`). Lo que escribe `OfertasPermitidas` por otro camino sigue igual: copiar condiciones en el cambio de forma fiscal
+  (`RepositorioCambioFiscal`, SQL directo) y Nesto viejo. NO se tocaron (no son «guardar una oferta» o hay duda): `api/Campanas` (campañas de
+  la tienda, con su propia republicación), `api/OfertasAutorizadas/.../InformarVendedores` (la push) y las demás de cupones, cheques y
+  Ganavisiones.
+
 ### Oferta N+M mezclando productos (NestoAPI#904, sugerencia 583 de Paloma; regla de Manuel 24/11/26; llevada a master el 01/12/26)
 - Solo VALIDACIÓN (ni sugerencias ni tienda). Cuando el producto a producto falla (`ValidadorOfertasPermitidas`: «La oferta máxima…» o «No se
   encuentra autorización…»; `ValidadorDescuentosPermitidos`: el producto que SOLO va de regalo), se prueba LA REGLA (pura) `ReglaOfertaMezclada`

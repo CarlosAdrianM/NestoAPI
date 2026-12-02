@@ -82,6 +82,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaPermitidaFamiliaDTO))]
         public async Task<IHttpActionResult> PostOfertaPermitidaFamilia([FromBody] OfertaPermitidaFamiliaCreateDTO dto, [FromUri] string usuario)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
@@ -160,6 +167,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaPermitidaFamiliaDTO))]
         public async Task<IHttpActionResult> PutOfertaPermitidaFamilia(int nOrden, [FromBody] OfertaPermitidaFamiliaCreateDTO dto, [FromUri] string usuario)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             if (!ModelState.IsValid)
             {
                 return BadRequest(ModelState);
@@ -250,6 +264,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(OfertaPermitidaFamiliaDTO))]
         public async Task<IHttpActionResult> DeleteOfertaPermitidaFamilia(int nOrden)
         {
+            // Carlos 02/12/26: las ofertas solo las guardan Compras y Dirección (PermisoOfertas, el mismo punto que la casilla Acumulable).
+            IHttpActionResult sinPermiso = PermisoOfertas.Comprobar(this);
+            if (sinPermiso != null)
+            {
+                return sinPermiso;
+            }
+
             var oferta = await db.OfertasPermitidas
                 .FirstOrDefaultAsync(o => o.NºOrden == nOrden
                     && o.Cliente == null
