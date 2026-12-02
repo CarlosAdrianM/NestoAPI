@@ -1808,6 +1808,7 @@
     <Compile Include="Infraestructure\Informes\GeneradorPdfRemesa.cs" />
     <Compile Include="Infraestructure\Informes\GestorBalances.cs" />
     <Compile Include="Infraestructure\Informes\CuentaExplotacionSedes.cs" />
+    <Compile Include="Infraestructure\Informes\PermisoVerContabilidad.cs" />
     <Compile Include="Infraestructure\Informes\GestorFacturacionTienda.cs" />
     <Compile Include="Infraestructure\Informes\IInformesService.cs" />
     <Compile Include="Infraestructure\Informes\InformeClientesNuevosJobsService.cs" />

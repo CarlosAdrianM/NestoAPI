@@ -187,9 +187,18 @@ Related files:
   el bloque entre `-- <parametros-manuales>` y `-- </parametros-manuales>` (los DECLARE/SET para SSMS) y deja el resto igual carácter a carácter; falla
   si queda un `GO`, un `USE` o un DECLARE de los cuatro parámetros. CUENTA NUEVA = una línea en `#Regla` de ESE fichero (vale para SSMS y para la API;
   hay que publicar la API). Columnas nuevas o renombradas en las rejillas: el mapeo va por nombre y falla diciendo cuál falta.
-- Permisos: `[Authorize]`, cerrado a clientes de la tienda y Dirección, Administración o Informática (403 de usted). El balance de la API
-  (`api/Informes/Balance`) NO comprueba grupo; en Nesto el grupo «Contabilidad» de la cinta de Informes (Balance Pymes, PyG Pymes) solo lo ve Dirección
-  (y el usuario alfredo): Nesto debe ponerle la misma visibilidad. Fechas: 400 sin alguna, desde > hasta o más de 3 años.
+- Permisos: `[Authorize]`, cerrado a clientes de la tienda. **«Los mismos permisos que el balance» (Carlos 02/12/26)**: en Nesto el grupo
+  «Contabilidad» de la cinta de Informes (Balance Pymes, PyG Pymes) lo ve Dirección y UN usuario, Alfredo (no es de Dirección ni de
+  Administración: Tiendas, Facturación, Comerciales y Almacén). Así que lo ven los grupos **Dirección e Informática** (las dos grafías) y
+  quien tenga en ParametrosUsuario su fila PROPIA (no «(defecto)») de **`Informes.VerContabilidad` = «1»**; **Administración deja de verlo**.
+  LA REGLA: `PermisoVerContabilidad.PuedeVer` (`Infraestructure/Informes/PermisoVerContabilidad.cs`; calca `PermisoFacturarLoServido`: lee
+  con `LeerParametroSinDefecto`, que no crea fila; caché de 2 minutos por usuario; si la lectura falla, sin permiso y a ELMAH; el grupo se
+  mira antes y Dirección no lee el parámetro). La clave está en `ReglaCambioParametroUsuario.CLAVES_PERMISO` (solo Dirección o Informática
+  la cambian por PUT api/ParametrosUsuario: nadie se la da a sí mismo). Script `Scripts/Informes_VerContabilidad_Permiso.sql` (idempotente,
+  «(defecto)» = 0 y Alfredo = 1; sin él, solo Dirección e Informática). 403 de usted: «La cuenta de explotación por sedes solo la puede ver
+  Dirección.». Un único punto de permiso para el JSON, el PDF y **`GET api/Informes/CuentaExplotacionSedes/PuedeVer` → bool** (para que Nesto
+  decida si enseña el botón; el cliente de la tienda, false). El balance de la API (`api/Informes/Balance`) sigue sin comprobar grupo.
+  Fechas: 400 sin alguna, desde > hasta o más de 3 años.
 - Respuesta `CuentaExplotacionSedesDTO`: `FechaDesde`, `FechaHasta`, `SepararCursos`, `Sedes` (Algete, Reina, Alcobendas), `Filas` (Orden 1..n, Concepto,
   `EsTotal`, `EsPorcentaje`, Algete, Reina, Alcobendas, Total), `Cuadre` (Cuadra, ResultadoInforme, ResultadoContabilidad, Diferencia, Texto),
   `CuentasSinClasificar`, `CuentasRepetidas`, `Avisos` (frases de usted: no cuadra, cuentas sin clasificar —hasta 10 y «y N más»—, cuentas repetidas) y

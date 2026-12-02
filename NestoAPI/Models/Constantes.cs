@@ -1104,6 +1104,11 @@ namespace NestoAPI.Models
             /// «(defecto)» (0) no da permiso. Lo tienen Alfredo y Santiago (Scripts/FacturarLoServido_Permiso.sql).
             /// </summary>
             public const string PERMITIR_FACTURAR_LO_SERVIDO = "PermitirFacturarLoServido";
+            /// <summary>
+            /// Carlos 02/12/26: ver la cuenta de explotación por sedes sin ser de Dirección ni de Informática («los mismos permisos que el
+            /// balance»: Alfredo). Solo la fila del propio usuario («1»). Scripts/Informes_VerContabilidad_Permiso.sql.
+            /// </summary>
+            public const string INFORMES_VER_CONTABILIDAD = "Informes.VerContabilidad";
         }
         public static class PlazosPago
         {

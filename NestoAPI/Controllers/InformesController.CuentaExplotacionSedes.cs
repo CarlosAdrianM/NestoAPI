@@ -15,8 +15,11 @@ namespace NestoAPI.Controllers
 {
     public partial class InformesController
     {
-        public const string MENSAJE_SIN_PERMISO_CUENTA_EXPLOTACION_SEDES =
-            "La cuenta de explotación por sedes solo la pueden ver Dirección, Administración e Informática.";
+        /// <summary>Carlos 02/12/26: «los mismos permisos que el balance» (<see cref="PermisoVerContabilidad"/>).</summary>
+        public const string MENSAJE_SIN_PERMISO_CUENTA_EXPLOTACION_SEDES = PermisoVerContabilidad.MENSAJE_SIN_PERMISO;
+
+        /// <summary>Sustituible en tests: ¿el usuario tiene su fila propia de Informes.VerContabilidad = «1»? (por defecto, ParametrosUsuario).</summary>
+        internal Func<string, bool> TienePermisoVerContabilidad { get; set; } = PermisoVerContabilidad.TienePermisoPropio;
 
         /// <summary>Sustituible en tests: el servicio de la cuenta de explotación por sedes (por defecto, el SQL de verdad).</summary>
         internal Func<IServicioCuentaExplotacionSedes> CrearServicioCuentaExplotacionSedes { get; set; } =
@@ -25,7 +28,8 @@ namespace NestoAPI.Controllers
         /// <summary>
         /// Carlos 02/12/26: la cuenta de explotación por sedes (Algete, Reina, Alcobendas) del periodo, con el cuadre contra la contabilidad,
         /// las cuentas sin clasificar y las que cuentan dos veces. Ejecuta Infraestructure/Informes/CuentaExplotacionSedes.sql (la fuente de
-        /// verdad) como un único lote. Fechas como el balance (desde/hasta); como mucho 3 años. Dirección, Administración e Informática.
+        /// verdad) como un único lote. Fechas como el balance (desde/hasta); como mucho 3 años. Permiso: el del balance (Carlos 02/12/26:
+        /// Dirección, Informática y quien tenga su fila propia de Informes.VerContabilidad = «1»; <see cref="PermisoVerContabilidad"/>).
         /// GET api/Informes/CuentaExplotacionSedes?desde=2026-01-01&amp;hasta=2026-10-31[&amp;separarCursos=false]
         /// </summary>
         [HttpGet]
@@ -86,12 +90,23 @@ namespace NestoAPI.Controllers
             return (null, informe);
         }
 
+        /// <summary>
+        /// Carlos 02/12/26: si el usuario puede ver la cuenta de explotación por sedes, para que Nesto decida si enseña el botón. El mismo
+        /// permiso que el JSON y el PDF (<see cref="PuedeVerCuentaExplotacionSedes"/>). Cliente de la tienda: false.
+        /// GET api/Informes/CuentaExplotacionSedes/PuedeVer
+        /// </summary>
+        [HttpGet]
+        [Route("api/Informes/CuentaExplotacionSedes/PuedeVer")]
+        [ResponseType(typeof(bool))]
+        public IHttpActionResult GetPuedeVerCuentaExplotacionSedes()
+        {
+            return Ok(PuedeVerCuentaExplotacionSedes());
+        }
+
+        /// <summary>EL ÚNICO PUNTO del permiso (JSON, PDF y PuedeVer).</summary>
         private bool PuedeVerCuentaExplotacionSedes()
         {
-            return User != null && (User.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
-                || User.IsInRoleSinDominio(Constantes.GruposSeguridad.ADMINISTRACION)
-                || User.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA)
-                || User.IsInRoleSinDominio(NovedadesController.GRUPO_INFORMATICA));
+            return PermisoVerContabilidad.PuedeVer(User, TienePermisoVerContabilidad);
         }
     }
 }

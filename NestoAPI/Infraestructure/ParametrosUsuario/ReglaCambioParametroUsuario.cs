@@ -23,7 +23,8 @@ namespace NestoAPI.Infraestructure.ParametrosUsuario
         internal static readonly string[] CLAVES_PERMISO =
         {
             Constantes.ParametrosUsuario.PERMITIR_CREAR_PEDIDO_CON_ERRORES,
-            "InventarioBorrarFilas"
+            "InventarioBorrarFilas",
+            Constantes.ParametrosUsuario.INFORMES_VER_CONTABILIDAD
         };
 
         /// <summary>Prefijos de claves de permiso o de interruptores de negocio («Permitir…», «Cupones.», «NestoViejo_», «Validacion.»).</summary>
