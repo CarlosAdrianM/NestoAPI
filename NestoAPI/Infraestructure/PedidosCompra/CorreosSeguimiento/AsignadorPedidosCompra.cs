@@ -97,6 +97,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// pedido (<see cref="ReglaReferenciaContieneAlbaran"/>). Criterio fuerte.
         /// </summary>
         public const string MOTIVO_ALBARAN_EN_REFERENCIA = "AlbaranEnReferencia";
+        /// <summary>
+        /// 02/12/26: la referencia del remitente que da la agencia lleva la misma orden del proveedor que otro envío suyo ya asignado a un pedido
+        /// (<see cref="ReglaMismaOrdenProveedor"/>). Criterio fuerte.
+        /// </summary>
+        public const string MOTIVO_MISMA_ORDEN_PROVEEDOR = "MismaOrdenProveedor";
         public const int MAXIMO_CANDIDATOS = 20;
         public const int LONGITUD_MINIMA_NOMBRE = 5;
 

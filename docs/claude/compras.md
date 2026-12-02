@@ -159,6 +159,32 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   tanda → al guardar el job un aviso NUEVO con albarán y pedido (`EnlazarAgenciasPorAlbaran`), los correos de agencia guardados de su proveedor, sin
   aplicar ni descartar, pasan a ese pedido (`ActualizarAsignacion`) y se deciden con la tanda (se aplican); Reanalizar también los deja con el pedido
   (sin aplicar, como siempre). Sin script. Tests: `CorreosSeguimientoAlbaranEnReferenciaTests` (textos reales).
+- **La misma orden del proveedor que otro envío ya asignado (Carlos 02/12/26, «añade esa regla»; caso real Weelko 221012: TXT 300-8519123 del 01/12
+  «Referencia: SO254374AMOUT09117», asignado al 221012, y TXT 300-8519168 del 02/12 12:13 «Referencia: SO254374WKOUT79398», que se quedó con CINCO
+  candidatos y hubo que asignar a mano)**: un mismo pedido que el proveedor manda en dos envíos lleva la misma orden suya (`SO254374`) delante del
+  albarán. LA REGLA (pura) `ReglaMismaOrdenProveedor` (`MismaOrdenProveedor.cs`, hermana de la anterior). La ORDEN sale de las referencias
+  normalizadas por dos vías: (a) la referencia contiene el albarán de un aviso de ese proveedor → la orden es lo de DELANTE (≥ `LONGITUD_MINIMA_ORDEN`
+  6 caracteres con ≥ `DIGITOS_MINIMOS_ORDEN` 4 cifras), y la otra referencia casa si tiene la misma o EMPIEZA por ella seguida de otro tramo (letras
+  tras cifras o al revés: «SO2543741…» no es la orden «SO254374»); vale entre agencias distintas. (b) Sin avisos, solo entre referencias DE LA MISMA
+  AGENCIA: el prefijo común, recortado al último cambio de tramo en las dos (dos órdenes consecutivas «SO2543741»/«SO2543749» se quedan en «SO»), con
+  ≥ `LONGITUD_MINIMA_PREFIJO` 8 caracteres y ≥ `DIGITOS_MINIMOS_PREFIJO` 5 cifras, y a las dos les queda cola (dos referencias IGUALES no cuentan:
+  puede ser un código fijo del proveedor). Casa con OTRO correo de agencia del MISMO proveedor propuesto con pedido seguro (aplicado por quien sea, a
+  mano incluido, o un único candidato por número, PDF, líneas, confirmación, `AlbaranEnReferencia` o ella misma; `EnvioConOrden`, referencias
+  releídas con `ReferenciasDeFila`), recibido hasta `DIAS_ENVIO_ANTES` (30) días antes o `DIAS_ENVIO_DESPUES` (5) después. Coincidencias con
+  pedidos DISTINTOS (contando también los ya recibidos: así se ve una referencia fija) → no decide; su pedido fuera del aire → tampoco. Prioridad:
+  manda nuestro número, el PDF, las líneas y `AlbaranEnReferencia` (si dicen el mismo pedido se queda la hermana; si dicen pedidos DISTINTOS no
+  decide ninguna: vuelven los candidatos de antes con la `Explicacion` «… es del pedido 221012. Pero la referencia … que es del pedido 220980: como no
+  coinciden, no se elige ninguno.»); por encima del remitente del paquete, el origen de la agencia y el control de pendientes; con candidatos por la
+  confirmación, solo si su pedido está entre ellos. Efecto: UN candidato con motivo `MismaOrdenProveedor` y `Explicacion` «La referencia
+  SO254374WKOUT79398 lleva la misma orden del proveedor, SO254374, que el envío 300-8519123 del 01/12, que es del pedido 221012.». CRITERIO FUERTE
+  como la hermana (en `MotivosQueEnsenan` del origen y en la lista que no deja decidir al control de pendientes): el job lo aplica con el
+  interruptor; Reanalizar lo deja puesto sin aplicar. Dónde: `FilaAnalizada`, justo tras la hermana (`CacheAvisosAlbaran` lee ahora 30 días y da
+  también `Envios()`); el orden inverso (el segundo envío llega antes que el asignado) en el job, en el mismo `EnlazarAgenciasPorAlbaran`, que ahora
+  también arranca con un envío NUEVO con pedido seguro. Asignar a mano el primero NO relanza la regla sobre los pendientes: lo recoge `Reanalizar`.
+  Sin script. Tests: `CorreosSeguimientoMismaOrdenProveedorTests` (los cuatro correos reales en orden y la variante sin el aviso WK/OUT/79398).
+  Fechas en envíos parciales (sin cambiar, pendiente de decisión): cada envío pone su fecha a las líneas del pedido que casan con su aviso (o a todas si
+  no trae líneas) y PISA la del otro envío vivo del mismo pedido (no hay guarda salvo la del intento fallido); en el caso real las tres líneas quedaron
+  al 04/12 aunque el primer envío llegaba el 03/12.
 
 ### Fechas de recepción y certeza (NestoAPI#853, 12/11/26)
 - Plazo real por proveedor en `dbo.ProveedoresPlazosEntrega` (fuera del EDMX, `Scripts/Issue853_PlazosProveedoresYEnvios.sql`): mediana y P80

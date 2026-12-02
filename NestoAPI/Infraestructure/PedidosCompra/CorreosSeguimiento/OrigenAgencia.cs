@@ -135,12 +135,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
 
         /// <summary>
         /// Los criterios del job de los que se aprende (nuestro número, el PDF del aviso, las líneas del aviso y, desde el 02/12/26, el albarán
-        /// del aviso dentro de la referencia de la agencia).
+        /// del aviso dentro de la referencia de la agencia y la misma orden del proveedor que otro envío ya asignado).
         /// </summary>
         internal static readonly HashSet<string> MotivosQueEnsenan = new HashSet<string>
         {
             AsignadorPedidosCompra.MOTIVO_NUMERO, AsignadorPedidosCompra.MOTIVO_PDF_ADJUNTO, AsignadorPedidosCompra.MOTIVO_LINEAS_AVISO,
-            AsignadorPedidosCompra.MOTIVO_ALBARAN_EN_REFERENCIA
+            AsignadorPedidosCompra.MOTIVO_ALBARAN_EN_REFERENCIA, AsignadorPedidosCompra.MOTIVO_MISMA_ORDEN_PROVEEDOR
         };
 
         /// <summary>
