@@ -169,6 +169,18 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual(0, GestorSugerenciasOfertas.Calcular(PedidoPdrnConSu6Mas1(), servicio).Count);
         }
 
+        // Sugerencia 1567 (02/12/26): un regalo nulo cuenta como sin stock: la combinada no se sugiere.
+        [TestMethod]
+        public void Pdrn267_LimpiadorNulo_NoSePromete()
+        {
+            A.CallTo(() => servicio.BuscarProducto(LIMPIADOR)).Returns(new Producto
+            {
+                Empresa = "1", Número = LIMPIADOR, Nombre = "LIMPIADOR MOUSE PDRN", Familia = "Genéricos", Grupo = "COS", SubGrupo = "002", PVP = 13.8M, Aplicar_Dto = true, Estado = -1
+            });
+
+            Assert.AreEqual(0, GestorSugerenciasOfertas.Calcular(PedidoPdrnConSu6Mas1(), servicio).Count);
+        }
+
         [TestMethod]
         public void Pdrn267_DosVecesLaOferta_SugiereDosLimpiadores()
         {

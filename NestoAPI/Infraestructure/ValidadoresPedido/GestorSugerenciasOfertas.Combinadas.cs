@@ -195,6 +195,10 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             }
 
             string producto = cortos[0].Detalle.Producto.Trim();
+            if (EsProductoNulo(servicio, producto))
+            {
+                return null; // Sugerencia 1567: no se proponen más unidades de un producto nulo
+            }
             int falta = cortos[0].Detalle.Cantidad - cortos[0].Unidades;
             if (oferta.ImporteMinimo > 0)
             {
@@ -244,7 +248,8 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 {
                     continue;
                 }
-                if (!HayStockParaRegalar(servicio, pedido, modelo, porProducto.Key, falta))
+                // Sugerencia 1567: un regalo nulo cuenta como sin stock (la oferta no se sugiere).
+                if (EsProductoNulo(servicio, porProducto.Key) || !HayStockParaRegalar(servicio, pedido, modelo, porProducto.Key, falta))
                 {
                     sinStock = true;
                     return faltan;
@@ -259,7 +264,7 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 {
                     continue;
                 }
-                List<string> conStock = referencias.Where(p => HayStockParaRegalar(servicio, pedido, modelo, p, falta)).ToList();
+                List<string> conStock = referencias.Where(p => !EsProductoNulo(servicio, p) && HayStockParaRegalar(servicio, pedido, modelo, p, falta)).ToList();
                 if (!conStock.Any())
                 {
                     sinStock = true;

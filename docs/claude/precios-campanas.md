@@ -40,6 +40,19 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   el mismo valor que ya tiene, se guarda el resto como siempre (`CambiaLaMarca`, pura). Para que Nesto deshabilite la casilla:
   `GET api/OfertasPermitidasProducto/PuedeMarcarAcumulable` → `bool` JSON (`true`/`false`).
 
+### Sugerencias de ofertas: nunca de un producto nulo (sugerencia 1567, 02/12/26)
+- Caso: la plantilla decía «El pedido supera los 120,00 €: le corresponde 1 unidad del producto 40144 de regalo.» con el 40144 NULO
+  (Estado -1), por la fila Id 1 de `RegaloImportePedido` (sin fechas, de 2021). `GestorSugerenciasOfertas.EsProductoNulo` (Estado &lt; 0;
+  producto sin ficha o con Estado null no cuenta como nulo) por `IServicioPrecios.BuscarProducto`, que en `Calcular` va en la caché de la
+  petición (`ServicioPreciosCacheado`): son los mismos productos que ya leen la validación o el stock del regalo, sin lecturas de más.
+- Dónde: regalo por importe (ni «le corresponde» ni «añadiendo X €»); N+M (`SugerirParaProducto`: ni el regalo ni «con N más»); combinada
+  (un regalo suelto nulo cuenta como sin stock y la oferta no se sugiere; en un grupo de alternativas se quitan los nulos; «ampliar» no
+  propone más unidades de un nulo); escalonada «ampliar» (se propone el de más unidades que NO sea nulo). NO se toca el «descuento no
+  aplicado» de la escalonada: es el precio de una línea que ya está en el pedido, no ofrece el producto.
+- La VALIDACIÓN no cambia (`ValidadorRegaloPorImportePedido` y demás): si el vendedor pone a mano el regalo nulo, lo acepta como antes
+  mientras la fila esté vigente. Para el 40144, `Scripts/OneShot_20261202_RegaloImportePedido_40144.sql` (lo lanza Carlos) le pone
+  FechaFin 01/12/26 a la fila Id 1 en vez de borrarla (idempotente; al final lista otros regalos vigentes de productos nulos).
+
 ### Guardar ofertas: solo Compras y Dirección (decisión de Carlos, 02/12/26)
 - Crear, modificar y borrar ofertas lo hacen solo Compras y Dirección (e Informática, como en el resto del repo). UN ÚNICO PUNTO:
   `PermisoOfertas` (`Infraestructure/PermisoOfertas.cs`: `PuedeGuardar(IPrincipal)`, `Comprobar(ApiController)` → null o el 403,
