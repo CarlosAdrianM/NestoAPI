@@ -196,6 +196,17 @@ Related files:
   `MilisegundosConsulta`. `EsTotal` (`ReglaFilaCuentaExplotacion`, por el texto): todas las palabras de 2 o más letras en mayúsculas (las abreviaturas de
   una letra no cuentan: «BENEFICIO/(PERDIDA) a/i» es total; «I.A.E.» no). `EsPorcentaje`: empieza por «%» (importes en tanto por uno).
 - Medición nocturna: consulta «k» de `CatalogoMedicionConsultas` (del 1 de enero al fin del mes anterior).
+- EL PDF, para el botón de Nesto (02/12/26): `GET api/Informes/CuentaExplotacionSedes/Pdf?desde=&hasta=[&separarCursos=false]` → `application/pdf`
+  (como `Balance/Pdf`: solo `Content-Type`, sin nombre de fichero). Permiso, 403 y 400 IDÉNTICOS al JSON: los dos pasan por
+  `InformesController.LeerCuentaExplotacionSedes` (único punto). `GeneradorPdfCuentaExplotacionSedes` (QuestPDF, calca `GeneradorPdfBalance`) pinta
+  el DTO sin volver a consultar: A4 VERTICAL (con los conceptos más largos del SQL, 41 caracteres, cabe sin partir), cabecera «Nueva Visión» +
+  título + periodo («del 01/01/2026 al 31/10/2026») + «Con los cursos subvencionados separados del margen.» si `SepararCursos`; pie con
+  página y «Generado el …». Tabla Concepto | Algete | Reina | Alcobendas | Total con la cabecera repetida en cada página. `EsTotal` en negrita y
+  raya superior continua; `EsPorcentaje` en cursiva gris, tanto por uno → «12,3 %» (null o 0, en blanco); importes N2 es-ES + « €» con signo
+  menos (como el balance), y como el balance los ceros de las líneas de detalle en blanco y los de las importantes «0,00 €»; null, vacío.
+  Con `Avisos`: recuadro rojo ARRIBA, antes de la tabla, con cada frase, y al final «Detalle de los avisos» (cuadre: resultado del informe, de
+  la contabilidad y diferencia; tablas de cuentas sin clasificar y repetidas). Sin avisos: una línea discreta bajo la tabla «Cuadra con la
+  contabilidad (resultado: X €).». Reglas puras en `FormatearValor`/`FormatearImporte`/`FormatearPorcentaje`.
 
 ### Auditoría de seguridad: efectos del extracto (Nesto#644, hallazgos 8 y 2, 17/11/26)
 - `PUT api/ExtractosCliente` (solo lo llama Nesto, ficha de cliente, con el token de Windows): `[Authorize]` + Administración/Dirección/Informática

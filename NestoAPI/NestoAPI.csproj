@@ -1803,6 +1803,7 @@
     <Compile Include="Infraestructure\Informes\GeneradorPdfMandatoSepa.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfManifiestoAgencia.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfBalance.cs" />
+    <Compile Include="Infraestructure\Informes\GeneradorPdfCuentaExplotacionSedes.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfRemesa.cs" />
     <Compile Include="Infraestructure\Informes\GestorBalances.cs" />
     <Compile Include="Infraestructure\Informes\CuentaExplotacionSedes.cs" />

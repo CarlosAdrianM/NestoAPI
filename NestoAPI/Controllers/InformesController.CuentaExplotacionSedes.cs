@@ -1,5 +1,7 @@
 using System;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Threading.Tasks;
 using System.Web.Http;
 using System.Web.Http.Description;
@@ -32,23 +34,56 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(CuentaExplotacionSedesDTO))]
         public async Task<IHttpActionResult> GetCuentaExplotacionSedes(DateTime? desde = null, DateTime? hasta = null, bool separarCursos = true)
         {
+            (IHttpActionResult error, CuentaExplotacionSedesDTO informe) = await LeerCuentaExplotacionSedes(desde, hasta, separarCursos)
+                .ConfigureAwait(false);
+            return error ?? Ok(informe);
+        }
+
+        /// <summary>
+        /// Carlos 02/12/26: el mismo informe en PDF, para el botón de la cinta de Nesto (como Balance/Pdf). Mismo permiso, mismas fechas y
+        /// mismos 400 que el JSON (los dos pasan por <see cref="LeerCuentaExplotacionSedes"/>).
+        /// GET api/Informes/CuentaExplotacionSedes/Pdf?desde=2026-01-01&amp;hasta=2026-10-31[&amp;separarCursos=false]
+        /// </summary>
+        [HttpGet]
+        [Route("api/Informes/CuentaExplotacionSedes/Pdf")]
+        [CerradoAClientesTienda]
+        public async Task<IHttpActionResult> GetCuentaExplotacionSedesPdf(DateTime? desde = null, DateTime? hasta = null, bool separarCursos = true)
+        {
+            (IHttpActionResult error, CuentaExplotacionSedesDTO informe) = await LeerCuentaExplotacionSedes(desde, hasta, separarCursos)
+                .ConfigureAwait(false);
+            if (error != null)
+            {
+                return error;
+            }
+            var result = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new GeneradorPdfCuentaExplotacionSedes().GenerarPdf(informe)
+            };
+            result.Content.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+            return ResponseMessage(result);
+        }
+
+        /// <summary>EL ÚNICO PUNTO del permiso y de las fechas, para el JSON y el PDF: o la respuesta de error (403/400) o el informe.</summary>
+        private async Task<(IHttpActionResult Error, CuentaExplotacionSedesDTO Informe)> LeerCuentaExplotacionSedes(
+            DateTime? desde, DateTime? hasta, bool separarCursos)
+        {
             if (ValidadorAccesoCliente.EsClienteTienda(User))
             {
-                return Content(HttpStatusCode.Forbidden, ValidadorAccesoCliente.MENSAJE_OPERACION_INTERNA);
+                return (Content(HttpStatusCode.Forbidden, ValidadorAccesoCliente.MENSAJE_OPERACION_INTERNA), null);
             }
             if (!PuedeVerCuentaExplotacionSedes())
             {
-                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_CUENTA_EXPLOTACION_SEDES);
+                return (Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_CUENTA_EXPLOTACION_SEDES), null);
             }
             string error = ServicioCuentaExplotacionSedes.Validar(desde, hasta);
             if (error != null)
             {
-                return BadRequest(error);
+                return (BadRequest(error), null);
             }
             CuentaExplotacionSedesDTO informe = await CrearServicioCuentaExplotacionSedes()
                 .Leer(desde.Value.Date, hasta.Value.Date, separarCursos)
                 .ConfigureAwait(false);
-            return Ok(informe);
+            return (null, informe);
         }
 
         private bool PuedeVerCuentaExplotacionSedes()

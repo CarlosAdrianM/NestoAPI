@@ -110,6 +110,64 @@ namespace NestoAPI.Tests.Controllers
             NoSeHaLeido();
         }
 
+        [DataTestMethod]
+        [DataRow("NUEVAVISION\\Dirección")]
+        [DataRow("NUEVAVISION\\Administración")]
+        [DataRow("NUEVAVISION\\Informática")]
+        public async Task GetPdf_GruposConPermiso_ApplicationPdf(string grupo)
+        {
+            IHttpActionResult r = await Controller("NUEVAVISION\\alguien", grupo).GetCuentaExplotacionSedesPdf(DESDE, HASTA);
+
+            HttpResponseMessage respuesta = ((ResponseMessageResult)r).Response;
+            Assert.AreEqual(HttpStatusCode.OK, respuesta.StatusCode);
+            Assert.AreEqual("application/pdf", respuesta.Content.Headers.ContentType.MediaType);
+            byte[] pdf = await respuesta.Content.ReadAsByteArrayAsync();
+            Assert.AreEqual('%', (char)pdf[0]);
+            A.CallTo(() => lector.Leer(DESDE, HASTA, true, "74000005")).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task GetPdf_SinSepararCursos_SeLoPasaAlSql()
+        {
+            _ = await Controller("NUEVAVISION\\Carlos", "NUEVAVISION\\Dirección").GetCuentaExplotacionSedesPdf(DESDE, HASTA, separarCursos: false);
+
+            A.CallTo(() => lector.Leer(DESDE, HASTA, false, "74000005")).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task GetPdf_OtroGrupo_MismoPermisoQueElJson_403SinLeer()
+        {
+            IHttpActionResult r = await Controller("NUEVAVISION\\paloma", "NUEVAVISION\\Tiendas").GetCuentaExplotacionSedesPdf(DESDE, HASTA);
+
+            var contenido = (NegotiatedContentResult<string>)r;
+            Assert.AreEqual(HttpStatusCode.Forbidden, contenido.StatusCode);
+            Assert.AreEqual(InformesController.MENSAJE_SIN_PERMISO_CUENTA_EXPLOTACION_SEDES, contenido.Content);
+            NoSeHaLeido();
+        }
+
+        [TestMethod]
+        public async Task GetPdf_ClienteDeLaTienda_403SinLeer()
+        {
+            var identidad = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "cliente@correo.es"), new Claim("cliente", "15191") }, "Bearer");
+
+            IHttpActionResult r = await Controller(new ClaimsPrincipal(identidad)).GetCuentaExplotacionSedesPdf(DESDE, HASTA);
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, ((NegotiatedContentResult<string>)r).StatusCode);
+            NoSeHaLeido();
+        }
+
+        [TestMethod]
+        public async Task GetPdf_FechasQueNoValen_400SinLeer()
+        {
+            InformesController c = Controller("NUEVAVISION\\Carlos", "NUEVAVISION\\Dirección");
+
+            Assert.IsInstanceOfType(await c.GetCuentaExplotacionSedesPdf(null, HASTA), typeof(BadRequestErrorMessageResult));
+            Assert.IsInstanceOfType(await c.GetCuentaExplotacionSedesPdf(HASTA, DESDE), typeof(BadRequestErrorMessageResult));
+            var largo = (BadRequestErrorMessageResult)await c.GetCuentaExplotacionSedesPdf(new DateTime(2020, 1, 1), HASTA);
+            StringAssert.Contains(largo.Message, "3 años");
+            NoSeHaLeido();
+        }
+
         [TestMethod]
         public async Task Get_NoCuadraYCuentasSinClasificar_Avisos()
         {
