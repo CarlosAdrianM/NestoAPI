@@ -33,6 +33,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
     {
         /// <summary>Opcional, 500 como mucho (se guarda en MotivoResolucion).</summary>
         public string Comentario { get; set; }
+        /// <summary>
+        /// Incidencia 1556 (02/12/26): opcional. Si la solicitud parece la misma petición que otra ya autorizada, sin esto a true
+        /// Autorizar contesta 409 AUTORIZACION_POSIBLE_DUPLICADA y no crea nada; con true, se autoriza como siempre.
+        /// </summary>
+        public bool? ConfirmarDuplicada { get; set; }
     }
 
     /// <summary>POST …/{id}/Denegar.</summary>
@@ -89,6 +94,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public bool PuedeAutorizar { get; set; }
         /// <summary>NestoAPI#909: es suya y está Pendiente (DELETE …/{id}).</summary>
         public bool PuedeAnular { get; set; }
+        /// <summary>
+        /// Incidencia 1556 (02/12/26): solo en una Pendiente que parece la misma petición que otra ya AUTORIZADA con su pedido
+        /// (<see cref="ReglaAutorizacionDuplicada"/>); null si no.
+        /// </summary>
+        public PosibleDuplicadaDTO PosibleDuplicadaDe { get; set; }
+        /// <summary>Incidencia 1556: el aviso listo para enseñar (de usted) cuando hay <see cref="PosibleDuplicadaDe"/>; null si no.</summary>
+        public string TextoPosibleDuplicada { get; set; }
         /// <summary>Solo en GET …/{id}: el pedido guardado.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public PedidoVentaDTO Pedido { get; set; }

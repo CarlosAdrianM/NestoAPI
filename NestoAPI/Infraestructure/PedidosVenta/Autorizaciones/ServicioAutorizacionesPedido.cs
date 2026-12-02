@@ -22,6 +22,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public string Mensaje { get; set; }
         /// <summary>Solo con 409 YA_SOLICITADA: la que ya hay.</summary>
         public int? IdExistente { get; set; }
+        /// <summary>Incidencia 1556: solo con 409 AUTORIZACION_POSIBLE_DUPLICADA, la autorizada de la que parece la misma petición.</summary>
+        public PosibleDuplicadaDTO PosibleDuplicadaDe { get; set; }
         public object Cuerpo { get; set; }
         /// <summary>Al autorizar, si el alta del pedido no ha ido bien: la respuesta tal cual del POST de PedidosVenta.</summary>
         public IHttpActionResult RespuestaAlta { get; set; }
@@ -165,10 +167,51 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             List<FilaAutorizacionPedido> filas = await repositorio.Listado(ahora().Date.AddDays(-ReglasAutorizacionPedido.DIAS_LISTADO), pendientes)
                 .ConfigureAwait(true) ?? new List<FilaAutorizacionPedido>();
             Func<string, string, string, string> lector = Memorizado(leerParametro);
-            return filas
+            List<AutorizacionPedidoDTO> lista = filas
                 .Where(f => ReglasAutorizacionPedido.EsDe(f.Solicitante, usuario) || (!mias && PuedeAutorizar(principal, usuario, f, lector)))
                 .Select(f => ConPermisos(ADto(f, conPedido: false), f, principal, usuario, lector))
                 .ToList();
+            if (lista.Any(d => d.Estado == EstadosAutorizacionPedido.PENDIENTE))
+            {
+                // Incidencia 1556: UNA consulta más para todo el listado (nunca una por fila), y solo si hay alguna pendiente
+                Dictionary<int, SolicitudComparable> duplicadas = await Duplicadas(null).ConfigureAwait(true);
+                foreach (AutorizacionPedidoDTO dto in lista)
+                {
+                    ConPosibleDuplicada(dto, duplicadas);
+                }
+            }
+            return lista;
+        }
+
+        /// <summary>
+        /// Incidencia 1556: las pendientes que parecen la misma petición que otra ya autorizada (<see cref="ReglaAutorizacionDuplicada"/>),
+        /// todas o solo <paramref name="idPendiente"/>. Si no se puede leer, ELMAH y ninguna (el listado y el detalle no se rompen por esto).
+        /// </summary>
+        private async Task<Dictionary<int, SolicitudComparable>> Duplicadas(int? idPendiente)
+        {
+            try
+            {
+                List<FilaAutorizacionPedido> parejas = await repositorio.ParejasPosiblesDuplicadas(idPendiente).ConfigureAwait(true)
+                    ?? new List<FilaAutorizacionPedido>();
+                return ReglaAutorizacionDuplicada.Duplicadas(parejas.Select(SolicitudComparable.De));
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Autorizaciones de pedidos, incidencia 1556] No se han podido buscar las peticiones duplicadas" +
+                    (idPendiente.HasValue ? $" de la solicitud {idPendiente.Value}" : string.Empty) + $": {ex.Message}", ex));
+                return new Dictionary<int, SolicitudComparable>();
+            }
+        }
+
+        internal static AutorizacionPedidoDTO ConPosibleDuplicada(AutorizacionPedidoDTO dto, IReadOnlyDictionary<int, SolicitudComparable> duplicadas)
+        {
+            if (dto != null && dto.Estado == EstadosAutorizacionPedido.PENDIENTE && duplicadas != null
+                && duplicadas.TryGetValue(dto.Id, out SolicitudComparable autorizada))
+            {
+                dto.PosibleDuplicadaDe = ReglaAutorizacionDuplicada.ADto(autorizada);
+                dto.TextoPosibleDuplicada = ReglaAutorizacionDuplicada.Texto(dto.FechaSolicitud, dto.PosibleDuplicadaDe);
+            }
+            return dto;
         }
 
         public async Task<ResultadoAutorizacionPedido> Leer(IPrincipal principal, int id)
@@ -184,7 +227,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             {
                 return ResultadoAutorizacionPedido.Error(HttpStatusCode.Forbidden, TextosAutorizacionPedido.ERROR_SIN_PERMISO_VER);
             }
-            return ResultadoAutorizacionPedido.Bien(ConPermisos(ADto(fila, conPedido: true), fila, principal, usuario, lector));
+            AutorizacionPedidoDTO detalle = ConPermisos(ADto(fila, conPedido: true), fila, principal, usuario, lector);
+            if (fila.Estado == EstadosAutorizacionPedido.PENDIENTE)
+            {
+                ConPosibleDuplicada(detalle, await Duplicadas(id).ConfigureAwait(true));
+            }
+            return ResultadoAutorizacionPedido.Bien(detalle);
         }
 
         /// <summary>
@@ -240,6 +288,21 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 if (noPendiente != null)
                 {
                     return ResultadoAutorizacionPedido.Error(HttpStatusCode.Conflict, noPendiente);
+                }
+                // Incidencia 1556: si parece la misma petición que otra ya autorizada, no se crea nada sin la confirmación expresa
+                if (peticion?.ConfirmarDuplicada != true)
+                {
+                    Dictionary<int, SolicitudComparable> duplicadas = await Duplicadas(id).ConfigureAwait(true);
+                    if (duplicadas.TryGetValue(id, out SolicitudComparable autorizada))
+                    {
+                        PosibleDuplicadaDTO deCual = ReglaAutorizacionDuplicada.ADto(autorizada);
+                        return new ResultadoAutorizacionPedido
+                        {
+                            Codigo = HttpStatusCode.Conflict,
+                            Mensaje = ReglaAutorizacionDuplicada.Texto(fila.FechaSolicitud, deCual),
+                            PosibleDuplicadaDe = deCual
+                        };
+                    }
                 }
                 PedidoVentaDTO pedido = PedidoParaCrear(fila);
                 if (pedido == null)

@@ -379,6 +379,7 @@
     <Compile Include="Infraestructure\PedidosVenta\AmpliacionPedidoEnPreparacionTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\GuardaPedidoDuplicadoTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AutorizacionesPedidoTests.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\AutorizacionDuplicadaTests.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\InformeRepartoTests.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\KmJornadasRepartoTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ValidadorFechaEntregaTests.cs" />
@@ -889,6 +890,7 @@
     <Compile Include="Infrastructure\VigenciaPedidoTiendaTests.cs" />
     <Compile Include="Infrastructure\GestorPreciosCalcularDescuentoProductoTests.cs" />
     <Compile Include="Infrastructure\GestorPreciosCategoriaTests.cs" />
+    <Compile Include="Infrastructure\MotivoDescuentoTests.cs" />
     <Compile Include="Infrastructure\GestorPreciosTests.cs" />
     <Compile Include="Infrastructure\GestorStocksColorStockTests.cs" />
     <Compile Include="Infrastructure\GestorSugerenciasOfertasTests.cs" />
