@@ -92,6 +92,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public const string MOTIVO_ORIGEN_AGENCIA = "OrigenAgencia";
         /// <summary>NestoAPI#857i: desde ese origen han mandado varios proveedores: por asignar, sin que otra regla elija (<see cref="ReglaOrigenAgencia"/>).</summary>
         public const string MOTIVO_ORIGEN_AGENCIA_VARIOS = "OrigenAgenciaVarios";
+        /// <summary>
+        /// 02/12/26: la referencia del remitente que da la agencia contiene el albarán de un aviso de salida del mismo proveedor que ya tiene
+        /// pedido (<see cref="ReglaReferenciaContieneAlbaran"/>). Criterio fuerte.
+        /// </summary>
+        public const string MOTIVO_ALBARAN_EN_REFERENCIA = "AlbaranEnReferencia";
         public const int MAXIMO_CANDIDATOS = 20;
         public const int LONGITUD_MINIMA_NOMBRE = 5;
 

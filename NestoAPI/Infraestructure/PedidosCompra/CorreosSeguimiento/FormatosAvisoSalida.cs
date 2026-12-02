@@ -62,6 +62,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// cantidad). Vacía si no. Con ellas se sabe el pedido y en qué líneas poner la fecha (<see cref="ReglaLineasAvisoSalida"/>).
         /// </summary>
         List<LineaAvisoSalida> Lineas(string texto);
+        /// <summary>
+        /// 02/12/26 (Carlos, Weelko «AM/OUT/09117»): el número de ALBARÁN del aviso de salida, tal como sale («AM/OUT/09117»), o null si el
+        /// formato no lo sabe leer. La agencia lo suele llevar dentro de su referencia del remitente («SO254374AMOUT09117»): así se sabe de qué
+        /// aviso, y de qué pedido, es su correo (<see cref="ReglaReferenciaContieneAlbaran"/>).
+        /// </summary>
+        string Albaran(string texto);
     }
 
     /// <summary>
@@ -97,6 +103,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public virtual DateTime? FechaCompra(string texto) => null;
 
         public virtual List<LineaAvisoSalida> Lineas(string texto) => new List<LineaAvisoSalida>();
+
+        public virtual string Albaran(string texto) => null;
 
         protected static void Anadir(List<string> codigos, string codigo)
         {
@@ -205,6 +213,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
 
         /// <summary>No da número de seguimiento: su albarán (WK/OUT/78316) no es un código de la agencia.</summary>
         public override List<string> Codigos(string texto) => new List<string>();
+
+        /// <summary>
+        /// 02/12/26: su albarán («AM/OUT/09117», sin espacios y en mayúsculas), el primero del texto (normalmente el asunto «Albarán AM/OUT/09117»).
+        /// No exige la frase «ha salido de nuestro almacén»: lo guardado de un aviso es su asunto y un extracto, y quien la usa ya sabe que es un aviso.
+        /// </summary>
+        public override string Albaran(string texto)
+        {
+            Match m = AlbaranSalida.Match(texto ?? string.Empty);
+            return m.Success ? Regex.Replace(m.Value, @"\s+", string.Empty).ToUpperInvariant() : null;
+        }
 
         public override DateTime? FechaCompra(string texto)
         {
@@ -321,6 +339,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             string.IsNullOrWhiteSpace(texto) ? Generico : (formatos ?? Registrados).FirstOrDefault(f => f.Reconoce(texto)) ?? Generico;
 
         public static bool EsGenerico(IFormatoAvisoSalida formato) => formato == null || formato is FormatoAvisoSalidaGenerico;
+
+        /// <summary>02/12/26: el albarán del aviso que sepa leer algún formato (el primero que lo da), o null.</summary>
+        public static string Albaran(string texto, IEnumerable<IFormatoAvisoSalida> formatos = null)
+        {
+            if (string.IsNullOrWhiteSpace(texto))
+            {
+                return null;
+            }
+            return (formatos ?? Registrados).Select(f => f.Albaran(texto)).FirstOrDefault(a => !string.IsNullOrWhiteSpace(a));
+        }
 
         /// <summary>Lee un texto con su formato (sin el pedido, que necesita los pedidos en el aire).</summary>
         public static AvisoSalidaLeido Leer(string texto, DateTime recibido, IEnumerable<IAgenciaEntrada> agencias)
