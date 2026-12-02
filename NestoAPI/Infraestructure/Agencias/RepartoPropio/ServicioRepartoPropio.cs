@@ -369,7 +369,12 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             return resultado;
         }
 
-        private async Task<ResultadoReparto<EstadoEnvioRepartoDTO>> EntregarEnvio(int envioId, EntregaRepartoDTO peticion, string usuario)
+        /// <param name="historiaExtra">
+        /// 02/12/26: una línea más en EnviosHistoria (Campo «Nota»), en la MISMA transacción, para los cierres que no hace el repartidor en la
+        /// parada (dar por entregado desde la oficina, recogida cerrada al descargar sus bultos). Null en la entrega de siempre.
+        /// </param>
+        private async Task<ResultadoReparto<EstadoEnvioRepartoDTO>> EntregarEnvio(int envioId, EntregaRepartoDTO peticion, string usuario,
+            string historiaExtra = null)
         {
             if (!repositorio.ScriptAplicado())
             {
@@ -634,6 +639,14 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                 ? "Reparto propio: nota de cobro" + (cobro == null ? string.Empty : $" ({TextoCobro(cobro, importeCobrado)})")
                 : "Reparto propio: entregado" + (cobro == null ? string.Empty : $" (reembolso: {TextoCobro(cobro, importeCobrado)})");
             List<EnvioHistoria> historia = Historia(envio, observacionesHistoria, usuario);
+            if (historiaExtra != null)
+            {
+                historia.Add(new EnvioHistoria
+                {
+                    NumeroEnvio = envio.Numero, Campo = "Nota", ValorAnterior = string.Empty,
+                    Observaciones = historiaExtra, Usuario = usuario, FechaModificacion = ahora()
+                });
+            }
             if (incompleta)
             {
                 historia.Add(EntregaIncompletaReparto.Historia(envio, evaluacion, usuario, ahora()));

@@ -13,6 +13,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `IPerfilConEstadosPropios` (el reparto propio 14: el repartidor cierra los envíos desde Ariadna). `GET api/EnviosAgencias/Retrasados`
   solo lista las de esa regla: Canteras (11), la GLS de la espejo (5), Glovo, Sending, CEX… no salen (se quedaban 60 días en Tramitado).
   Ninguna agencia escrita a mano: la que tenga perfil con seguimiento entra sola.
+  Reparto propio en Retrasados que nadie cerró en la parada (sugerencia 1560, 02/12/26): la recogida se cierra al descargar su NR y la oficina
+  tiene `POST api/RepartoPropio/Envios/{id}/DarPorEntregado` (ver `docs/claude/reparto-propio.md`).
 - **Reenvío que sobra (novedad 1366, 19/11/26; «cerrado a mano = entregado»)**: la anulación de #699 (borra el reenvío sin tramitar, Estado < 1,
   y la decisión pasa a EntregadoPorLaAgencia) también cuando el original queda Entregado o Cerrado a mano por una persona: entrega del repartidor
   (`ServicioRepartoPropio.ResolverReenvioSobrante`), «Dar por cerrado», PUT de estado y «Borrar envío» del reenvío (si el original ya está terminado,

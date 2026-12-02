@@ -481,6 +481,26 @@ namespace NestoAPI.Controllers
             return Responder(await servicio.NoRecogida(envioId, peticion, UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"), Origen()));
         }
 
+        // POST api/RepartoPropio/Envios/251511/DarPorEntregado { Motivo, FechaEntrega?, ClaveIdempotencia? }
+        /// <summary>
+        /// Sugerencia 1560 (02/12/26): la oficina da por ENTREGADO un envío del reparto propio que se entregó (o se recogió) sin cerrarlo en la
+        /// parada y sigue saliendo en Retrasados y en el manifiesto. Almacén, Dirección e Informática (403 de usted a los demás); motivo
+        /// obligatorio. Queda como una entrega del repartidor (prueba, historia, Estado 2) más una «Nota» en la historia con quién y por qué.
+        /// 200 EstadoEnvioRepartoDTO; 400; 404; 409 (ya entregado, no en reparto, nota de cobro, CON_REEMBOLSO, RECOGIDA_PENDIENTE_DECIDIR,
+        /// EN_FURGONETA con el cuerpo del candado).
+        /// </summary>
+        [HttpPost]
+        [Route("Envios/{envioId:int}/DarPorEntregado")]
+        [ResponseType(typeof(EstadoEnvioRepartoDTO))]
+        public async Task<IHttpActionResult> DarPorEntregado(int envioId, [FromBody] DarPorEntregadoRepartoDTO peticion)
+        {
+            if (!PermisosRepartoPropio.PuedeDarPorEntregado(User))
+            {
+                return Content(HttpStatusCode.Forbidden, new { Message = PermisosRepartoPropio.MENSAJE_SIN_PERMISO_DAR_POR_ENTREGADO });
+            }
+            return Responder(await servicio.DarPorEntregado(envioId, peticion, UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"), Origen()));
+        }
+
         // POST api/RepartoPropio/Recogidas/930553/Anular { Motivo }
         /// <summary>
         /// Punto 5 (Carlos 19/11/26): anular una nota de recogida YA en reparto que ya no hace falta (Almacén, Administración, Dirección e
@@ -809,6 +829,12 @@ namespace NestoAPI.Controllers
 
         /// <summary>NestoAPI#880 corte 2 (decisión 9): cerrar a mano un bulto pendiente de una entrega incompleta: Almacén, Dirección e Informática.</summary>
         public static bool PuedeCerrarBultoPendiente(System.Security.Principal.IPrincipal usuario) => EnAlguno(usuario, GRUPOS_LECTURAS_RECHAZADAS);
+
+        /// <summary>Sugerencia 1560 (02/12/26): dar por entregado desde la oficina un envío del reparto propio: Almacén, Dirección e Informática.</summary>
+        public static bool PuedeDarPorEntregado(System.Security.Principal.IPrincipal usuario) => EnAlguno(usuario, GRUPOS_LECTURAS_RECHAZADAS);
+
+        public const string MENSAJE_SIN_PERMISO_DAR_POR_ENTREGADO =
+            "Dar por entregado un envío del reparto propio desde la oficina solo lo pueden hacer Almacén, Dirección e Informática.";
 
         private static bool EnAlguno(System.Security.Principal.IPrincipal usuario, IEnumerable<string> grupos)
             => usuario != null && grupos.Any(g => usuario.IsInRoleSinDominio(g));

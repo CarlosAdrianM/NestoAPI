@@ -65,6 +65,18 @@ namespace NestoAPI.Infraestructure.Calidad
         /// «Traspaso N»; Detalle {Traspaso, Reposiciones, Destino, Parcial}; Imputado vacío. INFORMATIVO (error de quien preparó en el origen).
         /// </summary>
         public const string REPOSICION_SIN_CAJA_FISICA = "ReposicionSinCajaFisica";
+        /// <summary>
+        /// Sugerencia 1560 (02/12/26): la oficina dio por entregado un envío del reparto propio que se entregó sin cerrarlo en la parada
+        /// (POST api/RepartoPropio/Envios/{id}/DarPorEntregado). Usuario = quien lo da por entregado; Documento «Envio N»; Detalle {Envio,
+        /// Recogida, Motivo, FechaEntrega, Lecturas, Repartidor}; Imputado vacío. INFORMATIVO.
+        /// </summary>
+        public const string ENTREGA_REPARTO_DESDE_OFICINA = "EntregaRepartoDesdeOficina";
+        /// <summary>
+        /// Sugerencia 1560 (02/12/26): la recogida se cerró al descargar su bulto NR en Algete porque el repartidor no pulsó «Recogido» en la
+        /// parada. Usuario = quien descarga; Imputado = quien la recogió (primera lectura «Recogido»); Documento «Envio N»; Detalle {Envio,
+        /// Bulto, Recogido, RecogidoPor}. INFORMATIVO.
+        /// </summary>
+        public const string RECOGIDA_SIN_MARCAR = "RecogidaSinMarcar";
 
         /// <summary>Los que dicen que el pedido se tocó después del picking (motivo TocadoTrasElPicking).</summary>
         public static readonly IReadOnlyList<string> TOCADO_TRAS_EL_PICKING = new[] { QUITAR_PICKING, AMPLIACION_CON_PICKING_MISMO_PEDIDO };
