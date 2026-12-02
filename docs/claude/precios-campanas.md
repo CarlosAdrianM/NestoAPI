@@ -33,6 +33,12 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   EDMX) en la MISMA transacción que el SaveChanges de la oferta (en el POST, tras tener el NºOrden). Sin la columna se guarda la oferta y se
   ignora la casilla (respuesta false). Al guardar o borrar se invalida la caché de `OfertasQueAcumulanPrecioEspecial`. Sin script nuevo (la
   columna es la de Novedades1263). No avisa de la acumulable de familia: esta pantalla solo tiene ofertas de producto.
+- **Quién la marca (decisión de Carlos, 02/12/26)**: solo Compras y Dirección (y Informática, como en el resto del repo, para probar;
+  `OfertasPermitidasProductoController.PuedeMarcarAcumulable`). Quien no puede y manda un valor DISTINTO del guardado (en el POST, `true`;
+  en el PUT, distinto de la marca actual, que solo se lee en ese caso) → **403** «Solo Compras o Dirección pueden marcar una oferta como
+  acumulable con el precio especial.» sin guardar nada (`MENSAJE_SIN_PERMISO_ACUMULABLE`; va antes de las validaciones de 400). Con null o
+  el mismo valor que ya tiene, se guarda el resto como siempre (`CambiaLaMarca`, pura). Para que Nesto deshabilite la casilla:
+  `GET api/OfertasPermitidasProducto/PuedeMarcarAcumulable` → `bool` JSON (`true`/`false`).
 
 ### Oferta N+M mezclando productos (NestoAPI#904, sugerencia 583 de Paloma; regla de Manuel 24/11/26; llevada a master el 01/12/26)
 - Solo VALIDACIÓN (ni sugerencias ni tienda). Cuando el producto a producto falla (`ValidadorOfertasPermitidas`: «La oferta máxima…» o «No se

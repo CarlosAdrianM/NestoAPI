@@ -1,11 +1,14 @@
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.ValidadoresPedido;
+using NestoAPI.Infrastructure;
 using NestoAPI.Models;
 using NestoAPI.Models.OfertasCombinadas;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
+using System.Net;
+using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Web.Http;
 using System.Web.Http.Description;
@@ -32,6 +35,9 @@ namespace NestoAPI.Controllers
     [Authorize]
     public class OfertasPermitidasProductoController : ApiController
     {
+        /// <summary>Decisión de Carlos (02/12/26): la casilla «Acumulable con precio especial» solo la cambian Compras y Dirección.</summary>
+        public const string MENSAJE_SIN_PERMISO_ACUMULABLE = "Solo Compras o Dirección pueden marcar una oferta como acumulable con el precio especial.";
+
         private readonly NVEntities db;
         private readonly IRepositorioAcumulaPrecioEspecial acumulables;
 
@@ -73,11 +79,29 @@ namespace NestoAPI.Controllers
             return Ok(ofertas.Select(o => ADto(o, nombres, hoy, marcadas.Contains(o.NºOrden))).ToList());
         }
 
+        /// <summary>
+        /// Decisión de Carlos (02/12/26): si el usuario puede cambiar la casilla «Acumulable con precio especial»
+        /// (Compras, Dirección o Informática). Para que Nesto la deshabilite a quien no puede.
+        /// </summary>
+        [HttpGet]
+        [Route("api/OfertasPermitidasProducto/PuedeMarcarAcumulable")]
+        [ResponseType(typeof(bool))]
+        public IHttpActionResult GetPuedeMarcarAcumulable()
+        {
+            return Ok(PuedeMarcarAcumulable(User));
+        }
+
         [HttpPost]
         [Route("api/OfertasPermitidasProducto")]
         [ResponseType(typeof(OfertaPermitidaProductoDTO))]
         public async Task<IHttpActionResult> PostOfertaPermitidaProducto([FromBody] OfertaPermitidaProductoCreateDTO dto)
         {
+            // En una oferta nueva la casilla «guardada» es false: solo un true la cambia.
+            if (dto != null && CambiaLaMarca(dto.AcumulaPrecioEspecial, false) && !PuedeMarcarAcumulable(User))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_ACUMULABLE);
+            }
+
             string error = await Validar(dto, null).ConfigureAwait(false);
             if (error != null)
             {
@@ -115,6 +139,16 @@ namespace NestoAPI.Controllers
             if (oferta == null)
             {
                 return NotFound();
+            }
+
+            // null o el mismo valor que ya tiene: se guarda el resto como siempre. Solo leemos la marca si hace falta.
+            if (dto != null && dto.AcumulaPrecioEspecial.HasValue && !PuedeMarcarAcumulable(User))
+            {
+                bool actual = (await acumulables.MarcadasAsync(db).ConfigureAwait(false)).Contains(nOrden);
+                if (CambiaLaMarca(dto.AcumulaPrecioEspecial, actual))
+                {
+                    return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_ACUMULABLE);
+                }
             }
 
             string error = await Validar(dto, nOrden).ConfigureAwait(false);
@@ -159,6 +193,15 @@ namespace NestoAPI.Controllers
         }
 
         // -----------------------------------------------------------------------------------
+
+        /// <summary>Compras y Dirección (decisión de Carlos, 02/12/26); Informática, como en el resto del repo, para probar.</summary>
+        internal static bool PuedeMarcarAcumulable(IPrincipal usuario) =>
+            usuario != null && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.COMPRAS)
+                || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
+                || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
+
+        /// <summary>Si lo que llega cambia la casilla guardada. null (cliente viejo) nunca la cambia.</summary>
+        internal static bool CambiaLaMarca(bool? pedido, bool guardado) => pedido.HasValue && pedido.Value != guardado;
 
         /// <summary>
         /// Las ofertas de producto GENERALES. El filtro de Cliente es lo que impide que desde esta
