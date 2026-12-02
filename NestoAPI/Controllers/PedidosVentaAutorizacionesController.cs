@@ -129,6 +129,9 @@ namespace NestoAPI.Controllers
                 {
                     controller.Configuration = Configuration;
                 }
+                // Permisos de los pedidos (02/12/26): el pedido lo creó quien pidió la autorización (fila.Solicitante, guardado del token
+                // al pedirla), no quien la concede
+                controller.Contexto.CreadorPedidosNuevos = pedido?.Usuario;
                 return await controller.PostPedidoVenta(pedido).ConfigureAwait(true);
             }
         }

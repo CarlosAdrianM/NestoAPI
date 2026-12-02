@@ -1,9 +1,10 @@
-using Hangfire;
+﻿using Hangfire;
 using NestoAPI.Infraestructure.Facturas;
 using NestoAPI.Infraestructure.Facturas.Agrupacion;
 using NestoAPI.Infraestructure.Informes;
 using NestoAPI.Infraestructure.Pagos;
 using NestoAPI.Infraestructure.PedidosVenta.Autorizaciones;
+using NestoAPI.Infraestructure.PedidosVenta.Permisos;
 using NestoAPI.Models;
 using NestoAPI.Models.Informes;
 using Newtonsoft.Json;
@@ -396,6 +397,127 @@ namespace NestoAPI.Infraestructure.Diagnostico
                     List<FilaAutorizacionPedido> filas = await repositorio.ParejasPosiblesDuplicadas(null).ConfigureAwait(false);
                     int duplicadas = ReglaAutorizacionDuplicada.Duplicadas((filas ?? new List<FilaAutorizacionPedido>()).Select(SolicitudComparable.De)).Count;
                     return new MedidaConsulta { Filas = filas?.Count ?? 0, Detalle = $"{duplicadas} pendientes parecen duplicadas." };
+                }
+            });
+
+            // j. Permisos de los pedidos (Carlos 02/12/26): los pedidos que creó un usuario, la lista de pendientes con ellos, la búsqueda y
+            // el creador de un pedido. Sin dbo.PedidosVentaCreadores (falta el script), j1 y j2 no miden y lo dicen.
+            string usuarioCreador = null;
+            List<int> creadosPendientes = null;
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "j1. Permisos de pedidos: los pendientes que creó el usuario que más pedidos ha creado",
+                Camino = "PedidosCreadosPorUsuario.Pendientes (dbo.PedidosVentaCreadores por IX_PedidosVentaCreadores_Usuario)",
+                Ejecutar = () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        if (!TablaCreadoresPedido.Existe(db))
+                        {
+                            return Task.FromResult(new MedidaConsulta { Detalle = "Sin dbo.PedidosVentaCreadores (falta el script): no se ha medido." });
+                        }
+                        usuarioCreador = db.Database.SqlQuery<string>("SELECT TOP 1 RTRIM(Usuario) FROM dbo." + RegistroCreadorPedido.TABLA +
+                            " GROUP BY Usuario ORDER BY COUNT(*) DESC").FirstOrDefault();
+                        if (usuarioCreador == null)
+                        {
+                            return Task.FromResult(new MedidaConsulta { Filas = 0, Detalle = "La tabla está vacía: no se ha medido." });
+                        }
+                        creadosPendientes = PedidosCreadosPorUsuario.Pendientes(db, usuarioCreador);
+                        return Task.FromResult(new MedidaConsulta { Filas = creadosPendientes.Count, Detalle = $"Usuario {usuarioCreador}." });
+                    }
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "j2. Permisos de pedidos: lista de pendientes de un vendedor con los pedidos que creó el usuario",
+                Camino = "PedidosVentaController.ResumirPedidos con FiltroPedidosDelUsuario (OR Número IN …)",
+                Ejecutar = async () =>
+                {
+                    if (creadosPendientes == null || creadosPendientes.Count == 0)
+                    {
+                        return new MedidaConsulta { Detalle = "Sin pedidos creados pendientes: la lista es la de siempre; no se ha medido." };
+                    }
+                    string vendedor;
+                    using (NVEntities db = Contexto())
+                    {
+                        vendedor = Controllers.ParametrosUsuarioController.LeerParametroSinDefecto(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuarioCreador,
+                            ServicioPermisosPedido.PARAMETRO_VENDEDOR)?.Trim()
+                            ?? db.CabPedidoVtas.OrderByDescending(c => c.Número).Select(c => c.Vendedor).FirstOrDefault()?.Trim();
+                    }
+                    List<string> equipo = await new Vendedores.ServicioVendedores().VendedoresEquipoString(Constantes.Empresas.EMPRESA_POR_DEFECTO, vendedor)
+                        .ConfigureAwait(false);
+                    using (var controlador = new Controllers.PedidosVentaController(Contexto()))
+                    {
+                        List<ResumenPedidoVentaDTO> resumen = controlador.ResumirPedidos(equipo, null, true, null, creadosPendientes);
+                        return new MedidaConsulta
+                        {
+                            Filas = resumen.Count,
+                            Detalle = $"Vendedor {vendedor} ({equipo.Count} en su equipo), {creadosPendientes.Count} creados por {usuarioCreador}."
+                        };
+                    }
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "j3. Permisos de pedidos: búsqueda por nombre («SALON») con el alcance de un vendedor",
+                Camino = "PedidosVentaController.BuscarPedidos (ReglaBusquedaPedidos.Clientes y .Alcance, PedidosCreadosPorUsuario.DeClientes)",
+                Ejecutar = async () =>
+                {
+                    var usuario = new UsuarioAccesoPedido { Usuario = usuarioCreador ?? "medicion", Vendedor = "NV", Equipo = new List<string> { "NV" } };
+                    using (var controlador = new Controllers.PedidosVentaController(Contexto()))
+                    {
+                        List<ResumenPedidoVentaDTO> resumen = await controlador.BuscarPedidos(Constantes.Empresas.EMPRESA_POR_DEFECTO,
+                            ReglaBusquedaPedidos.Clasificar("SALON"), usuario).ConfigureAwait(false);
+                        return new MedidaConsulta { Filas = resumen.Count };
+                    }
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "j4. Permisos de pedidos: búsqueda por teléfono con el alcance de Tiendas (cualquier pedido)",
+                Camino = "PedidosVentaController.BuscarPedidos (REPLACE del teléfono de la ficha y LIKE)",
+                Ejecutar = async () =>
+                {
+                    string telefono;
+                    using (NVEntities db = Contexto())
+                    {
+                        telefono = db.Clientes.Where(c => c.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && c.Teléfono.Length >= 9)
+                            .OrderByDescending(c => c.Nº_Cliente).Select(c => c.Teléfono).FirstOrDefault();
+                    }
+                    CriterioBusquedaPedidos criterio = ReglaBusquedaPedidos.Clasificar((telefono ?? string.Empty).Split('/')[0]);
+                    if (criterio.Tipo != TipoBusquedaPedidos.Telefono)
+                    {
+                        return new MedidaConsulta { Detalle = $"El teléfono «{telefono}» no se lee como teléfono: no se ha medido." };
+                    }
+                    var tienda = new UsuarioAccesoPedido { Usuario = "medicion", Grupos = new List<string> { Constantes.GruposSeguridad.TIENDAS } };
+                    using (var controlador = new Controllers.PedidosVentaController(Contexto()))
+                    {
+                        List<ResumenPedidoVentaDTO> resumen = await controlador.BuscarPedidos(Constantes.Empresas.EMPRESA_POR_DEFECTO, criterio, tienda)
+                            .ConfigureAwait(false);
+                        return new MedidaConsulta { Filas = resumen.Count, Detalle = $"Teléfono {criterio.Valor}." };
+                    }
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "j5. Permisos de pedidos: quién creó el último pedido (tabla o primera línea)",
+                Camino = "LectorCreadorPedido.Leer (la del PUT, el DELETE y el GET de un pedido)",
+                Ejecutar = async () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        var ultimo = db.CabPedidoVtas.OrderByDescending(c => c.Número).Select(c => new { c.Empresa, c.Número }).FirstOrDefault();
+                        if (ultimo == null)
+                        {
+                            return new MedidaConsulta { Detalle = "No hay pedidos." };
+                        }
+                        CreadorPedido creador = await LectorCreadorPedido.Leer(db, ultimo.Empresa, ultimo.Número).ConfigureAwait(false);
+                        return new MedidaConsulta
+                        {
+                            Filas = creador.Conocido ? 1 : 0,
+                            Detalle = $"Pedido {ultimo.Número}: {creador.Usuario ?? "desconocido"} ({creador.Fuente})."
+                        };
+                    }
                 }
             });
 

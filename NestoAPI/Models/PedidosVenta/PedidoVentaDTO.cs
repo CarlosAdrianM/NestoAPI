@@ -134,6 +134,14 @@ namespace NestoAPI.Models.PedidosVenta
         /// </summary>
         public string Version { get; set; }
         /// <summary>
+        /// Permisos de los pedidos (Carlos 02/12/26): si el usuario del token puede modificar (o borrar) este pedido. Solo de SALIDA, en el
+        /// GET de un pedido: también en sombra (para que las pantallas lo vayan pintando aunque aún no se bloquee). Null = no calculado
+        /// (interruptor apagado, cliente de la tienda, fallo al calcularlo o cualquier otra respuesta): tratarlo como «sí».
+        /// </summary>
+        public bool? PuedeModificar { get; set; }
+        /// <summary>Permisos de los pedidos (02/12/26): por qué no puede (de usted), el mismo texto del 403 PEDIDO_AJENO. Null si puede.</summary>
+        public string MotivoNoPuedeModificar { get; set; }
+        /// <summary>
         /// NestoAPI#889 (Black Friday 2026, Carlos 24/11/26): qué ha contestado el vendedor a la pregunta de
         /// <c>POST api/PedidosVenta/AvisoCampanaSoloEnStock</c>. Solo de entrada (POST y PUT; al leer va null). Null o vacío = como
         /// siempre (se guarda y el aviso sale después). «QuitarDescuento» = lo que no hay en stock va sin el descuento de la campaña (la

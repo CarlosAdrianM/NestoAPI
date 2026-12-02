@@ -1,5 +1,6 @@
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.PedidosVenta;
+using NestoAPI.Infraestructure.PedidosVenta.Permisos;
 using NestoAPI.Infraestructure.Sincronizacion;
 using System;
 using System.Collections.Generic;
@@ -68,6 +69,16 @@ namespace NestoAPI.Models
                 new System.Data.SqlClient.SqlParameter("@numero", numero)) > 0;
         }
 
+        /// <summary>
+        /// Permisos de los pedidos (Carlos 02/12/26): quién CREA los pedidos que se graben con este contexto cuando no es el usuario del
+        /// token. Solo las autorizaciones lo ponen (el pedido es de quien lo pidió, no de quien lo autoriza). Null = el del token.
+        /// </summary>
+        public string CreadorPedidosNuevos { get; set; }
+
+        // Permisos de los pedidos (Carlos 02/12/26): cada cabecera de pedido NUEVA apunta quién la creó en dbo.PedidosVentaCreadores, por la
+        // misma conexión y justo después de grabarla (RegistroCreadorPedido). Por aquí pasan todos los caminos de la API que crean un pedido
+        // con EF. Nunca rompe el alta. Sin la tabla, nada.
+        //
         // NestoAPI#684: red de seguridad de la fecha de entrega. El POST y el PUT de pedidos ya la validan a la entrada
         // con un 400 claro; aquí se para cualquier otro camino (notas de entrega, líneas partidas, copias...) que cree o
         // cambie la fecha de una línea de venta a una anterior al 01/01/2000, con el mismo mensaje y sin llegar al CHECK
@@ -83,7 +94,9 @@ namespace NestoAPI.Models
             ComprobarFechasEntregaLineasVenta();
             List<string> productosAEncolar = ProductosLineasVentaAEncolar();
             CambioParadas cambioParadas = CambioParadasReparto();
+            List<CabeceraNuevaPedido> cabecerasNuevas = RegistroCreadorPedido.CabecerasNuevas(ChangeTracker);
             int resultado = base.SaveChanges();
+            RegistroCreadorPedido.Apuntar(this, cabecerasNuevas, CreadorPedidosNuevos);
             EncolarProductosLineasVentaSinRomper(productosAEncolar);
             AvisarParadasReparto(cambioParadas);
             return resultado;
@@ -95,7 +108,9 @@ namespace NestoAPI.Models
             ComprobarFechasEntregaLineasVenta();
             List<string> productosAEncolar = ProductosLineasVentaAEncolar();
             CambioParadas cambioParadas = CambioParadasReparto();
+            List<CabeceraNuevaPedido> cabecerasNuevas = RegistroCreadorPedido.CabecerasNuevas(ChangeTracker);
             int resultado = await base.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await RegistroCreadorPedido.ApuntarAsync(this, cabecerasNuevas, CreadorPedidosNuevos).ConfigureAwait(false);
             await EncolarProductosLineasVentaSinRomperAsync(productosAEncolar).ConfigureAwait(false);
             AvisarParadasReparto(cambioParadas);
             return resultado;

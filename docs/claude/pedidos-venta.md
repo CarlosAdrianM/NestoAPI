@@ -538,3 +538,88 @@ columnas nuevas en la pestaña «Pedidos» de la ficha (`ClienteComercial.xaml`)
   ficha), como los seguimientos; nunca una por pedido. No se hizo con un `GroupBy` anidado dentro de la agrupación para no depender de
   cómo lo traduzca EF6 sin poder medirlo. En la lista de pendientes (la de la app) no hay nada servido y esa consulta no se lanza. Si
   falla, ELMAH «[Sugerencia 1551]» y la lista sale igual con «Salió» vacío.
+
+## Quién puede ver, buscar y modificar un pedido (02/12/26)
+Hasta hoy cualquier token de empleado o vendedor podía abrir, modificar o borrar cualquier pedido, y `CabPedidoVta.Usuario` (que viene del
+CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02/12/26):
+- **Crear**: como siempre, cualquiera para cualquier cliente (un cliente de otro vendedor llama a la centralita y se le coge el pedido).
+- **Modificar o borrar**: (a) su vendedor (cabecera o vendedor de grupo, `VendedoresPedidosGruposProductos`) o el jefe de su equipo
+  (`VendedoresEquipo`); (b) quien lo CREÓ; (c) cualquiera del grupo **Tiendas** (el cliente va a la tienda); (d) **Almacén, Facturación,
+  Administración, Dirección e Informática**. Compras NO. Los demás, no. Ejemplo de Carlos (tests con nombre propio en `PermisosPedidoTests`):
+  un cliente de David llama, le atiende María José y le coge un pedido: María José puede ampliarlo o modificarlo (lo creó), David también
+  (es el vendedor); Lidia o Jesús, no.
+- **Listas**: cada uno ve los suyos, y «los suyos» incluye los que CREÓ aunque el vendedor sea otro. **Búsqueda** por cliente o teléfono:
+  Tiendas y los grupos de oficina de (d) encuentran los de cualquiera (y pueden abrirlos y modificarlos); el resto, también la
+  centralita, solo los suyos (vendedor/equipo o creador).
+- **Encendido**: una semana EN SOMBRA (no bloquea; apunta quién habría sido rechazado) y luego el interruptor, tras repasar la sombra.
+
+### Corte 1: quién creó el pedido (`dbo.PedidosVentaCreadores`)
+- Tabla fuera del EDMX, `Scripts/PermisosPedidos_PedidosVentaCreadores.sql` (sa, idempotente; GRANT SELECT e INSERT): `Numero`, `Empresa`,
+  `Usuario` (SIN dominio, como `PedidosVentaController.UsuarioSinDominio`, sin espacios), `Fecha`, `Origen` («Token /ruta», «Solicitante»,
+  «Cabecera (sin token)»). PK (Numero, Empresa) e `IX_PedidosVentaCreadores_Usuario (Usuario, Numero) INCLUDE (Empresa)`.
+- Se apunta en `NVEntities.SaveChanges`/`SaveChangesAsync` (`RegistroCreadorPedido`, `Infraestructure/PedidosVenta/Permisos/`): las
+  cabeceras `CabPedidoVta` en estado Added se miran antes de grabar y, justo después, un INSERT por la MISMA conexión del contexto (dentro
+  de su transacción si la hay; nada de otra conexión, MSDTC). `IF OBJECT_ID(...) IS NOT NULL AND NOT EXISTS (...)`: sin la tabla no hace
+  nada. try/catch a ELMAH «[Creador del pedido]»: nunca rompe el alta. Sin `DbContextTransaction` ni `TransactionScope`, el INSERT va justo
+  después del commit de EF (si fallara, el pedido queda sin fila y vale la primera línea).
+- Quién: el forzado por el contexto (`NVEntities.CreadorPedidosNuevos`: SOLO las autorizaciones, que ponen al SOLICITANTE, no a quien
+  autoriza) → el usuario del TOKEN (`Thread.CurrentPrincipal`, que sigue al flujo async, o `HttpContext.Current.User`) → sin token
+  (Hangfire, jobs) el `Usuario` de la cabecera.
+- Caminos cubiertos (todos crean por EF y pasan por `SaveChanges`): POST de PedidosVenta (y por él la tienda/TNV `api/Pedidos/Cliente`,
+  autorizaciones, pedido nuevo al ampliar uno en preparación, pedidos de cursos y de formación), `CursosPlantilla`, `FacturacionCursoEvento`,
+  notas de entrega pendientes, notas de cobro, abonos de recogida, recogidas solicitadas y `GestorCopiaPedidos` (copiar factura y
+  rectificativas). NO cubiertos: los pedidos de Nesto viejo y de procedimientos almacenados, y el traspaso a la empresa espejo
+  (`ServicioTraspasoEmpresa`, INSERT a mano; conserva el número y la lectura busca por número, así que sigue valiendo la fila del original).
+- `ReglaCreadorPedido` (pura): la tabla; si no hay fila (anteriores al 02/12/26 o fuera de la API), el `Usuario` de la línea más antigua
+  (`LinPedidoVta.FechaCreacion` —NULL en las históricas—, luego Nº de orden); si tampoco, desconocido. `LectorCreadorPedido.Leer`: UNA
+  consulta para las dos cosas.
+
+### Corte 2: modificar y borrar, EN SOMBRA (interruptor `PedidoVenta.PermisosModificar`)
+- `ReglaAccesoPedido.PuedeModificar(usuario, pedido, acción)` (pura), con su `Razon` («Su vendedor», «Jefe de equipo del vendedor», «Lo
+  creó», «Tiendas», «Grupo Almacén»…) o su `Motivo` de usted: «El pedido N es de V y lo creó C: solo ellos, su jefe de equipo, las tiendas,
+  Almacén, Administración o Dirección pueden modificarlo.» (sin creador conocido: «…: solo su vendedor, su jefe de equipo, quien lo creó…»;
+  al borrar, «borrarlo»). Sin usuario (proceso interno sin token) = sí: las rutas HTTP exigen `[Authorize]`. Cliente de la tienda = no.
+- Identidad SIEMPRE del token (`ServicioPermisosPedido`): usuario sin dominio, grupos con `IsInRoleSinDominio`, vendedor del claim
+  «Vendedor» (NestoApp) o del parámetro «Vendedor» PROPIO de Nesto (`LeerParametroSinDefecto`: sin caer en «(defecto)»), y su equipo con
+  `VendedoresEquipoString`; vendedor y equipo en caché 5 minutos y leídos bajo `TransactionScope(Suppress)`. Nunca `pedido.Usuario`.
+- Dónde: `PUT api/PedidosVenta` (al principio, tras el 404, con `PrincipalParaValidacion()`), y por él unir pedidos (los dos PUT de
+  `PersistirUnion`), el pedido en preparación que se amplía (`SepararDelPut` y la respuesta de Almacén a una ampliación) y el cambio de
+  cliente; `DELETE api/PedidosVenta`; `CambiarClienteDelPedido` (`POST …/CambiarCliente` y el paso de pedidos del cambio de forma fiscal).
+  NO cubiertos, a propósito: Retener/Liberar/AvisarLogistica (su flujo de vendedor y almacén), fecha de entrega y «servir lo pendiente» de
+  una nota, pago a plazos, prepagos, facturar lo servido (es de Facturación) y `PonerDescuentoTodasLasLineas` (GET que solo calcula, no
+  graba).
+- Interruptor ParametrosUsuario empresa 1, «(defecto)», `PedidoVenta.PermisosModificar` (`InterruptorPermisosPedido`, caché 2 min, no crea
+  filas, lectura bajo Suppress): sin fila, vacío o «sombra» (o cualquier otro valor) = **SOMBRA**; «1» = **BLOQUEA** (403,
+  `NestoBusinessException` con `error.code` = `PEDIDO_AJENO` y el motivo en `error.message`); «0» = apagado del todo (ni calcula ni apunta).
+  Si algo falla al calcular, deja seguir (ELMAH «[Permisos de pedidos]»).
+- **Leer la sombra**: ELMAH, líneas «[Permiso de pedido en sombra] USUARIO (grupos; vendedor X) habría sido rechazado al MODIFICAR/BORRAR el
+  pedido N del vendedor V, creado por C (primera línea): motivo». Una por usuario + pedido + acción y día (en memoria del proceso: tras un
+  reciclado puede repetirse). Repasar durante la semana quién sale (¿falta algún grupo?, ¿algún vendedor sin parámetro «Vendedor»?,
+  ¿creadores «(primera línea)» que no cuadran?) y, si todo es correcto, poner «1».
+- `GET api/PedidosVenta?empresa&numero` lleva, ADITIVOS, `PuedeModificar` (bool?) y `MotivoNoPuedeModificar` (texto), con la misma regla
+  y también en sombra, para que Nesto y NestoApp vayan pintándolo. Null = no calculado (apagado, cliente de la tienda, fallo): tratarlo
+  como «sí». Cuesta dos consultas por clave (grupos y creador) más la identidad en caché.
+
+### Corte 3: listas y búsqueda
+- Listas: `GET api/PedidosVenta?vendedor=` (pendientes), `?vendedor=&cliente=` (ficha) y `?vendedor=&estado=` (presupuestos) añaden, cuando
+  se filtra por vendedor, los pedidos CREADOS por el usuario del token. Cómo queda la consulta: ANTES, una consulta corta
+  (`PedidosCreadosPorUsuario`: `SELECT TOP (500) Numero FROM PedidosVentaCreadores WHERE Usuario = @Usuario AND EXISTS (línea pendiente
+  / en ese estado)`, o `JOIN CabPedidoVta … AND [Nº Cliente] = @Cliente`, por el índice de Usuario); con la lista vacía (o sin la tabla, o
+  sin usuario) la consulta de la lista es EXACTAMENTE la de antes; con números, la condición de vendedor pasa a
+  `(Vendedor IN (…) OR EXISTS (grupos…) OR Número IN (n1, n2…))` (`FiltroPedidosDelUsuario`), un IN de constantes cortas sobre la clave.
+  En presupuestos es el mismo left join con `OR Número IN (…)` (un UNION duplicaría las líneas y sus importes).
+- `GET api/PedidosVenta/Buscar?empresa=1&texto=…` → `List<ResumenPedidoVentaDTO>` (el de la lista; los 50 más recientes, sin filtrar
+  por estado). `ReglaBusquedaPedidos.Clasificar`: solo cifras (con espacios, puntos, guiones, paréntesis o «+») y 9 o más quitado el
+  34/0034 = teléfono (las 9 últimas, `LIKE` contra `Clientes.Teléfono` sin espacios, puntos ni guiones); menos cifras = número de cliente
+  exacto; con letras, trozo del nombre de 3 caracteres o más; si no, 400 de usted. Hasta 50 clientes de esa empresa. Alcance
+  (`ReglaBusquedaPedidos.Alcance`, decidido con el token, sin parámetro vendedor): Tiendas y grupos de oficina → cualquiera; los demás →
+  su equipo (cabecera o grupo) o creados por él (`PedidosCreadosPorUsuario.DeClientes`). Cerrado a clientes de la tienda (atributo de clase).
+- Medición nocturna (`CatalogoMedicionConsultas`): j1 creados pendientes del usuario que más ha creado, j2 la lista de pendientes con ellos,
+  j3 búsqueda por nombre con alcance de vendedor, j4 por teléfono con alcance de Tiendas, j5 el creador del último pedido.
+
+### Huecos conocidos (para el siguiente corte)
+- `GET api/PedidosVenta?vendedor=` se fía del `vendedor` que MANDA EL CLIENTE (vacío = todos): cualquiera puede pedir la lista de otro.
+- `GET api/PedidosVenta?empresa&numero` (abrir un pedido por número) no comprueba nada para empleados y vendedores: solo informa con
+  `PuedeModificar`.
+- `CabPedidoVta.Usuario` sigue viniendo del cuerpo y pisándose en cada PUT (la auditoría de quién lo tocó el último).
+- `PermitirVerTodosLosPedidos` no da permiso para modificar (no estaba en la decisión); la búsqueda tampoco lo mira.
