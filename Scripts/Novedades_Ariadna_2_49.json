@@ -1,0 +1,18 @@
+﻿{
+  "Ambito": "Ariadna",
+  "Fecha": "2026-12-02",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Recibir: producto de otra reposición, «¿lo cuento en esa?»",
+      "Descripcion": "Si al recibir una reposición lee un producto que no es de esa sino de otra reposición pendiente (porque vino en la misma caja), Ariadna pregunta si lo cuenta en la otra, en vez de rechazarlo.",
+      "Perfiles": [ "Tiendas", "Almacén" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Recibir: terminar la reposición que se quedó sin caja",
+      "Descripcion": "Si todo el contenido de una reposición llegó en la caja de otra, su etiqueta no existe: Ariadna lo avisa arriba y deja terminarla sin leer la etiqueta del bulto.",
+      "Perfiles": [ "Tiendas", "Almacén" ]
+    }
+  ]
+}

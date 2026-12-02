@@ -1,0 +1,135 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-02",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Agencias › Devueltos: el circuito completo de una devolución",
+      "Descripcion": "Un envío con incidencia se marca como «Solicitada devolución a origen» y pasa a Devueltos, donde se apunta qué se hará cuando llegue (abonar o volver a enviar) antes de que la caja esté aquí; la decisión se puede cambiar mientras no haya llegado. Al leer la caja, Nesto dice qué hacer con ella: si es para volver a enviar, pide la etiqueta nueva; si es para abonar, abre «Abonar lo que ha vuelto», donde se escanean las referencias que vienen en la caja y se hace la rectificativa solo de eso. Un envío para abonar no desaparece de la lista hasta que el abono está hecho.",
+      "Perfiles": [ "Almacén", "Administración" ],
+      "SugerenciaId": 1552
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Lista de pedidos: buscar en todos los pedidos",
+      "Descripcion": "La lista de pedidos puede buscar en todos los pedidos por cliente, nombre o teléfono, no solo en los que tiene delante cada usuario. Las casillas de abajo filtran sobre lo encontrado.",
+      "SugerenciaId": 1557
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Proyectos: contabilizar las horas impartidas de un curso subvencionado",
+      "Descripcion": "En Contabilidad › Proyectos, cada curso lleva sus horas y sesiones totales. Con «Contabilizar horas…» se indican las horas impartidas en el mes y Nesto calcula la parte del presupuesto que corresponde, enseña el asiento y lo contabiliza al confirmar. El ingreso queda imputado al proyecto. Lo que ya se contabilizó a mano se puede adoptar sin repetir el asiento.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Cuadre de banco: cobros de subvenciones de la Comunidad de Madrid",
+      "Descripcion": "Al seleccionar en el cuadre de banco el ingreso de una subvención de curso de la Comunidad de Madrid, se enciende «Contabilizar apunte» con el asiento ya preparado (expediente, curso y concepto). Vale para el anticipo del 25 % y para el pago del 35 %; el pago final se sigue contabilizando a mano.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Eventos: pasar el curso a cupón con IVA",
+      "Descripcion": "En los inscritos de un evento, «Pasar el curso a cupón con IVA…» abona el curso con una rectificativa y factura el cupón, liquidando una con otra. Antes de hacerlo enseña lo que va a pasar.",
+      "Perfiles": [ "Administración", "Almacén" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Remesas: apuntar la gestión hecha con cada recibo",
+      "Descripcion": "En la cartera viva se apunta qué se ha hecho con cada recibo con riesgo de devolución (llamada, WhatsApp o correo) y qué contestó el cliente. Para poder medir si esas gestiones evitan devoluciones, la mitad de los clientes con riesgo queda como grupo de control: en ellos Nesto indica que no se gestionen. El porcentaje se irá bajando cuando haya datos.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Enviar reposición: descartar una reposición en preparación",
+      "Descripcion": "«Descartar esta reposición…» quita una reposición que ya no se va a enviar, indicando el motivo. Si está a medio preparar, pide confirmarlo.",
+      "Perfiles": [ "Tiendas", "Almacén" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Agencias: «Dar por entregado» un envío del reparto propio",
+      "Descripcion": "Un envío de nuestro reparto que nadie cerró en la parada se puede dar por entregado desde la oficina, sin esperar al repartidor.",
+      "Perfiles": [ "Almacén" ],
+      "SugerenciaId": 1560
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ficha del cliente: «Estado» y «Salió» en la pestaña Pedidos",
+      "Descripcion": "Cada pedido de la lista dice en qué estado está y cuándo salió, sin tener que abrirlo.",
+      "SugerenciaId": 1551
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ficha del producto: disponible de cada componente en la pestaña «Kit»",
+      "Descripcion": "La pestaña «Kit» enseña el disponible de cada componente, con los colores de la plantilla de venta, y cuántos kits se pueden montar.",
+      "SugerenciaId": 1555
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "De dónde sale el descuento de una línea",
+      "Descripcion": "En la plantilla de venta y en el detalle del pedido, junto al descuento se dice su origen: «Descuento por Outlet», «Descuento de la campaña…».",
+      "Perfiles": [ "Vendedores", "Tiendas", "Administración" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Colores de stock: vuelven el azul y el naranja",
+      "Descripcion": "Azul: no hay stock, pero llega con lo pendiente de recibir del proveedor. Naranja: hay stock físico, pero está comprometido en otros pedidos. Al pasar el ratón se explica cada color.",
+      "Perfiles": [ "Vendedores", "Tiendas", "Almacén" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Cobro con tarjeta: correo y móvil ya rellenos",
+      "Descripcion": "Al mandar un enlace de pago, el correo y el móvil salen rellenos con los de la ficha del cliente.",
+      "SugerenciaId": 1554
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Detalle del pedido: el cuadro de datos de la línea se puede plegar",
+      "Descripcion": "En la pestaña «Líneas», una tira entre la rejilla y el cuadro de la derecha lo pliega para dejar todo el ancho a las líneas. Nesto recuerda cómo lo dejó cada usuario.",
+      "SugerenciaId": 1565
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Lista de pedidos: al borrar un pedido se pasa al siguiente",
+      "Descripcion": "Al borrar un pedido, la pantalla pasa a otro pedido de la lista en vez de quedarse con el hueco vacío del borrado.",
+      "SugerenciaId": 1558
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Remesas: el color del riesgo, solo en los recibos de la remesa",
+      "Descripcion": "En la cartera viva, el color del «Riesgo» y del «Qué hacer» se enseña solo en los recibos incluidos en la remesa.",
+      "Perfiles": [ "Administración" ],
+      "SugerenciaId": 1553
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ofertas: solo las crean y cambian Compras y Dirección",
+      "Descripcion": "Crear, cambiar o borrar una oferta, y marcar «Acumulable con precio especial», queda para Compras y Dirección. Los demás las siguen consultando.",
+      "Perfiles": [ "Compras", "Vendedores" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Recibir reposición: terminar la que se quedó sin caja",
+      "Descripcion": "Si todo el contenido de una reposición llegó en la caja de otra, se puede terminar sin leer su etiqueta, que no existe.",
+      "Perfiles": [ "Tiendas", "Almacén" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Alta de cliente: código postal que no existe",
+      "Descripcion": "Si la dirección que propone Google trae un código postal que no tenemos, Nesto busca el correcto antes de dar de alta la ficha, en vez de crear uno nuevo.",
+      "Perfiles": [ "Vendedores", "Tiendas", "Administración" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Autorizaciones: la misma petición dos veces",
+      "Descripcion": "Si una petición de autorización parece repetida, Nesto lo avisa en la lista y pide confirmarlo antes de crear el pedido por segunda vez.",
+      "SugerenciaId": 1556
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Plantilla de venta: ofertas de productos anulados",
+      "Descripcion": "La plantilla ya no propone regalos ni ofertas de un producto que está anulado.",
+      "SugerenciaId": 1567
+    }
+  ]
+}
