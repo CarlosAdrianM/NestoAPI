@@ -33,7 +33,8 @@ namespace NestoAPI.Tests.Infraestructure.Direcciones
         }
 
         private static GestorClientes Gestor(IServicioGestorClientes servicio)
-            => new GestorClientes(servicio, A.Fake<IServicioAgencias>(), new SincronizacionEventWrapper(A.Fake<ISincronizacionEventPublisher>()));
+            => new GestorClientes(servicio, A.Fake<IServicioAgencias>(), new SincronizacionEventWrapper(A.Fake<ISincronizacionEventPublisher>()))
+            { ResolvedorCodigoPostal = global::NestoAPI.Infraestructure.Direcciones.ResolvedorCodigoPostal.Ninguno }; // incidencia 1540: sin CartoCiudad real
 
         [TestMethod]
         public async Task AsegurarCodigoPostal_EspanolNuevoVerificado_SeCreaConEsYLaRutaDeLaProvincia()

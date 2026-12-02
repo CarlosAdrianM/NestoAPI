@@ -181,6 +181,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             return new GestorClientes(servicio, A.Fake<IServicioAgencias>(), new SincronizacionEventWrapper(A.Fake<ISincronizacionEventPublisher>()))
             {
                 DireccionesGoogle = google,
+                ResolvedorCodigoPostal = global::NestoAPI.Infraestructure.Direcciones.ResolvedorCodigoPostal.Ninguno, // incidencia 1540: sin CartoCiudad real
                 LectorParametros = lector
             };
         }

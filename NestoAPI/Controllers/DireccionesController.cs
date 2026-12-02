@@ -15,12 +15,17 @@ namespace NestoAPI.Controllers
     public class DireccionesController : ApiController
     {
         private readonly IServicioDireccionesGoogle servicio;
+        private readonly IResolvedorCodigoPostal resolvedorCodigoPostal;
 
-        public DireccionesController() : this(new ServicioDireccionesGoogle()) { }
+        public DireccionesController() : this(new ServicioDireccionesGoogle(), new ResolvedorCodigoPostal(new Infraestructure.ServicioGestorClientes())) { }
 
-        public DireccionesController(IServicioDireccionesGoogle servicio)
+        public DireccionesController(IServicioDireccionesGoogle servicio) : this(servicio, ResolvedorCodigoPostal.Ninguno) { }
+
+        /// <param name="resolvedorCodigoPostal">Incidencia 1540: contrasta con CartoCiudad el CP de Google que no tenemos.</param>
+        public DireccionesController(IServicioDireccionesGoogle servicio, IResolvedorCodigoPostal resolvedorCodigoPostal)
         {
             this.servicio = servicio;
+            this.resolvedorCodigoPostal = resolvedorCodigoPostal ?? ResolvedorCodigoPostal.Ninguno;
         }
 
         // GET: api/Direcciones/Sugerencias?texto=Avenida Castilla 3&sessionToken=...&pais=IT
@@ -59,6 +64,8 @@ namespace NestoAPI.Controllers
             }
 
             DireccionDetalleDTO detalle = await servicio.LeerDetalle(placeId, sessionToken);
+            // Incidencia 1540: un CP de Google que no tenemos se contrasta con CartoCiudad (CodigoPostalGoogle = el original si se corrige).
+            detalle = await ResolvedorCodigoPostal.ContrastarDetalle(resolvedorCodigoPostal, detalle);
             return Ok(detalle);
         }
 
@@ -93,7 +100,13 @@ namespace NestoAPI.Controllers
             {
                 return Content(System.Net.HttpStatusCode.BadGateway, "No se ha podido sacar la dirección de esas coordenadas: " + ex.Message);
             }
-            return detalle == null ? (IHttpActionResult)NotFound() : Ok(detalle);
+            if (detalle == null)
+            {
+                return NotFound();
+            }
+            // Incidencia 1540: con las coordenadas del móvil, que son las del sitio.
+            detalle = await ResolvedorCodigoPostal.ContrastarDetalle(resolvedorCodigoPostal, detalle, latitud, longitud);
+            return Ok(detalle);
         }
     }
 }

@@ -40,7 +40,10 @@ namespace NestoAPI.Tests.Infrastructure
             ISincronizacionEventPublisher _publisher = A.Fake<ISincronizacionEventPublisher>();
             SincronizacionEventWrapper _sincronizacionEventWrapper = new SincronizacionEventWrapper(_publisher);
 
-            return new GestorClientes(servicio, servicioAgencias, _sincronizacionEventWrapper);
+            return new GestorClientes(servicio, servicioAgencias, _sincronizacionEventWrapper)
+            {
+                ResolvedorCodigoPostal = global::NestoAPI.Infraestructure.Direcciones.ResolvedorCodigoPostal.Ninguno // incidencia 1540: sin CartoCiudad real
+            };
         }
 
         private GestorClientes CrearGestorClientes(IServicioGestorClientes servicio)

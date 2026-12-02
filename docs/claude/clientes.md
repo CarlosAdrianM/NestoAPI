@@ -301,3 +301,29 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   caché (el fallo también se cachea). Sin lector (las pruebas), null. Tests: `NombresEstadoClienteTests`, `ClientesControllerNombreEstadoTests`.
 - Nesto: lo pinta en pequeño y gris el `SelectorCliente` a la derecha del número de cliente, colapsado si no llega (API antigua). El color del borde
   no cambia. NestoApp#303: leer `nombreEstado` del mismo JSON.
+
+## Código postal de Google que no existe (incidencia 1540, 02/12/26)
+- **El caso (01/12/26)**: alta en la avenida de Montecarmelo (Madrid). Google Places dio el **28949**, que no existe (es el **28049**); Nesto lo
+  mandó tal cual (desde el 19/11 el CP del alta solo sale de Google) y `AsegurarCodigoPostal` (#821) lo CREÓ con ruta 00 y vendedor NV.
+- **Decisión de Carlos**: no vale avisar y que el usuario corrija («va a dar a lo primero que vea si tiene prisa»): se crea con el CP bueno; si
+  el de Google no existe, se mira en Correos. Correos no tiene API pública gratuita: la segunda fuente es **CartoCiudad** (IGN/CNIG, oficial,
+  gratuito, sin clave, con los CP de Correos; CC BY 4.0). `reverseGeocode?lon=&lat=` → objeto con `postalCode` (204 sin cuerpo si nada);
+  `candidates?q=dirección, población&limit=10` → lista (con `postalCode` y `provinceCode`; `[]` si nada). OJO: con el CP en el texto no encuentra nada.
+- **LA REGLA (pura)** `ReglaCodigoPostalGoogle`: se contrasta solo si Google da CP, la dirección es de España (país vacío o ES) y el CP NO está
+  en `CodigosPostales` (empresa por defecto). Segunda fuente da otro que SÍ tenemos y de la MISMA provincia (dos primeras cifras) → `Corregido`
+  (se usa ese); el mismo → `ConfirmadoNuevo` (CP nuevo de verdad: como hoy); otro que no tenemos, de otra provincia, nada o no contesta →
+  `SinContrastar` (como hoy, con rastro). Fuera de España, como hoy.
+- **Núcleo único** `IResolvedorCodigoPostal` / `ResolvedorCodigoPostal` (nunca lanza; 3,5 s por pregunta y `HttpClient` de 3 s): primero por
+  coordenadas si las hay, si no dan nada por la dirección (solo candidatos de la provincia del CP de Google). Fuente: `IFuenteCodigoPostal`
+  (`FuenteCodigoPostalCartoCiudad`). Rastro en ELMAH: «[CP de Google corregido] 28949 → 28049, dirección «…» (según CartoCiudad…)» y
+  «[CP de Google sin contrastar] 28949, dirección «…»: <motivo>. Se sigue con el de Google; revíselo a mano.» (el confirmado no deja rastro).
+- **En el origen**: `GET api/Direcciones/Detalle` (Places pide ahora también `geometry`, datos básicos, misma tarifa) y `DesdeCoordenadas` (con
+  las coordenadas del móvil) devuelven ya el CP bueno en `CodigoPostal` (y en `DireccionFormateada`) y, ADITIVO, `CodigoPostalGoogle` = el de
+  Google cuando se ha corregido (null si no). Latitud/Longitud del DTO no salen en el JSON. Nesto, NestoApp y TNV no cambian.
+- **La red** (mismo núcleo, por la dirección): `ComprobarDatosGenerales` con dirección verificada y CP inexistente (si se corrige, los datos —
+  población, ruta, vendedor— salen del CP bueno; `RespuestaDatosGeneralesClientes.CodigoPostalGoogle`, aditivo) y `AsegurarCodigoPostal` (alta
+  y modificación, y la dirección de entrega del alta): antes de crear un CP español verificado, se contrasta; si se corrige devuelve la fila
+  existente (`EsNuevo` false, no se inserta) y la ficha se guarda con ese CP. En la red, la ruta y el vendedor del ALTA siguen siendo los que
+  manda el cliente (los saca de `ComprobarDatosGenerales`, que ya corrige).
+- Tests: `CodigoPostalGoogleTests` (regla, servicio con la fuente simulada —corrige, confirma, no contesta, tiempo agotado—, controlador, alta,
+  modificación y regresión 28949 → 28049). Los tests antiguos de `GestorClientes` usan `ResolvedorCodigoPostal.Ninguno` (sin red).

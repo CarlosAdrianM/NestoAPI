@@ -59,6 +59,17 @@ namespace NestoAPI.Infraestructure
         /// <summary>NestoAPI#874: Google para comprobar el número propio (sustituible en tests).</summary>
         internal Direcciones.IServicioDireccionesGoogle DireccionesGoogle { get; set; } = new Direcciones.ServicioDireccionesGoogle();
 
+        private Direcciones.IResolvedorCodigoPostal resolvedorCodigoPostal;
+        /// <summary>
+        /// Incidencia 1540: contrasta con CartoCiudad el CP de Google que no está en la tabla antes de crearlo (sustituible en
+        /// tests). Por defecto, el de producción sobre el mismo servicio (la tabla CodigosPostales).
+        /// </summary>
+        internal Direcciones.IResolvedorCodigoPostal ResolvedorCodigoPostal
+        {
+            get => resolvedorCodigoPostal ?? (resolvedorCodigoPostal = new Direcciones.ResolvedorCodigoPostal(servicio));
+            set => resolvedorCodigoPostal = value;
+        }
+
         /// <summary>NestoAPI#541: por donde sale el aviso a almacén (sustituible en tests).</summary>
         internal IServicioCorreoElectronico ServicioCorreo { get; set; } = new ServicioCorreoElectronico();
         /// <summary>NestoAPI#541: el aviso que deja preparado PrepararClienteModificar y manda ModificarCliente tras guardar.</summary>
@@ -121,7 +132,21 @@ namespace NestoAPI.Infraestructure
                 // NestoAPI#821 (Carlos 05/11/26): con la dirección de Google, un CP español que aún no está
                 // en la tabla no es un error: se dará de alta al guardar el cliente (AsegurarCodigoPostal).
                 // Aquí solo se comprueba (no se escribe) y se devuelve lo que tendrá la fila nueva.
-                if (direccionVerificada && await servicio.BuscarCodigoPostal(Constantes.Empresas.EMPRESA_POR_DEFECTO, codigoPostal).ConfigureAwait(false) == null)
+                string codigoPostalGoogle = null;
+                bool cpNuevo = direccionVerificada && await servicio.BuscarCodigoPostal(Constantes.Empresas.EMPRESA_POR_DEFECTO, codigoPostal).ConfigureAwait(false) == null;
+                if (cpNuevo)
+                {
+                    // Incidencia 1540: antes de proponer un CP nuevo, se contrasta (Google dio el 28949, que no existe, por el 28049).
+                    // Si se corrige, el bueno SÍ está en la tabla y sus datos (población, ruta, vendedor) salen de ella.
+                    Direcciones.ResultadoCodigoPostalGoogle contraste = await ResolvedorCodigoPostal.Resolver(codigoPostal, pais, null, null, direccion, poblacion).ConfigureAwait(false);
+                    if (contraste != null && contraste.Corregido)
+                    {
+                        codigoPostalGoogle = codigoPostal;
+                        codigoPostal = contraste.CodigoPostal;
+                        cpNuevo = false;
+                    }
+                }
+                if (cpNuevo)
                 {
                     respuesta = new RespuestaDatosGeneralesClientes
                     {
@@ -137,6 +162,7 @@ namespace NestoAPI.Infraestructure
                 {
                     respuesta = await servicio.CogerDatosCodigoPostal(codigoPostal);
                 }
+                respuesta.CodigoPostalGoogle = codigoPostalGoogle; // incidencia 1540
 
                 if (direccionVerificada)
                 {
@@ -299,7 +325,10 @@ namespace NestoAPI.Infraestructure
         /// Es una conjetura razonable: el trigger trgCodigosPostalesUpd manda el «Informe de Códigos
         /// Postales» con la fila nueva y Dirección corrige ruta/vendedor en la ventana de CPs.
         /// </summary>
-        internal async Task<(CodigoPostal CodigoPostal, bool EsNuevo)> AsegurarCodigoPostal(NVEntities db, string empresa, string codigoPostal, string poblacion, string provincia, string pais, bool direccionVerificada)
+        /// <param name="direccion">Incidencia 1540: calle y número, para contrastar con CartoCiudad un CP español que no está en la
+        /// tabla antes de crearlo. Si da otro que SÍ tenemos, se devuelve ESE (EsNuevo = false) y quien llama tiene que poner su
+        /// Número en la ficha.</param>
+        internal async Task<(CodigoPostal CodigoPostal, bool EsNuevo)> AsegurarCodigoPostal(NVEntities db, string empresa, string codigoPostal, string poblacion, string provincia, string pais, bool direccionVerificada, string direccion = null)
         {
             empresa = empresa ?? Constantes.Empresas.EMPRESA_POR_DEFECTO;
             // ELMAH 10/08/26: el CP puede llegar con blancos invisibles al PRINCIPIO (espacio,
@@ -314,6 +343,19 @@ namespace NestoAPI.Infraestructure
             CodigoPostal cpDb = await servicio.BuscarCodigoPostal(empresa, codigoPostal).ConfigureAwait(false);
             if (!EsPaisExtranjero(pais))
             {
+                if (cpDb == null && direccionVerificada)
+                {
+                    // Incidencia 1540: la red. Si el cliente manda un CP de Google que no existe, se contrasta antes de crearlo.
+                    Direcciones.ResultadoCodigoPostalGoogle contraste = await ResolvedorCodigoPostal.Resolver(codigoPostal, pais, null, null, direccion, poblacion).ConfigureAwait(false);
+                    if (contraste != null && contraste.Corregido)
+                    {
+                        CodigoPostal corregido = await servicio.BuscarCodigoPostal(empresa, contraste.CodigoPostal).ConfigureAwait(false);
+                        if (corregido != null)
+                        {
+                            return (corregido, false);
+                        }
+                    }
+                }
                 return cpDb != null
                     ? (cpDb, false) // NestoAPI#821: el español existente no se toca
                     : (await CrearCodigoPostalEspanol(db, empresa, codigoPostal, poblacion, provincia, direccionVerificada).ConfigureAwait(false), true);
@@ -1466,7 +1508,9 @@ namespace NestoAPI.Infraestructure
                 {
                     // NestoAPI#376 (extranjero) y NestoAPI#821 (español con la dirección de Google): se crea;
                     // español sin verificar → ArgumentException «No existe el código postal X. Elija...».
-                    cp = (await AsegurarCodigoPostal(db, clienteModificar.Empresa, clienteModificar.CodigoPostal, clienteModificar.Poblacion, clienteModificar.Provincia, clienteDB.Pais?.Trim(), clienteModificar.DireccionVerificada).ConfigureAwait(false)).CodigoPostal;
+                    cp = (await AsegurarCodigoPostal(db, clienteModificar.Empresa, clienteModificar.CodigoPostal, clienteModificar.Poblacion, clienteModificar.Provincia, clienteDB.Pais?.Trim(), clienteModificar.DireccionVerificada, clienteModificar.Direccion).ConfigureAwait(false)).CodigoPostal;
+                    // Incidencia 1540: si el CP de Google no existía y CartoCiudad dio otro que sí, la ficha lleva ese.
+                    clienteModificar.CodigoPostal = cp.Número?.Trim() ?? clienteModificar.CodigoPostal;
                 }
                 // #409: en un CP extranjero la tabla puede no tener población/provincia (se crean
                 // en blanco a propósito); si el DTO las trae, mandan las del DTO. Antes el cliente
@@ -1772,7 +1816,12 @@ namespace NestoAPI.Infraestructure
                 // occurred" y el usuario veía un error en un alta que SÍ se había hecho (caso real:
                 // cliente 41864 de Enrique, 24/08/26).
                 (CodigoPostal codigoPostal, bool esNuevo) = await AsegurarCodigoPostal(
-                    db, cliente.Empresa, cliente.CodPostal, cliente.Población, cliente.Provincia, cliente.Pais, clienteCrear.DireccionVerificada).ConfigureAwait(false);
+                    db, cliente.Empresa, cliente.CodPostal, cliente.Población, cliente.Provincia, cliente.Pais, clienteCrear.DireccionVerificada, clienteCrear.Direccion).ConfigureAwait(false);
+                // Incidencia 1540: si el CP de Google no existía y CartoCiudad dio otro que sí, la ficha lleva ese.
+                if (!esNuevo && !string.IsNullOrWhiteSpace(codigoPostal?.Número) && !EsPaisExtranjero(cliente.Pais))
+                {
+                    cliente.CodPostal = codigoPostal.Número.Trim();
+                }
                 if (esNuevo)
                 {
                     cliente.CódigosPostales = codigoPostal;

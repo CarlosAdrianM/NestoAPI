@@ -53,6 +53,11 @@ namespace NestoAPI.Models.Clientes
         public bool NumeroSinConfirmarPorGoogle { get; set; }
         /// <summary>NestoAPI#874: la pregunta (de usted) cuando <see cref="NumeroSinConfirmarPorGoogle"/>; null si no.</summary>
         public string AvisoNumero { get; set; }
+        /// <summary>
+        /// Incidencia 1540: el CP que se mandó (el de Google) cuando no existía y se ha corregido con CartoCiudad;
+        /// <see cref="CodigoPostal"/> ya trae el bueno. Null si no se ha corregido.
+        /// </summary>
+        public string CodigoPostalGoogle { get; set; }
     }
 
     public class ClienteTelefonoLookup
