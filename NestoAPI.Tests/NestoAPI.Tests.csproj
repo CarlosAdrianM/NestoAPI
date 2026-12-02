@@ -1226,6 +1226,7 @@
     <Compile Include="Infrastructure\Pagos\EnlacesPagoPedidoTests.cs" />
     <Compile Include="Infrastructure\Pagos\PedidoEnlacePago849Tests.cs" />
     <Compile Include="Infrastructure\Pagos\CobroEnlaceAlPrepago849Tests.cs" />
+    <Compile Include="Infrastructure\Pagos\ContabilizacionCobroTPVTests.cs" />
     <Compile Include="Infrastructure\Pagos\AuditoriaPagosTPVTests.cs" />
     <Compile Include="Infrastructure\Pagos\AnulacionEnlacesPagoTests.cs" />
     <Compile Include="Infrastructure\Pagos\RevisorConceptoTests.cs" />
