@@ -162,6 +162,19 @@ Related files:
 - Segundo corte (sin hacer): cuentas obligatorias con control «sin imputar» y aviso a Administración, reglas que proponen (proveedor + cuenta → proyecto),
   horas de personal propio (coste interno sin apunte), y propuesta de las facturas de las inscripciones del evento. La pantalla gemela de Nesto ya está (Contabilidad › Proyectos, commit f9468c83 de Nesto).
 
+### Cuenta de explotación por sedes: una sola consulta (Carlos 01/12/26)
+- `Scripts/Consulta_CuentaExplotacionSedes.sql` (solo lectura, tablas temporales; Carlos la lanza en SSMS y pega la rejilla 1 en su Excel). Sustituye a las
+  dos consultas que lanzaba seguidas (la de `##CuentaResultadosSede` y la de `#CResultadosSede`, que solo vivían en sus ficheros: los SP
+  `prdInformeCuentaResultadosTablaGlobal`/`Dos` de la BD son la versión por EMPRESAS, otra cosa).
+- Lee Contabilidad UNA vez (`#Saldo`: grupos 6 y 7 por cuenta y sede; lo que no es REI ni ALC va a ALG) y clasifica con la tabla `#Regla` (Tipo, Concepto,
+  Partida, Patron, Excluir). CUENTA NUEVA = una línea en `#Regla`. Rejilla 2: cuadre con la contabilidad; 3: cuentas con saldo sin clasificar; 4: cuentas en
+  más de un concepto.
+- Se conserva A PROPÓSITO una rareza: «% s/ ventas netas ajustadas» de Algete se calcula antes de sumarle los almacenes que no son sede (AMZ, SDC).
+- `@SepararCursos = 1` (por defecto; con 0 sale como antes): bloque de cursos subvencionados tras el margen neto. Decidido por Carlos el 01/12/26: el INGRESO
+  es la cuenta 74000005 entera (`@CuentaSubvencionCursos`, Subvenciones Comunidad de Madrid; antes iba en «Gastos diversos»), los GASTOS son lo imputado a
+  proyectos de tipo `CursoSEPE`; el margen se llama «MARGEN DE CONTRIBUCION» y el umbral de rentabilidad descuenta el resultado de los cursos (van aparte de
+  las ventas). La 74000001 (Fundae) sigue en Sueldos y salarios. Sin decidir: si la cuenta pasa a un endpoint de la API.
+
 ### Auditoría de seguridad: efectos del extracto (Nesto#644, hallazgos 8 y 2, 17/11/26)
 - `PUT api/ExtractosCliente` (solo lo llama Nesto, ficha de cliente, con el token de Windows): `[Authorize]` + Administración/Dirección/Informática
   (`ExtractosClienteController.PuedeModificarEfecto`; 403 de usted). Escribe solo lo que cambia (textos sin relleno ni mayúsculas, null = vacío;
@@ -295,6 +308,28 @@ Related files:
   (suma sin redondear y redondeada al final, como `Total.ImporteEnRiesgo`); bloque `Umbrales` { LlamarDesde 0.30, WhatsAppDesde 0.05,
   ImporteGrande 1000, LlamarImporteGrandeDesde 0.10 } siempre, para que la pantalla y el globo digan los números sin copiarlos. Sin modelo
   (`ConModelo` false, aunque haya regla): acciones null y recuentos a 0. El interruptor de enseñar, la sombra y el entrenamiento no cambian.
+- **Corte gestiones: lo que se hace DE VERDAD con cada recibo y grupo de control (Carlos, 02/12/26; commit ea4c7577, Nesto d36264f4)**. Por
+  qué: si se llama a un cliente del 60 %, paga y se reentrena, el modelo aprende que «se equivocó» (predicción performativa: la predicción
+  provoca la acción que la desmiente) y la puerta de fiabilidad vería caer el acierto justo cuando mejor funciona. Dos cimientos, script
+  `Scripts/Issue896g_GestionesImpago.sql` (después de `Issue896_…`; sin él todo sigue como antes y el POST da 503):
+  - GESTIONES: `POST api/Remesas/ModeloImpagados/Gestiones` (permiso de Candidatos) `{ Empresa, Canal, Resultado, Nota, VersionModelo,
+    Efectos: [{ NumOrden, Cliente, Contacto, Documento, Efecto, Importe, Probabilidad, AccionRecomendada, GrupoControl }] }` → una fila por
+    efecto en `dbo.RemesasGestionesImpago` (una llamada vale para todos los recibos del cliente; varias del mismo efecto = historial) con lo
+    que ENSEÑABA la pantalla. Tipo test (`ReglaGestionImpago`, pura, todos los textos ahí): canal Llamada/WhatsApp/Correo; resultado
+    NoContesta, LeidoSinRespuesta (no en llamada), HabraSaldo, PagaOtroMedio, PideAplazar, Disconforme, Otro (nota obligatoria). Candidatos
+    trae en cada efecto `Gestion` (la última) y `Gestiones`, y en la raíz `OpcionesGestion` (la pantalla no copia textos).
+  - CONTROL (`ReglaControlImpago`, pura): unidad = CLIENTE; SHA-256 de «empresa|cliente|yyyyMM|impagos-control-v1» (estable el mes, rota
+    cada mes) contra `Remesas.ImpagosControlPorcentaje` (ParametrosUsuario «(defecto)», 0-50, leerlo no crea fila). Si el cliente tiene algún
+    efecto de Llamar o WhatsApp, cae en control y la suma de sus candidatos es < `IMPORTE_GRANDE` (los grandes nunca), esos efectos pasan a
+    `Accion` «Correo» con `GrupoControl` true, `AccionSinControl` y el texto «grupo de control: no llamar ni escribir». Administración LO VE
+    (decisión de Carlos; si alguien llama igualmente, se apunta la gestión). `Total.Control`, `Umbrales.ControlPorcentaje`. La sombra guarda
+    `GrupoControl` y `AccionRecomendada` (la final) si existen las columnas.
+  - Porcentaje: nace al 50 % («empezar alto, sacar conclusiones pronto e ir reduciéndolo»): hasta ~40 recibos de llamar resueltos en cada
+    grupo (abril-mayo de 2027), luego 20 % y fijo al 10 % (ese no se quita nunca: mantiene honesto al modelo).
+  - PENDIENTE (siguiente corte, antes de mediados de enero, que es cuando maduran los recibos de hoy): entrenar, validar y medir «fiable»
+    SOLO con recibos de control o sin gestionar (los de control de los tramos altos, ponderados por la inversa del porcentaje); enseñar en
+    Comparacion la tasa de devolución de control frente a gestionados por tramo (¿llamar sirve?). Las gestiones del 02/12, hechas antes de
+    publicar, NO se apuntaron (Carlos: «se pierden»): excluir a bulto del entrenamiento los recibos de Llamar/WhatsApp de la remesa de ese día.
 - `Scripts/Issue896_RemesasModeloImpagos.sql` (sa; las dos tablas, índices, GRANT y el interruptor a «0»). Sin él: remesas igual, jobs sin hacer nada
   (ELMAH una vez), endpoints 503. Tras lanzarlo hay que entrenar una vez (domingo o POST Entrenar) para que la sombra empiece a apuntar.
 
