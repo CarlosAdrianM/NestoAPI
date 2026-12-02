@@ -350,6 +350,9 @@ namespace NestoAPI.Controllers
         }
 
 
+        /// <summary>El motor de precios (abre su propia conexión); los tests lo sustituyen.</summary>
+        internal Action<PrecioDescuentoProducto> CalcularDescuentoProducto { get; set; } = GestorPrecios.calcularDescuentoProducto;
+
         [HttpGet]
         [ResponseType(typeof(PrecioProductoDTO))]
         [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
@@ -390,13 +393,17 @@ namespace NestoAPI.Controllers
             }
             else
             {
-                GestorPrecios.calcularDescuentoProducto(precio);
+                CalcularDescuentoProducto(precio);
                 AplicarPrecioEspecialQueAcumulaConLaOferta(precio, producto, cliente, contacto, cantidad, cantidadOferta);
             }
 
             datosPrecio.precio = precio.precioCalculado;
             datosPrecio.descuento = precio.descuentoCalculado;
             datosPrecio.aplicarDescuento = precio.aplicarDescuento;
+            // Caso Cazcarra COS/OUM (01/12/26): de dónde sale el descuento que la API pone sola (con la fila que el motor ya ha leído)
+            MotivoDescuentoProducto motivoDescuento = ReglaMotivoDescuento.De(precio, datosPrecio.descuento);
+            datosPrecio.MotivoDescuento = motivoDescuento.Texto;
+            datosPrecio.OrigenDescuento = motivoDescuento.Origen;
 
             return Ok(datosPrecio);
         }

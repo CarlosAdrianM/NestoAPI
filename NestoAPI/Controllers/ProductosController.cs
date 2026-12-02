@@ -346,6 +346,11 @@ namespace NestoAPI.Controllers
             productoDTO.descuento = precio.descuentoCalculado;
 
             PoliticaPreciosOcultos.AplicarNivel(productoDTO, nivelPrecios, producto.PVP ?? 0);
+            // Caso Cazcarra COS/OUM (01/12/26): de dónde sale el descuento que la API pone sola. Después de AplicarNivel: si a quien
+            // pregunta se le tapa el descuento (queda 0), tampoco se le dice de dónde sale.
+            MotivoDescuentoProducto motivoDescuento = ReglaMotivoDescuento.De(precio, productoDTO.descuento);
+            productoDTO.MotivoDescuento = motivoDescuento.Texto;
+            productoDTO.OrigenDescuento = motivoDescuento.Origen;
 
             return Ok(productoDTO);
         }

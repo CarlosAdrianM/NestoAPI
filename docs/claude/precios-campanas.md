@@ -222,3 +222,25 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - `GET …/DescuentosPactados` (todas las filas del cliente, también las de contacto o campaña) y `DELETE …/DescuentosPactados/{numeroOrden}` (solo una fila
   de ESE cliente, 404 si no; rastro con la fila borrada). Crear y borrar: Dirección e Informática (son condiciones comerciales; 403 de usted a los demás);
   leer: además Administración. Cliente de la tienda, 403. Sin script. La tienda no cambia (las filas de cliente no viajan).
+
+### De dónde sale el descuento que la API pone sola: «por Outlet» o «de la campaña X» (01/12/26, hecho el 02/12/26)
+- Caso: un vendedor metió en NestoApp un pedido y a un producto de Cazcarra le salió un 20 % «que yo no le he puesto» y pidió quitarlo. Era correcto:
+  estado 4, el cuadre del Outlet (#643) lo tiene en la categoría secundaria COS/OUM y la fila de `DescuentosProducto` «familia Cazcarra + COS/OUM, 20 %,
+  `Campana` = Outlet, sin cliente» la aplica el motor solo (#467). Nada le decía por qué.
+- El motor (`GestorPrecios.calcularDescuentoProducto`) apunta en `PrecioDescuentoProducto.filaDescuento` la fila que ha dado el descuento FINAL (la última
+  que lo fija, la que ya ha leído: sin consultas nuevas); null si es una muestra (100 %), si gana un precio especial (descuento 0) o si no sale de una fila;
+  con el compuesto de distribuidores, la fila de la campaña. No cambia ningún precio, descuento ni validación.
+- LA REGLA (pura) `ReglaMotivoDescuento` (`Infraestructure/ReglaMotivoDescuento.cs`): descuento 0 o sin fila → nada; fila de una de las tres categorías
+  Outlet (`ReglasOutlet.TODAS`: PEL/OUT, COS/OUM, COS/OUT) o con `Campana` «Outlet» → «Descuento por Outlet» (`Outlet`); otra fila con `Campana` →
+  «Descuento de la campaña {Campana}» (`Campana`); el normal del cliente, la familia o el producto → nada.
+- Contrato (aditivo, PascalCase; null cuando no hay motivo): `MotivoDescuento` (texto de usted listo para enseñar) y `OrigenDescuento` («Outlet»,
+  «Campana» o null) en los DOS endpoints por los que Nesto y NestoApp reciben el descuento sugerido de una línea:
+  - `GET api/PlantillaVentas/CargarPrecio?empresa&cliente&contacto&productoPrecio&cantidad&aplicarDescuento&cantidadOferta` → `PrecioProductoDTO`
+    (plantilla de venta de Nesto, `PlantillaVentaViewModel`; y de NestoApp, `selector-plantilla-venta-detalle.service`). Con la oferta que acumula el precio
+    especial (Novedades 1263) el descuento queda 0 y el motivo null.
+  - `GET api/Productos?empresa&id&cliente&contacto&cantidad` → `ProductoPlantillaDTO` (Nesto al añadir una línea en el detalle del pedido,
+    `ServicioProducto.BuscarProductoDirecto`; NestoApp `linea-venta.service`). Se calcula DESPUÉS de `PoliticaPreciosOcultos.AplicarNivel`: a quien no ve
+    los descuentos (cargo 31) o los precios (30) no se le dice de dónde salen.
+  - `GET api/PlantillaVentas/ComprobarCondiciones` no calcula el descuento (comprueba el que le mandan): sin los campos. El POST/PUT del pedido tampoco.
+- `PlantillaVentasController.CalcularDescuentoProducto` (sustituible en los tests, como en `ProductosController`). Tests: `MotivoDescuentoTests`
+  (regresión `CasoCazcarraCosOum_ElMotorDiceQueEsPorOutlet_YNoCambiaElDescuento`).

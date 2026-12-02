@@ -1281,6 +1281,7 @@
     <Compile Include="Infraestructure\Pagos\ReintentoContabilizacionCobroTPV.cs" />
     <Compile Include="Models\Facturas\FacturarFinDeMesRequestDTO.cs" />
     <Compile Include="Infraestructure\GestorPrecios.cs" />
+    <Compile Include="Infraestructure\ReglaMotivoDescuento.cs" />
     <Compile Include="Infraestructure\CondicionesPrecio\OtrosAparatosNoPuedeLlevarDescuento.cs" />
     <Compile Include="Infraestructure\CondicionesPrecio\RamasonNoPuedeLlevarNingunDescuento.cs" />
     <Compile Include="Infraestructure\CondicionesPrecio\ThuyaNoPuedeLlevarCualquierDescuento.cs" />

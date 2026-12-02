@@ -889,6 +889,7 @@
     <Compile Include="Infrastructure\VigenciaPedidoTiendaTests.cs" />
     <Compile Include="Infrastructure\GestorPreciosCalcularDescuentoProductoTests.cs" />
     <Compile Include="Infrastructure\GestorPreciosCategoriaTests.cs" />
+    <Compile Include="Infrastructure\MotivoDescuentoTests.cs" />
     <Compile Include="Infrastructure\GestorPreciosTests.cs" />
     <Compile Include="Infrastructure\GestorStocksColorStockTests.cs" />
     <Compile Include="Infrastructure\GestorSugerenciasOfertasTests.cs" />

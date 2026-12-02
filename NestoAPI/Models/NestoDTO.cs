@@ -424,6 +424,14 @@ namespace NestoAPI.Models
         public decimal descuento { get; set; }
         public bool aplicarDescuento { get; set; }
         public string motivo { get; set; }
+        /// <summary>
+        /// Caso Cazcarra COS/OUM (01/12/26): de dónde sale el descuento que la API ha puesto sola, de usted y listo para enseñar
+        /// («Descuento por Outlet», «Descuento de la campaña Black Friday»). Null si es el normal del cliente o la familia, o no hay
+        /// (<see cref="Infraestructure.ReglaMotivoDescuento"/>).
+        /// </summary>
+        public string MotivoDescuento { get; set; }
+        /// <summary>Código estable del mismo motivo: «Outlet», «Campana» o null.</summary>
+        public string OrigenDescuento { get; set; }
     }
     public class ProductoPlantillaDTO
     {
@@ -455,6 +463,15 @@ namespace NestoAPI.Models
         /// cliente, porque quien pregunta hace pedidos sin ver descuentos (cargo 31).
         /// </summary>
         public bool descuentoOculto { get; set; }
+
+        /// <summary>
+        /// Caso Cazcarra COS/OUM (01/12/26): de dónde sale el descuento que la API ha puesto sola, de usted y listo para enseñar
+        /// («Descuento por Outlet», «Descuento de la campaña Black Friday»). Null si es el normal del cliente o la familia, o no hay
+        /// (<see cref="Infraestructure.ReglaMotivoDescuento"/>).
+        /// </summary>
+        public string MotivoDescuento { get; set; }
+        /// <summary>Código estable del mismo motivo: «Outlet», «Campana» o null.</summary>
+        public string OrigenDescuento { get; set; }
 
         public int Stock()
         {

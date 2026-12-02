@@ -67,6 +67,7 @@ namespace NestoAPI.Infraestructure
             DescuentosProducto dtoProducto;
 
             datos.descuentoCalculado = 0;
+            datos.filaDescuento = null;
             datos.precioCalculado = (decimal)datos.producto.PVP;
 
             datos.aplicarDescuento = calcularAplicarDescuento(datos.aplicarDescuento, datos.producto.Familia, datos.producto.SubGrupo);
@@ -130,6 +131,7 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null) // && dtoProducto.Descuento > datos.descuentoCalculado)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                 }
 
                 dtoProducto = BuscarDescuentoUnico(db, d => d.Empresa == datos.producto.Empresa && d.Familia == datos.producto.Familia && d.CantidadMínima <= datos.cantidad && d.NºProveedor == null && d.GrupoProducto == datos.producto.Grupo && d.FiltroProducto == null && d.Nº_Cliente == null && d.SubGrupoProducto == null, // #467: las filas con subgrupo son otro nivel
@@ -137,6 +139,7 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null) // && dtoProducto.Descuento > datos.descuentoCalculado)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                 }
 
                 // NestoAPI#467: familia + grupo + subgrupo, donde la categoría del producto es la
@@ -148,6 +151,7 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                 }
 
                 dtoProducto = BuscarDescuentoUnico(db, d => d.Empresa == datos.producto.Empresa && d.Nº_Cliente == datos.cliente && d.Familia == null && d.CantidadMínima <= datos.cantidad && d.NºProveedor == null && d.GrupoProducto == datos.producto.Grupo,
@@ -155,6 +159,7 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null) // && dtoProducto.Descuento > datos.descuentoCalculado)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                 }
                 //select * from descuentosproducto where empresa='1  ' and familia='Lisap     ' and [nº cliente]='15191     ' and nºproveedor is null and grupoproducto is null
                 //select isnull(max(descuento),0) from descuentosproducto where [nº cliente]='15191     ' and empresa='1  ' and familia='Lisap     ' and cantidadmínima<=1 and nºproveedor is null  and grupoproducto is null
@@ -163,6 +168,7 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null)// && dtoProducto.Descuento > datos.descuentoCalculado)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                 }
                 // Descuento por familia con filtro y contacto
                 // Issue #229: el guard d.FiltroProducto != null replica la semántica de SQL (LIKE NULL no
@@ -172,6 +178,7 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null) // && dtoProducto.Descuento > datos.descuentoCalculado)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                 }
                 // Descuento por familia con filtro sin contacto
                 if (dtoProducto == null) // solo entramos si no ha encontrado el descuento con el contacto
@@ -181,6 +188,8 @@ namespace NestoAPI.Infraestructure
                     if (dtoProducto != null) // && dtoProducto.Descuento > datos.descuentoCalculado)
                     {
                         datos.descuentoCalculado = dtoProducto.Descuento;
+                        datos.filaDescuento = dtoProducto;
+                    datos.filaDescuento = dtoProducto;
                     }
                 }
                 //select * from descuentosproducto where empresa='1  ' and familia='Lisap     ' and [nº cliente]='15191     ' and grupoproducto='PEL' and nºproveedor is null
@@ -189,6 +198,7 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null) // && dtoProducto.Descuento > datos.descuentoCalculado)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                 }
 
                 // Distribuidores (Carlos 20/11/26): lo que lleva el cliente SIN la fila de tarifa del producto (su «propio»).
@@ -203,6 +213,7 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null && dtoProducto.Descuento > datos.descuentoCalculado)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                 }
 
                 //select * from descuentosproducto where empresa='1  ' and [nº producto]='29352' and [nº cliente]='15191     ' and nºproveedor is null and familia is null
@@ -211,22 +222,30 @@ namespace NestoAPI.Infraestructure
                 if (dtoProducto != null)// && dtoProducto.Descuento > datos.descuentoCalculado)
                 {
                     datos.descuentoCalculado = dtoProducto.Descuento;
+                    datos.filaDescuento = dtoProducto;
                     propioSinCampana = dtoProducto.Descuento;
                 }
 
                 // Distribuidores: con una campaña marcada (dbo.CampanasAcumulanDistribuidores), la campaña ENCIMA del suyo.
                 // Sin marca, o si no es distribuidor, no cambia nada.
+                decimal antesDeDistribuidor = datos.descuentoCalculado;
                 datos.descuentoCalculado = ConCampanaDeDistribuidor(datos, filaTarifaProducto, propioSinCampana, precioEspecialPropio);
+                if (datos.descuentoCalculado != antesDeDistribuidor)
+                {
+                    datos.filaDescuento = filaTarifaProducto; // compuesto con la campaña: el motivo es la campaña
+                }
 
                 // Carlos 25/04/19: si es material promocional va con el 100% de descuento
                 if (datos.producto.SubGrupo == Constantes.Productos.SUBGRUPO_MUESTRAS)
                 {
                     datos.descuentoCalculado = 1;
+                    datos.filaDescuento = null; // el 100 % es por ser muestra, no por una fila
                 }
 
                 if (datos.precioCalculado < datos.producto.PVP * (1 - datos.descuentoCalculado))
                 {
                     datos.descuentoCalculado = 0;
+                    datos.filaDescuento = null;
                 }
                 else
                 {
@@ -779,6 +798,12 @@ namespace NestoAPI.Infraestructure
         public List<DescuentosProducto> descuentosProducto;
         /// <summary>NestoAPI#889: opcional; el precio y el descuento «sin la campaña» (sus filas de tarifa del producto no cuentan). Null = como siempre.</summary>
         public string campanaExcluida;
+        /// <summary>
+        /// Caso Cazcarra COS/OUM (01/12/26): la fila de DescuentosProducto que ha dado <see cref="descuentoCalculado"/> (la última que lo
+        /// ha fijado, la misma que ya ha leído el motor; null si el descuento no sale de una fila o es 0). Solo para explicarlo
+        /// (<see cref="ReglaMotivoDescuento"/>): no cambia ningún cálculo.
+        /// </summary>
+        public DescuentosProducto filaDescuento;
     }
 
     public class RespuestaValidacion
