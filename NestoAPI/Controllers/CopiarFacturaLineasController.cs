@@ -78,25 +78,8 @@ namespace NestoAPI.Controllers
         /// (<see cref="Infraestructure.Productos.CompletadorCodigosBarras"/>, el mismo que usa Ariadna). Si falla, ELMAH y las líneas sin
         /// códigos: no se deja sin la lista por no poder leerlos.
         /// </summary>
-        internal async Task CompletarCodigos(string empresa, LineasFacturaParaCopiarDTO lineas)
-        {
-            List<LineaFacturaParaCopiarDTO> conProducto = (lineas?.Lineas ?? new List<LineaFacturaParaCopiarDTO>())
-                .Where(l => l != null && !l.EsCuentaContable && !string.IsNullOrWhiteSpace(l.Producto))
-                .ToList();
-            if (completarCodigos == null || conProducto.Count == 0)
-            {
-                return;
-            }
-            try
-            {
-                await completarCodigos(empresa, conProducto).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                Infraestructure.ElmahHelper.Log(new Exception($"[Copiar factura #863] No se han podido leer los códigos de barras de la factura {lineas.Factura}: {ex.Message}", ex));
-                conProducto.ForEach(l => l.CodigosBarras = new List<string>());
-            }
-        }
+        internal Task CompletarCodigos(string empresa, LineasFacturaParaCopiarDTO lineas)
+            => ReglaSeleccionCopiaFactura.CompletarCodigosAsync(completarCodigos, empresa, lineas);
 
         protected override void Dispose(bool disposing)
         {

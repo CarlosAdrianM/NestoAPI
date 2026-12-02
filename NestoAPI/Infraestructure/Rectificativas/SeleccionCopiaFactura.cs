@@ -222,11 +222,41 @@ namespace NestoAPI.Infraestructure.Rectificativas
                     YaAbonada = yaAbonada,
                     QuedanPorAbonar = Math.Max(0, Math.Abs(cantidad) - yaAbonada),
                     Precio = l.Precio ?? 0,
-                    BaseImponible = l.Base_Imponible
+                    BaseImponible = l.Base_Imponible,
+                    PorcentajeIVA = l.PorcentajeIVA,
+                    ImporteIVA = l.ImporteIVA,
+                    ImporteRE = l.ImporteRE
                 });
             }
             resultado.Albaranes = resultado.Lineas.Where(x => x.Albaran.HasValue).Select(x => x.Albaran.Value).Distinct().OrderBy(a => a).ToList();
             return resultado;
+        }
+
+        /// <summary>
+        /// NestoAPI#863: los códigos de barras de cada producto (no de las de cuenta contable), en UNA lectura para todas las líneas. Si
+        /// falla, ELMAH y las líneas sin códigos: no se deja sin la lista por no poder leerlos. Lo usan GET …/CopiarFactura/Lineas y, desde el
+        /// 02/12/26, GET api/EnviosAgencias/{id}/LineasParaAbonar.
+        /// </summary>
+        internal static async System.Threading.Tasks.Task CompletarCodigosAsync(
+            Func<string, IEnumerable<Models.PreparacionAlmacen.IConCodigosBarras>, System.Threading.Tasks.Task> completarCodigos,
+            string empresa, LineasFacturaParaCopiarDTO lineas)
+        {
+            List<LineaFacturaParaCopiarDTO> conProducto = (lineas?.Lineas ?? new List<LineaFacturaParaCopiarDTO>())
+                .Where(l => l != null && !l.EsCuentaContable && !string.IsNullOrWhiteSpace(l.Producto))
+                .ToList();
+            if (completarCodigos == null || conProducto.Count == 0)
+            {
+                return;
+            }
+            try
+            {
+                await completarCodigos(empresa, conProducto).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Copiar factura #863] No se han podido leer los códigos de barras de la factura {lineas.Factura}: {ex.Message}", ex));
+                conProducto.ForEach(l => l.CodigosBarras = new List<string>());
+            }
         }
 
         private static string Nombre(LinPedidoVta linea)

@@ -193,6 +193,11 @@ namespace NestoAPI.Models.Rectificativas
         public decimal QuedanPorAbonar { get; set; }
         public decimal Precio { get; set; }
         public decimal BaseImponible { get; set; }
+        /// <summary>Circuito de devoluciones (02/12/26): el IVA de la línea (aditivo; para el ensayo del abono de un envío).</summary>
+        public decimal PorcentajeIVA { get; set; }
+        public decimal ImporteIVA { get; set; }
+        /// <summary>Circuito de devoluciones (02/12/26): el recargo de equivalencia de la línea (aditivo).</summary>
+        public decimal ImporteRE { get; set; }
     }
 
     /// <summary>NestoAPI#899/#863: una línea de la factura que se copia (o abona) y cuántas unidades.</summary>

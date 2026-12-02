@@ -3025,6 +3025,72 @@ namespace NestoAPI.Controllers
             return RespuestaCircuito(await ServicioAbonos.NoProcedeAbonarAsync(id, peticion, usuario));
         }
 
+        // ========== Circuito de devoluciones, punto 2: abonar escaneando lo que ha vuelto ==========
+
+        private IServicioAbonoEnvioDevuelto servicioAbonoEnvio;
+
+        /// <summary>Circuito de devoluciones: las líneas del envío y su abono (perezoso e inyectable para los tests).</summary>
+        internal IServicioAbonoEnvioDevuelto ServicioAbonoEnvio
+        {
+            get => servicioAbonoEnvio ?? (servicioAbonoEnvio = new ServicioAbonoEnvioDevuelto(new DatosAbonoEnvioDevueltoEF(db),
+                // El MISMO gestor que POST api/PedidosVenta/CopiarFactura y GET …/CopiarFactura/Lineas
+                () => new Infraestructure.Rectificativas.GestorCopiaPedidos(db, new ServicioPedidosVenta(),
+                    new Infraestructure.AlbaranesVenta.ServicioAlbaranesVenta(db), new Infraestructure.Facturas.ServicioFacturas(db)),
+                (envio, usuario) => ServicioReenvios.AbonarAsync(envio, usuario),
+                (empresa, lineas) => Infraestructure.Productos.CompletadorCodigosBarras.Completar(
+                    new Infraestructure.Productos.RepositorioCodigosBarras(db), empresa, lineas)));
+            set => servicioAbonoEnvio = value;
+        }
+
+        /// <summary>
+        /// Circuito de devoluciones (Carlos 02/12/26): lo que salió en ESTE envío y se puede abonar, para escanear en Nesto lo que vuelve en la
+        /// caja. Las facturas de sus líneas (por los pickings del envío; sin ese dato, todo lo servido del pedido, con aviso si hay más
+        /// envíos), cada una con sus líneas en el formato de GET api/PedidosVenta/CopiarFactura/Lineas (lo ya abonado, lo que queda, los
+        /// códigos de barras). Siempre 200 si el envío existe: sin pedido o sin facturar, sin facturas y con Mensaje. Cualquier empleado;
+        /// cliente de la tienda 403; 404 si no existe.
+        /// </summary>
+        [HttpGet]
+        [Authorize]
+        [Route("api/EnviosAgencias/{id:int}/LineasParaAbonar")]
+        [ResponseType(typeof(LineasParaAbonarEnvioDTO))]
+        public async Task<IHttpActionResult> GetLineasParaAbonar(int id)
+        {
+            if (ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return SoloInterno();
+            }
+            return RespuestaCircuito(await ServicioAbonoEnvio.LineasParaAbonarAsync(id));
+        }
+
+        /// <summary>
+        /// Circuito de devoluciones (Carlos 02/12/26): la rectificativa SOLO de lo que ha vuelto en la caja (lo escaneado), por el mismo
+        /// camino que POST api/PedidosVenta/CopiarFactura con Lineas (una por factura, con albarán y factura), y el abono queda apuntado en
+        /// el envío. <c>Ensayo</c> (por defecto true) dice lo que se abonaría sin escribir. La caja tiene que haber vuelto (409
+        /// CAJA_NO_HA_VUELTO) salvo <paramref name="forzar"/> o Forzar en el cuerpo (Almacén y Dirección; si no, 403 FORZAR_SIN_PERMISO),
+        /// que deja rastro. Sin decidir: se apunta «Abonar» en el mismo paso; Reenviar, 409 DECISION_REENVIAR. Almacén, Dirección,
+        /// Informática y Administración (403). 400 LINEAS_INVALIDAS / COPIA_FALLIDA; 404; 409 SIN_PEDIDO / SIN_FACTURA / DECISION_FINAL /
+        /// ABONO_HECHO; 503 SIN_SCRIPT (solo sin ensayo).
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/EnviosAgencias/{id:int}/Abono")]
+        [ResponseType(typeof(AbonoEnvioResultadoDTO))]
+        public async Task<IHttpActionResult> AbonarEnvio(int id, AbonarEnvioDTO peticion, bool forzar = false)
+        {
+            if (ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return SoloInterno();
+            }
+            if (!PermisosDevueltos.PuedeAbonarEnvio(User))
+            {
+                return Content(HttpStatusCode.Forbidden, new { Message = PermisosDevueltos.MENSAJE_ABONAR, Codigo = (string)null });
+            }
+            peticion = peticion ?? new AbonarEnvioDTO();
+            peticion.Forzar = peticion.Forzar || forzar;
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
+            return RespuestaCircuito(await ServicioAbonoEnvio.AbonarAsync(id, peticion, usuario, PermisosDevueltos.PuedeForzarAbono(User)));
+        }
+
         /// <summary>Circuito de devoluciones: 200 con el contenido o { Message, Codigo } con su estado.</summary>
         internal IHttpActionResult RespuestaCircuito<T>(ResultadoCircuito<T> resultado) where T : class
         {
