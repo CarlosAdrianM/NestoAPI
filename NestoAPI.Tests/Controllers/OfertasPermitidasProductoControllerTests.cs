@@ -441,6 +441,9 @@ namespace NestoAPI.Tests.Controllers
         private static string Prohibido(System.Web.Http.IHttpActionResult r) =>
             r is NegotiatedContentResult<string> n && n.StatusCode == HttpStatusCode.Forbidden ? n.Content : null;
 
+        // Carlos 02/12/26 (después): no solo la casilla, TODO el guardado de ofertas es de Compras y Dirección (PermisoOfertas).
+        // El 403 general va antes que el de la casilla, así que quien no puede ya no llega a MENSAJE_SIN_PERMISO_ACUMULABLE.
+
         [TestMethod]
         public async Task Post_SinPermisoYAcumulable_Devuelve403SinGuardar()
         {
@@ -450,63 +453,87 @@ namespace NestoAPI.Tests.Controllers
 
             System.Web.Http.IHttpActionResult r = await controller.PostOfertaPermitidaProducto(dto);
 
-            Assert.AreEqual(OfertasPermitidasProductoController.MENSAJE_SIN_PERMISO_ACUMULABLE, Prohibido(r));
+            Assert.AreEqual(PermisoOfertas.MENSAJE_SIN_PERMISO, Prohibido(r));
             Assert.IsFalse(acumulables.GuardoLaOferta);
             A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
         }
 
         [TestMethod]
-        public async Task Post_SinPermisoYFalseONull_GuardaComoSiempre()
+        public async Task Post_SinPermisoAunqueNoToqueLaCasilla_Devuelve403SinGuardar()
         {
             controller.User = Usuario(null);
             OfertaPermitidaProductoCreateDTO dto = Nueva();
             dto.AcumulaPrecioEspecial = false;
 
-            Assert.IsNotNull(Creada(await controller.PostOfertaPermitidaProducto(dto)), "false en una nueva no cambia nada");
-            Assert.IsNotNull(Creada(await controller.PostOfertaPermitidaProducto(Nueva())), "null tampoco");
+            Assert.AreEqual(PermisoOfertas.MENSAJE_SIN_PERMISO, Prohibido(await controller.PostOfertaPermitidaProducto(dto)));
+            Assert.AreEqual(PermisoOfertas.MENSAJE_SIN_PERMISO, Prohibido(await controller.PostOfertaPermitidaProducto(Nueva())));
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
         }
 
         [TestMethod]
-        public async Task Put_SinPermisoQueCambiaLaMarca_Devuelve403SinGuardar()
-        {
-            controller.User = Usuario("Vendedores");
-            Configurar(Oferta(792, "44724"));
-            _ = acumulables.Marcadas.Add(792);
-            OfertaPermitidaProductoCreateDTO dto = Nueva();
-            dto.AcumulaPrecioEspecial = false;
-
-            Assert.AreEqual(OfertasPermitidasProductoController.MENSAJE_SIN_PERMISO_ACUMULABLE,
-                Prohibido(await controller.PutOfertaPermitidaProducto(792, dto)));
-            Assert.IsFalse(acumulables.GuardoLaOferta);
-            Assert.IsTrue(acumulables.Marcadas.Contains(792), "La marca sigue encendida");
-        }
-
-        [TestMethod]
-        public async Task Put_SinPermisoConElMismoValor_GuardaElResto()
+        public async Task Put_SinPermiso_Devuelve403SinGuardarNiLeerLaMarca()
         {
             controller.User = Usuario("Vendedores");
             Configurar(Oferta(792, "44724"));
             _ = acumulables.Marcadas.Add(792);
             OfertaPermitidaProductoCreateDTO dto = Nueva();
             dto.FechaHasta = DateTime.Today.AddDays(10);
-            dto.AcumulaPrecioEspecial = true;
+            dto.AcumulaPrecioEspecial = true;   // el mismo valor que ya tiene: antes del 02/12/26 se guardaba el resto
 
-            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, dto));
-
-            Assert.IsNotNull(guardada);
-            Assert.IsTrue(acumulables.GuardoLaOferta);
-            Assert.AreEqual(DateTime.Today.AddDays(10), guardada.FechaHasta);
-            Assert.IsTrue(guardada.AcumulaPrecioEspecial);
+            Assert.AreEqual(PermisoOfertas.MENSAJE_SIN_PERMISO, Prohibido(await controller.PutOfertaPermitidaProducto(792, dto)));
+            Assert.AreEqual(PermisoOfertas.MENSAJE_SIN_PERMISO, Prohibido(await controller.PutOfertaPermitidaProducto(792, Nueva())));
+            Assert.IsFalse(acumulables.GuardoLaOferta);
+            Assert.AreEqual(0, acumulables.Lecturas);
+            Assert.IsTrue(acumulables.Marcadas.Contains(792), "La marca sigue encendida");
         }
 
         [TestMethod]
-        public async Task Put_SinPermisoYSinElCampo_GuardaComoSiempre()
+        public async Task Delete_SinPermiso_Devuelve403SinBorrar()
         {
             controller.User = Usuario("Vendedores");
             Configurar(Oferta(792, "44724"));
 
-            Assert.IsNotNull(Creada(await controller.PutOfertaPermitidaProducto(792, Nueva())));
-            Assert.AreEqual(0, acumulables.Lecturas, "Con null ni siquiera se lee la marca");
+            Assert.AreEqual(PermisoOfertas.MENSAJE_SIN_PERMISO, Prohibido(await controller.DeleteOfertaPermitidaProducto(792)));
+            A.CallTo(() => fakeOfertas.Remove(A<OfertaPermitida>._)).MustNotHaveHappened();
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Delete_Compras_Borra()
+        {
+            Configurar(Oferta(792, "44724"));
+
+            Assert.IsInstanceOfType(await controller.DeleteOfertaPermitidaProducto(792), typeof(OkResult));
+            A.CallTo(() => db.SaveChangesAsync()).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void GetPuedeGuardar_SoloComprasDireccionEInformatica()
+        {
+            bool Puede(string grupo)
+            {
+                controller.User = Usuario(grupo);
+                return ((OkNegotiatedContentResult<bool>)controller.GetPuedeGuardar()).Content;
+            }
+
+            Assert.IsTrue(Puede(Constantes.GruposSeguridad.COMPRAS));
+            Assert.IsTrue(Puede(Constantes.GruposSeguridad.DIRECCION));
+            Assert.IsTrue(Puede(Constantes.GruposSeguridad.INFORMATICA));
+            Assert.IsFalse(Puede("Vendedores"));
+            Assert.IsFalse(Puede("Administración"));
+            Assert.IsFalse(Puede(null));
+            controller.User = null;
+            Assert.IsFalse(((OkNegotiatedContentResult<bool>)controller.GetPuedeGuardar()).Content);
+        }
+
+        [TestMethod]
+        public void PuedeMarcarAcumulable_EsLaMismaReglaQueGuardar()
+        {
+            foreach (string grupo in new[] { Constantes.GruposSeguridad.COMPRAS, Constantes.GruposSeguridad.DIRECCION, "Vendedores", null })
+            {
+                ClaimsPrincipal usuario = Usuario(grupo);
+                Assert.AreEqual(PermisoOfertas.PuedeGuardar(usuario), OfertasPermitidasProductoController.PuedeMarcarAcumulable(usuario), grupo);
+            }
         }
 
         [TestMethod]

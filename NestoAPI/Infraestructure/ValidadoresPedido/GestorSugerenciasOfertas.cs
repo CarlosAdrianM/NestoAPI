@@ -184,13 +184,17 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 {
                     sugerencias.AddRange(SugerirDescuentoNoAplicado(pedido, oferta, alcanzado, lineasOferta, precioBase, unidades, validar));
                 }
-                if (siguiente != null && unidades * 2 >= siguiente.CantidadMinima)
-                {
-                    int falta = siguiente.CantidadMinima - unidades;
-                    string productoSugerido = lineasOferta
+                // Sugerencia 1567: se propone ampliar el de más unidades que NO esté nulo (si todos lo están, no se propone).
+                string productoSugerido = siguiente != null && unidades * 2 >= siguiente.CantidadMinima
+                    ? lineasOferta
                         .GroupBy(l => l.Producto.Trim())
                         .OrderByDescending(g => g.Sum(l => l.Cantidad))
-                        .First().Key;
+                        .Select(g => g.Key)
+                        .FirstOrDefault(p => !EsProductoNulo(servicio, p))
+                    : null;
+                if (productoSugerido != null)
+                {
+                    int falta = siguiente.CantidadMinima - unidades;
                     int actualDelProducto = lineasOferta.Where(l => l.Producto.Trim() == productoSugerido).Sum(l => l.Cantidad);
                     sugerencias.Add(new SugerenciaOfertaDTO
                     {
@@ -327,6 +331,11 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 {
                     continue;
                 }
+                // Sugerencia 1567: la fila de 2021 del 40144 (nulo) seguía ofreciéndose, alcanzada o «le faltan X €».
+                if (EsProductoNulo(servicio, producto))
+                {
+                    continue;
+                }
 
                 RegaloImportePedido alcanzado = porProducto
                     .Where(r => importe >= r.ImportePedido)
@@ -375,6 +384,15 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             }
             return sugerencias;
         }
+
+        /// <summary>
+        /// Sugerencia 1567 (Carlos 02/12/26): «Las ofertas de productos nulos no deberían mostrarse». Un producto NULO (Productos.Estado
+        /// &lt; 0) no se sugiere ni de regalo ni para pedir más unidades. Lee por <see cref="IServicioPrecios.BuscarProducto"/>, que en
+        /// <see cref="Calcular"/> va envuelto en la caché de la petición (<see cref="ServicioPreciosCacheado"/>): son los mismos
+        /// productos que ya lee la validación o el stock del regalo, así que no añade lecturas. Producto que no existe: no se toca.
+        /// </summary>
+        internal static bool EsProductoNulo(IServicioPrecios servicio, string producto)
+            => !string.IsNullOrWhiteSpace(producto) && servicio?.BuscarProducto(producto.Trim())?.Estado < 0;
 
         // #528: mismo stock que ValidadorRegaloSinStock (almacén de la línea o todas las sedes según el modo;
         // NestoAPI#649: una muestra de un pedido por ruta, solo Algete),
@@ -430,6 +448,10 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             }
 
             Producto producto = servicio.BuscarProducto(numeroProducto);
+            if (producto?.Estado < 0)
+            {
+                return null; // Sugerencia 1567: ni más unidades ni las de regalo de un producto nulo
+            }
             List<OfertaPermitida> ofertas = servicio.BuscarOfertasPermitidas(numeroProducto) ?? new List<OfertaPermitida>();
             List<OfertaPermitida> delCliente = ofertas
                 .Where(o => (o.Cliente == null || o.Cliente.Trim() == pedido.cliente?.Trim())

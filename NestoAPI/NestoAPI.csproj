@@ -1246,6 +1246,7 @@
     <Compile Include="Infraestructure\Facturas\IGeneradorPdfFacturas.cs" />
     <Compile Include="Infraestructure\Facturas\DocumentoFacturaDetalle.cs" />
     <Compile Include="Infraestructure\Facturas\DocumentoNoDescargable.cs" />
+    <Compile Include="Infraestructure\Facturas\ReglaDesvioLineasFactura.cs" />
     <Compile Include="Infraestructure\Facturas\ImpresionDocumentosServidor.cs" />
     <Compile Include="Infraestructure\Facturas\ImpresoraDocumentosPdfium.cs" />
     <Compile Include="Infraestructure\Facturas\ReglaImpresionDocumentos.cs" />
@@ -1510,6 +1511,7 @@
     <Compile Include="Infraestructure\PedidosVenta\IServicioPedidosVenta.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ServicioPedidosVenta.cs" />
     <Compile Include="Infraestructure\HangfireAuthorizationFilter.cs" />
+    <Compile Include="Infraestructure\PermisoOfertas.cs" />
     <Compile Include="Infraestructure\PrincipalExtensions.cs" />
     <Compile Include="Controllers\IndicadoresStockController.cs" />
     <Compile Include="Infraestructure\IndicadoresStock\CalculadoraIndicadoresStock.cs" />

@@ -2447,7 +2447,7 @@ namespace NestoAPI.Infraestructure.Facturas
                 .Sum(l => l.Total) ?? 0;
 
             var infoRecalculo = new StringBuilder();
-            infoRecalculo.AppendLine($"=== AUTO-FIX: Recálculo de líneas pedido {pedido.Empresa}/{pedido.Número} ===");
+            infoRecalculo.AppendLine($"Recálculo de líneas del pedido {pedido.Empresa}/{pedido.Número} antes de facturar");
             infoRecalculo.AppendLine($"Fecha/Hora: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             if (!string.IsNullOrWhiteSpace(usuario))
             {
@@ -2465,19 +2465,21 @@ namespace NestoAPI.Infraestructure.Facturas
             // pero SÍ lee Total para el check de cuadre (tolerancia 0,02). Por eso el
             // UPDATE conserva las cuatro columnas en el WHERE y el diagnóstico imprime
             // solo aquellas con drift real, omitiendo el ruido de "Dif 0,0000".
-            var diferenciasPorLinea = await LeerDiferenciasLineasAsync(db, pedido.Empresa, pedido.Número).ConfigureAwait(false);
-            if (diferenciasPorLinea.Any())
+            //
+            // Carlos 02/12/26: la foto trae TODAS las líneas que se facturan (cambien o no) y ReglaDesvioLineasFactura
+            // clasifica el desvío: COSMÉTICO (solo decimales del Total/IVA/RE de línea sin mover la suma redondeada de ningún
+            // tipo de IVA; varios al día, el Total guardado con 2 decimales) va solo a la traza; REAL, a ELMAH.
+            var lineasRecalculadas = await LeerLineasRecalculadasAsync(db, pedido.Empresa, pedido.Número).ConfigureAwait(false);
+            var desvio = ReglaDesvioLineasFactura.Clasificar(lineasRecalculadas);
+            if (desvio.LineasQueCambian.Any())
             {
-                infoRecalculo.AppendLine("  DIFERENCIAS DETECTADAS POR LÍNEA:");
-                foreach (var d in diferenciasPorLinea)
+                infoRecalculo.AppendLine(desvio.Tipo == TipoDesvioLineasFactura.Real
+                    ? "  Por qué se apunta: " + string.Join("; ", desvio.Motivos)
+                    : "  Solo decimales del total, el IVA o el RE de alguna línea: no cambia nada de lo que se factura.");
+                infoRecalculo.AppendLine("  LÍNEAS QUE CAMBIAN:");
+                foreach (var detalle in ReglaDesvioLineasFactura.DetallePorLinea(desvio))
                 {
-                    var partes = new List<string>();
-                    AppendDriftLog(partes, "BI",   d.BaseImponibleActual, d.BaseImponibleNueva);
-                    AppendDriftLog(partes, "Dto",  d.ImporteDtoActual,    d.ImporteDtoNuevo);
-                    AppendDriftLog(partes, "%IVA", d.PorcentajeIVAActual, d.PorcentajeIVANuevo);
-                    AppendDriftLog(partes, "IVA",  d.ImporteIVAActual,    d.ImporteIVANuevo);
-                    AppendDriftLog(partes, "Tot",  d.TotalActual,         d.TotalNuevo);
-                    infoRecalculo.AppendLine($"    Nº Orden {d.NumeroOrden} [{d.Producto?.Trim()}]: " + string.Join(" | ", partes));
+                    infoRecalculo.AppendLine("    " + detalle);
                 }
                 infoRecalculo.AppendLine();
             }
@@ -2627,8 +2629,15 @@ namespace NestoAPI.Infraestructure.Facturas
 
                 System.Diagnostics.Debug.WriteLine(infoRecalculo.ToString());
 
-                // Registrar en ELMAH para trazabilidad
-                RegistrarAutoFixEnElmah(pedido, infoRecalculo.ToString(), usuario, usuarioAutenticado);
+                // Carlos 02/12/26: a ELMAH solo el desvío REAL; el cosmético se queda en la traza.
+                if (desvio.Tipo == TipoDesvioLineasFactura.Real)
+                {
+                    RegistrarRecalculoEnElmah(pedido, desvio, infoRecalculo.ToString(), usuario, usuarioAutenticado);
+                }
+                else
+                {
+                    System.Diagnostics.Trace.WriteLine($"[Recálculo de líneas] Pedido {pedido.Empresa?.Trim()}/{pedido.Número}: {filasAfectadas} línea(s) con solo decimales del total, el IVA o el RE; no se apunta en ELMAH.");
+                }
             }
             else
             {
@@ -2638,41 +2647,13 @@ namespace NestoAPI.Infraestructure.Facturas
             return huboCambios;
         }
 
-        // Solo añade la columna al log si el drift es relevante (>0.00005 redondeado a 4
-        // decimales). Si actual y nuevo coinciden, se omite para no ensuciar el mensaje.
-        private static void AppendDriftLog(List<string> partes, string etiqueta, decimal actual, decimal nuevo)
-        {
-            decimal diferencia = nuevo - actual;
-            if (Math.Abs(diferencia) < 0.00005m)
-            {
-                return;
-            }
-            partes.Add($"{etiqueta} {actual:N4}→{nuevo:N4} (Dif {diferencia:+0.0000;-0.0000;0.0000})");
-        }
-
-        // NestoAPI#171: DTO local para capturar qué líneas y qué columnas van a cambiar
-        // antes de lanzar el UPDATE, para que el log de ELMAH describa el desajuste.
-        internal class LineaDiagnosticoAutoFix
-        {
-            public int NumeroOrden { get; set; }
-            public string Producto { get; set; }
-            public decimal BaseImponibleActual { get; set; }
-            public decimal BaseImponibleNueva { get; set; }
-            public decimal ImporteDtoActual { get; set; }
-            public decimal ImporteDtoNuevo { get; set; }
-            public decimal ImporteIVAActual { get; set; }
-            public decimal ImporteIVANuevo { get; set; }
-            public decimal TotalActual { get; set; }
-            public decimal TotalNuevo { get; set; }
-            public decimal PorcentajeIVAActual { get; set; }
-            public decimal PorcentajeIVANuevo { get; set; }
-        }
-
-        private async Task<List<LineaDiagnosticoAutoFix>> LeerDiferenciasLineasAsync(NVEntities db, string empresa, int numero)
+        private async Task<List<LineaRecalculadaFactura>> LeerLineasRecalculadasAsync(NVEntities db, string empresa, int numero)
         {
             // Misma fórmula que el UPDATE de RecalcularLineasPedido. Se duplica a
             // propósito en modo SELECT para no interferir con la transacción: solo
             // queremos una foto de lo que va a cambiar, no modificar nada todavía.
+            // Carlos 02/12/26: TODAS las líneas que se facturan, no solo las que cambian: ReglaDesvioLineasFactura
+            // necesita la suma de los Total por (%IVA, %RE) para saber si el desvío es solo cosmético.
             const string sql = @"
                 ;WITH BaseCalculada AS (
                     SELECT
@@ -2707,29 +2688,25 @@ namespace NestoAPI.Infraestructure.Facturas
                     CAST(bc.NuevaBI AS decimal(18,4)) AS BaseImponibleNueva,
                     CAST(l.ImporteDto AS decimal(18,4)) AS ImporteDtoActual,
                     CAST(bc.NuevoImporteDto AS decimal(18,4)) AS ImporteDtoNuevo,
+                    CAST(l.PorcentajeIVA AS decimal(18,4)) AS PorcentajeIVAActual,
+                    CAST(bc.NuevoPorcentajeIVA AS decimal(18,4)) AS PorcentajeIVANuevo,
+                    CAST(l.PorcentajeRE AS decimal(18,4)) AS PorcentajeREActual,
+                    CAST(bc.NuevoPorcentajeRE AS decimal(18,4)) AS PorcentajeRENuevo,
                     CAST(l.ImporteIVA AS decimal(18,4)) AS ImporteIVAActual,
                     CAST(bc.NuevaBI * bc.NuevoPorcentajeIVA / 100.0 AS decimal(18,4)) AS ImporteIVANuevo,
+                    CAST(l.ImporteRE AS decimal(18,4)) AS ImporteREActual,
+                    CAST(bc.NuevaBI * bc.NuevoPorcentajeRE AS decimal(18,4)) AS ImporteRENuevo,
                     CAST(l.Total AS decimal(18,4)) AS TotalActual,
-                    CAST(bc.NuevaBI + (bc.NuevaBI * bc.NuevoPorcentajeIVA / 100.0) + (bc.NuevaBI * bc.NuevoPorcentajeRE) AS decimal(18,4)) AS TotalNuevo,
-                    CAST(l.PorcentajeIVA AS decimal(18,4)) AS PorcentajeIVAActual,
-                    CAST(bc.NuevoPorcentajeIVA AS decimal(18,4)) AS PorcentajeIVANuevo
+                    CAST(bc.NuevaBI + (bc.NuevaBI * bc.NuevoPorcentajeIVA / 100.0) + (bc.NuevaBI * bc.NuevoPorcentajeRE) AS decimal(18,4)) AS TotalNuevo
                 FROM LinPedidoVta l
                 INNER JOIN BaseCalculada bc ON l.[Nº Orden] = bc.[Nº Orden]
                 WHERE l.Empresa = @empresa
                   AND l.Número = @numero
                   AND l.Estado BETWEEN -1 AND 2
-                  AND (
-                      ABS(l.[Base Imponible] - bc.NuevaBI) > 0.0001
-                      OR ABS(l.ImporteDto - bc.NuevoImporteDto) > 0.0001
-                      OR ABS(l.PorcentajeIVA - bc.NuevoPorcentajeIVA) > 0.0001
-                      OR ABS(l.PorcentajeRE - bc.NuevoPorcentajeRE) > 0.0001
-                      OR ABS(l.ImporteIVA - (bc.NuevaBI * bc.NuevoPorcentajeIVA / 100.0)) > 0.0001
-                      OR ABS(l.Total - (bc.NuevaBI + (bc.NuevaBI * bc.NuevoPorcentajeIVA / 100.0) + (bc.NuevaBI * bc.NuevoPorcentajeRE))) > 0.0001
-                  )
                 ORDER BY l.[Nº Orden]";
 
             return await db.Database
-                .SqlQuery<LineaDiagnosticoAutoFix>(sql,
+                .SqlQuery<LineaRecalculadaFactura>(sql,
                     new SqlParameter("@empresa", empresa),
                     new SqlParameter("@numero", numero))
                 .ToListAsync()
@@ -2737,26 +2714,25 @@ namespace NestoAPI.Infraestructure.Facturas
         }
 
         /// <summary>
-        /// Registra en ELMAH que se realizó un auto-fix de descuadre.
-        /// Esto es informativo para trazabilidad, no un error crítico.
+        /// Apunta en ELMAH un recálculo de líneas antes de facturar con desvío REAL (<see cref="ReglaDesvioLineasFactura"/>).
+        /// Es informativo para trazabilidad: no hubo error ni reintento (el recálculo es preventivo, antes del SP).
+        /// Carlos 02/12/26: antes decía «Se detectó un error de descuadre… se reintentó la factura», que era falso.
         /// </summary>
         /// <param name="usuario">Usuario que se mandó al SP (parámetro de negocio, puede venir del cuerpo del request).</param>
         /// <param name="usuarioAutenticado">Identidad autenticada del request. Si se proporciona, se usa para el campo User
         /// del registro de ELMAH (no es spoofeable). Si es null, se cae a HttpContext.Current.User?.Identity?.Name.</param>
-        private void RegistrarAutoFixEnElmah(CabPedidoVta pedido, string detallesRecalculo, string usuario = null, string usuarioAutenticado = null)
+        private void RegistrarRecalculoEnElmah(CabPedidoVta pedido, DesvioLineasFactura desvio, string detallesRecalculo, string usuario = null, string usuarioAutenticado = null)
         {
             try
             {
                 var mensajeCompleto = new StringBuilder();
-                mensajeCompleto.AppendLine($"AUTO-FIX DE DESCUADRE APLICADO - Pedido {pedido.Empresa}/{pedido.Número}");
+                mensajeCompleto.AppendLine(ReglaDesvioLineasFactura.Titulo(pedido.Empresa, pedido.Número, desvio));
                 if (!string.IsNullOrWhiteSpace(usuario))
                 {
                     mensajeCompleto.AppendLine($"Usuario: {usuario}");
                 }
                 mensajeCompleto.AppendLine();
-                mensajeCompleto.AppendLine("Se detectó un error de descuadre durante la facturación.");
-                mensajeCompleto.AppendLine("Se recalcularon automáticamente las líneas del pedido y se reintentó la factura.");
-                mensajeCompleto.AppendLine("El usuario NO vio ningún error.");
+                mensajeCompleto.AppendLine("Antes de crear la factura se recalculan las líneas del pedido con la misma fórmula que el procedimiento de facturar y se guardan así; la factura sale con ellas.");
                 mensajeCompleto.AppendLine();
                 mensajeCompleto.AppendLine(detallesRecalculo);
 
@@ -2765,7 +2741,8 @@ namespace NestoAPI.Infraestructure.Facturas
                 excepcionInfo.Data["Empresa"] = pedido.Empresa;
                 excepcionInfo.Data["Cliente"] = pedido.Nº_Cliente;
                 excepcionInfo.Data["Usuario"] = usuario ?? "(desconocido)";
-                excepcionInfo.Data["TipoError"] = "AUTO_FIX_DESCUADRE";
+                excepcionInfo.Data["TipoError"] = "AUTO_FIX_DESCUADRE"; // el mismo de siempre, para las búsquedas en ELMAH
+                excepcionInfo.Data["Desvio"] = desvio?.Tipo.ToString();
                 excepcionInfo.Data["ModoRedondeo"] = RoundingHelper.UsarAwayFromZero ? "AwayFromZero" : "ToEven";
 
                 // Construimos el Error a mano para poder forzar User con la identidad
@@ -2786,12 +2763,12 @@ namespace NestoAPI.Infraestructure.Facturas
                 // pierde (o revienta) justo en el diagnóstico que más falta hace.
                 ElmahHelper.SinTransaccion(() => ErrorLog.GetDefault(httpContext)?.Log(error));
 
-                System.Diagnostics.Debug.WriteLine($"[ELMAH] Registrado auto-fix para pedido {pedido.Número}");
+                System.Diagnostics.Debug.WriteLine($"[ELMAH] Registrado recálculo de líneas para pedido {pedido.Número}");
             }
             catch (Exception ex)
             {
                 // Si falla el registro en ELMAH, no interrumpir el flujo
-                System.Diagnostics.Debug.WriteLine($"[ELMAH] Error al registrar auto-fix: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"[ELMAH] Error al registrar el recálculo de líneas: {ex.Message}");
             }
         }
     }

@@ -288,6 +288,68 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual(0, GestorSugerenciasOfertas.Calcular(Pedido(Linea("SINOF", 17, 10)), servicio, Deniega).Count);
         }
 
+        // ===== Sugerencia 1567 (Carlos 02/12/26): «Las ofertas de productos nulos no deberían mostrarse» =====
+        // Caso real: en la plantilla salía «El pedido supera los 120,00 €: le corresponde 1 unidad del producto 40144 de regalo.»
+        // con el 40144 NULO (Estado = -1): la fila Id 1 de RegaloImportePedido (sin fechas, de 2021) seguía vigente.
+
+        private void Producto40144(short estado)
+        {
+            A.CallTo(() => servicio.BuscarProducto("40144")).Returns(new Producto { Número = "40144", Nombre = "REGALO", Estado = estado, PVP = 5 });
+        }
+
+        [TestMethod]
+        public void RegaloPorImporte_ProductoNulo_NoSeSugiereNiAlcanzadoNiCercano()
+        {
+            Producto40144(-1);
+            ConRegalo("40144", 120, 1);
+
+            Assert.AreEqual(0, GestorSugerenciasOfertas.Calcular(Pedido(Linea("SINOF", 13, 10)), servicio, Acepta).Count, "130 € supera los 120 €");
+            Assert.AreEqual(0, GestorSugerenciasOfertas.Calcular(Pedido(Linea("SINOF", 10, 10)), servicio, Deniega).Count, "100 €: le faltarían 20 €");
+        }
+
+        [TestMethod]
+        public void RegaloPorImporte_MismoRegaloConProductoEnEstado0_SiSeSugiere()
+        {
+            Producto40144(0);
+            ConRegalo("40144", 120, 1);
+
+            SugerenciaOfertaDTO alcanzado = GestorSugerenciasOfertas.Calcular(Pedido(Linea("SINOF", 13, 10)), servicio, Acepta).Single();
+            Assert.AreEqual(GestorSugerenciasOfertas.TIPO_REGALO_NO_APLICADO, alcanzado.Tipo);
+            Assert.AreEqual("El pedido supera los 120,00 €: le corresponde 1 unidad del producto 40144 de regalo.", alcanzado.Texto);
+            Assert.AreEqual(GestorSugerenciasOfertas.TIPO_AMPLIAR_IMPORTE,
+                GestorSugerenciasOfertas.Calcular(Pedido(Linea("SINOF", 10, 10)), servicio, Deniega).Single().Tipo);
+        }
+
+        [TestMethod]
+        public void RegaloPorImporte_UnoNuloYOtroNo_SoloSaleElQueNoEsNulo()
+        {
+            Producto40144(-1);
+            ConRegalo("40144", 120, 1);
+            ConRegalo("REG1", 120, 1);
+
+            Assert.AreEqual("REG1", GestorSugerenciasOfertas.Calcular(Pedido(Linea("SINOF", 13, 10)), servicio, Acepta).Single().Producto);
+        }
+
+        [TestMethod]
+        public void NMasM_ProductoNulo_NoSeSugiereNiElRegaloNiAmpliar()
+        {
+            A.CallTo(() => servicio.BuscarProducto("38093")).Returns(new Producto { Número = "38093", Nombre = "CHAMPU HIDRATANTE", Familia = "DeMarca", PVP = 10, Aplicar_Dto = true, Estado = -1 });
+
+            Assert.AreEqual(0, GestorSugerenciasOfertas.Calcular(Pedido(Linea("38093", 6, 10)), servicio, Acepta).Count);
+            Assert.AreEqual(0, GestorSugerenciasOfertas.Calcular(Pedido(Linea("38093", 4, 10)), servicio, Acepta).Count);
+        }
+
+        [TestMethod]
+        public void EsProductoNulo_SoloConEstadoNegativo()
+        {
+            Producto40144(-1);
+            Assert.IsTrue(GestorSugerenciasOfertas.EsProductoNulo(servicio, "40144 "));
+            Producto40144(0);
+            Assert.IsFalse(GestorSugerenciasOfertas.EsProductoNulo(servicio, "40144"));
+            Assert.IsFalse(GestorSugerenciasOfertas.EsProductoNulo(servicio, "NOEXISTE"), "Sin ficha no se toca");
+            Assert.IsFalse(GestorSugerenciasOfertas.EsProductoNulo(servicio, null));
+        }
+
         [TestMethod]
         public void RegaloPorImporte_FaltaPocoYSaleSegunVayaEntrando_MiraElStockDeSuAlmacen()
         {
