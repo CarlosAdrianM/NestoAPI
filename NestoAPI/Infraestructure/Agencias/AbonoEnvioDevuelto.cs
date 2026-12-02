@@ -449,12 +449,17 @@ namespace NestoAPI.Infraestructure.Agencias
                 .Select(e => e.Numero).OrderBy(n => n).ToListAsync();
 
         public Task AnotarHistoriaAsync(int envio, string campo, string valorAnterior, string observaciones, string usuario)
+            => HistoriaEnvios.AnotarAsync(db, envio, campo, valorAnterior, observaciones, usuario);
+    }
+
+    /// <summary>Una línea suelta en EnviosHistoria, por SQL (los apuntes del circuito de devoluciones que no van con otra escritura).</summary>
+    internal static class HistoriaEnvios
+    {
+        internal static Task AnotarAsync(NVEntities db, int envio, string campo, string valorAnterior, string observaciones, string usuario)
             => db.Database.ExecuteSqlCommandAsync(
                 "INSERT INTO dbo.EnviosHistoria (NumeroEnvio, Campo, ValorAnterior, Observaciones, Usuario, FechaModificacion) VALUES (@p0, @p1, @p2, @p3, @p4, GETDATE())",
-                envio, Recortar(campo, 50) ?? string.Empty, Recortar(valorAnterior, 50) ?? string.Empty, observaciones ?? string.Empty,
-                Recortar(string.IsNullOrWhiteSpace(usuario) ? "NestoAPI" : usuario, 50));
-
-        private static string Recortar(string texto, int largo) => ReglasAbonoEnvio.Recortar(texto, largo);
+                envio, ReglasAbonoEnvio.Recortar(campo, 50) ?? string.Empty, ReglasAbonoEnvio.Recortar(valorAnterior, 50) ?? string.Empty,
+                observaciones ?? string.Empty, ReglasAbonoEnvio.Recortar(string.IsNullOrWhiteSpace(usuario) ? "NestoAPI" : usuario, 50));
     }
 
     public interface IServicioAbonoEnvioDevuelto

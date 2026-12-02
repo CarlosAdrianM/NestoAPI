@@ -203,6 +203,12 @@ namespace NestoAPI.Infraestructure.Agencias
         public bool AbonoNoProcede { get; set; }
         public string MotivoAbono { get; set; }
         /// <summary>
+        /// Circuito de devoluciones (02/12/26): se puede cambiar lo decidido (POST/PUT …/{id}/CambiarDecision): Abonar o Reenviar (con el
+        /// reenvío aún pendiente), la caja sin volver y sin abono hecho (<see cref="ReglasCambioDecision.PuedeCambiar(EnvioDevueltoDTO)"/>).
+        /// Siempre false sin el script Issue1552b.
+        /// </summary>
+        public bool PuedeCambiarDecision => ReglasCambioDecision.PuedeCambiar(this);
+        /// <summary>
         /// Interno (no va en el JSON): la tabla de abonos está, así que «Abonar» solo está resuelto si consta el abono. Sin ella, como
         /// antes (la caja ha vuelto basta).
         /// </summary>
@@ -277,6 +283,20 @@ namespace NestoAPI.Infraestructure.Agencias
         /// deja constancia en la historia del viejo. Si no, no toca nada.
         /// </summary>
         Task<ResultadoAnulacionReenvio> AnularPorEntregaAsync(int envioOrigen, int envioNuevo, string usuario, string observaciones);
+        /// <summary>
+        /// Circuito de devoluciones (02/12/26), «Cambiar decisión»: lo mismo que <see cref="AnularPorEntregaAsync"/> (borra el reenvío y su
+        /// historia en una transacción) pero SOLO si el reenvío sigue PENDIENTE (Estado &lt; 0: sin etiqueta ni salido) y la fila pasa a
+        /// <paramref name="decisionNueva"/> (Abonar, con EnvioAnulado = el reenvío y quién y cuándo de ahora) o se borra (SinDecidir). La
+        /// historia del viejo lleva Campo «Decision» y ValorAnterior «Reenviar». Si no, no toca nada.
+        /// </summary>
+        Task<ResultadoAnulacionReenvio> AnularReenvioPorCambioAsync(int envioOrigen, int envioNuevo, string decisionNueva, string usuario, string observaciones);
+        /// <summary>Circuito de devoluciones: borra la fila si sigue con <paramref name="decisionActual"/> (vuelve a «SinDecidir») y deja la historia. False si ya no estaba.</summary>
+        Task<bool> QuitarDecisionAsync(int envioOrigen, string decisionActual, string usuario, string observaciones);
+        /// <summary>
+        /// Circuito de devoluciones: pasa a Reenviar (con su envío nuevo y sus datos) la fila que sigue con <paramref name="decisionAnterior"/>.
+        /// Va dentro de la transacción de Reenviar. False si ya no estaba con esa decisión.
+        /// </summary>
+        Task<bool> SustituirPorReenvioAsync(RegistroReenvioEnvio registro, string decisionAnterior);
     }
 
     public class RepositorioReenviosEnvio : IRepositorioReenviosEnvio
@@ -345,17 +365,37 @@ namespace NestoAPI.Infraestructure.Agencias
         /// <summary>El Campo de la fila de EnviosHistoria que deja la anulación en el envío viejo (ValorAnterior = el reenvío).</summary>
         public const string CAMPO_HISTORIA = "Reenvio";
 
-        public async Task<ResultadoAnulacionReenvio> AnularPorEntregaAsync(int envioOrigen, int envioNuevo, string usuario, string observaciones)
+        /// <summary>Circuito de devoluciones: el Campo de la línea de EnviosHistoria de un cambio de decisión (ValorAnterior = la de antes).</summary>
+        public const string CAMPO_HISTORIA_DECISION = "Decision";
+
+        public Task<ResultadoAnulacionReenvio> AnularPorEntregaAsync(int envioOrigen, int envioNuevo, string usuario, string observaciones)
+            // Como siempre: el reenvío sin tramitar (Estado < 1); la fila, a EntregadoPorLaAgencia sin tocar quién ni cuándo.
+            => AnularReenvioAsync(envioOrigen, envioNuevo, DecisionesReenvio.ENTREGADO_POR_LA_AGENCIA, Constantes.Agencias.ESTADO_TRAMITADO,
+                $"UPDATE dbo.{TABLA} SET Decision = @p3, EnvioAnulado = @p1, EnvioNuevo = NULL WHERE EnvioOrigen = @p0; ",
+                CAMPO_HISTORIA, envioNuevo.ToString(CultureInfo.InvariantCulture), usuario, observaciones);
+
+        public Task<ResultadoAnulacionReenvio> AnularReenvioPorCambioAsync(int envioOrigen, int envioNuevo, string decisionNueva, string usuario, string observaciones)
+        {
+            // Solo un reenvío aún PENDIENTE (Estado < 0): en curso ya tiene la etiqueta impresa.
+            string cambio = decisionNueva == DecisionesReenvio.SIN_DECIDIR
+                ? $"DELETE FROM dbo.{TABLA} WHERE EnvioOrigen = @p0; "
+                : $"UPDATE dbo.{TABLA} SET Decision = @p3, EnvioAnulado = @p1, EnvioNuevo = NULL, Usuario = @p7, Fecha = GETDATE() WHERE EnvioOrigen = @p0; ";
+            return AnularReenvioAsync(envioOrigen, envioNuevo, decisionNueva, Constantes.Agencias.ESTADO_EN_CURSO, cambio,
+                CAMPO_HISTORIA_DECISION, DecisionesReenvio.REENVIAR, usuario, observaciones);
+        }
+
+        private async Task<ResultadoAnulacionReenvio> AnularReenvioAsync(int envioOrigen, int envioNuevo, string decisionNueva, int estadoTope,
+            string cambioFila, string campoHistoria, string valorAnterior, string usuario, string observaciones)
         {
             // Todo o nada, en un solo lote: la FK de EnvioNuevo obliga a soltarlo antes de borrar el envío, y el borrado solo
-            // vale si el envío nuevo sigue sin etiqueta (Estado < 1) en ese momento.
+            // vale si el envío nuevo sigue por debajo del tope (Estado < tope) en ese momento.
             string sql =
                 "SET XACT_ABORT ON; BEGIN TRANSACTION; " +
                 $"IF NOT EXISTS (SELECT 1 FROM dbo.{TABLA} WITH (UPDLOCK, HOLDLOCK) WHERE EnvioOrigen = @p0 AND Decision = @p2 AND EnvioNuevo = @p1) " +
                 $"BEGIN ROLLBACK TRANSACTION; SELECT {(int)ResultadoAnulacionReenvio.SinReenvioPendiente}; RETURN; END; " +
-                $"IF NOT EXISTS (SELECT 1 FROM dbo.EnviosAgencia WITH (UPDLOCK, HOLDLOCK) WHERE Numero = @p1 AND Estado < {Constantes.Agencias.ESTADO_TRAMITADO}) " +
+                $"IF NOT EXISTS (SELECT 1 FROM dbo.EnviosAgencia WITH (UPDLOCK, HOLDLOCK) WHERE Numero = @p1 AND Estado < {estadoTope.ToString(CultureInfo.InvariantCulture)}) " +
                 $"BEGIN ROLLBACK TRANSACTION; SELECT {(int)ResultadoAnulacionReenvio.YaTramitado}; RETURN; END; " +
-                $"UPDATE dbo.{TABLA} SET Decision = @p3, EnvioAnulado = @p1, EnvioNuevo = NULL WHERE EnvioOrigen = @p0; " +
+                cambioFila +
                 "DELETE FROM dbo.EnviosHistoria WHERE NumeroEnvio = @p1; " +
                 "DELETE FROM dbo.EnviosAgencia WHERE Numero = @p1; " +
                 "INSERT INTO dbo.EnviosHistoria (NumeroEnvio, Campo, ValorAnterior, Observaciones, Usuario, FechaModificacion) " +
@@ -363,10 +403,38 @@ namespace NestoAPI.Infraestructure.Agencias
                 "COMMIT TRANSACTION; " +
                 $"SELECT {(int)ResultadoAnulacionReenvio.Anulado};";
             List<int> resultado = await db.Database.SqlQuery<int>(sql,
-                envioOrigen, envioNuevo, DecisionesReenvio.REENVIAR, DecisionesReenvio.ENTREGADO_POR_LA_AGENCIA,
-                CAMPO_HISTORIA, envioNuevo.ToString(CultureInfo.InvariantCulture), observaciones ?? string.Empty,
+                envioOrigen, envioNuevo, DecisionesReenvio.REENVIAR, decisionNueva,
+                campoHistoria, valorAnterior, observaciones ?? string.Empty,
                 Nulo(string.IsNullOrWhiteSpace(usuario) ? "NestoAPI" : usuario.Trim(), 50)).ToListAsync().ConfigureAwait(false);
             return resultado.Any() ? (ResultadoAnulacionReenvio)resultado.First() : ResultadoAnulacionReenvio.SinReenvioPendiente;
+        }
+
+        public async Task<bool> QuitarDecisionAsync(int envioOrigen, string decisionActual, string usuario, string observaciones)
+        {
+            string sql =
+                "SET XACT_ABORT ON; BEGIN TRANSACTION; " +
+                $"DELETE FROM dbo.{TABLA} WHERE EnvioOrigen = @p0 AND Decision = @p1; " +
+                "IF @@ROWCOUNT = 0 BEGIN ROLLBACK TRANSACTION; SELECT 0; RETURN; END; " +
+                "INSERT INTO dbo.EnviosHistoria (NumeroEnvio, Campo, ValorAnterior, Observaciones, Usuario, FechaModificacion) " +
+                "VALUES (@p0, @p2, @p1, @p3, @p4, GETDATE()); " +
+                "COMMIT TRANSACTION; SELECT 1;";
+            List<int> resultado = await db.Database.SqlQuery<int>(sql, envioOrigen, decisionActual, CAMPO_HISTORIA_DECISION,
+                observaciones ?? string.Empty, Nulo(string.IsNullOrWhiteSpace(usuario) ? "NestoAPI" : usuario.Trim(), 50))
+                .ToListAsync().ConfigureAwait(false);
+            return resultado.FirstOrDefault() == 1;
+        }
+
+        public async Task<bool> SustituirPorReenvioAsync(RegistroReenvioEnvio r, string decisionAnterior)
+        {
+            int filas = await db.Database.ExecuteSqlCommandAsync(
+                $"UPDATE dbo.{TABLA} SET Decision = @p1, EnvioNuevo = @p2, Direccion = @p3, CodPostal = @p4, Poblacion = @p5, Provincia = @p6, " +
+                "Telefono = @p7, Movil = @p8, Observaciones = @p9, IncluirPortes = @p10, Usuario = @p11, Fecha = GETDATE() " +
+                "WHERE EnvioOrigen = @p0 AND Decision = @p12",
+                r.EnvioOrigen, DecisionesReenvio.REENVIAR, (object)r.EnvioNuevo ?? DBNull.Value,
+                Nulo(r.Direccion, 100), Nulo(r.CodPostal, 20), Nulo(r.Poblacion, 100), Nulo(r.Provincia, 100),
+                Nulo(r.Telefono, 50), Nulo(r.Movil, 50), Nulo(r.Observaciones, 255), r.IncluirPortes,
+                Nulo(string.IsNullOrWhiteSpace(r.Usuario) ? "NestoAPI" : r.Usuario.Trim(), 50), decisionAnterior).ConfigureAwait(false);
+            return filas == 1;
         }
 
         private static object Nulo(string texto, int longitud)
@@ -425,6 +493,11 @@ namespace NestoAPI.Infraestructure.Agencias
     public interface IServicioReenviosEnvio
     {
         Task<ResultadoReenvio> ReenviarAsync(int envioOrigen, ReenviarEnvioDTO datos, string usuario);
+        /// <summary>
+        /// Circuito de devoluciones («Cambiar decisión» de Abonar a Reenviar): el Reenviar de siempre, pero sustituyendo en la misma
+        /// transacción la fila que sigue con <paramref name="decisionAnterior"/> (en vez de exigir que no haya ninguna).
+        /// </summary>
+        Task<ResultadoReenvio> ReenviarSustituyendoAsync(int envioOrigen, ReenviarEnvioDTO datos, string usuario, string decisionAnterior);
         Task<ResultadoReenvio> AbonarAsync(int envioOrigen, string usuario);
         /// <summary>Null si no está la tabla.</summary>
         /// <param name="pedido">Sugerencia 1356 (19/11/26): solo los de ese pedido (Nesto, pestaña Entrega); null = todos, como siempre.</param>
@@ -485,7 +558,7 @@ namespace NestoAPI.Infraestructure.Agencias
         internal static bool AdmiteDecision(EnviosAgencia envio) =>
             envio != null && (envio.Estado == Constantes.Agencias.ESTADO_DEVUELTO || envio.Estado == Constantes.Agencias.ESTADO_INCIDENTADO);
 
-        private async Task<ResultadoReenvio> Comprobar(int id, EnviosAgencia envio)
+        private async Task<ResultadoReenvio> Comprobar(int id, EnviosAgencia envio, string sustituye = null)
         {
             if (envio == null)
             {
@@ -501,9 +574,13 @@ namespace NestoAPI.Infraestructure.Agencias
                     "abonar un envío que la agencia ha devuelto o tiene con incidencia.");
             }
             RegistroReenvioEnvio anterior = await datos.Reenvios.LeerAsync(id);
-            if (anterior != null)
+            if (anterior != null && (sustituye == null || anterior.Decision?.Trim() != sustituye))
             {
                 return ResultadoReenvio.Conflicto(TextoYaDecidido(id, anterior));
+            }
+            if (anterior == null && sustituye != null)
+            {
+                return ResultadoReenvio.Conflicto($"El envío {id} ya no está decidido como «{sustituye}»: vuelva a cargar la lista.");
             }
             return null;
         }
@@ -517,7 +594,13 @@ namespace NestoAPI.Infraestructure.Agencias
                   "(«El cliente lo sigue queriendo: rehacer el pedido»).";
         }
 
-        public async Task<ResultadoReenvio> ReenviarAsync(int id, ReenviarEnvioDTO peticion, string usuario)
+        public Task<ResultadoReenvio> ReenviarAsync(int id, ReenviarEnvioDTO peticion, string usuario)
+            => ReenviarAsync(id, peticion, usuario, null);
+
+        public Task<ResultadoReenvio> ReenviarSustituyendoAsync(int id, ReenviarEnvioDTO peticion, string usuario, string decisionAnterior)
+            => ReenviarAsync(id, peticion, usuario, string.IsNullOrWhiteSpace(decisionAnterior) ? null : decisionAnterior.Trim());
+
+        private async Task<ResultadoReenvio> ReenviarAsync(int id, ReenviarEnvioDTO peticion, string usuario, string sustituye)
         {
             if (!datos.Reenvios.TablaDisponible())
             {
@@ -525,7 +608,7 @@ namespace NestoAPI.Infraestructure.Agencias
             }
             peticion = peticion ?? new ReenviarEnvioDTO();
             EnviosAgencia origen = await datos.LeerEnvioAsync(id);
-            ResultadoReenvio error = await Comprobar(id, origen);
+            ResultadoReenvio error = await Comprobar(id, origen, sustituye);
             if (error != null)
             {
                 return error;
@@ -599,7 +682,7 @@ namespace NestoAPI.Infraestructure.Agencias
                         portes = datos.AnadirLineaPortes(nuevo, usuario);
                     }
                     await datos.GuardarCambios();
-                    insertado = await datos.Reenvios.InsertarAsync(new RegistroReenvioEnvio
+                    var registro = new RegistroReenvioEnvio
                     {
                         EnvioOrigen = id,
                         Decision = DecisionesReenvio.REENVIAR,
@@ -613,7 +696,11 @@ namespace NestoAPI.Infraestructure.Agencias
                         Observaciones = nuevo.Observaciones,
                         IncluirPortes = peticion.IncluirPortes && nuevo.Pedido.HasValue,
                         Usuario = usuario
-                    });
+                    };
+                    // Circuito de devoluciones: de Abonar a Reenviar, la fila se sustituye en la misma transacción.
+                    insertado = sustituye == null
+                        ? await datos.Reenvios.InsertarAsync(registro)
+                        : await datos.Reenvios.SustituirPorReenvioAsync(registro, sustituye);
                     if (!insertado)
                     {
                         // Otra sesión ha decidido a la vez: se deshace todo (el envío nuevo y los portes).

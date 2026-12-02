@@ -404,14 +404,16 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             public Task<List<int>> LeerOrigenesConDecisionAsync(string decision)
                 => Task.FromResult(Filas.Values.Where(f => f.Decision == decision).Select(f => f.EnvioOrigen).ToList());
             public Task<ResultadoAnulacionReenvio> AnularPorEntregaAsync(int envioOrigen, int envioNuevo, string usuario, string observaciones)
-                => AnularReenvioAsync(envioOrigen, envioNuevo, DecisionesReenvio.ENTREGADO_POR_LA_AGENCIA, usuario, observaciones);
-            public Task<ResultadoAnulacionReenvio> AnularReenvioAsync(int envioOrigen, int envioNuevo, string decisionNueva, string usuario, string observaciones)
+                => AnularReenvioAsync(envioOrigen, envioNuevo, DecisionesReenvio.ENTREGADO_POR_LA_AGENCIA, usuario, observaciones, Constantes.Agencias.ESTADO_TRAMITADO);
+            public Task<ResultadoAnulacionReenvio> AnularReenvioPorCambioAsync(int envioOrigen, int envioNuevo, string decisionNueva, string usuario, string observaciones)
+                => AnularReenvioAsync(envioOrigen, envioNuevo, decisionNueva, usuario, observaciones, Constantes.Agencias.ESTADO_EN_CURSO);
+            private Task<ResultadoAnulacionReenvio> AnularReenvioAsync(int envioOrigen, int envioNuevo, string decisionNueva, string usuario, string observaciones, int tope)
             {
                 if (!Filas.TryGetValue(envioOrigen, out RegistroReenvioEnvio f) || f.Decision != DecisionesReenvio.REENVIAR || f.EnvioNuevo != envioNuevo)
                 {
                     return Task.FromResult(ResultadoAnulacionReenvio.SinReenvioPendiente);
                 }
-                if (!Envios.TryGetValue(envioNuevo, out EnviosAgencia nuevo) || nuevo.Estado >= Constantes.Agencias.ESTADO_TRAMITADO)
+                if (!Envios.TryGetValue(envioNuevo, out EnviosAgencia nuevo) || nuevo.Estado >= tope)
                 {
                     return Task.FromResult(ResultadoAnulacionReenvio.YaTramitado);
                 }

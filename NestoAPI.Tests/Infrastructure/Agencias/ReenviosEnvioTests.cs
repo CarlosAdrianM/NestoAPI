@@ -141,6 +141,40 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         }
 
         [TestMethod]
+        public async Task ReenviarSustituyendo_DeAbonarAReenviar_ElReenviarDeSiempreYLaFilaSustituida()
+        {
+            // Circuito de devoluciones (02/12/26), «Cambiar decisión»
+            datos.Envios[251300] = Devuelto();
+            datos.Repo.Filas[251300] = new RegistroReenvioEnvio { EnvioOrigen = 251300, Decision = DecisionesReenvio.ABONAR, Usuario = "Laura" };
+
+            ResultadoReenvio sinSustituir = await servicio.ReenviarAsync(251300, new ReenviarEnvioDTO(), USUARIO);
+            Assert.AreEqual(TipoResultadoReenvio.Conflicto, sinSustituir.Tipo, "El Reenviar de siempre sigue sin pisar una decisión");
+
+            ResultadoReenvio r = await servicio.ReenviarSustituyendoAsync(251300, new ReenviarEnvioDTO { Telefono = "911111111" }, USUARIO, DecisionesReenvio.ABONAR);
+
+            Assert.AreEqual(TipoResultadoReenvio.Correcto, r.Tipo, r.Mensaje);
+            EnviosAgencia nuevo = datos.Anadidos.Single();
+            Assert.AreEqual("911111111", nuevo.Telefono);
+            RegistroReenvioEnvio fila = datos.Repo.Filas[251300];
+            Assert.AreEqual(DecisionesReenvio.REENVIAR, fila.Decision);
+            Assert.AreEqual(nuevo.Numero, fila.EnvioNuevo);
+            Assert.AreEqual(USUARIO, fila.Usuario);
+        }
+
+        [TestMethod]
+        public async Task ReenviarSustituyendo_SiYaNoEsAbonar_409YDeshaceElEnvioNuevo()
+        {
+            datos.Envios[251300] = Devuelto();
+            datos.Repo.Filas[251300] = new RegistroReenvioEnvio { EnvioOrigen = 251300, Decision = DecisionesReenvio.ABONAR };
+            // Otra sesión lo cambia entre la comprobación y la escritura
+            datos.Repo.AlInsertar = null;
+            ResultadoReenvio r = await servicio.ReenviarSustituyendoAsync(251300, new ReenviarEnvioDTO(), USUARIO, DecisionesReenvio.REENVIAR);
+
+            Assert.AreEqual(TipoResultadoReenvio.Conflicto, r.Tipo);
+            Assert.AreEqual(0, datos.Anadidos.Count);
+        }
+
+        [TestMethod]
         public async Task Reenviar_ConLaDireccionCorregida_LaUsaYRecalculaLaPlaza()
         {
             datos.Envios[251300] = Devuelto(agencia: Constantes.Agencias.AGENCIA_GLS);
@@ -1134,6 +1168,22 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
                 HistoriaAnulacion = observaciones;
                 UsuarioAnulacion = usuario;
                 return Task.FromResult(ResultadoAnulacionReenvio.Anulado);
+            }
+
+            public Task<ResultadoAnulacionReenvio> AnularReenvioPorCambioAsync(int envioOrigen, int envioNuevo, string decisionNueva, string usuario, string observaciones)
+                => Task.FromResult(ResultadoAnulacionReenvio.SinReenvioPendiente);
+            public Task<bool> QuitarDecisionAsync(int envioOrigen, string decisionActual, string usuario, string observaciones) => Task.FromResult(false);
+
+            /// <summary>Circuito de devoluciones: de Abonar a Reenviar dentro de la transacción de Reenviar.</summary>
+            public Task<bool> SustituirPorReenvioAsync(RegistroReenvioEnvio registro, string decisionAnterior)
+            {
+                if (!Filas.TryGetValue(registro.EnvioOrigen, out RegistroReenvioEnvio f) || f.Decision != decisionAnterior)
+                {
+                    return Task.FromResult(false);
+                }
+                registro.Fecha = HOY;
+                Filas[registro.EnvioOrigen] = registro;
+                return Task.FromResult(true);
             }
 
             public Task<bool> InsertarAsync(RegistroReenvioEnvio registro)

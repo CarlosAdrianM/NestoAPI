@@ -3091,6 +3091,43 @@ namespace NestoAPI.Controllers
             return RespuestaCircuito(await ServicioAbonoEnvio.AbonarAsync(id, peticion, usuario, PermisosDevueltos.PuedeForzarAbono(User)));
         }
 
+        // ========== Circuito de devoluciones, punto 3: cambiar lo decidido mientras la caja no ha llegado ==========
+
+        private IServicioCambioDecisionEnvio servicioCambioDecision;
+
+        /// <summary>Circuito de devoluciones: cambiar la decisión (perezoso e inyectable para los tests).</summary>
+        internal IServicioCambioDecisionEnvio ServicioCambioDecision
+        {
+            get => servicioCambioDecision ?? (servicioCambioDecision = new ServicioCambioDecisionEnvio(new DatosCambioDecisionEF(db), ServicioReenvios));
+            set => servicioCambioDecision = value;
+        }
+
+        /// <summary>
+        /// Circuito de devoluciones (Carlos 02/12/26): cambia lo decidido sobre un envío devuelto o incidentado {Decision: Abonar | Reenviar |
+        /// SinDecidir, Motivo (obligatorio) y, con Reenviar, los datos de siempre del Reenviar}, mientras la caja NO ha vuelto (409
+        /// CAJA_YA_HA_VUELTO) y no hay abono hecho (409 ABONO_HECHO). De Reenviar a otra cosa se anula el reenvío si sigue pendiente (si
+        /// no, 409 REENVIO_CON_ETIQUETA); de Abonar a Reenviar, por el Reenviar de siempre. Sin decidir: como Reenviar/Abonar. Rastro en
+        /// EnviosHistoria (Campo «Decision»). Los mismos que deciden (<see cref="PermisosDevueltos"/>, 403). 400; 404; 409 DECISION_FINAL /
+        /// NO_ADMITE_DECISION; 503 SIN_SCRIPT.
+        /// </summary>
+        [AcceptVerbs("POST", "PUT")]
+        [Authorize]
+        [Route("api/EnviosAgencias/{id:int}/CambiarDecision")]
+        [ResponseType(typeof(CambioDecisionEnvioDTO))]
+        public async Task<IHttpActionResult> CambiarDecision(int id, CambiarDecisionEnvioDTO peticion)
+        {
+            if (ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return SoloInterno();
+            }
+            if (await SinPermisoParaDecidirDevuelto(id) is IHttpActionResult prohibido)
+            {
+                return prohibido;
+            }
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
+            return RespuestaCircuito(await ServicioCambioDecision.CambiarAsync(id, peticion, usuario));
+        }
+
         /// <summary>Circuito de devoluciones: 200 con el contenido o { Message, Codigo } con su estado.</summary>
         internal IHttpActionResult RespuestaCircuito<T>(ResultadoCircuito<T> resultado) where T : class
         {
