@@ -997,7 +997,10 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.AreEqual(ResultadoReenvioEntregado.SinReenvio, await Entrega().ResolverAsync(viejo));
 
             datos.Repo.Filas[251300] = new RegistroReenvioEnvio { EnvioOrigen = 251300, Decision = DecisionesReenvio.ABONAR };
-            Assert.AreEqual(ResultadoReenvioEntregado.SinReenvio, await Entrega().ResolverAsync(viejo));
+            // Circuito de devoluciones (Carlos 02/12/26): un «Abonar» que la agencia entrega ya no se queda huérfano: «no hay que abonarlo»
+            // (ver EntregaTrasDevolucionTests). Aquí, sin abonos, marcas ni avisos, no toca nada del reenvío.
+            Assert.AreEqual(ResultadoReenvioEntregado.NoHayQueAbonar, await Entrega().ResolverAsync(viejo));
+            Assert.AreEqual(DecisionesReenvio.ABONAR, datos.Repo.Filas[251300].Decision);
 
             EntregadoConReenvio(Constantes.Agencias.ESTADO_EN_CURSO);
             datos.Repo.Tabla = false;
@@ -1173,6 +1176,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             public Task<ResultadoAnulacionReenvio> AnularReenvioPorCambioAsync(int envioOrigen, int envioNuevo, string decisionNueva, string usuario, string observaciones)
                 => Task.FromResult(ResultadoAnulacionReenvio.SinReenvioPendiente);
             public Task<bool> QuitarDecisionAsync(int envioOrigen, string decisionActual, string usuario, string observaciones) => Task.FromResult(false);
+            public Task<bool> PasarAEntregadoPorLaAgenciaAsync(int envioOrigen, string decisionActual, string usuario, string observaciones) => Task.FromResult(false);
 
             /// <summary>Circuito de devoluciones: de Abonar a Reenviar dentro de la transacción de Reenviar.</summary>
             public Task<bool> SustituirPorReenvioAsync(RegistroReenvioEnvio registro, string decisionAnterior)

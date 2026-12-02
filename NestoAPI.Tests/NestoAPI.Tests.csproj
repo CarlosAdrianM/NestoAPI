@@ -645,6 +645,7 @@
     <Compile Include="Infrastructure\Agencias\AbonosEnvioTests.cs" />
     <Compile Include="Infrastructure\Agencias\AbonoEnvioDevueltoTests.cs" />
     <Compile Include="Infrastructure\Agencias\CambioDecisionEnvioTests.cs" />
+    <Compile Include="Infrastructure\Agencias\EntregaTrasDevolucionTests.cs" />
     <Compile Include="Infrastructure\Agencias\PagoReembolsosServiceTests.cs" />
     <Compile Include="Infrastructure\Agencias\ModificacionEnvioServiceTests.cs" />
     <Compile Include="Infrastructure\Agencias\DatosQueViajaronALaAgenciaTests.cs" />

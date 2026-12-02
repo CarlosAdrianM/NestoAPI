@@ -297,6 +297,13 @@ namespace NestoAPI.Infraestructure.Agencias
         /// Va dentro de la transacción de Reenviar. False si ya no estaba con esa decisión.
         /// </summary>
         Task<bool> SustituirPorReenvioAsync(RegistroReenvioEnvio registro, string decisionAnterior);
+        /// <summary>
+        /// Circuito de devoluciones (02/12/26): la agencia ENTREGA un envío dado por devuelto. Con <paramref name="decisionActual"/> (Abonar),
+        /// la fila que siga con ella pasa a EntregadoPorLaAgencia (sin reenvío anulado: hace falta el CHECK del script Issue1552b); sin ella
+        /// (estaba sin decidir, con la devolución a origen solicitada), se inserta la fila EntregadoPorLaAgencia si no hay ninguna. Con su
+        /// línea en EnviosHistoria (Campo «Decision»). False si no se ha tocado nada.
+        /// </summary>
+        Task<bool> PasarAEntregadoPorLaAgenciaAsync(int envioOrigen, string decisionActual, string usuario, string observaciones);
     }
 
     public class RepositorioReenviosEnvio : IRepositorioReenviosEnvio
@@ -420,6 +427,26 @@ namespace NestoAPI.Infraestructure.Agencias
                 "COMMIT TRANSACTION; SELECT 1;";
             List<int> resultado = await db.Database.SqlQuery<int>(sql, envioOrigen, decisionActual, CAMPO_HISTORIA_DECISION,
                 observaciones ?? string.Empty, Nulo(string.IsNullOrWhiteSpace(usuario) ? "NestoAPI" : usuario.Trim(), 50))
+                .ToListAsync().ConfigureAwait(false);
+            return resultado.FirstOrDefault() == 1;
+        }
+
+        public async Task<bool> PasarAEntregadoPorLaAgenciaAsync(int envioOrigen, string decisionActual, string usuario, string observaciones)
+        {
+            string cambio = string.IsNullOrWhiteSpace(decisionActual)
+                ? $"IF EXISTS (SELECT 1 FROM dbo.{TABLA} WITH (UPDLOCK, HOLDLOCK) WHERE EnvioOrigen = @p0) BEGIN ROLLBACK TRANSACTION; SELECT 0; RETURN; END; " +
+                  $"INSERT INTO dbo.{TABLA} (EnvioOrigen, Decision, IncluirPortes, Usuario, Fecha) VALUES (@p0, @p2, 0, @p4, GETDATE()); "
+                : $"UPDATE dbo.{TABLA} SET Decision = @p2 WHERE EnvioOrigen = @p0 AND Decision = @p1; " +
+                  "IF @@ROWCOUNT = 0 BEGIN ROLLBACK TRANSACTION; SELECT 0; RETURN; END; ";
+            string sql =
+                "SET XACT_ABORT ON; BEGIN TRANSACTION; " +
+                cambio +
+                "INSERT INTO dbo.EnviosHistoria (NumeroEnvio, Campo, ValorAnterior, Observaciones, Usuario, FechaModificacion) " +
+                "VALUES (@p0, @p3, @p5, @p6, @p4, GETDATE()); " +
+                "COMMIT TRANSACTION; SELECT 1;";
+            List<int> resultado = await db.Database.SqlQuery<int>(sql, envioOrigen, decisionActual ?? string.Empty, DecisionesReenvio.ENTREGADO_POR_LA_AGENCIA,
+                CAMPO_HISTORIA_DECISION, Nulo(string.IsNullOrWhiteSpace(usuario) ? "NestoAPI" : usuario.Trim(), 50),
+                string.IsNullOrWhiteSpace(decisionActual) ? DecisionesReenvio.SIN_DECIDIR : decisionActual.Trim(), observaciones ?? string.Empty)
                 .ToListAsync().ConfigureAwait(false);
             return resultado.FirstOrDefault() == 1;
         }

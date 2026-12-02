@@ -349,6 +349,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
                 => Task.FromResult(ResultadoAnulacionReenvio.SinReenvioPendiente);
             public Task<bool> QuitarDecisionAsync(int envioOrigen, string decisionActual, string usuario, string observaciones) => Task.FromResult(false);
             public Task<bool> SustituirPorReenvioAsync(RegistroReenvioEnvio registro, string decisionAnterior) => Task.FromResult(false);
+            public Task<bool> PasarAEntregadoPorLaAgenciaAsync(int envioOrigen, string decisionActual, string usuario, string observaciones) => Task.FromResult(false);
         }
 
         private sealed class DatosFalsos : IDatosEnviosVuelven

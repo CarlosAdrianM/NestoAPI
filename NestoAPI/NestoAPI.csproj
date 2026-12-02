@@ -978,6 +978,7 @@
     <Compile Include="Infraestructure\Agencias\AbonosEnvio.cs" />
     <Compile Include="Infraestructure\Agencias\AbonoEnvioDevuelto.cs" />
     <Compile Include="Infraestructure\Agencias\CambioDecisionEnvio.cs" />
+    <Compile Include="Infraestructure\Agencias\EntregaTrasDevolucion.cs" />
     <Compile Include="Infraestructure\Agencias\PickingsEnvio.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\TiemposParadaReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\FinRutaReparto.cs" />
