@@ -664,6 +664,21 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             return enlazadas;
         }
 
+        /// <summary>
+        /// Carlos 02/12/26 (caso Weelko 221012: tras asignar a mano el primer envío, el segundo, con la misma orden del proveedor, siguió «por
+        /// asignar»): lo que hace el job con un aviso o envío NUEVO con pedido (<see cref="EnlazarAgenciasPorAlbaran"/>, las dos reglas fuertes
+        /// <see cref="ReglaReferenciaContieneAlbaran"/> y <see cref="ReglaMismaOrdenProveedor"/>), con los correos que una persona acaba de
+        /// asignar (<paramref name="asignados"/>, ya con su pedido aplicado). Devuelve los correos de agencia pendientes de ese proveedor que
+        /// han quedado con un único candidato (sin los asignados); quien llama los decide con <see cref="ServicioAplicacionCorreosCompras.AlGuardar"/>.
+        /// Nunca lanza.
+        /// </summary>
+        internal async Task<List<CorreoSeguimientoFila>> EnlazarTrasAsignar(List<CorreoSeguimientoFila> asignados)
+        {
+            List<PedidoCompraEnAire> pedidos = null;
+            return await EnlazarAgenciasPorAlbaran((asignados ?? new List<CorreoSeguimientoFila>()).Where(f => f != null).ToList(),
+                async _ => pedidos ?? (pedidos = await LeerPedidos().ConfigureAwait(false))).ConfigureAwait(false);
+        }
+
         /// <summary>NestoAPI#857g: las confirmaciones desde ese día. Sin Scripts/Issue857g o si falla, ninguna (se guarda igual, sin enlazar).</summary>
         private async Task<List<ConfirmacionPedidoProveedorFila>> LeerConfirmaciones(DateTime desde)
         {

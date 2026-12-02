@@ -63,7 +63,59 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// otra) y no se han retrasado; 0 si ninguna.
         /// </summary>
         public int LineasRespetadas { get; set; }
+        /// <summary>
+        /// Carlos 02/12/26: otros correos de agencia del mismo proveedor que esperaban «por asignar» y que, al asignar este, han quedado con su
+        /// pedido por una regla fuerte (albarán en la referencia o la misma orden del proveedor). Vacía si ninguno.
+        /// </summary>
+        public List<EnvioEnlazadoTrasAsignarDTO> OtrosEnviosEnlazados { get; set; } = new List<EnvioEnlazadoTrasAsignarDTO>();
         public string Mensaje { get; set; }
+    }
+
+    /// <summary>Carlos 02/12/26: un correo de agencia enlazado al asignar otro a mano.</summary>
+    public class EnvioEnlazadoTrasAsignarDTO
+    {
+        public int CorreoId { get; set; }
+        public string Empresa { get; set; }
+        public int Pedido { get; set; }
+        /// <summary><see cref="AsignadorPedidosCompra.MOTIVO_ALBARAN_EN_REFERENCIA"/> o <see cref="AsignadorPedidosCompra.MOTIVO_MISMA_ORDEN_PROVEEDOR"/>.</summary>
+        public string Motivo { get; set; }
+        public string Explicacion { get; set; }
+        /// <summary>Se le ha puesto la fecha (el mismo camino e interruptor que el job); false = queda con el pedido propuesto, sin aplicar.</summary>
+        public bool Aplicado { get; set; }
+        /// <summary>El código de la agencia (para la frase del mensaje).</summary>
+        public string Codigo { get; set; }
+    }
+
+    /// <summary>
+    /// Carlos 02/12/26: cuándo asignar a mano relanza las reglas fuertes sobre los envíos que esperaban, y la frase de la respuesta (puras).
+    /// </summary>
+    public static class ReglaRelanzarTrasAsignar
+    {
+        /// <summary>
+        /// Sí en una asignación normal (también si ya estaba aplicado al mismo pedido: es idempotente y sirve para «empujar»). No al
+        /// REASIGNAR a otro pedido (lo que se enlazó con el anterior no se deshace y las reglas verían dos pedidos para la misma orden: que
+        /// lo mire una persona) ni con el pedido ya recibido (fuera del aire: las reglas no deciden).
+        /// </summary>
+        public static bool Relanzar(RespuestaAsignacionCorreoCompraDTO respuesta) =>
+            respuesta != null && !respuesta.YaRecibido && !respuesta.PedidoAnterior.HasValue;
+
+        public const string FRASE_REASIGNADO =
+            " Al cambiar de pedido no se relanzan las reglas sobre otros envíos de este proveedor: revise si alguno se enlazó con el anterior.";
+
+        public static string Frase(IReadOnlyCollection<EnvioEnlazadoTrasAsignarDTO> enlazados)
+        {
+            if (enlazados == null || !enlazados.Any())
+            {
+                return string.Empty;
+            }
+            string Uno(EnvioEnlazadoTrasAsignarDTO e)
+            {
+                string envio = string.IsNullOrWhiteSpace(e.Codigo) ? $"el correo {e.CorreoId}" : $"el envío {e.Codigo.Trim()}";
+                string porque = e.Motivo == AsignadorPedidosCompra.MOTIVO_ALBARAN_EN_REFERENCIA ? "el albarán va en su referencia" : "lleva la misma orden del proveedor";
+                return $"{envio} ({porque}) queda con el pedido {e.Pedido}" + (e.Aplicado ? " y con su fecha puesta" : ", sin aplicar");
+            }
+            return " Además, " + string.Join("; ", enlazados.Select(Uno)) + ".";
+        }
     }
 
     public enum CodigoOperacionCorreoCompra
@@ -872,8 +924,77 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 respuesta.Mensaje += $" También se han asignado {respuesta.CorreosDelMismoEnvio} correo(s) más del mismo envío.";
             }
             await AprenderDeLaPersona(respuesta, fila, envio, empresa, peticion, usuario).ConfigureAwait(false);
+            // Carlos 02/12/26: lo asignado a mano relanza las dos reglas fuertes sobre los envíos de su proveedor que esperaban
+            if (ReglaRelanzarTrasAsignar.Relanzar(respuesta))
+            {
+                respuesta.OtrosEnviosEnlazados = await RelanzarReglasSinFallar(fila).ConfigureAwait(false);
+                respuesta.Mensaje += ReglaRelanzarTrasAsignar.Frase(respuesta.OtrosEnviosEnlazados);
+            }
+            else if (respuesta.PedidoAnterior.HasValue)
+            {
+                respuesta.Mensaje += ReglaRelanzarTrasAsignar.FRASE_REASIGNADO;
+            }
             resultado.Mensaje = respuesta.Mensaje;
             return resultado;
+        }
+
+        /// <summary>
+        /// Carlos 02/12/26: el núcleo del job con el que se relanzan las reglas fuertes tras asignar a mano (sin buzón: solo lee y escribe en
+        /// la base de datos). Sustituible en los tests.
+        /// </summary>
+        internal Func<ServicioAplicacionCorreosCompras, ServicioCorreosSeguimientoCompras> CrearNucleo { get; set; }
+
+        /// <summary>
+        /// Carlos 02/12/26: tras asignar a mano, los correos de agencia pendientes (sin aplicar ni descartar) del mismo proveedor que, por
+        /// <see cref="ReglaReferenciaContieneAlbaran"/> o <see cref="ReglaMismaOrdenProveedor"/>, quedan con UN pedido, se deciden por
+        /// <see cref="AlGuardar"/>: el mismo camino e interruptor (<see cref="CLAVE_INTERRUPTOR"/>) que el job. NUNCA hace fallar la asignación:
+        /// si algo falla, a ELMAH y lista vacía.
+        /// </summary>
+        private async Task<List<EnvioEnlazadoTrasAsignarDTO>> RelanzarReglasSinFallar(CorreoSeguimientoFila asignado)
+        {
+            var enlazados = new List<EnvioEnlazadoTrasAsignarDTO>();
+            try
+            {
+                // El correo y los de su envío tal como han quedado (con el pedido aplicado)
+                CorreoSeguimientoFila releido = await repositorio.LeerCorreo(asignado.Id).ConfigureAwait(false) ?? asignado;
+                List<CorreoSeguimientoFila> envio = await EnvioDe(releido).ConfigureAwait(false);
+                List<CorreoSeguimientoFila> asignados = envio.Any(f => f.Id == releido.Id) ? envio : envio.Concat(new[] { releido }).ToList();
+                ServicioCorreosSeguimientoCompras nucleo = CrearNucleo != null
+                    ? CrearNucleo(this)
+                    : new ServicioCorreosSeguimientoCompras(null, repositorio, registrar, aplicacion: this, esFestivo: esFestivo, horaCorte: horaCorte);
+                List<CorreoSeguimientoFila> pendientes = await nucleo.EnlazarTrasAsignar(asignados).ConfigureAwait(false)
+                    ?? new List<CorreoSeguimientoFila>();
+                if (!pendientes.Any())
+                {
+                    return enlazados;
+                }
+                _ = await AlGuardar(pendientes).ConfigureAwait(false); // nunca lanza
+                foreach (CorreoSeguimientoFila pendiente in pendientes)
+                {
+                    CorreoSeguimientoFila ahoraFila = await repositorio.LeerCorreo(pendiente.Id).ConfigureAwait(false) ?? pendiente;
+                    CandidatoPedidoCompra candidato = AsignadorPedidosCompra.Deserializar(ahoraFila.PedidosCandidatos).FirstOrDefault();
+                    if (candidato == null)
+                    {
+                        continue;
+                    }
+                    enlazados.Add(new EnvioEnlazadoTrasAsignarDTO
+                    {
+                        CorreoId = ahoraFila.Id,
+                        Empresa = (ahoraFila.EmpresaAplicada ?? candidato.Empresa)?.Trim(),
+                        Pedido = ahoraFila.PedidoAplicado ?? candidato.Pedido,
+                        Motivo = candidato.Motivo,
+                        Explicacion = candidato.Explicacion,
+                        Aplicado = ahoraFila.PedidoAplicado.HasValue,
+                        Codigo = string.IsNullOrWhiteSpace(ahoraFila.Codigo) ? MismoEnvio.Codigos(ahoraFila).FirstOrDefault() : ahoraFila.Codigo.Trim()
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception($"[Correos de seguimiento de compras #857] Asignado el correo {asignado?.Id} a mano, no se han podido relanzar las " +
+                    "reglas sobre los envíos de su proveedor que esperaban (la asignación sí se ha hecho): " + ex.Message, ex));
+            }
+            return enlazados;
         }
 
         /// <summary>

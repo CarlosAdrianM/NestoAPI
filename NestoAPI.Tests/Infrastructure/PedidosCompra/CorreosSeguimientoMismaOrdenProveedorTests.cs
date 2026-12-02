@@ -373,5 +373,117 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         }
 
         #endregion
+
+        #region Carlos 02/12/26: asignar a mano relanza las reglas sobre los envíos que esperaban
+
+        private async Task<(CorreoSeguimientoFila Primero, CorreoSeguimientoFila Segundo)> LosDosPorAsignar()
+        {
+            await Pasada(TXT_1.AddMinutes(5), CorreoTxt(TXT_1, "300-8519123", "SO254374AMOUT09117"));
+            await Pasada(TXT_2.AddMinutes(5), CorreoTxt(TXT_2, "300-8519168", "SO254374WKOUT79398"));
+            CorreoSeguimientoFila primero = FilaTxt("300-8519123");
+            CorreoSeguimientoFila segundo = FilaTxt("300-8519168");
+            Assert.IsNull(primero.PedidoAplicado, "como el 02/12: por asignar");
+            Assert.IsNull(segundo.PedidoAplicado, "como el 02/12: el segundo también se quedó por asignar");
+            Assert.IsTrue(AsignadorPedidosCompra.Deserializar(segundo.PedidosCandidatos).Count > 1);
+            return (primero, segundo);
+        }
+
+        [TestMethod]
+        public async Task CasoReal_AsignarElPrimeroAMano_EnlazaYAplicaElSegundo()
+        {
+            (CorreoSeguimientoFila primero, CorreoSeguimientoFila segundo) = await LosDosPorAsignar();
+
+            ResultadoOperacionCorreoCompra r = await Aplicacion().Asignar(primero.Id, new PeticionAsignarCorreoCompraDTO { Empresa = "1", Pedido = 221012 }, false, "Carlos");
+
+            Assert.AreEqual(CodigoOperacionCorreoCompra.Ok, r.Codigo, r.Mensaje);
+            Assert.AreEqual(221012, primero.PedidoAplicado);
+            Assert.AreEqual(221012, segundo.PedidoAplicado, "el segundo envío, con la misma orden del proveedor, ya no espera a Reanalizar");
+            EnvioEnlazadoTrasAsignarDTO enlazado = r.Respuesta.OtrosEnviosEnlazados.Single();
+            Assert.AreEqual(segundo.Id, enlazado.CorreoId);
+            Assert.AreEqual(221012, enlazado.Pedido);
+            Assert.AreEqual(AsignadorPedidosCompra.MOTIVO_MISMA_ORDEN_PROVEEDOR, enlazado.Motivo);
+            StringAssert.Contains(enlazado.Explicacion, "misma orden del proveedor, SO254374");
+            Assert.IsTrue(enlazado.Aplicado);
+            StringAssert.Contains(r.Mensaje, "Además, el envío 300-8519168 (lleva la misma orden del proveedor) queda con el pedido 221012 y con su fecha puesta.");
+            Assert.AreEqual(0, errores.Count, string.Join(" | ", errores.Select(e => e.Message)));
+        }
+
+        [TestMethod]
+        public async Task AsignarAMano_ConElInterruptorApagado_EnlazaSinAplicar()
+        {
+            (CorreoSeguimientoFila primero, CorreoSeguimientoFila segundo) = await LosDosPorAsignar();
+            var apagado = new ServicioAplicacionCorreosCompras(repositorio, () => false, A.Fake<IAvisadorCorreosPorAsignar>(),
+                (empresa, productos, descripcion, causas) => { }, () => ahora, errores.Add, _ => false, () => new TimeSpan(11, 0, 0));
+
+            ResultadoOperacionCorreoCompra r = await apagado.Asignar(primero.Id, new PeticionAsignarCorreoCompraDTO { Empresa = "1", Pedido = 221012 }, false, "Carlos");
+
+            Assert.AreEqual(CodigoOperacionCorreoCompra.Ok, r.Codigo, "la asignación a mano funciona con el interruptor apagado");
+            Assert.AreEqual(221012, primero.PedidoAplicado);
+            Assert.IsNull(segundo.PedidoAplicado, "el interruptor del job manda sobre lo que se relanza");
+            Assert.AreEqual(221012, Unico(segundo).Pedido);
+            Assert.IsFalse(r.Respuesta.OtrosEnviosEnlazados.Single().Aplicado);
+            StringAssert.Contains(r.Mensaje, "queda con el pedido 221012, sin aplicar.");
+        }
+
+        [TestMethod]
+        public async Task AsignarAMano_SiFallaElRelanzamiento_LaAsignacionSeHaceIgual()
+        {
+            (CorreoSeguimientoFila primero, _) = await LosDosPorAsignar();
+            ServicioAplicacionCorreosCompras aplicacion = Aplicacion();
+            aplicacion.CrearNucleo = _ => throw new InvalidOperationException("caído");
+
+            ResultadoOperacionCorreoCompra r = await aplicacion.Asignar(primero.Id, new PeticionAsignarCorreoCompraDTO { Empresa = "1", Pedido = 221012 }, false, "Carlos");
+
+            Assert.AreEqual(CodigoOperacionCorreoCompra.Ok, r.Codigo);
+            Assert.AreEqual(221012, primero.PedidoAplicado);
+            Assert.AreEqual(0, r.Respuesta.OtrosEnviosEnlazados.Count);
+            Assert.IsTrue(errores.Any(e => e.Message.Contains("no se han podido relanzar")));
+        }
+
+        [TestMethod]
+        public async Task AsignarAMano_OtraOrden_NoEnlazaNada()
+        {
+            await Pasada(TXT_1.AddMinutes(5), CorreoTxt(TXT_1, "300-8519123", "SO254374AMOUT09117"));
+            await Pasada(TXT_2.AddMinutes(5), CorreoTxt(TXT_2, "300-8519168", "SO254380WKOUT79398"));
+            CorreoSeguimientoFila primero = FilaTxt("300-8519123");
+
+            ResultadoOperacionCorreoCompra r = await Aplicacion().Asignar(primero.Id, new PeticionAsignarCorreoCompraDTO { Empresa = "1", Pedido = 221012 }, false, "Carlos");
+
+            Assert.AreEqual(CodigoOperacionCorreoCompra.Ok, r.Codigo);
+            Assert.AreEqual(0, r.Respuesta.OtrosEnviosEnlazados.Count);
+            Assert.IsNull(FilaTxt("300-8519168").PedidoAplicado);
+            Assert.IsFalse(r.Mensaje.Contains("Además"));
+        }
+
+        [TestMethod]
+        public void Relanzar_NoAlReasignarAOtroPedidoNiConElPedidoYaRecibido()
+        {
+            Assert.IsTrue(ReglaRelanzarTrasAsignar.Relanzar(new RespuestaAsignacionCorreoCompraDTO { Pedido = 221012 }));
+            Assert.IsTrue(ReglaRelanzarTrasAsignar.Relanzar(new RespuestaAsignacionCorreoCompraDTO { Pedido = 221012, YaEstabaAplicado = true }),
+                "ya aplicado al mismo: se relanza (idempotente)");
+            Assert.IsFalse(ReglaRelanzarTrasAsignar.Relanzar(new RespuestaAsignacionCorreoCompraDTO { Pedido = 221012, PedidoAnterior = 220980 }),
+                "reasignado a otro pedido");
+            Assert.IsFalse(ReglaRelanzarTrasAsignar.Relanzar(new RespuestaAsignacionCorreoCompraDTO { Pedido = 221012, YaRecibido = true }));
+            Assert.IsFalse(ReglaRelanzarTrasAsignar.Relanzar(null));
+        }
+
+        [TestMethod]
+        public async Task Reasignar_AOtroPedido_NoRelanzaYLoDice()
+        {
+            (CorreoSeguimientoFila primero, CorreoSeguimientoFila segundo) = await LosDosPorAsignar();
+            primero.EmpresaAplicada = "1"; // estaba aplicado (mal) al 220980
+            primero.PedidoAplicado = 220980;
+            primero.AplicadoPor = "Carlos";
+
+            ResultadoOperacionCorreoCompra r = await Aplicacion().Asignar(primero.Id, new PeticionAsignarCorreoCompraDTO { Empresa = "1", Pedido = 221012 }, true, "Carlos");
+
+            Assert.AreEqual(CodigoOperacionCorreoCompra.Ok, r.Codigo, r.Mensaje);
+            Assert.AreEqual(220980, r.Respuesta.PedidoAnterior);
+            Assert.AreEqual(0, r.Respuesta.OtrosEnviosEnlazados.Count);
+            Assert.IsNull(segundo.PedidoAplicado);
+            StringAssert.Contains(r.Mensaje, "Al cambiar de pedido no se relanzan las reglas");
+        }
+
+        #endregion
     }
 }

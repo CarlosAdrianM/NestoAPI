@@ -180,8 +180,24 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   como la hermana (en `MotivosQueEnsenan` del origen y en la lista que no deja decidir al control de pendientes): el job lo aplica con el
   interruptor; Reanalizar lo deja puesto sin aplicar. Dónde: `FilaAnalizada`, justo tras la hermana (`CacheAvisosAlbaran` lee ahora 30 días y da
   también `Envios()`); el orden inverso (el segundo envío llega antes que el asignado) en el job, en el mismo `EnlazarAgenciasPorAlbaran`, que ahora
-  también arranca con un envío NUEVO con pedido seguro. Asignar a mano el primero NO relanza la regla sobre los pendientes: lo recoge `Reanalizar`.
+  también arranca con un envío NUEVO con pedido seguro. Asignar a mano el primero relanza las dos reglas (viñeta siguiente, 02/12/26).
   Sin script. Tests: `CorreosSeguimientoMismaOrdenProveedorTests` (los cuatro correos reales en orden y la variante sin el aviso WK/OUT/79398).
+- **Asignar a mano relanza las dos reglas fuertes sobre los envíos que esperaban (Carlos 02/12/26; caso real: asignado a mano el primer envío
+  del 221012, el segundo —misma orden del proveedor— siguió «por asignar» hasta `Reanalizar`)**. `POST …/Correos/{id}/Asignar`, tras asignar
+  (y aprender), `RelanzarReglasSinFallar`: relee el correo y su envío ya con el pedido y llama a `ServicioCorreosSeguimientoCompras.EnlazarTrasAsignar`
+  (el MISMO `EnlazarAgenciasPorAlbaran` del job, con lo asignado como «nuevo»: avisos con albarán → `AlbaranEnReferencia`, envíos con pedido
+  seguro → `MismaOrdenProveedor`), que deja con su pedido los correos de agencia de ESE proveedor sin aplicar ni descartar; luego
+  `AlGuardar` con ellos: el mismo camino del job (mismo envío, `Reciente`) y el MISMO interruptor `Compras.CorreosSeguimientoAplicar` (apagado:
+  quedan con el pedido propuesto, sin aplicar). Núcleo sin buzón (`lector` null), sustituible en tests (`CrearNucleo`). NUNCA hace fallar la
+  asignación: try/catch a ELMAH y lista vacía. Respuesta (aditivo): `OtrosEnviosEnlazados: [{ CorreoId, Empresa, Pedido, Motivo
+  (AlbaranEnReferencia | MismaOrdenProveedor), Explicacion, Aplicado, Codigo }]` y en `Mensaje` «Además, el envío 300-8519168 (lleva la misma
+  orden del proveedor) queda con el pedido 221012 y con su fecha puesta.» (o «…, sin aplicar.»). Casos (`ReglaRelanzarTrasAsignar.Relanzar`,
+  pura): asignación normal → sí; ya aplicado al MISMO pedido → sí (idempotente: sirve para empujar); REASIGNAR a OTRO pedido (`PedidoAnterior`)
+  → NO (lo enlazado con el anterior no se deshace y las reglas verían dos pedidos para la misma orden; mensaje «Al cambiar de pedido no se
+  relanzan las reglas sobre otros envíos de este proveedor: revise si alguno se enlazó con el anterior.»); pedido ya recibido (`YaRecibido`,
+  fuera del aire) → no; 409/400/404 → nada. Lo que las reglas ya no deciden (otra orden, pedidos distintos, otro proveedor, fuera de plazo)
+  se queda como estaba. Tests en `CorreosSeguimientoMismaOrdenProveedorTests` (región «asignar a mano relanza»: el caso real, interruptor
+  apagado, fallo, otra orden, reasignar).
   Fechas en envíos parciales (sin cambiar, pendiente de decisión): cada envío pone su fecha a las líneas del pedido que casan con su aviso (o a todas si
   no trae líneas) y PISA la del otro envío vivo del mismo pedido (no hay guarda salvo la del intento fallido); en el caso real las tres líneas quedaron
   al 04/12 aunque el primer envío llegaba el 03/12.
