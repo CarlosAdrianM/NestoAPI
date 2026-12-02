@@ -538,7 +538,87 @@ namespace NestoAPI.Infraestructure.Diagnostico
                 }
             });
 
+            // l. Circuito de devoluciones (02/12/26): lo pendiente de Devueltos sin el límite de 60 días y las líneas para abonar de un envío.
+            AgregarCircuitoDevoluciones(lista);
+
             return lista;
+        }
+
+        private static void AgregarCircuitoDevoluciones(List<ConsultaAMedir> lista)
+        {
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "l1. Devueltos: lo pendiente de antes de la ventana (solo las tablas pequeñas)",
+                Camino = "LectorDevueltosPendientes.LeerAsync (EnviosAgenciaReenvios + EnviosAgenciaVuelve)",
+                Ejecutar = async () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        List<int> pendientes = await new Agencias.LectorDevueltosPendientes(db).LeerAsync().ConfigureAwait(false);
+                        return new MedidaConsulta { Filas = pendientes.Count };
+                    }
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "l2. Devueltos de la empresa 1 con lo pendiente sin límite (soloVuelven, como la pestaña)",
+                Camino = "ServicioReenviosEnvio.LeerDevueltosAsync (DatosReenviosEnvioEF.LeerDevueltosEIncidentadosAsync + abonos)",
+                Ejecutar = async () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        var servicio = new Agencias.ServicioReenviosEnvio(new Agencias.DatosReenviosEnvioEF(db),
+                            new Agencias.RegistroPlazasAgencias(new Agencias.IPlazaYCodigoBarrasAgencia[0]),
+                            haVuelto: new Agencias.RepositorioEnviosHaVuelto(db), vuelven: new Agencias.RepositorioEnviosVuelven(db),
+                            abonos: new Agencias.RepositorioAbonosEnvio(db));
+                        List<Agencias.EnvioDevueltoDTO> devueltos = await servicio.LeerDevueltosAsync(Constantes.Empresas.EMPRESA_POR_DEFECTO, null, true).ConfigureAwait(false);
+                        if (devueltos == null)
+                        {
+                            return new MedidaConsulta { Detalle = "Sin la tabla de #699: no se ha medido." };
+                        }
+                        DateTime desde = DateTime.Today.AddDays(-Agencias.ServicioReenviosEnvio.DIAS_LISTADO);
+                        return new MedidaConsulta
+                        {
+                            Filas = devueltos.Count,
+                            Detalle = $"{devueltos.Count(d => d.Fecha < desde)} de antes de la ventana, {devueltos.Count(d => !d.Resuelto)} sin resolver."
+                        };
+                    }
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "l3. Líneas para abonar del último envío decidido «Abonar»",
+                Camino = "ServicioAbonoEnvioDevuelto.LineasParaAbonarAsync (pickings, LinPedidoVta por pedido, GestorCopiaPedidos.LineasParaCopiar, códigos de barras)",
+                Ejecutar = async () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        if (!ColumnasOpcionales.ExisteTabla(db, Agencias.RepositorioReenviosEnvio.TABLA))
+                        {
+                            return new MedidaConsulta { Detalle = "Sin la tabla de #699: no se ha medido." };
+                        }
+                        int envio = db.Database.SqlQuery<int>(
+                            $"SELECT TOP 1 EnvioOrigen FROM dbo.{Agencias.RepositorioReenviosEnvio.TABLA} WHERE Decision = @p0 ORDER BY Fecha DESC",
+                            Agencias.DecisionesReenvio.ABONAR).FirstOrDefault();
+                        if (envio == 0)
+                        {
+                            return new MedidaConsulta { Detalle = "Ningún envío decidido «Abonar»: no se ha medido." };
+                        }
+                        var servicio = new Agencias.ServicioAbonoEnvioDevuelto(new Agencias.DatosAbonoEnvioDevueltoEF(db),
+                            () => new Rectificativas.GestorCopiaPedidos(db, new PedidosVenta.ServicioPedidosVenta(),
+                                new AlbaranesVenta.ServicioAlbaranesVenta(db), new ServicioFacturas(db)),
+                            null,
+                            (empresa, lineas) => Productos.CompletadorCodigosBarras.Completar(new Productos.RepositorioCodigosBarras(db), empresa, lineas));
+                        Agencias.ResultadoCircuito<Agencias.LineasParaAbonarEnvioDTO> r = await servicio.LineasParaAbonarAsync(envio).ConfigureAwait(false);
+                        Agencias.LineasParaAbonarEnvioDTO d = r.Contenido;
+                        return new MedidaConsulta
+                        {
+                            Filas = d?.Facturas.Sum(f => f.Lineas.Count),
+                            Detalle = d == null ? r.Mensaje : $"Envío {envio}: criterio {d.Criterio}, {d.Facturas.Count} facturas. {d.Mensaje}"
+                        };
+                    }
+                }
+            });
         }
 
         private static void AgregarResumenVentas(List<ConsultaAMedir> lista, string periodo, DateTime desde, DateTime hasta)
