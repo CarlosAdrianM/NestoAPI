@@ -686,6 +686,19 @@ Related files:
 - Pendiente: que Nesto/NestoApp manden el campo; la pantalla de enlaces de Nesto con la columna Pedido; revisar con Administración las filas
   en sombra y decidir encenderlo; lo del corte 2 de la issue que no se ha hecho (cuenta de anticipos separada y aplicar el anticipo en la
   factura con su fecha, efecto en remesas/Verifactu/cuadre de bancos). Tests: `CobroEnlaceAlPrepago849Tests`, `PedidoEnlacePago849Tests`.
+- **Fila «Contabilizado» en el correo interno «Cobro NestoPago realizado» (Carlos 02/12/26)**: el que va a `administracion@` (con copia a
+  quien creó el enlace) dice dónde ha quedado el dinero; el correo del cliente, el asunto y las demás filas no cambian. El correo ya salía
+  DESPUÉS de contabilizar (`ProcesarNotificacion`: `AplicarCobroSegunDestino` en su try/catch, luego `EnviarCorreoPostCobro`, que nunca
+  lanza), así que el texto sale de lo que devuelve la contabilización (`ResultadoContabilizacionCobro`: Donde, PedidoPrepago,
+  PedidoRelacionado), sin consultas nuevas. LA REGLA (pura) `ReglaTextoContabilizacionCobro.Texto` (`Infraestructure/Pagos/ContabilizacionCobroTPV.cs`):
+  «En el extracto del cliente, como cobro a cuenta» (+ « (a cuenta del pedido N)» si el enlace tiene pedido: el guardado o, en los enlaces
+  antiguos, el del concepto), «En el extracto del cliente, liquidando los efectos cobrados» (enlace de efectos o factura del pedido, #824),
+  «Como prepago del pedido N», «Todavía sin contabilizar: se reintentará automáticamente (a los 5, 15 y 60 minutos)» (falló y quedó
+  programado el reintento) y «Sin contabilizar: revíselo a mano» (falló sin reintento, no se sabe, o `ContabilizarCobro` no apuntó nada
+  por no tener cliente o el parámetro `CuentaBancoTarjeta`, que antes pasaba en silencio). Sin dinero que apuntar, sin fila.
+  Si el apunte entra en un reintento NO se manda otro «Cobro NestoPago» (pendiente de decidir; el reintento ya manda su «…contabilizado en
+  el reintento N»): añadirlo es llamar a `EnviarCorreoPostCobro(pago, null, ReglaTextoContabilizacionCobro.Texto(resultado, false, false))`
+  con lo que devuelve `AplicarCobroSegunDestino` en `ReintentoContabilizacionCobroTPV.CrearPorDefecto`. Tests: `ContabilizacionCobroTPVTests`.
 
 ### Resumen de ventas con Unión Láser aparte (sugerencia 1533 del jefe de ventas, Carlos 01/12/26)
 - Por qué: el jefe de ventas quiere ver las ventas de cada vendedor SIN los aparatos de Unión Láser y, al lado, los de Unión Láser. El

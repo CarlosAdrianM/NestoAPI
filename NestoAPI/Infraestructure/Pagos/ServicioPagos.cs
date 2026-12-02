@@ -341,6 +341,9 @@ namespace NestoAPI.Infraestructure.Pagos
 
                     // Issue #143: Contabilizar con resiliencia - si falla, el correo debe enviarse igualmente
                     string errorContabilizacion = null;
+                    // Carlos 02/12/26: lo que ha hecho la contabilización, para la fila «Contabilizado» del correo a Administración
+                    ResultadoContabilizacionCobro resultadoContabilizacion = null;
+                    bool reintentoProgramado = false;
                     try
                     {
                         // NestoAPI#436: el cobro de un pedido de la app NO va por el circuito del
@@ -348,7 +351,7 @@ namespace NestoAPI.Infraestructure.Pagos
                         // como Prepago del pedido, igual que hace CanalesExternos con PrestaShop, y
                         // se aplica al facturarlo. Contabilizarlo por los dos sitios seria contarlo
                         // dos veces.
-                        await AplicarCobroSegunDestino(pago, db).ConfigureAwait(false);
+                        resultadoContabilizacion = await AplicarCobroSegunDestino(pago, db).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
@@ -356,7 +359,7 @@ namespace NestoAPI.Infraestructure.Pagos
                         _logService.LogError($"[ProcesarNotificacion] Error al contabilizar cobro. Orden: {pago.NumeroOrden}, Error: {errorContabilizacion}", ex);
                         // Carlos 01/12/26 (PagoTPV F32B71C40222, 30/11/26: interbloqueo tras los 3 reintentos): además del correo,
                         // reintentos por Hangfire a los 5, 15 y 60 minutos, comprobando antes que nadie lo haya resuelto a mano.
-                        EncolarPrimerReintentoContabilizacion(pago);
+                        reintentoProgramado = EncolarPrimerReintentoContabilizacion(pago);
                     }
 
                     // Issue #139/#142/#143: Correo post-cobro a administración (siempre, incluso si falló la contabilización)
@@ -366,7 +369,9 @@ namespace NestoAPI.Infraestructure.Pagos
                     // NestoAPI#178: el alta de tarjeta (0 EUR) tampoco avisa: no hay cobro.
                     if (!EsCobroDeLaTienda(pago) || errorContabilizacion != null)
                     {
-                        EnviarCorreoPostCobro(pago, errorContabilizacion);
+                        // Carlos 02/12/26: el correo sale DESPUÉS de contabilizar, así que dice dónde ha quedado el dinero.
+                        EnviarCorreoPostCobro(pago, errorContabilizacion,
+                            TextoContabilizacionTrasNotificacion(resultadoContabilizacion, errorContabilizacion, reintentoProgramado));
                     }
 
                     // NestoAPI#565: y quien creó el enlace lo ve en la campana de Nesto y en NestoApp
@@ -1197,7 +1202,8 @@ namespace NestoAPI.Infraestructure.Pagos
         /// Carlos 01/12/26: el camino del dinero de un cobro autorizado según su destino. Lo usan la notificación de Redsys y su
         /// reintento (<see cref="ReintentoContabilizacionCobroTPV"/>), para que el reintento haga exactamente lo mismo.
         /// </summary>
-        internal async Task AplicarCobroSegunDestino(PagoTPV pago, NVEntities db)
+        /// <returns>Carlos 02/12/26: dónde ha quedado el dinero (para la fila «Contabilizado» del correo a Administración). Si falla, lanza.</returns>
+        internal async Task<ResultadoContabilizacionCobro> AplicarCobroSegunDestino(PagoTPV pago, NVEntities db)
         {
             // NestoAPI#436: el cobro de un pedido de la app NO va por el circuito del enlace de pago (que apunta un cobro contra el
             // extracto del cliente): entra como Prepago del pedido y se aplica al facturarlo. Contabilizarlo por los dos sitios
@@ -1208,10 +1214,12 @@ namespace NestoAPI.Infraestructure.Pagos
             {
                 // NestoAPI#178: 0 EUR solo para tokenizar. El token ya está guardado (GuardarTarjetaDeLaNotificacion); no hay
                 // dinero que apuntar.
+                return new ResultadoContabilizacionCobro { Donde = DondeContabilizadoCobro.NoAplica };
             }
             else if (destino == DestinoCobro.PrepagoPedido)
             {
-                await AnadirPrepagoAlPedido(pago, db).ConfigureAwait(false);
+                int pedidoApp = await AnadirPrepagoAlPedido(pago, db).ConfigureAwait(false);
+                return new ResultadoContabilizacionCobro { Donde = DondeContabilizadoCobro.PrepagoPedido, PedidoPrepago = pedidoApp, PedidoRelacionado = pedidoApp };
             }
             else if (destino == DestinoCobro.PendienteDeCrearPedido)
             {
@@ -1219,19 +1227,20 @@ namespace NestoAPI.Infraestructure.Pagos
                 // crearlo). No hay nada que apuntar aquí: el prepago lo pone AplicarCobroAlPedido cuando la app pide crear el
                 // pedido, que es el único momento en que se sabe a qué pedido corresponde este dinero. Lo que NO puede pasar es caer
                 // en ContabilizarCobro y apuntarlo contra el extracto, porque luego se contaría otra vez como prepago.
+                return new ResultadoContabilizacionCobro { Donde = DondeContabilizadoCobro.NoAplica };
             }
             else
             {
                 // NestoAPI#849 (corte 2, 01/12/26): el enlace de un pedido sin facturar, al prepago de ese pedido (con el interruptor)
-                int? pedidoPrepago = await PedidoPrepagoDelEnlace(pago, db).ConfigureAwait(false);
+                (int? pedidoPrepago, int? pedidoRelacionado) = await DecidirPrepagoDelEnlace(pago, db).ConfigureAwait(false);
                 if (pedidoPrepago.HasValue)
                 {
                     await AnadirPrepagoDelEnlace(pago, db, pedidoPrepago.Value).ConfigureAwait(false);
+                    return new ResultadoContabilizacionCobro { Donde = DondeContabilizadoCobro.PrepagoPedido, PedidoPrepago = pedidoPrepago, PedidoRelacionado = pedidoPrepago };
                 }
-                else
-                {
-                    await ContabilizarCobro(pago).ConfigureAwait(false);
-                }
+                ResultadoContabilizacionCobro resultado = await ContabilizarCobro(pago).ConfigureAwait(false);
+                resultado.PedidoRelacionado = pedidoRelacionado ?? resultado.PedidoRelacionado;
+                return resultado;
             }
         }
 
@@ -1257,11 +1266,19 @@ namespace NestoAPI.Infraestructure.Pagos
         /// LA REGLA <see cref="ReglaCobroEnlaceAlPrepago"/>. Nunca lanza: ante cualquier fallo, como siempre.
         /// </summary>
         internal async Task<int?> PedidoPrepagoDelEnlace(PagoTPV pago, NVEntities db)
+            => (await DecidirPrepagoDelEnlace(pago, db).ConfigureAwait(false)).AlPrepago;
+
+        /// <summary>
+        /// <see cref="PedidoPrepagoDelEnlace"/> y, además (Carlos 02/12/26, para el correo a Administración), el pedido relacionado con el
+        /// enlace que ha leído para decidir, aunque el cobro no vaya a su prepago. Nunca lanza.
+        /// </summary>
+        private async Task<(int? AlPrepago, int? Relacionado)> DecidirPrepagoDelEnlace(PagoTPV pago, NVEntities db)
         {
             if (pago == null || !string.Equals(pago.Tipo?.Trim(), TiposPagoTPV.TPV_VIRTUAL, StringComparison.OrdinalIgnoreCase))
             {
-                return null;
+                return (null, null);
             }
+            int? relacionado = null;
             try
             {
                 string empresa = pago.Empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO;
@@ -1269,26 +1286,27 @@ namespace NestoAPI.Infraestructure.Pagos
                     _lectorParametros?.LeerParametro(empresa, "(defecto)", InterruptorCobroEnlaceAlPrepago.CLAVE));
                 if (modo == ModoCobroEnlaceAlPrepago.Apagado)
                 {
-                    return null;
+                    return (null, null);
                 }
                 DatosPedidoCobroEnlace datos = await LeerPedidoCobroEnlace(pago, db).ConfigureAwait(false);
                 DecisionCobroEnlace decision = ReglaCobroEnlaceAlPrepago.Decidir(pago, datos);
+                relacionado = decision.Pedido;
                 if (!decision.AlPrepago)
                 {
-                    return null;
+                    return (null, relacionado);
                 }
                 if (modo == ModoCobroEnlaceAlPrepago.Sombra)
                 {
                     RastroDelCobroEnlace(pago, "Sombra: habría ido al prepago del pedido (va al extracto, como siempre)", decision);
-                    return null;
+                    return (null, relacionado);
                 }
-                return decision.Pedido;
+                return (decision.Pedido, relacionado);
             }
             catch (Exception ex)
             {
                 _logService.LogError($"[Enlace de pago #849] No se ha podido decidir si el cobro {pago.NumeroOrden} va al prepago de su pedido: " +
                     $"va al extracto, como siempre. {ex.Message}", ex);
-                return null;
+                return (null, relacionado);
             }
         }
 
@@ -1335,18 +1353,38 @@ namespace NestoAPI.Infraestructure.Pagos
         /// <summary>Carlos 01/12/26: encola (Hangfire) el primer reintento (id del pago, intento). Sustituible en tests.</summary>
         internal Action<int, int> EncolarReintentoContabilizacion { get; set; } = ReintentoContabilizacionCobroTPV.Encolar;
 
-        private void EncolarPrimerReintentoContabilizacion(PagoTPV pago)
+        /// <returns>Carlos 02/12/26: si ha quedado programado el reintento (para la fila «Contabilizado» del correo). Nunca lanza.</returns>
+        private bool EncolarPrimerReintentoContabilizacion(PagoTPV pago)
         {
             try
             {
-                if (ReglaReintentoCobroTPV.HayQueReintentar(DestinoDelCobro(pago)))
+                if (ReglaReintentoCobroTPV.HayQueReintentar(DestinoDelCobro(pago)) && EncolarReintentoContabilizacion != null)
                 {
                     EncolarReintentoContabilizacion(pago.Id, 1);
+                    return true;
                 }
             }
             catch (Exception ex)
             {
                 _logService.LogError($"[ProcesarNotificacion] No se ha podido programar el reintento de contabilizar el cobro {pago.NumeroOrden}: {ex.Message}", ex);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Carlos 02/12/26: el texto de la fila «Contabilizado» del correo a Administración tras la notificación de Redsys, con lo que ya
+        /// sabe el propio proceso (la contabilización y, si falló, si quedó programado el reintento). Nunca lanza: si algo falla, null (sin fila).
+        /// </summary>
+        internal string TextoContabilizacionTrasNotificacion(ResultadoContabilizacionCobro resultado, string errorContabilizacion, bool reintentoProgramado)
+        {
+            try
+            {
+                return ReglaTextoContabilizacionCobro.Texto(resultado, errorContabilizacion != null, reintentoProgramado);
+            }
+            catch (Exception ex)
+            {
+                _logService.LogError($"[EnviarCorreoPostCobro] No se ha podido componer la fila «Contabilizado»: {ex.Message}", ex);
+                return null;
             }
         }
 
@@ -1463,11 +1501,12 @@ namespace NestoAPI.Infraestructure.Pagos
         /// estar retenido en el picking (PedidoPicking.RetenidoPorPrepago) y, al facturarlo, el
         /// prepago se aplica contra la cuenta de Redsys.
         /// </summary>
-        private async Task AnadirPrepagoAlPedido(PagoTPV pago, NVEntities db)
+        private async Task<int> AnadirPrepagoAlPedido(PagoTPV pago, NVEntities db)
         {
             int numeroPedido = int.Parse(pago.Documento.Trim());
             string empresa = pago.Empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO;
             _ = await ApuntarPrepago(pago, db, ConstruirPrepago(pago, numeroPedido, empresa), null).ConfigureAwait(false);
+            return numeroPedido;
         }
 
         /// <summary>
@@ -1559,11 +1598,12 @@ namespace NestoAPI.Infraestructure.Pagos
             return true;
         }
 
-        private async Task ContabilizarCobro(PagoTPV pago)
+        private async Task<ResultadoContabilizacionCobro> ContabilizarCobro(PagoTPV pago)
         {
+            var resultado = new ResultadoContabilizacionCobro { Donde = DondeContabilizadoCobro.SinContabilizar };
             if (string.IsNullOrWhiteSpace(pago.Cliente))
             {
-                return;
+                return resultado;
             }
 
             string cuentaBanco = _lectorParametros.LeerParametro(
@@ -1573,7 +1613,7 @@ namespace NestoAPI.Infraestructure.Pagos
 
             if (string.IsNullOrWhiteSpace(cuentaBanco))
             {
-                return;
+                return resultado;
             }
 
             string empresa = pago.Empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO;
@@ -1583,7 +1623,7 @@ namespace NestoAPI.Infraestructure.Pagos
             // NestoAPI#824 (929852, 05/11/26): el enlace de pago de un pedido (Nesto/NestoApp, sin efectos) liquida la factura del
             // pedido si ya está facturado y lo cobrado cuadra con su pendiente (o se queda a céntimos de redondeo); si no, a cuenta
             // como siempre. Sin esto, el efecto seguía pendiente y el reembolso del envío no bajaba aunque el cliente hubiera pagado.
-            List<PagoTPV_Efecto> efectosDelPedido = await EfectosDelEnlaceDePedido(pago, empresa).ConfigureAwait(false);
+            List<PagoTPV_Efecto> efectosDelPedido = await EfectosDelEnlaceDePedido(pago, empresa, pedido => resultado.PedidoRelacionado = pedido).ConfigureAwait(false);
             List<PagoTPV_Efecto> efectos = efectosDelPedido ?? pago.PagosTPV_Efectos?.ToList() ?? new List<PagoTPV_Efecto>();
 
             var numerosOrden = efectos.Select(e => e.ExtractoClienteId).ToList();
@@ -1632,6 +1672,10 @@ namespace NestoAPI.Infraestructure.Pagos
             }
 
             await _contabilidadService.CrearLineasYContabilizarDiario(lineas).ConfigureAwait(false);
+            resultado.Donde = lineas.Any(l => l.Liquidado.HasValue)
+                ? DondeContabilizadoCobro.ExtractoLiquidandoEfectos
+                : DondeContabilizadoCobro.ExtractoACuenta;
+            return resultado;
         }
 
         /// <summary>NestoAPI#824: los efectos de cartera pendientes de la factura del pedido (empresa, cliente, pedido). Sustituible en los tests.</summary>
@@ -1667,7 +1711,11 @@ namespace NestoAPI.Infraestructure.Pagos
         /// Null (a cuenta, como hasta ahora) si el pago ya lleva sus efectos, no es el enlace de un pedido, el pedido aún no está
         /// facturado o lo cobrado no cuadra. Nunca lanza: si falla la lectura, a cuenta y a ELMAH.
         /// </summary>
-        internal async Task<List<PagoTPV_Efecto>> EfectosDelEnlaceDePedido(PagoTPV pago, string empresa)
+        internal Task<List<PagoTPV_Efecto>> EfectosDelEnlaceDePedido(PagoTPV pago, string empresa)
+            => EfectosDelEnlaceDePedido(pago, empresa, null);
+
+        /// <param name="pedidoDelEnlace">Carlos 02/12/26: recibe el pedido del enlace en cuanto se sabe (para el correo a Administración).</param>
+        private async Task<List<PagoTPV_Efecto>> EfectosDelEnlaceDePedido(PagoTPV pago, string empresa, Action<int> pedidoDelEnlace)
         {
             if (pago == null || (pago.PagosTPV_Efectos != null && pago.PagosTPV_Efectos.Any()) || pago.ExtractoClienteId.HasValue
                 || LeerEfectosFacturaPedido == null)
@@ -1684,6 +1732,7 @@ namespace NestoAPI.Infraestructure.Pagos
                 {
                     return null;
                 }
+                pedidoDelEnlace?.Invoke(pedido.Value);
                 List<ExtractoCliente> deLaFactura = await LeerEfectosFacturaPedido(empresa, pago.Cliente?.Trim(), pedido.Value).ConfigureAwait(false);
                 return ToleranciaRedondeoCobro.EfectosDelEnlaceDePedido(deLaFactura, pago.Importe);
             }
@@ -2596,10 +2645,15 @@ namespace NestoAPI.Infraestructure.Pagos
             }
         }
 
-        internal void EnviarCorreoPostCobro(PagoTPV pago, string errorContabilizacion = null)
+        /// <param name="textoContabilizacion">Carlos 02/12/26: la fila «Contabilizado» (<see cref="ReglaTextoContabilizacionCobro"/>); null = sin fila.
+        /// Si algún día el reintento manda también este correo, basta con llamarlo con el texto de su resultado.</param>
+        internal void EnviarCorreoPostCobro(PagoTPV pago, string errorContabilizacion = null, string textoContabilizacion = null)
         {
             try
             {
+                string filaContabilizado = string.IsNullOrWhiteSpace(textoContabilizacion)
+                    ? ""
+                    : $"<tr><td style='padding:6px 0;color:#888'>Contabilizado</td><td style='padding:6px 0'>{HttpUtility.HtmlEncode(textoContabilizacion)}</td></tr>";
                 string filasEfectos = "";
                 if (pago.PagosTPV_Efectos != null && pago.PagosTPV_Efectos.Any())
                 {
@@ -2665,6 +2719,7 @@ namespace NestoAPI.Infraestructure.Pagos
                             <tr><td style='padding:6px 0;color:#888'>Fecha</td><td style='padding:6px 0'>{pago.FechaActualizacion:g}</td></tr>
                             <tr><td style='padding:6px 0;color:#888'>Correo cliente</td><td style='padding:6px 0'>{pago.Correo}</td></tr>
                             <tr><td style='padding:6px 0;color:#888'>Usuario</td><td style='padding:6px 0'>{pago.Usuario}</td></tr>
+                            {filaContabilizado}
                         </table>
                         {seccionEfectos}
                     </td>
