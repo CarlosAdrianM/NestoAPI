@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using NestoAPI.Models;
 
@@ -12,7 +13,14 @@ namespace NestoAPI.Infraestructure.Agencias
         /// <summary>El reenvío aún no tenía etiqueta: borrado, fila EntregadoPorLaAgencia y aviso.</summary>
         ReenvioAnulado,
         /// <summary>El reenvío ya estaba tramitado: no se toca nada y se avisa de que hay dos envíos vivos.</summary>
-        DosEnviosVivos
+        DosEnviosVivos,
+        /// <summary>
+        /// Circuito de devoluciones (02/12/26): estaba para abonar (o con la devolución a origen solicitada) SIN abono hecho: la decisión
+        /// pasa a EntregadoPorLaAgencia, se quita la marca «vuelve» y se avisa de que no hay que abonarlo.
+        /// </summary>
+        NoHayQueAbonar,
+        /// <summary>Circuito de devoluciones: estaba YA abonado: aviso urgente a Administración (¿volver a facturarlo?).</summary>
+        AbonadoYEntregado
     }
 
     /// <summary>
@@ -34,12 +42,25 @@ namespace NestoAPI.Infraestructure.Agencias
 
         private readonly IDatosReenviosEnvio datos;
         private readonly Func<EnviosAgencia, RegistroReenvioEnvio, EnviosAgencia, bool, Task> avisar;
+        private readonly IRepositorioAbonosEnvio abonos;
+        private readonly IRepositorioEnviosVuelven vuelven;
+        private readonly IAvisosEntregaTrasDevolucion avisosEntrega;
+        private readonly Func<DateTime> ahora;
 
         /// <param name="avisar">(envío viejo, fila de la decisión, envío nuevo, anulado) → correo al vendedor y a Logística.</param>
-        public ReenvioEntregadoPorLaAgencia(IDatosReenviosEnvio datos, Func<EnviosAgencia, RegistroReenvioEnvio, EnviosAgencia, bool, Task> avisar)
+        /// <param name="abonos">Circuito de devoluciones (02/12/26): los abonos apuntados (null = sin el caso «Abonar»).</param>
+        /// <param name="vuelven">Circuito de devoluciones: las marcas «vuelve» (null = no se miran).</param>
+        /// <param name="avisosEntrega">Circuito de devoluciones: los avisos de «no hay que abonarlo» y el urgente a Administración.</param>
+        public ReenvioEntregadoPorLaAgencia(IDatosReenviosEnvio datos, Func<EnviosAgencia, RegistroReenvioEnvio, EnviosAgencia, bool, Task> avisar,
+            IRepositorioAbonosEnvio abonos = null, IRepositorioEnviosVuelven vuelven = null, IAvisosEntregaTrasDevolucion avisosEntrega = null,
+            Func<DateTime> ahora = null)
         {
             this.datos = datos ?? throw new ArgumentNullException(nameof(datos));
             this.avisar = avisar;
+            this.abonos = abonos;
+            this.vuelven = vuelven;
+            this.avisosEntrega = avisosEntrega;
+            this.ahora = ahora ?? (() => DateTime.Now);
         }
 
         /// <summary>
@@ -83,7 +104,12 @@ namespace NestoAPI.Infraestructure.Agencias
             RegistroReenvioEnvio fila = await datos.Reenvios.LeerAsync(origen.Numero).ConfigureAwait(false);
             if (fila == null || fila.Decision?.Trim() != DecisionesReenvio.REENVIAR || !fila.EnvioNuevo.HasValue)
             {
-                return ResultadoReenvioEntregado.SinReenvio;
+                // Circuito de devoluciones (02/12/26): «Abonar» o «vuelve» que la AGENCIA acaba entregando (solo el seguimiento: un cierre a
+                // mano de una persona lo hace a sabiendas).
+                bool esElSeguimiento = string.IsNullOrWhiteSpace(usuario) || usuario == USUARIO;
+                return esElSeguimiento && origen.Estado == Constantes.Agencias.ESTADO_ENTREGADO
+                    ? await ResolverAbonarOVuelveAsync(origen, fila).ConfigureAwait(false)
+                    : ResultadoReenvioEntregado.SinReenvio;
             }
             int numeroNuevo = fila.EnvioNuevo.Value;
             EnviosAgencia nuevo = await datos.LeerEnvioAsync(numeroNuevo).ConfigureAwait(false);
@@ -132,6 +158,112 @@ namespace NestoAPI.Infraestructure.Agencias
             return resultado;
         }
 
+        /// <summary>
+        /// Circuito de devoluciones, punto 4 (Carlos 02/12/26): se apuntó «Abonar» (o Logística solicitó la devolución a origen) y la
+        /// agencia acaba ENTREGANDO el paquete. Sin abono hecho: la decisión pasa a EntregadoPorLaAgencia (o se apunta, si estaba sin decidir),
+        /// se quita la marca «vuelve» y se avisa (campana y push) a quien apuntó la decisión y a quien marcó la devolución: no hay que
+        /// abonarlo. Con el abono YA hecho: la decisión se queda (con su abono), se quita la marca y aviso urgente a Administración (correo
+        /// con prioridad alta y campana): ¿hay que volver a facturarlo? Cada paso por separado y nunca lanza (ELMAH).
+        /// </summary>
+        internal async Task<ResultadoReenvioEntregado> ResolverAbonarOVuelveAsync(EnviosAgencia origen, RegistroReenvioEnvio fila)
+        {
+            string decision = fila?.Decision?.Trim();
+            bool esAbonar = decision == DecisionesReenvio.ABONAR;
+            if (!esAbonar && !string.IsNullOrEmpty(decision))
+            {
+                return ResultadoReenvioEntregado.SinReenvio; // EntregadoPorLaAgencia ya, o un Reenviar raro: nada nuevo
+            }
+            RegistroVuelve marca = null;
+            if (vuelven != null && vuelven.TablaDisponible())
+            {
+                marca = await Seguro(() => vuelven.LeerAsync(origen.Numero), origen, "leer la marca «vuelve»").ConfigureAwait(false);
+            }
+            if (!esAbonar && marca == null)
+            {
+                return ResultadoReenvioEntregado.SinReenvio;
+            }
+            bool conAbonos = abonos != null && abonos.TablaDisponible();
+            ResumenAbonoEnvio resumen = conAbonos
+                ? ReglasAbonoEnvio.Resumir(await Seguro(() => abonos.LeerAsync(origen.Numero), origen, "leer sus abonos").ConfigureAwait(false))
+                : new ResumenAbonoEnvio();
+            DateTime cuando = ahora();
+
+            if (!resumen.AbonoHecho && conAbonos)
+            {
+                // Sin el script Issue1552b el CHECK no deja EntregadoPorLaAgencia sin reenvío anulado: la decisión se queda como estaba.
+                await Seguro(() => datos.Reenvios.PasarAEntregadoPorLaAgenciaAsync(origen.Numero, esAbonar ? DecisionesReenvio.ABONAR : null, USUARIO,
+                    TextosEntregaTrasDevolucion.Historia(origen.Numero, esAbonar, cuando)), origen, "pasar la decisión a EntregadoPorLaAgencia").ConfigureAwait(false);
+            }
+            if (marca != null)
+            {
+                await Seguro(() => vuelven.DesmarcarAsync(origen.Numero, USUARIO, TextosEntregaTrasDevolucion.HistoriaQuitarVuelve(marca)),
+                    origen, "quitar la marca «vuelve»").ConfigureAwait(false);
+            }
+
+            if (avisosEntrega != null)
+            {
+                if (resumen.AbonoHecho)
+                {
+                    await Seguro(() => avisosEntrega.AvisarAdministracionAsync(origen,
+                        TextosEntregaTrasDevolucion.NotificacionAbonado(origen, resumen, cuando),
+                        TextosEntregaTrasDevolucion.CorreoAbonado(origen, resumen, cuando)), origen, "avisar a Administración").ConfigureAwait(false);
+                }
+                else
+                {
+                    var usuarios = new List<string>();
+                    if (esAbonar && !string.IsNullOrWhiteSpace(fila.Usuario))
+                    {
+                        usuarios.Add(fila.Usuario.Trim());
+                    }
+                    if (!string.IsNullOrWhiteSpace(marca?.Usuario))
+                    {
+                        usuarios.Add(marca.Usuario.Trim());
+                    }
+                    await Seguro(() => avisosEntrega.AvisarPersonasAsync(usuarios, TextosEntregaTrasDevolucion.NotificacionNoAbonar(origen, esAbonar, cuando)),
+                        origen, "avisar de que no hay que abonarlo").ConfigureAwait(false);
+                }
+            }
+            return resumen.AbonoHecho ? ResultadoReenvioEntregado.AbonadoYEntregado : ResultadoReenvioEntregado.NoHayQueAbonar;
+        }
+
+        private static async Task<T> Seguro<T>(Func<Task<T>> paso, EnviosAgencia origen, string que)
+        {
+            try
+            {
+                return await paso().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                RegistrarPaso(origen, que, ex);
+                return default(T);
+            }
+        }
+
+        private static async Task Seguro(Func<Task> paso, EnviosAgencia origen, string que)
+        {
+            try
+            {
+                await paso().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                RegistrarPaso(origen, que, ex);
+            }
+        }
+
+        private static void RegistrarPaso(EnviosAgencia origen, string que, Exception ex)
+        {
+            try
+            {
+                ElmahHelper.Log(new Exception($"[Circuito de devoluciones] El envío {origen?.Numero} (pedido {origen?.Pedido}) se dio por devuelto y la agencia " +
+                    $"lo ha entregado: no se ha podido {que}. {ex.Message}", ex), "Sistema (seguimiento de envíos)");
+            }
+            catch
+            {
+                // nunca romper el seguimiento
+            }
+        }
+
         /// <summary>Punto de entrada del seguimiento: con su propio contexto, para no mezclarse con el de la pasada. Nunca lanza.</summary>
         public static Task ResolverConContextoPropioAsync(EnviosAgencia envio) => ResolverConContextoPropioAsync(envio, null, null);
 
@@ -147,7 +279,8 @@ namespace NestoAPI.Infraestructure.Agencias
                 {
                     db.Configuration.LazyLoadingEnabled = false;
                     var avisador = new AvisadorIncidenciasEnvio(db);
-                    return await new ReenvioEntregadoPorLaAgencia(new DatosReenviosEnvioEF(db), avisador.AvisarReenvioEntregadoAsync)
+                    return await new ReenvioEntregadoPorLaAgencia(new DatosReenviosEnvioEF(db), avisador.AvisarReenvioEntregadoAsync,
+                        new RepositorioAbonosEnvio(db), new RepositorioEnviosVuelven(db), new AvisosEntregaTrasDevolucion())
                         .ResolverAsync(envio, usuario, motivo).ConfigureAwait(false);
                 }
             }

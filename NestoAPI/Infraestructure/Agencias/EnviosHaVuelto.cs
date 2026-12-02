@@ -61,14 +61,49 @@ namespace NestoAPI.Infraestructure.Agencias
         public bool ReenvioEsperando { get; set; }
         /// <summary>A quién se ha avisado (quien pidió el reenvío), o null.</summary>
         public string AvisoEnviadoA { get; set; }
+        /// <summary>
+        /// Circuito de devoluciones (02/12/26): qué hacer con la caja, para destacarlo en pantalla (<see cref="ReglasHaVuelto.QueHacer"/>):
+        /// «Abonar», «Reenviar» o «SinDecidir» (también cuando la agencia lo dio por entregado: hay que decidir qué hacer con lo que ha vuelto).
+        /// </summary>
+        public string QueHacer { get; set; }
+        /// <summary>Circuito de devoluciones: con imprimirEtiqueta=true, la etiqueta del reenvío se ha tramitado e impreso en el servidor.</summary>
+        public bool EtiquetaImpresa { get; set; }
+        /// <summary>La impresora en la que ha salido (o en la que ha fallado) la etiqueta del reenvío.</summary>
+        public string Impresora { get; set; }
+        /// <summary>Con imprimirEtiqueta=true y el reenvío esperando: por qué no se ha impreso (null si se ha impreso o no se pidió).</summary>
+        public string MotivoSinEtiqueta { get; set; }
+        /// <summary>
+        /// Circuito de devoluciones: el reenvío que sigue esperando su etiqueta (no se pidió imprimir, la agencia es de las que se imprimen en
+        /// Nesto o ha fallado), con lo que el cliente necesita para imprimirla en el acto. Null si no hay reenvío esperando o ya se ha impreso.
+        /// </summary>
+        public ReenvioPendienteDeEtiquetaDTO ReenvioPendienteDeEtiqueta { get; set; }
         /// <summary>Para el usuario, de usted.</summary>
         public string Mensaje { get; set; }
+    }
+
+    /// <summary>Circuito de devoluciones (02/12/26): el reenvío de una caja que acaba de volver, aún sin etiqueta.</summary>
+    public class ReenvioPendienteDeEtiquetaDTO
+    {
+        /// <summary>El número del envío nuevo (el reenvío).</summary>
+        public int Envio { get; set; }
+        public int Agencia { get; set; }
+        public string NombreAgencia { get; set; }
+        /// <summary>El código de barras si ya lo tiene (GLS lo calcula al grabar); vacío si lo da la agencia al tramitar.</summary>
+        public string CodigoBarras { get; set; }
+        public short Bultos { get; set; }
+        public short Estado { get; set; }
+        /// <summary>La etiqueta de esa agencia sale de Nesto (Agencias › Pendientes), no del servidor.</summary>
+        public bool EtiquetaEnNesto { get; set; }
     }
 
     /// <summary>NestoAPI#870: POST api/EnviosAgencias/HaVuelto (Ariadna): lo leído o tecleado.</summary>
     public class LecturaHaVueltoDTO
     {
         public string Codigo { get; set; }
+        /// <summary>Circuito de devoluciones (02/12/26): si es la caja de un reenvío, tramitar e imprimir ya su etiqueta (como ?imprimirEtiqueta=true).</summary>
+        public bool ImprimirEtiqueta { get; set; }
+        /// <summary>La impresora de la etiqueta (sin ella, la de etiquetas del usuario para esa agencia).</summary>
+        public string Impresora { get; set; }
     }
 
     public enum TipoResultadoHaVuelto
@@ -260,6 +295,13 @@ namespace NestoAPI.Infraestructure.Agencias
             }
         }
 
+        /// <summary>Circuito de devoluciones: «Abonar», «Reenviar» o «SinDecidir» (lo demás, incluido EntregadoPorLaAgencia).</summary>
+        public static string QueHacer(string decision)
+        {
+            string d = decision?.Trim();
+            return d == DecisionesReenvio.ABONAR || d == DecisionesReenvio.REENVIAR ? d : DecisionesReenvio.SIN_DECIDIR;
+        }
+
         /// <summary>El texto para quien marca (Ariadna o Nesto), de usted.</summary>
         public static string Mensaje(EnvioHaVueltoDTO d)
         {
@@ -273,14 +315,18 @@ namespace NestoAPI.Infraestructure.Agencias
             string cola;
             if (decision == DecisionesReenvio.REENVIAR && d.EnvioNuevo.HasValue)
             {
-                cola = d.ReenvioEsperando
-                    ? $" Ya se puede imprimir la etiqueta del envío {d.EnvioNuevo} (su reenvío)" +
-                      (string.IsNullOrWhiteSpace(d.AvisoEnviadoA) ? "." : $"; se ha avisado a {d.AvisoEnviadoA}.")
-                    : $" Su reenvío {d.EnvioNuevo} ya había salido: avise a Logística, hay dos envíos del mismo pedido.";
+                cola = !d.ReenvioEsperando
+                    ? $" Su reenvío {d.EnvioNuevo} ya había salido: avise a Logística, hay dos envíos del mismo pedido."
+                    : d.EtiquetaImpresa
+                        ? $" Etiqueta de su reenvío {d.EnvioNuevo} impresa" + (string.IsNullOrWhiteSpace(d.Impresora) ? string.Empty : $" en {d.Impresora.Trim()}") +
+                          ": péguela en la caja." + (string.IsNullOrWhiteSpace(d.AvisoEnviadoA) ? string.Empty : $" Se ha avisado a {d.AvisoEnviadoA}.")
+                        : $" Ya se puede imprimir la etiqueta del envío {d.EnvioNuevo} (su reenvío)" +
+                          (string.IsNullOrWhiteSpace(d.AvisoEnviadoA) ? "." : $"; se ha avisado a {d.AvisoEnviadoA}.") +
+                          (string.IsNullOrWhiteSpace(d.MotivoSinEtiqueta) ? string.Empty : $" No ha salido sola: {d.MotivoSinEtiqueta.Trim()}");
             }
             else if (decision == DecisionesReenvio.ABONAR)
             {
-                cola = " Está marcado para abonar: ya se puede hacer el abono.";
+                cola = " Está marcado para abonar: abónelo escaneando lo que ha vuelto (Agencias › Devueltos).";
             }
             else if (decision == DecisionesReenvio.ENTREGADO_POR_LA_AGENCIA)
             {
@@ -581,13 +627,15 @@ namespace NestoAPI.Infraestructure.Agencias
                 UsuarioHaVuelto = marca.Usuario?.Trim(),
                 ComoHaVuelto = marca.Como?.Trim(),
                 YaEstabaMarcado = yaEstaba,
-                Decision = DecisionesReenvio.SIN_DECIDIR
+                Decision = DecisionesReenvio.SIN_DECIDIR,
+                QueHacer = DecisionesReenvio.SIN_DECIDIR
             };
 
             RegistroReenvioEnvio fila = await datos.Reenvios.LeerAsync(envio.Numero).ConfigureAwait(false);
             if (fila != null)
             {
                 dto.Decision = fila.Decision?.Trim();
+                dto.QueHacer = ReglasHaVuelto.QueHacer(dto.Decision);
                 dto.EnvioNuevo = fila.EnvioNuevo;
                 if (fila.EnvioNuevo.HasValue)
                 {

@@ -26,7 +26,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   Los GET de EnviosAgencias con datos personales (Pendientes, PorPedido, Tramitados, Historia, Propuesta, UltimoEnvioCliente…) dan 403 a un token de
   cliente de la tienda (`ValidadorAccesoCliente.EsClienteTienda`); la app del cliente usa PedidosClienteController.
 - **Devueltos: `Resuelto` (sugerencia 1329)**: `EnvioDevueltoDTO.Resuelto` (solo lectura, `ReglaDevueltoResuelto`) = la caja ha vuelto
-  (#870) + decisión tomada + (si es Reenviar) el reenvío ya tramitado; y siempre los `EntregadoPorLaAgencia` (Carlos 18/11/26: si la agencia acabó entregando, ya no se espera caja). La API devuelve todos; Nesto oculta los resueltos por defecto
+  (#870) + decisión tomada + (si es Reenviar) el reenvío ya tramitado; y siempre los `EntregadoPorLaAgencia` (Carlos 18/11/26: si la agencia acabó entregando, ya no se espera caja).
+  Desde el 02/12/26 (con el script Issue1552b), «Abonar» solo está resuelto con el abono apuntado: ver «Circuito completo de devoluciones». La API devuelve todos; Nesto oculta los resueltos por defecto
   (casilla «Ver también los resueltos») y tiene una caja de lectura que llama a `POST api/EnviosAgencias/HaVuelto` {Codigo}.
 - **Devueltos por pedido (sugerencia 1356, 19/11/26)**: `GET api/EnviosAgencias/Devueltos?empresa=&pedido=` filtra en la consulta (misma
   ventana de 60 días); sin `pedido`, como siempre. Lo usa la pestaña «Entrega» del pedido en Nesto. Reenviar/Abonar
@@ -56,6 +57,76 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - **Permisos (`PermisosDevueltos`, único sitio)**: Administración (Logística) entra en `GRUPOS_DECIDEN`: Reenviar, Abonar y «vuelve» los
   hacen quien hizo el pedido, su vendedor, Almacén, Dirección, Informática y Administración (403 `MENSAJE_DECIDIR` / `MENSAJE_VUELVE`).
   «Ya está aquí» (`GRUPOS_HA_VUELTO`) sigue solo Almacén, Dirección e Informática. Sustituye lo de «Administración NO» del 19/11/26.
+
+### Circuito completo de devoluciones (Carlos 02/12/26)
+El circuito de punta a punta: (1) Logística marca un incidentado «Solicitada devolución a origen»; (2) sale en Devueltos; (3) se apunta qué
+se hará al llegar (Abonar o Reenviar), y se puede cambiar mientras no llegue; (4) Almacén lee la caja («ha vuelto»); (5a) si era para
+abonar, escanea en Nesto lo que viene y se hace la rectificativa solo de eso; (5b) si era para reenviar, sale la etiqueta nueva. Todo
+aditivo: sin `Scripts/Issue1552b_CircuitoDevoluciones.sql`, como antes (los endpoints nuevos que escriben dan 503 `SIN_SCRIPT`). Errores
+nuevos siempre `{ Message, Codigo }` (`CodigosCircuitoDevoluciones`). Código: `AbonosEnvio.cs`, `AbonoEnvioDevuelto.cs`,
+`CambioDecisionEnvio.cs`, `EntregaTrasDevolucion.cs` (en `Infraestructure/Agencias/`).
+- **El abono consta (punto 1)**: `dbo.EnviosAgenciaAbonos` (fuera del EDMX: Envio, Tipo `Circuito`/`Manual`/`NoProcede`, Empresa,
+  PedidoAbono, FacturaAbono, FacturaOriginal, Parcial, Unidades, Importe, Motivo, Usuario, Fecha; una fila por rectificativa) + línea
+  `Abono` en EnviosHistoria. LA REGLA `ReglaDevueltoResuelto`: con la tabla, «Abonar» está resuelto SOLO si consta el abono o «no procede»
+  (haya vuelto la caja o no); sin ella, como antes (la caja basta). `EnvioDevueltoDTO` gana `AbonoHecho`, `FacturasAbono`, `PedidosAbono`,
+  `FechaAbono`, `UsuarioAbono`, `AbonoParcial`, `AbonoNoProcede`, `MotivoAbono` (y `PuedeCambiarDecision`, punto 3). A mano:
+  `POST …/{id}/AbonoHecho` {Factura (tiene que existir: 400 `FACTURA_NO_EXISTE`), Parcial, Motivo} (sin decidir: apunta «Abonar»; Reenviar
+  409 `DECISION_REENVIAR`) y `POST …/{id}/NoProcedeAbonar` {Motivo} (solo con «Abonar»: 409 `NO_ES_ABONAR`). Permisos
+  `PermisosDevueltos.PuedeAbonarEnvio`: Almacén, Dirección, Informática y Administración (no el vendedor ni quien hizo el pedido).
+- **Abonar escaneando (punto 2)**: `GET …/{id}/LineasParaAbonar` (cualquier empleado; siempre 200 si existe) → {Envio, Empresa, Pedido,
+  Cliente, Contacto, Nombre, Decision, HaVuelto, FechaHaVuelto, AbonoHecho, FacturasAbono, Criterio, Pickings, Facturas [{Empresa, Factura,
+  FechaFactura, Cliente, Contacto, Albaranes, Lineas = las de GET …/CopiarFactura/Lineas}], AlbaranesSinFacturar, OtrosEnviosDelPedido,
+  Abonable, Avisos, Mensaje}. LA REGLA `ReglasLineasEnvio.Seleccionar`: con los pickings del envío (EnviosAgenciaPickings) las líneas de
+  esos pickings (`Criterio` «Pickings»); sin dato o si no casan, todo lo servido del pedido («Pedido», aviso si el pedido tiene más envíos);
+  «salió» = Estado ≥ 2; se buscan en la empresa del envío, la 1 y la espejo (pedido traspasado). Sin pedido o sin facturar: 200 sin
+  facturas y con Mensaje. Una factura que agrupa pedidos (fin de mes) solo trae las líneas del envío. `POST …/{id}/Abono` {Lineas [{Factura?
+  (obligatoria si hay varias facturas), Pedido?, NumeroOrden, Cantidad, NoVendible}], Ensayo (POR DEFECTO true), Motivo, Forzar} (o
+  `?forzar=true`) → `AbonoEnvioResultadoDTO` {Envio, Ensayo, DecisionApuntada, Forzado, Lineas [{Factura, Pedido, NumeroOrden, Producto,
+  Texto, Cantidad, Precio, BaseImponible, ImporteIVA, ImporteRE, Total, NoVendible}], Unidades, BaseImponible, ImporteIVA, ImporteRE, Total
+  (en positivo, proporcional a lo facturado), Parcial, Abonos [{FacturaOriginal, Exitoso, PedidoAbono, FacturaAbono, Unidades,
+  BaseImponible, Mensaje}], Estado (EstadoAbonoEnvioDTO), Avisos, Mensaje}. La rectificativa la hace el MISMO
+  `IGestorCopiaPedidos.CopiarFactura` que `POST api/PedidosVenta/CopiarFactura` (una por factura: InvertirCantidades, CrearAlbaranYFactura,
+  MantenerCondicionesOriginales, Lineas, LineasNoVendibles, comentario «[Abono del envío N devuelto por la agencia] motivo»); sus «ya
+  abonado» siguen mandando. Caja sin volver: 409 `CAJA_NO_HA_VUELTO` salvo forzar (Almacén y Dirección, `PuedeForzarAbono`; si no, 403
+  `FORZAR_SIN_PERMISO`; deja línea `Abono`/«Forzado» en la historia). Sin decidir: se apunta «Abonar» (en ensayo, solo se avisa). 400
+  `LINEAS_INVALIDAS` (todos juntos) / `COPIA_FALLIDA` (la primera falla: nada escrito); si falla una factura posterior, 200 con aviso.
+  Parcial = queda algún PRODUCTO del envío sin abonar (los portes no cuentan). Ninguna transacción propia (MSDTC). Sin el script, el ensayo
+  va y el abono real da 503. `LineaFacturaParaCopiarDTO` gana `PorcentajeIVA`, `ImporteIVA`, `ImporteRE` (aditivo).
+  **Límite conocido (sin cambiar)**: la línea de abono vuelve al almacén de la línea original sin ubicación y «No vendible» solo queda en
+  el comentario del abono (NestoAPI#863 corte 1).
+- **Cambiar la decisión (punto 3)**: `POST` o `PUT …/{id}/CambiarDecision` {Decision Abonar|Reenviar|SinDecidir, Motivo (obligatorio), y con
+  Reenviar los datos del Reenviar} → {Envio, Pedido, DecisionAnterior, Decision, SinCambios, EnvioNuevo, EnvioAnulado, Avisos, Mensaje}.
+  Solo con la caja sin volver (409 `CAJA_YA_HA_VUELTO`) y sin abono ni «no procede» (409 `ABONO_HECHO`); EntregadoPorLaAgencia, 409
+  `DECISION_FINAL`; la misma decisión, 200 `SinCambios`. De Reenviar a otra cosa: el reenvío se ANULA por el mismo lote SQL que la anulación
+  de `ReenvioEntregadoPorLaAgencia` (`AnularReenvioPorCambioAsync`), SOLO si sigue PENDIENTE (Estado -1: al imprimir su etiqueta pasa a en
+  curso); si no, 409 `REENVIO_CON_ETIQUETA` («avise a Logística»). A Abonar la fila guarda EnvioAnulado y quién/cuándo nuevos; a SinDecidir
+  se borra (GRANT DELETE del script). Si el reenvío añadió portes, aviso para quitarlos. De Abonar a Reenviar: el Reenviar de siempre
+  sustituyendo la fila en su transacción (`ReenviarSustituyendoAsync`). Sin decidir no es un cambio: va por Reenviar/Abonar (sin la
+  condición de la caja). Rastro `Decision` en EnviosHistoria (de qué a qué, motivo y usuario). Permisos: los de decidir (`PermisosDevueltos`).
+  `PuedeCambiarDecision` (LA REGLA `ReglasCambioDecision.PuedeCambiar`): con el script, Abonar o Reenviar con el reenvío pendiente, sin caja
+  ni abono.
+- **La agencia acaba entregando (punto 4)**: `ReenvioEntregadoPorLaAgencia`, solo en la transición del SEGUIMIENTO a Entregado (2; no un
+  cierre a mano ni el repartidor), con «Abonar» o con la marca «vuelve» y sin decidir: sin abono hecho, la decisión pasa a
+  EntregadoPorLaAgencia (sin reenvío anulado: necesita el CHECK del script; sin él, la decisión se queda), se quita la marca «vuelve» y
+  campana + push NestoApp (`EntregadoNoAbonar`) a quien apuntó la decisión y a quien marcó: «El envío N se dio por devuelto para abonar, pero
+  la agencia lo ha ENTREGADO el dd/MM: no hay que abonarlo.». Con el abono YA hecho: la decisión se queda, se quita la marca y aviso a
+  Administración: correo con prioridad alta a administracion@ (copia Logística) y campana `EntregadoYaAbonado` al grupo («URGENTE… ya se
+  había abonado con la factura X…: revise si hay que volver a facturarlo.»). No es una urgente de la ventana roja (#775: no hay nada que
+  contestar). Cada paso por separado; nunca rompe el seguimiento (ELMAH).
+- **Devueltos sin límite para lo pendiente (punto 5)**: LA REGLA `ReglaDevueltosSinLimite`: la ventana de 60 días como siempre y, de antes,
+  solo lo marcado «vuelve» o con Abonar/Reenviar sin resolver. `LectorDevueltosPendientes` lo saca de las tablas pequeñas
+  (EnviosAgenciaReenvios y EnviosAgenciaVuelve, quitando ya en SQL lo resuelto; EnviosAgencia solo por clave) y luego se lee EnviosAgencia por
+  Numero (mismo filtro de empresa y pedido). Si falla, ELMAH y la ventana de siempre. Medido de noche (l1, l2 de `MedicionConsultas`).
+- **La etiqueta del reenvío, sola (punto 6)**: `POST …/{id}/HaVuelto?imprimirEtiqueta=true&impresora=` y `POST …/HaVuelto` {Codigo,
+  ImprimirEtiqueta, Impresora} (o en la ruta). Tras marcar, si el reenvío espera etiqueta, el camino de SERVIDOR de la etiqueta del packing
+  de Ariadna (`ServicioEtiquetaPacking.TramitarEImprimirAsync`, extraído sin cambiar el packing, con `PasosEtiquetaPackingApi` y el usuario
+  de la petición): Tramitar si la agencia «registra al imprimir» (CTT, Innovatrans, reparto propio) y aún no tiene albarán, e
+  ImprimirEtiqueta en la impresora pedida o en la de etiquetas del usuario para esa agencia (`ImpresorasAgencia`). GLS sin
+  `Agencias:GlsTramitarPorApi`, Canteras y demás: su etiqueta sigue en Nesto. El fallo no deshace el «ha vuelto». `EnvioHaVueltoDTO` gana
+  `QueHacer` (Abonar|Reenviar|SinDecidir; EntregadoPorLaAgencia → SinDecidir), `EtiquetaImpresa`, `Impresora`, `MotivoSinEtiqueta` y
+  `ReenvioPendienteDeEtiqueta` {Envio, Agencia, NombreAgencia, CodigoBarras, Bultos, Estado, EtiquetaEnNesto} (null si no hay reenvío
+  esperando o ya se imprimió). Nesto: con `EtiquetaEnNesto`, imprimir ese envío desde Agencias › Pendientes en el acto; Ariadna: mandar
+  `ImprimirEtiqueta=true` y, si no sale, enseñar `MotivoSinEtiqueta` y destacar `QueHacer`.
 
 ### Prueba de entrega de cualquier agencia (10/11/26)
 - `GET api/EnviosAgencias/{id}/PruebaEntrega` (`PruebasEntregaController`, permisos de `PermisosRepartoPropio.PuedeVerDatosPersonales`):
