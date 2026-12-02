@@ -18,7 +18,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (`ServicioRepartoPropio.ResolverReenvioSobrante`), «Dar por cerrado», PUT de estado y «Borrar envío» del reenvío (si el original ya está terminado,
   anula en vez de dar 409). LA REGLA: `ReenvioEntregadoPorLaAgencia.EstaTerminado`/`PasaATerminado` (el seguimiento sigue con `PasaAEntregado`).
   Campana `ReenvioAnulado` a quien pidió el reenvío.
-- **Devueltos: quién decide (Carlos 19/11/26)**: `POST {id}/Reenviar` y `{id}/Abonar` solo quien hizo el pedido, su vendedor (claim «Vendedor» o
+- **Devueltos: quién decide (Carlos 19/11/26; desde el 02/12/26 también Administración, ver sugerencia 1552 abajo)**: `POST {id}/Reenviar` y `{id}/Abonar` solo quien hizo el pedido, su vendedor (claim «Vendedor» o
   usuario del vendedor) y Almacén, Dirección e Informática (Administración NO): `PermisosDevueltos` (mismo núcleo que RetencionPorFalta/Decidir), 403
   de usted. «Ya está aquí» (`HaVuelto`, las dos rutas): Almacén, Dirección e Informática. El GET de Devueltos sigue abierto a empleados y vendedores.
   Los GET de EnviosAgencias con datos personales (Pendientes, PorPedido, Tramitados, Historia, Propuesta, UltimoEnvioCliente…) dan 403 a un token de
@@ -28,6 +28,26 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (casilla «Ver también los resueltos») y tiene una caja de lectura que llama a `POST api/EnviosAgencias/HaVuelto` {Codigo}.
 - **Devueltos por pedido (sugerencia 1356, 19/11/26)**: `GET api/EnviosAgencias/Devueltos?empresa=&pedido=` filtra en la consulta (misma
   ventana de 60 días); sin `pedido`, como siempre. Lo usa la pestaña «Entrega» del pedido en Nesto. Reenviar/Abonar siguen con solo `[Authorize]`.
+
+### Devueltos: solo lo que vuelve, y la decisión apuntada antes de que llegue (sugerencia 1552, 02/12/26)
+- **El diseño de la pestaña Devueltos lo decide Aida** (Logística/Administración, quien la usa); Carlos lo aprueba. Lo pidió en la
+  sugerencia 1552: en Devueltos solo los devueltos de verdad (4) y los incidentados que Logística marque «vuelve»; la decisión (abonar o
+  volver a enviar) se apunta desde Incidentados en cualquier momento y queda guardada. Condición de Carlos: «no depender de que nadie se
+  acuerde después» (antes se apuntaba en un papelito).
+- **Marca «vuelve»**: `dbo.EnviosAgenciaVuelve` (Envio PK, Fecha, Usuario; fuera del EDMX, `Scripts/Issue1552_EnviosAgenciaVuelve.sql`)
+  + línea `Vuelve` en EnviosHistoria al marcar y al quitarla (`Infraestructure/Agencias/EnviosVuelven.cs`). `POST api/EnviosAgencias/{id}/Vuelve`
+  (solo un incidentado; idempotente, `SinCambios`; 409 `YA_DEVUELTO` / `NO_INCIDENTADO`) y `DELETE …/{id}/Vuelve` (borra la fila, deja rastro
+  con quién la puso; no toca la decisión). 404 y 503 sin el script, `{ Message, Codigo }` como HaVuelto.
+- **La decisión anticipada NO es un mecanismo nuevo**: `Reenviar` y `Abonar` (#699) ya admitían un incidentado. Reenviar crea ya el envío
+  nuevo en Pendientes y la guarda de #870 no lo deja salir hasta que la caja ha vuelto; si la agencia acaba entregando el original, el
+  reenvío se anula solo (EntregadoPorLaAgencia). Abonar solo deja la decisión. Quién y cuándo: `UsuarioDecision`/`FechaDecision` de siempre.
+- **Listados**: `GET api/EnviosAgencias/Devueltos?soloVuelven=true` = LA REGLA `ReglasVuelve.SaleEnDevueltos`: devueltos (4), incidentados
+  marcados «vuelve» o cuya caja ya ha vuelto (#870) y, como siempre, los EntregadoPorLaAgencia. Sin el parámetro, como siempre (todos);
+  sin el script, se ignora. Cada fila trae `Vuelve`, `FechaVuelve`, `UsuarioVuelve`. Para la pestaña Incidentados:
+  `GET api/EnviosAgencias/Incidentados/Decisiones?empresa=` (mismas filas que Incidentados, forma de `EnvioDevueltoDTO`; 400 sin el script de #699).
+- **Permisos (`PermisosDevueltos`, único sitio)**: Administración (Logística) entra en `GRUPOS_DECIDEN`: Reenviar, Abonar y «vuelve» los
+  hacen quien hizo el pedido, su vendedor, Almacén, Dirección, Informática y Administración (403 `MENSAJE_DECIDIR` / `MENSAJE_VUELVE`).
+  «Ya está aquí» (`GRUPOS_HA_VUELTO`) sigue solo Almacén, Dirección e Informática. Sustituye lo de «Administración NO» del 19/11/26.
 
 ### Prueba de entrega de cualquier agencia (10/11/26)
 - `GET api/EnviosAgencias/{id}/PruebaEntrega` (`PruebasEntregaController`, permisos de `PermisosRepartoPropio.PuedeVerDatosPersonales`):
