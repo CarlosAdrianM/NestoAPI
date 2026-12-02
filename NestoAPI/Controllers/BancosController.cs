@@ -1,5 +1,6 @@
 ﻿using NestoAPI.Infraestructure.Contabilidad;
 using NestoAPI.Infraestructure.Contabilidad;
+using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Models;
 using NestoAPI.Models.ApuntesBanco;
 using NestoAPI.Models.Bancos;
@@ -292,6 +293,36 @@ namespace NestoAPI.Controllers
             ContabilidadService servicio = new ContabilidadService();
             ExtractoProveedorDTO pagoPendiente = await servicio.PagoPendienteUnico(proveedor, importe);
             return Ok(pagoPendiente);
+        }
+
+        /// <summary>Carlos 02/12/26: sustituible en tests.</summary>
+        internal Func<ServicioSubvencionesCurso> CrearServicioSubvenciones { get; set; } = () => new ServicioSubvencionesCurso();
+
+        /// <summary>
+        /// Carlos 02/12/26: los datos para que la regla del cuadre de banco de Nesto contabilice el cobro de una subvención de curso de la
+        /// Comunidad de Madrid (texto del banco «… EST FCCC/2026/9543 - L2 - …»): pagos anteriores del expediente en la 47080001, curso,
+        /// subvención, número de pago, porcentaje (25 % o 35 %), concepto propuesto y si es contabilizable. Solo los pagos 1 y 2; el final,
+        /// siempre a mano. Solo lectura (<see cref="ReglaPagoSubvencionCurso"/>). El controlador no lleva [Authorize]: este endpoint, nuevo,
+        /// sí (y cerrado a clientes de la tienda).
+        /// GET api/Bancos/SubvencionExpediente?empresa=1&amp;expediente=2026/9543&amp;importe=28460.25
+        /// </summary>
+        [HttpGet]
+        [Authorize]
+        [CerradoAClientesTienda]
+        [Route("api/Bancos/SubvencionExpediente")]
+        [ResponseType(typeof(SubvencionExpedienteDTO))]
+        public async Task<IHttpActionResult> GetSubvencionExpediente(string expediente, decimal importe, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (importe <= 0)
+            {
+                return BadRequest("El importe del cobro tiene que ser mayor que cero.");
+            }
+            SubvencionExpedienteDTO resultado = await CrearServicioSubvenciones().Leer(empresa, expediente, importe).ConfigureAwait(false);
+            if (resultado == null)
+            {
+                return BadRequest($"«{expediente}» no es un expediente (se espera AAAA/NNNN, como 2026/9543).");
+            }
+            return Ok(resultado);
         }
 
         [HttpPost]

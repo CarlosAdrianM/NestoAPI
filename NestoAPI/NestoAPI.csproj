@@ -1100,6 +1100,7 @@
     <Compile Include="Infraestructure\Contabilidad\GestorContabilidad.cs" />
     <Compile Include="Infraestructure\Contabilidad\GestorCuaderno43.cs" />
     <Compile Include="Infraestructure\Contabilidad\IContabilidadService.cs" />
+    <Compile Include="Infraestructure\Contabilidad\SubvencionesCurso.cs" />
     <Compile Include="Infraestructure\Contabilidad\IExtractoAdapter.cs" />
     <Compile Include="Infraestructure\Contabilidad\ExtractoClienteAdapter.cs" />
     <Compile Include="Infraestructure\Contabilidad\ExtractoProveedorAdapter.cs" />

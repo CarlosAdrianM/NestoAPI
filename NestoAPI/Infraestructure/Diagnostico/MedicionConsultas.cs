@@ -1,4 +1,5 @@
 ﻿using Hangfire;
+using NestoAPI.Infraestructure.Contabilidad;
 using NestoAPI.Infraestructure.Facturas;
 using NestoAPI.Infraestructure.Facturas.Agrupacion;
 using NestoAPI.Infraestructure.Informes;
@@ -191,6 +192,12 @@ namespace NestoAPI.Infraestructure.Diagnostico
     public static class CatalogoMedicionConsultas
     {
         public const int TIEMPO_ESPERA = 120;
+
+        /// <summary>«l.»: el expediente del último cobro de subvención de curso (para medir la consulta con datos reales).</summary>
+        internal const string SQL_ULTIMO_EXPEDIENTE_SUBVENCION = @"
+SELECT TOP 1 RTRIM([Nº Documento]) FROM dbo.Contabilidad
+WHERE Empresa = '1' AND [Nº Cuenta] = @Cuenta AND Haber > 0 AND [Nº Documento] LIKE '[12][0-9][0-9][0-9]/%'
+ORDER BY Fecha DESC, [Nº Orden] DESC";
         private static readonly string[] EMPRESAS = { "1", "3" };
 
         internal static NVEntities Contexto()
@@ -534,6 +541,33 @@ namespace NestoAPI.Infraestructure.Diagnostico
                     {
                         Filas = cuenta.Filas.Count,
                         Detalle = $"{cuenta.Cuadre?.Texto} {cuenta.CuentasSinClasificar.Count} cuentas sin clasificar, {cuenta.CuentasRepetidas.Count} repetidas."
+                    };
+                }
+            });
+
+            // l. Subvención de un expediente para el cuadre de banco (Carlos 02/12/26): la del último expediente cobrado en la 47080001.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "l. Subvención de curso de un expediente (cuadre de banco)",
+                Camino = "ServicioSubvencionesCurso.Leer (LectorSubvencionesCursoSql: una consulta sobre Contabilidad)",
+                Ejecutar = async () =>
+                {
+                    string expediente;
+                    using (NVEntities db = Contexto())
+                    {
+                        expediente = db.Database.SqlQuery<string>(SQL_ULTIMO_EXPEDIENTE_SUBVENCION,
+                            new System.Data.SqlClient.SqlParameter("@Cuenta", ReglaPagoSubvencionCurso.CUENTA_SUBVENCION)).FirstOrDefault();
+                    }
+                    if (expediente == null)
+                    {
+                        return new MedidaConsulta { Detalle = "No hay ningún cobro de subvención en la 47080001: no se ha medido." };
+                    }
+                    SubvencionExpedienteDTO s = await new ServicioSubvencionesCurso(new LectorSubvencionesCursoSql(Contexto))
+                        .Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO, expediente, 1M).ConfigureAwait(false);
+                    return new MedidaConsulta
+                    {
+                        Filas = s?.PagosAnteriores.Count,
+                        Detalle = $"Expediente {expediente}: curso {s?.Curso ?? "?"}, {s?.PagosAnteriores.Count ?? 0} pago(s)."
                     };
                 }
             });

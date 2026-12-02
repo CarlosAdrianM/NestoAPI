@@ -100,11 +100,12 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
             List<ConsultaAMedir> lista = CatalogoMedicionConsultas.Crear(AHORA);
 
             Assert.IsTrue(lista.All(c => c.Ejecutar != null && !string.IsNullOrWhiteSpace(c.Camino)));
-            CollectionAssert.AreEqual(new[] { "a", "a", "b", "c1", "c2", "d", "e", "e", "e", "e", "f", "f", "g", "h", "i", "j1", "j2", "j3", "j4", "j5", "k" },
+            CollectionAssert.AreEqual(new[] { "a", "a", "b", "c1", "c2", "d", "e", "e", "e", "e", "f", "f", "g", "h", "i", "j1", "j2", "j3", "j4", "j5", "k", "l" },
                 lista.Select(c => c.Nombre.Split('.')[0]).ToList());
             StringAssert.Contains(lista[0].Nombre, "11/2026");
             StringAssert.Contains(lista[8].Nombre, "01/01/2026-30/11/2026");
             StringAssert.Contains(lista[20].Nombre, "Cuenta de explotación por sedes, 01/01/2026-30/11/2026");
+            StringAssert.Contains(lista[21].Nombre, "Subvención de curso de un expediente");
         }
 
         [TestMethod]

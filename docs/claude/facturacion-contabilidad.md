@@ -217,6 +217,36 @@ Related files:
   la contabilidad y diferencia; tablas de cuentas sin clasificar y repetidas). Sin avisos: una línea discreta bajo la tabla «Cuadra con la
   contabilidad (resultado: X €).». Reglas puras en `FormatearValor`/`FormatearImporte`/`FormatearPorcentaje`.
 
+### Cuadre de banco: datos para la regla de subvenciones de cursos de la Comunidad de Madrid (Carlos 02/12/26)
+- La Comunidad de Madrid paga cada subvención de un curso en tres pagos: 25 % de anticipo, 35 % al empezar y el resto al final. En la
+  empresa 1: la CONCESIÓN es un asiento con la **47080001** al DEBE por el total y la 52200000 al haber, «Nº Documento» = código del curso
+  («MPE0210»), concepto «Subvención MPE0210 2026 Compromiso contratación»; cada COBRO, banco (572…) al debe y 47080001 al HABER, «Nº
+  Documento» = EXPEDIENTE («2026/9543»), delegación ALC, concepto «Pago 25% anticipo curso MPE0210 2026». El banco trae «ADMÓN.COMUNIDAD DE
+  MADRID … EST FCCC/2026/9543 - L2 - NUEVA VISION, S.A. …» (el expediente tras «FCCC/»; «L2» parece el número de pago: NO se usa). El
+  código del curso no viene en el banco. Datos reales (tests): 2026/9543 y 2026/9544 (MPE0210, 81.315,00 €), 2026/9545 (MPP0108, 45.954,00)
+  y 2026/9546 (MPP0208, 79.392,00); los segundos pagos (28.460,25, 16.083,90 y 27.787,20) son justo el 35 % (= anticipo × 1,4).
+- La regla de contabilización vive en Nesto (cuadre de banco, C#); la API le da los datos, SOLO LECTURA:
+  **`GET api/Bancos/SubvencionExpediente?empresa=1&expediente=2026/9543&importe=28460.25`** (`[Authorize]` y `[CerradoAClientesTienda]` en el
+  método: `BancosController` no lleva `[Authorize]` de clase y no se ha tocado; el expediente se acepta también con el texto del banco, «FCCC/2026/9543…»;
+  400 si no hay «AAAA/NNNN» o importe ≤ 0) → `SubvencionExpedienteDTO { Expediente, Encontrado, Curso, CuentaSubvencion («47080001»), Delegacion
+  (la del último pago; ALC por defecto), ImporteSubvencion (anticipo / 0,25), PagosAnteriores [{Fecha, Importe, Concepto, Asiento}], NumeroPago
+  (el siguiente), Porcentaje (0,25 | 0,35 | null), ConceptoPropuesto («Pago 35% inicio curso MPE0210 2026», calcando el de agosto con el año
+  del expediente), PendienteExpediente, Contabilizable, MotivoNoContabilizable, Concesion (primer pago: la propuesta), Aviso }`.
+- LA REGLA (pura) `ReglaPagoSubvencionCurso.Decidir` (`Infraestructure/Contabilidad/SubvencionesCurso.cs`), tolerancia 1 céntimo. **Solo se
+  automatizan el pago 1 (25 %) y el 2 (35 %); el final (40 % menos descuentos), SIEMPRE a mano** (decisión de Carlos). Con pagos anteriores:
+  curso del concepto de un pago («curso XXXXNNNN», tolerante a mayúsculas y espacios), subvención = primer pago / 0,25, contrastada con la
+  concesión del curso si todas las del curso dicen el mismo importe (si no coincide, a mano). Motivos de usted: «Ese importe ya está
+  contabilizado en el asiento N.», «El importe no es el 25 % ni el 35 % de la subvención (X €): es el pago final o lleva descuentos;
+  contabilícelo a mano.», «Ya hay N pago(s)… este sería el pago N+1, que no es el 35 % de inicio…», sin curso en el concepto. PRIMER PAGO
+  (sin pagos del expediente): se casa por importe = 25 % de una concesión (47080001 al debe) del ejercicio sin pagos todavía (las «ocupadas»
+  se cuentan por curso e importe con los anticipos de los demás expedientes); una → esa (`Concesion`, `Aviso`); varias iguales del mismo
+  curso e importe (9543 y 9544) → la primera libre, «equivalentes; se propone una cualquiera de ellas.»; de cursos distintos o ninguna → a
+  mano («No hay ningún pago anterior del expediente 2026/9999 en la cuenta 47080001: contabilícelo a mano.»). Un 35 % sin anticipo, a mano.
+- Lector `LectorSubvencionesCursoSql` (inyectable, `ILectorSubvencionesCurso`): UNA consulta parametrizada sobre `dbo.Contabilidad`
+  (empresa, cuenta, `Fecha >= 1 de enero del año del expediente OR [Nº Documento] = @Expediente`; parámetros char como las columnas).
+  Medición nocturna: consulta «l» de `CatalogoMedicionConsultas` (con el último expediente cobrado en la 47080001). Sin script. Tests:
+  `SubvencionesCursoTests` (los datos reales).
+
 ### Auditoría de seguridad: efectos del extracto (Nesto#644, hallazgos 8 y 2, 17/11/26)
 - `PUT api/ExtractosCliente` (solo lo llama Nesto, ficha de cliente, con el token de Windows): `[Authorize]` + Administración/Dirección/Informática
   (`ExtractosClienteController.PuedeModificarEfecto`; 403 de usted). Escribe solo lo que cambia (textos sin relleno ni mayúsculas, null = vacío;
