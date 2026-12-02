@@ -57,7 +57,25 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
                 Motivo(new DatosBorrarPedidoVenta { NumeroPrepagos = 1, ImportePrepagos = 84.80M }));
             Assert.AreEqual("El pedido 931007 no se puede borrar: tiene 50,00 € cobrados con un enlace de pago. Devuélvalo o páselo a otro pedido antes.",
                 Motivo(new DatosBorrarPedidoVenta { CobradoPorEnlaces = 50 }));
-            Assert.IsNull(Motivo(new DatosBorrarPedidoVenta { NumeroPrepagos = 2, ImportePrepagos = 0 }), "un prepago devuelto (suma 0) ya no es dinero en marcha");
+            Assert.AreEqual("El pedido 931007 no se puede borrar: tiene 3 cobros apuntados (prepagos) que suman 30,00 €. Devuélvalo o páselo a otro pedido antes.",
+                Motivo(new DatosBorrarPedidoVenta { NumeroPrepagos = 3, ImportePrepagos = 30M }));
+        }
+
+        /// <summary>
+        /// Regresión (decisión de Carlos 02/12/26): con +50 y −50 la suma es 0 y el pedido se borraba, perdiendo las dos filas de Prepagos (la
+        /// constancia de lo cobrado y lo devuelto). Ahora cualquier fila de prepago impide borrarlo: 409 con cuántos y cuánto suman.
+        /// </summary>
+        [TestMethod]
+        public void PrepagosQueSumanCero_NoSePuedeBorrar()
+        {
+            var datos = new DatosBorrarPedidoVenta { NumeroPrepagos = 2, ImportePrepagos = 0 };
+
+            Assert.AreEqual("El pedido 931007 no se puede borrar: tiene 2 cobros apuntados (prepagos) que suman 0,00 €. " +
+                "Aunque se compensen, son la constancia de lo cobrado y lo devuelto y no se borran con el pedido.", Motivo(datos));
+            NestoBusinessException error = ReglaBorrarPedidoVenta.Error("1", PEDIDO, datos);
+            Assert.AreEqual(HttpStatusCode.Conflict, error.StatusCode);
+            Assert.AreEqual(ReglaBorrarPedidoVenta.ERROR_CODE, error.GetErrorCode());
+            StringAssert.Contains(Motivo(new DatosBorrarPedidoVenta { NumeroPrepagos = 1, ImportePrepagos = 0 }), "tiene 1 cobro apuntado (prepago) que suma 0,00 €");
         }
 
         [TestMethod]

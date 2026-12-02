@@ -120,3 +120,7 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   publicada no podría cancelar/ajustar el prepago de un pago a plazos.
 - Orden de los scripts: 1) `OneShot_20261201_Prepagos_BorrarHuerfanosAnterioresNov26.sql` (repo principal); 2) `Prepagos_Origen.sql`;
   3) publicar la API; 4) opcional, el disparador.
+
+## Borrar un pedido con prepagos: nunca, aunque sumen 0 (Carlos, 02/12/26)
+- `DELETE api/PedidosVenta` (`ReglaBorrarPedidoVenta`) ya no mira la SUMA: con CUALQUIER fila de Prepagos del pedido (también +X y −X) contesta 409
+  `PEDIDO_NO_SE_PUEDE_BORRAR` diciendo cuántos cobros tiene apuntados y cuánto suman. Detalle en `docs/claude/pedidos-venta.md` («Borrar un pedido»).

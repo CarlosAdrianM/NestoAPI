@@ -42,14 +42,17 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// <summary>
     /// LA REGLA (Novedades 1283, Carlos 20/11/26: «nada puede desaparecer mientras haya mercancía o dinero en marcha»; sin excepciones por
     /// grupo): un pedido de venta NO se puede borrar si tiene (a) líneas con picking, en albarán o factura, o ya procesadas como nota de
-    /// entrega/recogida (-2); (b) un envío en curso o más (las etiquetas pendientes no impiden: se borran con el pedido); (c) un prepago (suma
-    /// distinta de 0) o algo cobrado con un enlace de pago. Un pago a plazos solo solicitado no impide (se cancela al borrar, como siempre).
+    /// entrega/recogida (-2); (b) un envío en curso o más (las etiquetas pendientes no impiden: se borran con el pedido); (c) CUALQUIER fila de
+    /// prepago, aunque sumen 0 (decisión de Carlos 02/12/26: con +50 y −50 se borraba y se perdían las dos filas, que son la constancia de lo
+    /// cobrado y devuelto), o algo cobrado con un enlace de pago. Un pago a plazos solo solicitado no impide (se cancela al borrar, como siempre).
     /// Una ampliación en preparación pendiente o una retención por falta solo existen con el picking hecho: ya las cubre (a). PURA.
     /// </summary>
     public static class ReglaBorrarPedidoVenta
     {
         public const string ERROR_CODE = "PEDIDO_NO_SE_PUEDE_BORRAR";
         public const string ERROR_SIN_COMPROBAR = "PEDIDO_BORRAR_SIN_COMPROBAR";
+        /// <summary>Qué hacer cuando los prepagos suman 0 (un cobro y su devolución): no hay nada que devolver, pero tampoco se borran.</summary>
+        internal const string COBROS_COMPENSADOS = "Aunque se compensen, son la constancia de lo cobrado y lo devuelto y no se borran con el pedido.";
         private static readonly CultureInfo es = new CultureInfo("es-ES");
 
         /// <summary>Lo que impide borrarlo, en una frase con qué hacer; null si se puede borrar.</summary>
@@ -107,9 +110,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     envios.Count == 1 ? "Anule antes el envío (o pídaselo a Almacén)." : "Anule antes los envíos (o pídaselo a Almacén)."));
             }
             const string DINERO = "Devuélvalo o páselo a otro pedido antes.";
-            if (datos.NumeroPrepagos > 0 && Math.Abs(datos.ImportePrepagos) >= 0.005M)
+            if (datos.NumeroPrepagos > 0)
             {
-                motivos.Add((datos.NumeroPrepagos == 1 ? $"tiene un prepago de {Euros(datos.ImportePrepagos)}" : $"tiene prepagos por {Euros(datos.ImportePrepagos)}", DINERO));
+                // Decisión de Carlos (02/12/26): cualquier fila cuenta, aunque sumen 0 (un cobro y su devolución)
+                bool sumanCero = Math.Abs(datos.ImportePrepagos) < 0.005M;
+                string causa = datos.NumeroPrepagos == 1 && !sumanCero
+                    ? $"tiene un prepago de {Euros(datos.ImportePrepagos)}"
+                    : $"tiene {(datos.NumeroPrepagos == 1 ? "1 cobro apuntado (prepago) que suma" : $"{datos.NumeroPrepagos} cobros apuntados (prepagos) que suman")} {Euros(datos.ImportePrepagos)}";
+                motivos.Add((causa, sumanCero ? COBROS_COMPENSADOS : DINERO));
             }
             if (datos.CobradoPorEnlaces >= 0.005M)
             {
@@ -129,6 +137,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     .WithData("facturas", datos.Facturas)
                     .WithData("lineasNotaProcesada", datos.LineasNotaProcesada)
                     .WithData("envios", datos.Envios)
+                    .WithData("numeroPrepagos", datos.NumeroPrepagos)
                     .WithData("importePrepagos", datos.ImportePrepagos)
                     .WithData("cobradoPorEnlaces", datos.CobradoPorEnlaces))
             { StatusCode = HttpStatusCode.Conflict };

@@ -10,9 +10,14 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   almacén vacío no cuentan). También en una nota ya procesada (líneas -2) sin nada facturado (`PuedeModificarsePedido`).
 - **Borrar un pedido (Novedades 1283, Carlos 20/11/26: «nada puede desaparecer mientras haya mercancía o dinero en marcha»; sin excepciones por grupo)**:
   `DELETE api/PedidosVenta` comprueba ANTES de tocar nada LA REGLA (pura) `ReglaBorrarPedidoVenta.MotivoNoSePuedeBorrar`: líneas con picking, en albarán o
-  factura o procesadas (-2), envíos en curso o más (las etiquetas pendientes se siguen borrando), prepagos (suma ≠ 0) o lo cobrado con enlaces (`LectorEnlacesPagoPedido`).
+  factura o procesadas (-2), envíos en curso o más (las etiquetas pendientes se siguen borrando), CUALQUIER fila de prepago o lo cobrado con enlaces (`LectorEnlacesPagoPedido`).
   409 `PEDIDO_NO_SE_PUEDE_BORRAR` con todos los motivos en una frase y qué hacer; si no se puede leer (`LectorBorrarPedidoVentaSql`, una consulta + enlaces), 503 y nada
   borrado. Va ANTES del 409 de las inscripciones (#732). Los borrados internos (anular recogida #855, traspaso entre empresas) no pasan por aquí.
+- **Prepagos que suman 0 tampoco (decisión de Carlos, 02/12/26)**: antes miraba la SUMA y con +50 y −50 dejaba borrar, perdiendo las dos filas. Ahora
+  cualquier fila de `Prepagos` impide borrar: mismo 409 `PEDIDO_NO_SE_PUEDE_BORRAR` (`details` lleva además `numeroPrepagos`). Textos: uno con importe,
+  «tiene un prepago de 84,80 €. Devuélvalo o páselo a otro pedido antes.»; varios, «tiene 3 cobros apuntados (prepagos) que suman 30,00 €. Devuélvalo…»;
+  si suman 0, «tiene 2 cobros apuntados (prepagos) que suman 0,00 €. Aunque se compensen, son la constancia de lo cobrado y lo devuelto y no se borran con
+  el pedido.». Test de regresión `ReglaBorrarPedidoVentaTests.PrepagosQueSumanCero_NoSePuedeBorrar`.
 
 ### Pedir autorización de un pedido que no pasa la validación (Novedades 1258, 20/11/26; Nesto gemelo)
 - LA REGLA de quién puede «crearlo de todos modos» = quién puede AUTORIZAR el de otro: `ReglaOmitirValidacionPedido` (`Infraestructure/PedidosVenta/
