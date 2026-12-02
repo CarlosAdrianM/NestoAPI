@@ -1638,6 +1638,8 @@
     <Compile Include="Controllers\SugerenciasContactoController.cs" />
     <Compile Include="Infraestructure\Eventos\ServicioEventos.cs" />
     <Compile Include="Infraestructure\Eventos\CobroSenalCaja.cs" />
+    <Compile Include="Infraestructure\Eventos\CursoACupon.cs" />
+    <Compile Include="Infraestructure\Eventos\CursoACuponSql.cs" />
     <Compile Include="Infraestructure\Eventos\AvisoCursoVendidoAMano.cs" />
     <Compile Include="Infraestructure\Eventos\AnunciosEventos.cs" />
     <Compile Include="Infraestructure\Eventos\CandidatosEventos.cs" />

@@ -1,0 +1,859 @@
+using NestoAPI.Infraestructure.Cupones;
+using NestoAPI.Infraestructure.Exceptions;
+using NestoAPI.Infrastructure;
+using NestoAPI.Models;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Security.Principal;
+using System.Threading.Tasks;
+
+namespace NestoAPI.Infraestructure.Eventos
+{
+    /// <summary>
+    /// Carlos (02/12/26): «pasar el curso a cupón con IVA». Una clienta que pagó la señal de un evento quiere desgravarse el IVA:
+    /// se abona la factura EXENTA del curso (rectificativa en su serie, CV → RC) y se le factura en NV el cupón que ganó, como
+    /// producto del cupón en positivo por su base, con el IVA de su ficha. Las dos se liquidan entre sí en el extracto. El cupón NO
+    /// se toca. Contradice A PROPÓSITO el «nunca rectificativa» del modelo fiscal de #610: es lo que pide la clienta.
+    /// </summary>
+    public static class EstadosCursoACupon
+    {
+        /// <summary>Empezada (alguna factura hecha) y sin terminar: la está haciendo alguien o se cortó.</summary>
+        public const string EN_CURSO = "EnCurso";
+        /// <summary>Rectificativa, factura del cupón y liquidación hechas (o la liquidación queda para Administración).</summary>
+        public const string HECHO = "Hecho";
+        /// <summary>Ha fallado un paso: se sigue desde ahí al volver a pulsar; lo hecho no se repite.</summary>
+        public const string ERROR = "Error";
+    }
+
+    /// <summary>Qué se ha hecho con los dos efectos (el de la rectificativa y el de la factura del cupón).</summary>
+    public static class LiquidacionCursoACupon
+    {
+        public const string PENDIENTE = "Pendiente";
+        /// <summary>Liquidados entre sí con prdLiquidar (ServicioLiquidarEfectos).</summary>
+        public const string LIQUIDADA = "Liquidada";
+        /// <summary>No se han encontrado los dos efectos (o son de empresas distintas): lo liquida Administración a mano.</summary>
+        public const string SIN_LIQUIDAR = "SinLiquidar";
+    }
+
+    /// <summary>La fila de dbo.EventosCursoACupon (SQL directo, sin EDMX; Scripts/EventosCursoACupon.sql).</summary>
+    public class CursoACuponFila
+    {
+        public int InscripcionId { get; set; }
+        public string Empresa { get; set; }
+        public string FacturaCurso { get; set; }
+        public string Estado { get; set; }
+        public string EmpresaRectificativa { get; set; }
+        public int? PedidoRectificativa { get; set; }
+        public string FacturaRectificativa { get; set; }
+        public string EmpresaFacturaCupon { get; set; }
+        public int? PedidoCupon { get; set; }
+        public string FacturaCupon { get; set; }
+        public decimal? BaseCupon { get; set; }
+        public decimal? IvaCupon { get; set; }
+        public decimal? RecargoCupon { get; set; }
+        public decimal? TotalCupon { get; set; }
+        public string EstadoLiquidacion { get; set; }
+        public int? NumOrdenRectificativa { get; set; }
+        public int? NumOrdenFacturaCupon { get; set; }
+        public string Mensaje { get; set; }
+        public int Intentos { get; set; }
+        public string Usuario { get; set; }
+        public DateTime FechaCreacion { get; set; }
+        public DateTime FechaModificacion { get; set; }
+    }
+
+    /// <summary>La factura exenta del curso tal como está (la línea de ESTA inscripción si la factura lleva varias, #691).</summary>
+    public class FacturaCursoLeida
+    {
+        public string Empresa { get; set; }
+        public string Numero { get; set; }
+        public DateTime Fecha { get; set; }
+        public string Serie { get; set; }
+        public string Cliente { get; set; }
+        public string Contacto { get; set; }
+        /// <summary>El pedido del curso (el de la línea de la inscripción).</summary>
+        public int Pedido { get; set; }
+        /// <summary>Lo facturado por el curso de esta inscripción (exento: base = total).</summary>
+        public decimal Importe { get; set; }
+        /// <summary>
+        /// NestoAPI#691: la factura del pedido de cursos de la plantilla lleva más inscripciones: solo se rectifica la línea de esta
+        /// (<see cref="LineaPedido"/>). Null: la factura es solo de este curso y se rectifica entera.
+        /// </summary>
+        public int? LineaPedido { get; set; }
+        public string FormaPago { get; set; }
+        public string SuPedido { get; set; }
+        public string Almacen { get; set; }
+        public string Delegacion { get; set; }
+        public string FormaVenta { get; set; }
+    }
+
+    /// <summary>La ficha del cliente/contacto de la factura del curso (para la factura del cupón).</summary>
+    public class FichaCursoACupon
+    {
+        public string Iva { get; set; }
+        public string PeriodoFacturacion { get; set; }
+        public string Vendedor { get; set; }
+        public string Ruta { get; set; }
+        public string ContactoCobro { get; set; }
+    }
+
+    /// <summary>Todo lo que hace falta leer para decidir y para el ensayo (sin el cupón, que se lee aparte: solo lectura).</summary>
+    public class DatosCursoACupon
+    {
+        public EventoInscripcion Inscripcion { get; set; }
+        public string Evento { get; set; }
+        public DateTime? FechaEvento { get; set; }
+        public FacturacionCursoInscripcion Facturacion { get; set; }
+        public FacturaCursoLeida FacturaCurso { get; set; }
+        /// <summary>Lo que ya corrige la factura del curso (o su línea): rectificativas emitidas y pedidos de rectificativa sin facturar.</summary>
+        public List<string> Correcciones { get; set; } = new List<string>();
+        public FichaCursoACupon Ficha { get; set; }
+        /// <summary>La fila de dbo.EventosCursoACupon de esta inscripción (null si nunca se ha empezado).</summary>
+        public CursoACuponFila Fila { get; set; }
+    }
+
+    /// <summary>La factura del cupón calculada: base, IVA, recargo y total, y lo que no cuadra con la señal.</summary>
+    public class CalculoFacturaCupon
+    {
+        public decimal Senal { get; set; }
+        public decimal Base { get; set; }
+        public decimal PorcentajeIva { get; set; }
+        public decimal Iva { get; set; }
+        public decimal PorcentajeRecargo { get; set; }
+        public decimal Recargo { get; set; }
+        public decimal Total { get; set; }
+        /// <summary>Total − señal: 0 si cuadra al céntimo; −0,01 con 100 € al 21 % (82,64 + 17,35 = 99,99).</summary>
+        public decimal Diferencia => Total - Senal;
+    }
+
+    // ---------------- La respuesta ----------------
+
+    public class DocumentoCursoACuponDTO
+    {
+        public string Empresa { get; set; }
+        public int? Pedido { get; set; }
+        /// <summary>Null en el ensayo (todavía no existe).</summary>
+        public string Numero { get; set; }
+        public string Serie { get; set; }
+        public DateTime? Fecha { get; set; }
+        /// <summary>Total del documento (negativo en la rectificativa).</summary>
+        public decimal Importe { get; set; }
+    }
+
+    public class FacturaCuponCursoACuponDTO : DocumentoCursoACuponDTO
+    {
+        public string Producto { get; set; }
+        public string Texto { get; set; }
+        public decimal Base { get; set; }
+        public decimal PorcentajeIva { get; set; }
+        public decimal Iva { get; set; }
+        public decimal PorcentajeRecargo { get; set; }
+        public decimal Recargo { get; set; }
+        public decimal Total { get; set; }
+    }
+
+    public class ExtractoCursoACuponDTO
+    {
+        /// <summary>Pendiente (ensayo o sin hacer), Liquidada o SinLiquidar.</summary>
+        public string EstadoLiquidacion { get; set; }
+        /// <summary>El efecto de la rectificativa (negativo: a favor de la clienta).</summary>
+        public decimal ImporteRectificativa { get; set; }
+        /// <summary>El efecto de la factura del cupón (positivo).</summary>
+        public decimal ImporteFacturaCupon { get; set; }
+        /// <summary>Lo que queda en el extracto tras liquidarlas: 0, o −0,01 (a favor de la clienta) si el IVA no da la señal exacta.</summary>
+        public decimal QuedaPendiente { get; set; }
+        public string Texto { get; set; }
+    }
+
+    public class CuponCursoACuponDTO
+    {
+        public string Codigo { get; set; }
+        public decimal Importe { get; set; }
+        /// <summary>El de hoy (<see cref="ReglasCupon.EstadoEfectivo"/>). Este camino NO lo cambia.</summary>
+        public string Estado { get; set; }
+        public int? UsadoEnPedido { get; set; }
+        public string FacturaUso { get; set; }
+        public string Texto { get; set; }
+    }
+
+    /// <summary>POST api/Eventos/Inscripciones/{id}/PasarCursoACupon (ensayo o de verdad).</summary>
+    public class ResultadoCursoACuponDTO
+    {
+        public int InscripcionId { get; set; }
+        public bool Ensayo { get; set; }
+        /// <summary>Ya estaba hecho antes de esta llamada: no se ha repetido nada.</summary>
+        public bool YaHecho { get; set; }
+        /// <summary>Null en el ensayo de algo sin empezar; EnCurso, Hecho o Error.</summary>
+        public string Estado { get; set; }
+        public string Evento { get; set; }
+        public string Cliente { get; set; }
+        public string Contacto { get; set; }
+        public DocumentoCursoACuponDTO FacturaCurso { get; set; }
+        public DocumentoCursoACuponDTO Rectificativa { get; set; }
+        public FacturaCuponCursoACuponDTO FacturaCupon { get; set; }
+        public ExtractoCursoACuponDTO Extracto { get; set; }
+        public CuponCursoACuponDTO Cupon { get; set; }
+        /// <summary>«El curso deja de facturarse exento y pasa a llevar IVA: Nueva Visión ingresa X € de IVA que antes no ingresaba.»</summary>
+        public string Aviso { get; set; }
+        public string Mensaje { get; set; }
+    }
+
+    /// <summary>Lo que lee la lista de inscripciones para pintar (o no) el botón en Nesto.</summary>
+    public class MarcaCursoACupon
+    {
+        public int InscripcionId { get; set; }
+        public string EstadoFacturacion { get; set; }
+        public string FacturaCurso { get; set; }
+        public string Estado { get; set; }
+        public string FacturaRectificativa { get; set; }
+        public string FacturaCupon { get; set; }
+        public bool CuponVivo { get; set; }
+        public bool FacturaCorregida { get; set; }
+    }
+
+    /// <summary>LAS REGLAS (puras, sin base de datos).</summary>
+    public static class ReglasCursoACupon
+    {
+        public const string TABLA_RASTRO = "CursoPasadoACupon";
+
+        public const string ERROR_SIN_PERMISO = "CURSO_A_CUPON_SIN_PERMISO";
+        public const string ERROR_SIN_SCRIPT = "CURSO_A_CUPON_SIN_SCRIPT";
+        public const string ERROR_SIN_FACTURA = "CURSO_A_CUPON_SIN_FACTURA";
+        public const string ERROR_SIN_CUPON = "CURSO_A_CUPON_SIN_CUPON";
+        public const string ERROR_CUPON_NO_VALE = "CURSO_A_CUPON_CUPON_NO_VALE";
+        public const string ERROR_YA_CORREGIDA = "CURSO_A_CUPON_FACTURA_YA_CORREGIDA";
+        public const string ERROR_IMPORTES = "CURSO_A_CUPON_IMPORTES_DISTINTOS";
+        public const string ERROR_SIN_IVA = "CURSO_A_CUPON_CLIENTE_SIN_IVA";
+        public const string ERROR_FIN_DE_MES = "CURSO_A_CUPON_FIN_DE_MES";
+        public const string ERROR_OCUPADA = "CURSO_A_CUPON_OCUPADA";
+        public const string ERROR_A_MEDIAS = "CURSO_A_CUPON_RECTIFICATIVA_A_MEDIAS";
+        public const string ERROR_FALLO = "CURSO_A_CUPON_ERROR";
+
+        public const string MENSAJE_SIN_PERMISO =
+            "Pasar el curso a cupón con IVA lo hacen Facturación (Almacén), Administración y Dirección.";
+        public const string MENSAJE_SIN_SCRIPT =
+            "Falta la tabla dbo.EventosCursoACupon (Scripts/EventosCursoACupon.sql): no se puede pasar el curso a cupón hasta lanzarlo. " +
+            "No se ha hecho nada.";
+
+        private static readonly CultureInfo es = CultureInfo.GetCultureInfo("es-ES");
+
+        /// <summary>
+        /// Carlos (02/12/26): Facturación (que es el grupo Almacén, y el grupo Facturación de Alfredo), Administración y Dirección; e
+        /// Informática, como en todo lo de eventos (<see cref="PermisosEventos.EsDireccion"/>). El cliente de la tienda, nunca.
+        /// </summary>
+        public static readonly string[] GRUPOS =
+        {
+            Constantes.GruposSeguridad.ALMACEN,
+            Constantes.GruposSeguridad.FACTURACION,
+            Constantes.GruposSeguridad.ADMINISTRACION,
+            Constantes.GruposSeguridad.DIRECCION,
+            Constantes.GruposSeguridad.INFORMATICA
+        };
+
+        public static bool PuedePasar(IPrincipal usuario) =>
+            usuario?.Identity?.IsAuthenticated == true && PermisosEventos.ClienteDelToken(usuario) == null
+            && GRUPOS.Any(g => usuario.IsInRoleSinDominio(g));
+
+        /// <summary>Por qué no se puede (null si se puede). <paramref name="cupon"/>: el de la inscripción (null si no tiene).</summary>
+        public static NestoBusinessException MotivoNoProcede(DatosCursoACupon d, CuponLeido cupon, DateTime hoy)
+        {
+            int id = d?.Inscripcion?.Id ?? 0;
+            FacturacionCursoInscripcion f = d?.Facturacion;
+            if (f == null || f.Estado?.Trim() != EstadosFacturacionCurso.FACTURADA || string.IsNullOrWhiteSpace(f.Factura) || d.FacturaCurso == null)
+            {
+                return Conflicto(ERROR_SIN_FACTURA, $"El curso de la inscripción {id} no está facturado: no hay factura del curso que pasar a cupón.");
+            }
+            string factura = f.Factura.Trim();
+            if (cupon == null)
+            {
+                return Conflicto(ERROR_SIN_CUPON, $"La inscripción {id} no tiene cupón (señal no reembolsable o inscripción gratuita): " +
+                    "no hay cupón al que pasar el curso.");
+            }
+            string estadoCupon = ReglasCupon.EstadoEfectivo(cupon, hoy);
+            if (estadoCupon == EstadosCupon.ANULADO || estadoCupon == EstadosCupon.CADUCADO)
+            {
+                return Conflicto(ERROR_CUPON_NO_VALE, $"El cupón {cupon.Codigo?.Trim()} de la inscripción {id} está " +
+                    $"{(estadoCupon == EstadosCupon.ANULADO ? "anulado" : "caducado")}: la clienta ya no tiene el cupón y no se le puede facturar.");
+            }
+            // Retomar lo empezado: la corrección que hay puede ser la nuestra (se mira al seguir, no aquí)
+            bool empezada = d.Fila != null && !string.IsNullOrWhiteSpace(d.Fila.FacturaRectificativa);
+            if (d.Fila == null && d.Correcciones != null && d.Correcciones.Any())
+            {
+                return Conflicto(ERROR_YA_CORREGIDA, $"La factura {factura} del curso ya está corregida ({string.Join(", ", d.Correcciones)}): " +
+                    "no se puede pasar a cupón.");
+            }
+            decimal senal = Math.Round(cupon.Importe, 2, MidpointRounding.AwayFromZero);
+            if (!empezada && Math.Round(d.FacturaCurso.Importe, 2, MidpointRounding.AwayFromZero) != senal)
+            {
+                return Conflicto(ERROR_IMPORTES, $"La factura {factura} del curso es de {Euros(d.FacturaCurso.Importe)} € y el cupón " +
+                    $"{cupon.Codigo?.Trim()} de {Euros(cupon.Importe)} €: con importes distintos el extracto no quedaría a cero. Hágalo a mano.");
+            }
+            if (string.IsNullOrWhiteSpace(d.Ficha?.Iva))
+            {
+                return Conflicto(ERROR_SIN_IVA, $"El cliente {d.FacturaCurso.Cliente?.Trim()} no lleva IVA en la ficha: la factura del cupón no " +
+                    "llevaría IVA y no tendría nada que desgravarse.");
+            }
+            if (!empezada && d.Ficha.PeriodoFacturacion?.Trim() == Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES)
+            {
+                return Conflicto(ERROR_FIN_DE_MES, $"El cliente {d.FacturaCurso.Cliente?.Trim()} factura a fin de mes: la rectificativa del curso " +
+                    "no saldría al momento. Cámbiele el periodo de facturación a normal y vuelva a intentarlo, o hágalo a mano.");
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// La factura del cupón: la base con la que el cupón se descuenta hoy (<see cref="ReglasCupon.PrecioLinea(decimal, PorcentajesIvaCupon)"/>,
+        /// redondeada a 2 decimales con <see cref="RoundingHelper"/>), y el IVA y el recargo redondeados como la factura. Si con esa base el
+        /// total no es la señal y con la del céntimo de al lado sí, esa (para que el extracto quede a cero). Si ninguna cuadra (100 € al
+        /// 21 %: 82,64 + 17,35 = 99,99; 82,65 + 17,36 = 100,01), la del cupón: queda <see cref="CalculoFacturaCupon.Diferencia"/> a favor
+        /// de la clienta, el mismo céntimo que ya descuenta el cupón.
+        /// </summary>
+        public static CalculoFacturaCupon FacturaCupon(decimal importeCupon, PorcentajesIvaCupon porcentajes)
+        {
+            PorcentajesIvaCupon p = porcentajes ?? PorcentajesIvaCupon.PorDefecto;
+            decimal senal = RoundingHelper.DosDecimalesRound(importeCupon);
+            decimal delCupon = RoundingHelper.DosDecimalesRound(ReglasCupon.PrecioLinea(senal, p));
+            CalculoFacturaCupon elegido = null;
+            foreach (decimal candidata in new[] { delCupon, delCupon + 0.01M, delCupon - 0.01M })
+            {
+                CalculoFacturaCupon c = Calcular(senal, candidata, p);
+                if (c.Total == senal)
+                {
+                    elegido = c;
+                    break;
+                }
+            }
+            return elegido ?? Calcular(senal, delCupon, p);
+        }
+
+        private static CalculoFacturaCupon Calcular(decimal senal, decimal baseImponible, PorcentajesIvaCupon p)
+        {
+            decimal iva = RoundingHelper.DosDecimalesRound(baseImponible * p.Iva / 100M);
+            decimal recargo = RoundingHelper.DosDecimalesRound(baseImponible * p.RecargoEquivalencia / 100M);
+            return new CalculoFacturaCupon
+            {
+                Senal = senal,
+                Base = baseImponible,
+                PorcentajeIva = p.Iva,
+                Iva = iva,
+                PorcentajeRecargo = p.RecargoEquivalencia,
+                Recargo = recargo,
+                Total = baseImponible + iva + recargo
+            };
+        }
+
+        /// <summary>El texto de la línea (char(50)): «Cupón EV-2611-WGMB (sustituye a CV2600123)».</summary>
+        public static string TextoLinea(string codigoCupon, string facturaCurso)
+        {
+            string texto = $"Cupón {codigoCupon?.Trim()} (sustituye a {facturaCurso?.Trim()})";
+            return texto.Length > ReglasCupon.LONGITUD_TEXTO_LINEA ? texto.Substring(0, ReglasCupon.LONGITUD_TEXTO_LINEA) : texto;
+        }
+
+        /// <summary>El comentario del pedido del cupón: «Cupón del evento «…» (sustituye a la factura … del curso)».</summary>
+        public static string ComentarioPedidoCupon(string evento, string codigoCupon, string facturaCurso, int inscripcionId) =>
+            $"Cupón {codigoCupon?.Trim()} del evento «{evento?.Trim()}» (sustituye a la factura {facturaCurso?.Trim()} del curso, que se abona: " +
+            $"la clienta pasa a tener el IVA). {MarcaPedido(inscripcionId)}";
+
+        /// <summary>La marca que llevan los dos pedidos (la rectificativa y el del cupón) para encontrarlos si algo se corta a medias.</summary>
+        public static string MarcaPedido(int inscripcionId) => $"[Curso pasado a cupón, inscripción {inscripcionId}]";
+
+        public static string Aviso(CalculoFacturaCupon c)
+        {
+            if (c == null)
+            {
+                return null;
+            }
+            string aviso = $"El curso deja de facturarse exento y pasa a llevar IVA: Nueva Visión ingresa {Euros(c.Iva)} € de IVA que antes no ingresaba.";
+            return c.Recargo != 0 ? aviso + $" Y {Euros(c.Recargo)} € de recargo de equivalencia." : aviso;
+        }
+
+        /// <summary>Lo que queda en el extracto tras liquidar la rectificativa (−señal) contra la factura del cupón (+total).</summary>
+        public static decimal QuedaPendiente(decimal senal, decimal totalCupon) => totalCupon - senal;
+
+        public static string TextoExtracto(decimal senal, CalculoFacturaCupon c, string estadoLiquidacion, string facturaRectificativa, string facturaCupon)
+        {
+            string rect = string.IsNullOrWhiteSpace(facturaRectificativa) ? "La rectificativa" : $"La rectificativa {facturaRectificativa.Trim()}";
+            string nv = string.IsNullOrWhiteSpace(facturaCupon) ? "la factura del cupón" : $"la factura {facturaCupon.Trim()}";
+            string texto = $"{rect} deja un efecto de −{Euros(senal)} € a favor de la clienta y {nv} uno de {Euros(c.Total)} €; ";
+            switch (estadoLiquidacion)
+            {
+                case LiquidacionCursoACupon.LIQUIDADA:
+                    texto += "se han liquidado entre sí.";
+                    break;
+                case LiquidacionCursoACupon.SIN_LIQUIDAR:
+                    texto += "NO se han podido liquidar entre sí: lo hace Administración a mano (se le ha avisado).";
+                    break;
+                default:
+                    texto += "se liquidan entre sí.";
+                    break;
+            }
+            decimal queda = QuedaPendiente(senal, c.Total);
+            if (queda == 0)
+            {
+                texto += " El extracto queda a cero.";
+            }
+            else
+            {
+                texto += $" Queda {Euros(Math.Abs(queda))} € {(queda < 0 ? "a favor de la clienta" : "a cobrar a la clienta")} en " +
+                    $"{(queda < 0 ? "la rectificativa" : "la factura del cupón")}: con el IVA al {Euros(c.PorcentajeIva)} % ninguna base da " +
+                    $"{Euros(senal)} € exactos ({Euros(c.Base)} + {Euros(c.Iva)}{(c.Recargo != 0 ? " + " + Euros(c.Recargo) : "")} = {Euros(c.Total)}). " +
+                    "Es el mismo céntimo que ya descuenta el cupón en su pedido.";
+            }
+            return texto + " La señal ya estaba liquidada contra la factura del curso y no se toca.";
+        }
+
+        public static CuponCursoACuponDTO Cupon(CuponLeido cupon, DateTime hoy)
+        {
+            if (cupon == null)
+            {
+                return null;
+            }
+            string estado = ReglasCupon.EstadoEfectivo(cupon, hoy);
+            return new CuponCursoACuponDTO
+            {
+                Codigo = cupon.Codigo?.Trim(),
+                Importe = cupon.Importe,
+                Estado = estado,
+                UsadoEnPedido = estado == EstadosCupon.USADO ? cupon.UsadoEnPedido : null,
+                FacturaUso = cupon.FacturaUso?.Trim(),
+                Texto = $"El cupón {cupon.Codigo?.Trim()} no se toca: sigue {TextoEstado(estado)}" +
+                    (estado == EstadosCupon.USADO && cupon.UsadoEnPedido.HasValue ? $" (pedido {cupon.UsadoEnPedido})" : string.Empty) + "."
+            };
+        }
+
+        private static string TextoEstado(string estado)
+        {
+            switch (estado)
+            {
+                case EstadosCupon.USADO: return "usado";
+                case EstadosCupon.ACTIVO: return "activo";
+                case EstadosCupon.EMITIDO: return "emitido (vale desde el día del evento)";
+                case EstadosCupon.CADUCADO: return "caducado";
+                default: return "anulado";
+            }
+        }
+
+        /// <summary>
+        /// Para la lista de inscripciones (Nesto pinta el botón): el curso facturado, con cupón vivo, sin corregir y sin hacer. La
+        /// corrección se mira por factura (en la de la plantilla #691, cualquier línea corregida oculta el botón: el POST lo mira por línea).
+        /// </summary>
+        public static bool SePuede(MarcaCursoACupon m) =>
+            m != null && string.IsNullOrWhiteSpace(m.Estado)
+            && m.EstadoFacturacion?.Trim() == EstadosFacturacionCurso.FACTURADA && !string.IsNullOrWhiteSpace(m.FacturaCurso)
+            && m.CuponVivo && !m.FacturaCorregida;
+
+        /// <summary>Ya está hecho (para la lista): estado Hecho.</summary>
+        public static bool Hecho(MarcaCursoACupon m) => m?.Estado?.Trim() == EstadosCursoACupon.HECHO;
+
+        /// <summary>El JSON del rastro en Modificaciones (Tabla «CursoPasadoACupon»).</summary>
+        public static string RastroNuevo(DatosCursoACupon d, CursoACuponFila fila, CuponLeido cupon, string usuario) =>
+            Newtonsoft.Json.JsonConvert.SerializeObject(new
+            {
+                Inscripcion = d?.Inscripcion?.Id,
+                Evento = d?.Evento,
+                Empresa = d?.FacturaCurso?.Empresa?.Trim(),
+                Cliente = d?.FacturaCurso?.Cliente?.Trim(),
+                Contacto = d?.FacturaCurso?.Contacto?.Trim(),
+                FacturaCurso = fila?.FacturaCurso?.Trim(),
+                Rectificativa = fila?.FacturaRectificativa?.Trim(),
+                PedidoRectificativa = fila?.PedidoRectificativa,
+                FacturaCupon = fila?.FacturaCupon?.Trim(),
+                PedidoCupon = fila?.PedidoCupon,
+                fila?.BaseCupon,
+                fila?.IvaCupon,
+                fila?.RecargoCupon,
+                fila?.TotalCupon,
+                Liquidacion = fila?.EstadoLiquidacion,
+                Cupon = cupon?.Codigo?.Trim(),
+                EstadoCupon = cupon?.Estado?.Trim(),
+                Usuario = usuario
+            });
+
+        public static string RastroAnterior(DatosCursoACupon d) =>
+            $"INS{d?.Inscripcion?.Id}|{d?.FacturaCurso?.Empresa?.Trim()}|{d?.FacturaCurso?.Numero?.Trim()}";
+
+        internal static string Euros(decimal importe) => importe.ToString("N2", es);
+
+        internal static NestoBusinessException Conflicto(string codigo, string mensaje, HttpStatusCode estado = HttpStatusCode.Conflict) =>
+            new NestoBusinessException(mensaje, new ErrorContext { ErrorCode = codigo }) { StatusCode = estado };
+    }
+
+    // ---------------- Lo que lee y lo que escribe ----------------
+
+    /// <summary>Lo que hay que leer de la base de datos (todo solo lectura).</summary>
+    public interface ILectorCursoACupon
+    {
+        /// <summary>Si existe dbo.EventosCursoACupon (Scripts/EventosCursoACupon.sql).</summary>
+        Task<bool> HayTabla();
+        /// <summary>Null si no existe la inscripción.</summary>
+        Task<DatosCursoACupon> Leer(int inscripcionId);
+        /// <summary>Para la lista de inscripciones: UNA consulta para todas. Sin la tabla, vacío.</summary>
+        Task<Dictionary<int, MarcaCursoACupon>> LeerMarcas(IEnumerable<int> inscripciones);
+    }
+
+    public class RectificativaCursoACupon
+    {
+        public string Empresa { get; set; }
+        public int? Pedido { get; set; }
+        public string Factura { get; set; }
+    }
+
+    public class LiquidacionCursoACuponResultado
+    {
+        public string Estado { get; set; }
+        public int? NumOrdenRectificativa { get; set; }
+        public int? NumOrdenFacturaCupon { get; set; }
+        public string Mensaje { get; set; }
+    }
+
+    /// <summary>Los pasos que escriben (cada uno por el camino que ya existe). Ninguno toca el cupón.</summary>
+    public interface IPasosCursoACupon
+    {
+        /// <summary>Crea la fila si no está y la reserva para este proceso. False si la está haciendo otro ahora mismo.</summary>
+        Task<bool> Reclamar(int inscripcionId, string empresa, string facturaCurso, string usuario);
+        Task Soltar(int inscripcionId);
+        Task Guardar(CursoACuponFila fila);
+        /// <summary>
+        /// Al retomar sin rectificativa apuntada: la que ya rectifica la factura del curso (o su línea), si se llegó a hacer y no se
+        /// apuntó. Null si no hay.
+        /// </summary>
+        Task<RectificativaCursoACupon> RectificativaYaHecha(DatosCursoACupon d);
+        /// <summary>Al retomar: el pedido de la rectificativa que quedó sin facturar de un intento anterior (con la marca). Null si no hay.</summary>
+        Task<int?> PedidoRectificativaAMedias(DatosCursoACupon d);
+        /// <summary>La rectificativa del curso por CopiarFactura (InvertirCantidades, albarán y factura, vinculaciones y Verifactu).</summary>
+        Task<RectificativaCursoACupon> HacerRectificativa(DatosCursoACupon d, string usuario);
+        /// <summary>El pedido del cupón (NV), apuntado en la fila EN LA MISMA transacción. Devuelve el número.</summary>
+        Task<int> CrearPedidoCupon(DatosCursoACupon d, CuponLeido cupon, CalculoFacturaCupon calculo, string usuario);
+        /// <summary>Albarán y factura (ServicioFacturas.CrearFactura); si ya está facturado, esa factura.</summary>
+        Task<FacturaCursoCreada> Facturar(string empresa, int pedido, string usuario);
+        /// <summary>Liquida el efecto de la rectificativa contra el de la factura del cupón (ServicioLiquidarEfectos, prdLiquidar).</summary>
+        Task<LiquidacionCursoACuponResultado> Liquidar(DatosCursoACupon d, CursoACuponFila fila, string usuario);
+        /// <summary>Estado Hecho y la fila de Modificaciones, en una transacción.</summary>
+        Task Terminar(CursoACuponFila fila, string rastroAnterior, string rastroNuevo, string usuario);
+    }
+
+    /// <summary>
+    /// POST api/Eventos/Inscripciones/{id}/PasarCursoACupon. No cabe en UNA transacción (prdCrearAlbaránVta y prdCrearFacturaVta
+    /// abren la suya y las facturas salen a Verifactu): el patrón de reintentos seguros de la facturación del curso
+    /// (<see cref="ConfirmadorSenalEvento"/>): cada paso queda apuntado en dbo.EventosCursoACupon y se sigue desde donde se quedó; el
+    /// pedido del cupón y su número en la fila van juntos; las facturas nunca se repiten. Nada se encola ni abre otra conexión dentro
+    /// de una transacción.
+    /// </summary>
+    public class ServicioCursoACupon
+    {
+        private readonly ILectorCursoACupon lector;
+        private readonly IPasosCursoACupon pasos;
+        private readonly IRepositorioCupones cupones;
+        private readonly IAvisadorFacturacionCurso avisador;
+        private readonly Func<DateTime> ahora;
+
+        public ServicioCursoACupon(NVEntities db)
+            : this(new LectorCursoACupon(db), new PasosCursoACupon(db), new RepositorioCupones(db), new AvisadorFacturacionCurso(), null)
+        {
+        }
+
+        internal ServicioCursoACupon(ILectorCursoACupon lector, IPasosCursoACupon pasos, IRepositorioCupones cupones,
+            IAvisadorFacturacionCurso avisador, Func<DateTime> ahora)
+        {
+            this.lector = lector;
+            this.pasos = pasos;
+            this.cupones = cupones;
+            this.avisador = avisador;
+            this.ahora = ahora ?? (() => DateTime.Now);
+        }
+
+        public async Task<ResultadoCursoACuponDTO> Pasar(int inscripcionId, bool ensayo, IPrincipal usuario)
+        {
+            if (!ReglasCursoACupon.PuedePasar(usuario))
+            {
+                throw ReglasCursoACupon.Conflicto(ReglasCursoACupon.ERROR_SIN_PERMISO, ReglasCursoACupon.MENSAJE_SIN_PERMISO, HttpStatusCode.Forbidden);
+            }
+            if (!await lector.HayTabla().ConfigureAwait(false))
+            {
+                throw ReglasCursoACupon.Conflicto(ReglasCursoACupon.ERROR_SIN_SCRIPT, ReglasCursoACupon.MENSAJE_SIN_SCRIPT, HttpStatusCode.ServiceUnavailable);
+            }
+            DatosCursoACupon d = await lector.Leer(inscripcionId).ConfigureAwait(false)
+                ?? throw new NestoBusinessException($"No existe la inscripción {inscripcionId}.") { StatusCode = HttpStatusCode.NotFound };
+            // El cupón solo se LEE: este camino no lo anula, ni lo cambia de estado ni de importe (decisión de Carlos 02/12/26)
+            CuponLeido cupon = await cupones.LeerDeInscripcion(inscripcionId).ConfigureAwait(false);
+            DateTime hoy = ahora();
+
+            if (d.Fila?.Estado?.Trim() == EstadosCursoACupon.HECHO)
+            {
+                return Resultado(d, d.Fila, cupon, Calculo(d.Fila, cupon), hoy, ensayo, yaHecho: true);
+            }
+            NestoBusinessException motivo = ReglasCursoACupon.MotivoNoProcede(d, cupon, hoy);
+            if (motivo != null)
+            {
+                throw motivo;
+            }
+            CalculoFacturaCupon calculo = d.Fila?.TotalCupon != null
+                ? Calculo(d.Fila, cupon)
+                : ReglasCursoACupon.FacturaCupon(cupon.Importe, await Porcentajes(d).ConfigureAwait(false));
+            if (ensayo)
+            {
+                return Resultado(d, d.Fila, cupon, calculo, hoy, ensayo: true, yaHecho: false);
+            }
+
+            string usuarioSp = UsuarioAuditoriaHelper.Resolver(usuario, "API"); // va a los SP (FechasPermitidas), como CopiarFactura
+            string usuarioAuditoria = UsuarioAuditoriaHelper.ParaAuditoria(usuarioSp);
+            string empresa = d.FacturaCurso.Empresa?.Trim();
+            string facturaCurso = d.FacturaCurso.Numero?.Trim();
+            if (!await pasos.Reclamar(inscripcionId, empresa, facturaCurso, usuarioAuditoria).ConfigureAwait(false))
+            {
+                throw ReglasCursoACupon.Conflicto(ReglasCursoACupon.ERROR_OCUPADA,
+                    $"El paso del curso a cupón de la inscripción {inscripcionId} lo está haciendo ahora otra persona. Espere un momento y vuelva a mirarlo.");
+            }
+            bool retomando = d.Fila != null;
+            CursoACuponFila fila = d.Fila ?? new CursoACuponFila { InscripcionId = inscripcionId, Empresa = empresa, FacturaCurso = facturaCurso };
+            try
+            {
+                fila.Estado = EstadosCursoACupon.EN_CURSO;
+                fila.Usuario = usuarioAuditoria;
+                if (fila.TotalCupon == null)
+                {
+                    fila.BaseCupon = calculo.Base;
+                    fila.IvaCupon = calculo.Iva;
+                    fila.RecargoCupon = calculo.Recargo;
+                    fila.TotalCupon = calculo.Total;
+                }
+
+                // 1. La rectificativa del curso (la de siempre: CopiarFactura). Al retomar, primero se mira si ya se hizo.
+                if (string.IsNullOrWhiteSpace(fila.FacturaRectificativa))
+                {
+                    RectificativaCursoACupon rectificativa = null;
+                    if (retomando)
+                    {
+                        rectificativa = await pasos.RectificativaYaHecha(d).ConfigureAwait(false);
+                        if (rectificativa == null)
+                        {
+                            int? aMedias = await pasos.PedidoRectificativaAMedias(d).ConfigureAwait(false);
+                            if (aMedias.HasValue)
+                            {
+                                throw ReglasCursoACupon.Conflicto(ReglasCursoACupon.ERROR_A_MEDIAS,
+                                    $"De un intento anterior quedó el pedido {aMedias} de la rectificativa de {facturaCurso} sin facturar. " +
+                                    "Factúrelo (o bórrelo) y vuelva a pulsar: así no se abona el curso dos veces.");
+                            }
+                        }
+                    }
+                    if (rectificativa == null)
+                    {
+                        rectificativa = await pasos.HacerRectificativa(d, usuarioSp).ConfigureAwait(false);
+                    }
+                    fila.EmpresaRectificativa = rectificativa.Empresa;
+                    fila.PedidoRectificativa = rectificativa.Pedido;
+                    fila.FacturaRectificativa = rectificativa.Factura;
+                    fila.EstadoLiquidacion = LiquidacionCursoACupon.PENDIENTE;
+                    await pasos.Guardar(fila).ConfigureAwait(false);
+                }
+
+                // 2. El pedido del cupón en NV (apuntado en la fila en su misma transacción: nunca dos)
+                if (fila.PedidoCupon == null)
+                {
+                    fila.PedidoCupon = await pasos.CrearPedidoCupon(d, cupon, Calculo(fila, cupon), usuarioSp).ConfigureAwait(false);
+                    fila.EmpresaFacturaCupon = empresa;
+                }
+
+                // 3. Su factura (si ya está facturado, esa)
+                if (string.IsNullOrWhiteSpace(fila.FacturaCupon))
+                {
+                    FacturaCursoCreada factura = await pasos.Facturar(fila.EmpresaFacturaCupon ?? empresa, fila.PedidoCupon.Value, usuarioSp).ConfigureAwait(false);
+                    fila.EmpresaFacturaCupon = factura.EmpresaFactura ?? fila.EmpresaFacturaCupon;
+                    fila.FacturaCupon = factura.Factura;
+                    await pasos.Guardar(fila).ConfigureAwait(false);
+                }
+
+                // 4. Las dos, liquidadas entre sí
+                if (fila.EstadoLiquidacion != LiquidacionCursoACupon.LIQUIDADA && fila.EstadoLiquidacion != LiquidacionCursoACupon.SIN_LIQUIDAR)
+                {
+                    LiquidacionCursoACuponResultado liquidacion = await pasos.Liquidar(d, fila, usuarioSp).ConfigureAwait(false);
+                    fila.EstadoLiquidacion = liquidacion.Estado;
+                    fila.NumOrdenRectificativa = liquidacion.NumOrdenRectificativa;
+                    fila.NumOrdenFacturaCupon = liquidacion.NumOrdenFacturaCupon;
+                    fila.Mensaje = liquidacion.Mensaje;
+                    if (liquidacion.Estado == LiquidacionCursoACupon.SIN_LIQUIDAR)
+                    {
+                        await Avisar(d, fila, "falta liquidar el curso pasado a cupón", liquidacion.Mensaje).ConfigureAwait(false);
+                    }
+                }
+
+                // 5. Hecho, con su rastro (una transacción)
+                fila.Estado = EstadosCursoACupon.HECHO;
+                await pasos.Terminar(fila, ReglasCursoACupon.RastroAnterior(d), ReglasCursoACupon.RastroNuevo(d, fila, cupon, usuarioAuditoria),
+                    usuarioAuditoria).ConfigureAwait(false);
+            }
+            catch (NestoBusinessException ex) when (ex.Context?.ErrorCode ==ReglasCursoACupon.ERROR_A_MEDIAS)
+            {
+                fila.Estado = EstadosCursoACupon.ERROR;
+                fila.Mensaje = Recortar(ex.Message, 1000);
+                await GuardarSinFallar(fila).ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                fila.Estado = EstadosCursoACupon.ERROR;
+                fila.Intentos++;
+                fila.Mensaje = Recortar(ex.Message, 1000);
+                await GuardarSinFallar(fila).ConfigureAwait(false);
+                ElmahHelper.Log(new Exception($"[Curso a cupón] Inscripción {inscripcionId} (cliente {d.FacturaCurso.Cliente?.Trim()}, factura {facturaCurso}): " +
+                    $"ha fallado (intento {fila.Intentos}). Rectificativa {fila.FacturaRectificativa ?? "-"}, pedido del cupón " +
+                    $"{fila.PedidoCupon?.ToString() ?? "-"}, factura del cupón {fila.FacturaCupon ?? "-"}. {ex.Message}", ex));
+                if (fila.Intentos == 1)
+                {
+                    await Avisar(d, fila, "error al pasar el curso a cupón", "Ha fallado: " + ex.Message +
+                        " Lo hecho se queda hecho; al volver a pulsar se sigue desde ese punto.").ConfigureAwait(false);
+                }
+                throw new NestoBusinessException($"No se ha podido terminar de pasar el curso a cupón: {ex.Message} Lo hecho se queda " +
+                    "hecho; vuelva a pulsar para seguir desde ahí.", new ErrorContext { ErrorCode = ReglasCursoACupon.ERROR_FALLO }, ex);
+            }
+            finally
+            {
+                try
+                {
+                    await pasos.Soltar(inscripcionId).ConfigureAwait(false);
+                }
+                catch (Exception exSoltar)
+                {
+                    ElmahHelper.Log(new Exception($"[Curso a cupón] No se ha podido soltar la inscripción {inscripcionId}: {exSoltar.Message}", exSoltar));
+                }
+            }
+            return Resultado(d, fila, cupon, Calculo(fila, cupon), hoy, ensayo: false, yaHecho: false);
+        }
+
+        private async Task<PorcentajesIvaCupon> Porcentajes(DatosCursoACupon d)
+        {
+            string empresa = d.FacturaCurso.Empresa?.Trim();
+            string producto = ReglasCupon.ProductoCupon;
+            Dictionary<string, ProductoParaCupon> productos = await cupones.LeerProductos(empresa, new[] { producto }).ConfigureAwait(false);
+            string ivaProducto = ReglasCupon.Buscar(productos, producto)?.IvaRepercutido;
+            if (string.IsNullOrWhiteSpace(ivaProducto))
+            {
+                return PorcentajesIvaCupon.PorDefecto;
+            }
+            return await cupones.LeerPorcentajesIva(empresa, d.Ficha?.Iva, ivaProducto).ConfigureAwait(false) ?? PorcentajesIvaCupon.PorDefecto;
+        }
+
+        /// <summary>Lo ya apuntado en la fila (lo que se facturó), o con el 21 % si no hay nada.</summary>
+        private static CalculoFacturaCupon Calculo(CursoACuponFila fila, CuponLeido cupon)
+        {
+            decimal senal = RoundingHelper.DosDecimalesRound(cupon?.Importe ?? 0);
+            if (fila?.TotalCupon == null)
+            {
+                return ReglasCursoACupon.FacturaCupon(senal, PorcentajesIvaCupon.PorDefecto);
+            }
+            decimal baseCupon = fila.BaseCupon ?? 0;
+            return new CalculoFacturaCupon
+            {
+                Senal = senal,
+                Base = baseCupon,
+                Iva = fila.IvaCupon ?? 0,
+                Recargo = fila.RecargoCupon ?? 0,
+                Total = fila.TotalCupon.Value,
+                PorcentajeIva = baseCupon == 0 ? 0 : Math.Round((fila.IvaCupon ?? 0) * 100M / baseCupon, 0, MidpointRounding.AwayFromZero),
+                PorcentajeRecargo = baseCupon == 0 ? 0 : Math.Round((fila.RecargoCupon ?? 0) * 100M / baseCupon, 1, MidpointRounding.AwayFromZero)
+            };
+        }
+
+        private ResultadoCursoACuponDTO Resultado(DatosCursoACupon d, CursoACuponFila fila, CuponLeido cupon, CalculoFacturaCupon c,
+            DateTime hoy, bool ensayo, bool yaHecho)
+        {
+            FacturaCursoLeida f = d.FacturaCurso;
+            decimal senal = c.Senal;
+            string estadoLiquidacion = fila?.EstadoLiquidacion ?? LiquidacionCursoACupon.PENDIENTE;
+            var resultado = new ResultadoCursoACuponDTO
+            {
+                InscripcionId = d.Inscripcion?.Id ?? 0,
+                Ensayo = ensayo,
+                YaHecho = yaHecho,
+                Estado = fila?.Estado?.Trim(),
+                Evento = d.Evento,
+                Cliente = f?.Cliente?.Trim(),
+                Contacto = f?.Contacto?.Trim(),
+                FacturaCurso = f == null ? null : new DocumentoCursoACuponDTO
+                {
+                    Empresa = f.Empresa?.Trim(),
+                    Pedido = f.Pedido,
+                    Numero = f.Numero?.Trim(),
+                    Serie = f.Serie?.Trim(),
+                    Fecha = f.Fecha,
+                    Importe = f.Importe
+                },
+                Rectificativa = new DocumentoCursoACuponDTO
+                {
+                    Empresa = fila?.EmpresaRectificativa?.Trim() ?? f?.Empresa?.Trim(),
+                    Pedido = fila?.PedidoRectificativa,
+                    Numero = fila?.FacturaRectificativa?.Trim(),
+                    Serie = Models.Facturas.RegistroSeriesVerifactu.ObtenerSerieRectificativa(f?.Serie) ?? f?.Serie?.Trim(),
+                    Importe = -senal
+                },
+                FacturaCupon = new FacturaCuponCursoACuponDTO
+                {
+                    Empresa = fila?.EmpresaFacturaCupon?.Trim() ?? f?.Empresa?.Trim(),
+                    Pedido = fila?.PedidoCupon,
+                    Numero = fila?.FacturaCupon?.Trim(),
+                    Serie = Constantes.Series.SERIE_POR_DEFECTO,
+                    Producto = ReglasCupon.ProductoCupon,
+                    Texto = ReglasCursoACupon.TextoLinea(cupon?.Codigo, f?.Numero),
+                    Base = c.Base,
+                    PorcentajeIva = c.PorcentajeIva,
+                    Iva = c.Iva,
+                    PorcentajeRecargo = c.PorcentajeRecargo,
+                    Recargo = c.Recargo,
+                    Total = c.Total,
+                    Importe = c.Total
+                },
+                Extracto = new ExtractoCursoACuponDTO
+                {
+                    EstadoLiquidacion = estadoLiquidacion,
+                    ImporteRectificativa = -senal,
+                    ImporteFacturaCupon = c.Total,
+                    QuedaPendiente = ReglasCursoACupon.QuedaPendiente(senal, c.Total),
+                    Texto = ReglasCursoACupon.TextoExtracto(senal, c, estadoLiquidacion, fila?.FacturaRectificativa, fila?.FacturaCupon)
+                },
+                Cupon = ReglasCursoACupon.Cupon(cupon, hoy),
+                Aviso = ReglasCursoACupon.Aviso(c)
+            };
+            resultado.Mensaje = yaHecho
+                ? $"Ya estaba hecho: rectificativa {fila?.FacturaRectificativa?.Trim()} y factura del cupón {fila?.FacturaCupon?.Trim()}. No se ha repetido nada."
+                : ensayo
+                    ? $"Ensayo: se abonaría la factura {f?.Numero?.Trim()} del curso ({ReglasCursoACupon.Euros(f?.Importe ?? 0)} €, exenta) con una " +
+                      $"rectificativa {resultado.Rectificativa.Serie} y se facturaría el cupón en NV por {ReglasCursoACupon.Euros(c.Base)} € + " +
+                      $"{ReglasCursoACupon.Euros(c.Iva)} € de IVA{(c.Recargo != 0 ? " + " + ReglasCursoACupon.Euros(c.Recargo) + " € de recargo" : "")} " +
+                      $"= {ReglasCursoACupon.Euros(c.Total)} €. No se ha hecho nada."
+                    : $"Hecho: rectificativa {fila?.FacturaRectificativa?.Trim()} y factura del cupón {fila?.FacturaCupon?.Trim()}.";
+            return resultado;
+        }
+
+        private async Task GuardarSinFallar(CursoACuponFila fila)
+        {
+            try
+            {
+                await pasos.Guardar(fila).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Curso a cupón] No se ha podido apuntar el estado de la inscripción {fila.InscripcionId}: {ex.Message}", ex));
+            }
+        }
+
+        private async Task Avisar(DatosCursoACupon d, CursoACuponFila fila, string que, string motivo)
+        {
+            if (avisador == null)
+            {
+                return;
+            }
+            string Html(string t) => WebUtility.HtmlEncode(t ?? string.Empty);
+            string cuerpo = "<p>" + Html(motivo) + "</p><ul>" +
+                $"<li>Inscripción {d.Inscripcion?.Id}, evento «{Html(d.Evento)}», cliente {Html(d.FacturaCurso?.Cliente?.Trim())}/{Html(d.FacturaCurso?.Contacto?.Trim())}</li>" +
+                $"<li>Factura del curso: {Html(fila.FacturaCurso)}; rectificativa: {Html(fila.FacturaRectificativa ?? "sin hacer")}; " +
+                $"factura del cupón: {Html(fila.FacturaCupon ?? "sin hacer")} (pedido {fila.PedidoCupon?.ToString() ?? "sin crear"})</li>" +
+                "</ul><p style='color:#666'>Pasar el curso a cupón con IVA (02/12/26). El cupón no se toca.</p>";
+            await avisador.Avisar($"Curso «{d.Evento}», cliente {d.FacturaCurso?.Cliente?.Trim()}: {que}", cuerpo).ConfigureAwait(false);
+        }
+
+        private static string Recortar(string texto, int max) => texto == null ? null : texto.Length > max ? texto.Substring(0, max) : texto;
+    }
+}

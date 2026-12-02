@@ -934,6 +934,32 @@ namespace NestoAPI.Controllers
             return Ok(await inscripciones.FacturarCurso(id, User).ConfigureAwait(false));
         }
 
+        // POST api/Eventos/Inscripciones/7/PasarCursoACupon?ensayo=true
+        /// <summary>
+        /// Carlos 02/12/26: la clienta quiere desgravarse el IVA. Rectificativa de la factura exenta del curso (en su serie, CV → RC, por
+        /// CopiarFactura) y factura en NV del producto del cupón en positivo por su base, con el IVA de la ficha; las dos se liquidan entre
+        /// sí. El cupón NO se toca. ensayo=true (por defecto) no escribe nada y dice lo que haría. Facturación (Almacén), Administración,
+        /// Dirección e Informática (403). 404 sin inscripción; 409 si no procede (sin factura del curso, sin cupón o cupón anulado/caducado,
+        /// factura ya corregida, importes distintos, cliente sin IVA o de fin de mes, otro proceso a la vez, rectificativa a medias); 503 sin
+        /// Scripts/EventosCursoACupon.sql. Repetirlo devuelve lo hecho (YaHecho) sin repetir nada; tras un fallo, sigue desde donde se quedó.
+        /// </summary>
+        [HttpPost]
+        [Route("Inscripciones/{id:int}/PasarCursoACupon")]
+        [ResponseType(typeof(ResultadoCursoACuponDTO))]
+        public async Task<IHttpActionResult> PostPasarCursoACupon(int id, bool ensayo = true)
+        {
+            return Ok(await CursoACupon.Pasar(id, ensayo, User).ConfigureAwait(false));
+        }
+
+        private ServicioCursoACupon cursoACupon;
+
+        /// <summary>Carlos 02/12/26: los tests lo inyectan; si no, el de la base de datos.</summary>
+        internal ServicioCursoACupon CursoACupon
+        {
+            get => cursoACupon ?? (cursoACupon = new ServicioCursoACupon(db));
+            set => cursoACupon = value;
+        }
+
         // POST api/Eventos/CursoTienda   { Empresa, Cliente, Contacto?, Producto, Importe, Fecha?, ReferenciaTienda?, FormaPago? }
         /// <summary>
         /// NestoAPI#614: Nesto (CanalesExternos) ha importado de la tienda PrestaShop la compra de un curso. En vez de facturarla como

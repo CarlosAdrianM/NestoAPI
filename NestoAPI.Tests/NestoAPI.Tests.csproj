@@ -276,6 +276,7 @@
     <Compile Include="Infrastructure\Calidad\ServicioTableroTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\RecorridoPrimeroEscaleraTests.cs" />
     <Compile Include="Infrastructure\Eventos\DatosTransferenciaInscripcionTests.cs" />
+    <Compile Include="Infrastructure\Eventos\CursoACuponTests.cs" />
     <Compile Include="Infrastructure\Cupones\CuponAdelantadoSinAsistirTests.cs" />
     <Compile Include="Controllers\NovedadesVersionTests.cs" />
     <Compile Include="Infraestructure\SeguridadEndpointsSinAuthorizeTests.cs" />

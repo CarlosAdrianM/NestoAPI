@@ -159,3 +159,43 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   en PrestaShop sin pedido), Caducado, Anulado. El usado cuyo pedido ya no tiene la línea, Pendiente (libre, como siempre).
 - UNA consulta (`RepositorioEstadisticaCupones.SQL_CUPONES`: `RepositorioCupones.LISTA_COLUMNAS` + `ORIGEN`, tolerante a las columnas opcionales,
   más ficha, vendedor, persona de contacto y rapports) y el reparto en memoria, como el cheque; sin la tabla, nada. Sin script.
+
+## Pasar el curso a cupón con IVA (02/12/26)
+- Por qué (Carlos 02/12/26): una clienta quiere desgravarse el IVA: «que abonemos los 100 € del curso y carguemos los 82,65 € del cupón, que en
+  su extracto da cero». Contradice A PROPÓSITO el «nunca rectificativa» del modelo fiscal de #610 (curso exento + cupón como descuento comercial).
+  Cuesta el IVA de la factura nueva (Nueva Visión ingresa ese IVA, que antes no ingresaba). La consulta al asesor (¿el cupón es descuento comercial
+  o anticipo de bienes?) SIGUE ABIERTA. Decisión: construido y encendido, sin interruptor.
+- **`POST api/Eventos/Inscripciones/{id}/PasarCursoACupon?ensayo=true|false`** (por defecto `ensayo=true`: no escribe nada) →
+  `ResultadoCursoACuponDTO` {InscripcionId, Ensayo, YaHecho, Estado (null/EnCurso/Hecho/Error), Evento, Cliente, Contacto, FacturaCurso {Empresa,
+  Pedido, Numero, Serie, Fecha, Importe}, Rectificativa {Empresa, Pedido, Numero (null en el ensayo), Serie (RC), Importe −señal}, FacturaCupon
+  {…, Serie NV, Producto (`ReglasCupon.ProductoCupon`), Texto, Base, PorcentajeIva, Iva, PorcentajeRecargo, Recargo, Total}, Extracto
+  {EstadoLiquidacion Pendiente/Liquidada/SinLiquidar, ImporteRectificativa, ImporteFacturaCupon, QuedaPendiente, Texto}, Cupon {Codigo, Importe,
+  Estado, UsadoEnPedido, FacturaUso, Texto}, Aviso («El curso deja de facturarse exento y pasa a llevar IVA: Nueva Visión ingresa X € de IVA que
+  antes no ingresaba.»), Mensaje}. Código: `Infraestructure/Eventos/CursoACupon.cs` (LAS REGLAS puras `ReglasCursoACupon`, `ServicioCursoACupon`)
+  y `CursoACuponSql.cs` (`LectorCursoACupon`, `PasosCursoACupon`).
+- Permiso (`ReglasCursoACupon.PuedePasar`): Almacén (Facturación), Facturación, Administración, Dirección e Informática; cliente de la tienda nunca.
+  403 `CURSO_A_CUPON_SIN_PERMISO`. 404 sin inscripción. 409 (`MotivoNoProcede`, ensayo incluido): `SIN_FACTURA` (EventosInscripcionesCurso no
+  Facturada), `SIN_CUPON` (no reembolsable, gratuita), `CUPON_NO_VALE` (anulado o caducado: ya no tiene el cupón), `FACTURA_YA_CORREGIDA`
+  (LinFacturaVtaRectificacion o RectificativaPendiente; en la factura de la plantilla #691, por SU línea), `IMPORTES_DISTINTOS` (curso ≠ cupón),
+  `CLIENTE_SIN_IVA`, `FIN_DE_MES` (la rectificativa por CopiarFactura toma el periodo de la ficha y no saldría al momento), `OCUPADA`,
+  `RECTIFICATIVA_A_MEDIAS`. 503 `CURSO_A_CUPON_SIN_SCRIPT` sin la tabla (nada cambia). Fallo de un paso: 400 `CURSO_A_CUPON_ERROR`.
+- Pasos (patrón de reintentos seguros de la facturación del curso: `prdCrearFacturaVta` abre su transacción y Verifactu va por HTTP, así que NO
+  hay una transacción común; nada se encola ni abre otra conexión dentro de una): candado en `dbo.EventosCursoACupon` (`Scripts/EventosCursoACupon.sql`)
+  → 1) rectificativa por `GestorCopiaPedidos.CopiarFactura` (InvertirCantidades, albarán y factura, serie RC, vinculaciones, datos fiscales de la
+  original y Verifactu: lo de siempre; comentario con la marca «[Curso pasado a cupón, inscripción N]») → 2) pedido NV creado directo (como
+  `CreadorPedidoCurso`) con UNA línea del producto del cupón en positivo, contado, la forma de pago del curso, periodo normal, apuntado en la fila
+  en su misma transacción → 3) factura por `FacturadorPedidoCurso.Facturar` → 4) liquidación del efecto de la RC (−) contra el de la NV (+) por
+  `ServicioLiquidarEfectos` (prdLiquidar, sin tocar procedimientos); sin los dos efectos o de empresas distintas, `SinLiquidar` + correo a
+  Administración → 5) Hecho + fila en Modificaciones (Tabla `CursoPasadoACupon`, Anterior «INS{id}|empresa|factura», Nuevo JSON) en un lote.
+  Repetir: `YaHecho` sin tocar nada. Al retomar tras un fallo: lo apuntado no se repite; sin RC apuntada se adopta la que ya rectifique la factura y,
+  si quedó un pedido de rectificativa sin facturar con la marca, 409 (no se abona dos veces).
+- VÍA ACOTADA del cupón en positivo: el pedido NV no pasa por POST/PUT de PedidosVenta, así que no pasa por `ServicioCanjeCupones` (uno por pedido,
+  mínimo, reserva) y se factura al momento (ni picking ni PUT). `ApuntarFacturaDeUsoCupon` no encuentra cupón usado en ese pedido. EL CUPÓN NO SE
+  TOCA (ni la anulación de #613 ni nada: el servicio solo lee `IRepositorioCupones`; test expreso, canjeado y sin canjear).
+- Cuadre (`ReglasCursoACupon.FacturaCupon`): la base es la del cupón (`ReglasCupon.PrecioLinea` con el IVA y el RE de la ficha, a 2 decimales con
+  `RoundingHelper`); si el céntimo de al lado da la señal exacta, ese. 50 € → 41,32 + 8,68 = 50,00; 60 € → 49,59 + 10,41 = 60,00; con RE, 100 € →
+  79,24 + 16,64 + 4,12 = 100,00. **100 € al 21 % no cuadra con ninguna base** (82,64 + 17,35 = 99,99; 82,65 + 17,36 = 100,01): sale 99,99 (el mismo
+  céntimo que ya descuenta el cupón: su línea es −82,64) y tras liquidar queda −0,01 € a favor de la clienta en la rectificativa. El ensayo lo dice.
+- Lista de inscripciones (del evento y del cliente, aditivo): `CursoPasadoACupon`, `FacturaRectificativaCursoACupon`, `FacturaCuponCursoACupon` y
+  `PuedePasarCursoACupon` (permiso + curso Facturado + cupón vivo + factura sin corregir + sin hacer; la corrección se mira por factura entera).
+  UNA consulta (`LectorCursoACupon.LeerMarcas`); sin la tabla o si falla, sin marcas y la lista sale igual. Gemela Nesto: el botón.
