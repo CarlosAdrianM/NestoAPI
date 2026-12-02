@@ -9,7 +9,7 @@ The application uses `RoundingHelper` for all decimal rounding operations:
 - **Default mode**: `AwayFromZero` (commercial rounding, compliant with Spanish legislation)
 - **Rollback**: Set `RoundingHelper.UsarAwayFromZero = false` to revert to VB6-style `ToEven` rounding
 - **SQL Server**: Uses `ROUND()` which is already AwayFromZero - no changes needed
-- **Auto-fix preventivo**: `ServicioFacturas.CrearFactura()` recalcula las líneas del pedido ANTES de llamar al stored procedure de facturación. Esto previene errores de descuadre causados por diferencias de redondeo entre C# y el SP `prdCrearFacturaVta`. El fix se loguea a ELMAH para diagnóstico.
+- **Auto-fix preventivo**: `ServicioFacturas.CrearFactura()` recalcula las líneas del pedido ANTES de llamar al stored procedure de facturación. Esto previene errores de descuadre causados por diferencias de redondeo entre C# y el SP `prdCrearFacturaVta`. Desde el 02/12/26 solo el desvío REAL se apunta en ELMAH (ver «Recálculo de líneas antes de facturar» abajo).
 - **Restricción BD (CK_LinPedidoVta_5)**: `([bruto]=[precio]*[cantidad] OR [tipolinea]<>(1))` - Esta restricción impide modificar Bruto sin modificar también Precio. Por eso el auto-fix NO puede cambiar Bruto.
 - **CLAVE PARA EL ASIENTO CONTABLE (02/12/25)**: El SP `prdCrearFacturaVta` construye el asiento usando:
   - HABER Ventas (700): `SUM(ROUND(Bruto, 2))`
@@ -31,6 +31,26 @@ Related files:
 - `GestorFacturacionRutas.cs` - Logs detailed diagnostics on mismatch errors
 - `GestorPedidosVenta.cs` - `CalcularImportesLinea()` calcula Bruto, ImporteDto, BaseImponible con redondeo correcto
 - `RoundingHelperTests.cs` - Tests documentando el comportamiento de redondeo y cálculo de líneas
+
+### Recálculo de líneas antes de facturar: a ELMAH solo el desvío real (Carlos 02/12/26)
+- El recálculo preventivo (`ServicioFacturas.RecalcularLineasPedido`, antes de `prdCrearFacturaVta`) se hace IGUAL que antes (mismo UPDATE,
+  misma tolerancia 0,0001). Lo que cambia es qué se apunta: ELMAH decía «AUTO-FIX DE DESCUADRE… Se detectó un error de descuadre… se
+  reintentó la factura… el usuario NO vio ningún error», que era FALSO (resto del diseño reactivo antiguo: no hay error ni reintento).
+- LA REGLA (pura) `ReglaDesvioLineasFactura` (`Infraestructure/Facturas/ReglaDesvioLineasFactura.cs`) sobre TODAS las líneas que se facturan
+  (`LeerLineasRecalculadasAsync`: actual y nuevo de BI, Dto, %IVA, %RE, IVA, RE y Total):
+  - COSMÉTICO: solo cambian el Total y/o el ImporteIVA/ImporteRE de alguna línea en menos de un céntimo y la suma de los Total por
+    (%IVA, %RE), redondeada a 2 como el SP, no se mueve. Caso de varias veces al día: el Total guardado con 2 decimales (50,64 frente a
+    50,6385). Va a `Debug`/`Trace`, no a ELMAH.
+  - REAL: cambia la BI, el ImporteDto, el %IVA o el %RE de alguna línea, un Total/IVA/RE en un céntimo o más, o la suma de un tipo de IVA
+    se mueve (por tipo, sin compensar entre tipos: el SP factura por tipo). Va a ELMAH con título veraz «Líneas del pedido 1/N recalculadas
+    antes de facturar: cambia la base imponible de 2 líneas; …» y el detalle por línea (solo las columnas que cambian). Se mantiene
+    `Data["TipoError"] = "AUTO_FIX_DESCUADRE"` para las búsquedas de siempre, y `Data["Desvio"] = "Real"`.
+- ¿Quién redondea el Total? Sombra en la BD: `Scripts/Sombra_LinPedidoVta_TotalRedondeado.sql` (lo lanza Carlos como sa): tabla
+  `dbo.LinPedidoVtaTotalRedondeadoSombra` y desencadenador `trgLinPedidoVtaTotalRedondeadoSombra` (AFTER INSERT, UPDATE) que SOLO apunta
+  (programa, equipo, login, usuario de la línea, si es Nesto viejo, nivel de desencadenador) las filas con estado -1..2, `Total = ROUND(Total,2)`
+  y `Total` distinto de BI+IVA+RE en más de 0,0001, nuevas o con el Total cambiado. Sale en la primera línea si no hay ninguna, TRY/CATCH sin
+  relanzar y XACT_ABORT OFF. La consulta para leerlo y el DROP para quitarlo, al final del script. Tests: `ReglaDesvioLineasFacturaTests`
+  (el caso real de 9 líneas, base 381,43 y total 461,53: cosmético).
 
 ### Documentos que no salen: empresa espejo, serie GB y pedidos sin IVA (Carlos 25/11/26)
 - LA REGLA (pura) `ReglaDocumentoNoDescargable` (`Infraestructure/Facturas/DocumentoNoDescargable.cs`): no sale hacia fuera (a) nada de la empresa
