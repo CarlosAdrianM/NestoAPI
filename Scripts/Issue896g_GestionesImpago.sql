@@ -11,8 +11,10 @@
         GET api/Remesas/ModeloImpagados/Candidatos enseña la última de cada recibo.
       - En dbo.RemesasPrediccionesImpago (la sombra), si no existen: GrupoControl bit NULL y AccionRecomendada varchar(20) NULL. La sombra
         las rellena al crear la remesa (la acción FINAL y si el cliente estaba en control); las filas anteriores se quedan a NULL.
-      - En ParametrosUsuario (empresa '1', '(defecto)') 'Remesas.ImpagosControlPorcentaje' = '0' si no existe: el porcentaje de clientes
-        del grupo de control (entero de 0 a 50; 0 = sin control). Nace a 0: no cambia nada hasta que Carlos lo suba.
+      - En ParametrosUsuario (empresa '1', '(defecto)') 'Remesas.ImpagosControlPorcentaje' = '50' si no existe: el porcentaje de clientes
+        del grupo de control (entero de 0 a 50; 0 = sin control). Nace a 50 (Carlos, 02/12/26: «empezar con un porcentaje alto, sacar
+        conclusiones pronto e ir reduciéndolo»): al 50 % hasta tener unos 40 recibos de llamar resueltos en cada grupo (abril-mayo de
+        2027); entonces al 20 % y después fijo al 10 %. Se baja con un UPDATE de esta fila, sin publicar.
 
     ORDEN: después de Scripts/Issue896_RemesasModeloImpagos.sql (necesita dbo.RemesasPrediccionesImpago para las columnas). Puede ir antes
     o después de publicar la API: sin este script la API hace lo de hoy (Candidatos sin gestiones, la sombra sin acción ni control y el
@@ -61,10 +63,10 @@ GO
 IF OBJECT_ID(N'dbo.RemesasPrediccionesImpago', N'U') IS NOT NULL AND COL_LENGTH('dbo.RemesasPrediccionesImpago', 'AccionRecomendada') IS NULL
     ALTER TABLE dbo.RemesasPrediccionesImpago ADD AccionRecomendada varchar(20) NULL;
 GO
--- Porcentaje del grupo de control, a 0 (sin control). Si la fila ya existe no se toca.
+-- Porcentaje del grupo de control, al 50 % (Carlos, 02/12/26). Si la fila ya existe no se toca.
 IF NOT EXISTS (SELECT 1 FROM ParametrosUsuario WHERE Empresa = '1' AND Clave = 'Remesas.ImpagosControlPorcentaje' AND Usuario = '(defecto)')
     INSERT INTO ParametrosUsuario (Empresa, Clave, Usuario, Valor, Usuario2, [Fecha Modificación])
-    VALUES ('1', 'Remesas.ImpagosControlPorcentaje', '(defecto)', '0', 'Impagos896g', GETDATE());
+    VALUES ('1', 'Remesas.ImpagosControlPorcentaje', '(defecto)', '50', 'Impagos896g', GETDATE());
 GO
 -- Comprobación
 SELECT CASE WHEN OBJECT_ID(N'dbo.RemesasGestionesImpago', N'U') IS NOT NULL
