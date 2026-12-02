@@ -427,6 +427,16 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   min, nunca crea filas): sin fila o «1», por Hangfire (encendido por defecto); «0»/«no»/«false»/«apagado», como antes. Script opcional
   `Scripts/PedidoVenta_CorreoPorHangfire_Interruptor.sql` (solo crea la fila con «1» para que se vea). Con el constructor de los tests de
   `GestorPresupuestos`, apagado.
+- **Dentro de una transacción NO se encola (regresión del 01/12/26 22:16, arreglada el 02/12 en 1045ff0f)**: unir pedidos (`TransactionScope` de
+  `GestorPedidosVenta.UnirPedidos` → `PutPedidoVenta` → correo) falló entero porque `BackgroundJob.Enqueue` usa OTRA conexión SQL: la transacción
+  escala a MSDTC (deshabilitado en el servidor y no se va a habilitar; «El administrador de transacción ha deshabilitado su soporte para
+  transacciones de red o remotas») y muere. Mismo riesgo en el pedido nuevo al ampliar uno en preparación
+  (`ServicioAmpliacionPedidoEnPreparacion.Separar`) y en el cambio de cliente (`GestorCambioClientePedido`), y al leer el interruptor
+  (`LeerParametroSinDefecto` abre su `NVEntities`). Ahora, con transacción ambiente, `GestorPresupuestos.EnviarCorreo` monta el correo y se
+  apunta a `Transaction.TransactionCompleted`: si se CONFIRMA, encola bajo `Suppress` (si Hangfire no lo acepta, lo manda allí mismo); si se
+  deshace, no sale correo. El interruptor se lee bajo `Suppress`. REGLA: nada que abra otra conexión (Hangfire, otro `NVEntities`,
+  NestoConnection) dentro de un `TransactionScope`; antecedente idéntico, 17867f40 (13/10/26, sugerencia 579). Sin probar contra SQL real:
+  comprobar tras publicar que una unión funciona y llega su correo.
 - «[Pedido lento]»: la fase pasa a llamarse «correo del pedido (montar y encolar)» cuando se encola (sigue midiendo el montaje: lecturas de
   stock, reservas, vendedores…); «correo del pedido» si salió en la petición. Lo que sale de la petición: las descargas de fotos/enlaces y el
   SMTP con su espera de 2 s y reintento.
