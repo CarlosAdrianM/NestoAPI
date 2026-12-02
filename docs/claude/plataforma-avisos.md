@@ -102,6 +102,14 @@ Related files:
   token, `RastroLlamadasSinToken.Apuntar` (`Infraestructure/RastroLlamadasSinToken.cs`) deja en ELMAH «[Sin token] {ruta} desde {IP}, User-Agent {…}» como mucho
   UNA vez al día natural por endpoint e IP (`MemoriaRastroSinToken`, en memoria: tras reiniciar el sitio se vuelve a apuntar). IP: X-Forwarded-For o
   UserHostAddress. La respuesta no cambia; nunca lanza. Para cerrarlos: buscar «[Sin token]» en ELMAH unos días y avisar a quien salga.
+- **`PlantillaVentasController` entero (decisión de Carlos, 02/12/26)**: tampoco lleva `[Authorize]` (ni en la clase ni en ninguna acción) y todavía
+  NO se cierra: unos días de rastro antes. El MISMO mecanismo, como filtro de acción de la clase: `[RastroSinToken]` (`RastroSinTokenAttribute`, en
+  `Infraestructure/RastroLlamadasSinToken.cs`) llama a `RastroLlamadasSinToken.Apuntar` → ELMAH «[Sin token] GET api/PlantillaVentas/Buscar
+  (GetBuscarProductoContextual) desde {IP}, User-Agent {…}» con el mismo tope (una vez al día por endpoint e IP). La ruta es la PLANTILLA de la acción
+  y su nombre (las de la ruta por convenio salen «GET api/PlantillaVentas/{id} (GetCargarPrecio)»), no la URL: un id o una query distintos no son otro
+  endpoint. Al ser filtro de acción corre después de los de autorización: una acción que algún día lleve `[Authorize]` ya habrá contestado 401, y
+  `[CerradoAClientesTienda]` solo cierra a los clientes de la tienda, que traen token (no se apuntan). No cambia ninguna respuesta; nunca lanza. Para
+  cerrarlo: buscar «[Sin token] GET api/PlantillaVentas» / «POST api/PlantillaVentas» en ELMAH unos días, avisar a quien salga y poner `[Authorize]`.
 
 ### Medir de noche las consultas nuevas del día (POST api/Diagnostico/MedirConsultas, 01/12/26)
 - Carlos: «que las lance el servidor de noche». Las consultas nuevas que no se han podido medir contra datos reales (en horario no se recorren tablas

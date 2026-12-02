@@ -4,6 +4,9 @@ using System.Linq;
 using System.Net.Http;
 using System.Security.Principal;
 using System.Web;
+using System.Web.Http.Controllers;
+using System.Web.Http.Filters;
+using System.Web.Http.Routing;
 
 namespace NestoAPI.Infraestructure
 {
@@ -16,6 +19,9 @@ namespace NestoAPI.Infraestructure
     public static class RastroLlamadasSinToken
     {
         private static readonly MemoriaRastroSinToken memoria = new MemoriaRastroSinToken();
+
+        /// <summary>Dónde se apunta (los tests lo cambian).</summary>
+        internal static Action<Exception> Registrador { get; set; } = ex => ElmahHelper.Log(ex);
 
         /// <summary>Si la llamada viene sin token, la apunta (una vez al día por ruta e IP). Nunca lanza.</summary>
         public static void Apuntar(HttpRequestMessage request, IPrincipal usuario, string ruta)
@@ -32,7 +38,7 @@ namespace NestoAPI.Infraestructure
                     return;
                 }
                 string userAgent = request?.Headers?.UserAgent?.ToString();
-                ElmahHelper.Log(new Exception(Texto(ruta, ip, userAgent)));
+                Registrador(new Exception(Texto(ruta, ip, userAgent)));
             }
             catch
             {
@@ -64,6 +70,52 @@ namespace NestoAPI.Infraestructure
                 return http.Request?.UserHostAddress;
             }
             return null;
+        }
+    }
+
+    /// <summary>
+    /// 02/12/26 (decisión de Carlos): el MISMO rastro que <see cref="RastroLlamadasSinToken"/>, puesto en un controlador entero que todavía no
+    /// lleva [Authorize] (hoy, <c>PlantillaVentasController</c>), unos días antes de cerrarlo. Es un filtro de ACCIÓN: corre después de los
+    /// de autorización, así que solo ve las llamadas que la acción admite hoy (una acción con [Authorize] ya ha contestado 401 a quien no
+    /// trae token; el [CerradoAClientesTienda] solo cierra a clientes de la tienda, que traen token). La ruta es la plantilla de la acción
+    /// (no la URL: un id distinto no es otro endpoint), así que el tope de una línea al día es por endpoint e IP. No cambia la respuesta.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false)]
+    public class RastroSinTokenAttribute : ActionFilterAttribute
+    {
+        public override void OnActionExecuting(HttpActionContext actionContext)
+        {
+            try
+            {
+                RastroLlamadasSinToken.Apuntar(actionContext?.Request, actionContext?.RequestContext?.Principal, Ruta(actionContext));
+            }
+            catch
+            {
+                // El rastro nunca rompe la llamada
+            }
+            base.OnActionExecuting(actionContext);
+        }
+
+        private static string Ruta(HttpActionContext actionContext)
+        {
+            IHttpRouteData datos = actionContext?.ControllerContext?.RouteData;
+            string plantilla = datos?.GetSubRoutes()?.FirstOrDefault()?.Route?.RouteTemplate ?? datos?.Route?.RouteTemplate;
+            return Ruta(actionContext?.Request?.Method?.Method, plantilla,
+                actionContext?.ControllerContext?.ControllerDescriptor?.ControllerName, actionContext?.ActionDescriptor?.ActionName);
+        }
+
+        /// <summary>
+        /// «GET api/PlantillaVentas/Buscar (GetBuscarProductoContextual)»; con la ruta por convenio, «GET api/PlantillaVentas/{id} (GetCargarPrecio)».
+        /// </summary>
+        internal static string Ruta(string metodo, string plantilla, string controlador, string accion)
+        {
+            string ruta = string.IsNullOrWhiteSpace(plantilla) ? $"api/{controlador}" : plantilla.Trim();
+            if (!string.IsNullOrWhiteSpace(controlador))
+            {
+                ruta = ruta.Replace("{controller}", controlador);
+            }
+            string texto = $"{(string.IsNullOrWhiteSpace(metodo) ? "?" : metodo.Trim().ToUpperInvariant())} {ruta}";
+            return string.IsNullOrWhiteSpace(accion) ? texto : $"{texto} ({accion.Trim()})";
         }
     }
 

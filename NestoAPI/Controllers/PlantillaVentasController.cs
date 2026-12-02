@@ -16,6 +16,9 @@ using System.Web.Http.Description;
 namespace NestoAPI.Controllers
 {
     [RoutePrefix("api/PlantillaVentas")]
+    // 02/12/26 (decisión de Carlos): sin [Authorize] todavía; antes de cerrarlo, unos días de rastro en ELMAH de quién llama sin token
+    // («[Sin token] GET api/PlantillaVentas/… desde IP, User-Agent …», una vez al día por endpoint e IP). No cambia ninguna respuesta.
+    [RastroSinToken]
     public class PlantillaVentasController : ApiController
     {
         private readonly NVEntities db;

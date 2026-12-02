@@ -1,6 +1,17 @@
-﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
+﻿using FakeItEasy;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NestoAPI.Controllers;
 using NestoAPI.Infraestructure;
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Reflection;
+using System.Security.Claims;
+using System.Security.Principal;
+using System.Web.Http;
+using System.Web.Http.Controllers;
+using System.Web.Http.Routing;
 
 namespace NestoAPI.Tests.Infrastructure
 {
@@ -50,6 +61,93 @@ namespace NestoAPI.Tests.Infrastructure
                 RastroLlamadasSinToken.Texto(RUTA, "10.0.0.5", "Nesto/1.10"));
             Assert.AreEqual("[Sin token] PUT api/ParametrosUsuario desde (IP desconocida), User-Agent (sin User-Agent)",
                 RastroLlamadasSinToken.Texto(RUTA, null, " "));
+        }
+
+        // ---------------------------------------------------------------- 02/12/26: PlantillaVentasController entero
+
+        [TestMethod]
+        public void RastroSinToken_Ruta_PlantillaDeLaAccionYNombre()
+        {
+            Assert.AreEqual("GET api/PlantillaVentas/Buscar (GetBuscarProductoContextual)",
+                RastroSinTokenAttribute.Ruta("get", "api/PlantillaVentas/Buscar", "PlantillaVentas", "GetBuscarProductoContextual"));
+            Assert.AreEqual("GET api/PlantillaVentas/{id} (GetCargarPrecio)",
+                RastroSinTokenAttribute.Ruta("GET", "api/{controller}/{id}", "PlantillaVentas", "GetCargarPrecio"));
+            Assert.AreEqual("POST api/PlantillaVentas",
+                RastroSinTokenAttribute.Ruta("POST", null, "PlantillaVentas", null));
+        }
+
+        /// <summary>Todavía NO se cierra: el controlador lleva el rastro y ninguna acción [Authorize] (la decisión es mirar unos días antes).</summary>
+        [TestMethod]
+        public void PlantillaVentasController_LlevaElRastroYSigueSinAuthorize()
+        {
+            Assert.IsNotNull(typeof(PlantillaVentasController).GetCustomAttribute<RastroSinTokenAttribute>());
+            Assert.IsNull(typeof(PlantillaVentasController).GetCustomAttribute<AuthorizeAttribute>());
+        }
+
+        private static HttpActionContext Contexto(IPrincipal principal, string plantilla)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost/" + plantilla + "?q=crema");
+            request.Headers.UserAgent.ParseAdd("Nesto/1.10");
+            var config = new HttpConfiguration();
+            var ruta = new HttpRouteData(new HttpRoute(plantilla));
+            var controlador = new HttpControllerContext(config, ruta, request)
+            {
+                ControllerDescriptor = new HttpControllerDescriptor(config, "PlantillaVentas", typeof(PlantillaVentasController)),
+                RequestContext = new HttpRequestContext { Principal = principal, RouteData = ruta }
+            };
+            HttpActionDescriptor accion = A.Fake<HttpActionDescriptor>();
+            A.CallTo(() => accion.ActionName).Returns("GetBuscarProductoContextual");
+            return new HttpActionContext(controlador, accion);
+        }
+
+        private static List<string> Capturar(Action accion)
+        {
+            var apuntados = new List<string>();
+            Action<Exception> anterior = RastroLlamadasSinToken.Registrador;
+            RastroLlamadasSinToken.Registrador = ex => apuntados.Add(ex.Message);
+            try
+            {
+                accion();
+            }
+            finally
+            {
+                RastroLlamadasSinToken.Registrador = anterior;
+            }
+            return apuntados;
+        }
+
+        [TestMethod]
+        public void RastroSinToken_SinToken_ApuntaUnaVezYNoTocaLaRespuesta()
+        {
+            string plantilla = "api/PlantillaVentas/Buscar" + Guid.NewGuid().ToString("N");
+            HttpActionContext contexto = Contexto(null, plantilla);
+
+            List<string> apuntados = Capturar(() =>
+            {
+                new RastroSinTokenAttribute().OnActionExecuting(contexto);
+                new RastroSinTokenAttribute().OnActionExecuting(Contexto(null, plantilla));
+            });
+
+            Assert.AreEqual($"[Sin token] GET {plantilla} (GetBuscarProductoContextual) desde (IP desconocida), User-Agent Nesto/1.10", apuntados.Single(),
+                "Una vez al día por endpoint e IP");
+            Assert.IsNull(contexto.Response, "No contesta nada: la acción sigue como siempre");
+        }
+
+        [TestMethod]
+        public void RastroSinToken_ConToken_NoApunta()
+        {
+            var identidad = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "NUEVAVISION\\Carlos") }, "Bearer");
+
+            List<string> apuntados = Capturar(() => new RastroSinTokenAttribute().OnActionExecuting(
+                Contexto(new ClaimsPrincipal(identidad), "api/PlantillaVentas/Buscar" + Guid.NewGuid().ToString("N"))));
+
+            Assert.AreEqual(0, apuntados.Count);
+        }
+
+        [TestMethod]
+        public void RastroSinToken_NuncaLanza()
+        {
+            new RastroSinTokenAttribute().OnActionExecuting(null);
         }
 
         [TestMethod]
