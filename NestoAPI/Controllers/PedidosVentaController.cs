@@ -349,8 +349,15 @@ namespace NestoAPI.Controllers
                 vendedoresLista = listaVendedores.Select(v => v.vendedor).ToList();
             }
 
-            return ResumirPedidos(vendedoresLista, cliente: null, soloLineasPendientes: true, maximo: null);
+            // Permisos de los pedidos (02/12/26): «los suyos» incluyen los que CREÓ quien pide (token), aunque el vendedor sea otro
+            List<int> creados = vendedoresLista.Count == 0 ? null
+                : Infraestructure.PedidosVenta.Permisos.PedidosCreadosPorUsuario.Pendientes(db, UsuarioDelTokenSinDominio());
+            return ResumirPedidos(vendedoresLista, cliente: null, soloLineasPendientes: true, maximo: null, numerosCreados: creados);
         }
+
+        /// <summary>Permisos de los pedidos (02/12/26): el usuario del token sin dominio (null sin token). Nunca el del cuerpo.</summary>
+        private string UsuarioDelTokenSinDominio()
+            => User?.Identity?.IsAuthenticated == true ? Infraestructure.PedidosVenta.Permisos.RegistroCreadorPedido.Normalizar(User.Identity.Name) : null;
 
         public async Task<List<ResumenPedidoVentaDTO>> GetPedidosVenta(string vendedor, string cliente)
         {
@@ -370,7 +377,10 @@ namespace NestoAPI.Controllers
                     .ConfigureAwait(false);
             }
 
-            return ResumirPedidos(vendedoresLista, cliente, soloLineasPendientes: false, maximo: NUMERO_PRESUPUESTOS_MOSTRADOS);
+            // Permisos de los pedidos (02/12/26): y los de ese cliente que creó quien pide
+            List<int> creados = vendedoresLista.Count == 0 ? null
+                : Infraestructure.PedidosVenta.Permisos.PedidosCreadosPorUsuario.DeCliente(db, UsuarioDelTokenSinDominio(), cliente);
+            return ResumirPedidos(vendedoresLista, cliente, soloLineasPendientes: false, maximo: NUMERO_PRESUPUESTOS_MOSTRADOS, numerosCreados: creados);
         }
 
         /// <summary>
@@ -387,15 +397,10 @@ namespace NestoAPI.Controllers
         /// memoria con la fecha ajustada de su ruta, que son pocas); (3) los seguimientos se traen de
         /// una vez para todos los números.
         /// </summary>
-        private List<ResumenPedidoVentaDTO> ResumirPedidos(List<string> vendedoresLista, string cliente, bool soloLineasPendientes, int? maximo)
+        internal List<ResumenPedidoVentaDTO> ResumirPedidos(List<string> vendedoresLista, string cliente, bool soloLineasPendientes, int? maximo,
+            List<int> numerosCreados = null)
         {
             bool filtrarVendedor = vendedoresLista != null && vendedoresLista.Count > 0;
-
-            IQueryable<LinPedidoVta> lineas = db.LinPedidoVtas;
-            if (soloLineasPendientes)
-            {
-                lineas = lineas.Where(l => l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO);
-            }
 
             IQueryable<CabPedidoVta> cabeceras = db.CabPedidoVtas;
             if (!string.IsNullOrWhiteSpace(cliente))
@@ -404,8 +409,23 @@ namespace NestoAPI.Controllers
             }
             if (filtrarVendedor)
             {
-                cabeceras = cabeceras.Where(c => vendedoresLista.Contains(c.Vendedor)
-                    || db.VendedoresPedidosGruposProductos.Any(v => v.Empresa == c.Empresa && v.Pedido == c.Número && vendedoresLista.Contains(v.Vendedor)));
+                // Permisos de los pedidos (02/12/26): sin pedidos creados, la condición de siempre (mismo SQL); con ellos, «OR Número IN (…)»
+                cabeceras = Infraestructure.PedidosVenta.Permisos.FiltroPedidosDelUsuario.Aplicar(cabeceras, db.VendedoresPedidosGruposProductos,
+                    vendedoresLista, numerosCreados);
+            }
+            return ResumirCabeceras(cabeceras, soloLineasPendientes, maximo);
+        }
+
+        /// <summary>
+        /// El resumen de unas cabeceras ya filtradas (la lista de pedidos, la de la ficha del cliente y la búsqueda), del más nuevo al más
+        /// viejo y con <paramref name="maximo"/> como tope.
+        /// </summary>
+        private List<ResumenPedidoVentaDTO> ResumirCabeceras(IQueryable<CabPedidoVta> cabeceras, bool soloLineasPendientes, int? maximo)
+        {
+            IQueryable<LinPedidoVta> lineas = db.LinPedidoVtas;
+            if (soloLineasPendientes)
+            {
+                lineas = lineas.Where(l => l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO);
             }
 
             var grupos = lineas
@@ -555,6 +575,9 @@ namespace NestoAPI.Controllers
         {
             IServicioVendedores servicioVendedores = new ServicioVendedores();
             var vendedoresEquipo = servicioVendedores.VendedoresEquipoString(Constantes.Empresas.EMPRESA_POR_DEFECTO, vendedor).ConfigureAwait(false).GetAwaiter().GetResult();
+            // Permisos de los pedidos (02/12/26): con vendedor, también los de ese estado que CREÓ quien pide. Sin ninguno, la consulta de siempre.
+            List<int> creados = string.IsNullOrEmpty(vendedor) ? new List<int>()
+                : Infraestructure.PedidosVenta.Permisos.PedidosCreadosPorUsuario.EnEstado(db, UsuarioDelTokenSinDominio(), estado);
 
             IQueryable<CabPedidoVta> pedidosVendedor = from c in db.CabPedidoVtas
                                                        join v in db.VendedoresPedidosGruposProductos
@@ -568,6 +591,17 @@ namespace NestoAPI.Controllers
 
                                                        where vendedor == "" || vendedor == null || vendedoresEquipo.Contains(c.Vendedor) || vendedoresEquipo.Contains(jointRecord.Vendedor)
                                                        select c;
+            if (creados.Count > 0)
+            {
+                // La misma consulta con «OR Número IN (…)» (no un UNION: duplicaría las líneas y sus importes)
+                pedidosVendedor = from c in db.CabPedidoVtas
+                                  join v in db.VendedoresPedidosGruposProductos
+                                  on new { empresa = c.Empresa, pedido = c.Número } equals new { empresa = v.Empresa, pedido = v.Pedido }
+                                  into jointData
+                                  from jointRecord in jointData.DefaultIfEmpty()
+                                  where vendedoresEquipo.Contains(c.Vendedor) || vendedoresEquipo.Contains(jointRecord.Vendedor) || creados.Contains(c.Número)
+                                  select c;
+            }
 
             IQueryable<ResumenPedidoVentaDTO> cabeceraPedidos = pedidosVendedor
                 .Join(db.LinPedidoVtas, c => new { empresa = c.Empresa, numero = c.Número }, l => new { empresa = l.Empresa, numero = l.Número }, (c, l) => new { c.Vendedor, c.Empresa, c.Número, c.Nº_Cliente, c.Cliente.Nombre, c.Cliente.Dirección, c.Cliente.CodPostal, c.Cliente.Población, c.Cliente.Provincia, c.Fecha, l.TipoLinea, l.Estado, l.Picking, l.Fecha_Entrega, l.Base_Imponible, l.Total, c.Ruta })
@@ -6187,6 +6221,60 @@ namespace NestoAPI.Controllers
                 Elmah.ErrorSignal.FromCurrentContext().Raise(ex);
                 return InternalServerError(ex);
             }
+        }
+
+        /// <summary>
+        /// Permisos de los pedidos (Carlos 02/12/26): buscar pedidos por número de cliente exacto, teléfono de la ficha (sin espacios ni
+        /// prefijo) o trozo del nombre (mínimo 3 letras), en <paramref name="empresa"/>. Los ReglaBusquedaPedidos.MAXIMO_RESULTADOS (50) más
+        /// recientes, con el mismo resumen que la lista. El alcance lo decide el servidor con el token (no hay parámetro vendedor): Tiendas
+        /// y Almacén, Facturación, Administración, Dirección e Informática, los de cualquiera; los demás (también la centralita), solo los
+        /// suyos (su vendedor o su equipo, por cabecera o grupo, o creados por él). 400 de usted si el texto no vale.
+        /// </summary>
+        [HttpGet]
+        [Route("api/PedidosVenta/Buscar")]
+        [ResponseType(typeof(List<ResumenPedidoVentaDTO>))]
+        public async Task<IHttpActionResult> GetBuscarPedidos(string texto, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            Infraestructure.PedidosVenta.Permisos.CriterioBusquedaPedidos criterio = Infraestructure.PedidosVenta.Permisos.ReglaBusquedaPedidos.Clasificar(texto);
+            if (criterio.Tipo == Infraestructure.PedidosVenta.Permisos.TipoBusquedaPedidos.NoValida)
+            {
+                return BadRequest(criterio.Motivo);
+            }
+            string empresaPedido = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+            Infraestructure.PedidosVenta.Permisos.UsuarioAccesoPedido usuario;
+            try
+            {
+                usuario = await PermisosPedido.Usuario(User).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                // Sin su vendedor, al menos los grupos del token y los que creó
+                ElmahHelper.Log(new Exception($"[Permisos de pedidos] Búsqueda: no se ha podido saber el vendedor de {User?.Identity?.Name}. {ex.Message}", ex));
+                usuario = Infraestructure.PedidosVenta.Permisos.ServicioPermisosPedido.UsuarioDelToken(User);
+            }
+
+            return Ok(await BuscarPedidos(empresaPedido, criterio, usuario).ConfigureAwait(true));
+        }
+
+        /// <summary>El núcleo de <see cref="GetBuscarPedidos"/> (también lo mide la medición nocturna de consultas).</summary>
+        internal async Task<List<ResumenPedidoVentaDTO>> BuscarPedidos(string empresaPedido, Infraestructure.PedidosVenta.Permisos.CriterioBusquedaPedidos criterio,
+            Infraestructure.PedidosVenta.Permisos.UsuarioAccesoPedido usuario)
+        {
+            List<string> clientes = await Infraestructure.PedidosVenta.Permisos.ReglaBusquedaPedidos.Clientes(db.Clientes, empresaPedido, criterio)
+                .Take(Infraestructure.PedidosVenta.Permisos.ReglaBusquedaPedidos.MAXIMO_CLIENTES).ToListAsync().ConfigureAwait(true);
+            if (clientes.Count == 0)
+            {
+                return new List<ResumenPedidoVentaDTO>();
+            }
+            IQueryable<CabPedidoVta> cabeceras = db.CabPedidoVtas.Where(c => c.Empresa == empresaPedido && clientes.Contains(c.Nº_Cliente));
+            List<int> creados = Infraestructure.PedidosVenta.Permisos.ReglaAccesoPedido.PuedeConCualquierPedido(usuario) ? null
+                : Infraestructure.PedidosVenta.Permisos.PedidosCreadosPorUsuario.DeClientes(db, usuario?.Usuario, empresaPedido, clientes);
+            cabeceras = Infraestructure.PedidosVenta.Permisos.ReglaBusquedaPedidos.Alcance(cabeceras, db.VendedoresPedidosGruposProductos, usuario, creados);
+            if (cabeceras == null)
+            {
+                return new List<ResumenPedidoVentaDTO>();
+            }
+            return ResumirCabeceras(cabeceras, soloLineasPendientes: false, maximo: Infraestructure.PedidosVenta.Permisos.ReglaBusquedaPedidos.MAXIMO_RESULTADOS);
         }
 
         /// <summary>
