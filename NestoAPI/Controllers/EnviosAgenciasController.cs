@@ -3219,12 +3219,14 @@ namespace NestoAPI.Controllers
         /// <summary>
         /// NestoAPI#870: «Ya está aquí» de Agencias › Devueltos (Nesto): la caja de este envío ha vuelto al almacén. Idempotente
         /// (repetir devuelve la marca original con YaEstabaMarcado). Se marca aunque no tenga reenvío; si tiene uno esperando, se
-        /// avisa a quien lo pidió. 404 si no existe, 409 si no ha salido, 503 sin el script.
+        /// avisa a quien lo pidió. 404 si no existe, 409 si no ha salido, 503 sin el script. Circuito de devoluciones (02/12/26): con
+        /// <paramref name="imprimirEtiqueta"/> y un reenvío esperando, tramita e imprime ya su etiqueta (en <paramref name="impresora"/> o en la
+        /// de etiquetas del usuario); si no puede, lo dice (MotivoSinEtiqueta) sin deshacer el «ha vuelto». Siempre trae QueHacer.
         /// </summary>
         [HttpPost]
         [Route("api/EnviosAgencias/{id:int}/HaVuelto")]
         [ResponseType(typeof(EnvioHaVueltoDTO))]
-        public async Task<IHttpActionResult> HaVuelto(int id)
+        public async Task<IHttpActionResult> HaVuelto(int id, bool imprimirEtiqueta = false, string impresora = null)
         {
             if (ValidadorAccesoCliente.EsClienteTienda(User))
             {
@@ -3235,18 +3237,21 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, new { Message = PermisosDevueltos.MENSAJE_HA_VUELTO });
             }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
-            return RespuestaHaVuelto(await ServicioHaVuelto.MarcarAsync(id, ComoHaVuelto.YA_ESTA_AQUI, null, usuario));
+            ResultadoHaVuelto resultado = await ServicioHaVuelto.MarcarAsync(id, ComoHaVuelto.YA_ESTA_AQUI, null, usuario);
+            await EtiquetaDelReenvio(resultado, imprimirEtiqueta, impresora);
+            return RespuestaHaVuelto(resultado);
         }
 
         /// <summary>
         /// NestoAPI#870: Ariadna («Ha vuelto un paquete»): el mozo lee la etiqueta de un paquete devuelto (la de la agencia, con o
         /// sin el número de bulto al final) o teclea el número del envío. Lo mismo que <see cref="HaVuelto(int)"/>; 400 sin código,
-        /// 404 si no casa con ningún envío, 409 VARIOS_ENVIOS si casa con varios.
+        /// 404 si no casa con ningún envío, 409 VARIOS_ENVIOS si casa con varios. Circuito de devoluciones: ImprimirEtiqueta e Impresora en el
+        /// cuerpo (o en la ruta, imprimirEtiqueta e impresora), como en la otra ruta.
         /// </summary>
         [HttpPost]
         [Route("api/EnviosAgencias/HaVuelto")]
         [ResponseType(typeof(EnvioHaVueltoDTO))]
-        public async Task<IHttpActionResult> HaVueltoPorLectura(LecturaHaVueltoDTO lectura)
+        public async Task<IHttpActionResult> HaVueltoPorLectura(LecturaHaVueltoDTO lectura, bool imprimirEtiqueta = false, string impresora = null)
         {
             if (ValidadorAccesoCliente.EsClienteTienda(User))
             {
@@ -3257,7 +3262,125 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, new { Message = PermisosDevueltos.MENSAJE_HA_VUELTO });
             }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
-            return RespuestaHaVuelto(await ServicioHaVuelto.MarcarPorLecturaAsync(lectura?.Codigo, usuario));
+            ResultadoHaVuelto resultado = await ServicioHaVuelto.MarcarPorLecturaAsync(lectura?.Codigo, usuario);
+            await EtiquetaDelReenvio(resultado, imprimirEtiqueta || lectura?.ImprimirEtiqueta == true,
+                string.IsNullOrWhiteSpace(impresora) ? lectura?.Impresora : impresora);
+            return RespuestaHaVuelto(resultado);
+        }
+
+        /// <summary>
+        /// Circuito de devoluciones (inyectable en los tests): (envío nuevo, impresora) → tramita e imprime su etiqueta por el núcleo de la
+        /// etiqueta del packing (<see cref="ServicioEtiquetaPacking.TramitarEImprimirAsync"/>, con los mismos Tramitar e ImprimirEtiqueta de
+        /// este controlador y el usuario de la petición).
+        /// </summary>
+        internal Func<EnviosAgencia, string, Task<(ResultadoPasosEtiqueta Resultado, string Motivo, string Impresora)>> ImprimirEtiquetaReenvio { get; set; }
+
+        /// <summary>Circuito de devoluciones (inyectable en los tests): el envío nuevo tal como está ahora.</summary>
+        internal Func<int, Task<EnviosAgencia>> LeerEnvioReenvio { get; set; }
+
+        /// <summary>Circuito de devoluciones (inyectable en los tests): el nombre de la agencia.</summary>
+        internal Func<EnviosAgencia, Task<string>> NombreAgenciaReenvio { get; set; }
+
+        /// <summary>
+        /// Circuito de devoluciones (02/12/26): tras marcar «ha vuelto», si su reenvío espera la etiqueta, lo que el cliente necesita para
+        /// imprimirla (ReenvioPendienteDeEtiqueta) y, con <paramref name="imprimir"/>, tramitarla e imprimirla ya. El fallo de la etiqueta no
+        /// deshace el «ha vuelto»: queda en MotivoSinEtiqueta (y en ELMAH si es una excepción). Rehace el Mensaje.
+        /// </summary>
+        internal async Task EtiquetaDelReenvio(ResultadoHaVuelto resultado, bool imprimir, string impresora)
+        {
+            EnvioHaVueltoDTO dto = resultado?.Tipo == TipoResultadoHaVuelto.Correcto ? resultado.Envio : null;
+            if (dto == null || dto.Decision != DecisionesReenvio.REENVIAR || !dto.EnvioNuevo.HasValue || !dto.ReenvioEsperando)
+            {
+                return;
+            }
+            try
+            {
+                EnviosAgencia nuevo = await (LeerEnvioReenvio ?? LeerEnvioSinSeguimiento)(dto.EnvioNuevo.Value);
+                if (nuevo == null)
+                {
+                    return;
+                }
+                bool glsPorApi = AgenciasGls.Es(nuevo.Agencia) && GlsTramitarPorApi();
+                dto.ReenvioPendienteDeEtiqueta = new ReenvioPendienteDeEtiquetaDTO
+                {
+                    Envio = nuevo.Numero,
+                    Agencia = nuevo.Agencia,
+                    NombreAgencia = await (NombreAgenciaReenvio ?? NombreAgenciaDe)(nuevo),
+                    CodigoBarras = string.IsNullOrWhiteSpace(nuevo.CodigoBarras) ? null : nuevo.CodigoBarras.Trim(),
+                    Bultos = nuevo.Bultos,
+                    Estado = nuevo.Estado,
+                    EtiquetaEnNesto = !glsPorApi && ServicioEnvioDesdePedido.FlujoDe(nuevo.Agencia) != FlujosEnvioDesdePedido.REGISTRAR_AL_IMPRIMIR
+                };
+                if (!imprimir)
+                {
+                    return;
+                }
+                var (hecho, motivo, enImpresora) = await (ImprimirEtiquetaReenvio ?? ImprimirEtiquetaReenvioEnElServidor)(nuevo,
+                    string.IsNullOrWhiteSpace(impresora) ? null : impresora.Trim());
+                dto.Impresora = enImpresora;
+                if (hecho == ResultadoPasosEtiqueta.Impresa)
+                {
+                    dto.EtiquetaImpresa = true;
+                    dto.ReenvioPendienteDeEtiqueta = null;
+                }
+                else
+                {
+                    dto.MotivoSinEtiqueta = motivo;
+                }
+            }
+            catch (Exception ex)
+            {
+                RegistrarEnElmah?.Invoke(new Exception($"[Circuito de devoluciones] Ha vuelto la caja del {dto.Envio}, pero no se ha podido hacer la etiqueta de su reenvío {dto.EnvioNuevo}: {ex.Message}", ex));
+                if (imprimir)
+                {
+                    dto.MotivoSinEtiqueta = $"No se ha podido imprimir la etiqueta del reenvío {dto.EnvioNuevo}: {ex.Message?.Trim()} Imprímala desde Agencias › Pendientes.";
+                }
+            }
+            finally
+            {
+                dto.Mensaje = ReglasHaVuelto.Mensaje(dto);
+                resultado.Mensaje = dto.Mensaje;
+            }
+        }
+
+        private async Task<EnviosAgencia> LeerEnvioSinSeguimiento(int numero)
+            => (await db.EnviosAgencias.AsNoTracking().Where(e => e.Numero == numero).ToListAsync()).FirstOrDefault();
+
+        /// <summary>
+        /// El camino de servidor de la etiqueta del reenvío: el mismo que la etiqueta del packing de Ariadna (Tramitar si la agencia
+        /// registra al imprimir y aún no tiene albarán, e ImprimirEtiqueta), con el usuario de la petición; la guarda de #870 ya deja pasar
+        /// porque la caja acaba de marcarse. GLS sin el interruptor, Canteras y las demás: EnNesto (no se toca nada).
+        /// </summary>
+        private async Task<(ResultadoPasosEtiqueta Resultado, string Motivo, string Impresora)> ImprimirEtiquetaReenvioEnElServidor(EnviosAgencia nuevo, string impresora)
+        {
+            bool glsPorApi = AgenciasGls.Es(nuevo.Agencia) && GlsTramitarPorApi();
+            string agencia = await NombreAgenciaDe(nuevo);
+            agencia = string.IsNullOrWhiteSpace(agencia) ? $"la agencia {nuevo.Agencia}" : agencia.Trim();
+            var etiqueta = new EtiquetaPackingDTO
+            {
+                Envio = nuevo.Numero,
+                Agencia = nuevo.Agencia,
+                Bultos = nuevo.Bultos,
+                CodigoBarras = string.IsNullOrWhiteSpace(nuevo.CodigoBarras) ? null : nuevo.CodigoBarras.Trim(),
+                EnvioNuevo = true
+            };
+            using (IPasosEtiquetaPacking pasos = new PasosEtiquetaPackingApi(User, null))
+            {
+                PasosEtiquetaHechos hechos = await ServicioEtiquetaPacking.TramitarEImprimirAsync(pasos, nuevo, impresora, glsPorApi, etiqueta);
+                switch (hechos.Resultado)
+                {
+                    case ResultadoPasosEtiqueta.Impresa:
+                        return (hechos.Resultado, null, etiqueta.Impresora);
+                    case ResultadoPasosEtiqueta.EnNesto:
+                        return (hechos.Resultado, $"La etiqueta de {agencia} se imprime desde Nesto (Agencias › Pendientes, envío {nuevo.Numero}).", null);
+                    case ResultadoPasosEtiqueta.TramitarFallido:
+                        return (hechos.Resultado, $"{agencia} no ha registrado el reenvío {nuevo.Numero}: {ServicioEtiquetaPacking.Motivo(hechos.Fallo)} " +
+                            "Imprímala desde Agencias › Pendientes.", null);
+                    default:
+                        return (hechos.Resultado, $"No se ha impreso la etiqueta del reenvío {nuevo.Numero}: {ServicioEtiquetaPacking.Motivo(hechos.Fallo)} " +
+                            "Vuelva a imprimirla desde Agencias › Pendientes.", etiqueta.Impresora);
+                }
+            }
         }
 
         private IHttpActionResult RespuestaHaVuelto(ResultadoHaVuelto resultado)

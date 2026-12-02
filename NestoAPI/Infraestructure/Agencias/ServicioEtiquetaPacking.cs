@@ -151,6 +151,23 @@ namespace NestoAPI.Infraestructure.Agencias
             => !string.IsNullOrWhiteSpace(bulto.RutaBlob) ? "foto:" + bulto.RutaBlob.Trim() : $"bulto:{bulto.Picking}:{bulto.Bulto}";
     }
 
+    /// <summary>Cómo han ido los pasos 3 y 4 de la etiqueta (<see cref="ServicioEtiquetaPacking.TramitarEImprimirAsync"/>).</summary>
+    internal enum ResultadoPasosEtiqueta
+    {
+        /// <summary>La agencia no se tramita ni imprime desde el servidor: la etiqueta sale de Nesto.</summary>
+        EnNesto,
+        TramitarFallido,
+        ImprimirFallido,
+        Impresa
+    }
+
+    internal sealed class PasosEtiquetaHechos
+    {
+        public ResultadoPasosEtiqueta Resultado { get; set; }
+        /// <summary>El paso que ha fallado (Tramitar o Imprimir), con su motivo.</summary>
+        public PasoEtiquetaAgencia Fallo { get; set; }
+    }
+
     /// <summary>Lo que ha pasado en un paso contra la agencia o la impresora (Tramitar, ImprimirEtiqueta).</summary>
     public class PasoEtiquetaAgencia
     {
@@ -367,50 +384,30 @@ namespace NestoAPI.Infraestructure.Agencias
                 // NestoAPI#552 (fase 4): con Agencias:GlsTramitarPorApi encendido, la etiqueta de GLS (agencia 1) la monta e
                 // imprime la API sin grabar en GLS (se tramita al cerrar el día, como siempre). Fase 5: también la 5 (empresa espejo).
                 bool glsPorApi = Gls.AgenciasGls.Es(envio.Agencia) && GlsEtiquetaPorApi();
-                if (!glsPorApi && ServicioEnvioDesdePedido.FlujoDe(envio.Agencia) != FlujosEnvioDesdePedido.REGISTRAR_AL_IMPRIMIR)
+                // 3 y 4: el núcleo común con la etiqueta del reenvío al leer su caja (circuito de devoluciones, 02/12/26).
+                PasosEtiquetaHechos hechos = await TramitarEImprimirAsync(pasos, envio,
+                    string.IsNullOrWhiteSpace(peticion.Impresora) ? null : peticion.Impresora.Trim(), glsPorApi, etiqueta);
+                switch (hechos.Resultado)
                 {
-                    etiqueta.EtiquetaEnNesto = true;
-                    etiqueta.Message = $"La etiqueta de {agencia} hay que sacarla en Nesto.";
-                    etiqueta.Avisos.Insert(0, etiqueta.EnvioNuevo
-                        ? $"El envío {envio.Numero} está grabado ({TextoBultos(envio.Bultos)}): imprima la etiqueta desde Agencias de Nesto."
-                        : $"El envío {envio.Numero} ya estaba grabado ({TextoBultos(envio.Bultos)}): imprima la etiqueta desde Agencias de Nesto.");
-                    return ResultadoEtiquetaPacking.Hecha(etiqueta);
-                }
-
-                // 3. CTT e Innovatrans: registrar el envío en la agencia si aún no tiene albarán. GLS no se registra aquí: su
-                // código de barras nace con el envío y se graba en GLS con «Tramitar todos».
-                etiqueta.Reimpresion = glsPorApi ? !etiqueta.EnvioNuevo : etiqueta.CodigoBarras != null;
-                if (!glsPorApi && !etiqueta.Reimpresion)
-                {
-                    PasoEtiquetaAgencia tramitado = await pasos.Tramitar(envio.Numero);
-                    if (!tramitado.Exito)
-                    {
+                    case ResultadoPasosEtiqueta.EnNesto:
+                        etiqueta.Message = $"La etiqueta de {agencia} hay que sacarla en Nesto.";
+                        etiqueta.Avisos.Insert(0, etiqueta.EnvioNuevo
+                            ? $"El envío {envio.Numero} está grabado ({TextoBultos(envio.Bultos)}): imprima la etiqueta desde Agencias de Nesto."
+                            : $"El envío {envio.Numero} ya estaba grabado ({TextoBultos(envio.Bultos)}): imprima la etiqueta desde Agencias de Nesto.");
+                        return ResultadoEtiquetaPacking.Hecha(etiqueta);
+                    case ResultadoPasosEtiqueta.TramitarFallido:
                         etiqueta.Codigo = CodigosEtiquetaPacking.TRAMITAR_FALLIDO;
-                        etiqueta.Message = $"{agencia} no ha registrado el envío {envio.Numero}: {Motivo(tramitado)} " +
+                        etiqueta.Message = $"{agencia} no ha registrado el envío {envio.Numero}: {Motivo(hechos.Fallo)} " +
                             "El envío está grabado: vuelva a pedir la etiqueta y seguirá desde aquí, sin duplicarlo.";
                         return ResultadoEtiquetaPacking.Fallo(etiqueta);
-                    }
-                    etiqueta.CodigoBarras = tramitado.CodigoBarras ?? etiqueta.CodigoBarras;
-                    if (tramitado.Bultos.HasValue && tramitado.Bultos.Value > 0)
-                    {
-                        etiqueta.Bultos = tramitado.Bultos.Value;
-                    }
+                    case ResultadoPasosEtiqueta.ImprimirFallido:
+                        etiqueta.Codigo = CodigosEtiquetaPacking.IMPRIMIR_FALLIDO;
+                        etiqueta.Impresora = hechos.Fallo.Impresora ?? peticion.Impresora;
+                        etiqueta.Message = $"No se ha impreso la etiqueta de {agencia}: {Motivo(hechos.Fallo)} " +
+                            $"El envío {envio.Numero} está {(etiqueta.CodigoBarras != null ? $"registrado en {agencia} (albarán {etiqueta.CodigoBarras})" : "grabado")}: " +
+                            "vuelva a pedir la etiqueta para imprimirla otra vez, sin duplicar el envío.";
+                        return ResultadoEtiquetaPacking.Fallo(etiqueta);
                 }
-
-                // 4. La etiqueta, en la impresora.
-                PasoEtiquetaAgencia impreso = await pasos.Imprimir(envio.Numero, string.IsNullOrWhiteSpace(peticion.Impresora) ? null : peticion.Impresora.Trim());
-                if (!impreso.Exito)
-                {
-                    etiqueta.Codigo = CodigosEtiquetaPacking.IMPRIMIR_FALLIDO;
-                    etiqueta.Impresora = impreso.Impresora ?? peticion.Impresora;
-                    etiqueta.Message = $"No se ha impreso la etiqueta de {agencia}: {Motivo(impreso)} " +
-                        $"El envío {envio.Numero} está {(etiqueta.CodigoBarras != null ? $"registrado en {agencia} (albarán {etiqueta.CodigoBarras})" : "grabado")}: " +
-                        "vuelva a pedir la etiqueta para imprimirla otra vez, sin duplicar el envío.";
-                    return ResultadoEtiquetaPacking.Fallo(etiqueta);
-                }
-                etiqueta.Impresa = true;
-                etiqueta.Impresora = impreso.Impresora;
-                etiqueta.CodigoBarras = impreso.CodigoBarras ?? etiqueta.CodigoBarras;
                 etiqueta.Message = $"Etiqueta de {agencia} {(etiqueta.Reimpresion ? "reimpresa" : "impresa")}" +
                     $"{(string.IsNullOrWhiteSpace(etiqueta.Impresora) ? string.Empty : " en " + etiqueta.Impresora.Trim())} ({TextoBultos(etiqueta.Bultos)}).";
 
@@ -722,7 +719,54 @@ namespace NestoAPI.Infraestructure.Agencias
             }
         }
 
-        private static string Motivo(PasoEtiquetaAgencia paso)
+        /// <summary>
+        /// Los pasos 3 y 4 de la etiqueta (EL NÚCLEO: lo usan la etiqueta del packing de Ariadna y, desde el 02/12/26, la del reenvío al leer
+        /// su caja con POST …/HaVuelto?imprimirEtiqueta=true). GLS sin el interruptor, Canteras y las demás sin «registrar al imprimir»:
+        /// la etiqueta es de Nesto (no se toca nada). CTT, Innovatrans y reparto propio: se registra en la agencia (Tramitar) si aún no
+        /// tiene albarán; GLS con el interruptor no se registra (su código nace con el envío). Después, la etiqueta en la impresora
+        /// (ImprimirEtiqueta; sin impresora, la de etiquetas del usuario para esa agencia). Rellena <paramref name="etiqueta"/>
+        /// (EtiquetaEnNesto, Reimpresion, CodigoBarras, Bultos, Impresa, Impresora); los mensajes los pone quien llama.
+        /// </summary>
+        internal static async Task<PasosEtiquetaHechos> TramitarEImprimirAsync(IPasosEtiquetaPacking pasos, EnviosAgencia envio, string impresora,
+            bool glsPorApi, EtiquetaPackingDTO etiqueta)
+        {
+            if (!glsPorApi && ServicioEnvioDesdePedido.FlujoDe(envio.Agencia) != FlujosEnvioDesdePedido.REGISTRAR_AL_IMPRIMIR)
+            {
+                etiqueta.EtiquetaEnNesto = true;
+                return new PasosEtiquetaHechos { Resultado = ResultadoPasosEtiqueta.EnNesto };
+            }
+
+            // CTT e Innovatrans: registrar el envío en la agencia si aún no tiene albarán. GLS no se registra aquí: su
+            // código de barras nace con el envío y se graba en GLS con «Tramitar todos».
+            etiqueta.Reimpresion = glsPorApi ? !etiqueta.EnvioNuevo : etiqueta.CodigoBarras != null;
+            if (!glsPorApi && !etiqueta.Reimpresion)
+            {
+                PasoEtiquetaAgencia tramitado = await pasos.Tramitar(envio.Numero);
+                if (!tramitado.Exito)
+                {
+                    return new PasosEtiquetaHechos { Resultado = ResultadoPasosEtiqueta.TramitarFallido, Fallo = tramitado };
+                }
+                etiqueta.CodigoBarras = tramitado.CodigoBarras ?? etiqueta.CodigoBarras;
+                if (tramitado.Bultos.HasValue && tramitado.Bultos.Value > 0)
+                {
+                    etiqueta.Bultos = tramitado.Bultos.Value;
+                }
+            }
+
+            // La etiqueta, en la impresora.
+            PasoEtiquetaAgencia impreso = await pasos.Imprimir(envio.Numero, impresora);
+            if (!impreso.Exito)
+            {
+                etiqueta.Impresora = impreso.Impresora ?? impresora;
+                return new PasosEtiquetaHechos { Resultado = ResultadoPasosEtiqueta.ImprimirFallido, Fallo = impreso };
+            }
+            etiqueta.Impresa = true;
+            etiqueta.Impresora = impreso.Impresora;
+            etiqueta.CodigoBarras = impreso.CodigoBarras ?? etiqueta.CodigoBarras;
+            return new PasosEtiquetaHechos { Resultado = ResultadoPasosEtiqueta.Impresa };
+        }
+
+        internal static string Motivo(PasoEtiquetaAgencia paso)
         {
             string motivo = string.IsNullOrWhiteSpace(paso?.Mensaje) ? $"el servidor ha contestado {(int)(paso?.Estado ?? HttpStatusCode.InternalServerError)}" : paso.Mensaje.Trim();
             return motivo.EndsWith(".") ? motivo : motivo + ".";
