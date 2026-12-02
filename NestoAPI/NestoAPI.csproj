@@ -975,6 +975,7 @@
     <Compile Include="Infraestructure\Agencias\ReglaSeguimientoAutomaticoAgencia.cs" />
     <Compile Include="Infraestructure\Agencias\EnviosHaVuelto.cs" />
     <Compile Include="Infraestructure\Agencias\EnviosVuelven.cs" />
+    <Compile Include="Infraestructure\Agencias\AbonosEnvio.cs" />
     <Compile Include="Infraestructure\Agencias\PickingsEnvio.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\TiemposParadaReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\FinRutaReparto.cs" />

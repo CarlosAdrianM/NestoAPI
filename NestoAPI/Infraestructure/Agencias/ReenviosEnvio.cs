@@ -73,6 +73,26 @@ namespace NestoAPI.Infraestructure.Agencias
 
         public static bool PuedeMarcarHaVuelto(System.Security.Principal.IPrincipal usuario)
             => usuario?.Identity?.IsAuthenticated == true && GRUPOS_HA_VUELTO.Any(g => usuario.IsInRoleSinDominio(g));
+
+        /// <summary>
+        /// Circuito de devoluciones (Carlos 02/12/26): abonar un envío (la rectificativa escaneando, apuntar el abono hecho a mano o
+        /// «no procede abonar»): Almacén, Dirección, Informática y Administración, los mismos grupos que deciden «Abonar» hoy
+        /// (<see cref="GRUPOS_DECIDEN"/>). El vendedor y quien hizo el pedido deciden, pero no hacen la rectificativa.
+        /// </summary>
+        public static bool PuedeAbonarEnvio(System.Security.Principal.IPrincipal usuario)
+            => usuario?.Identity?.IsAuthenticated == true && EsDeLosGruposQueDeciden(usuario);
+
+        /// <summary>Circuito de devoluciones: abonar sin que conste que la caja ha vuelto (forzar=true) solo Almacén y Dirección.</summary>
+        public static readonly IReadOnlyList<string> GRUPOS_FORZAR_ABONO = new[]
+        {
+            Constantes.GruposSeguridad.ALMACEN, Constantes.GruposSeguridad.DIRECCION
+        };
+
+        public static bool PuedeForzarAbono(System.Security.Principal.IPrincipal usuario)
+            => usuario?.Identity?.IsAuthenticated == true && GRUPOS_FORZAR_ABONO.Any(g => usuario.IsInRoleSinDominio(g));
+
+        public const string MENSAJE_ABONAR = "Solo Almacén, Administración (Logística) o Dirección pueden abonar un envío devuelto o apuntar su abono.";
+        public const string MENSAJE_FORZAR_ABONO = "La caja de este envío no consta como vuelta: solo Almacén o Dirección pueden abonarlo sin ella (forzar).";
     }
 
     /// <summary>NestoAPI#699: una fila de EnviosAgenciaReenvios (fuera del EDMX).</summary>
@@ -167,6 +187,28 @@ namespace NestoAPI.Infraestructure.Agencias
         public DateTime? FechaVuelve { get; set; }
         public string UsuarioVuelve { get; set; }
         /// <summary>
+        /// Circuito de devoluciones (02/12/26): consta el abono (rectificativa del circuito o apuntada a mano). Siempre false sin el
+        /// script Issue1552b.
+        /// </summary>
+        public bool AbonoHecho { get; set; }
+        /// <summary>Las facturas rectificativas del abono (vacía si no hay).</summary>
+        public List<string> FacturasAbono { get; set; } = new List<string>();
+        /// <summary>Los pedidos de abono (también el que no llegó a facturarse).</summary>
+        public List<int> PedidosAbono { get; set; } = new List<int>();
+        public DateTime? FechaAbono { get; set; }
+        public string UsuarioAbono { get; set; }
+        /// <summary>Solo se ha abonado una parte de lo que salió en el envío.</summary>
+        public bool AbonoParcial { get; set; }
+        /// <summary>Se apuntó «no procede abonar» (con <see cref="MotivoAbono"/>): resuelto sin rectificativa.</summary>
+        public bool AbonoNoProcede { get; set; }
+        public string MotivoAbono { get; set; }
+        /// <summary>
+        /// Interno (no va en el JSON): la tabla de abonos está, así que «Abonar» solo está resuelto si consta el abono. Sin ella, como
+        /// antes (la caja ha vuelto basta).
+        /// </summary>
+        internal bool ConstanciaAbonos { get; set; }
+
+        /// <summary>
         /// Sugerencia 1329: no queda nada por hacer con él (<see cref="ReglaDevueltoResuelto"/>). Solo lectura; la lista sigue
         /// trayéndolos todos y es Nesto quien oculta los resueltos por defecto.
         /// </summary>
@@ -182,6 +224,16 @@ namespace NestoAPI.Infraestructure.Agencias
     public static class ReglaDevueltoResuelto
     {
         public static bool EstaResuelto(bool haVuelto, string decision, bool envioNuevoConEtiqueta)
+            => EstaResuelto(haVuelto, decision, envioNuevoConEtiqueta, false, false);
+
+        /// <param name="constanciaAbonos">Circuito de devoluciones (02/12/26): la tabla de abonos está (sin ella, como antes).</param>
+        /// <param name="abonoResuelto">Consta el abono o que no procede.</param>
+        /// <remarks>
+        /// Circuito de devoluciones (Carlos 02/12/26): con la tabla de abonos, «Abonar» está resuelto SOLO cuando consta el abono (hecho o
+        /// «no procede»), haya vuelto la caja o no (si se abonó forzando antes de que llegue, ya no queda nada que decidir; la caja se lee
+        /// igual en Ariadna al llegar). Sin la tabla, como antes: la caja ha vuelto basta.
+        /// </remarks>
+        public static bool EstaResuelto(bool haVuelto, string decision, bool envioNuevoConEtiqueta, bool constanciaAbonos, bool abonoResuelto)
         {
             string d = decision?.Trim();
             // Carlos (18/11/26): si la agencia acabó entregando el original, ya no se espera ninguna caja ni queda nada por
@@ -189,6 +241,10 @@ namespace NestoAPI.Infraestructure.Agencias
             if (d == DecisionesReenvio.ENTREGADO_POR_LA_AGENCIA)
             {
                 return true;
+            }
+            if (d == DecisionesReenvio.ABONAR && constanciaAbonos)
+            {
+                return abonoResuelto;
             }
             if (!haVuelto || string.IsNullOrEmpty(d) || d == DecisionesReenvio.SIN_DECIDIR)
             {
@@ -198,7 +254,8 @@ namespace NestoAPI.Infraestructure.Agencias
         }
 
         public static bool EstaResuelto(EnvioDevueltoDTO devuelto)
-            => devuelto != null && EstaResuelto(devuelto.HaVuelto, devuelto.Decision, devuelto.EnvioNuevoConEtiqueta);
+            => devuelto != null && EstaResuelto(devuelto.HaVuelto, devuelto.Decision, devuelto.EnvioNuevoConEtiqueta,
+                devuelto.ConstanciaAbonos, devuelto.AbonoHecho || devuelto.AbonoNoProcede);
     }
 
     /// <summary>
@@ -402,17 +459,20 @@ namespace NestoAPI.Infraestructure.Agencias
         private readonly Func<DateTime> hoy;
         private readonly IRepositorioEnviosHaVuelto haVuelto;
         private readonly IRepositorioEnviosVuelven vuelven;
+        private readonly IRepositorioAbonosEnvio abonos;
 
         /// <param name="haVuelto">NestoAPI#870: las marcas de «ha vuelto» (null = sin ellas, como antes).</param>
         /// <param name="vuelven">Sugerencia 1552: las marcas «vuelve» de los incidentados (null = sin ellas, como antes).</param>
+        /// <param name="abonos">Circuito de devoluciones (02/12/26): los abonos apuntados (null o sin la tabla = como antes).</param>
         public ServicioReenviosEnvio(IDatosReenviosEnvio datos, RegistroPlazasAgencias plazas, Func<DateTime> hoy = null,
-            IRepositorioEnviosHaVuelto haVuelto = null, IRepositorioEnviosVuelven vuelven = null)
+            IRepositorioEnviosHaVuelto haVuelto = null, IRepositorioEnviosVuelven vuelven = null, IRepositorioAbonosEnvio abonos = null)
         {
             this.datos = datos ?? throw new ArgumentNullException(nameof(datos));
             this.plazas = plazas ?? throw new ArgumentNullException(nameof(plazas));
             this.hoy = hoy ?? (() => DateTime.Today);
             this.haVuelto = haVuelto;
             this.vuelven = vuelven;
+            this.abonos = abonos;
         }
 
         /// <summary>
@@ -699,7 +759,10 @@ namespace NestoAPI.Infraestructure.Agencias
             Dictionary<int, RegistroVuelve> marcasVuelve = vuelven != null && vuelven.TablaDisponible()
                 ? await vuelven.LeerAsync(envios.Select(e => e.Numero))
                 : null;
-            return Combinar(envios, decisiones, estadosNuevos, vueltas, marcasVuelve);
+            Dictionary<int, List<RegistroAbonoEnvio>> filasAbono = abonos != null && abonos.TablaDisponible()
+                ? await abonos.LeerAsync(envios.Select(e => e.Numero))
+                : null;
+            return Combinar(envios, decisiones, estadosNuevos, vueltas, marcasVuelve, filasAbono);
         }
 
         internal static List<EnvioDevueltoDTO> Combinar(IEnumerable<EnvioAgenciaListadoDTO> envios,
@@ -715,6 +778,13 @@ namespace NestoAPI.Infraestructure.Agencias
         internal static List<EnvioDevueltoDTO> Combinar(IEnumerable<EnvioAgenciaListadoDTO> envios,
             IDictionary<int, RegistroReenvioEnvio> decisiones, IDictionary<int, short> estadosNuevos, IDictionary<int, RegistroHaVuelto> vueltas,
             IDictionary<int, RegistroVuelve> marcasVuelve)
+            => Combinar(envios, decisiones, estadosNuevos, vueltas, marcasVuelve, null);
+
+        /// <param name="filasAbono">Circuito de devoluciones (02/12/26): los abonos apuntados por envío (null = sin la tabla: «Abonar» se
+        /// resuelve como antes, con la caja).</param>
+        internal static List<EnvioDevueltoDTO> Combinar(IEnumerable<EnvioAgenciaListadoDTO> envios,
+            IDictionary<int, RegistroReenvioEnvio> decisiones, IDictionary<int, short> estadosNuevos, IDictionary<int, RegistroHaVuelto> vueltas,
+            IDictionary<int, RegistroVuelve> marcasVuelve, IDictionary<int, List<RegistroAbonoEnvio>> filasAbono)
         {
             var resultado = new List<EnvioDevueltoDTO>();
             foreach (EnvioAgenciaListadoDTO e in envios ?? Enumerable.Empty<EnvioAgenciaListadoDTO>())
@@ -755,6 +825,11 @@ namespace NestoAPI.Infraestructure.Agencias
                     d.Vuelve = true;
                     d.FechaVuelve = marca.Fecha;
                     d.UsuarioVuelve = marca.Usuario?.Trim();
+                }
+                if (filasAbono != null)
+                {
+                    ReglasAbonoEnvio.Aplicar(d, filasAbono.TryGetValue(e.Numero, out List<RegistroAbonoEnvio> suyas)
+                        ? ReglasAbonoEnvio.Resumir(suyas) : null);
                 }
                 resultado.Add(d);
             }

@@ -2786,7 +2786,7 @@ namespace NestoAPI.Controllers
         internal IServicioReenviosEnvio ServicioReenvios
         {
             get => servicioReenvios ?? (servicioReenvios = new ServicioReenviosEnvio(new DatosReenviosEnvioEF(db), PlazasAgencias,
-                haVuelto: new RepositorioEnviosHaVuelto(db), vuelven: new RepositorioEnviosVuelven(db))
+                haVuelto: new RepositorioEnviosHaVuelto(db), vuelven: new RepositorioEnviosVuelven(db), abonos: new RepositorioAbonosEnvio(db))
             {
                 // Incidencia 1328: el reenvío lleva lo mismo que el original
                 CopiarPickings = (origen, nuevo, usuario) => PickingsEnvio.CopiarAsync(origen, nuevo, usuario)
@@ -2964,6 +2964,85 @@ namespace NestoAPI.Controllers
             }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
             return RespuestaReenvio(await ServicioReenvios.AbonarAsync(id, usuario));
+        }
+
+        // ========== Circuito de devoluciones (Carlos 02/12/26), punto 1: el abono consta ==========
+
+        private IServicioAbonosEnvio servicioAbonos;
+
+        /// <summary>Circuito de devoluciones: el abono apuntado a mano (perezoso e inyectable para los tests).</summary>
+        internal IServicioAbonosEnvio ServicioAbonos
+        {
+            get => servicioAbonos ?? (servicioAbonos = new ServicioAbonosEnvio(new DatosAbonosEnvioEF(db),
+                (envio, usuario) => ServicioReenvios.AbonarAsync(envio, usuario)));
+            set => servicioAbonos = value;
+        }
+
+        /// <summary>
+        /// Circuito de devoluciones (02/12/26): el envío se abonó POR FUERA del circuito (Copiar factura de siempre…): se apunta con su
+        /// rectificativa (tiene que existir) y deja de estar pendiente en Devueltos. Sin decidir: se apunta «Abonar» en el mismo paso.
+        /// Almacén, Dirección, Informática y Administración (403). 400 sin factura o si no existe (FACTURA_NO_EXISTE); 404; 409
+        /// DECISION_REENVIAR / DECISION_FINAL / ABONO_HECHO («no procede» ya apuntado); 503 SIN_SCRIPT.
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/EnviosAgencias/{id:int}/AbonoHecho")]
+        [ResponseType(typeof(EstadoAbonoEnvioDTO))]
+        public async Task<IHttpActionResult> AbonoHecho(int id, AbonoHechoEnvioDTO peticion)
+        {
+            if (ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return SoloInterno();
+            }
+            if (!PermisosDevueltos.PuedeAbonarEnvio(User))
+            {
+                return Content(HttpStatusCode.Forbidden, new { Message = PermisosDevueltos.MENSAJE_ABONAR, Codigo = (string)null });
+            }
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
+            return RespuestaCircuito(await ServicioAbonos.AbonoHechoAsync(id, peticion, usuario));
+        }
+
+        /// <summary>
+        /// Circuito de devoluciones (02/12/26): no procede abonar un envío marcado para abonar (con su motivo, obligatorio): deja de estar
+        /// pendiente en Devueltos sin rectificativa. Mismos permisos que <see cref="AbonoHecho"/>. 400 sin motivo; 404; 409 NO_ES_ABONAR /
+        /// ABONO_HECHO; 503 SIN_SCRIPT.
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/EnviosAgencias/{id:int}/NoProcedeAbonar")]
+        [ResponseType(typeof(EstadoAbonoEnvioDTO))]
+        public async Task<IHttpActionResult> NoProcedeAbonar(int id, NoProcedeAbonarEnvioDTO peticion)
+        {
+            if (ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return SoloInterno();
+            }
+            if (!PermisosDevueltos.PuedeAbonarEnvio(User))
+            {
+                return Content(HttpStatusCode.Forbidden, new { Message = PermisosDevueltos.MENSAJE_ABONAR, Codigo = (string)null });
+            }
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
+            return RespuestaCircuito(await ServicioAbonos.NoProcedeAbonarAsync(id, peticion, usuario));
+        }
+
+        /// <summary>Circuito de devoluciones: 200 con el contenido o { Message, Codigo } con su estado.</summary>
+        internal IHttpActionResult RespuestaCircuito<T>(ResultadoCircuito<T> resultado) where T : class
+        {
+            switch (resultado.Tipo)
+            {
+                case TipoResultadoCircuito.Correcto:
+                    return Ok(resultado.Contenido);
+                case TipoResultadoCircuito.Prohibido:
+                    return Content(HttpStatusCode.Forbidden, new { Message = resultado.Mensaje, resultado.Codigo });
+                case TipoResultadoCircuito.NoEncontrado:
+                    return Content(HttpStatusCode.NotFound, new { Message = resultado.Mensaje, resultado.Codigo });
+                case TipoResultadoCircuito.Conflicto:
+                    return Content(HttpStatusCode.Conflict, new { Message = resultado.Mensaje, resultado.Codigo });
+                case TipoResultadoCircuito.SinScript:
+                    return Content(HttpStatusCode.ServiceUnavailable, new { Message = resultado.Mensaje, resultado.Codigo });
+                default:
+                    return Content(HttpStatusCode.BadRequest, new { Message = resultado.Mensaje, resultado.Codigo });
+            }
         }
 
         /// <summary>Quién hizo el pedido del envío y sus comerciales (inyectable en los tests). Null si el envío no existe.</summary>
