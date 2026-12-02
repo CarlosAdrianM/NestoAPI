@@ -732,6 +732,7 @@
     <Compile Include="Infrastructure\PreparacionAlmacen\OrigenesRecepcionTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\LecturasRecepcionEnCursoTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\OtraReposicionRecepcionTests.cs" />
+    <Compile Include="Infrastructure\PreparacionAlmacen\SinCajaFisicaRecepcionTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\RecepcionParcialReposicionesTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\FechaEntradaReposicionTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\ServicioRecepcionesTests.cs" />

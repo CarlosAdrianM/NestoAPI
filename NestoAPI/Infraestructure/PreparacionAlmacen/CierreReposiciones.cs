@@ -97,6 +97,13 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         Task<FilaBultoReposicion> LeerBulto(string empresa, string codigo);
         /// <summary>NestoAPI#645: quién y cuándo ha leído cada bulto al recibir (se queda la primera lectura).</summary>
         Task MarcarBultosLeidos(string empresa, IEnumerable<string> codigos, string usuario);
+        /// <summary>
+        /// NestoAPI#645 (02/12/26): lo en curso de la recepción y las lecturas originales de otras reposiciones que pueden haber llegado
+        /// movidas a ella, para <see cref="ReglaSinCajaFisica"/>. Vacío sin la tabla.
+        /// </summary>
+        Task<ContenidoSinCajaFisica> LeerContenidoSinCajaFisica(ClaveRecepcionEnCurso clave, Guid idRecepcion);
+        /// <summary>NestoAPI#645 (02/12/26): el rastro en Modificaciones de una reposición terminada sin leer su etiqueta.</summary>
+        Task ApuntarSinCajaFisica(int traspaso, string usuario, string detalle);
     }
 
     /// <summary>
@@ -614,6 +621,12 @@ SELECT @puestas;";
 
         public Task MarcarBultosLeidos(string empresa, IEnumerable<string> codigos, string usuario)
             => ReposicionesBultosSql.MarcarLeidos(db.Database, empresa, codigos, usuario);
+
+        public Task<ContenidoSinCajaFisica> LeerContenidoSinCajaFisica(ClaveRecepcionEnCurso clave, Guid idRecepcion)
+            => SinCajaFisicaSql.Leer(db, clave, idRecepcion);
+
+        public Task ApuntarSinCajaFisica(int traspaso, string usuario, string detalle)
+            => SinCajaFisicaSql.Apuntar(db, traspaso, usuario, detalle);
 
         internal const string UBICACIONES_DE_REPOSICIONES = "u.Empresa = @p0 AND u.Estado = 2 AND u.[NºTraspasoRepo] IN ({LISTA})";
 

@@ -59,6 +59,12 @@ namespace NestoAPI.Infraestructure.Calidad
         /// Destino, LeidoPor, IdCliente}; Imputado vacío. INFORMATIVO (error de quien preparó en el origen).
         /// </summary>
         public const string PRODUCTO_DE_OTRA_REPOSICION = "ProductoDeOtraReposicion";
+        /// <summary>
+        /// NestoAPI#645 (decisión de Carlos, 02/12/26): una reposición con bultos se terminó SIN leer su etiqueta porque todo su contenido llegó en
+        /// la caja de otra (las lecturas se movieron con …/Lecturas/Mover). Una por recepción terminada así. Usuario = quien la termina; Documento
+        /// «Traspaso N»; Detalle {Traspaso, Reposiciones, Destino, Parcial}; Imputado vacío. INFORMATIVO (error de quien preparó en el origen).
+        /// </summary>
+        public const string REPOSICION_SIN_CAJA_FISICA = "ReposicionSinCajaFisica";
 
         /// <summary>Los que dicen que el pedido se tocó después del picking (motivo TocadoTrasElPicking).</summary>
         public static readonly IReadOnlyList<string> TOCADO_TRAS_EL_PICKING = new[] { QUITAR_PICKING, AMPLIACION_CON_PICKING_MISMO_PEDIDO };

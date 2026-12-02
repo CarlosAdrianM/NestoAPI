@@ -147,6 +147,15 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
     {
     }
 
+    /// <summary>
+    /// NestoAPI#645 (02/12/26): el tipo sabe decir en el GET de la recepción si se quedó sin caja física (REPO cuyo contenido llegó entero
+    /// en la caja de otra). Nunca lanza.
+    /// </summary>
+    public interface ICompletaSinCajaFisica
+    {
+        Task CompletarSinCajaFisica(RecepcionDTO recepcion);
+    }
+
     public interface IServicioRecepciones
     {
         Task<List<RecepcionPendienteDTO>> LeerPendientes(string empresa, string almacen);
@@ -236,6 +245,10 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 recepcion.SeTerminaDesdeAqui = origen.SeTerminaDesdeAqui;
                 recepcion.PuedeTerminar = origen.SeTerminaDesdeAqui && origen.PuedeTerminar(usuario, empresa, almacen);
                 recepcion.AdmiteRecibirEnParte = origen.SeTerminaDesdeAqui && origen is IAdmiteRecepcionParcial;
+                if (origen is ICompletaSinCajaFisica sinCaja)
+                {
+                    await sinCaja.CompletarSinCajaFisica(recepcion).ConfigureAwait(false);
+                }
                 Completar(origen, recepcion);
             }
             return recepcion;

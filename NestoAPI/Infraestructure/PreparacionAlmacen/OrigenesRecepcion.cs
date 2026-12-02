@@ -390,7 +390,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
     /// <para>Por partes (NestoAPI#673): con <see cref="SolicitudTerminarRecepcion.Parcial"/> entra solo lo leído y el resto del
     /// traspaso se queda en el diario, pendiente, con el mismo NºTraspaso (ver <see cref="ITransaccionCierreReposicion.ApartarNoLeido"/>).</para>
     /// </summary>
-    public class OrigenRecepcionReposiciones : IOrigenRecepcion, IAdmiteRecepcionParcial
+    public class OrigenRecepcionReposiciones : IOrigenRecepcion, IAdmiteRecepcionParcial, ICompletaSinCajaFisica
     {
         public const string TIPO = "REPO";
         private const string CLAVE_ALMACEN_USUARIO = "AlmacénPedidoVta";
@@ -438,6 +438,49 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         /// tienda). Null: nada (los tests). Nunca debe lanzar.
         /// </summary>
         internal Func<IReadOnlyCollection<string>, string, bool, Task> BultosLeidosAlRecibir { get; set; }
+
+        /// <summary>
+        /// NestoAPI#645 (02/12/26): lo en curso de la recepción (y sus posibles lecturas originales) para decir en el GET si se quedó sin
+        /// caja física. Null: no se mira (los tests; en producción, <see cref="SinCajaFisicaSql.LeerConContextoPropio"/>).
+        /// </summary>
+        internal Func<ClaveRecepcionEnCurso, Task<ContenidoSinCajaFisica>> LectorSinCajaFisica { get; set; }
+
+        /// <summary>NestoAPI#645 (02/12/26): la señal de calidad al terminar sin caja física (tipo, usuario, empresa, documento, detalle).</summary>
+        internal Action<string, string, string, string, object> ApuntarCalidad { get; set; } = (tipo, usuario, empresa, documento, detalle) =>
+            Calidad.RegistroCalidad.Apuntar(tipo, usuario, empresa, documento: documento, detalle: detalle);
+
+        /// <summary>
+        /// NestoAPI#645 (decisión de Carlos, 02/12/26): en el GET, si la reposición se quedó sin caja física (<see cref="ReglaSinCajaFisica"/>),
+        /// para que Nesto y Ariadna no pidan la etiqueta. Solo si exige etiqueta. Nunca lanza: si falla, ELMAH y como siempre.
+        /// </summary>
+        public async Task CompletarSinCajaFisica(RecepcionDTO recepcion)
+        {
+            if (recepcion == null || !recepcion.ExigeEtiqueta || LectorSinCajaFisica == null)
+            {
+                return;
+            }
+            try
+            {
+                var clave = new ClaveRecepcionEnCurso
+                {
+                    Empresa = string.IsNullOrWhiteSpace(recepcion.Empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : recepcion.Empresa.Trim(),
+                    Tipo = TIPO,
+                    Documento = recepcion.Documento?.Trim(),
+                    Almacen = recepcion.Almacen?.Trim().ToUpperInvariant()
+                };
+                ResultadoSinCajaFisica resultado = ReglaSinCajaFisica.Evaluar(recepcion.Bultos, await LectorSinCajaFisica(clave).ConfigureAwait(false));
+                if (resultado.SinCajaFisica)
+                {
+                    recepcion.SinCajaFisica = true;
+                    recepcion.TextoSinCajaFisica = ReglaSinCajaFisica.TextoRecepcion(resultado);
+                    recepcion.ContenidoEnReposiciones = resultado.Reposiciones;
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Recepción #645] No se pudo mirar si la reposición {recepcion.Documento} se quedó sin caja física: {ex.Message}", ex));
+            }
+        }
 
         /// <summary>
         /// NestoAPI#600: lo que se le dice al mozo al recibir una reposición (antes estaba en Ariadna). El detalle de la lista
@@ -618,6 +661,8 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             List<DiferenciaPreparacionDTO> pendiente = null;
             // NestoAPI#772: las etiquetas leídas, para la furgoneta (después de confirmar)
             List<string> etiquetasLeidas = new List<string>();
+            // NestoAPI#645 (02/12/26): terminada sin leer su etiqueta porque se quedó sin caja física
+            ResultadoSinCajaFisica sinCajaFisica = null;
 
             ResultadoTerminarRecepcionDTO resultado = await cierre.EnTransaccion(async transaccion =>
             {
@@ -627,8 +672,10 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                     return new ResultadoTerminarRecepcionDTO { Tipo = TIPO, Documento = solicitud.Documento, YaEstabaTerminada = true };
                 }
                 // NestoAPI#645: cada bulto en su reposición (antes de tocar nada)
-                List<string> bultosLeidos = await ComprobarEtiquetas(transaccion, solicitud, traspaso).ConfigureAwait(false);
-                etiquetasLeidas = bultosLeidos ?? new List<string>();
+                var etiquetas = await ComprobarEtiquetas(transaccion, solicitud, traspaso).ConfigureAwait(false);
+                List<string> bultosLeidos = etiquetas.Leidos ?? new List<string>();
+                etiquetasLeidas = bultosLeidos;
+                sinCajaFisica = etiquetas.SinCajaFisica;
 
                 string diario = await transaccion.DiarioDeEntrada(solicitud.Empresa, solicitud.Almacen).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(diario))
@@ -790,6 +837,10 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                     avisos.Add(AvisoParcial(solicitud.Lecturas.Count, solicitud.Lecturas.Values.Sum(), lineasPendientes, unidadesPendientes));
                 }
                 avisos.AddRange(avisosInventario);
+                if (sinCajaFisica != null)
+                {
+                    avisos.Add(ReglaSinCajaFisica.AvisoTerminada(sinCajaFisica));
+                }
                 if (solicitud.Ensayo != null)
                 {
                     await solicitud.Ensayo.Acabar().ConfigureAwait(false);
@@ -802,9 +853,15 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                     Diferencias = diferencias,
                     Parcial = parcial,
                     LineasPendientes = lineasPendientes,
-                    UnidadesPendientes = unidadesPendientes
+                    UnidadesPendientes = unidadesPendientes,
+                    SinCajaFisica = sinCajaFisica != null
                 };
             }, solicitud.Ensayo != null).ConfigureAwait(false);
+
+            if (!resultado.YaEstabaTerminada && sinCajaFisica != null && solicitud.Ensayo == null)
+            {
+                ApuntarSenalSinCajaFisica(solicitud, traspaso, sinCajaFisica);
+            }
 
             if (!resultado.YaEstabaTerminada && !parcial && solicitud.Ensayo == null && etiquetasLeidas.Count > 0 && BultosLeidosAlRecibir != null)
             {
@@ -932,13 +989,17 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         /// NestoAPI#645: si el traspaso tiene etiquetas de bulto, hace falta al menos una suya entre las leídas; una etiqueta de
         /// otra reposición no se admite nunca (ese bulto es de la otra). Las que no son de ninguna se ignoran. Un bulto ya leído
         /// en otra recepción (parcial) no impide nada. Devuelve los códigos de este traspaso, para marcarlos. Sin la tabla, nada.
+        /// <para>Decisión de Carlos (02/12/26): la ÚNICA excepción a «lea la etiqueta» es <see cref="ReglaSinCajaFisica"/> (todo lo leído
+        /// llegó movido desde otra reposición y no se ha leído ninguna etiqueta). Entonces se apunta en Modificaciones quién, cuándo y por qué
+        /// (en esta misma transacción) y se sigue sin etiquetas.</para>
         /// </summary>
-        private static async Task<List<string>> ComprobarEtiquetas(ITransaccionCierreReposicion transaccion, SolicitudTerminarRecepcion solicitud, int traspaso)
+        private static async Task<(List<string> Leidos, ResultadoSinCajaFisica SinCajaFisica)> ComprobarEtiquetas(ITransaccionCierreReposicion transaccion,
+            SolicitudTerminarRecepcion solicitud, int traspaso)
         {
             List<FilaBultoReposicion> delTraspaso = await transaccion.LeerBultos(solicitud.Empresa, traspaso).ConfigureAwait(false);
             if (delTraspaso == null)
             {
-                return new List<string>();
+                return (new List<string>(), null);
             }
             // NestoAPI#675: todo en la forma normalizada («R81029'1» es «R81029-1»), lo guardado y lo leído
             var suyos = new HashSet<string>(delTraspaso.Select(b => CodigosBultoReposicion.Normalizar(b.Codigo)).Where(c => c != null));
@@ -959,9 +1020,48 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             }
             if (suyos.Any() && !leidos.Any())
             {
-                throw new NestoBusinessException($"Lea la etiqueta del bulto antes de recibir la reposición {traspaso}.");
+                ContenidoSinCajaFisica contenido = await transaccion.LeerContenidoSinCajaFisica(
+                    OrigenRecepcionCompras.ClaveLecturas(solicitud, TIPO), solicitud.IdRecepcion).ConfigureAwait(false);
+                ResultadoSinCajaFisica sinCaja = ReglaSinCajaFisica.Evaluar(suyos.Count, contenido, solicitud.Lecturas);
+                if (!sinCaja.SinCajaFisica)
+                {
+                    throw new NestoBusinessException($"Lea la etiqueta del bulto antes de recibir la reposición {traspaso}.");
+                }
+                await transaccion.ApuntarSinCajaFisica(traspaso, solicitud.Usuario, Newtonsoft.Json.JsonConvert.SerializeObject(new
+                {
+                    Traspaso = traspaso,
+                    sinCaja.Motivo,
+                    sinCaja.Reposiciones,
+                    Bultos = suyos.OrderBy(c => c, StringComparer.Ordinal).ToList(),
+                    solicitud.Almacen,
+                    solicitud.IdRecepcion,
+                    solicitud.Dispositivo,
+                    solicitud.Parcial
+                })).ConfigureAwait(false);
+                return (leidos, sinCaja);
             }
-            return leidos;
+            return (leidos, null);
+        }
+
+        /// <summary>
+        /// NestoAPI#645 (02/12/26): señal INFORMATIVA de calidad (<see cref="Calidad.TiposEventoCalidad.REPOSICION_SIN_CAJA_FISICA"/>). Nunca lanza.
+        /// </summary>
+        private void ApuntarSenalSinCajaFisica(SolicitudTerminarRecepcion solicitud, int traspaso, ResultadoSinCajaFisica sinCaja)
+        {
+            try
+            {
+                ApuntarCalidad?.Invoke(Calidad.TiposEventoCalidad.REPOSICION_SIN_CAJA_FISICA, solicitud.Usuario, solicitud.Empresa, "Traspaso " + traspaso, new
+                {
+                    Traspaso = traspaso,
+                    sinCaja.Reposiciones,
+                    Destino = solicitud.Almacen,
+                    solicitud.Parcial
+                });
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+            }
         }
 
         /// <summary>

@@ -271,7 +271,9 @@ namespace NestoAPI
                 sp.GetRequiredService<Infraestructure.PreparacionAlmacen.IRepositorioBultosReposicion>())
             {
                 // NestoAPI#772: lo leído al recibir que siga en una furgoneta cuenta como descargado (o entregado en la tienda)
-                BultosLeidosAlRecibir = Infraestructure.Agencias.RepartoPropio.RedSeguridadFurgoneta.LeidosConContextoPropio
+                BultosLeidosAlRecibir = Infraestructure.Agencias.RepartoPropio.RedSeguridadFurgoneta.LeidosConContextoPropio,
+                // NestoAPI#645 (02/12/26): el GET dice si se quedó sin caja física (todo llegó en la caja de otra reposición)
+                LectorSinCajaFisica = Infraestructure.PreparacionAlmacen.SinCajaFisicaSql.LeerConContextoPropio
             });
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IServicioRecepciones, Infraestructure.PreparacionAlmacen.ServicioRecepciones>();
             // Ariadna#51 (corte 2): lo leído de una recepción en curso, en el servidor (Nesto y Ariadna ven lo mismo)

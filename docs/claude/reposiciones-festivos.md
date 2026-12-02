@@ -89,9 +89,27 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   el índice único lo garantiza también con dos peticiones a la vez. La lectura original se lee con UPDLOCK; LA REGLA pura `ReglaMoverLectura.Decidir`.
 - **Etiqueta del bulto (corte 1) — decisión 01/12/26**: mover NO toca la regla de la etiqueta. La reposición que se recibe sigue exigiendo su etiqueta
   al terminar (el producto venía DENTRO de su caja, cuya etiqueta se leyó), y la OTRA también la suya cuando se termine: no hay ningún camino nuevo para
-  terminar una reposición sin leer su bulto. ⚠️ Duda para Carlos: si la otra reposición se quedó SIN caja física (todo su contenido iba en la caja de la
-  primera) y se cerró con bultos, su etiqueta no se podrá leer; hoy eso solo se resuelve como hasta ahora (descartar/rehacer bultos). No se ha inventado
-  una excepción.
+  terminar una reposición sin leer su bulto. (La duda de la otra reposición sin caja física la resolvió Carlos el 02/12/26: ver la viñeta siguiente.)
+- **Sin caja física: terminarla SIN etiqueta (decisión de Carlos, 02/12/26)**. SOLO este caso exacto; en cualquier otro, «manda el bulto» como siempre.
+  LA REGLA pura `ReglaSinCajaFisica.Evaluar` (`PreparacionAlmacen/SinCajaFisicaRecepcion.cs`): la reposición tiene bultos, no hay ninguna etiqueta
+  vigente leída (suma > 0) y TODO lo leído vigente llegó MOVIDO desde otra reposición: por producto, la suma de los apuntes no pasa de lo que llegó
+  movido (lo propio leído y quitado, neto 0, no cuenta; una unidad propia de más, sí), queda algo y, al terminar, cada producto de `Lecturas` está
+  cubierto por lo movido. «Movido» = apunte con IdCliente = `ReglaMoverLectura.IdPoner(original)`: la consulta (`SinCajaFisicaSql.SQL_ORIGINALES`)
+  trae como candidatas las lecturas de OTRAS reposiciones del mismo almacén con el mismo producto, cantidad y fecha (el «poner» las copia) y la regla
+  lo confirma con el hash. Lo en curso: el IdRecepcion de la solicitud o, si no tiene lecturas, el en curso. Solo se consulta lo original si puede
+  ser el caso (sin etiqueta y con algo leído).
+  - **GET** `api/Almacen/Recepciones/REPO/{traspaso}` (`RecepcionDTO`, ADITIVO; `ExigeEtiqueta` sigue a true): `SinCajaFisica` (bool),
+    `TextoSinCajaFisica` «Esta reposición no tiene caja propia: todo su contenido llegó en la caja de la reposición 81011. Se puede terminar sin leer
+    su etiqueta.» (varias: «…en las cajas de las reposiciones 81011 y 81012…»; null si no) y `ContenidoEnReposiciones` ["81011"] (null si no). Solo
+    se mira con `ExigeEtiqueta` (interfaz `ICompletaSinCajaFisica`, en `ServicioRecepciones.LeerEsperado`; no en las demás llamadas a LeerEsperado).
+    Si falla la lectura: ELMAH y false.
+  - **Terminar** (`POST api/Almacen/Recepciones/REPO/{traspaso}/Terminar` de siempre, `CodigosBulto` vacío): en vez del 400 «Lea la etiqueta…», recibe; en la MISMA transacción apunta en
+    `Modificaciones` Tabla «ReposicionSinCajaFisica», Anterior = traspaso, Usuario = quien termina (Fecha la de la BD), Nuevo = JSON {Traspaso,
+    Motivo «todo su contenido llegó en la caja de la reposición 81011», Reposiciones, Bultos, Almacen, IdRecepcion, Dispositivo, Parcial}. No marca
+    bultos leídos (no se leyó ninguno). `ResultadoTerminarRecepcionDTO.SinCajaFisica` = true y en `Avisos` «Terminada sin leer su etiqueta: todo su
+    contenido llegó en la caja de la reposición 81011.». Después de confirmar (no en ensayo ni reintento), señal de calidad INFORMATIVA
+    `ReposicionSinCajaFisica` (`docs/claude/calidad-kpi.md`). Sin script de BD.
+  - Nesto y Ariadna: con `SinCajaFisica` en el GET, no pedir la etiqueta y enseñar `TextoSinCajaFisica`; terminar como siempre sin `CodigosBulto`.
 - Señal de calidad: `ProductoDeOtraReposicion` en dbo.CalidadEventos (`docs/claude/calidad-kpi.md`), una por lectura movida (el reintento no). Sin script.
 - Nesto («Recibir reposición», `ServicioRecepcionReposiciones.GuardarLecturas`) y Ariadna (Recibir) ya llaman al POST …/Lecturas: el campo nuevo se
   ignora hasta que lo pinten. Gemelas: preguntar con `Texto` al recibir `OtraReposicion` != null y, si dice que sí, llamar a …/Lecturas/Mover y pintar

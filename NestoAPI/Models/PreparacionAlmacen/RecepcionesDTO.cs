@@ -146,6 +146,17 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public bool ExigeEtiqueta { get; set; }
         /// <summary>NestoAPI#645: cuántos bultos lleva (0 si no tiene etiquetas).</summary>
         public int Bultos { get; set; }
+        /// <summary>
+        /// NestoAPI#645 (decisión de Carlos, 02/12/26): REPO con bultos que se quedó SIN caja física: todo lo leído vigente llegó movido
+        /// desde otra reposición (…/Lecturas/Mover) y no se ha leído ninguna etiqueta suya. Se puede terminar sin leer su etiqueta (la
+        /// app no la pide, aunque <see cref="ExigeEtiqueta"/> siga a true). Solo en el GET de la recepción; false en todo lo demás.
+        /// </summary>
+        public bool SinCajaFisica { get; set; }
+        /// <summary>NestoAPI#645 (02/12/26): con <see cref="SinCajaFisica"/>, «Esta reposición no tiene caja propia: todo su contenido llegó
+        /// en la caja de la reposición 81010. Se puede terminar sin leer su etiqueta.». Null si no.</summary>
+        public string TextoSinCajaFisica { get; set; }
+        /// <summary>NestoAPI#645 (02/12/26): con <see cref="SinCajaFisica"/>, las reposiciones en cuya caja llegó («81010»). Null si no.</summary>
+        public List<string> ContenidoEnReposiciones { get; set; }
 
         /// <summary>
         /// NestoAPI#673: se puede dar de alta solo lo leído (<see cref="TerminarRecepcionDTO.Parcial"/>) y dejar el resto pendiente.
@@ -249,6 +260,11 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public string Documento { get; set; }
         /// <summary>Esta recepción (IdRecepcion) ya se había terminado: no se ha vuelto a hacer nada.</summary>
         public bool YaEstabaTerminada { get; set; }
+        /// <summary>
+        /// NestoAPI#645 (02/12/26): REPO terminada sin leer su etiqueta porque todo su contenido llegó en la caja de otra reposición
+        /// (queda apuntado en Modificaciones «ReposicionSinCajaFisica»; el aviso va en <see cref="Avisos"/>).
+        /// </summary>
+        public bool SinCajaFisica { get; set; }
         /// <summary>
         /// NestoAPI#673: se ha dado de alta solo lo leído y el resto sigue pendiente (<see cref="LineasPendientes"/>,
         /// <see cref="UnidadesPendientes"/>). False si se ha terminado entera (también si la parcial lo completaba todo).

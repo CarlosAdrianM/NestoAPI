@@ -678,6 +678,7 @@
     <Compile Include="Infraestructure\PreparacionAlmacen\TransaccionRecepcionCompras.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\LecturasRecepcionEnCurso.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\OtraReposicionRecepcion.cs" />
+    <Compile Include="Infraestructure\PreparacionAlmacen\SinCajaFisicaRecepcion.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\RecepcionesAlmacen.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\SalidasAlmacen.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\CambioHuecoPicking.cs" />
