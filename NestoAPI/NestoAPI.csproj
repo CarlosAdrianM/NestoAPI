@@ -862,6 +862,7 @@
     <Compile Include="Controllers\PreciosMediosController.cs" />
     <Compile Include="Controllers\ProveedoresController.cs" />
     <Compile Include="Controllers\InformesController.cs" />
+    <Compile Include="Controllers\InformesController.CuentaExplotacionSedes.cs" />
     <Compile Include="Controllers\ServirJuntoController.cs" />
     <Compile Include="Controllers\ErroresController.cs" />
     <Compile Include="Controllers\NotificacionesController.cs" />
@@ -1802,6 +1803,7 @@
     <Compile Include="Infraestructure\Informes\GeneradorPdfBalance.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfRemesa.cs" />
     <Compile Include="Infraestructure\Informes\GestorBalances.cs" />
+    <Compile Include="Infraestructure\Informes\CuentaExplotacionSedes.cs" />
     <Compile Include="Infraestructure\Informes\GestorFacturacionTienda.cs" />
     <Compile Include="Infraestructure\Informes\IInformesService.cs" />
     <Compile Include="Infraestructure\Informes\InformeClientesNuevosJobsService.cs" />
@@ -2628,6 +2630,7 @@
     <Compile Include="Models\Informes\KitsQueSePuedenMontarDTO.cs" />
     <Compile Include="Models\Informes\ManifiestoAgenciaDTO.cs" />
     <Compile Include="Models\Informes\BalanceInformeDTO.cs" />
+    <Compile Include="Models\Informes\CuentaExplotacionSedesDTO.cs" />
     <Compile Include="Models\Informes\RemesaInformeDTO.cs" />
     <Compile Include="Models\Informes\MontarKitProductosDTO.cs" />
     <Compile Include="Models\Informes\PackingDTO.cs" />
@@ -3083,6 +3086,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Resources\madrid-excelente-reducido.png">
       <LogicalName>NestoAPI.Resources.SelloMadridExcelenteReducido.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Infraestructure\Informes\CuentaExplotacionSedes.sql">
+      <LogicalName>NestoAPI.Informes.CuentaExplotacionSedes.sql</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

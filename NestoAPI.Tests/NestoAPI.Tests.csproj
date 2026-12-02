@@ -554,6 +554,8 @@
     <Compile Include="Controllers\InformesControllerFacturacionTiendaTests.cs" />
     <Compile Include="Controllers\InformesControllerAltasBajasTiendaTests.cs" />
     <Compile Include="Controllers\InformesControllerFacturacionTiendaAnualTests.cs" />
+    <Compile Include="Controllers\InformesControllerCuentaExplotacionSedesTests.cs" />
+    <Compile Include="Infraestructure\Informes\CuentaExplotacionSedesTests.cs" />
     <Compile Include="Controllers\NotificacionesControllerTests.cs" />
     <Compile Include="Controllers\EscanerRemotoControllerTests.cs" />
     <Compile Include="Controllers\GlobosControllerTests.cs" />

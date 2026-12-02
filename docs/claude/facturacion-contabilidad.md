@@ -163,7 +163,8 @@ Related files:
   horas de personal propio (coste interno sin apunte), y propuesta de las facturas de las inscripciones del evento. La pantalla gemela de Nesto ya está (Contabilidad › Proyectos, commit f9468c83 de Nesto).
 
 ### Cuenta de explotación por sedes: una sola consulta (Carlos 01/12/26)
-- `Scripts/Consulta_CuentaExplotacionSedes.sql` (solo lectura, tablas temporales; Carlos la lanza en SSMS y pega la rejilla 1 en su Excel). Sustituye a las
+- `NestoAPI/Infraestructure/Informes/CuentaExplotacionSedes.sql` (antes `Scripts/Consulta_CuentaExplotacionSedes.sql`, que queda como nota; solo
+  lectura, tablas temporales; Carlos la lanza en SSMS y pega la rejilla 1 en su Excel). Sustituye a las
   dos consultas que lanzaba seguidas (la de `##CuentaResultadosSede` y la de `#CResultadosSede`, que solo vivían en sus ficheros: los SP
   `prdInformeCuentaResultadosTablaGlobal`/`Dos` de la BD son la versión por EMPRESAS, otra cosa).
 - Lee Contabilidad UNA vez (`#Saldo`: grupos 6 y 7 por cuenta y sede; lo que no es REI ni ALC va a ALG) y clasifica con la tabla `#Regla` (Tipo, Concepto,
@@ -173,7 +174,28 @@ Related files:
 - `@SepararCursos = 1` (por defecto; con 0 sale como antes): bloque de cursos subvencionados tras el margen neto. Decidido por Carlos el 01/12/26: el INGRESO
   es la cuenta 74000005 entera (`@CuentaSubvencionCursos`, Subvenciones Comunidad de Madrid; antes iba en «Gastos diversos»), los GASTOS son lo imputado a
   proyectos de tipo `CursoSEPE`; el margen se llama «MARGEN DE CONTRIBUCION» y el umbral de rentabilidad descuenta el resultado de los cursos (van aparte de
-  las ventas). La 74000001 (Fundae) sigue en Sueldos y salarios. Sin decidir: si la cuenta pasa a un endpoint de la API.
+  las ventas). La 74000001 (Fundae) sigue en Sueldos y salarios.
+
+### Cuenta de explotación por sedes en la API, para Nesto (Carlos 02/12/26)
+- Carlos: «que salga como un informe en Nesto, como el balance y la cuenta de explotación, con los mismos permisos y las mismas fechas; las líneas en
+  MAYÚSCULAS, en negrita». `GET api/Informes/CuentaExplotacionSedes?desde=AAAA-MM-DD&hasta=AAAA-MM-DD[&separarCursos=false]` (fechas `desde`/`hasta`
+  como `api/Informes/Balance`; `separarCursos` true por defecto). `InformesController.CuentaExplotacionSedes.cs` → `ServicioCuentaExplotacionSedes`
+  (`Infraestructure/Informes/CuentaExplotacionSedes.cs`) → `ILectorCuentaExplotacionSedes` (`LectorCuentaExplotacionSedesSql`).
+- EL SQL ES LA FUENTE DE VERDAD: no hay cálculo en C# ni procedimiento. El fichero es un recurso incrustado (`NestoAPI.Informes.CuentaExplotacionSedes.sql`)
+  y la API lo ejecuta como UN lote por ADO.NET (una conexión `NestoConnection`, 120 s, `@FechaDesde`, `@FechaHasta`, `@SepararCursos`,
+  `@CuentaSubvencionCursos` = '74000005' como parámetros de verdad) y lee las cuatro rejillas con `NextResult`. `CuentaExplotacionSedesSql.Preparar` quita
+  el bloque entre `-- <parametros-manuales>` y `-- </parametros-manuales>` (los DECLARE/SET para SSMS) y deja el resto igual carácter a carácter; falla
+  si queda un `GO`, un `USE` o un DECLARE de los cuatro parámetros. CUENTA NUEVA = una línea en `#Regla` de ESE fichero (vale para SSMS y para la API;
+  hay que publicar la API). Columnas nuevas o renombradas en las rejillas: el mapeo va por nombre y falla diciendo cuál falta.
+- Permisos: `[Authorize]`, cerrado a clientes de la tienda y Dirección, Administración o Informática (403 de usted). El balance de la API
+  (`api/Informes/Balance`) NO comprueba grupo; en Nesto el grupo «Contabilidad» de la cinta de Informes (Balance Pymes, PyG Pymes) solo lo ve Dirección
+  (y el usuario alfredo): Nesto debe ponerle la misma visibilidad. Fechas: 400 sin alguna, desde > hasta o más de 3 años.
+- Respuesta `CuentaExplotacionSedesDTO`: `FechaDesde`, `FechaHasta`, `SepararCursos`, `Sedes` (Algete, Reina, Alcobendas), `Filas` (Orden 1..n, Concepto,
+  `EsTotal`, `EsPorcentaje`, Algete, Reina, Alcobendas, Total), `Cuadre` (Cuadra, ResultadoInforme, ResultadoContabilidad, Diferencia, Texto),
+  `CuentasSinClasificar`, `CuentasRepetidas`, `Avisos` (frases de usted: no cuadra, cuentas sin clasificar —hasta 10 y «y N más»—, cuentas repetidas) y
+  `MilisegundosConsulta`. `EsTotal` (`ReglaFilaCuentaExplotacion`, por el texto): todas las palabras de 2 o más letras en mayúsculas (las abreviaturas de
+  una letra no cuentan: «BENEFICIO/(PERDIDA) a/i» es total; «I.A.E.» no). `EsPorcentaje`: empieza por «%» (importes en tanto por uno).
+- Medición nocturna: consulta «k» de `CatalogoMedicionConsultas` (del 1 de enero al fin del mes anterior).
 
 ### Auditoría de seguridad: efectos del extracto (Nesto#644, hallazgos 8 y 2, 17/11/26)
 - `PUT api/ExtractosCliente` (solo lo llama Nesto, ficha de cliente, con el token de Windows): `[Authorize]` + Administración/Dirección/Informática
