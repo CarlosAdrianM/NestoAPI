@@ -379,6 +379,7 @@
     <Compile Include="Infraestructure\PedidosVenta\AmpliacionPedidoEnPreparacionTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\GuardaPedidoDuplicadoTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AutorizacionesPedidoTests.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\CreadoresPedidoVentaTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AutorizacionDuplicadaTests.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\InformeRepartoTests.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\KmJornadasRepartoTests.cs" />
