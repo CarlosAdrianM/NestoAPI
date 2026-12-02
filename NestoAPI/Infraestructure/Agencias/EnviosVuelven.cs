@@ -72,7 +72,7 @@ namespace NestoAPI.Infraestructure.Agencias
     public static class ReglasVuelve
     {
         internal const string MENSAJE_SIN_TABLA = "Falta lanzar el script Scripts/Issue1552_EnviosAgenciaVuelve.sql: todavía no se puede " +
-            "marcar que un envío incidentado vuelve.";
+            "solicitar la devolución a origen de un envío incidentado.";
 
         /// <summary>El Campo de las filas de EnviosHistoria (al marcar y al quitar la marca).</summary>
         public const string CAMPO_HISTORIA = "Vuelve";
@@ -103,7 +103,7 @@ namespace NestoAPI.Infraestructure.Agencias
             => d != null && SaleEnDevueltos(d.Estado, d.Vuelve, d.HaVuelto, d.Decision);
 
         public static string MensajeNoIncidentado(int id)
-            => $"El envío {id} no está incidentado: solo se marca «vuelve» un envío incidentado que la agencia nos trae de vuelta.";
+            => $"El envío {id} no está incidentado: solo se solicita la devolución a origen de un envío incidentado.";
 
         public static string MensajeYaDevuelto(int id)
             => $"El envío {id} ya está devuelto por la agencia: ya sale en Agencias › Devueltos, no hace falta marcarlo.";
@@ -129,23 +129,23 @@ namespace NestoAPI.Infraestructure.Agencias
         public static string MensajeMarcado(EnvioVuelveDTO d)
         {
             string cabeza = d.SinCambios
-                ? $"Ya estaba marcado que el envío {d.Envio} vuelve" + QuienYCuando(d.UsuarioVuelve, d.FechaVuelve) + "."
-                : $"Envío {d.Envio} marcado: vuelve al almacén. Ya sale en Agencias › Devueltos.";
+                ? $"El envío {d.Envio} ya tenía solicitada la devolución a origen" + QuienYCuando(d.UsuarioVuelve, d.FechaVuelve) + "."
+                : $"Envío {d.Envio} marcado: solicitada la devolución a origen. Ya sale en Agencias › Devueltos.";
             return cabeza + TextoDecision(d.Decision, d.EnvioNuevo);
         }
 
         public static string MensajeDesmarcado(EnvioVuelveDTO d) => d.SinCambios
-            ? $"El envío {d.Envio} no estaba marcado como que vuelve."
-            : $"Quitada la marca «vuelve» del envío {d.Envio}: deja de salir en Agencias › Devueltos mientras la agencia no lo devuelva " +
+            ? $"El envío {d.Envio} no tenía solicitada la devolución a origen."
+            : $"Quitada la devolución solicitada del envío {d.Envio}: deja de salir en Agencias › Devueltos mientras la agencia no lo devuelva " +
               "(lo apuntado para cuando llegue se mantiene).";
 
         /// <summary>La línea de EnviosHistoria al marcar.</summary>
-        public const string HISTORIA_MARCAR = "Logística marca que el envío incidentado vuelve al almacén (sale en Agencias › Devueltos).";
+        public const string HISTORIA_MARCAR = "Logística solicita la devolución a origen del envío incidentado (sale en Agencias › Devueltos).";
 
         /// <summary>La línea de EnviosHistoria al quitar la marca, con quién la puso.</summary>
         public static string HistoriaDesmarcar(RegistroVuelve anterior)
-            => "Se quita la marca «vuelve» del envío incidentado" +
-               (anterior == null ? "." : QuienYCuando(anterior.Usuario, anterior.Fecha, "puesta por ") + ".");
+            => "Se quita la devolución a origen solicitada del envío incidentado" +
+               (anterior == null ? "." : QuienYCuando(anterior.Usuario, anterior.Fecha, "solicitada por ") + ".");
 
         private static string QuienYCuando(string usuario, DateTime? fecha, string prefijo = "")
         {

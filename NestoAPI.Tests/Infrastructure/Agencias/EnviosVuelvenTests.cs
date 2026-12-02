@@ -86,8 +86,8 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.AreEqual(DecisionesReenvio.SIN_DECIDIR, r.Envio.Decision);
             Assert.AreEqual(USUARIO, datos.Repo.Filas[ENVIO].Usuario);
             Assert.AreEqual(ReglasVuelve.HISTORIA_MARCAR, datos.Repo.Historia.Single());
-            StringAssert.Contains(r.Mensaje, "Ya sale en Agencias › Devueltos");
-            StringAssert.Contains(r.Mensaje, "Apunte ya qué hacer cuando llegue");
+            Assert.AreEqual($"Envío {ENVIO} marcado: solicitada la devolución a origen. Ya sale en Agencias › Devueltos. " +
+                "Apunte ya qué hacer cuando llegue: volver a enviarlo o abonarlo.", r.Mensaje);
         }
 
         [TestMethod]
@@ -114,7 +114,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.IsTrue(r.Envio.SinCambios);
             Assert.AreEqual("Laura", r.Envio.UsuarioVuelve, "la marca original");
             Assert.AreEqual(1, datos.Repo.Historia.Count, "una sola línea de historia");
-            StringAssert.Contains(r.Mensaje, "Ya estaba marcado");
+            StringAssert.Contains(r.Mensaje, $"El envío {ENVIO} ya tenía solicitada la devolución a origen (Laura, ");
         }
 
         [TestMethod]
@@ -141,6 +141,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
 
             Assert.AreEqual(ResultadoVuelve.CODIGO_NO_INCIDENTADO, r.Codigo);
             Assert.AreEqual(0, datos.Repo.Filas.Count);
+            Assert.AreEqual($"El envío {ENVIO} no está incidentado: solo se solicita la devolución a origen de un envío incidentado.", r.Mensaje);
         }
 
         [TestMethod]
@@ -178,7 +179,8 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.IsFalse(r.Envio.SinCambios);
             Assert.IsFalse(datos.Repo.Filas.ContainsKey(ENVIO));
             Assert.AreEqual(USUARIO, datos.Repo.UsuarioDesmarca);
-            StringAssert.Contains(datos.Repo.Historia.Last(), "puesta por Laura");
+            StringAssert.Contains(datos.Repo.Historia.Last(), "Se quita la devolución a origen solicitada del envío incidentado (solicitada por Laura");
+            StringAssert.Contains(r.Mensaje, $"Quitada la devolución solicitada del envío {ENVIO}");
             StringAssert.Contains(r.Mensaje, "lo apuntado para cuando llegue se mantiene");
         }
 
@@ -192,6 +194,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.AreEqual(TipoResultadoVuelve.Correcto, r.Tipo);
             Assert.IsTrue(r.Envio.SinCambios);
             Assert.AreEqual(0, datos.Repo.Historia.Count);
+            Assert.AreEqual($"El envío {ENVIO} no tenía solicitada la devolución a origen.", r.Mensaje);
         }
 
         // ===== El controlador =====
@@ -245,7 +248,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.AreEqual(esperado, Estado(desmarcar));
             if (esperado == 403)
             {
-                StringAssert.Contains(Contenido(marcar), "Solo pueden marcar que un envío incidentado vuelve");
+                StringAssert.Contains(Contenido(marcar), "Solo pueden solicitar la devolución a origen de un envío incidentado");
                 Assert.AreEqual(0, datos.Repo.Historia.Count);
             }
         }
