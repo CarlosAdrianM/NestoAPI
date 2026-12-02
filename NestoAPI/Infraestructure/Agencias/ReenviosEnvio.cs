@@ -51,8 +51,8 @@ namespace NestoAPI.Infraestructure.Agencias
 
         public const string MENSAJE_DECIDIR = "Solo pueden decidir qué se hace con un envío devuelto o incidentado quien hizo el pedido, " +
             "su vendedor, Logística (Administración), Almacén o Dirección. Pídaselo a alguno de ellos.";
-        public const string MENSAJE_VUELVE = "Solo pueden marcar que un envío incidentado vuelve quien hizo el pedido, su vendedor, " +
-            "Logística (Administración), Almacén o Dirección. Pídaselo a alguno de ellos.";
+        public const string MENSAJE_VUELVE = "Solo pueden solicitar la devolución a origen de un envío incidentado quien hizo el " +
+            "pedido, su vendedor, Logística (Administración), Almacén o Dirección. Pídaselo a alguno de ellos.";
         public const string MENSAJE_HA_VUELTO = "Solo Almacén (o Dirección) puede marcar que un paquete ha vuelto: es quien lo tiene en la mano.";
 
         public static bool EsDeLosGruposQueDeciden(System.Security.Principal.IPrincipal usuario)

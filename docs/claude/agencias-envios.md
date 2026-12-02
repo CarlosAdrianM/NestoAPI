@@ -29,14 +29,20 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (#870) + decisión tomada + (si es Reenviar) el reenvío ya tramitado; y siempre los `EntregadoPorLaAgencia` (Carlos 18/11/26: si la agencia acabó entregando, ya no se espera caja). La API devuelve todos; Nesto oculta los resueltos por defecto
   (casilla «Ver también los resueltos») y tiene una caja de lectura que llama a `POST api/EnviosAgencias/HaVuelto` {Codigo}.
 - **Devueltos por pedido (sugerencia 1356, 19/11/26)**: `GET api/EnviosAgencias/Devueltos?empresa=&pedido=` filtra en la consulta (misma
-  ventana de 60 días); sin `pedido`, como siempre. Lo usa la pestaña «Entrega» del pedido en Nesto. Reenviar/Abonar siguen con solo `[Authorize]`.
+  ventana de 60 días); sin `pedido`, como siempre. Lo usa la pestaña «Entrega» del pedido en Nesto. Reenviar/Abonar
+  no son libres: los decide `PermisosDevueltos` (ver «quién decide» arriba; desde el 02/12/26 también Administración).
 
 ### Devueltos: solo lo que vuelve, y la decisión apuntada antes de que llegue (sugerencia 1552, 02/12/26)
 - **El diseño de la pestaña Devueltos lo decide Aida** (Logística/Administración, quien la usa); Carlos lo aprueba. Lo pidió en la
   sugerencia 1552: en Devueltos solo los devueltos de verdad (4) y los incidentados que Logística marque «vuelve»; la decisión (abonar o
   volver a enviar) se apunta desde Incidentados en cualquier momento y queda guardada. Condición de Carlos: «no depender de que nadie se
   acuerde después» (antes se apuntaba en un papelito).
-- **Marca «vuelve»**: `dbo.EnviosAgenciaVuelve` (Envio PK, Fecha, Usuario; fuera del EDMX, `Scripts/Issue1552_EnviosAgenciaVuelve.sql`)
+- **Nombre en pantalla (Carlos y Aida, 02/12/26): «Solicitada devolución a origen»**. Todos los textos que ve el usuario (mensajes del
+  POST/DELETE, 403 `MENSAJE_VUELVE`, 409 `NO_INCIDENTADO`, 503 sin script y la nota de `Observaciones` en EnviosHistoria) hablan de
+  «solicitar la devolución a origen» / «quitar la devolución solicitada». Los IDENTIFICADORES siguen siendo «Vuelve» y no se cambian:
+  ruta `/Vuelve`, clases `ReglasVuelve`/`EnvioVuelveDTO`, propiedades `Vuelve`/`FechaVuelve`/`UsuarioVuelve`, parámetro `soloVuelven`,
+  tabla `EnviosAgenciaVuelve` y los valores grabados en EnviosHistoria (`Campo = "Vuelve"`, «Vuelve»/«NoVuelve»), para no tocar datos guardados.
+- **Marca «vuelve» (en pantalla, «Solicitada devolución a origen»)**: `dbo.EnviosAgenciaVuelve` (Envio PK, Fecha, Usuario; fuera del EDMX, `Scripts/Issue1552_EnviosAgenciaVuelve.sql`)
   + línea `Vuelve` en EnviosHistoria al marcar y al quitarla (`Infraestructure/Agencias/EnviosVuelven.cs`). `POST api/EnviosAgencias/{id}/Vuelve`
   (solo un incidentado; idempotente, `SinCambios`; 409 `YA_DEVUELTO` / `NO_INCIDENTADO`) y `DELETE …/{id}/Vuelve` (borra la fila, deja rastro
   con quién la puso; no toca la decisión). 404 y 503 sin el script, `{ Message, Codigo }` como HaVuelto.
