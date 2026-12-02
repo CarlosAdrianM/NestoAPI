@@ -19,7 +19,7 @@ using NestoAPI.Models.Informes.SaldoCuenta555;
 namespace NestoAPI.Controllers
 {
     [Authorize]
-    public class InformesController : ApiController
+    public partial class InformesController : ApiController
     {
         private readonly IInformesService _servicio;
         private readonly IServicioCorreoElectronico _servicioCorreo;

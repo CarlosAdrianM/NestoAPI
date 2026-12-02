@@ -521,6 +521,23 @@ namespace NestoAPI.Infraestructure.Diagnostico
                 }
             });
 
+            // k. Cuenta de explotación por sedes (Carlos 02/12/26): el lote de CuentaExplotacionSedes.sql, del 1 de enero al fin del mes anterior.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = $"k. Cuenta de explotación por sedes, {primeroDeAnno:dd/MM/yyyy}-{finMesAnterior:dd/MM/yyyy}",
+                Camino = "ServicioCuentaExplotacionSedes.Leer (LectorCuentaExplotacionSedesSql: CuentaExplotacionSedes.sql en un lote)",
+                Ejecutar = async () =>
+                {
+                    CuentaExplotacionSedesDTO cuenta = await new ServicioCuentaExplotacionSedes(new LectorCuentaExplotacionSedesSql())
+                        .Leer(primeroDeAnno, finMesAnterior, true).ConfigureAwait(false);
+                    return new MedidaConsulta
+                    {
+                        Filas = cuenta.Filas.Count,
+                        Detalle = $"{cuenta.Cuadre?.Texto} {cuenta.CuentasSinClasificar.Count} cuentas sin clasificar, {cuenta.CuentasRepetidas.Count} repetidas."
+                    };
+                }
+            });
+
             return lista;
         }
 
