@@ -18,6 +18,8 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public double WhatsAppDesde { get; set; } = ReglaAccionImpago.WHATSAPP_DESDE;
         public decimal ImporteGrande { get; set; } = ReglaAccionImpago.IMPORTE_GRANDE;
         public double LlamarImporteGrandeDesde { get; set; } = ReglaAccionImpago.LLAMAR_IMPORTE_GRANDE_DESDE;
+        /// <summary>02/12/26: el porcentaje de clientes del grupo de control este mes (<see cref="ReglaControlImpago"/>; 0 = sin control).</summary>
+        public int ControlPorcentaje { get; set; }
     }
 
     /// <summary>

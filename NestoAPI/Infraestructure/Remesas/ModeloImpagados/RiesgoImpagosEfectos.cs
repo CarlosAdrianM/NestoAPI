@@ -78,6 +78,17 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public string MotivoAccion { get; set; }
         /// <summary>Probabilidad × importe, a céntimos; null sin modelo.</summary>
         public decimal? ImporteEnRiesgo { get; set; }
+        /// <summary>
+        /// 02/12/26 (<see cref="ReglaControlImpago"/>): su cliente está en el grupo de control este mes y este recibo, que saldría
+        /// <see cref="AccionSinControl"/>, se deja con el correo de siempre (<see cref="Accion"/> = "Correo").
+        /// </summary>
+        public bool GrupoControl { get; set; }
+        /// <summary>02/12/26: lo que saldría sin el grupo de control ("Llamar" o "WhatsApp"); null si no está en control.</summary>
+        public string AccionSinControl { get; set; }
+        /// <summary>02/12/26: la ÚLTIMA gestión apuntada de este recibo (POST …/Gestiones); null si no hay (o sin el script Issue896g).</summary>
+        public GestionImpagoDTO Gestion { get; set; }
+        /// <summary>02/12/26: cuántas gestiones tiene apuntadas este recibo.</summary>
+        public int Gestiones { get; set; }
     }
 
     public class TotalRiesgoImpagosDTO
@@ -94,6 +105,8 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public int WhatsApps { get; set; }
         /// <summary>01/12/26: suma de importe × probabilidad de los de llamar (2 decimales, como <see cref="ImporteEnRiesgo"/>); 0 sin modelo.</summary>
         public decimal ImporteEnRiesgoLlamadas { get; set; }
+        /// <summary>02/12/26: recibos que salían «Llamar» o «WhatsApp» y se quedan con el correo por el grupo de control (0 sin modelo).</summary>
+        public int Control { get; set; }
     }
 
     public class TramoRiesgoImpagosDTO
@@ -116,6 +129,8 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public List<EfectoRiesgoImpagoDTO> Efectos { get; set; } = new List<EfectoRiesgoImpagoDTO>();
         /// <summary>01/12/26: los umbrales de <see cref="ReglaAccionImpago"/>, para que la pantalla diga los números sin copiarlos.</summary>
         public UmbralesAccionImpagoDTO Umbrales { get; set; } = new UmbralesAccionImpagoDTO();
+        /// <summary>02/12/26: los canales y resultados de una gestión (<see cref="ReglaGestionImpago"/>), para que la pantalla no copie textos.</summary>
+        public OpcionesGestionImpagoDTO OpcionesGestion { get; set; } = ReglaGestionImpago.Opciones();
     }
 
     /// <summary>
@@ -127,15 +142,18 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         public const string MENSAJE_SIN_MODELO = "Todavía no hay regla ni modelo de impagados guardados: hay que entrenar una vez (POST api/Remesas/ModeloImpagados/Entrenar).";
         public const string MENSAJE_SOLO_REGLA = "No hay modelo guardado (o no ha podido predecir): la probabilidad es la de la regla.";
 
+        /// <param name="controlPorcentaje">02/12/26: el porcentaje del grupo de control (0 = sin control).</param>
+        /// <param name="gestiones">02/12/26: las gestiones apuntadas por Nº de orden (null o vacío = ninguna).</param>
         public static CandidatosRiesgoImpagosDTO Construir(IRepositorioModeloImpagos repositorio, IPredictorImpagos predictor, string empresa,
-            IReadOnlyList<EfectoCandidatoDTO> candidatos, DateTime ahora)
+            IReadOnlyList<EfectoCandidatoDTO> candidatos, DateTime ahora, int controlPorcentaje = 0,
+            IReadOnlyDictionary<int, ResumenGestionesImpago> gestiones = null)
         {
             string empresaLimpia = (empresa ?? string.Empty).Trim();
             DateTime hoy = ahora.Date;
             List<EfectoCandidatoDTO> lista = (candidatos ?? new List<EfectoCandidatoDTO>()).Where(c => c != null).ToList();
             if (!predictor.HayAlgo)
             {
-                return Armar(ahora, empresaLimpia, lista, new Dictionary<int, RiesgoEfectoImpago>(), MENSAJE_SIN_MODELO);
+                return Armar(ahora, empresaLimpia, lista, new Dictionary<int, RiesgoEfectoImpago>(), MENSAJE_SIN_MODELO, controlPorcentaje, gestiones);
             }
             Dictionary<int, ReciboGirado> cartera = repositorio.LeerEfectosCartera(empresaLimpia, lista.Select(c => c.Id).ToList())
                 .GroupBy(r => r.NumOrden).ToDictionary(g => g.Key, g => g.First());
@@ -146,7 +164,7 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
             }
             Dictionary<int, RiesgoEfectoImpago> riesgos = CalculoRiesgoImpagos.Calcular(repositorio, predictor, empresaLimpia, efectos, hoy)
                 .GroupBy(r => r.Efecto.NumOrden).ToDictionary(g => g.Key, g => g.First());
-            return Armar(ahora, empresaLimpia, lista, riesgos, null);
+            return Armar(ahora, empresaLimpia, lista, riesgos, null, controlPorcentaje, gestiones);
         }
 
         /// <summary>
@@ -179,12 +197,16 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
 
         /// <summary>PURA: tramos, totales y orden (de mayor a menor probabilidad).</summary>
         internal static CandidatosRiesgoImpagosDTO Armar(DateTime ahora, string empresa, IReadOnlyList<EfectoCandidatoDTO> candidatos,
-            IReadOnlyDictionary<int, RiesgoEfectoImpago> riesgos, string mensaje)
+            IReadOnlyDictionary<int, RiesgoEfectoImpago> riesgos, string mensaje, int controlPorcentaje = 0,
+            IReadOnlyDictionary<int, ResumenGestionesImpago> gestiones = null)
         {
             var dto = new CandidatosRiesgoImpagosDTO { Fecha = ahora, Mensaje = mensaje };
+            dto.Umbrales.ControlPorcentaje = Math.Max(0, controlPorcentaje);
             foreach (EfectoCandidatoDTO c in candidatos)
             {
                 _ = riesgos.TryGetValue(c.Id, out RiesgoEfectoImpago riesgo);
+                ResumenGestionesImpago gestion = null;
+                _ = gestiones?.TryGetValue(c.Id, out gestion);
                 PrediccionRiesgoImpago p = riesgo?.Prediccion;
                 double? probabilidad = Redondear(p?.Probabilidad ?? p?.ProbabilidadRegla);
                 dto.Efectos.Add(new EfectoRiesgoImpagoDTO
@@ -203,7 +225,9 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
                     Probabilidad = probabilidad,
                     ProbabilidadRegla = Redondear(p?.ProbabilidadRegla),
                     Tramo = probabilidad.HasValue ? NombreTramo(probabilidad.Value) : null,
-                    Motivos = p?.Motivos?.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToList() ?? new List<string>()
+                    Motivos = p?.Motivos?.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToList() ?? new List<string>(),
+                    Gestion = gestion?.Ultima,
+                    Gestiones = gestion?.Numero ?? 0
                 });
             }
             dto.VersionModelo = riesgos.Values.Select(r => r.Prediccion?.VersionModelo).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
@@ -237,21 +261,24 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
                     });
                 }
             }
-            PonerAcciones(dto);
+            PonerAcciones(dto, empresa, ahora.Date, controlPorcentaje);
             return dto;
         }
 
         /// <summary>
         /// 01/12/26: qué hacer con cada recibo (<see cref="ReglaAccionImpago"/>) y sus recuentos. Solo con modelo: con la regla sola (o
         /// sin nada) no hay acciones y los recuentos se quedan a 0.
+        /// 02/12/26: después, el grupo de control por CLIENTE (<see cref="ReglaControlImpago"/>): si alguno de sus recibos sale «Llamar» o
+        /// «WhatsApp», sus recibos candidatos suman menos de <see cref="ReglaAccionImpago.IMPORTE_GRANDE"/> y le toca en el sorteo del mes,
+        /// esos recibos se quedan con el correo de siempre. Los recuentos son de las acciones FINALES; probabilidad, tramo, importe en
+        /// riesgo y orden no cambian.
         /// </summary>
-        private static void PonerAcciones(CandidatosRiesgoImpagosDTO dto)
+        private static void PonerAcciones(CandidatosRiesgoImpagosDTO dto, string empresa, DateTime hoy, int controlPorcentaje)
         {
             if (!dto.ConModelo)
             {
                 return;
             }
-            decimal riesgoLlamadas = 0m;
             foreach (EfectoRiesgoImpagoDTO e in dto.Efectos.Where(x => x.Probabilidad.HasValue))
             {
                 double p = e.Probabilidad.Value;
@@ -260,18 +287,56 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
                 e.TextoAccion = ReglaAccionImpago.Texto(accion);
                 e.MotivoAccion = ReglaAccionImpago.Motivo(p, e.Importe);
                 e.ImporteEnRiesgo = ReglaAccionImpago.ImporteEnRiesgo(p, e.Importe);
-                if (accion == AccionImpago.Llamar)
+            }
+            PonerControl(dto, empresa, hoy, controlPorcentaje);
+
+            decimal riesgoLlamadas = 0m;
+            foreach (EfectoRiesgoImpagoDTO e in dto.Efectos.Where(x => x.Probabilidad.HasValue))
+            {
+                if (e.Accion == AccionImpago.Llamar.ToString())
                 {
                     dto.Total.Llamadas++;
-                    riesgoLlamadas += e.Importe * (decimal)p;
+                    riesgoLlamadas += e.Importe * (decimal)e.Probabilidad.Value;
                 }
-                else if (accion == AccionImpago.WhatsApp)
+                else if (e.Accion == AccionImpago.WhatsApp.ToString())
                 {
                     dto.Total.WhatsApps++;
+                }
+                if (e.GrupoControl)
+                {
+                    dto.Total.Control++;
                 }
             }
             dto.Total.ImporteEnRiesgoLlamadas = Math.Round(riesgoLlamadas, 2, MidpointRounding.AwayFromZero);
         }
+
+        private static void PonerControl(CandidatosRiesgoImpagosDTO dto, string empresa, DateTime hoy, int controlPorcentaje)
+        {
+            if (controlPorcentaje <= 0)
+            {
+                return;
+            }
+            foreach (IGrouping<string, EfectoRiesgoImpagoDTO> cliente in dto.Efectos.GroupBy(e => (e.Cliente ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                List<AccionImpago?> acciones = cliente.Select(e => AccionDe(e.Accion)).ToList();
+                string empresaCliente = cliente.Select(e => e.Empresa).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? empresa;
+                if (!ReglaControlImpago.ClienteEnControl(empresaCliente, cliente.Key, hoy, controlPorcentaje, acciones, cliente.Sum(e => e.Importe)))
+                {
+                    continue;
+                }
+                foreach (EfectoRiesgoImpagoDTO e in cliente.Where(x => ReglaControlImpago.SeGestiona(AccionDe(x.Accion))))
+                {
+                    e.AccionSinControl = e.Accion;
+                    e.Accion = AccionImpago.Correo.ToString();
+                    e.GrupoControl = true;
+                    e.TextoAccion = ReglaControlImpago.TEXTO_ACCION_CONTROL;
+                    e.MotivoAccion = ReglaControlImpago.MOTIVO_ACCION_CONTROL;
+                }
+            }
+        }
+
+        private static AccionImpago? AccionDe(string accion) =>
+            accion != null && Enum.TryParse(accion, out AccionImpago a) ? a : (AccionImpago?)null;
 
         /// <summary>El tramo de <see cref="CalculoMetricasImpagos"/> (los mismos cuatro límites) en que cae una probabilidad.</summary>
         internal static string NombreTramo(double probabilidad)

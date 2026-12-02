@@ -208,14 +208,16 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         private readonly IPredictorImpagos predictor;
         private readonly Func<DateTime> ahora;
         private readonly Action<Exception> registrar;
+        private readonly Func<int> porcentajeControl;
 
         public SombraImpagosRemesa(IRepositorioModeloImpagos repositorio = null, IPredictorImpagos predictor = null, Func<DateTime> ahora = null,
-            Action<Exception> registrar = null)
+            Action<Exception> registrar = null, Func<int> porcentajeControl = null)
         {
             this.repositorio = repositorio ?? RepositorioModeloImpagos.DesdeConfiguracion();
             this.predictor = predictor ?? new PredictorImpagos();
             this.ahora = ahora ?? (() => DateTime.Now);
             this.registrar = registrar ?? (ex => ElmahHelper.Log(ex, ModeloImpagosRemesasJobsService.USUARIO_ELMAH));
+            this.porcentajeControl = porcentajeControl ?? (() => PorcentajeControlImpagos.Porcentaje);
         }
 
         /// <summary>Lo llama quien acaba de crear la remesa. Nunca lanza; si no se puede encolar, ELMAH una vez.</summary>
@@ -318,6 +320,10 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
                         MotivosRiesgo = p.Motivos == null || p.Motivos.Count == 0 ? null : string.Join("; ", p.Motivos)
                     });
                 }
+                if (ColumnasControlExisten())
+                {
+                    PonerAccionYControl(filas, LeerPorcentajeControl());
+                }
                 return repositorio.GuardarPredicciones(filas);
             }
             catch (Exception ex)
@@ -328,6 +334,62 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         }
 
         private static double? Redondear(double? p) => p.HasValue ? Math.Round(p.Value, 6) : (double?)null;
+
+        /// <summary>Si ya están las columnas GrupoControl y AccionRecomendada (script Issue896g). Si no se puede saber, como si no.</summary>
+        private bool ColumnasControlExisten()
+        {
+            try
+            {
+                return repositorio.ColumnasControlPrediccionesExisten();
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private int LeerPorcentajeControl()
+        {
+            try
+            {
+                return porcentajeControl();
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Corte gestiones (02/12/26): la MISMA regla que GET …/Candidatos. La acción según la probabilidad del modelo y el importe
+        /// (<see cref="ReglaAccionImpago"/>) y, por cliente, el grupo de control (<see cref="ReglaControlImpago"/>) con el porcentaje de hoy,
+        /// el mes del día del giro y, para el tope de importe grande, la suma de los efectos de ese cliente en la remesa. Se guarda la
+        /// acción FINAL (la del control, «Correo», si le toca). Sin probabilidad del modelo (solo la regla) no hay acción ni control (null).
+        /// </summary>
+        internal static void PonerAccionYControl(IReadOnlyList<FilaPrediccionImpago> filas, int porcentaje)
+        {
+            foreach (FilaPrediccionImpago f in filas.Where(x => x.Probabilidad.HasValue))
+            {
+                f.AccionRecomendada = ReglaAccionImpago.Decidir(f.Probabilidad.Value, f.Importe).ToString();
+                f.GrupoControl = false;
+            }
+            foreach (IGrouping<string, FilaPrediccionImpago> cliente in filas.GroupBy(f => (f.Empresa ?? string.Empty).Trim() + "|" + (f.Cliente ?? string.Empty).Trim(),
+                StringComparer.OrdinalIgnoreCase))
+            {
+                FilaPrediccionImpago primera = cliente.First();
+                List<AccionImpago?> acciones = cliente.Select(f => f.AccionRecomendada == null ? (AccionImpago?)null
+                    : (AccionImpago)Enum.Parse(typeof(AccionImpago), f.AccionRecomendada)).ToList();
+                if (!ReglaControlImpago.ClienteEnControl(primera.Empresa, primera.Cliente, primera.FechaGiro, porcentaje, acciones, cliente.Sum(f => f.Importe)))
+                {
+                    continue;
+                }
+                foreach (FilaPrediccionImpago f in cliente.Where((f, i) => ReglaControlImpago.SeGestiona(acciones[i])))
+                {
+                    f.AccionRecomendada = AccionImpago.Correo.ToString();
+                    f.GrupoControl = true;
+                }
+            }
+        }
 
         /// <summary>Solo para tests.</summary>
         internal static void OlvidarAvisos()
@@ -425,6 +487,48 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         }
 
         internal static bool Interpretar(string valor) => valor != null && valor.Trim() == "1";
+    }
+
+    /// <summary>
+    /// NestoAPI#896, corte gestiones (02/12/26): el porcentaje del grupo de control (<see cref="ReglaControlImpago"/>): ParametrosUsuario
+    /// empresa 1 «(defecto)» <see cref="CLAVE"/>, entero de 0 a <see cref="ReglaControlImpago.PORCENTAJE_MAXIMO"/>. Sin fila, ilegible o
+    /// fuera de rango = 0 (sin control). Leerlo no crea la fila. El script Issue896g lo crea a «0».
+    /// </summary>
+    public static class PorcentajeControlImpagos
+    {
+        public const string CLAVE = "Remesas.ImpagosControlPorcentaje";
+
+        /// <summary>Para los tests: null = leer ParametrosUsuario.</summary>
+        internal static Func<int> Forzado { get; set; }
+
+        public static int Porcentaje
+        {
+            get
+            {
+                if (Forzado != null)
+                {
+                    return Forzado();
+                }
+                try
+                {
+                    return Interpretar(ParametrosUsuarioController.LeerParametroSinDefecto(Constantes.Empresas.EMPRESA_POR_DEFECTO,
+                        Constantes.ParametrosUsuario.USUARIO_POR_DEFECTO, CLAVE));
+                }
+                catch (Exception)
+                {
+                    return 0;
+                }
+            }
+        }
+
+        internal static int Interpretar(string valor)
+        {
+            if (valor == null || !int.TryParse(valor.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int porcentaje))
+            {
+                return 0;
+            }
+            return porcentaje >= 0 && porcentaje <= ReglaControlImpago.PORCENTAJE_MAXIMO ? porcentaje : 0;
+        }
     }
 
     /// <summary>NestoAPI#896: cómo se lanza a mano el entrenamiento (sustituible en los tests).</summary>

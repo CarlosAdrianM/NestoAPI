@@ -26,6 +26,7 @@ namespace NestoAPI.Tests.Controllers
         private string carpeta;
         private IRemesasService remesas;
         private IPredictorImpagos predictor;
+        private int porcentajeControl;
 
         [TestInitialize]
         public void Preparar()
@@ -48,11 +49,12 @@ namespace NestoAPI.Tests.Controllers
             }));
             predictor = A.Fake<IPredictorImpagos>();
             A.CallTo(() => predictor.HayAlgo).Returns(false);
+            porcentajeControl = 0;
         }
 
         private RemesasModeloImpagadosController Controller(params string[] roles) =>
             new RemesasModeloImpagadosController(() => repositorio, programador, () => ahora, () => new AlmacenModeloImpagos(carpeta), () => false,
-                () => remesas, a => predictor)
+                () => remesas, a => predictor, () => porcentajeControl)
             {
                 User = new GenericPrincipal(new GenericIdentity(@"NUEVAVISION\Prueba", "Bearer"), roles),
                 Request = new HttpRequestMessage()
@@ -178,6 +180,135 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(1, resultado.Content.Total.WhatsApps);
             Assert.AreEqual(0, resultado.Content.Total.Llamadas);
             A.CallTo(() => remesas.LeerEfectosCandidatosSepaAsync("1", null)).MustHaveHappenedOnceExactly();
+        }
+
+        // 02/12/26, corte gestiones: la última gestión en Candidatos y POST …/Gestiones.
+
+        [TestMethod]
+        public async Task Candidatos_SinLaTablaDeGestiones_SigueIgualSinGestiones()
+        {
+            A.CallTo(() => repositorio.TablaGestionesExiste()).Returns(false);
+
+            var resultado = await Controller("Administración").GetCandidatos("1") as OkNegotiatedContentResult<CandidatosRiesgoImpagosDTO>;
+
+            Assert.IsNotNull(resultado);
+            Assert.IsNull(resultado.Content.Efectos.Single().Gestion);
+            Assert.AreEqual(0, resultado.Content.Efectos.Single().Gestiones);
+            Assert.IsNotNull(resultado.Content.OpcionesGestion);
+            A.CallTo(() => repositorio.LeerGestiones(A<string>._, A<IReadOnlyCollection<int>>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Candidatos_ConLaTablaDeGestiones_LaUltimaDeCadaRecibo_UnaSolaLectura()
+        {
+            A.CallTo(() => repositorio.TablaGestionesExiste()).Returns(true);
+            var ultima = new GestionImpagoDTO { Id = 4, NumOrden = 7, Canal = "WhatsApp", Resultado = "LeidoSinRespuesta", TextoResultado = "Leído, sin respuesta" };
+            A.CallTo(() => repositorio.LeerGestiones("1", A<IReadOnlyCollection<int>>.That.IsSameSequenceAs(new[] { 7 })))
+                .Returns(new Dictionary<int, ResumenGestionesImpago> { [7] = new ResumenGestionesImpago { Ultima = ultima, Numero = 2 } });
+
+            var resultado = await Controller("Administración").GetCandidatos("1") as OkNegotiatedContentResult<CandidatosRiesgoImpagosDTO>;
+
+            Assert.AreSame(ultima, resultado.Content.Efectos.Single().Gestion);
+            Assert.AreEqual(2, resultado.Content.Efectos.Single().Gestiones);
+            A.CallTo(() => repositorio.LeerGestiones(A<string>._, A<IReadOnlyCollection<int>>._)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Candidatos_ElPorcentajeDeControlLlegaALosUmbrales()
+        {
+            porcentajeControl = 20;
+
+            var resultado = await Controller("Dirección").GetCandidatos("1") as OkNegotiatedContentResult<CandidatosRiesgoImpagosDTO>;
+
+            Assert.AreEqual(20, resultado.Content.Umbrales.ControlPorcentaje);
+        }
+
+        private static PeticionGestionImpagoDTO PeticionGestion() => new PeticionGestionImpagoDTO
+        {
+            Empresa = "1 ",
+            Canal = "llamada",
+            Resultado = "HabraSaldo",
+            Nota = "  Dice que el lunes ingresa  ",
+            VersionModelo = "impagos-1",
+            Efectos = new List<EfectoGestionImpagoDTO>
+            {
+                new EfectoGestionImpagoDTO { NumOrden = 7, Cliente = "15191 ", Contacto = "0", Documento = "NV26001", Efecto = "1", Importe = 120m, Probabilidad = 0.35, AccionRecomendada = "Llamar" },
+                new EfectoGestionImpagoDTO { NumOrden = 8, Cliente = "15191", Contacto = "0", Documento = "NV26002", Efecto = "1", Importe = 80m, Probabilidad = 0.2, AccionRecomendada = "whatsapp" }
+            }
+        };
+
+        [TestMethod]
+        public void Gestiones_SinGrupo_403YNoApunta()
+        {
+            var resultado = (NegotiatedContentResult<string>)Controller("Vendedores").PostGestiones(PeticionGestion());
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, resultado.StatusCode);
+            Assert.AreEqual(RemesasModeloImpagadosController.MENSAJE_SIN_PERMISO_CANDIDATOS, resultado.Content);
+            A.CallTo(() => repositorio.GuardarGestiones(A<IReadOnlyCollection<FilaGestionImpago>>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void Gestiones_QueNoValidan_400DeUsted()
+        {
+            A.CallTo(() => repositorio.TablaGestionesExiste()).Returns(true);
+            PeticionGestionImpagoDTO otroSinNota = PeticionGestion();
+            otroSinNota.Resultado = "Otro";
+            otroSinNota.Nota = null;
+            PeticionGestionImpagoDTO sinEfectos = PeticionGestion();
+            sinEfectos.Efectos.Clear();
+            PeticionGestionImpagoDTO leidoPorTelefono = PeticionGestion();
+            leidoPorTelefono.Resultado = "LeidoSinRespuesta";
+
+            var r1 = (NegotiatedContentResult<string>)Controller("Administración").PostGestiones(otroSinNota);
+            var r2 = (NegotiatedContentResult<string>)Controller("Administración").PostGestiones(sinEfectos);
+            var r3 = (NegotiatedContentResult<string>)Controller("Administración").PostGestiones(leidoPorTelefono);
+            var r4 = (NegotiatedContentResult<string>)Controller("Administración").PostGestiones(null);
+
+            Assert.AreEqual(HttpStatusCode.BadRequest, r1.StatusCode);
+            Assert.AreEqual(ReglaGestionImpago.MENSAJE_NOTA_OBLIGATORIA, r1.Content);
+            Assert.AreEqual(HttpStatusCode.BadRequest, r2.StatusCode);
+            Assert.AreEqual(ReglaGestionImpago.MENSAJE_SIN_EFECTOS, r2.Content);
+            Assert.AreEqual(HttpStatusCode.BadRequest, r3.StatusCode);
+            StringAssert.Contains(r3.Content, "no vale para una gestión por Llamada");
+            Assert.AreEqual(HttpStatusCode.BadRequest, r4.StatusCode);
+            A.CallTo(() => repositorio.GuardarGestiones(A<IReadOnlyCollection<FilaGestionImpago>>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void Gestiones_SinElScript_503()
+        {
+            A.CallTo(() => repositorio.TablaGestionesExiste()).Returns(false);
+
+            var resultado = (NegotiatedContentResult<string>)Controller("Administración").PostGestiones(PeticionGestion());
+
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, resultado.StatusCode);
+            Assert.AreEqual(ReglaGestionImpago.MENSAJE_SIN_TABLA, resultado.Content);
+            StringAssert.Contains(resultado.Content, "Issue896g_GestionesImpago.sql");
+            A.CallTo(() => repositorio.GuardarGestiones(A<IReadOnlyCollection<FilaGestionImpago>>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void Gestiones_Administracion_UnaFilaPorEfectoConLaMismaFechaYElUsuarioSinDominio()
+        {
+            A.CallTo(() => repositorio.TablaGestionesExiste()).Returns(true);
+            List<FilaGestionImpago> filas = null;
+            var creadas = new List<GestionImpagoDTO> { new GestionImpagoDTO { Id = 1, NumOrden = 7 }, new GestionImpagoDTO { Id = 2, NumOrden = 8 } };
+            A.CallTo(() => repositorio.GuardarGestiones(A<IReadOnlyCollection<FilaGestionImpago>>._))
+                .ReturnsLazily((IReadOnlyCollection<FilaGestionImpago> f) => { filas = f.ToList(); return creadas; });
+
+            var resultado = Controller("Administración").PostGestiones(PeticionGestion()) as OkNegotiatedContentResult<List<GestionImpagoDTO>>;
+
+            Assert.IsNotNull(resultado);
+            Assert.AreSame(creadas, resultado.Content);
+            Assert.AreEqual(2, filas.Count);
+            Assert.IsTrue(filas.All(f => f.Fecha == ahora && f.Usuario == "Prueba" && f.Empresa == "1" && f.Canal == "Llamada"
+                && f.Resultado == "HabraSaldo" && f.Nota == "Dice que el lunes ingresa" && f.VersionModelo == "impagos-1" && !f.GrupoControl));
+            Assert.AreEqual("15191", filas[0].Cliente);
+            Assert.AreEqual(120m, filas[0].Importe);
+            Assert.AreEqual(0.35, filas[0].Probabilidad);
+            Assert.AreEqual("Llamar", filas[0].AccionRecomendada);
+            Assert.AreEqual("WhatsApp", filas[1].AccionRecomendada);
+            Assert.AreEqual(8, filas[1].NumOrden);
         }
 
         [TestMethod]

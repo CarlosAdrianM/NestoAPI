@@ -343,5 +343,148 @@ namespace NestoAPI.Tests.Infrastructure.Remesas
                 Assert.IsNotNull(dto.Umbrales);
             }
         }
+
+        // 02/12/26, corte gestiones: el grupo de control por cliente y la última gestión de cada recibo.
+
+        /// <summary>El primer cliente («C1», «C2»…) que en el sorteo de ese mes sale (o no) en el grupo de control con ese porcentaje.</summary>
+        private static string ClienteQue(bool enControl, int porcentaje, params string[] distintoDe)
+        {
+            for (int i = 1; i < 10000; i++)
+            {
+                string cliente = "C" + i;
+                if (!distintoDe.Contains(cliente) && ReglaControlImpago.EsControl("1", cliente, HOY, porcentaje) == enControl)
+                {
+                    return cliente;
+                }
+            }
+            throw new InvalidOperationException("no hay cliente así");
+        }
+
+        private static (List<EfectoCandidatoDTO> Candidatos, Dictionary<int, RiesgoEfectoImpago> Riesgos, string[] Clientes) CasoControl()
+        {
+            string a = ClienteQue(true, 50);
+            string b = ClienteQue(true, 50, a);
+            string c = ClienteQue(false, 50);
+            string d = ClienteQue(true, 50, a, b);
+            var candidatos = new List<EfectoCandidatoDTO>
+            {
+                // A (en control): un recibo de llamar y otro de correo, 150 € en total.
+                Candidato(1, a, "A1", 100m), Candidato(2, a, "A2", 50m),
+                // B (en control por sorteo) pero sus recibos suman 1.100 €: los grandes nunca son control.
+                Candidato(3, b, "B1", 600m), Candidato(4, b, "B2", 500m),
+                // C (fuera del sorteo): llama.
+                Candidato(5, c, "C1", 100m),
+                // D (en control por sorteo) pero solo con correo: nada que quitar.
+                Candidato(6, d, "D1", 80m)
+            };
+            Dictionary<int, RiesgoEfectoImpago> riesgos = Riesgos((1, 0.35, 0.3), (2, 0.01, 0.02), (3, 0.36, 0.3), (4, 0.06, 0.05), (5, 0.37, 0.3), (6, 0.02, 0.02));
+            return (candidatos, riesgos, new[] { a, b, c, d });
+        }
+
+        [TestMethod]
+        public void Armar_GrupoDeControl_PorClienteSoloLlamarOWhatsAppYNuncaLosGrandes()
+        {
+            var (candidatos, riesgos, clientes) = CasoControl();
+
+            CandidatosRiesgoImpagosDTO dto = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, riesgos, null, 50);
+
+            // El orden no cambia: de mayor a menor probabilidad.
+            CollectionAssert.AreEqual(new[] { 5, 3, 1, 4, 6, 2 }, dto.Efectos.Select(e => e.NumOrden).ToList());
+            EfectoRiesgoImpagoDTO a1 = dto.Efectos.Single(e => e.NumOrden == 1);
+            Assert.AreEqual("Correo", a1.Accion);
+            Assert.IsTrue(a1.GrupoControl);
+            Assert.AreEqual("Llamar", a1.AccionSinControl);
+            Assert.AreEqual(ReglaControlImpago.TEXTO_ACCION_CONTROL, a1.TextoAccion);
+            Assert.AreEqual("Solo el correo de siempre (grupo de control: no llamar ni escribir)", a1.TextoAccion);
+            Assert.AreEqual("grupo de control: se deja sin gestionar para medir si llamar sirve", a1.MotivoAccion);
+            Assert.AreEqual(0.35, a1.Probabilidad);
+            Assert.AreEqual("≥ 30 %", a1.Tramo);
+            Assert.AreEqual(35m, a1.ImporteEnRiesgo, "el importe en riesgo no cambia");
+            EfectoRiesgoImpagoDTO a2 = dto.Efectos.Single(e => e.NumOrden == 2);
+            Assert.AreEqual("Correo", a2.Accion);
+            Assert.IsFalse(a2.GrupoControl, "ya era de correo: no cuenta como control");
+            Assert.IsNull(a2.AccionSinControl);
+            Assert.AreEqual(ReglaAccionImpago.TEXTO_CORREO, a2.TextoAccion);
+            Assert.IsTrue(dto.Efectos.Where(e => e.Cliente == clientes[1]).All(e => !e.GrupoControl && e.AccionSinControl == null), "B suma 1.100 €");
+            CollectionAssert.AreEqual(new[] { "Llamar", "WhatsApp" }, dto.Efectos.Where(e => e.Cliente == clientes[1]).Select(e => e.Accion).ToList());
+            Assert.AreEqual("Llamar", dto.Efectos.Single(e => e.NumOrden == 5).Accion);
+            Assert.IsFalse(dto.Efectos.Single(e => e.NumOrden == 6).GrupoControl);
+            // Los recuentos son de las acciones finales.
+            Assert.AreEqual(2, dto.Total.Llamadas);
+            Assert.AreEqual(1, dto.Total.WhatsApps);
+            Assert.AreEqual(1, dto.Total.Control);
+            // 600 × 0,36 + 100 × 0,37 (el de A ya no se llama)
+            Assert.AreEqual(253m, dto.Total.ImporteEnRiesgoLlamadas);
+            Assert.AreEqual(50, dto.Umbrales.ControlPorcentaje);
+        }
+
+        [TestMethod]
+        public void Armar_ConPorcentajeCero_LaRespuestaEsLaDeAntesConLosCamposNuevosVacios()
+        {
+            var (candidatos, riesgos, _) = CasoControl();
+
+            CandidatosRiesgoImpagosDTO sinControl = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, riesgos, null, 0);
+            CandidatosRiesgoImpagosDTO comoAntes = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, riesgos, null);
+            CandidatosRiesgoImpagosDTO conControl = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, riesgos, null, 50);
+
+            Assert.AreEqual(JsonConvert.SerializeObject(comoAntes), JsonConvert.SerializeObject(sinControl));
+            foreach (EfectoRiesgoImpagoDTO e in sinControl.Efectos)
+            {
+                Assert.AreEqual(ReglaAccionImpago.Decidir(e.Probabilidad.Value, e.Importe).ToString(), e.Accion, "la acción de la regla, sin tocar");
+                Assert.AreEqual(ReglaAccionImpago.Texto(ReglaAccionImpago.Decidir(e.Probabilidad.Value, e.Importe)), e.TextoAccion);
+                Assert.IsFalse(e.GrupoControl);
+                Assert.IsNull(e.AccionSinControl);
+                Assert.IsNull(e.Gestion);
+                Assert.AreEqual(0, e.Gestiones);
+            }
+            Assert.AreEqual(3, sinControl.Total.Llamadas);
+            Assert.AreEqual(1, sinControl.Total.WhatsApps);
+            Assert.AreEqual(0, sinControl.Total.Control);
+            Assert.AreEqual(0, sinControl.Umbrales.ControlPorcentaje);
+            // Con control, lo que no está en control sale idéntico (campo a campo).
+            foreach (EfectoRiesgoImpagoDTO e in conControl.Efectos.Where(x => !x.GrupoControl))
+            {
+                Assert.AreEqual(JsonConvert.SerializeObject(sinControl.Efectos.Single(x => x.NumOrden == e.NumOrden)), JsonConvert.SerializeObject(e));
+            }
+            Assert.AreEqual(sinControl.Total.ImporteEnRiesgo, conControl.Total.ImporteEnRiesgo);
+            Assert.AreEqual(sinControl.Total.DevolucionesEsperadas, conControl.Total.DevolucionesEsperadas);
+        }
+
+        [TestMethod]
+        public void Armar_SinModelo_NiControlNiAccionesAunqueHayaPorcentaje()
+        {
+            var (candidatos, _, _) = CasoControl();
+
+            CandidatosRiesgoImpagosDTO dto = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, Riesgos((1, null, 0.5)), null, 50);
+
+            Assert.IsTrue(dto.Efectos.All(e => e.Accion == null && !e.GrupoControl && e.AccionSinControl == null));
+            Assert.AreEqual(0, dto.Total.Control);
+        }
+
+        [TestMethod]
+        public void Armar_LaUltimaGestionDeCadaReciboYLasOpcionesDeGestion()
+        {
+            var candidatos = new List<EfectoCandidatoDTO> { Candidato(1, "1", "A", 100m), Candidato(2, "2", "B", 200m) };
+            var gestion = new GestionImpagoDTO
+            {
+                Id = 9, NumOrden = 2, Fecha = HOY.AddHours(10), Usuario = "Prueba", Canal = ReglaGestionImpago.CANAL_LLAMADA,
+                Resultado = ReglaGestionImpago.HABRA_SALDO, TextoResultado = "Dice que habrá saldo: se gira"
+            };
+            var gestiones = new Dictionary<int, ResumenGestionesImpago> { [2] = new ResumenGestionesImpago { Ultima = gestion, Numero = 3 } };
+
+            CandidatosRiesgoImpagosDTO dto = CandidatosRiesgoImpagos.Armar(HOY, "1", candidatos, new Dictionary<int, RiesgoEfectoImpago>(), "x", 0, gestiones);
+
+            EfectoRiesgoImpagoDTO conGestion = dto.Efectos.Single(e => e.NumOrden == 2);
+            Assert.AreSame(gestion, conGestion.Gestion);
+            Assert.AreEqual(3, conGestion.Gestiones);
+            Assert.IsNull(dto.Efectos.Single(e => e.NumOrden == 1).Gestion);
+            Assert.AreEqual(0, dto.Efectos.Single(e => e.NumOrden == 1).Gestiones);
+            CollectionAssert.AreEqual(new[] { "Llamada", "WhatsApp", "Correo" }, dto.OpcionesGestion.Canales.Select(c => c.Codigo).ToList());
+            Assert.AreEqual(7, dto.OpcionesGestion.Resultados.Count);
+            ResultadoGestionImpagoDTO leido = dto.OpcionesGestion.Resultados.Single(r => r.Codigo == "LeidoSinRespuesta");
+            CollectionAssert.AreEqual(new[] { "WhatsApp", "Correo" }, leido.Canales);
+            Assert.IsTrue(dto.OpcionesGestion.Resultados.Single(r => r.Codigo == "Otro").NotaObligatoria);
+            Assert.IsTrue(dto.OpcionesGestion.Resultados.Where(r => r.Codigo != "Otro").All(r => !r.NotaObligatoria));
+        }
     }
 }

@@ -70,6 +70,35 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         /// <summary>JSON con los rasgos del recibo ese día.</summary>
         public string Rasgos { get; set; }
         public string MotivosRiesgo { get; set; }
+        /// <summary>
+        /// Corte gestiones (02/12/26): la acción FINAL que se le habría dicho a Administración ("Llamar", "WhatsApp", "Correo"); null sin
+        /// probabilidad del modelo. Solo se guarda si existe la columna (script Issue896g).
+        /// </summary>
+        public string AccionRecomendada { get; set; }
+        /// <summary>Si el cliente cayó en el grupo de control ese mes; null sin acción. Solo se guarda si existe la columna.</summary>
+        public bool? GrupoControl { get; set; }
+    }
+
+    /// <summary>Lo que se apunta de cada efecto en dbo.RemesasGestionesImpago (NestoAPI#896, corte gestiones).</summary>
+    public class FilaGestionImpago
+    {
+        public string Empresa { get; set; }
+        public int NumOrden { get; set; }
+        public string Cliente { get; set; }
+        public string Contacto { get; set; }
+        public string Documento { get; set; }
+        public string Efecto { get; set; }
+        public decimal Importe { get; set; }
+        /// <summary>Hora de Madrid.</summary>
+        public DateTime Fecha { get; set; }
+        public string Usuario { get; set; }
+        public string Canal { get; set; }
+        public string Resultado { get; set; }
+        public string Nota { get; set; }
+        public double? Probabilidad { get; set; }
+        public string AccionRecomendada { get; set; }
+        public bool GrupoControl { get; set; }
+        public string VersionModelo { get; set; }
     }
 
     public class CuentaSombraImpagos
@@ -83,6 +112,14 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
     {
         bool TablaEntrenamientosExiste();
         bool TablaPrediccionesExiste();
+        /// <summary>Corte gestiones (02/12/26): dbo.RemesasGestionesImpago (script Issue896g).</summary>
+        bool TablaGestionesExiste();
+        /// <summary>Corte gestiones: las columnas GrupoControl y AccionRecomendada de dbo.RemesasPrediccionesImpago (script Issue896g).</summary>
+        bool ColumnasControlPrediccionesExisten();
+        /// <summary>Inserta las gestiones (una fila por efecto) en una transacción y las devuelve con su Id.</summary>
+        List<GestionImpagoDTO> GuardarGestiones(IReadOnlyCollection<FilaGestionImpago> filas);
+        /// <summary>De cada Nº de orden con gestiones, la última y cuántas hay (una consulta por tanda de 500). Solo lee.</summary>
+        Dictionary<int, ResumenGestionesImpago> LeerGestiones(string empresa, IReadOnlyCollection<int> numerosOrden);
         /// <summary>TODOS los recibos girados (facturados desde <paramref name="desde"/>) y los impagados desde ese día. SOLO de noche.</summary>
         HistoricoImpagos LeerHistorico(DateTime desde);
         /// <summary>Lo mismo, solo de esos clientes de esa empresa (para predecir una remesa).</summary>
@@ -116,7 +153,7 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
         CuentaSombraImpagos LeerCuentaSombra();
     }
 
-    /// <summary>NestoAPI#896: <see cref="IRepositorioModeloImpagos"/> con ADO.NET (las dos tablas van fuera del EDMX).</summary>
+    /// <summary>NestoAPI#896: <see cref="IRepositorioModeloImpagos"/> con ADO.NET (las tablas van fuera del EDMX).</summary>
     public class RepositorioModeloImpagos : IRepositorioModeloImpagos
     {
         internal const string NOMBRE_APLICACION = "NestoAPI-ModeloImpagos";
@@ -127,6 +164,9 @@ namespace NestoAPI.Infraestructure.Remesas.ModeloImpagados
 
         internal const string SQL_EXISTE_ENTRENAMIENTOS = "SELECT CASE WHEN OBJECT_ID('dbo.RemesasModeloEntrenamientos', 'U') IS NULL THEN 0 ELSE 1 END";
         internal const string SQL_EXISTE_PREDICCIONES = "SELECT CASE WHEN OBJECT_ID('dbo.RemesasPrediccionesImpago', 'U') IS NULL THEN 0 ELSE 1 END";
+        internal const string SQL_EXISTE_GESTIONES = "SELECT CASE WHEN OBJECT_ID('dbo.RemesasGestionesImpago', 'U') IS NULL THEN 0 ELSE 1 END";
+        internal const string SQL_EXISTEN_COLUMNAS_CONTROL = "SELECT CASE WHEN COL_LENGTH('dbo.RemesasPrediccionesImpago', 'GrupoControl') IS NULL " +
+            "OR COL_LENGTH('dbo.RemesasPrediccionesImpago', 'AccionRecomendada') IS NULL THEN 0 ELSE 1 END";
 
         /// <summary>
         /// Recibo girado = cartera (TipoApunte 2) con Remesa. El día del giro sale de la remesa (<see cref="ReglaFechaGiro"/>): la Fecha
@@ -184,6 +224,30 @@ IF NOT EXISTS (SELECT 1 FROM dbo.RemesasPrediccionesImpago WHERE Empresa = @empr
     INSERT INTO dbo.RemesasPrediccionesImpago (Empresa, Remesa, NumOrden, Cliente, Contacto, Documento, Efecto, Importe, FechaGiro, FechaVto,
         VersionModelo, Probabilidad, ProbabilidadRegla, Rasgos, MotivosRiesgo)
     VALUES (@empresa, @remesa, @orden, @cliente, @contacto, @documento, @efecto, @importe, @giro, @vto, @version, @probabilidad, @regla, @rasgos, @motivos);";
+
+        /// <summary>Corte gestiones (02/12/26): lo mismo con la acción y el grupo de control (solo si existen las columnas).</summary>
+        internal const string SQL_INSERTAR_PREDICCION_CONTROL = @"
+IF NOT EXISTS (SELECT 1 FROM dbo.RemesasPrediccionesImpago WHERE Empresa = @empresa AND Remesa = @remesa AND NumOrden = @orden)
+    INSERT INTO dbo.RemesasPrediccionesImpago (Empresa, Remesa, NumOrden, Cliente, Contacto, Documento, Efecto, Importe, FechaGiro, FechaVto,
+        VersionModelo, Probabilidad, ProbabilidadRegla, Rasgos, MotivosRiesgo, AccionRecomendada, GrupoControl)
+    VALUES (@empresa, @remesa, @orden, @cliente, @contacto, @documento, @efecto, @importe, @giro, @vto, @version, @probabilidad, @regla, @rasgos, @motivos,
+        @accion, @control);";
+
+        internal const string SQL_INSERTAR_GESTION = @"
+INSERT INTO dbo.RemesasGestionesImpago (Empresa, NumOrden, Cliente, Contacto, Documento, Efecto, Importe, Fecha, Usuario, Canal, Resultado, Nota,
+    Probabilidad, AccionRecomendada, GrupoControl, VersionModelo)
+OUTPUT INSERTED.Id
+VALUES (@empresa, @orden, @cliente, @contacto, @documento, @efecto, @importe, @fecha, @usuario, @canal, @resultado, @nota, @probabilidad, @accion,
+    @control, @version);";
+
+        /// <summary>La última gestión (la de mayor Id) de cada Nº de orden y cuántas tiene; el filtro de Nº de orden se añade por tandas.</summary>
+        internal const string SQL_GESTIONES = @"
+SELECT g.NumOrden, g.Id, g.Fecha, RTRIM(g.Usuario), RTRIM(g.Canal), RTRIM(g.Resultado), g.Nota, n.Numero
+FROM (SELECT NumOrden, COUNT(*) AS Numero, MAX(Id) AS UltimoId
+      FROM dbo.RemesasGestionesImpago WITH (NOLOCK)
+      WHERE Empresa = @empresa AND NumOrden IN ({0})
+      GROUP BY NumOrden) n
+INNER JOIN dbo.RemesasGestionesImpago g WITH (NOLOCK) ON g.Id = n.UltimoId";
 
         internal const string SQL_INSERTAR_ENTRENAMIENTO = @"
 IF @activo = 1
@@ -251,6 +315,113 @@ SELECT COUNT(*), SUM(CASE WHEN Devuelto IS NULL THEN 1 ELSE 0 END), MIN(FechaPre
         public bool TablaEntrenamientosExiste() => Existe(SQL_EXISTE_ENTRENAMIENTOS);
 
         public bool TablaPrediccionesExiste() => Existe(SQL_EXISTE_PREDICCIONES);
+
+        public bool TablaGestionesExiste() => Existe(SQL_EXISTE_GESTIONES);
+
+        public bool ColumnasControlPrediccionesExisten() => Existe(SQL_EXISTEN_COLUMNAS_CONTROL);
+
+        public List<GestionImpagoDTO> GuardarGestiones(IReadOnlyCollection<FilaGestionImpago> filas)
+        {
+            var guardadas = new List<GestionImpagoDTO>();
+            if (filas == null || filas.Count == 0)
+            {
+                return guardadas;
+            }
+            using (SqlConnection conexion = Abrir())
+            using (SqlTransaction transaccion = conexion.BeginTransaction())
+            {
+                foreach (FilaGestionImpago f in filas)
+                {
+                    string nota = Recortar(string.IsNullOrWhiteSpace(f.Nota) ? null : f.Nota, ReglaGestionImpago.LONGITUD_NOTA);
+                    using (var comando = new SqlCommand(SQL_INSERTAR_GESTION, conexion, transaccion) { CommandTimeout = TIMEOUT_LECTURA })
+                    {
+                        comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = (f.Empresa ?? string.Empty).Trim();
+                        comando.Parameters.Add("@orden", SqlDbType.Int).Value = f.NumOrden;
+                        comando.Parameters.Add("@cliente", SqlDbType.Char, 10).Value = Recortar(f.Cliente, 10) ?? string.Empty;
+                        comando.Parameters.Add("@contacto", SqlDbType.Char, 3).Value = (object)Recortar(f.Contacto, 3) ?? DBNull.Value;
+                        comando.Parameters.Add("@documento", SqlDbType.Char, 10).Value = Recortar(f.Documento, 10) ?? string.Empty;
+                        comando.Parameters.Add("@efecto", SqlDbType.Char, 3).Value = (object)Recortar(f.Efecto, 3) ?? DBNull.Value;
+                        SqlParameter importe = comando.Parameters.Add("@importe", SqlDbType.Decimal);
+                        importe.Precision = 18;
+                        importe.Scale = 2;
+                        importe.Value = Math.Round(f.Importe, 2, MidpointRounding.AwayFromZero);
+                        comando.Parameters.Add("@fecha", SqlDbType.DateTime).Value = f.Fecha;
+                        comando.Parameters.Add("@usuario", SqlDbType.NVarChar, 50).Value = Recortar(f.Usuario, 50) ?? string.Empty;
+                        comando.Parameters.Add("@canal", SqlDbType.VarChar, 20).Value = Recortar(f.Canal, 20) ?? string.Empty;
+                        comando.Parameters.Add("@resultado", SqlDbType.VarChar, 30).Value = Recortar(f.Resultado, 30) ?? string.Empty;
+                        comando.Parameters.Add("@nota", SqlDbType.NVarChar, ReglaGestionImpago.LONGITUD_NOTA).Value = (object)nota ?? DBNull.Value;
+                        Doble(comando, "@probabilidad", f.Probabilidad);
+                        comando.Parameters.Add("@accion", SqlDbType.VarChar, 20).Value = (object)Recortar(f.AccionRecomendada, 20) ?? DBNull.Value;
+                        comando.Parameters.Add("@control", SqlDbType.Bit).Value = f.GrupoControl;
+                        comando.Parameters.Add("@version", SqlDbType.VarChar, 40).Value = (object)Recortar(f.VersionModelo, 40) ?? DBNull.Value;
+                        int id = Convert.ToInt32(comando.ExecuteScalar());
+                        guardadas.Add(new GestionImpagoDTO
+                        {
+                            Id = id,
+                            NumOrden = f.NumOrden,
+                            Fecha = f.Fecha,
+                            Usuario = Recortar(f.Usuario, 50),
+                            Canal = f.Canal,
+                            Resultado = f.Resultado,
+                            TextoResultado = ReglaGestionImpago.TextoResultado(f.Resultado),
+                            Nota = nota
+                        });
+                    }
+                }
+                transaccion.Commit();
+            }
+            return guardadas;
+        }
+
+        public Dictionary<int, ResumenGestionesImpago> LeerGestiones(string empresa, IReadOnlyCollection<int> numerosOrden)
+        {
+            var resultado = new Dictionary<int, ResumenGestionesImpago>();
+            List<int> lista = (numerosOrden ?? new List<int>()).Distinct().OrderBy(n => n).ToList();
+            if (lista.Count == 0)
+            {
+                return resultado;
+            }
+            using (SqlConnection conexion = Abrir())
+            {
+                for (int inicio = 0; inicio < lista.Count; inicio += EFECTOS_POR_TANDA)
+                {
+                    List<int> tanda = lista.Skip(inicio).Take(EFECTOS_POR_TANDA).ToList();
+                    string sql = string.Format(SQL_GESTIONES, string.Join(", ", tanda.Select((n, i) => "@o" + i)));
+                    using (var comando = new SqlCommand(sql, conexion) { CommandTimeout = TIMEOUT_LECTURA })
+                    {
+                        comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = (empresa ?? string.Empty).Trim();
+                        for (int i = 0; i < tanda.Count; i++)
+                        {
+                            comando.Parameters.Add("@o" + i, SqlDbType.Int).Value = tanda[i];
+                        }
+                        using (SqlDataReader lector = comando.ExecuteReader())
+                        {
+                            while (lector.Read())
+                            {
+                                int orden = Convert.ToInt32(lector.GetValue(0));
+                                string codigo = Cadena(lector, 5);
+                                resultado[orden] = new ResumenGestionesImpago
+                                {
+                                    Numero = Convert.ToInt32(lector.GetValue(7)),
+                                    Ultima = new GestionImpagoDTO
+                                    {
+                                        Id = Convert.ToInt32(lector.GetValue(1)),
+                                        NumOrden = orden,
+                                        Fecha = lector.GetDateTime(2),
+                                        Usuario = Cadena(lector, 3),
+                                        Canal = Cadena(lector, 4),
+                                        Resultado = codigo,
+                                        TextoResultado = ReglaGestionImpago.TextoResultado(codigo),
+                                        Nota = Cadena(lector, 6)
+                                    }
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+            return resultado;
+        }
 
         public HistoricoImpagos LeerHistorico(DateTime desde)
         {
@@ -381,12 +552,15 @@ SELECT COUNT(*), SUM(CASE WHEN Devuelto IS NULL THEN 1 ELSE 0 END), MIN(FechaPre
                 return 0;
             }
             int insertadas = 0;
+            // Corte gestiones: quien rellena la acción o el control (SombraImpagosRemesa) ya ha mirado que existen las columnas.
+            bool conControl = filas.Any(f => f.AccionRecomendada != null || f.GrupoControl.HasValue);
+            string sql = conControl ? SQL_INSERTAR_PREDICCION_CONTROL : SQL_INSERTAR_PREDICCION;
             using (SqlConnection conexion = Abrir())
             using (SqlTransaction transaccion = conexion.BeginTransaction())
             {
                 foreach (FilaPrediccionImpago f in filas)
                 {
-                    using (var comando = new SqlCommand(SQL_INSERTAR_PREDICCION, conexion, transaccion) { CommandTimeout = TIMEOUT_LECTURA })
+                    using (var comando = new SqlCommand(sql, conexion, transaccion) { CommandTimeout = TIMEOUT_LECTURA })
                     {
                         comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = (f.Empresa ?? string.Empty).Trim();
                         comando.Parameters.Add("@remesa", SqlDbType.Int).Value = f.Remesa;
@@ -403,6 +577,11 @@ SELECT COUNT(*), SUM(CASE WHEN Devuelto IS NULL THEN 1 ELSE 0 END), MIN(FechaPre
                         comando.Parameters.Add("@regla", SqlDbType.Float).Value = (object)f.ProbabilidadRegla ?? DBNull.Value;
                         comando.Parameters.Add("@rasgos", SqlDbType.NVarChar, -1).Value = (object)f.Rasgos ?? DBNull.Value;
                         comando.Parameters.Add("@motivos", SqlDbType.NVarChar, 500).Value = (object)Recortar(f.MotivosRiesgo, 500) ?? DBNull.Value;
+                        if (conControl)
+                        {
+                            comando.Parameters.Add("@accion", SqlDbType.VarChar, 20).Value = (object)Recortar(f.AccionRecomendada, 20) ?? DBNull.Value;
+                            comando.Parameters.Add("@control", SqlDbType.Bit).Value = (object)f.GrupoControl ?? DBNull.Value;
+                        }
                         int filasAfectadas = comando.ExecuteNonQuery();
                         if (filasAfectadas > 0)
                         {

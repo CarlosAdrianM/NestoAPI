@@ -7,6 +7,7 @@ using NestoAPI.Models;
 using NestoAPI.Models.Remesas;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Security.Principal;
 using System.Threading.Tasks;
@@ -32,6 +33,7 @@ namespace NestoAPI.Controllers
         private readonly Func<bool> ensenar;
         private readonly Func<IRemesasService> remesas;
         private readonly Func<AlmacenModeloImpagos, IPredictorImpagos> predictor;
+        private readonly Func<int> controlPorcentaje;
 
         public RemesasModeloImpagadosController() : this(null)
         {
@@ -39,7 +41,7 @@ namespace NestoAPI.Controllers
 
         internal RemesasModeloImpagadosController(Func<IRepositorioModeloImpagos> repositorio, IProgramadorModeloImpagos programador = null,
             Func<DateTime> ahoraMadrid = null, Func<AlmacenModeloImpagos> almacen = null, Func<bool> ensenar = null,
-            Func<IRemesasService> remesas = null, Func<AlmacenModeloImpagos, IPredictorImpagos> predictor = null)
+            Func<IRemesasService> remesas = null, Func<AlmacenModeloImpagos, IPredictorImpagos> predictor = null, Func<int> controlPorcentaje = null)
         {
             this.repositorio = repositorio ?? (() => RepositorioModeloImpagos.DesdeConfiguracion());
             this.programador = programador ?? new ProgramadorModeloImpagosHangfire();
@@ -48,6 +50,7 @@ namespace NestoAPI.Controllers
             this.ensenar = ensenar ?? (() => InterruptorEnsenarImpagos.Encendido);
             this.remesas = remesas ?? (() => new RemesasService());
             this.predictor = predictor ?? (a => new PredictorImpagos(a));
+            this.controlPorcentaje = controlPorcentaje ?? (() => PorcentajeControlImpagos.Porcentaje);
         }
 
         internal static bool PuedeVer(IPrincipal usuario) =>
@@ -109,7 +112,67 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.ServiceUnavailable, ModeloImpagosRemesasJobsService.MENSAJE_SIN_TABLA);
             }
             List<EfectoCandidatoDTO> candidatos = await remesas().LeerEfectosCandidatosSepaAsync(empresa, hasta).ConfigureAwait(false);
-            return Ok(CandidatosRiesgoImpagos.Construir(repo, predictor(almacen()), empresa, candidatos, ahoraMadrid()));
+            // 02/12/26: la última gestión de cada recibo (si ya está el script Issue896g; si no, sin gestiones y nada más).
+            Dictionary<int, ResumenGestionesImpago> gestiones = null;
+            if (candidatos != null && candidatos.Count > 0 && repo.TablaGestionesExiste())
+            {
+                gestiones = repo.LeerGestiones(empresa, candidatos.Where(c => c != null).Select(c => c.Id).ToList());
+            }
+            return Ok(CandidatosRiesgoImpagos.Construir(repo, predictor(almacen()), empresa, candidatos, ahoraMadrid(), controlPorcentaje(), gestiones));
+        }
+
+        // POST api/Remesas/ModeloImpagados/Gestiones
+        /// <summary>
+        /// NestoAPI#896, corte gestiones (02/12/26): apunta lo que Administración ha hecho DE VERDAD con uno o varios recibos (una llamada
+        /// vale para todos los del cliente): una fila por efecto en dbo.RemesasGestionesImpago, con la misma fecha (hora de Madrid) y el
+        /// usuario sin dominio. Se pueden apuntar varias gestiones del mismo recibo (historial). Mismo permiso que Candidatos; 400 de usted
+        /// si no valida (<see cref="ReglaGestionImpago"/>); 503 sin el script Issue896g. Devuelve las gestiones creadas.
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/Remesas/ModeloImpagados/Gestiones")]
+        [ResponseType(typeof(List<GestionImpagoDTO>))]
+        public IHttpActionResult PostGestiones([FromBody] PeticionGestionImpagoDTO peticion)
+        {
+            if (!PuedeVerCandidatos(User))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_CANDIDATOS);
+            }
+            string error = ReglaGestionImpago.Validar(peticion);
+            if (error != null)
+            {
+                return Content(HttpStatusCode.BadRequest, error);
+            }
+            IRepositorioModeloImpagos repo = repositorio();
+            if (!repo.TablaGestionesExiste())
+            {
+                return Content(HttpStatusCode.ServiceUnavailable, ReglaGestionImpago.MENSAJE_SIN_TABLA);
+            }
+            DateTime fecha = ahoraMadrid();
+            string usuario = PedidosVentaController.UsuarioSinDominio(User?.Identity?.Name);
+            string canal = ReglaGestionImpago.NormalizarCanal(peticion.Canal);
+            string resultado = ReglaGestionImpago.NormalizarResultado(peticion.Resultado);
+            string nota = string.IsNullOrWhiteSpace(peticion.Nota) ? null : peticion.Nota.Trim();
+            List<FilaGestionImpago> filas = peticion.Efectos.Where(e => e != null).Select(e => new FilaGestionImpago
+            {
+                Empresa = peticion.Empresa.Trim(),
+                NumOrden = e.NumOrden,
+                Cliente = e.Cliente?.Trim(),
+                Contacto = e.Contacto?.Trim(),
+                Documento = e.Documento?.Trim(),
+                Efecto = e.Efecto?.Trim(),
+                Importe = e.Importe,
+                Fecha = fecha,
+                Usuario = usuario,
+                Canal = canal,
+                Resultado = resultado,
+                Nota = nota,
+                Probabilidad = e.Probabilidad,
+                AccionRecomendada = ReglaGestionImpago.NormalizarAccion(e.AccionRecomendada),
+                GrupoControl = e.GrupoControl,
+                VersionModelo = string.IsNullOrWhiteSpace(peticion.VersionModelo) ? null : peticion.VersionModelo.Trim()
+            }).ToList();
+            return Ok(repo.GuardarGestiones(filas));
         }
 
         // POST api/Remesas/ModeloImpagados/Entrenar?ahora=false
