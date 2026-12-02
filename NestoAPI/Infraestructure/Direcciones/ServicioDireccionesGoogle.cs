@@ -54,7 +54,8 @@ namespace NestoAPI.Infraestructure.Direcciones
         {
             string url = "https://maps.googleapis.com/maps/api/place/details/json" +
                 "?place_id=" + Uri.EscapeDataString(placeId) +
-                "&fields=address_component,formatted_address&language=es" +
+                // Incidencia 1540: geometry (de los datos básicos, misma tarifa) para contrastar el CP por coordenadas.
+                "&fields=address_component,formatted_address,geometry&language=es" +
                 (string.IsNullOrWhiteSpace(sessionToken) ? "" : "&sessiontoken=" + Uri.EscapeDataString(sessionToken)) +
                 "&key=" + ConfigurationManager.AppSettings["GoogleMapsApiKey"];
 
@@ -237,6 +238,14 @@ namespace NestoAPI.Infraestructure.Direcciones
                 {
                     detalle.Provincia = ProvinciaSinPrefijo(valor);
                 }
+            }
+
+            // Incidencia 1540: las coordenadas del sitio, para contrastar con CartoCiudad un CP que no tenemos.
+            JToken ubicacion = resultado["geometry"]?["location"];
+            if (ubicacion != null && ubicacion["lat"] != null && ubicacion["lng"] != null)
+            {
+                detalle.Latitud = (double)ubicacion["lat"];
+                detalle.Longitud = (double)ubicacion["lng"];
             }
 
             detalle.DireccionCalleNumero = DireccionCalleNumero(detalle.Calle, detalle.Numero, detalle.PaisIso);

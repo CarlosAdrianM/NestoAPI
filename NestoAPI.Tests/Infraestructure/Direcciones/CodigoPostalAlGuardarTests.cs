@@ -23,7 +23,8 @@ namespace NestoAPI.Tests.Infraestructure.Direcciones
             A.CallTo(() => servicio.CalcularSiguienteContacto(A<string>.Ignored, A<string>.Ignored)).Returns("0");
             A.CallTo(() => servicio.VendedoresTelefonicos()).Returns(new List<string>());
             return new GestorClientes(servicio, A.Fake<IServicioAgencias>(),
-                new SincronizacionEventWrapper(A.Fake<ISincronizacionEventPublisher>()));
+                new SincronizacionEventWrapper(A.Fake<ISincronizacionEventPublisher>()))
+            { ResolvedorCodigoPostal = global::NestoAPI.Infraestructure.Direcciones.ResolvedorCodigoPostal.Ninguno }; // incidencia 1540: sin CartoCiudad real
         }
 
         [TestMethod]

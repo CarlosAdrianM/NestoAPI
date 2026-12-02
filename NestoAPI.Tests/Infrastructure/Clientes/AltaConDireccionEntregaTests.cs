@@ -373,6 +373,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
                 Gestor = new GestorClientes(Servicio, A.Fake<IServicioAgencias>(), new SincronizacionEventWrapper(publicador))
                 {
                     DireccionesGoogle = direccionesGoogle,
+                    ResolvedorCodigoPostal = global::NestoAPI.Infraestructure.Direcciones.ResolvedorCodigoPostal.Ninguno, // incidencia 1540: sin CartoCiudad real
                     LectorParametros = lector,
                     AbrirTransaccionAlta = db => { TransaccionesAbiertas++; return transaccion; },
                     PonerDireccion2EnSesion = (db, entradas) =>

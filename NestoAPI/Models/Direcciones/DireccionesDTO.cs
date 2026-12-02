@@ -34,5 +34,19 @@ namespace NestoAPI.Models.Direcciones
         /// número va delante: «12 Rue de la Paix»; el resto: «Via Roma 1». Sin número, solo la calle.
         /// </summary>
         public string DireccionCalleNumero { get; set; }
+
+        /// <summary>
+        /// Incidencia 1540: el código postal que dio Google cuando NO existía en nuestra tabla y se ha corregido con
+        /// CartoCiudad (los CP de Correos); <see cref="CodigoPostal"/> ya trae el bueno. Null si no se ha corregido.
+        /// </summary>
+        public string CodigoPostalGoogle { get; set; }
+
+        /// <summary>Incidencia 1540: coordenadas del sitio según Google, para contrastar el CP (no salen en la respuesta).</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public double? Latitud { get; set; }
+
+        /// <summary>Incidencia 1540: ver <see cref="Latitud"/>.</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public double? Longitud { get; set; }
     }
 }
