@@ -45,20 +45,19 @@ ELSE
     SELECT " + COLUMNAS + " FROM dbo.EventosCursoACupon WHERE InscripcionId = @p0";
 
         /// <summary>
-        /// La lista de inscripciones: la facturación del curso, lo hecho, si el cupón sigue vivo (ni anulado ni caducado) y si la factura
+        /// La lista de inscripciones: la facturación del curso, lo hecho, si tiene cupón (en el estado que sea, Carlos 02/12/26) y si la factura
         /// del curso ya tiene alguna corrección (rectificativa emitida o pendiente). La lista de ids va en el texto (enteros).
         /// </summary>
         internal static string SqlMarcas(string ids) => @"
 IF OBJECT_ID('dbo.EventosCursoACupon') IS NULL OR OBJECT_ID('dbo.EventosInscripcionesCurso') IS NULL OR OBJECT_ID('dbo.Cupones') IS NULL
     SELECT CAST(0 AS int) AS InscripcionId, CAST(NULL AS varchar(20)) AS EstadoFacturacion, CAST(NULL AS varchar(10)) AS FacturaCurso,
            CAST(NULL AS varchar(20)) AS Estado, CAST(NULL AS varchar(10)) AS FacturaRectificativa, CAST(NULL AS varchar(10)) AS FacturaCupon,
-           CAST(0 AS bit) AS CuponVivo, CAST(0 AS bit) AS FacturaCorregida WHERE 1 = 0
+           CAST(0 AS bit) AS TieneCupon, CAST(0 AS bit) AS FacturaCorregida WHERE 1 = 0
 ELSE
     SELECT f.InscripcionId, RTRIM(f.Estado) AS EstadoFacturacion, RTRIM(f.Factura) AS FacturaCurso, RTRIM(x.Estado) AS Estado,
            RTRIM(x.FacturaRectificativa) AS FacturaRectificativa, RTRIM(x.FacturaCupon) AS FacturaCupon,
-           CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.Cupones c WHERE c.EventoInscripcionId = f.InscripcionId
-                                  AND (c.Estado = 'Usado' OR (c.Estado IN ('Emitido', 'Activo') AND c.Caducidad >= CAST(GETDATE() AS date))))
-                THEN 1 ELSE 0 END AS bit) AS CuponVivo,
+           CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.Cupones c WHERE c.EventoInscripcionId = f.InscripcionId)
+                THEN 1 ELSE 0 END AS bit) AS TieneCupon,
            CAST(CASE WHEN f.Factura IS NOT NULL
                       AND (EXISTS (SELECT 1 FROM dbo.LinFacturaVtaRectificacion r WHERE r.FacturaOriginalNumero = f.Factura)
                            OR EXISTS (SELECT 1 FROM dbo.RectificativaPendiente p WHERE p.FacturaOriginalNumero = f.Factura))

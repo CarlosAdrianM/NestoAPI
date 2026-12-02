@@ -175,7 +175,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   y `CursoACuponSql.cs` (`LectorCursoACupon`, `PasosCursoACupon`).
 - Permiso (`ReglasCursoACupon.PuedePasar`): Almacén (Facturación), Facturación, Administración, Dirección e Informática; cliente de la tienda nunca.
   403 `CURSO_A_CUPON_SIN_PERMISO`. 404 sin inscripción. 409 (`MotivoNoProcede`, ensayo incluido): `SIN_FACTURA` (EventosInscripcionesCurso no
-  Facturada), `SIN_CUPON` (no reembolsable, gratuita), `CUPON_NO_VALE` (anulado o caducado: ya no tiene el cupón), `FACTURA_YA_CORREGIDA`
+  Facturada), `SIN_CUPON` (no reembolsable, gratuita), `FACTURA_YA_CORREGIDA`
   (LinFacturaVtaRectificacion o RectificativaPendiente; en la factura de la plantilla #691, por SU línea), `IMPORTES_DISTINTOS` (curso ≠ cupón),
   `CLIENTE_SIN_IVA`, `OCUPADA`, `RECTIFICATIVA_A_MEDIAS`. 503 `CURSO_A_CUPON_SIN_SCRIPT` sin la tabla (nada cambia). Fallo de un paso: 400 `CURSO_A_CUPON_ERROR`.
 - Pasos (patrón de reintentos seguros de la facturación del curso: `prdCrearFacturaVta` abre su transacción y Verifactu va por HTTP, así que NO
@@ -196,7 +196,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   79,24 + 16,64 + 4,12 = 100,00. **100 € al 21 % no cuadra con ninguna base** (82,64 + 17,35 = 99,99; 82,65 + 17,36 = 100,01): sale 99,99 (el mismo
   céntimo que ya descuenta el cupón: su línea es −82,64) y tras liquidar queda −0,01 € a favor de la clienta en la rectificativa. El ensayo lo dice.
 - Lista de inscripciones (del evento y del cliente, aditivo): `CursoPasadoACupon`, `FacturaRectificativaCursoACupon`, `FacturaCuponCursoACupon` y
-  `PuedePasarCursoACupon` (permiso + curso Facturado + cupón vivo + factura sin corregir + sin hacer; la corrección se mira por factura entera).
+  `PuedePasarCursoACupon` (permiso + curso Facturado + con cupón + factura sin corregir + sin hacer; la corrección se mira por factura entera).
   UNA consulta (`LectorCursoACupon.LeerMarcas`); sin la tabla o si falla, sin marcas y la lista sale igual. Gemela Nesto: el botón.
 - **Cliente de fin de mes: se permite, con periodo normal (Carlos 02/12/26)**. Antes 409 `CURSO_A_CUPON_FIN_DE_MES` (quitado). Las dos facturas
   salen hoy SIN cambiar la ficha: la del cupón ya se creaba con `Periodo_Facturacion = NRM` (como el pedido del curso, `CreadorPedidoCurso`); la
@@ -204,3 +204,12 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `GestorCopiaPedidos.CrearPedidoNuevo` pone NRM en vez del periodo de la ficha, y `ServicioFacturas.CrearFactura` ya no la deja «FDM»).
   `ResultadoCursoACuponDTO.AvisoFinDeMes` (aditivo, null si la ficha es normal o ya estaba hecho): «El cliente factura a fin de mes: estas dos
   facturas saldrán hoy.»; el ensayo lo repite en `Mensaje`.
+- **El estado del cupón no rechaza: siempre, una sola vez (Carlos 02/12/26)**: «El cupón siempre va a estar inutilizado porque es un cupón que ya se
+  usó. Tenemos que permitirlo siempre. Bueno, siempre no: solo una vez por cupón usado». Antes 409 `CURSO_A_CUPON_CUPON_NO_VALE` (anulado o
+  caducado; quitado). El caso NORMAL es el cupón ya canjeado (Usado), que ya pasaba antes: `EstadoEfectivo` deja «Usado» aunque haya pasado la
+  caducidad (test `MotivoNoProcede_CuponYaCanjeado_SePermite_EsElCasoNormal`). Ahora solo se exige que la inscripción tenga cupón (`SIN_CUPON`)
+  y que no esté hecho: «una vez» = la fila de `dbo.EventosCursoACupon` de la inscripción (el cupón es de una sola inscripción,
+  `Cupones.EventoInscripcionId`; Hecho → `YaHecho` sin repetir) más `FACTURA_YA_CORREGIDA`. En la lista, `MarcaCursoACupon.TieneCupon` (antes
+  `CuponVivo`: Usado o Emitido/Activo sin caducar) = existe un cupón de la inscripción, en el estado que sea. `CuponCursoACuponDTO.Aviso`
+  (aditivo, null si está canjeado; el ensayo lo repite en `Mensaje`): «El cupón todavía no se ha usado: el cargo se compensará cuando lo use.»
+  (Emitido/Activo) o «El cupón está caducado/anulado: el cargo no se compensará con ningún descuento.». El cupón sigue sin tocarse.

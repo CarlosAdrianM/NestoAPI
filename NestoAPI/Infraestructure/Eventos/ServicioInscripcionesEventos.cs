@@ -210,8 +210,8 @@ namespace NestoAPI.Infraestructure.Eventos
         /// <summary>Carlos 02/12/26: la factura del cupón en NV si ya se pasó a cupón. Null si no.</summary>
         public string FacturaCuponCursoACupon { get; set; }
         /// <summary>
-        /// Carlos 02/12/26: quien pregunta puede pasar el curso a cupón y la inscripción lo admite (curso facturado, cupón vivo, factura sin
-        /// corregir, sin hacer). Para que Nesto pinte el botón. El POST lo vuelve a comprobar todo.
+        /// Carlos 02/12/26: quien pregunta puede pasar el curso a cupón y la inscripción lo admite (curso facturado, con cupón en el
+        /// estado que sea —usado, sin usar, caducado o anulado, Carlos 02/12/26—, factura sin corregir, sin hacer). Para que Nesto pinte el botón. El POST lo vuelve a comprobar todo.
         /// </summary>
         public bool PuedePasarCursoACupon { get; set; }
 

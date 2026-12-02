@@ -245,13 +245,114 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
         }
 
+        // ---------------- El estado del cupón (Carlos 02/12/26: se permite siempre, una sola vez) ----------------
+
         [TestMethod]
-        public void MotivoNoProcede_CuponAnuladoOCaducado()
+        public void MotivoNoProcede_CuponYaCanjeado_SePermite_EsElCasoNormal()
         {
-            Assert.AreEqual(ReglasCursoACupon.ERROR_CUPON_NO_VALE, ReglasCursoACupon.MotivoNoProcede(datos, Cupon(100m, EstadosCupon.ANULADO), HOY).Context.ErrorCode);
+            CuponLeido canjeado = Cupon(100m, EstadosCupon.USADO, 931694);
+            canjeado.FacturaUso = "NV2616999";
+            Assert.AreEqual(EstadosCupon.USADO, ReglasCupon.EstadoEfectivo(canjeado, HOY));
+            Assert.IsNull(ReglasCursoACupon.MotivoNoProcede(datos, canjeado, HOY));
+            // Canjeado y con la caducidad ya pasada: sigue siendo «usado», no «caducado»
+            canjeado.Caducidad = new DateTime(2026, 11, 30);
+            Assert.IsNull(ReglasCursoACupon.MotivoNoProcede(datos, canjeado, HOY));
+        }
+
+        [TestMethod]
+        public void MotivoNoProcede_CuponAnuladoOCaducado_YaNoSeRechaza()
+        {
+            Assert.IsNull(ReglasCursoACupon.MotivoNoProcede(datos, Cupon(100m, EstadosCupon.ANULADO), HOY));
             CuponLeido caducado = Cupon(100m, EstadosCupon.ACTIVO);
             caducado.Caducidad = new DateTime(2026, 11, 30);
-            Assert.AreEqual(ReglasCursoACupon.ERROR_CUPON_NO_VALE, ReglasCursoACupon.MotivoNoProcede(datos, caducado, HOY).Context.ErrorCode);
+            Assert.IsNull(ReglasCursoACupon.MotivoNoProcede(datos, caducado, HOY));
+            Assert.IsNull(ReglasCursoACupon.MotivoNoProcede(datos, Cupon(100m, EstadosCupon.CADUCADO), HOY));
+        }
+
+        [TestMethod]
+        public void AvisoCupon_SoloSiNoEstaCanjeado()
+        {
+            Assert.IsNull(ReglasCursoACupon.AvisoCupon(EstadosCupon.USADO));
+            Assert.AreEqual("El cupón todavía no se ha usado: el cargo se compensará cuando lo use.", ReglasCursoACupon.AvisoCupon(EstadosCupon.ACTIVO));
+            Assert.AreEqual("El cupón todavía no se ha usado: el cargo se compensará cuando lo use.", ReglasCursoACupon.AvisoCupon(EstadosCupon.EMITIDO));
+            Assert.AreEqual("El cupón está caducado: el cargo no se compensará con ningún descuento.", ReglasCursoACupon.AvisoCupon(EstadosCupon.CADUCADO));
+            Assert.AreEqual("El cupón está anulado: el cargo no se compensará con ningún descuento.", ReglasCursoACupon.AvisoCupon(EstadosCupon.ANULADO));
+        }
+
+        [TestMethod]
+        public async Task Pasar_Ensayo_CuponYaCanjeado_SePermiteSinAvisoDelCupon()
+        {
+            cupon = Cupon(100m, EstadosCupon.USADO, 931694);
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, true, ALMACEN);
+
+            Assert.AreEqual(EstadosCupon.USADO, r.Cupon.Estado);
+            Assert.IsNull(r.Cupon.Aviso);
+            Assert.IsFalse(r.Mensaje.Contains("El cupón"));
+            A.CallTo(pasos).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Pasar_Ensayo_CuponSinUsar_AvisaQueSeCompensaraCuandoLoUse()
+        {
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, true, ALMACEN);
+
+            Assert.AreEqual(EstadosCupon.ACTIVO, r.Cupon.Estado);
+            Assert.AreEqual("El cupón todavía no se ha usado: el cargo se compensará cuando lo use.", r.Cupon.Aviso);
+            StringAssert.Contains(r.Mensaje, "El cupón todavía no se ha usado: el cargo se compensará cuando lo use.");
+        }
+
+        [TestMethod]
+        public async Task Pasar_Ensayo_CuponCaducadoOAnulado_SePermiteYAvisaQueNoSeCompensara()
+        {
+            CuponLeido caducado = Cupon(100m, EstadosCupon.ACTIVO);
+            caducado.Caducidad = new DateTime(2026, 11, 30);
+            cupon = caducado;
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, true, ALMACEN);
+            Assert.AreEqual(EstadosCupon.CADUCADO, r.Cupon.Estado);
+            StringAssert.Contains(r.Mensaje, "El cupón está caducado: el cargo no se compensará con ningún descuento.");
+
+            cupon = Cupon(100m, EstadosCupon.ANULADO);
+            r = await Servicio().Pasar(7, true, ALMACEN);
+            Assert.AreEqual(EstadosCupon.ANULADO, r.Cupon.Estado);
+            StringAssert.Contains(r.Mensaje, "El cupón está anulado: el cargo no se compensará con ningún descuento.");
+        }
+
+        [TestMethod]
+        public async Task Pasar_DeVerdad_CuponAnulado_SeHaceYElCuponNoSeToca()
+        {
+            cupon = Cupon(100m, EstadosCupon.ANULADO);
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, false, ADMINISTRACION);
+
+            Assert.AreEqual(EstadosCursoACupon.HECHO, r.Estado);
+            CuponIntacto();
+            Assert.AreEqual(EstadosCupon.ANULADO, cupon.Estado);
+        }
+
+        [TestMethod]
+        public async Task Pasar_CuponCanjeado_UnaSolaVez_LaSegundaDevuelveLoHechoSinRepetir()
+        {
+            cupon = Cupon(100m, EstadosCupon.USADO, 931694);
+            ResultadoCursoACuponDTO primera = await Servicio().Pasar(7, false, ADMINISTRACION);
+            Assert.AreEqual(EstadosCursoACupon.HECHO, primera.Estado);
+            A.CallTo(() => pasos.HacerRectificativa(A<DatosCursoACupon>._, A<string>._)).MustHaveHappenedOnceExactly();
+
+            // La segunda vez la fila ya está Hecha: nada se repite
+            datos = Datos(100m, new CursoACuponFila
+            {
+                InscripcionId = 7, Estado = EstadosCursoACupon.HECHO, FacturaCurso = "CV2600123", EmpresaRectificativa = "1", PedidoRectificativa = 940001,
+                FacturaRectificativa = "RC2600010", EmpresaFacturaCupon = "1", PedidoCupon = 940002, FacturaCupon = "NV2617001",
+                BaseCupon = 82.64m, IvaCupon = 17.35m, RecargoCupon = 0, TotalCupon = 99.99m, EstadoLiquidacion = LiquidacionCursoACupon.LIQUIDADA
+            });
+            datos.Correcciones.Add("RC2600010");
+            Fake.ClearRecordedCalls(pasos);
+
+            ResultadoCursoACuponDTO segunda = await Servicio().Pasar(7, false, ADMINISTRACION);
+
+            Assert.IsTrue(segunda.YaHecho);
+            A.CallTo(pasos).MustNotHaveHappened();
+            CuponIntacto();
         }
 
         [TestMethod]
@@ -556,14 +657,15 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
         // ---------------- La lista de inscripciones ----------------
 
         [TestMethod]
-        public void SePuede_FacturadaConCuponVivoSinCorregirNiHacer()
+        public void SePuede_FacturadaConCuponSinCorregirNiHacer()
         {
-            var m = new MarcaCursoACupon { InscripcionId = 7, EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", CuponVivo = true };
+            var m = new MarcaCursoACupon { InscripcionId = 7, EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", TieneCupon = true };
             Assert.IsTrue(ReglasCursoACupon.SePuede(m));
-            Assert.IsFalse(ReglasCursoACupon.SePuede(new MarcaCursoACupon { EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", CuponVivo = false }));
-            Assert.IsFalse(ReglasCursoACupon.SePuede(new MarcaCursoACupon { EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", CuponVivo = true, FacturaCorregida = true }));
-            Assert.IsFalse(ReglasCursoACupon.SePuede(new MarcaCursoACupon { EstadoFacturacion = "Error", FacturaCurso = "CV2600123", CuponVivo = true }));
-            var hecha = new MarcaCursoACupon { EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", CuponVivo = true, Estado = "Hecho" };
+            Assert.IsFalse(ReglasCursoACupon.SePuede(new MarcaCursoACupon { EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", TieneCupon = false }),
+                "sin cupón (no reembolsable o gratuita), no");
+            Assert.IsFalse(ReglasCursoACupon.SePuede(new MarcaCursoACupon { EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", TieneCupon = true, FacturaCorregida = true }));
+            Assert.IsFalse(ReglasCursoACupon.SePuede(new MarcaCursoACupon { EstadoFacturacion = "Error", FacturaCurso = "CV2600123", TieneCupon = true }));
+            var hecha = new MarcaCursoACupon { EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", TieneCupon = true, Estado = "Hecho" };
             Assert.IsFalse(ReglasCursoACupon.SePuede(hecha));
             Assert.IsTrue(ReglasCursoACupon.Hecho(hecha));
         }
@@ -577,8 +679,8 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             };
             A.CallTo(() => lector.LeerMarcas(A<IEnumerable<int>>._)).Returns(new Dictionary<int, MarcaCursoACupon>
             {
-                [7] = new MarcaCursoACupon { InscripcionId = 7, EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", CuponVivo = true },
-                [8] = new MarcaCursoACupon { InscripcionId = 8, EstadoFacturacion = "Facturada", FacturaCurso = "CV2600124", CuponVivo = true, Estado = "Hecho",
+                [7] = new MarcaCursoACupon { InscripcionId = 7, EstadoFacturacion = "Facturada", FacturaCurso = "CV2600123", TieneCupon = true },
+                [8] = new MarcaCursoACupon { InscripcionId = 8, EstadoFacturacion = "Facturada", FacturaCurso = "CV2600124", TieneCupon = true, Estado = "Hecho",
                     FacturaRectificativa = "RC2600010", FacturaCupon = "NV2617001" }
             });
             List<InscripcionEventoDTO> Lista() => new List<InscripcionEventoDTO>
@@ -603,6 +705,15 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             await servicio.MarcarCursoACuponSinFallar(deTienda, TIENDA);
             Assert.IsFalse(deTienda[0].PuedePasarCursoACupon, "sin permiso no sale el botón");
             Assert.IsTrue(deTienda[1].CursoPasadoACupon, "lo hecho lo ve cualquiera de la casa");
+        }
+
+        [TestMethod]
+        public void SqlMarcas_TieneCupon_NoMiraElEstadoNiLaCaducidad()
+        {
+            string sql = LectorCursoACupon.SqlMarcas("7");
+            StringAssert.Contains(sql, "AS TieneCupon");
+            Assert.IsFalse(sql.Contains("Caducidad"), "el estado del cupón ya no oculta el botón (Carlos 02/12/26)");
+            Assert.IsFalse(sql.Contains("'Usado'"));
         }
 
         [TestMethod]

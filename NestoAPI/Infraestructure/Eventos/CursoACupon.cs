@@ -177,6 +177,11 @@ namespace NestoAPI.Infraestructure.Eventos
         public int? UsadoEnPedido { get; set; }
         public string FacturaUso { get; set; }
         public string Texto { get; set; }
+        /// <summary>
+        /// Carlos 02/12/26: null si está canjeado (el caso normal). Si no: «El cupón todavía no se ha usado: el cargo se compensará
+        /// cuando lo use.» o «El cupón está caducado/anulado: el cargo no se compensará con ningún descuento.»
+        /// </summary>
+        public string Aviso { get; set; }
     }
 
     /// <summary>POST api/Eventos/Inscripciones/{id}/PasarCursoACupon (ensayo o de verdad).</summary>
@@ -214,7 +219,8 @@ namespace NestoAPI.Infraestructure.Eventos
         public string Estado { get; set; }
         public string FacturaRectificativa { get; set; }
         public string FacturaCupon { get; set; }
-        public bool CuponVivo { get; set; }
+        /// <summary>La inscripción tiene cupón, en el estado que sea (Carlos 02/12/26: usado, sin usar, caducado o anulado).</summary>
+        public bool TieneCupon { get; set; }
         public bool FacturaCorregida { get; set; }
     }
 
@@ -227,7 +233,6 @@ namespace NestoAPI.Infraestructure.Eventos
         public const string ERROR_SIN_SCRIPT = "CURSO_A_CUPON_SIN_SCRIPT";
         public const string ERROR_SIN_FACTURA = "CURSO_A_CUPON_SIN_FACTURA";
         public const string ERROR_SIN_CUPON = "CURSO_A_CUPON_SIN_CUPON";
-        public const string ERROR_CUPON_NO_VALE = "CURSO_A_CUPON_CUPON_NO_VALE";
         public const string ERROR_YA_CORREGIDA = "CURSO_A_CUPON_FACTURA_YA_CORREGIDA";
         public const string ERROR_IMPORTES = "CURSO_A_CUPON_IMPORTES_DISTINTOS";
         public const string ERROR_SIN_IVA = "CURSO_A_CUPON_CLIENTE_SIN_IVA";
@@ -275,12 +280,11 @@ namespace NestoAPI.Infraestructure.Eventos
                 return Conflicto(ERROR_SIN_CUPON, $"La inscripción {id} no tiene cupón (señal no reembolsable o inscripción gratuita): " +
                     "no hay cupón al que pasar el curso.");
             }
-            string estadoCupon = ReglasCupon.EstadoEfectivo(cupon, hoy);
-            if (estadoCupon == EstadosCupon.ANULADO || estadoCupon == EstadosCupon.CADUCADO)
-            {
-                return Conflicto(ERROR_CUPON_NO_VALE, $"El cupón {cupon.Codigo?.Trim()} de la inscripción {id} está " +
-                    $"{(estadoCupon == EstadosCupon.ANULADO ? "anulado" : "caducado")}: la clienta ya no tiene el cupón y no se le puede facturar.");
-            }
+            // Carlos 02/12/26: «el cupón siempre va a estar inutilizado porque es un cupón que ya se usó. Tenemos que permitirlo siempre.
+            // Bueno, siempre no: solo una vez por cupón usado». El estado del cupón (usado, emitido, activo, caducado, anulado) ya no
+            // rechaza: basta con que la inscripción tenga cupón. «Una vez» = la fila de dbo.EventosCursoACupon de la inscripción (el
+            // cupón es de UNA inscripción, Cupones.EventoInscripcionId): Hecho devuelve YaHecho sin repetir nada, y la factura del curso
+            // ya rectificada da FACTURA_YA_CORREGIDA. El ensayo avisa si el cupón no está canjeado (AvisoCupon).
             // Retomar lo empezado: la corrección que hay puede ser la nuestra (se mira al seguir, no aquí)
             bool empezada = d.Fila != null && !string.IsNullOrWhiteSpace(d.Fila.FacturaRectificativa);
             if (d.Fila == null && d.Correcciones != null && d.Correcciones.Any())
@@ -429,8 +433,25 @@ namespace NestoAPI.Infraestructure.Eventos
                 UsadoEnPedido = estado == EstadosCupon.USADO ? cupon.UsadoEnPedido : null,
                 FacturaUso = cupon.FacturaUso?.Trim(),
                 Texto = $"El cupón {cupon.Codigo?.Trim()} no se toca: sigue {TextoEstado(estado)}" +
-                    (estado == EstadosCupon.USADO && cupon.UsadoEnPedido.HasValue ? $" (pedido {cupon.UsadoEnPedido})" : string.Empty) + "."
+                    (estado == EstadosCupon.USADO && cupon.UsadoEnPedido.HasValue ? $" (pedido {cupon.UsadoEnPedido})" : string.Empty) + ".",
+                Aviso = AvisoCupon(estado)
             };
+        }
+
+        /// <summary>Carlos 02/12/26: el aviso del ensayo según el estado de hoy del cupón (null si está canjeado).</summary>
+        public static string AvisoCupon(string estadoEfectivo)
+        {
+            switch (estadoEfectivo)
+            {
+                case EstadosCupon.USADO:
+                    return null;
+                case EstadosCupon.CADUCADO:
+                    return "El cupón está caducado: el cargo no se compensará con ningún descuento.";
+                case EstadosCupon.ANULADO:
+                    return "El cupón está anulado: el cargo no se compensará con ningún descuento.";
+                default:
+                    return "El cupón todavía no se ha usado: el cargo se compensará cuando lo use.";
+            }
         }
 
         private static string TextoEstado(string estado)
@@ -446,13 +467,14 @@ namespace NestoAPI.Infraestructure.Eventos
         }
 
         /// <summary>
-        /// Para la lista de inscripciones (Nesto pinta el botón): el curso facturado, con cupón vivo, sin corregir y sin hacer. La
+        /// Para la lista de inscripciones (Nesto pinta el botón): el curso facturado, con cupón (en el estado que sea, Carlos 02/12/26),
+        /// sin corregir y sin hacer. La
         /// corrección se mira por factura (en la de la plantilla #691, cualquier línea corregida oculta el botón: el POST lo mira por línea).
         /// </summary>
         public static bool SePuede(MarcaCursoACupon m) =>
             m != null && string.IsNullOrWhiteSpace(m.Estado)
             && m.EstadoFacturacion?.Trim() == EstadosFacturacionCurso.FACTURADA && !string.IsNullOrWhiteSpace(m.FacturaCurso)
-            && m.CuponVivo && !m.FacturaCorregida;
+            && m.TieneCupon && !m.FacturaCorregida;
 
         /// <summary>Ya está hecho (para la lista): estado Hecho.</summary>
         public static bool Hecho(MarcaCursoACupon m) => m?.Estado?.Trim() == EstadosCursoACupon.HECHO;
@@ -834,6 +856,7 @@ namespace NestoAPI.Infraestructure.Eventos
                       $"{ReglasCursoACupon.Euros(c.Iva)} € de IVA{(c.Recargo != 0 ? " + " + ReglasCursoACupon.Euros(c.Recargo) + " € de recargo" : "")} " +
                       $"= {ReglasCursoACupon.Euros(c.Total)} €." +
                       (resultado.AvisoFinDeMes != null ? " " + resultado.AvisoFinDeMes : string.Empty) +
+                      (resultado.Cupon?.Aviso != null ? " " + resultado.Cupon.Aviso : string.Empty) +
                       " No se ha hecho nada."
                     : $"Hecho: rectificativa {fila?.FacturaRectificativa?.Trim()} y factura del cupón {fila?.FacturaCupon?.Trim()}.";
             return resultado;
