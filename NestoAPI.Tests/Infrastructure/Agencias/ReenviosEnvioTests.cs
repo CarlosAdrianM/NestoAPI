@@ -403,6 +403,127 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.IsNull(datos.PedidoLeido);
         }
 
+        // ===== Sugerencia 1552: «vuelve» y solo los que vuelven =====
+
+        private (ServicioReenviosEnvio Servicio, EnviosVuelvenTests.RepoVuelvenFalso Marcas) ServicioConMarcas(bool tabla = true)
+        {
+            var marcas = new EnviosVuelvenTests.RepoVuelvenFalso { Tabla = tabla };
+            var plazas = new RegistroPlazasAgencias(new[] { PlazaYCodigoBarrasFija.Ctt() });
+            return (new ServicioReenviosEnvio(datos, plazas, () => HOY, vuelven: marcas), marcas);
+        }
+
+        private void ListadoMezclado()
+        {
+            datos.Listado = new List<EnvioAgenciaListadoDTO>
+            {
+                new EnvioAgenciaListadoDTO { Numero = 1, Fecha = new DateTime(2026, 11, 3), Estado = Constantes.Agencias.ESTADO_DEVUELTO },
+                new EnvioAgenciaListadoDTO { Numero = 2, Fecha = new DateTime(2026, 11, 2), Estado = Constantes.Agencias.ESTADO_INCIDENTADO },
+                new EnvioAgenciaListadoDTO { Numero = 3, Fecha = new DateTime(2026, 11, 1), Estado = Constantes.Agencias.ESTADO_INCIDENTADO }
+            };
+        }
+
+        [TestMethod]
+        public async Task Devueltos_SoloVuelven_DevueltosEIncidentadosMarcados_ConQuienYCuando()
+        {
+            ListadoMezclado();
+            var (s, marcas) = ServicioConMarcas();
+            marcas.Filas[3] = new RegistroVuelve { Envio = 3, Usuario = @"NUEVAVISION\Aida ", Fecha = new DateTime(2026, 12, 2, 9, 30, 0) };
+            datos.Repo.Filas[3] = new RegistroReenvioEnvio { EnvioOrigen = 3, Decision = DecisionesReenvio.ABONAR, Usuario = "Aida", Fecha = new DateTime(2026, 12, 2, 9, 31, 0) };
+
+            List<EnvioDevueltoDTO> lista = await s.LeerDevueltosAsync("1", null, soloVuelven: true);
+
+            CollectionAssert.AreEquivalent(new[] { 1, 3 }, lista.Select(d => d.Numero).ToList(), "el incidentado 2 sin marcar se queda en Incidentados");
+            EnvioDevueltoDTO marcado = lista.Single(d => d.Numero == 3);
+            Assert.IsTrue(marcado.Vuelve);
+            Assert.AreEqual(@"NUEVAVISION\Aida", marcado.UsuarioVuelve);
+            Assert.AreEqual(new DateTime(2026, 12, 2, 9, 30, 0), marcado.FechaVuelve);
+            Assert.AreEqual(DecisionesReenvio.ABONAR, marcado.Decision, "lo apuntado antes de que llegue");
+            Assert.AreEqual("Aida", marcado.UsuarioDecision);
+            Assert.AreEqual(new DateTime(2026, 12, 2, 9, 31, 0), marcado.FechaDecision);
+        }
+
+        [TestMethod]
+        public async Task Devueltos_SinSoloVuelven_ComoSiempre_PeroConLaMarca()
+        {
+            ListadoMezclado();
+            var (s, marcas) = ServicioConMarcas();
+            marcas.Filas[3] = new RegistroVuelve { Envio = 3, Usuario = "Aida" };
+
+            List<EnvioDevueltoDTO> lista = await s.LeerDevueltosAsync("1");
+
+            Assert.AreEqual(3, lista.Count, "por defecto, todos (Nesto 1.10.71.0)");
+            Assert.IsTrue(lista.Single(d => d.Numero == 3).Vuelve);
+            Assert.IsFalse(lista.Single(d => d.Numero == 2).Vuelve);
+        }
+
+        [TestMethod]
+        public async Task Devueltos_SoloVuelvenSinElScript_SeIgnora()
+        {
+            ListadoMezclado();
+            var (s, _) = ServicioConMarcas(tabla: false);
+
+            Assert.AreEqual(3, (await s.LeerDevueltosAsync("1", null, soloVuelven: true)).Count, "sin script nadie puede marcar: no se esconde nada");
+        }
+
+        [TestMethod]
+        public async Task Devueltos_SoloVuelven_ConPedido_FiltraLasDosCosas()
+        {
+            ListadoMezclado();
+            datos.Listado[1].Pedido = 22;
+            datos.Listado[2].Pedido = 22;
+            var (s, marcas) = ServicioConMarcas();
+            marcas.Filas[2] = new RegistroVuelve { Envio = 2, Usuario = "Aida" };
+
+            List<EnvioDevueltoDTO> lista = await s.LeerDevueltosAsync("1", 22, soloVuelven: true);
+
+            Assert.AreEqual(2, lista.Single().Numero);
+        }
+
+        [TestMethod]
+        public async Task IncidentadosConDecision_CadaUnoConSuMarcaYSuDecision()
+        {
+            datos.Incidentados = new List<EnvioAgenciaListadoDTO>
+            {
+                new EnvioAgenciaListadoDTO { Numero = 7, Fecha = new DateTime(2026, 8, 1), Estado = Constantes.Agencias.ESTADO_INCIDENTADO },
+                new EnvioAgenciaListadoDTO { Numero = 8, Fecha = new DateTime(2026, 11, 1), Estado = Constantes.Agencias.ESTADO_INCIDENTADO }
+            };
+            var (s, marcas) = ServicioConMarcas();
+            marcas.Filas[7] = new RegistroVuelve { Envio = 7, Usuario = "Aida" };
+            datos.Repo.Filas[7] = new RegistroReenvioEnvio { EnvioOrigen = 7, Decision = DecisionesReenvio.REENVIAR, EnvioNuevo = 300001, Usuario = "Aida" };
+
+            List<EnvioDevueltoDTO> lista = await s.LeerIncidentadosConDecisionAsync("1");
+
+            Assert.AreEqual(2, lista.Count, "sin ventana de 60 días, como la pestaña Incidentados");
+            EnvioDevueltoDTO siete = lista.Single(d => d.Numero == 7);
+            Assert.IsTrue(siete.Vuelve);
+            Assert.AreEqual(DecisionesReenvio.REENVIAR, siete.Decision);
+            Assert.AreEqual(300001, siete.EnvioNuevo);
+            Assert.AreEqual(DecisionesReenvio.SIN_DECIDIR, lista.Single(d => d.Numero == 8).Decision);
+        }
+
+        [TestMethod]
+        public async Task IncidentadosConDecision_SinTablaDe699_Null()
+        {
+            datos.Repo.Tabla = false;
+
+            Assert.IsNull(await ServicioConMarcas().Servicio.LeerIncidentadosConDecisionAsync("1"));
+            Assert.IsInstanceOfType(await Controlador().GetIncidentadosConDecision("1"), typeof(BadRequestErrorMessageResult));
+        }
+
+        [TestMethod]
+        public async Task Controlador_Devueltos_PasaSoloVuelven()
+        {
+            var falso = A.Fake<IServicioReenviosEnvio>();
+            A.CallTo(() => falso.LeerDevueltosAsync(A<string>._, A<int?>._, A<bool>._)).Returns(new List<EnvioDevueltoDTO>());
+            var c = new EnviosAgenciasController(A.Fake<NVEntities>()) { ServicioReenvios = falso, User = Usuario("Andre", Constantes.GruposSeguridad.ALMACEN) };
+
+            await c.GetEnviosDevueltos("1  ", null, soloVuelven: true);
+            await c.GetEnviosDevueltos("1");
+
+            A.CallTo(() => falso.LeerDevueltosAsync("1", null, true)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => falso.LeerDevueltosAsync("1", null, false)).MustHaveHappenedOnceExactly();
+        }
+
         [TestMethod]
         public async Task Devueltos_SinTabla_Null()
         {
@@ -475,7 +596,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         [DataRow("Andre", Constantes.GruposSeguridad.ALMACEN, null, 200, DisplayName = "Almacén")]
         [DataRow("Carlos", Constantes.GruposSeguridad.DIRECCION, null, 200, DisplayName = "Dirección")]
         [DataRow("Ana", Constantes.GruposSeguridad.INFORMATICA, null, 200, DisplayName = "Informática")]
-        [DataRow("Laura", Constantes.GruposSeguridad.ADMINISTRACION, null, 403, DisplayName = "Administración NO")]
+        [DataRow("Laura", Constantes.GruposSeguridad.ADMINISTRACION, null, 200, DisplayName = "Administración (Logística), sugerencia 1552")]
         [DataRow("otro", null, "XX", 403, DisplayName = "Otro vendedor")]
         public async Task Devueltos_QuienPuedeDecidir(string nombre, string grupo, string vendedor, int esperado)
         {
@@ -492,16 +613,33 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             }
         }
 
-        // Incidencia 1431 (Aida, Carlos 24/11/26): «No lo quiere: abonar» también lo marca Administración; reenviar, no.
+        // Incidencia 1431 (24/11/26): «No lo quiere: abonar» también Administración. Sugerencia 1552 (Aida, Carlos 02/12/26):
+        // también reenviar, y las dos sobre un INCIDENTADO, antes de que llegue (la decisión queda apuntada con quién y cuándo).
         [TestMethod]
-        public async Task Devueltos_AdministracionPuedeMarcarAbonarPeroNoReenviar()
+        public async Task Devueltos_AdministracionApuntaLasDosDecisionesSobreUnIncidentado_Sugerencia1552()
         {
-            datos.Envios[251300] = Devuelto();
-            EnviosAgenciasController c = ControladorDe(Usuario("Aida", Constantes.GruposSeguridad.ADMINISTRACION));
+            datos.Envios[251300] = Devuelto(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            datos.Envios[251301] = Devuelto(numero: 251301, estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            EnviosAgenciasController c = ControladorDe(Usuario(@"NUEVAVISION\Aida", Constantes.GruposSeguridad.ADMINISTRACION));
 
-            Assert.AreEqual(403, Estado(await c.Reenviar(251300, new ReenviarEnvioDTO())), "Reenviar sigue sin poder");
-            Assert.AreEqual(200, Estado(await c.Abonar(251300)), "Abonar sí");
-            Assert.IsTrue(datos.Repo.Filas.ContainsKey(251300));
+            Assert.AreEqual(200, Estado(await c.Reenviar(251300, new ReenviarEnvioDTO())), "Reenviar sí");
+            Assert.AreEqual(200, Estado(await c.Abonar(251301)), "Abonar sí");
+            Assert.AreEqual(DecisionesReenvio.REENVIAR, datos.Repo.Filas[251300].Decision);
+            Assert.AreEqual(@"NUEVAVISION\Aida", datos.Repo.Filas[251300].Usuario, "queda quién la apuntó");
+            Assert.AreEqual(DecisionesReenvio.ABONAR, datos.Repo.Filas[251301].Decision);
+            Assert.AreEqual(@"NUEVAVISION\Aida", datos.Repo.Filas[251301].Usuario);
+            // El reenvío nace en Pendientes: la guarda de #870 no lo deja salir hasta que la caja haya vuelto.
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_PENDIENTE, datos.Anadidos.Single().Estado);
+        }
+
+        [TestMethod]
+        public void Permisos_YaEstaAqui_SigueSinAdministracion_Sugerencia1552()
+        {
+            Assert.IsFalse(PermisosDevueltos.PuedeMarcarHaVuelto(Usuario("Aida", Constantes.GruposSeguridad.ADMINISTRACION)));
+            Assert.IsTrue(PermisosDevueltos.PuedeMarcarHaVuelto(Usuario("Andre", Constantes.GruposSeguridad.ALMACEN)));
+            Assert.IsTrue(PermisosDevueltos.PuedeMarcarVuelve(Usuario("Aida", Constantes.GruposSeguridad.ADMINISTRACION), new ComercialesPedido()));
+            Assert.IsTrue(PermisosDevueltos.PuedeMarcarVuelve(Usuario(@"NUEVAVISION\Pilar"), new ComercialesPedido { UsuarioPedido = "Pilar" }));
+            Assert.IsFalse(PermisosDevueltos.PuedeMarcarVuelve(Usuario("otro", null, "XX"), new ComercialesPedido { UsuarioPedido = "Pilar" }));
         }
 
         [TestMethod]
@@ -1046,6 +1184,10 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
                 PedidoLeido = pedido;
                 return Task.FromResult(pedido.HasValue ? Listado.Where(e => e.Pedido == pedido).ToList() : Listado);
             }
+
+            public List<EnvioAgenciaListadoDTO> Incidentados { get; set; } = new List<EnvioAgenciaListadoDTO>();
+
+            public Task<List<EnvioAgenciaListadoDTO>> LeerIncidentadosAsync(string empresa) => Task.FromResult(Incidentados);
 
             public Task<Dictionary<int, short>> LeerEstadosAsync(IEnumerable<int> envios)
                 => Task.FromResult(envios.Where(Estados.ContainsKey).ToDictionary(n => n, n => Estados[n]));

@@ -28,20 +28,31 @@ namespace NestoAPI.Infraestructure.Agencias
     }
 
     /// <summary>
-    /// Carlos 19/11/26: quién decide sobre un envío devuelto. Reenviar y Abonar: quien hizo el pedido, su vendedor (NestoApp o Nesto) y
-    /// Almacén, Dirección e Informática (Administración NO). «Ya está aquí» (HaVuelto): Almacén, Dirección e Informática. Mismo núcleo
-    /// que «Retenido por falta» (<see cref="PreparacionAlmacen.ServicioRetencionesPorFalta.PuedeDecidir(System.Security.Principal.IPrincipal, ComercialesPedido, IEnumerable{string})"/>). PURA.
+    /// Quién decide sobre un envío devuelto o incidentado. EL ÚNICO SITIO de estos permisos. PURA.
+    /// <list type="bullet">
+    /// <item>Reenviar y Abonar (también apuntados antes de que llegue) y marcar «vuelve» (sugerencia 1552): quien hizo el pedido, su
+    /// vendedor (NestoApp o Nesto) y Almacén, Dirección, Informática y Administración (Logística). Carlos 19/11/26 sin Administración;
+    /// la incidencia 1431 (24/11/26) le abrió Abonar; la sugerencia 1552 (Aida, Carlos 02/12/26) le abre también Reenviar y «vuelve».</item>
+    /// <item>«Ya está aquí» (HaVuelto): Almacén, Dirección e Informática (quien tiene la caja en la mano).</item>
+    /// </list>
+    /// Mismo núcleo que «Retenido por falta» (<see cref="PreparacionAlmacen.ServicioRetencionesPorFalta.PuedeDecidir(System.Security.Principal.IPrincipal, ComercialesPedido, IEnumerable{string})"/>).
     /// </summary>
     public static class PermisosDevueltos
     {
         public static readonly IReadOnlyList<string> GRUPOS_DECIDEN = new[]
         {
+            Constantes.GruposSeguridad.ALMACEN, Constantes.GruposSeguridad.DIRECCION, Constantes.GruposSeguridad.INFORMATICA,
+            Constantes.GruposSeguridad.ADMINISTRACION
+        };
+        public static readonly IReadOnlyList<string> GRUPOS_HA_VUELTO = new[]
+        {
             Constantes.GruposSeguridad.ALMACEN, Constantes.GruposSeguridad.DIRECCION, Constantes.GruposSeguridad.INFORMATICA
         };
-        public static readonly IReadOnlyList<string> GRUPOS_HA_VUELTO = GRUPOS_DECIDEN;
 
-        public const string MENSAJE_DECIDIR = "Solo pueden decidir qué se hace con un envío devuelto quien hizo el pedido, su vendedor, " +
-            "Almacén o Dirección. Pídaselo a alguno de ellos.";
+        public const string MENSAJE_DECIDIR = "Solo pueden decidir qué se hace con un envío devuelto o incidentado quien hizo el pedido, " +
+            "su vendedor, Logística (Administración), Almacén o Dirección. Pídaselo a alguno de ellos.";
+        public const string MENSAJE_VUELVE = "Solo pueden marcar que un envío incidentado vuelve quien hizo el pedido, su vendedor, " +
+            "Logística (Administración), Almacén o Dirección. Pídaselo a alguno de ellos.";
         public const string MENSAJE_HA_VUELTO = "Solo Almacén (o Dirección) puede marcar que un paquete ha vuelto: es quien lo tiene en la mano.";
 
         public static bool EsDeLosGruposQueDeciden(System.Security.Principal.IPrincipal usuario)
@@ -51,11 +62,14 @@ namespace NestoAPI.Infraestructure.Agencias
             => PreparacionAlmacen.ServicioRetencionesPorFalta.PuedeDecidir(usuario, comerciales, GRUPOS_DECIDEN);
 
         /// <summary>
-        /// Incidencia 1431 (Carlos 24/11/26): marcar «No lo quiere: abonar» (solo deja la decisión; el abono lo sigue haciendo Almacén)
-        /// también lo puede Administración, que es quien avisa a la agencia de que el envío vuelva. Reenviar, NO.
+        /// Incidencia 1431 (24/11/26): «No lo quiere: abonar» también Administración. Desde la sugerencia 1552 (02/12/26)
+        /// Administración está en <see cref="GRUPOS_DECIDEN"/> y esto es lo mismo que <see cref="EsDeLosGruposQueDeciden"/>.
         /// </summary>
-        public static bool PuedeMarcarAbonar(System.Security.Principal.IPrincipal usuario)
-            => usuario != null && (EsDeLosGruposQueDeciden(usuario) || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.ADMINISTRACION));
+        public static bool PuedeMarcarAbonar(System.Security.Principal.IPrincipal usuario) => EsDeLosGruposQueDeciden(usuario);
+
+        /// <summary>Sugerencia 1552: marcar (o quitar) «vuelve» en un incidentado: los mismos que deciden.</summary>
+        public static bool PuedeMarcarVuelve(System.Security.Principal.IPrincipal usuario, ComercialesPedido comerciales)
+            => PuedeDecidir(usuario, comerciales);
 
         public static bool PuedeMarcarHaVuelto(System.Security.Principal.IPrincipal usuario)
             => usuario?.Identity?.IsAuthenticated == true && GRUPOS_HA_VUELTO.Any(g => usuario.IsInRoleSinDominio(g));
@@ -145,6 +159,13 @@ namespace NestoAPI.Infraestructure.Agencias
         public string ComoHaVuelto { get; set; }
         /// <summary>NestoAPI#870: decisión Reenviar, el reenvío sin tramitar y la caja sin volver: el reenvío no puede salir.</summary>
         public bool ReenvioEsperandoCaja { get; set; }
+        /// <summary>
+        /// Sugerencia 1552 (02/12/26): un incidentado que Logística ha marcado «vuelve» (la agencia lo trae de vuelta). Siempre false
+        /// sin el script Issue1552.
+        /// </summary>
+        public bool Vuelve { get; set; }
+        public DateTime? FechaVuelve { get; set; }
+        public string UsuarioVuelve { get; set; }
         /// <summary>
         /// Sugerencia 1329: no queda nada por hacer con él (<see cref="ReglaDevueltoResuelto"/>). Solo lectura; la lista sigue
         /// trayéndolos todos y es Nesto quien oculta los resueltos por defecto.
@@ -312,6 +333,8 @@ namespace NestoAPI.Infraestructure.Agencias
         Task<decimal?> ReembolsoQuitadoPorDevueltoAsync(int envio);
         /// <param name="pedido">Sugerencia 1356 (19/11/26): solo los de ese pedido (null = todos los de la empresa).</param>
         Task<List<EnvioAgenciaListadoDTO>> LeerDevueltosEIncidentadosAsync(string empresa, DateTime desde, int? pedido);
+        /// <summary>Sugerencia 1552: los incidentados (3) de la empresa, sin filtro de fecha (como GET api/EnviosAgencias/Incidentados).</summary>
+        Task<List<EnvioAgenciaListadoDTO>> LeerIncidentadosAsync(string empresa);
         Task<Dictionary<int, short>> LeerEstadosAsync(IEnumerable<int> envios);
         void Anadir(EnviosAgencia envio);
         Task GuardarCambios();
@@ -348,7 +371,11 @@ namespace NestoAPI.Infraestructure.Agencias
         Task<ResultadoReenvio> AbonarAsync(int envioOrigen, string usuario);
         /// <summary>Null si no está la tabla.</summary>
         /// <param name="pedido">Sugerencia 1356 (19/11/26): solo los de ese pedido (Nesto, pestaña Entrega); null = todos, como siempre.</param>
-        Task<List<EnvioDevueltoDTO>> LeerDevueltosAsync(string empresa, int? pedido = null);
+        /// <param name="soloVuelven">Sugerencia 1552: solo los devueltos y los incidentados marcados «vuelve» (o cuya caja ya ha
+        /// vuelto); sin el script de «vuelve» se ignora (salen todos, como siempre).</param>
+        Task<List<EnvioDevueltoDTO>> LeerDevueltosAsync(string empresa, int? pedido = null, bool soloVuelven = false);
+        /// <summary>Sugerencia 1552: los incidentados de la empresa con su marca «vuelve» y lo apuntado para cuando llegue. Null sin la tabla de #699.</summary>
+        Task<List<EnvioDevueltoDTO>> LeerIncidentadosConDecisionAsync(string empresa);
     }
 
     /// <summary>
@@ -374,15 +401,18 @@ namespace NestoAPI.Infraestructure.Agencias
         private readonly RegistroPlazasAgencias plazas;
         private readonly Func<DateTime> hoy;
         private readonly IRepositorioEnviosHaVuelto haVuelto;
+        private readonly IRepositorioEnviosVuelven vuelven;
 
         /// <param name="haVuelto">NestoAPI#870: las marcas de «ha vuelto» (null = sin ellas, como antes).</param>
+        /// <param name="vuelven">Sugerencia 1552: las marcas «vuelve» de los incidentados (null = sin ellas, como antes).</param>
         public ServicioReenviosEnvio(IDatosReenviosEnvio datos, RegistroPlazasAgencias plazas, Func<DateTime> hoy = null,
-            IRepositorioEnviosHaVuelto haVuelto = null)
+            IRepositorioEnviosHaVuelto haVuelto = null, IRepositorioEnviosVuelven vuelven = null)
         {
             this.datos = datos ?? throw new ArgumentNullException(nameof(datos));
             this.plazas = plazas ?? throw new ArgumentNullException(nameof(plazas));
             this.hoy = hoy ?? (() => DateTime.Today);
             this.haVuelto = haVuelto;
+            this.vuelven = vuelven;
         }
 
         /// <summary>
@@ -634,20 +664,42 @@ namespace NestoAPI.Infraestructure.Agencias
             });
         }
 
-        public async Task<List<EnvioDevueltoDTO>> LeerDevueltosAsync(string empresa, int? pedido = null)
+        public async Task<List<EnvioDevueltoDTO>> LeerDevueltosAsync(string empresa, int? pedido = null, bool soloVuelven = false)
         {
             if (!datos.Reenvios.TablaDisponible())
             {
                 return null;
             }
             List<EnvioAgenciaListadoDTO> envios = await datos.LeerDevueltosEIncidentadosAsync(empresa, hoy().Date.AddDays(-DIAS_LISTADO), pedido);
+            List<EnvioDevueltoDTO> lista = await ConDecisiones(envios);
+            // Sugerencia 1552: sin el script de «vuelve» nadie puede marcar, así que no se esconde nada (como siempre).
+            bool hayMarcas = vuelven != null && vuelven.TablaDisponible();
+            return soloVuelven && hayMarcas ? lista.Where(ReglasVuelve.SaleEnDevueltos).ToList() : lista;
+        }
+
+        public async Task<List<EnvioDevueltoDTO>> LeerIncidentadosConDecisionAsync(string empresa)
+        {
+            if (!datos.Reenvios.TablaDisponible())
+            {
+                return null;
+            }
+            return await ConDecisiones(await datos.LeerIncidentadosAsync(empresa));
+        }
+
+        /// <summary>El listado con la decisión de #699, la marca de #870 y la marca «vuelve» (sugerencia 1552) de cada envío.</summary>
+        private async Task<List<EnvioDevueltoDTO>> ConDecisiones(List<EnvioAgenciaListadoDTO> envios)
+        {
+            envios = envios ?? new List<EnvioAgenciaListadoDTO>();
             Dictionary<int, RegistroReenvioEnvio> decisiones = await datos.Reenvios.LeerAsync(envios.Select(e => e.Numero));
             Dictionary<int, short> estadosNuevos = await datos.LeerEstadosAsync(
                 decisiones.Values.Where(d => d.EnvioNuevo.HasValue).Select(d => d.EnvioNuevo.Value));
             Dictionary<int, RegistroHaVuelto> vueltas = haVuelto != null && haVuelto.TablaDisponible()
                 ? await haVuelto.LeerAsync(envios.Select(e => e.Numero))
                 : null;
-            return Combinar(envios, decisiones, estadosNuevos, vueltas);
+            Dictionary<int, RegistroVuelve> marcasVuelve = vuelven != null && vuelven.TablaDisponible()
+                ? await vuelven.LeerAsync(envios.Select(e => e.Numero))
+                : null;
+            return Combinar(envios, decisiones, estadosNuevos, vueltas, marcasVuelve);
         }
 
         internal static List<EnvioDevueltoDTO> Combinar(IEnumerable<EnvioAgenciaListadoDTO> envios,
@@ -657,6 +709,12 @@ namespace NestoAPI.Infraestructure.Agencias
         /// <param name="vueltas">NestoAPI#870: las marcas de «ha vuelto» por envío (null = sin la tabla: nada esperando la caja).</param>
         internal static List<EnvioDevueltoDTO> Combinar(IEnumerable<EnvioAgenciaListadoDTO> envios,
             IDictionary<int, RegistroReenvioEnvio> decisiones, IDictionary<int, short> estadosNuevos, IDictionary<int, RegistroHaVuelto> vueltas)
+            => Combinar(envios, decisiones, estadosNuevos, vueltas, null);
+
+        /// <param name="marcasVuelve">Sugerencia 1552: las marcas «vuelve» por envío (null = sin la tabla: ninguno marcado).</param>
+        internal static List<EnvioDevueltoDTO> Combinar(IEnumerable<EnvioAgenciaListadoDTO> envios,
+            IDictionary<int, RegistroReenvioEnvio> decisiones, IDictionary<int, short> estadosNuevos, IDictionary<int, RegistroHaVuelto> vueltas,
+            IDictionary<int, RegistroVuelve> marcasVuelve)
         {
             var resultado = new List<EnvioDevueltoDTO>();
             foreach (EnvioAgenciaListadoDTO e in envios ?? Enumerable.Empty<EnvioAgenciaListadoDTO>())
@@ -691,6 +749,12 @@ namespace NestoAPI.Infraestructure.Agencias
                     }
                     d.ReenvioEsperandoCaja = !d.HaVuelto && d.Decision == DecisionesReenvio.REENVIAR && d.EnvioNuevo.HasValue
                         && d.EstadoEnvioNuevo.HasValue && d.EstadoEnvioNuevo.Value < Constantes.Agencias.ESTADO_TRAMITADO;
+                }
+                if (marcasVuelve != null && marcasVuelve.TryGetValue(e.Numero, out RegistroVuelve marca))
+                {
+                    d.Vuelve = true;
+                    d.FechaVuelve = marca.Fecha;
+                    d.UsuarioVuelve = marca.Usuario?.Trim();
                 }
                 resultado.Add(d);
             }
@@ -873,6 +937,12 @@ namespace NestoAPI.Infraestructure.Agencias
             }
             return await EnviosAgenciasController.ProyectarListado(consulta).ToListAsync();
         }
+
+        public Task<List<EnvioAgenciaListadoDTO>> LeerIncidentadosAsync(string empresa)
+            => EnviosAgenciasController.ProyectarListado(db.EnviosAgencias
+                .Where(e => e.Empresa == empresa && e.Estado == Constantes.Agencias.ESTADO_INCIDENTADO)
+                .OrderByDescending(e => e.Fecha))
+                .ToListAsync();
 
         public async Task<Dictionary<int, short>> LeerEstadosAsync(IEnumerable<int> envios)
         {

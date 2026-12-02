@@ -2786,7 +2786,7 @@ namespace NestoAPI.Controllers
         internal IServicioReenviosEnvio ServicioReenvios
         {
             get => servicioReenvios ?? (servicioReenvios = new ServicioReenviosEnvio(new DatosReenviosEnvioEF(db), PlazasAgencias,
-                haVuelto: new RepositorioEnviosHaVuelto(db))
+                haVuelto: new RepositorioEnviosHaVuelto(db), vuelven: new RepositorioEnviosVuelven(db))
             {
                 // Incidencia 1328: el reenvío lleva lo mismo que el original
                 CopiarPickings = (origen, nuevo, usuario) => PickingsEnvio.CopiarAsync(origen, nuevo, usuario)
@@ -2798,12 +2798,14 @@ namespace NestoAPI.Controllers
         /// NestoAPI#699: los envíos DEVUELTOS (4) e INCIDENTADOS (3) de los últimos 60 días con la decisión de cada uno:
         /// SinDecidir (primero), Reenviar (con el envío nuevo y si ya tiene etiqueta) o Abonar. Pestaña Devueltos de Agencias.
         /// 400 si falta el script de la tabla. Sugerencia 1356 (19/11/26): con <paramref name="pedido"/>, solo los de ese pedido (la
-        /// pestaña Entrega del pedido en Nesto); sin él, como siempre.
+        /// pestaña Entrega del pedido en Nesto); sin él, como siempre. Sugerencia 1552 (02/12/26): con <paramref name="soloVuelven"/>,
+        /// solo los devueltos y los incidentados marcados «vuelve» (o cuya caja ya ha vuelto) (<see cref="ReglasVuelve.SaleEnDevueltos(EnvioDevueltoDTO)"/>);
+        /// sin el script Issue1552 se ignora. Sin él (false), como siempre.
         /// </summary>
         [HttpGet]
         [Route("api/EnviosAgencias/Devueltos")]
         [ResponseType(typeof(List<EnvioDevueltoDTO>))]
-        public async Task<IHttpActionResult> GetEnviosDevueltos(string empresa, int? pedido = null)
+        public async Task<IHttpActionResult> GetEnviosDevueltos(string empresa, int? pedido = null, bool soloVuelven = false)
         {
             if (ValidadorAccesoCliente.EsClienteTienda(User))
             {
@@ -2813,12 +2815,108 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest("Indique la empresa.");
             }
-            List<EnvioDevueltoDTO> envios = await ServicioReenvios.LeerDevueltosAsync(empresa.Trim(), pedido);
+            List<EnvioDevueltoDTO> envios = await ServicioReenvios.LeerDevueltosAsync(empresa.Trim(), pedido, soloVuelven);
             if (envios == null)
             {
                 return BadRequest(ServicioReenviosEnvio.MENSAJE_SIN_TABLA);
             }
             return Ok(envios);
+        }
+
+        /// <summary>
+        /// Sugerencia 1552 (02/12/26): para la pestaña Incidentados de Agencias: cada incidentado (estado 3, sin filtro de fecha, como
+        /// GET api/EnviosAgencias/Incidentados) con su marca «vuelve» y lo apuntado para cuando llegue (Decision, EnvioNuevo,
+        /// UsuarioDecision, FechaDecision…), con la misma forma que una fila de Devueltos. 400 si falta el script de #699.
+        /// </summary>
+        [HttpGet]
+        [Route("api/EnviosAgencias/Incidentados/Decisiones")]
+        [ResponseType(typeof(List<EnvioDevueltoDTO>))]
+        public async Task<IHttpActionResult> GetIncidentadosConDecision(string empresa)
+        {
+            if (ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return SoloInterno();
+            }
+            if (string.IsNullOrWhiteSpace(empresa))
+            {
+                return BadRequest("Indique la empresa.");
+            }
+            List<EnvioDevueltoDTO> envios = await ServicioReenvios.LeerIncidentadosConDecisionAsync(empresa.Trim());
+            if (envios == null)
+            {
+                return BadRequest(ServicioReenviosEnvio.MENSAJE_SIN_TABLA);
+            }
+            return Ok(envios);
+        }
+
+        private IServicioEnviosVuelven servicioVuelven;
+
+        /// <summary>Sugerencia 1552: la marca «vuelve» (perezoso e inyectable para los tests).</summary>
+        internal IServicioEnviosVuelven ServicioVuelven
+        {
+            get => servicioVuelven ?? (servicioVuelven = new ServicioEnviosVuelven(new DatosEnviosVuelvenEF(db)));
+            set => servicioVuelven = value;
+        }
+
+        /// <summary>
+        /// Sugerencia 1552 (Aida, Carlos 02/12/26): Logística sabe que un envío INCIDENTADO vuelve (la agencia lo trae): lo marca y
+        /// sale en Agencias › Devueltos (con soloVuelven) sin esperar a que la agencia lo ponga en devuelto. Idempotente (repetir
+        /// devuelve la marca original con SinCambios). Lo que se haga al llegar se apunta con Reenviar o Abonar. 403 si no puede
+        /// decidir sobre el envío, 404 si no existe, 409 NO_INCIDENTADO / YA_DEVUELTO, 503 sin el script.
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/EnviosAgencias/{id:int}/Vuelve")]
+        [ResponseType(typeof(EnvioVuelveDTO))]
+        public async Task<IHttpActionResult> MarcarVuelve(int id)
+        {
+            if (ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return SoloInterno();
+            }
+            if (await SinPermisoParaDecidirDevuelto(id, PermisosDevueltos.MENSAJE_VUELVE) is IHttpActionResult prohibido)
+            {
+                return prohibido;
+            }
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
+            return RespuestaVuelve(await ServicioVuelven.MarcarAsync(id, usuario));
+        }
+
+        /// <summary>
+        /// Sugerencia 1552: quita la marca «vuelve» (se marcó por error o la agencia lo vuelve a intentar). Deja rastro en la historia
+        /// del envío; lo apuntado para cuando llegue no se toca. Idempotente (SinCambios si no estaba marcado). 403, 404 y 503 como al marcar.
+        /// </summary>
+        [HttpDelete]
+        [Authorize]
+        [Route("api/EnviosAgencias/{id:int}/Vuelve")]
+        [ResponseType(typeof(EnvioVuelveDTO))]
+        public async Task<IHttpActionResult> DesmarcarVuelve(int id)
+        {
+            if (ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return SoloInterno();
+            }
+            if (await SinPermisoParaDecidirDevuelto(id, PermisosDevueltos.MENSAJE_VUELVE) is IHttpActionResult prohibido)
+            {
+                return prohibido;
+            }
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
+            return RespuestaVuelve(await ServicioVuelven.DesmarcarAsync(id, usuario));
+        }
+
+        private IHttpActionResult RespuestaVuelve(ResultadoVuelve resultado)
+        {
+            switch (resultado.Tipo)
+            {
+                case TipoResultadoVuelve.Correcto:
+                    return Ok(resultado.Envio);
+                case TipoResultadoVuelve.NoEncontrado:
+                    return Content(HttpStatusCode.NotFound, new { Message = resultado.Mensaje });
+                case TipoResultadoVuelve.Conflicto:
+                    return Content(HttpStatusCode.Conflict, new { Message = resultado.Mensaje, Codigo = resultado.Codigo });
+                default:
+                    return Content(HttpStatusCode.ServiceUnavailable, new { Message = resultado.Mensaje });
+            }
         }
 
         /// <summary>
@@ -2860,7 +2958,7 @@ namespace NestoAPI.Controllers
             {
                 return SoloInterno();
             }
-            if (await SinPermisoParaDecidirDevuelto(id, soloAbonar: true) is IHttpActionResult prohibido)
+            if (await SinPermisoParaDecidirDevuelto(id) is IHttpActionResult prohibido)
             {
                 return prohibido;
             }
@@ -2886,13 +2984,13 @@ namespace NestoAPI.Controllers
         }
 
         /// <summary>
-        /// Carlos 19/11/26: Reenviar y Abonar los deciden quien hizo el pedido, su vendedor, Almacén, Dirección e Informática (no
-        /// Administración). Null si puede; 403 de usted si no. Envío que no existe: null (el servicio dará su 404).
+        /// Reenviar, Abonar y «vuelve» los deciden quien hizo el pedido, su vendedor, Almacén, Dirección, Informática y Administración
+        /// (Logística; sugerencia 1552, 02/12/26) (<see cref="PermisosDevueltos"/>). Null si puede; 403 de usted si no. Envío que no
+        /// existe: null (el servicio dará su 404).
         /// </summary>
-        private async Task<IHttpActionResult> SinPermisoParaDecidirDevuelto(int id, bool soloAbonar = false)
+        private async Task<IHttpActionResult> SinPermisoParaDecidirDevuelto(int id, string mensaje = PermisosDevueltos.MENSAJE_DECIDIR)
         {
-            // Incidencia 1431 (Aida, Carlos 24/11/26): «No lo quiere: abonar» también Administración (avisa a la agencia de que vuelva)
-            if (PermisosDevueltos.EsDeLosGruposQueDeciden(User) || (soloAbonar && PermisosDevueltos.PuedeMarcarAbonar(User)))
+            if (PermisosDevueltos.EsDeLosGruposQueDeciden(User))
             {
                 return null;
             }
@@ -2903,7 +3001,7 @@ namespace NestoAPI.Controllers
             }
             return PermisosDevueltos.PuedeDecidir(User, comerciales)
                 ? null
-                : Content(HttpStatusCode.Forbidden, new { Message = PermisosDevueltos.MENSAJE_DECIDIR });
+                : Content(HttpStatusCode.Forbidden, new { Message = mensaje });
         }
 
         /// <summary>403 para un token de cliente de la tienda online en los endpoints de Devueltos (datos de otros clientes).</summary>
