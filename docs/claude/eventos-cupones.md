@@ -195,6 +195,23 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `RoundingHelper`); si el céntimo de al lado da la señal exacta, ese. 50 € → 41,32 + 8,68 = 50,00; 60 € → 49,59 + 10,41 = 60,00; con RE, 100 € →
   79,24 + 16,64 + 4,12 = 100,00. **100 € al 21 % no cuadra con ninguna base** (82,64 + 17,35 = 99,99; 82,65 + 17,36 = 100,01): sale 99,99 (el mismo
   céntimo que ya descuenta el cupón: su línea es −82,64) y tras liquidar queda −0,01 € a favor de la clienta en la rectificativa. El ensayo lo dice.
+  Con RE, 60 € tampoco cuadra (47,54 → 59,99; 47,55 → 60,01).
+- **¿Los 100,00 € exactos con más decimales en el precio? NO (investigado 02/12/26; código sin cambiar)**. Cómo se calcula el IVA en cada eslabón:
+  línea (`GestorPedidosVenta.CalcularImportesLinea` y el auto-fix `ServicioFacturas.RecalcularLineasPedido`, que se ejecuta SIEMPRE antes de
+  `prdCrearFacturaVta`): Precio a 4 decimales, Bruto = Cantidad × Precio, **Base = ROUND(Bruto, 2) − ImporteDto** (#242: si no, descuadra el
+  asiento, cuya cuenta 700 es SUM(ROUND(Bruto, 2))), ImporteIVA = Base × % sin redondear (no se usa para el total). Factura
+  (`prdCrearFacturaVta`, texto en `Scripts/OneShot_20261009_prdCrearFacturaVta_Estado95Nuevos.sql`): por cada (cuenta IVA, % IVA, % RE),
+  IVA = ROUND(SUM(Base) × % / 100, 2), RE igual, y el efecto/430 = ROUND(SUM(Base), 2) + IVA + RE; el total de las líneas solo se mira con
+  tolerancia de 0,02 €. PDF (`GestorFacturas`) y Verifactu (`MapeadorFacturaVerifactu`): ROUND(SUM(ImporteIVA de las líneas), 2) por tipo = lo
+  mismo. Así que el total depende SOLO de la suma de bases por tipo, y con bases de céntimos B + ROUND(0,21 B) nunca da 100,00 (haría falta
+  B entre 82,6405 y 82,6487). No hay «precio IVA incluido» (IVA = total − base) en ningún eslabón; `EsPrecioPublicoFinal` es solo de portes e
+  importe mínimo. Además una factura con 82,64 de base y 17,36 de IVA al 21 % NO es correcta (82,64 × 21 % = 17,35). El canje del cupón en un
+  pedido con más productos al 21 % no tiene «total de línea»: lo que quita al total es −99,99 o −100,00 según el resto de la base de ese tipo,
+  y ninguna base fija lo garantiza (ni eligiéndola pedido a pedido: en el 21 % de los casos ni 82,64 ni 82,65 dan −100,00). PrestaShop (`cart_rules`, reduction_tax = 1)
+  enseña −100,00. Opciones (pendiente de Carlos): (1) dejarlo así y que el céntimo lo regularice Administración; (2) **recomendada**: regularizar
+  el céntimo del extracto en el mismo paso, como `ToleranciaRedondeoCobro` (#824: 65900004 / 75900004), sin tocar facturas ni SP; (3) base
+  82,65 → 100,01 (la clienta paga un céntimo de más); (4) línea de 0,01 € exenta «redondeo» (apaño fiscal, no); (5) base a 4 decimales o IVA
+  forzado en la línea: lo revierte el auto-fix, exige tocar el SP y da una factura con la cuota mal calculada (no).
 - Lista de inscripciones (del evento y del cliente, aditivo): `CursoPasadoACupon`, `FacturaRectificativaCursoACupon`, `FacturaCuponCursoACupon` y
   `PuedePasarCursoACupon` (permiso + curso Facturado + con cupón + factura sin corregir + sin hacer; la corrección se mira por factura entera).
   UNA consulta (`LectorCursoACupon.LeerMarcas`); sin la tabla o si falla, sin marcas y la lista sale igual. Gemela Nesto: el botón.

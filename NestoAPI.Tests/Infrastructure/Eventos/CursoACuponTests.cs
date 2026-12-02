@@ -160,6 +160,45 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
         }
 
         [TestMethod]
+        public void FacturaCupon_150Euros_CuadraAlCentimo()
+        {
+            CalculoFacturaCupon c = ReglasCursoACupon.FacturaCupon(150m, new PorcentajesIvaCupon { Iva = 21 });
+            Assert.AreEqual(123.97m, c.Base);
+            Assert.AreEqual(26.03m, c.Iva);
+            Assert.AreEqual(150.00m, c.Total);
+        }
+
+        /// <summary>
+        /// Carlos 02/12/26 («¿metiendo más decimales en el precio se ajustarían la base y el total?»): NO. La factura (prdCrearFacturaVta,
+        /// el PDF y Verifactu) totaliza ROUND(Σbase, 2) + ROUND(Σbase × 21 %, 2) y la base de cada línea es ROUND(Bruto, 2) − ImporteDto
+        /// (también el auto-fix de ServicioFacturas antes del SP): con el precio que sea, la base es de céntimos y ninguna da 100,00.
+        /// </summary>
+        [TestMethod]
+        public void FacturaCupon_100EurosAl21_NingunaBaseDeCentimosDaElTotalExacto()
+        {
+            for (decimal b = 82.50m; b <= 82.80m; b += 0.01m)
+            {
+                decimal total = b + RoundingHelper.DosDecimalesRound(b * 0.21m);
+                Assert.AreNotEqual(100.00m, total, $"base {b}");
+            }
+            // Con 4 decimales en el precio la base sigue siendo la misma: ROUND(82,6446, 2) = 82,64
+            Assert.AreEqual(82.64m, RoundingHelper.DosDecimalesRound(ReglasCupon.PrecioLinea(100m)));
+        }
+
+        [TestMethod]
+        public void FacturaCupon_ConRecargo_50Y150Cuadran_60NoCuadraConNingunaBase()
+        {
+            var re = new PorcentajesIvaCupon { Iva = 21, RecargoEquivalencia = 5.2m };
+            Assert.AreEqual(50.00m, ReglasCursoACupon.FacturaCupon(50m, re).Total);   // 39,62 + 8,32 + 2,06
+            Assert.AreEqual(150.00m, ReglasCursoACupon.FacturaCupon(150m, re).Total); // 118,86 + 24,96 + 6,18
+            // 47,54 → 59,99; 47,55 → 60,01; 47,53 → 59,98: la del cupón y un céntimo a favor de la clienta
+            CalculoFacturaCupon c60 = ReglasCursoACupon.FacturaCupon(60m, re);
+            Assert.AreEqual(47.54m, c60.Base);
+            Assert.AreEqual(59.99m, c60.Total);
+            Assert.AreEqual(-0.01m, c60.Diferencia);
+        }
+
+        [TestMethod]
         public void FacturaCupon_ConRecargoDeEquivalencia_100Euros_Cuadra()
         {
             CalculoFacturaCupon c = ReglasCursoACupon.FacturaCupon(100m, new PorcentajesIvaCupon { Iva = 21, RecargoEquivalencia = 5.2m });
