@@ -323,6 +323,8 @@ COMMIT TRANSACTION;";
                 NumeroFactura = f.Numero,
                 InvertirCantidades = true,
                 CrearAlbaranYFactura = true,
+                // Carlos 02/12/26: aunque el cliente sea de fin de mes, la rectificativa sale hoy (como la factura del cupón); la ficha no se toca
+                ForzarPeriodoNormal = true,
                 MantenerCondicionesOriginales = true,
                 UsarVendedorFacturaOriginal = true,
                 Comentarios = ReglasCursoACupon.MarcaPedido(d.Inscripcion.Id) +

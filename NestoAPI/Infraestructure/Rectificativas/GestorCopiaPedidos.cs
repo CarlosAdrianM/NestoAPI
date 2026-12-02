@@ -650,7 +650,8 @@ namespace NestoAPI.Infraestructure.Rectificativas
                 Vendedor = request.UsarVendedorFacturaOriginal && pedidoOriginal != null
                     ? pedidoOriginal.Vendedor
                     : clienteDb.Vendedor,
-                Periodo_Facturacion = clienteDb.PeriodoFacturación,
+                // Pasar el curso a cupón (02/12/26): sale al momento aunque la ficha sea de fin de mes (la ficha no se toca)
+                Periodo_Facturacion = request.ForzarPeriodoNormal ? Constantes.Pedidos.PERIODO_FACTURACION_NORMAL : clienteDb.PeriodoFacturación,
                 Ruta = clienteDb.Ruta,
                 Serie = SerieParaPedidoNuevo(request, pedidoOriginal, serieFacturaRectificada),
                 CCC = clienteDb.CCC,

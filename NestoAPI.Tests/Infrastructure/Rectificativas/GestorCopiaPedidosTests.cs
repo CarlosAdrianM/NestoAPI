@@ -1289,7 +1289,7 @@ namespace NestoAPI.Tests.Infrastructure.Rectificativas
         }
 
         private static EscenarioCopia CrearEscenarioFacturaDevuelta(bool conReembolso = false, List<LinPedidoVta> lineasFactura = null,
-            List<LinFacturaVtaRectificacion> rectificaciones = null)
+            List<LinFacturaVtaRectificacion> rectificaciones = null, string periodoFicha = "NRM")
         {
             var e = new EscenarioCopia
             {
@@ -1323,7 +1323,7 @@ namespace NestoAPI.Tests.Infrastructure.Rectificativas
             }
             A.CallTo(() => e.Db.LinPedidoVtas).Returns(FakeDbSet(lineasOriginales, e.LineasNuevas));
 
-            var cliente = new Cliente { Empresa = "1", Nº_Cliente = "15234", Contacto = "2", IVA = "G21", Vendedor = "FICHA", CCC = "9", Ruta = "FW", PeriodoFacturación = "NRM" };
+            var cliente = new Cliente { Empresa = "1", Nº_Cliente = "15234", Contacto = "2", IVA = "G21", Vendedor = "FICHA", CCC = "9", Ruta = "FW", PeriodoFacturación = periodoFicha };
             var clientes = FakeDbSet(new[] { cliente }, null);
             A.CallTo(() => clientes.Include(A<string>._)).Returns(clientes);
             A.CallTo(() => e.Db.Clientes).Returns(clientes);
@@ -1648,6 +1648,40 @@ namespace NestoAPI.Tests.Infrastructure.Rectificativas
                 .MustHaveHappenedOnceExactly();
             // La línea de la factura original no se toca
             Assert.AreEqual((short)5, FacturaDeCincoAlbaranes()[0].Cantidad);
+        }
+
+        // Pasar el curso a cupón (Carlos 02/12/26): la rectificativa sale hoy aunque la ficha sea de fin de mes, sin tocar la ficha
+        [TestMethod]
+        public async Task Rectificativa_ForzarPeriodoNormal_ClienteDeFinDeMes_ElPedidoVaConPeriodoNormal()
+        {
+            var e = CrearEscenarioFacturaDevuelta(lineasFactura: FacturaDeCincoAlbaranes(), periodoFicha: Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES);
+            CopiarFacturaRequest request = RequestParcial(true, false, lineas: new List<LineaACopiarDTO> { new LineaACopiarDTO { NumeroOrden = 1, Cantidad = 2 } });
+            request.ForzarPeriodoNormal = true;
+
+            CopiarFacturaResponse respuesta = await e.Gestor().CopiarFactura(request, "Carlos");
+
+            Assert.IsTrue(respuesta.Exitoso, respuesta.Mensaje);
+            Assert.AreEqual(Constantes.Pedidos.PERIODO_FACTURACION_NORMAL, e.Cabecera(PEDIDO_ABONO).Periodo_Facturacion);
+        }
+
+        [TestMethod]
+        public async Task Rectificativa_SinForzar_ClienteDeFinDeMes_ElPedidoLlevaElPeriodoDeLaFicha()
+        {
+            var e = CrearEscenarioFacturaDevuelta(lineasFactura: FacturaDeCincoAlbaranes(), periodoFicha: Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES);
+
+            CopiarFacturaResponse respuesta = await e.Gestor().CopiarFactura(
+                RequestParcial(true, false, lineas: new List<LineaACopiarDTO> { new LineaACopiarDTO { NumeroOrden = 1, Cantidad = 2 } }), "Carlos");
+
+            Assert.IsTrue(respuesta.Exitoso, respuesta.Mensaje);
+            Assert.AreEqual(Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES, e.Cabecera(PEDIDO_ABONO).Periodo_Facturacion, "lo de siempre");
+        }
+
+        [TestMethod]
+        public void CopiarFacturaRequest_ForzarPeriodoNormal_NoLlegaPorElJson()
+        {
+            CopiarFacturaRequest request = Newtonsoft.Json.JsonConvert.DeserializeObject<CopiarFacturaRequest>(
+                "{\"Empresa\":\"1\",\"ForzarPeriodoNormal\":true,\"forzarPeriodoNormal\":true}");
+            Assert.IsFalse(request.ForzarPeriodoNormal, "solo lo pone la API (pasar el curso a cupón)");
         }
 
         [TestMethod]

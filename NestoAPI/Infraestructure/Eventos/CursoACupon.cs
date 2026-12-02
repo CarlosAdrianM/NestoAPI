@@ -198,6 +198,10 @@ namespace NestoAPI.Infraestructure.Eventos
         public CuponCursoACuponDTO Cupon { get; set; }
         /// <summary>«El curso deja de facturarse exento y pasa a llevar IVA: Nueva Visión ingresa X € de IVA que antes no ingresaba.»</summary>
         public string Aviso { get; set; }
+        /// <summary>
+        /// Carlos 02/12/26: «El cliente factura a fin de mes: estas dos facturas saldrán hoy.» Null si la ficha es de periodo normal.
+        /// </summary>
+        public string AvisoFinDeMes { get; set; }
         public string Mensaje { get; set; }
     }
 
@@ -227,7 +231,6 @@ namespace NestoAPI.Infraestructure.Eventos
         public const string ERROR_YA_CORREGIDA = "CURSO_A_CUPON_FACTURA_YA_CORREGIDA";
         public const string ERROR_IMPORTES = "CURSO_A_CUPON_IMPORTES_DISTINTOS";
         public const string ERROR_SIN_IVA = "CURSO_A_CUPON_CLIENTE_SIN_IVA";
-        public const string ERROR_FIN_DE_MES = "CURSO_A_CUPON_FIN_DE_MES";
         public const string ERROR_OCUPADA = "CURSO_A_CUPON_OCUPADA";
         public const string ERROR_A_MEDIAS = "CURSO_A_CUPON_RECTIFICATIVA_A_MEDIAS";
         public const string ERROR_FALLO = "CURSO_A_CUPON_ERROR";
@@ -296,13 +299,19 @@ namespace NestoAPI.Infraestructure.Eventos
                 return Conflicto(ERROR_SIN_IVA, $"El cliente {d.FacturaCurso.Cliente?.Trim()} no lleva IVA en la ficha: la factura del cupón no " +
                     "llevaría IVA y no tendría nada que desgravarse.");
             }
-            if (!empezada && d.Ficha.PeriodoFacturacion?.Trim() == Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES)
-            {
-                return Conflicto(ERROR_FIN_DE_MES, $"El cliente {d.FacturaCurso.Cliente?.Trim()} factura a fin de mes: la rectificativa del curso " +
-                    "no saldría al momento. Cámbiele el periodo de facturación a normal y vuelva a intentarlo, o hágalo a mano.");
-            }
+            // Carlos 02/12/26: el cliente de fin de mes YA NO se rechaza. Las dos facturas (la rectificativa por CopiarFacturaRequest.
+            // ForzarPeriodoNormal y la del cupón, creada con periodo normal) salen hoy; la ficha no se toca. Ver AvisoFinDeMes.
             return null;
         }
+
+        public const string AVISO_FIN_DE_MES = "El cliente factura a fin de mes: estas dos facturas saldrán hoy.";
+
+        /// <summary>
+        /// Carlos 02/12/26: con el cliente de fin de mes se hace igual (la rectificativa y la factura del cupón con periodo normal, sin
+        /// cambiar la ficha); el ensayo lo avisa. Null si la ficha factura con periodo normal.
+        /// </summary>
+        public static string AvisoFinDeMes(FichaCursoACupon ficha) =>
+            ficha?.PeriodoFacturacion?.Trim() == Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES ? AVISO_FIN_DE_MES : null;
 
         /// <summary>
         /// La factura del cupón: la base con la que el cupón se descuenta hoy (<see cref="ReglasCupon.PrecioLinea(decimal, PorcentajesIvaCupon)"/>,
@@ -814,7 +823,8 @@ namespace NestoAPI.Infraestructure.Eventos
                     Texto = ReglasCursoACupon.TextoExtracto(senal, c, estadoLiquidacion, fila?.FacturaRectificativa, fila?.FacturaCupon)
                 },
                 Cupon = ReglasCursoACupon.Cupon(cupon, hoy),
-                Aviso = ReglasCursoACupon.Aviso(c)
+                Aviso = ReglasCursoACupon.Aviso(c),
+                AvisoFinDeMes = yaHecho ? null : ReglasCursoACupon.AvisoFinDeMes(d.Ficha)
             };
             resultado.Mensaje = yaHecho
                 ? $"Ya estaba hecho: rectificativa {fila?.FacturaRectificativa?.Trim()} y factura del cupón {fila?.FacturaCupon?.Trim()}. No se ha repetido nada."
@@ -822,7 +832,9 @@ namespace NestoAPI.Infraestructure.Eventos
                     ? $"Ensayo: se abonaría la factura {f?.Numero?.Trim()} del curso ({ReglasCursoACupon.Euros(f?.Importe ?? 0)} €, exenta) con una " +
                       $"rectificativa {resultado.Rectificativa.Serie} y se facturaría el cupón en NV por {ReglasCursoACupon.Euros(c.Base)} € + " +
                       $"{ReglasCursoACupon.Euros(c.Iva)} € de IVA{(c.Recargo != 0 ? " + " + ReglasCursoACupon.Euros(c.Recargo) + " € de recargo" : "")} " +
-                      $"= {ReglasCursoACupon.Euros(c.Total)} €. No se ha hecho nada."
+                      $"= {ReglasCursoACupon.Euros(c.Total)} €." +
+                      (resultado.AvisoFinDeMes != null ? " " + resultado.AvisoFinDeMes : string.Empty) +
+                      " No se ha hecho nada."
                     : $"Hecho: rectificativa {fila?.FacturaRectificativa?.Trim()} y factura del cupón {fila?.FacturaCupon?.Trim()}.";
             return resultado;
         }

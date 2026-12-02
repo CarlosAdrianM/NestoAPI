@@ -177,8 +177,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   403 `CURSO_A_CUPON_SIN_PERMISO`. 404 sin inscripción. 409 (`MotivoNoProcede`, ensayo incluido): `SIN_FACTURA` (EventosInscripcionesCurso no
   Facturada), `SIN_CUPON` (no reembolsable, gratuita), `CUPON_NO_VALE` (anulado o caducado: ya no tiene el cupón), `FACTURA_YA_CORREGIDA`
   (LinFacturaVtaRectificacion o RectificativaPendiente; en la factura de la plantilla #691, por SU línea), `IMPORTES_DISTINTOS` (curso ≠ cupón),
-  `CLIENTE_SIN_IVA`, `FIN_DE_MES` (la rectificativa por CopiarFactura toma el periodo de la ficha y no saldría al momento), `OCUPADA`,
-  `RECTIFICATIVA_A_MEDIAS`. 503 `CURSO_A_CUPON_SIN_SCRIPT` sin la tabla (nada cambia). Fallo de un paso: 400 `CURSO_A_CUPON_ERROR`.
+  `CLIENTE_SIN_IVA`, `OCUPADA`, `RECTIFICATIVA_A_MEDIAS`. 503 `CURSO_A_CUPON_SIN_SCRIPT` sin la tabla (nada cambia). Fallo de un paso: 400 `CURSO_A_CUPON_ERROR`.
 - Pasos (patrón de reintentos seguros de la facturación del curso: `prdCrearFacturaVta` abre su transacción y Verifactu va por HTTP, así que NO
   hay una transacción común; nada se encola ni abre otra conexión dentro de una): candado en `dbo.EventosCursoACupon` (`Scripts/EventosCursoACupon.sql`)
   → 1) rectificativa por `GestorCopiaPedidos.CopiarFactura` (InvertirCantidades, albarán y factura, serie RC, vinculaciones, datos fiscales de la
@@ -199,3 +198,9 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Lista de inscripciones (del evento y del cliente, aditivo): `CursoPasadoACupon`, `FacturaRectificativaCursoACupon`, `FacturaCuponCursoACupon` y
   `PuedePasarCursoACupon` (permiso + curso Facturado + cupón vivo + factura sin corregir + sin hacer; la corrección se mira por factura entera).
   UNA consulta (`LectorCursoACupon.LeerMarcas`); sin la tabla o si falla, sin marcas y la lista sale igual. Gemela Nesto: el botón.
+- **Cliente de fin de mes: se permite, con periodo normal (Carlos 02/12/26)**. Antes 409 `CURSO_A_CUPON_FIN_DE_MES` (quitado). Las dos facturas
+  salen hoy SIN cambiar la ficha: la del cupón ya se creaba con `Periodo_Facturacion = NRM` (como el pedido del curso, `CreadorPedidoCurso`); la
+  rectificativa, con `CopiarFacturaRequest.ForzarPeriodoNormal` (INTERNA: `internal`, no llega por el JSON del POST CopiarFactura; en
+  `GestorCopiaPedidos.CrearPedidoNuevo` pone NRM en vez del periodo de la ficha, y `ServicioFacturas.CrearFactura` ya no la deja «FDM»).
+  `ResultadoCursoACuponDTO.AvisoFinDeMes` (aditivo, null si la ficha es normal o ya estaba hecho): «El cliente factura a fin de mes: estas dos
+  facturas saldrán hoy.»; el ensayo lo repite en `Mensaje`.

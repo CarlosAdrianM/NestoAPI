@@ -143,6 +143,13 @@ namespace NestoAPI.Models.Rectificativas
         /// </summary>
         public List<int> LineasNoVendibles { get; set; }
 
+        /// <summary>
+        /// Pasar el curso a cupón (Carlos 02/12/26): el pedido nuevo va con periodo de facturación NORMAL aunque la ficha del cliente
+        /// sea de fin de mes, para que la rectificativa salga al momento (la ficha no se toca). INTERNA: no viene en el JSON del POST
+        /// api/PedidosVenta/CopiarFactura (Newtonsoft solo enlaza lo público); solo la pone <c>PasosCursoACupon.HacerRectificativa</c>.
+        /// </summary>
+        internal bool ForzarPeriodoNormal { get; set; }
+
         /// <summary>NestoAPI#899: se copia solo una parte de la factura.</summary>
         public bool HaySeleccion => (Albaranes != null && Albaranes.Count > 0) || (Lineas != null && Lineas.Count > 0);
     }

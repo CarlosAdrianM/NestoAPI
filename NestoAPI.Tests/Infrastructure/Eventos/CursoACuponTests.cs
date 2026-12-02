@@ -266,14 +266,65 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
         }
 
         [TestMethod]
-        public void MotivoNoProcede_ImportesDistintos_ClienteSinIva_FinDeMes()
+        public void MotivoNoProcede_ImportesDistintos_ClienteSinIva()
         {
             Assert.AreEqual(ReglasCursoACupon.ERROR_IMPORTES, ReglasCursoACupon.MotivoNoProcede(datos, Cupon(50m, EstadosCupon.ACTIVO), HOY).Context.ErrorCode);
             datos.Ficha.Iva = null;
             Assert.AreEqual(ReglasCursoACupon.ERROR_SIN_IVA, ReglasCursoACupon.MotivoNoProcede(datos, cupon, HOY).Context.ErrorCode);
-            datos.Ficha.Iva = "G21";
+        }
+
+        // ---------------- Cliente de fin de mes (Carlos 02/12/26: se permite, las dos facturas salen hoy) ----------------
+
+        [TestMethod]
+        public void MotivoNoProcede_ClienteDeFinDeMes_SePermite()
+        {
             datos.Ficha.PeriodoFacturacion = Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES;
-            Assert.AreEqual(ReglasCursoACupon.ERROR_FIN_DE_MES, ReglasCursoACupon.MotivoNoProcede(datos, cupon, HOY).Context.ErrorCode);
+            Assert.IsNull(ReglasCursoACupon.MotivoNoProcede(datos, cupon, HOY));
+        }
+
+        [TestMethod]
+        public void AvisoFinDeMes_SoloConLaFichaDeFinDeMes()
+        {
+            Assert.AreEqual("El cliente factura a fin de mes: estas dos facturas saldrán hoy.",
+                ReglasCursoACupon.AvisoFinDeMes(new FichaCursoACupon { PeriodoFacturacion = "FDM" }));
+            Assert.IsNull(ReglasCursoACupon.AvisoFinDeMes(new FichaCursoACupon { PeriodoFacturacion = "NRM" }));
+            Assert.IsNull(ReglasCursoACupon.AvisoFinDeMes(null));
+        }
+
+        [TestMethod]
+        public async Task Pasar_Ensayo_ClienteDeFinDeMes_AvisaQueLasDosFacturasSaldranHoy()
+        {
+            datos.Ficha.PeriodoFacturacion = Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES;
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, true, ALMACEN);
+
+            A.CallTo(pasos).MustNotHaveHappened();
+            Assert.AreEqual(ReglasCursoACupon.AVISO_FIN_DE_MES, r.AvisoFinDeMes);
+            StringAssert.Contains(r.Mensaje, "El cliente factura a fin de mes: estas dos facturas saldrán hoy.");
+            StringAssert.Contains(r.Mensaje, "No se ha hecho nada");
+        }
+
+        [TestMethod]
+        public async Task Pasar_Ensayo_ClienteNormal_SinAvisoDeFinDeMes()
+        {
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, true, ALMACEN);
+            Assert.IsNull(r.AvisoFinDeMes);
+            Assert.IsFalse(r.Mensaje.Contains("fin de mes"));
+        }
+
+        [TestMethod]
+        public async Task Pasar_DeVerdad_ClienteDeFinDeMes_HaceLaRectificativaYLaFacturaDelCupon()
+        {
+            datos.Ficha.PeriodoFacturacion = Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES;
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, false, ADMINISTRACION);
+
+            Assert.AreEqual(EstadosCursoACupon.HECHO, r.Estado);
+            Assert.AreEqual("RC2600010", r.Rectificativa.Numero);
+            Assert.AreEqual("NV2617001", r.FacturaCupon.Numero);
+            A.CallTo(() => pasos.HacerRectificativa(datos, A<string>._)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => pasos.Facturar("1", 940002, A<string>._)).MustHaveHappenedOnceExactly();
+            Assert.AreEqual("FDM", datos.Ficha.PeriodoFacturacion, "la ficha no se toca");
         }
 
         [TestMethod]
