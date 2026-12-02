@@ -26,7 +26,7 @@ namespace NestoAPI.Infraestructure.Clientes.Origenes
         public string Motivo { get; set; }
         /// <summary>El cliente creado o el que ya existía (null si no hay).</summary>
         public string Cliente { get; set; }
-        /// <summary>El vendedor de la zona (por el código postal) o el de la ficha que ya existía.</summary>
+        /// <summary>El de la ficha nueva (siempre <see cref="Constantes.Vendedores.VENDEDOR_LEADS"/>, 02/12/26) o el de la ficha que ya existía.</summary>
         public string Vendedor { get; set; }
     }
 
@@ -327,13 +327,20 @@ namespace NestoAPI.Infraestructure.Clientes.Origenes
                     }
                 }
             };
+            // Carlos 02/12/26 (lead 42197): toda ficha nueva de un lead nace con vendedor ASH, con o sin código postal; el CP solo da
+            // población, provincia y ruta. «Estos clientes no tienen peluquería»: sin la casilla y sin vendedor de peluquería (el alta
+            // no crea fila en VendedoresClienteGrupoProducto).
+            clienteCrear.VendedorEstetica = Constantes.Vendedores.VENDEDOR_LEADS;
+            clienteCrear.Peluqueria = false;
+            clienteCrear.VendedorPeluqueria = null;
+            fila.Vendedor = clienteCrear.VendedorEstetica;
             if (string.IsNullOrWhiteSpace(lead.CodigoPostal))
             {
                 return SinDatosDelCodigoPostal(clienteCrear, fila, AVISO_SIN_CP);
             }
             if (!LectorLeadsMeta.EsCodigoPostalValido(lead.CodigoPostal))
             {
-                return SinDatosDelCodigoPostal(clienteCrear, fila, $"El código postal «{lead.CodigoPostal}» no es válido: se da de alta sin código postal y queda al vendedor general.");
+                return SinDatosDelCodigoPostal(clienteCrear, fila, $"El código postal «{lead.CodigoPostal}» no es válido: se da de alta sin código postal.");
             }
             RespuestaDatosGeneralesClientes datos;
             try
@@ -342,26 +349,21 @@ namespace NestoAPI.Infraestructure.Clientes.Origenes
             }
             catch (CodigoPostalNoExisteException)
             {
-                return SinDatosDelCodigoPostal(clienteCrear, fila, $"El código postal {lead.CodigoPostal} no existe: se da de alta sin código postal y queda al vendedor general.");
+                return SinDatosDelCodigoPostal(clienteCrear, fila, $"El código postal {lead.CodigoPostal} no existe: se da de alta sin código postal.");
             }
             clienteCrear.CodigoPostal = datos?.CodigoPostal ?? lead.CodigoPostal;
             clienteCrear.Poblacion = datos?.Poblacion;
             clienteCrear.Provincia = datos?.Provincia;
             clienteCrear.Ruta = datos?.Ruta?.Trim();
-            clienteCrear.VendedorEstetica = string.IsNullOrWhiteSpace(datos?.VendedorEstetica) ? Constantes.Vendedores.VENDEDOR_GENERAL : datos.VendedorEstetica.Trim();
-            clienteCrear.VendedorPeluqueria = datos?.VendedorPeluqueria?.Trim();
-            fila.Vendedor = clienteCrear.VendedorEstetica;
             return clienteCrear;
         }
 
-        public const string AVISO_SIN_CP = "Sin código postal: queda al vendedor general.";
+        public const string AVISO_SIN_CP = "No trae código postal: se da de alta sin código postal.";
 
-        /// <summary>Sin CP (o con uno que no vale): sin población, provincia ni ruta, y al vendedor general. Se avisa en el motivo.</summary>
+        /// <summary>Sin CP (o con uno que no vale): sin población, provincia ni ruta (el vendedor, ASH como todos). Se avisa en el motivo.</summary>
         private static ClienteCrear SinDatosDelCodigoPostal(ClienteCrear clienteCrear, ResultadoLeadMetaDTO fila, string aviso)
         {
             clienteCrear.CodigoPostal = null;
-            clienteCrear.VendedorEstetica = Constantes.Vendedores.VENDEDOR_GENERAL;
-            fila.Vendedor = clienteCrear.VendedorEstetica;
             fila.Motivo = aviso;
             return clienteCrear;
         }

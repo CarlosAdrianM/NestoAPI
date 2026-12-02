@@ -426,7 +426,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
 
             Assert.AreEqual(ImportadorLeadsMeta.CODIGO_CREADO, resultado.Resultado.Leads.Single().Codigo);
             A.CallTo(() => alta.Crear(A<ClienteCrear>.That.Matches(c => c.Estado == Constantes.Clientes.Estados.PRIMERA_VISITA
-                && c.VendedorEstetica == "JE" && c.AplicacionAlta == ImportadorLeadsMeta.APLICACION_ALTA))).MustHaveHappenedOnceExactly();
+                && c.VendedorEstetica == Constantes.Vendedores.VENDEDOR_LEADS && c.Ruta == "AT" && c.AplicacionAlta == ImportadorLeadsMeta.APLICACION_ALTA))).MustHaveHappenedOnceExactly();
             A.CallTo(() => repositorio.PonerOrigenLead("1", "90001", ORIGEN, new DateTime(2026, 11, 9, 10, 30, 0), "1000000000000001", true, "LeadsMeta"))
                 .MustHaveHappenedOnceExactly();
             A.CallTo(() => alta.PublicarConOrigen("1", "90001", ORIGEN, new DateTime(2026, 11, 9, 10, 30, 0), true, "LeadsMeta")).MustHaveHappenedOnceExactly();

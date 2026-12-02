@@ -198,6 +198,21 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (`nesto_sync`) el origen solo viaja desde el importador de leads, así que los de canal no llegan.
 - Propuesto por usuario (dato, no código): ParametrosUsuario «OrigenClientePorDefecto» (empresa 1; fila del usuario o «(defecto)»,
   vacía = sin propuesta; no se crea fila al leer). `GET api/Clientes/Origenes` marca `PropuestoParaElUsuario`; Nesto lo preselecciona en el alta.
+- **Leads de Meta: la ficha nueva nace con vendedor ASH (Carlos 02/12/26, lead 42197 «S/V → MRM»)**: «Todos los clientes de LeadsMeta tienen que
+  crearse con vendedor ASH. Así el vendedor no recibe correo, no tiene que hacer nada.» `ImportadorLeadsMeta.PrepararAlta` (núcleo común del
+  fichero y de Graph, `ImportadorLeadsMetaGraph`) pone SIEMPRE `VendedorEstetica = Constantes.Vendedores.VENDEDOR_LEADS` («ASH», Alberto Sancho),
+  con CP válido, sin CP o con un CP que no existe; el CP sigue dando población, provincia y ruta. «Estos clientes no tienen peluquería»: nacen
+  con `Estetica` = true, `Peluqueria` = false y `VendedorPeluqueria` = null (el del CP ya no se copia), así que el alta no crea fila en
+  VendedoresClienteGrupoProducto (`GestorClientes.CrearCliente` solo la crea con Peluqueria). `trgClientesUpd` (según
+  `Scripts/Issue874_trgClientesUpd_Direccion2.sql`) solo rellena esa tabla desde VendedoresCodigoPostalGrupoProducto cuando CAMBIA el CP de
+  una ficha existente (join con `deleted`), no en el alta; si alguien corrige luego el CP de un lead, el disparador sí le pondrá el vendedor
+  de peluquería de ese CP. Sin CP el motivo ya no habla del vendedor
+  general («se da de alta sin código postal»). Los leads que YA eran clientes (parecido por teléfono/correo, repetidos, ya importados)
+  conservan su vendedor. Consecuencia: el aviso de lead nuevo, el recordatorio de `leads-sin-llamar`, las sugerencias de contacto (cartera
+  por `Clientes.Vendedor`) y el vendedor que viaja a Odoo pasan a ser los de Alberto para TODAS las provincias (fuera de Madrid, Toledo y
+  Guadalajara, el vendedor de la zona ya no se entera del lead nuevo; Dirección en copia solo en zona centro o, en el de 24 h, si ASH no tiene
+  jefe en EquiposVentas). Además, el disparador `trgClientesUpd` no manda el correo «Cambio de Vendedor» cuando el Usuario de la ficha es
+  «LeadsMeta» (`Scripts/OneShot_20261202_trgClientesUpd_SinCorreoLeadsMeta.sql`, lanzado el 02/12/26).
 
 ### Embudo de Odoo: bloque diario (11/11/26)
 - Job `embudo-bloque-diario` TODOS los días (también fines de semana y festivos, a propósito) a las 7:00 de Madrid

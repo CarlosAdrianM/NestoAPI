@@ -1363,6 +1363,12 @@ namespace NestoAPI.Models
             public const int ESTADO_VENDEDOR_PELUQUERIA = 4;
             public const int ESTADO_VENDEDOR_PARA_ANULAR = 99;
             public const string VENDEDOR_GENERAL = "NV";
+            /// <summary>
+            /// Carlos 02/12/26 (lead 42197): toda ficha NUEVA que da de alta el importador de leads de Meta (fichero y Graph) nace con
+            /// este vendedor de estética, Alberto Sancho (jefe de ventas), tenga o no código postal. Así el vendedor de la zona no
+            /// recibe el correo «Cambio de Vendedor» ni tiene que hacer nada. Los leads que ya eran clientes conservan el suyo.
+            /// </summary>
+            public const string VENDEDOR_LEADS = "ASH";
         }
 
         public static class SeguimientosCliente

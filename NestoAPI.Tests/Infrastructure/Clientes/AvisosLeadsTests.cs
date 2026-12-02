@@ -244,7 +244,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
 
             Assert.AreEqual(ImportadorLeadsMeta.CODIGO_CREADO, r.Leads[0].Codigo);
             A.CallTo(() => avisador.Avisar(A<LeadNuevoAviso>.That.Matches(a => a.Empresa == "1" && a.Cliente == "99001" && a.Contacto == "0"
-                && a.Nombre == "ANA INVENTADA" && a.Poblacion == "MADRID" && a.CodigoPostal == "28001" && a.Vendedor == "ZZ" && a.Origen == ORIGEN)))
+                && a.Nombre == "ANA INVENTADA" && a.Poblacion == "MADRID" && a.CodigoPostal == "28001" && a.Vendedor == Constantes.Vendedores.VENDEDOR_LEADS && a.Origen == ORIGEN)))
                 .MustHaveHappenedOnceExactly();
         }
 

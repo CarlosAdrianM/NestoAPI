@@ -226,7 +226,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
 
             Assert.AreEqual(1, r.Creados);
             Assert.AreEqual(ImportadorLeadsMeta.CODIGO_CREAR, r.Leads[0].Codigo);
-            Assert.AreEqual("ZZ", r.Leads[0].Vendedor);
+            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_LEADS, r.Leads[0].Vendedor);
             A.CallTo(() => alta.Crear(A<ClienteCrear>._)).MustNotHaveHappened();
             A.CallTo(() => repositorio.PonerOrigenLead(A<string>._, A<string>._, A<string>._, A<DateTime>._, A<string>._, A<bool>._, A<string>._)).MustNotHaveHappened();
             A.CallTo(() => repositorio.QuitarBoletin(A<string>._, A<string>._)).MustNotHaveHappened();
@@ -234,7 +234,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
         }
 
         [TestMethod]
-        public async Task Real_LeadNuevo_CreaElClienteComoAltaSinNifConElVendedorDelCpYElOrigenConLaFechaDelLead()
+        public async Task Real_LeadNuevo_CreaElClienteComoAltaSinNifConVendedorAshLaRutaDelCpYElOrigenConLaFechaDelLead()
         {
             ClienteCrear creado = null;
             _ = A.CallTo(() => alta.Crear(A<ClienteCrear>._)).Invokes((ClienteCrear c) => creado = c).Returns(Task.FromResult("99001"));
@@ -246,7 +246,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             Assert.AreEqual("ANA INVENTADA", creado.Nombre);
             Assert.IsNull(creado.Nif);
             Assert.AreEqual(Constantes.Clientes.Estados.PRIMERA_VISITA, creado.Estado);
-            Assert.AreEqual("ZZ", creado.VendedorEstetica);
+            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_LEADS, creado.VendedorEstetica);
             Assert.AreEqual("AT", creado.Ruta);
             Assert.AreEqual("MADRID", creado.Poblacion);
             Assert.AreEqual("600111222", creado.Telefono);
@@ -368,7 +368,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
         }
 
         [TestMethod]
-        public async Task CodigoPostalDeCincoCifras_SeBuscaSuVendedor()
+        public async Task CodigoPostalDeCincoCifras_SeBuscanSusDatosPeroElVendedorEsAsh()
         {
             LeadMeta lead = Lead();
             lead.CodigoPostal = LectorLeadsMeta.NormalizarCodigoPostal("3330");
@@ -376,12 +376,12 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             ResultadoImportacionLeadsDTO r = await importador.Importar(new[] { lead }, ORIGEN, ensayo: true, "u");
 
             A.CallTo(() => alta.DatosCodigoPostal("03330")).MustHaveHappenedOnceExactly();
-            Assert.AreEqual("ZZ", r.Leads[0].Vendedor);
+            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_LEADS, r.Leads[0].Vendedor);
             Assert.IsNull(r.Leads[0].Motivo);
         }
 
         [TestMethod]
-        public async Task CodigoPostalQueNoEsDeCincoCifras_SeAvisaYSeCreaSinCpAlVendedorGeneral()
+        public async Task CodigoPostalQueNoEsDeCincoCifras_SeAvisaYSeCreaSinCpConVendedorAsh()
         {
             ClienteCrear creado = null;
             _ = A.CallTo(() => alta.Crear(A<ClienteCrear>._)).Invokes((ClienteCrear c) => creado = c).Returns(Task.FromResult("99001"));
@@ -393,11 +393,11 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
 
             Assert.AreEqual(ImportadorLeadsMeta.CODIGO_CREAR, ensayo.Leads[0].Codigo);
             StringAssert.Contains(ensayo.Leads[0].Motivo, "no es válido");
-            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_GENERAL, ensayo.Leads[0].Vendedor);
+            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_LEADS, ensayo.Leads[0].Vendedor);
             A.CallTo(() => alta.DatosCodigoPostal(A<string>._)).MustNotHaveHappened();
             Assert.AreEqual(ImportadorLeadsMeta.CODIGO_CREADO, real.Leads[0].Codigo);
             Assert.IsNull(creado.CodigoPostal);
-            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_GENERAL, creado.VendedorEstetica);
+            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_LEADS, creado.VendedorEstetica);
         }
 
         [TestMethod]
@@ -409,6 +409,78 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
 
             Assert.AreEqual(ImportadorLeadsMeta.CODIGO_CREAR, r.Leads[0].Codigo);
             StringAssert.Contains(r.Leads[0].Motivo, "no existe");
+            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_LEADS, r.Leads[0].Vendedor);
+        }
+
+        // Regresión (Carlos 02/12/26, lead 42197 «S/V → MRM»): la ficha nueva de un lead nace con ASH, nunca con el vendedor de la
+        // zona, para que el vendedor no reciba el correo «Cambio de Vendedor»; la ruta, la población y la provincia, las del CP.
+        [TestMethod]
+        public async Task Regresion_LeadNuevoConCpValido_NaceConAshYLaRutaDelCp()
+        {
+            ClienteCrear creado = null;
+            _ = A.CallTo(() => alta.Crear(A<ClienteCrear>._)).Invokes((ClienteCrear c) => creado = c).Returns(Task.FromResult("99001"));
+
+            ResultadoImportacionLeadsDTO r = await importador.Importar(new[] { Lead() }, ORIGEN, ensayo: false, "u");
+
+            Assert.AreEqual("ASH", Constantes.Vendedores.VENDEDOR_LEADS);
+            Assert.AreEqual("ASH", creado.VendedorEstetica);
+            Assert.AreNotEqual("ZZ", creado.VendedorEstetica, "nunca el vendedor de la zona");
+            Assert.AreEqual("AT", creado.Ruta);
+            Assert.AreEqual("MADRID", creado.Poblacion);
+            Assert.AreEqual("MADRID", creado.Provincia);
+            Assert.AreEqual("28001", creado.CodigoPostal);
+            Assert.AreEqual("ASH", r.Leads[0].Vendedor);
+        }
+
+        // Carlos 02/12/26: «Estos clientes no tienen peluquería»: aunque el CP tenga vendedor de peluquería, la ficha nace sin la casilla
+        // y sin vendedor de peluquería (GestorClientes no crea fila en VendedoresClienteGrupoProducto sin Peluqueria).
+        [TestMethod]
+        public async Task Regresion_LeadNuevo_NaceSinPeluqueriaNiVendedorDePeluqueria()
+        {
+            _ = A.CallTo(() => alta.DatosCodigoPostal(A<string>._)).Returns(Task.FromResult(new RespuestaDatosGeneralesClientes
+            {
+                CodigoPostal = "28001", Poblacion = "MADRID", Provincia = "MADRID", Ruta = "AT", VendedorEstetica = "ZZ", VendedorPeluqueria = "PP"
+            }));
+            ClienteCrear creado = null;
+            _ = A.CallTo(() => alta.Crear(A<ClienteCrear>._)).Invokes((ClienteCrear c) => creado = c).Returns(Task.FromResult("99001"));
+
+            _ = await importador.Importar(new[] { Lead() }, ORIGEN, ensayo: false, "u");
+
+            Assert.IsTrue(creado.Estetica);
+            Assert.IsFalse(creado.Peluqueria);
+            Assert.IsNull(creado.VendedorPeluqueria);
+            Assert.AreEqual("AT", creado.Ruta);
+        }
+
+        [TestMethod]
+        public async Task Regresion_LeadNuevoSinCp_NaceConAshYSinCp()
+        {
+            ClienteCrear creado = null;
+            _ = A.CallTo(() => alta.Crear(A<ClienteCrear>._)).Invokes((ClienteCrear c) => creado = c).Returns(Task.FromResult("99001"));
+            LeadMeta lead = Lead();
+            lead.CodigoPostal = null;
+
+            ResultadoImportacionLeadsDTO r = await importador.Importar(new[] { lead }, ORIGEN, ensayo: false, "u");
+
+            Assert.AreEqual("ASH", creado.VendedorEstetica);
+            Assert.IsNull(creado.CodigoPostal);
+            Assert.IsNull(creado.Ruta);
+            Assert.AreEqual(ImportadorLeadsMeta.AVISO_SIN_CP, r.Leads[0].Motivo);
+            Assert.IsFalse(r.Leads[0].Motivo.Contains("vendedor general"));
+            A.CallTo(() => alta.DatosCodigoPostal(A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Regresion_LeadQueYaEraCliente_ConservaSuVendedor()
+        {
+            _ = A.CallTo(() => repositorio.BuscarParecido(A<string>._, A<string>._, A<string>._))
+                .Returns(Task.FromResult(new ClienteParecidoLead { Cliente = "15000", Vendedor = "XX " }));
+
+            ResultadoImportacionLeadsDTO r = await importador.Importar(new[] { Lead() }, ORIGEN, ensayo: false, "u");
+
+            Assert.AreEqual(ImportadorLeadsMeta.CODIGO_YA_EXISTIA, r.Leads[0].Codigo);
+            Assert.AreEqual("XX", r.Leads[0].Vendedor);
+            A.CallTo(() => alta.Crear(A<ClienteCrear>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
