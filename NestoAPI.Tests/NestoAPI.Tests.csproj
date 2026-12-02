@@ -1307,6 +1307,8 @@
     <Compile Include="Infrastructure\Proyectos\RepositorioProyectosFalso.cs" />
     <Compile Include="Infrastructure\Proyectos\ReglasProyectosTests.cs" />
     <Compile Include="Infrastructure\Proyectos\ServicioProyectosTests.cs" />
+    <Compile Include="Infrastructure\Proyectos\ReglaEjecucionProyectoTests.cs" />
+    <Compile Include="Infrastructure\Proyectos\ServicioProyectosEjecucionesTests.cs" />
     <Compile Include="Controllers\FestivosControllerTests.cs" />
     <Compile Include="Infrastructure\Facturas\FacturaeTests.cs" />
     <Compile Include="Infrastructure\AvisoFestivosSinCargarJobsServiceTests.cs" />

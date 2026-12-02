@@ -1,4 +1,5 @@
 using NestoAPI.Infraestructure;
+using NestoAPI.Infraestructure.Contabilidad;
 using NestoAPI.Infraestructure.Proyectos;
 using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Infrastructure;
@@ -31,7 +32,7 @@ namespace NestoAPI.Controllers
 
         public ProyectosController()
         {
-            servicio = new ServicioProyectos(RepositorioProyectos.DesdeConfiguracion());
+            servicio = new ServicioProyectos(RepositorioProyectos.DesdeConfiguracion(), contabilidad: new ContabilidadService());
         }
 
         internal ProyectosController(ServicioProyectos servicio)
@@ -88,7 +89,10 @@ namespace NestoAPI.Controllers
             EventoId = p.EventoId,
             PresupuestoIngresos = p.PresupuestoIngresos,
             PresupuestoGastos = p.PresupuestoGastos,
-            Comentarios = p.Comentarios
+            Comentarios = p.Comentarios,
+            HorasTotales = p.HorasTotales,
+            SesionesTotales = p.SesionesTotales,
+            Delegacion = p.Delegacion
         };
 
         // GET api/Proyectos?empresa=1&soloAbiertos=true&tipo=&filtro=
@@ -274,6 +278,47 @@ namespace NestoAPI.Controllers
                 return Prohibido();
             }
             return Respuesta(await servicio.Comparativa(ids, producto, empresa).ConfigureAwait(false));
+        }
+
+        // ------------------------------------------------------------------ Corte 2a: ingreso por horas ejecutadas
+
+        // GET api/Proyectos/5/Ejecuciones
+        [HttpGet]
+        [Route("api/Proyectos/{id:int}/Ejecuciones")]
+        [ResponseType(typeof(EjecucionesProyectoDTO))]
+        public async Task<IHttpActionResult> GetEjecuciones(int id)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.Ejecuciones(id).ConfigureAwait(false));
+        }
+
+        // POST api/Proyectos/5/Ejecuciones  { "Fecha": "2026-11-30", "Horas": 40, "Sesiones": 8, "Ensayo": true }  (Ensayo por defecto true)
+        [HttpPost]
+        [Route("api/Proyectos/{id:int}/Ejecuciones")]
+        [ResponseType(typeof(ResultadoEjecucionProyectoDTO))]
+        public async Task<IHttpActionResult> PostEjecucion(int id, [FromBody] PeticionEjecucionProyectoDTO peticion)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.ContabilizarEjecucion(id, peticion, Usuario).ConfigureAwait(false));
+        }
+
+        // POST api/Proyectos/5/Ejecuciones/Adoptar  { "NumeroOrdenApunte": 7147718, "Horas": 20, "Sesiones": 4 }
+        [HttpPost]
+        [Route("api/Proyectos/{id:int}/Ejecuciones/Adoptar")]
+        [ResponseType(typeof(ResultadoEjecucionProyectoDTO))]
+        public async Task<IHttpActionResult> PostAdoptarEjecucion(int id, [FromBody] PeticionAdoptarEjecucionDTO peticion)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.AdoptarEjecucion(id, peticion, Usuario).ConfigureAwait(false));
         }
     }
 

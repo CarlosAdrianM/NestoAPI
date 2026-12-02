@@ -36,6 +36,116 @@ namespace NestoAPI.Models.Proyectos
         /// <summary>Solo lectura: ingresos − gastos.</summary>
         public decimal Resultado { get; set; }
         public int NumeroImputaciones { get; set; }
+
+        // Corte 2a (Carlos 02/12/26): ingreso reconocido por horas ejecutadas.
+        /// <summary>Horas totales del curso (base de la regla de tres). En el PUT, null = no tocar.</summary>
+        public decimal? HorasTotales { get; set; }
+        /// <summary>En el PUT, null = no tocar.</summary>
+        public int? SesionesTotales { get; set; }
+        /// <summary>Delegación de los asientos (ALC si no se pone). En el PUT, null = no tocar.</summary>
+        public string Delegacion { get; set; }
+        /// <summary>Solo lectura: suma de las horas de las ejecuciones.</summary>
+        public decimal HorasEjecutadas { get; set; }
+        /// <summary>Solo lectura: suma de los importes de las ejecuciones (ingreso reconocido).</summary>
+        public decimal ImporteReconocido { get; set; }
+        /// <summary>Solo lectura: horas ejecutadas / horas totales en % (0-100, 2 decimales); null sin horas totales.</summary>
+        public decimal? PorcentajeEjecutado { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2a: una ejecución (horas de un periodo y su ingreso reconocido).</summary>
+    public class EjecucionProyectoDTO
+    {
+        public int Id { get; set; }
+        public DateTime Fecha { get; set; }
+        public decimal Horas { get; set; }
+        public int? Sesiones { get; set; }
+        public decimal Importe { get; set; }
+        public string Documento { get; set; }
+        public string Concepto { get; set; }
+        /// <summary>Null = reservada sin asiento (contabilizándose, o se quedó a medias: avise a Informática).</summary>
+        public int? Asiento { get; set; }
+        /// <summary>«Contabilizada» (asiento de la API) o «Adoptada» (apunte hecho a mano).</summary>
+        public string Origen { get; set; }
+        public string Usuario { get; set; }
+        public DateTime? FechaAlta { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2a: GET api/Proyectos/{id}/Ejecuciones.</summary>
+    public class EjecucionesProyectoDTO
+    {
+        public int ProyectoId { get; set; }
+        public string Codigo { get; set; }
+        public string Nombre { get; set; }
+        public decimal? PresupuestoIngresos { get; set; }
+        public decimal? HorasTotales { get; set; }
+        public int? SesionesTotales { get; set; }
+        public decimal HorasEjecutadas { get; set; }
+        public decimal ImporteReconocido { get; set; }
+        public decimal? PorcentajeEjecutado { get; set; }
+        /// <summary>Null sin horas totales.</summary>
+        public decimal? HorasPendientes { get; set; }
+        /// <summary>Null sin presupuesto de ingresos.</summary>
+        public decimal? ImportePendiente { get; set; }
+        public List<EjecucionProyectoDTO> Ejecuciones { get; set; } = new List<EjecucionProyectoDTO>();
+    }
+
+    /// <summary>NestoAPI#901 corte 2a: cuerpo de POST api/Proyectos/{id}/Ejecuciones.</summary>
+    public class PeticionEjecucionProyectoDTO
+    {
+        /// <summary>Fecha del asiento (fin del periodo; lo normal, el último día del mes).</summary>
+        public DateTime? Fecha { get; set; }
+        public decimal Horas { get; set; }
+        public int? Sesiones { get; set; }
+        /// <summary>Opcional: por defecto «IMPP0108 31/10/26 4 sesiones (20 horas)».</summary>
+        public string Concepto { get; set; }
+        /// <summary>Opcional: por defecto «SUBV_» + MMAA de la fecha.</summary>
+        public string Documento { get; set; }
+        /// <summary>Por defecto TRUE (también si llega null): calcula sin escribir nada.</summary>
+        public bool? Ensayo { get; set; } = true;
+        /// <summary>Contabilizar aunque ya haya una ejecución idéntica (mismo proyecto, fecha y horas). Null = no.</summary>
+        public bool? Confirmar { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2a: cuerpo de POST api/Proyectos/{id}/Ejecuciones/Adoptar.</summary>
+    public class PeticionAdoptarEjecucionDTO
+    {
+        /// <summary>Contabilidad.[Nº Orden] del apunte de la 74000005 contabilizado a mano.</summary>
+        public int NumeroOrdenApunte { get; set; }
+        public decimal Horas { get; set; }
+        public int? Sesiones { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2a: respuesta de POST api/Proyectos/{id}/Ejecuciones (y de …/Adoptar).</summary>
+    public class ResultadoEjecucionProyectoDTO
+    {
+        public bool Ensayo { get; set; }
+        public int ProyectoId { get; set; }
+        public DateTime Fecha { get; set; }
+        public decimal Horas { get; set; }
+        public int? Sesiones { get; set; }
+        /// <summary>Las ya ejecutadas + estas.</summary>
+        public decimal HorasAcumuladas { get; set; }
+        public decimal? HorasTotales { get; set; }
+        /// <summary>Con estas horas.</summary>
+        public decimal? PorcentajeEjecutado { get; set; }
+        /// <summary>El ingreso de este periodo.</summary>
+        public decimal Importe { get; set; }
+        /// <summary>El ingreso reconocido con este periodo.</summary>
+        public decimal ImporteAcumulado { get; set; }
+        public decimal? PresupuestoIngresos { get; set; }
+        /// <summary>Lo que quedará por reconocer después de este periodo.</summary>
+        public decimal? ImportePendiente { get; set; }
+        public string Documento { get; set; }
+        public string Concepto { get; set; }
+        public string CuentaDebe { get; set; }
+        public string CuentaHaber { get; set; }
+        public string Delegacion { get; set; }
+        /// <summary>Null en ensayo.</summary>
+        public int? Asiento { get; set; }
+        /// <summary>Null en ensayo.</summary>
+        public int? EjecucionId { get; set; }
+        public List<string> Avisos { get; set; } = new List<string>();
+        public string Mensaje { get; set; }
     }
 
     /// <summary>NestoAPI#901: una parte del apunte imputada a un proyecto.</summary>

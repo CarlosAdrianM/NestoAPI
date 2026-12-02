@@ -193,6 +193,42 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
+        public async Task Ejecuciones_Permisos403_ClienteTienda403_SinScript503()
+        {
+            FilaProyecto p = repositorio.Proyecto("IMPP0108-9545");
+            ProyectosController almacen = Controlador("Almacén");
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.GetEjecuciones(p.Id)));
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.PostEjecucion(p.Id, new PeticionEjecucionProyectoDTO())));
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.PostAdoptarEjecucion(p.Id, new PeticionAdoptarEjecucionDTO())));
+            var identidad = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "cliente@x.es"), new Claim("cliente", "15191"), new Claim(ClaimTypes.Role, "Dirección") }, "Bearer");
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await Controlador(new ClaimsPrincipal(identidad)).GetEjecuciones(p.Id)));
+
+            repositorio.HayEjecuciones = false;
+            IHttpActionResult sin = await Controlador("Administración").GetEjecuciones(p.Id);
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, Estado(sin));
+            Assert.AreEqual("SIN_TABLA", Cuerpo<RespuestaErrorProyectoDTO>(sin).Codigo);
+            Assert.AreEqual(HttpStatusCode.OK, Estado(await Controlador("Administración").GetProyecto(p.Id)));
+        }
+
+        [TestMethod]
+        public async Task Ejecuciones_SinPresupuesto409_Ensayo200()
+        {
+            FilaProyecto p = repositorio.Proyecto("IMPP0108-9545");
+            ProyectosController c = Controlador("Dirección");
+            var peticion = new PeticionEjecucionProyectoDTO { Fecha = new DateTime(2026, 10, 31), Horas = 20 };
+            IHttpActionResult sinPresupuesto = await c.PostEjecucion(p.Id, peticion);
+            Assert.AreEqual(HttpStatusCode.Conflict, Estado(sinPresupuesto));
+            Assert.AreEqual("SIN_PRESUPUESTO_U_HORAS", Cuerpo<RespuestaErrorProyectoDTO>(sinPresupuesto).Codigo);
+            p.PresupuestoIngresos = 45954M;
+            p.HorasTotales = 360;
+            IHttpActionResult ensayo = await c.PostEjecucion(p.Id, peticion);
+            Assert.AreEqual(HttpStatusCode.OK, Estado(ensayo));
+            Assert.AreEqual(2553.00M, Cuerpo<ResultadoEjecucionProyectoDTO>(ensayo).Importe);
+            Assert.AreEqual(HttpStatusCode.OK, Estado(await c.GetEjecuciones(p.Id)));
+            Assert.AreEqual(HttpStatusCode.NotFound, Estado(await c.GetEjecuciones(99)));
+        }
+
+        [TestMethod]
         public async Task Comparativa_SinNada400()
         {
             Assert.AreEqual(HttpStatusCode.BadRequest, Estado(await Controlador("Dirección").GetComparativa()));

@@ -182,6 +182,36 @@ Related files:
 - Segundo corte (sin hacer): cuentas obligatorias con control «sin imputar» y aviso a Administración, reglas que proponen (proveedor + cuenta → proyecto),
   horas de personal propio (coste interno sin apunte), y propuesta de las facturas de las inscripciones del evento. La pantalla gemela de Nesto ya está (Contabilidad › Proyectos, commit f9468c83 de Nesto).
 
+### Proyectos: reconocer el ingreso por horas ejecutadas (corte 2a, Carlos 02/12/26)
+- Los cursos del SEPE son proyectos `CursoSEPE` con `PresupuestoIngresos` = subvención concedida y `HorasTotales`. Cada mes se reconoce como
+  ingreso la parte que corresponde a las HORAS impartidas, ACUMULADO (`ReglaEjecucionProyecto`, pura): importe = ROUND(P × (horas ya + horas) / T,
+  2, lejos del cero) − importe ya reconocido; así los redondeos no se arrastran y la última cierra el presupuesto exacto. Caso real: IMPP0108,
+  360 h y 45.954 €, 20 h de octubre = 2.553,00 € (asiento 1207400 hecho a mano, apunte 7147718).
+- Asiento calcado del de octubre: 52200000 al Debe / 74000005 al Haber (`CUENTA_CONTRAPARTIDA_SUBVENCION`, `CUENTA_INGRESO_SUBVENCION`), documento
+  `SUBV_MMAA`, concepto por defecto «{producto o código hasta el guion} dd/MM/yy N sesiones (H horas)» (≤ 50), delegación la del proyecto o ALC,
+  forma de venta VAR, sin departamento ni centro de coste, tipo de apunte 0, por `IContabilidadService.CrearLineasYContabilizarDiario` en el diario
+  `_CobrosTPV` (`ReglaEjecucionProyecto.DIARIO`, un único sitio: ya existe y solo lo llena la API en la misma transacción en que contabiliza; no se
+  estrenó diario por no saber si prdContabilizar exige que exista). La fecha tiene que estar permitida para el usuario (prdFechaEsVálida).
+- `Scripts/Issue901b_ProyectosEjecucion.sql`: `dbo.Proyectos` + HorasTotales, SesionesTotales, Delegacion; `dbo.ProyectosEjecuciones` (Asiento NULL =
+  reservada; Origen Contabilizada/Adoptada; un apunte en una sola ejecución); rellena los 4 cursos (IMPP0108-9545 360/72, IMPP0208-9546 640/128,
+  IMPE0210-9543 y -9544 650/130, ALC). Sin él: lo nuevo da 503 SIN_TABLA y lo demás igual (el repositorio detecta las columnas con COL_LENGTH).
+- `ProyectoDTO` (aditivo): HorasTotales, SesionesTotales, Delegacion (en el PUT, null = NO TOCAR, para que un Nesto sin estos campos no los
+  borre); solo lectura HorasEjecutadas, ImporteReconocido, PorcentajeEjecutado (null sin horas totales).
+- `GET api/Proyectos/{id}/Ejecuciones`; `POST api/Proyectos/{id}/Ejecuciones` { Fecha, Horas, Sesiones?, Concepto?, Documento?, Ensayo (por defecto y
+  con null, TRUE), Confirmar? }; `POST …/Ejecuciones/Adoptar` { NumeroOrdenApunte, Horas, Sesiones? } (registra un apunte de la 74000005 al Haber ya
+  contabilizado a mano, sin contabilizar; avisa si no casa con la regla de tres). Permisos de `ProyectosController`.
+- Errores: 404 proyecto; 409 PROYECTO_CERRADO, SIN_PRESUPUESTO_U_HORAS, HORAS_DE_MAS (dice cuántas quedan), EJECUCION_REPETIDA (misma fecha y
+  horas, salvo Confirmar; también en ensayo), PROYECTO_OCUPADO, CONTABILIZACION_FALLIDA, APUNTE_YA_ADOPTADO; 400 horas ≤ 0 o con más de 2
+  decimales, FECHA_FUTURA (más de 7 días después de hoy), IMPORTE_NO_POSITIVO, concepto > 50, documento > 10, CUENTA_NO_ES_SUBVENCION,
+  APUNTE_NO_AL_HABER. Avisos (no bloquean): fecha que no es fin de mes, fuera de las fechas del proyecto, otra ejecución del mismo mes, alguna sin asiento.
+- Pasos encadenados, cada uno en su conexión, sin TransactionScope (MSDTC deshabilitado): 1) reservar con `sp_getapplock`
+  «ProyectoEjecucion:{id}» y el proyecto con UPDLOCK (decide e inserta la fila sin asiento); 2) contabilizar (su contexto y su transacción); si
+  falla, se BORRA la reserva y 409 con el motivo de prdContabilizar; 3) completar la fila con el asiento y el nº de orden de su apunte de la
+  74000005 (si falla: ELMAH y aviso con el asiento, «no lo vuelva a contabilizar»); 4) imputar ese apunte al proyecto por `SustituirImputaciones`
+  (lo de otros proyectos se queda; si falla, aviso). Rastro en Modificaciones, Tabla «ProyectoEjecucion».
+- SIN anular ni borrar ejecuciones en este corte: una equivocada se corrige con un contraasiento a mano (y quitando su fila de
+  dbo.ProyectosEjecuciones). Una fila sin asiento que se queda así (caída entre 1 y 3) cuenta como ejecutada y sale en los avisos.
+
 ### Cuenta de explotación por sedes: una sola consulta (Carlos 01/12/26)
 - `NestoAPI/Infraestructure/Informes/CuentaExplotacionSedes.sql` (antes `Scripts/Consulta_CuentaExplotacionSedes.sql`, que queda como nota; solo
   lectura, tablas temporales; Carlos la lanza en SSMS y pega la rejilla 1 en su Excel). Sustituye a las

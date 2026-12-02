@@ -53,6 +53,11 @@ namespace NestoAPI.Infraestructure.Proyectos
         public DateTime FechaAlta { get; set; }
         public string UsuarioModificacion { get; set; }
         public DateTime? FechaModificacion { get; set; }
+        /// <summary>Corte 2a (Scripts/Issue901b): horas totales del curso (la base de la regla de tres del ingreso). Null sin el script o sin poner.</summary>
+        public decimal? HorasTotales { get; set; }
+        public int? SesionesTotales { get; set; }
+        /// <summary>Delegación de los asientos del proyecto (null = <see cref="ReglaEjecucionProyecto.DELEGACION_POR_DEFECTO"/>).</summary>
+        public string Delegacion { get; set; }
 
         public FilaProyecto Copia() => (FilaProyecto)MemberwiseClone();
 
@@ -197,6 +202,10 @@ namespace NestoAPI.Infraestructure.Proyectos
         public decimal? PresupuestoIngresos { get; set; }
         public decimal? PresupuestoGastos { get; set; }
         public string Comentarios { get; set; }
+        /// <summary>Corte 2a. En el PUT, null = no tocar (un Nesto sin estos campos no los borra).</summary>
+        public decimal? HorasTotales { get; set; }
+        public int? SesionesTotales { get; set; }
+        public string Delegacion { get; set; }
     }
 
     /// <summary>NestoAPI#901: LAS REGLAS de los proyectos (puras).</summary>
@@ -210,6 +219,8 @@ namespace NestoAPI.Infraestructure.Proyectos
         public const int LONGITUD_PRODUCTO = 15;
         public const int LONGITUD_COMENTARIOS = 1000;
         public const int LONGITUD_COMENTARIO_IMPUTACION = 200;
+        public const int LONGITUD_DELEGACION = 3;
+        public const decimal HORAS_MAXIMAS = 9999999.99M;
         /// <summary>La suma de lo imputado puede pasar del apunte como mucho 1 céntimo (redondeos de un reparto a partes iguales).</summary>
         public const decimal TOLERANCIA = 0.01M;
 
@@ -350,6 +361,31 @@ namespace NestoAPI.Infraestructure.Proyectos
                 faltas.Add($"Los comentarios pueden tener como mucho {LONGITUD_COMENTARIOS} caracteres.");
             }
             limpio.Comentarios = string.IsNullOrEmpty(comentarios) ? null : comentarios;
+
+            // Corte 2a: horas, sesiones y delegación (opcionales).
+            if (datos.HorasTotales.HasValue)
+            {
+                if (datos.HorasTotales.Value <= 0 || datos.HorasTotales.Value > HORAS_MAXIMAS)
+                {
+                    faltas.Add("Las horas totales del proyecto tienen que ser mayores que cero.");
+                }
+                else if (datos.HorasTotales.Value != Math.Round(datos.HorasTotales.Value, 2))
+                {
+                    faltas.Add("Las horas totales del proyecto admiten como mucho dos decimales.");
+                }
+            }
+            limpio.HorasTotales = datos.HorasTotales;
+            if (datos.SesionesTotales.HasValue && datos.SesionesTotales.Value <= 0)
+            {
+                faltas.Add("Las sesiones totales del proyecto tienen que ser mayores que cero.");
+            }
+            limpio.SesionesTotales = datos.SesionesTotales;
+            string delegacion = datos.Delegacion?.Trim();
+            if (!string.IsNullOrEmpty(delegacion) && delegacion.Length > LONGITUD_DELEGACION)
+            {
+                faltas.Add($"La delegación tiene como mucho {LONGITUD_DELEGACION} caracteres (ALG, REI, ALC).");
+            }
+            limpio.Delegacion = string.IsNullOrEmpty(delegacion) ? null : delegacion.ToUpperInvariant();
             limpio.Estado = ESTADO_ABIERTO;
             return faltas;
         }
@@ -379,6 +415,10 @@ namespace NestoAPI.Infraestructure.Proyectos
             nuevo.PresupuestoIngresos = pedido.PresupuestoIngresos;
             nuevo.PresupuestoGastos = pedido.PresupuestoGastos;
             nuevo.Comentarios = pedido.Comentarios;
+            // Corte 2a: null = no tocar (los Nesto que no mandan estos campos no los borran).
+            nuevo.HorasTotales = pedido.HorasTotales ?? actual.HorasTotales;
+            nuevo.SesionesTotales = pedido.SesionesTotales ?? actual.SesionesTotales;
+            nuevo.Delegacion = pedido.Delegacion ?? actual.Delegacion;
             return new DecisionCambioProyecto { Nuevo = nuevo, SinCambios = MismosDatos(actual, nuevo) };
         }
 
@@ -431,7 +471,8 @@ namespace NestoAPI.Infraestructure.Proyectos
         private static bool MismosDatos(FilaProyecto a, FilaProyecto b) =>
             a.Codigo == b.Codigo && a.Nombre == b.Nombre && a.Tipo == b.Tipo && a.FechaDesde == b.FechaDesde && a.FechaHasta == b.FechaHasta
             && a.Producto == b.Producto && a.EventoId == b.EventoId && a.PresupuestoIngresos == b.PresupuestoIngresos
-            && a.PresupuestoGastos == b.PresupuestoGastos && a.Comentarios == b.Comentarios;
+            && a.PresupuestoGastos == b.PresupuestoGastos && a.Comentarios == b.Comentarios
+            && a.HorasTotales == b.HorasTotales && a.SesionesTotales == b.SesionesTotales && a.Delegacion == b.Delegacion;
 
         // ---------------------------------------------------------------- Signos
 

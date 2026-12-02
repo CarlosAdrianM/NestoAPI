@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.Contabilidad;
 using NestoAPI.Models;
 using NestoAPI.Models.Proyectos;
 using System;
@@ -34,7 +35,7 @@ namespace NestoAPI.Infraestructure.Proyectos
     }
 
     /// <summary>NestoAPI#901: proyectos, reparto de apuntes y cuenta de explotación.</summary>
-    public class ServicioProyectos
+    public partial class ServicioProyectos
     {
         public const string MENSAJE_SIN_TABLA = "Todavía no existen las tablas de proyectos: hay que lanzar Scripts/Issue901_Proyectos.sql.";
         public const int TOPE_APUNTES = 500;
@@ -43,11 +44,18 @@ namespace NestoAPI.Infraestructure.Proyectos
 
         private readonly IRepositorioProyectos repositorio;
         private readonly Func<DateTime> ahora;
+        private readonly IContabilidadService contabilidad;
+        private readonly Action<Exception> registrarError;
 
-        public ServicioProyectos(IRepositorioProyectos repositorio, Func<DateTime> ahora = null)
+        /// <param name="contabilidad">Corte 2a: para contabilizar el asiento de las horas ejecutadas (null = el de verdad, al usarlo).</param>
+        /// <param name="registrarError">Corte 2a: a ELMAH (null = ELMAH).</param>
+        public ServicioProyectos(IRepositorioProyectos repositorio, Func<DateTime> ahora = null, IContabilidadService contabilidad = null,
+            Action<Exception> registrarError = null)
         {
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.ahora = ahora ?? (() => DateTime.Now);
+            this.contabilidad = contabilidad;
+            this.registrarError = registrarError ?? RegistrarEnElmah;
         }
 
         private static ErrorProyecto SinTabla() => new ErrorProyecto { Tipo = TipoErrorProyecto.SinTabla, Codigo = "SIN_TABLA", Mensaje = MENSAJE_SIN_TABLA };
@@ -88,10 +96,16 @@ namespace NestoAPI.Infraestructure.Proyectos
                 ? new List<ResumenImputacionesProyecto>()
                 : await repositorio.LeerResumen(filas.Select(f => f.Id).ToList()).ConfigureAwait(false);
             ILookup<int, ResumenImputacionesProyecto> porProyecto = resumen.ToLookup(r => r.ProyectoId);
+            // Corte 2a: horas ejecutadas e ingreso reconocido (sin el script, vacío y todo como antes).
+            List<FilaEjecucion> ejecuciones = filas.Count == 0
+                ? new List<FilaEjecucion>()
+                : await repositorio.LeerEjecuciones(filas.Select(f => f.Id).ToList()).ConfigureAwait(false);
+            ILookup<int, FilaEjecucion> ejecucionesPorProyecto = ejecuciones.ToLookup(e => e.ProyectoId);
             return filas.Select(f =>
             {
                 ProyectoDTO dto = CalculoCuentaExplotacionProyecto.Dto(f);
                 CalculoCuentaExplotacionProyecto.PonerTotales(dto, porProyecto[f.Id]);
+                ReglaEjecucionProyecto.PonerEjecucion(dto, f, ejecucionesPorProyecto[f.Id]);
                 return dto;
             }).ToList();
         }
@@ -128,6 +142,7 @@ namespace NestoAPI.Infraestructure.Proyectos
             }
             ProyectoDTO dto = CalculoCuentaExplotacionProyecto.Dto(resultado.Proyecto);
             CalculoCuentaExplotacionProyecto.PonerTotales(dto, null);
+            ReglaEjecucionProyecto.PonerEjecucion(dto, resultado.Proyecto, null);
             return ResultadoProyectos<ProyectoDTO>.Bien(dto);
         }
 

@@ -627,6 +627,8 @@
     <Compile Include="Infraestructure\Proyectos\CuentaExplotacionProyecto.cs" />
     <Compile Include="Infraestructure\Proyectos\RepositorioProyectos.cs" />
     <Compile Include="Infraestructure\Proyectos\ServicioProyectos.cs" />
+    <Compile Include="Infraestructure\Proyectos\ServicioProyectosEjecuciones.cs" />
+    <Compile Include="Infraestructure\Proyectos\ReglaEjecucionProyecto.cs" />
     <Compile Include="Infraestructure\Proyectos\GeneradorExcelCuentaExplotacionProyecto.cs" />
     <Compile Include="Models\Proyectos\ProyectosDTO.cs" />
     <Compile Include="Controllers\FacturasController.cs" />

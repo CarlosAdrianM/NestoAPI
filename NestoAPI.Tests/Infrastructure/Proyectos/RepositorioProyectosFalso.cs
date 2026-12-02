@@ -204,5 +204,82 @@ namespace NestoAPI.Tests.Infrastructure.Proyectos
                 RepositorioProyectos.TextoRastroReparto(empresa, numeroOrden, decision.Resultado)));
             return Task.FromResult(decision);
         }
+
+        // ---- Corte 2a: ejecuciones
+
+        public bool HayEjecuciones { get; set; } = true;
+        public bool ProyectoOcupado { get; set; }
+        public bool FallaCompletar { get; set; }
+        public List<FilaEjecucion> Ejecuciones { get; } = new List<FilaEjecucion>();
+        private int siguienteEjecucion = 1;
+
+        /// <summary>Lo que hace prdContabilizar en el falso: el asiento que «da» el servicio de contabilidad mete aquí su apunte de la 74000005.</summary>
+        public FilaApunteContable ApunteDelAsiento(int numeroOrden, int asiento, decimal importe, DateTime fecha, string empresa = "1")
+        {
+            FilaApunteContable a = Apunte(numeroOrden, ReglaEjecucionProyecto.CUENTA_INGRESO_SUBVENCION, 0, importe, empresa, fecha);
+            a.Asiento = asiento;
+            return a;
+        }
+
+        public Task<bool> EjecucionesExisten() => Task.FromResult(HayTablas && HayEjecuciones);
+
+        public Task<List<FilaEjecucion>> LeerEjecuciones(IList<int> ids) =>
+            Task.FromResult(HayEjecuciones ? Ejecuciones.Where(e => ids.Contains(e.ProyectoId)).ToList() : new List<FilaEjecucion>());
+
+        private ContextoEjecucion Contexto(int proyectoId) => new ContextoEjecucion
+        {
+            Proyecto = Proyectos.FirstOrDefault(p => p.Id == proyectoId)?.Copia(),
+            Ejecuciones = Ejecuciones.Where(e => e.ProyectoId == proyectoId).ToList()
+        };
+
+        private DecisionEjecucion Insertar(ContextoEjecucion contexto, Func<ContextoEjecucion, DecisionEjecucion> decidir)
+        {
+            if (ProyectoOcupado)
+            {
+                throw new ProyectoOcupadoException(contexto.Proyecto?.Id ?? 0);
+            }
+            DecisionEjecucion decision = decidir(contexto);
+            if (decision.Error != null || decision.Nueva == null)
+            {
+                return decision;
+            }
+            decision.Nueva.Id = siguienteEjecucion++;
+            Ejecuciones.Add(decision.Nueva);
+            Rastro.Add(Tuple.Create(RepositorioProyectos.TABLA_RASTRO_EJECUCION, "(nueva)", decision.Nueva.Id.ToString()));
+            return decision;
+        }
+
+        public Task<DecisionEjecucion> ReservarEjecucion(int proyectoId, Func<ContextoEjecucion, DecisionEjecucion> decidir, string usuario) =>
+            Task.FromResult(Insertar(Contexto(proyectoId), decidir));
+
+        public Task<DecisionEjecucion> AdoptarEjecucion(int proyectoId, int numeroOrden, Func<ContextoEjecucion, DecisionEjecucion> decidir, string usuario)
+        {
+            ContextoEjecucion contexto = Contexto(proyectoId);
+            string empresa = contexto.Proyecto?.Empresa;
+            contexto.Apunte = Apuntes.FirstOrDefault(a => a.Empresa == empresa && a.NumeroOrden == numeroOrden);
+            contexto.EjecucionDelApunte = Ejecuciones.FirstOrDefault(e => e.Empresa == empresa && e.NumeroOrdenApunteIngreso == numeroOrden);
+            return Task.FromResult(Insertar(contexto, decidir));
+        }
+
+        public Task BorrarReservaEjecucion(int ejecucionId, string motivo, string usuario)
+        {
+            Ejecuciones.RemoveAll(e => e.Id == ejecucionId && !e.Asiento.HasValue);
+            Rastro.Add(Tuple.Create(RepositorioProyectos.TABLA_RASTRO_EJECUCION, ejecucionId.ToString(), "(borrada: " + motivo + ")"));
+            return Task.CompletedTask;
+        }
+
+        public Task<int?> CompletarEjecucion(int ejecucionId, int asiento, string usuario)
+        {
+            if (FallaCompletar)
+            {
+                throw new InvalidOperationException("Se ha caído la conexión");
+            }
+            FilaEjecucion fila = Ejecuciones.Single(e => e.Id == ejecucionId);
+            FilaApunteContable apunte = Apuntes.FirstOrDefault(a => a.Empresa == fila.Empresa && a.Asiento == asiento
+                && a.Cuenta == ReglaEjecucionProyecto.CUENTA_INGRESO_SUBVENCION && a.Haber == fila.Importe);
+            fila.Asiento = asiento;
+            fila.NumeroOrdenApunteIngreso = apunte?.NumeroOrden;
+            return Task.FromResult(fila.NumeroOrdenApunteIngreso);
+        }
     }
 }

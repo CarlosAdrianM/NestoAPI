@@ -84,6 +84,30 @@ namespace NestoAPI.Infraestructure.Proyectos
         /// </summary>
         Task<DecisionImputaciones> SustituirImputaciones(string empresa, int numeroOrden, IList<int> proyectosPedidos,
             Func<ContextoImputacionApunte, DecisionImputaciones> decidir, string usuario);
+
+        // ---- Corte 2a: ejecuciones (Scripts/Issue901b_ProyectosEjecucion.sql)
+
+        /// <summary>Están las columnas de horas de dbo.Proyectos y la tabla dbo.ProyectosEjecuciones.</summary>
+        Task<bool> EjecucionesExisten();
+        /// <summary>Las ejecuciones de esos proyectos (vacío sin el script).</summary>
+        Task<List<FilaEjecucion>> LeerEjecuciones(IList<int> ids);
+        /// <summary>
+        /// Con sp_getapplock «ProyectoEjecucion:{id}» en una transacción (una sola conexión): lee el proyecto (UPDLOCK) y sus ejecuciones,
+        /// decide y, si procede, INSERTA la ejecución sin asiento (la reserva) con su rastro. Otro a la vez → <see cref="ProyectoOcupadoException"/>.
+        /// </summary>
+        Task<DecisionEjecucion> ReservarEjecucion(int proyectoId, Func<ContextoEjecucion, DecisionEjecucion> decidir, string usuario);
+        /// <summary>Como <see cref="ReservarEjecucion"/>, leyendo además el apunte y si ya es de otra ejecución; inserta la ejecución adoptada (con su asiento).</summary>
+        Task<DecisionEjecucion> AdoptarEjecucion(int proyectoId, int numeroOrden, Func<ContextoEjecucion, DecisionEjecucion> decidir, string usuario);
+        /// <summary>Borra una reserva sin asiento (la contabilización ha fallado), con su rastro.</summary>
+        Task BorrarReservaEjecucion(int ejecucionId, string motivo, string usuario);
+        /// <summary>Pone el asiento a la reserva y busca su apunte de la 74000005 (devuelve su nº de orden, o null si no lo encuentra).</summary>
+        Task<int?> CompletarEjecucion(int ejecucionId, int asiento, string usuario);
+    }
+
+    /// <summary>NestoAPI#901 corte 2a: otra persona está contabilizando horas del mismo proyecto a la vez.</summary>
+    public class ProyectoOcupadoException : Exception
+    {
+        public ProyectoOcupadoException(int proyectoId) : base($"Otra persona está contabilizando horas del proyecto {proyectoId} ahora mismo: vuelva a intentarlo en unos segundos.") { }
     }
 
     public class RepositorioProyectos : IRepositorioProyectos
@@ -91,6 +115,17 @@ namespace NestoAPI.Infraestructure.Proyectos
         private const string NOMBRE_APLICACION = "NestoAPI Proyectos";
         internal const string TABLA_RASTRO_PROYECTO = "Proyecto";
         internal const string TABLA_RASTRO_IMPUTACION = "ProyectoImputacion";
+        internal const string TABLA_RASTRO_EJECUCION = "ProyectoEjecucion";
+
+        /// <summary>Corte 2a: columnas de horas de dbo.Proyectos y dbo.ProyectosEjecuciones (Scripts/Issue901b). Sin ellas, todo como en el corte 1.</summary>
+        internal const string SQL_CORTE_2A = "SELECT CASE WHEN COL_LENGTH(N'dbo.Proyectos', N'HorasTotales') IS NOT NULL " +
+            "AND COL_LENGTH(N'dbo.Proyectos', N'SesionesTotales') IS NOT NULL AND COL_LENGTH(N'dbo.Proyectos', N'Delegacion') IS NOT NULL " +
+            "AND OBJECT_ID(N'dbo.ProyectosEjecuciones', N'U') IS NOT NULL THEN 1 ELSE 0 END";
+
+        internal const string COLUMNAS_PROYECTO_HORAS = ", p.HorasTotales, p.SesionesTotales, p.Delegacion";
+
+        internal const string COLUMNAS_EJECUCION = "e.Id, e.ProyectoId, e.Empresa, e.Fecha, e.Horas, e.Sesiones, e.Importe, e.Documento, e.Concepto, e.Asiento, " +
+            "e.NumeroOrdenApunteIngreso, e.Origen, e.Usuario, e.FechaAlta";
 
         internal const string SQL_TABLAS = "SELECT CASE WHEN OBJECT_ID(N'dbo.Proyectos', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.ProyectosImputaciones', N'U') IS NOT NULL THEN 1 ELSE 0 END";
 
@@ -210,11 +245,49 @@ DROP TABLE #a;";
             }
         }
 
+        private static DateTime corte2aComprobadoHasta = DateTime.MinValue;
+
+        /// <summary>Corte 2a: si están las columnas de horas y la tabla de ejecuciones (lo positivo se recuerda 10 minutos).</summary>
+        private static async Task<bool> HayCorte2a(SqlConnection conexion, SqlTransaction transaccion)
+        {
+            lock (bloqueo)
+            {
+                if (DateTime.Now < corte2aComprobadoHasta)
+                {
+                    return true;
+                }
+            }
+            using (var comando = new SqlCommand(SQL_CORTE_2A, conexion, transaccion))
+            {
+                bool hay = Convert.ToInt32(await comando.ExecuteScalarAsync().ConfigureAwait(false), CultureInfo.InvariantCulture) == 1;
+                if (hay)
+                {
+                    lock (bloqueo)
+                    {
+                        corte2aComprobadoHasta = DateTime.Now.AddMinutes(10);
+                    }
+                }
+                return hay;
+            }
+        }
+
+        private static async Task<string> ColumnasProyecto(SqlConnection conexion, SqlTransaction transaccion) =>
+            COLUMNAS_PROYECTO + (await HayCorte2a(conexion, transaccion).ConfigureAwait(false) ? COLUMNAS_PROYECTO_HORAS : string.Empty);
+
         // ------------------------------------------------------------------ Proyectos
 
         public async Task<List<FilaProyecto>> LeerProyectos(FiltroProyectos filtro)
         {
-            var sql = new System.Text.StringBuilder($"SELECT TOP 500 {COLUMNAS_PROYECTO} FROM dbo.Proyectos p WITH (NOLOCK) WHERE p.Empresa = @empresa");
+            using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
+            {
+                return await LeerProyectos(conexion, filtro).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<List<FilaProyecto>> LeerProyectos(SqlConnection conexion, FiltroProyectos filtro)
+        {
+            string columnas = await ColumnasProyecto(conexion, null).ConfigureAwait(false);
+            var sql = new System.Text.StringBuilder($"SELECT TOP 500 {columnas} FROM dbo.Proyectos p WITH (NOLOCK) WHERE p.Empresa = @empresa");
             var parametros = new List<SqlParameter> { new SqlParameter("@empresa", filtro.Empresa ?? Models.Constantes.Empresas.EMPRESA_POR_DEFECTO) };
             if (filtro.SoloAbiertos)
             {
@@ -240,7 +313,6 @@ DROP TABLE #a;";
                 sql.Append(" AND p.Id IN (" + string.Join(",", filtro.Ids.Select(i => i.ToString(CultureInfo.InvariantCulture))) + ")");
             }
             sql.Append(" ORDER BY p.FechaDesde DESC, p.Codigo");
-            using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
             using (var comando = new SqlCommand(sql.ToString(), conexion))
             {
                 comando.Parameters.AddRange(parametros.ToArray());
@@ -251,10 +323,13 @@ DROP TABLE #a;";
         public async Task<FilaProyecto> LeerProyecto(int id)
         {
             using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
-            using (var comando = new SqlCommand($"SELECT {COLUMNAS_PROYECTO} FROM dbo.Proyectos p WITH (NOLOCK) WHERE p.Id = @id", conexion))
             {
-                comando.Parameters.AddWithValue("@id", id);
-                return (await LeerLista(comando, LeerFilaProyecto).ConfigureAwait(false)).FirstOrDefault();
+                string columnas = await ColumnasProyecto(conexion, null).ConfigureAwait(false);
+                using (var comando = new SqlCommand($"SELECT {columnas} FROM dbo.Proyectos p WITH (NOLOCK) WHERE p.Id = @id", conexion))
+                {
+                    comando.Parameters.AddWithValue("@id", id);
+                    return (await LeerLista(comando, LeerFilaProyecto).ConfigureAwait(false)).FirstOrDefault();
+                }
             }
         }
 
@@ -298,22 +373,34 @@ DROP TABLE #a;";
 
         public async Task<ResultadoCrearProyecto> Crear(FilaProyecto proyecto, string usuario)
         {
-            const string sql = @"INSERT INTO dbo.Proyectos (Empresa, Codigo, Nombre, Tipo, FechaDesde, FechaHasta, Estado, Producto, EventoId,
-    PresupuestoIngresos, PresupuestoGastos, Comentarios, Usuario, FechaAlta)
-VALUES (@empresa, @codigo, @nombre, @tipo, @desde, @hasta, N'Abierto', @producto, @evento, @presIngresos, @presGastos, @comentarios, @usuario, GETDATE());
-SELECT CAST(SCOPE_IDENTITY() AS int);";
             using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
             using (SqlTransaction transaccion = conexion.BeginTransaction())
             {
                 try
                 {
+                    bool horas = await HayCorte2a(conexion, transaccion).ConfigureAwait(false);
+                    string sql = @"INSERT INTO dbo.Proyectos (Empresa, Codigo, Nombre, Tipo, FechaDesde, FechaHasta, Estado, Producto, EventoId,
+    PresupuestoIngresos, PresupuestoGastos, Comentarios, Usuario, FechaAlta" + (horas ? ", HorasTotales, SesionesTotales, Delegacion" : string.Empty) + @")
+VALUES (@empresa, @codigo, @nombre, @tipo, @desde, @hasta, N'Abierto', @producto, @evento, @presIngresos, @presGastos, @comentarios, @usuario, GETDATE()" +
+                        (horas ? ", @horasTotales, @sesionesTotales, @delegacion" : string.Empty) + @");
+SELECT CAST(SCOPE_IDENTITY() AS int);";
                     int id;
                     using (var comando = new SqlCommand(sql, conexion, transaccion))
                     {
                         ParametrosProyecto(comando, proyecto, usuario);
+                        if (horas)
+                        {
+                            ParametrosHoras(comando, proyecto);
+                        }
                         id = Convert.ToInt32(await comando.ExecuteScalarAsync().ConfigureAwait(false), CultureInfo.InvariantCulture);
                     }
                     FilaProyecto creado = proyecto.Copia();
+                    if (!horas)
+                    {
+                        creado.HorasTotales = null;
+                        creado.SesionesTotales = null;
+                        creado.Delegacion = null;
+                    }
                     creado.Id = id;
                     creado.Estado = ReglasProyectos.ESTADO_ABIERTO;
                     creado.Usuario = usuario;
@@ -343,7 +430,9 @@ SELECT CAST(SCOPE_IDENTITY() AS int);";
                 try
                 {
                     FilaProyecto actual;
-                    using (var comando = new SqlCommand($"SELECT {COLUMNAS_PROYECTO} FROM dbo.Proyectos p WITH (UPDLOCK, HOLDLOCK) WHERE p.Id = @id", conexion, transaccion))
+                    bool horas = await HayCorte2a(conexion, transaccion).ConfigureAwait(false);
+                    string columnas = COLUMNAS_PROYECTO + (horas ? COLUMNAS_PROYECTO_HORAS : string.Empty);
+                    using (var comando = new SqlCommand($"SELECT {columnas} FROM dbo.Proyectos p WITH (UPDLOCK, HOLDLOCK) WHERE p.Id = @id", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@id", id);
                         actual = (await LeerLista(comando, LeerFilaProyecto).ConfigureAwait(false)).FirstOrDefault();
@@ -378,13 +467,18 @@ SELECT CAST(SCOPE_IDENTITY() AS int);";
                     }
                     else
                     {
-                        const string sql = @"UPDATE dbo.Proyectos SET Codigo = @codigo, Nombre = @nombre, Tipo = @tipo, FechaDesde = @desde, FechaHasta = @hasta,
+                        string sql = @"UPDATE dbo.Proyectos SET Codigo = @codigo, Nombre = @nombre, Tipo = @tipo, FechaDesde = @desde, FechaHasta = @hasta,
     Estado = @estado, Producto = @producto, EventoId = @evento, PresupuestoIngresos = @presIngresos, PresupuestoGastos = @presGastos,
-    Comentarios = @comentarios, UsuarioModificacion = @usuario, FechaModificacion = GETDATE()
+    Comentarios = @comentarios, UsuarioModificacion = @usuario, FechaModificacion = GETDATE()" +
+                            (horas ? ", HorasTotales = @horasTotales, SesionesTotales = @sesionesTotales, Delegacion = @delegacion" : string.Empty) + @"
 WHERE Id = @id";
                         using (var comando = new SqlCommand(sql, conexion, transaccion))
                         {
                             ParametrosProyecto(comando, decision.Nuevo, usuario);
+                            if (horas)
+                            {
+                                ParametrosHoras(comando, decision.Nuevo);
+                            }
                             comando.Parameters.Add(new SqlParameter("@estado", SqlDbType.NVarChar, 10) { Value = decision.Nuevo.Estado });
                             comando.Parameters.AddWithValue("@id", id);
                             await comando.ExecuteNonQueryAsync().ConfigureAwait(false);
@@ -424,6 +518,245 @@ WHERE Id = @id";
             comando.Parameters.Add(new SqlParameter("@presGastos", SqlDbType.Decimal) { Precision = 18, Scale = 2, Value = (object)p.PresupuestoGastos ?? DBNull.Value });
             comando.Parameters.Add(new SqlParameter("@comentarios", SqlDbType.NVarChar, 1000) { Value = (object)p.Comentarios ?? DBNull.Value });
             comando.Parameters.Add(new SqlParameter("@usuario", SqlDbType.NVarChar, 50) { Value = usuario ?? string.Empty });
+        }
+
+        private static void ParametrosHoras(SqlCommand comando, FilaProyecto p)
+        {
+            comando.Parameters.Add(new SqlParameter("@horasTotales", SqlDbType.Decimal) { Precision = 9, Scale = 2, Value = (object)p.HorasTotales ?? DBNull.Value });
+            comando.Parameters.Add(new SqlParameter("@sesionesTotales", SqlDbType.Int) { Value = (object)p.SesionesTotales ?? DBNull.Value });
+            comando.Parameters.Add(new SqlParameter("@delegacion", SqlDbType.NVarChar, 3) { Value = (object)p.Delegacion ?? DBNull.Value });
+        }
+
+        // ------------------------------------------------------------------ Ejecuciones (corte 2a)
+
+        public async Task<bool> EjecucionesExisten()
+        {
+            if (!await TablasExisten().ConfigureAwait(false))
+            {
+                return false;
+            }
+            using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
+            {
+                return await HayCorte2a(conexion, null).ConfigureAwait(false);
+            }
+        }
+
+        public async Task<List<FilaEjecucion>> LeerEjecuciones(IList<int> ids)
+        {
+            if (ids == null || ids.Count == 0)
+            {
+                return new List<FilaEjecucion>();
+            }
+            using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
+            {
+                if (!await HayCorte2a(conexion, null).ConfigureAwait(false))
+                {
+                    return new List<FilaEjecucion>();
+                }
+                string sql = $"SELECT {COLUMNAS_EJECUCION} FROM dbo.ProyectosEjecuciones e WITH (NOLOCK) WHERE e.ProyectoId IN (" +
+                    string.Join(",", ids.Select(i => i.ToString(CultureInfo.InvariantCulture))) + ") ORDER BY e.ProyectoId, e.Fecha, e.Id";
+                using (var comando = new SqlCommand(sql, conexion))
+                {
+                    return await LeerLista(comando, LeerFilaEjecucion).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>sp_getapplock por proyecto (dueño la transacción: se suelta al confirmar o deshacer).</summary>
+        private static async Task BloquearProyecto(SqlConnection conexion, SqlTransaction transaccion, int proyectoId)
+        {
+            using (var comando = new SqlCommand("DECLARE @r int; EXEC @r = sp_getapplock @Resource = @recurso, @LockMode = 'Exclusive', " +
+                "@LockOwner = 'Transaction', @LockTimeout = 15000; SELECT @r;", conexion, transaccion))
+            {
+                comando.Parameters.Add(new SqlParameter("@recurso", SqlDbType.NVarChar, 255) { Value = $"ProyectoEjecucion:{proyectoId}" });
+                int r = Convert.ToInt32(await comando.ExecuteScalarAsync().ConfigureAwait(false), CultureInfo.InvariantCulture);
+                if (r < 0)
+                {
+                    throw new ProyectoOcupadoException(proyectoId);
+                }
+            }
+        }
+
+        private static async Task<ContextoEjecucion> LeerContextoBloqueado(SqlConnection conexion, SqlTransaction transaccion, int proyectoId)
+        {
+            await BloquearProyecto(conexion, transaccion, proyectoId).ConfigureAwait(false);
+            var contexto = new ContextoEjecucion();
+            using (var comando = new SqlCommand($"SELECT {COLUMNAS_PROYECTO}{COLUMNAS_PROYECTO_HORAS} FROM dbo.Proyectos p WITH (UPDLOCK, HOLDLOCK) WHERE p.Id = @id", conexion, transaccion))
+            {
+                comando.Parameters.AddWithValue("@id", proyectoId);
+                contexto.Proyecto = (await LeerLista(comando, LeerFilaProyecto).ConfigureAwait(false)).FirstOrDefault();
+            }
+            using (var comando = new SqlCommand($"SELECT {COLUMNAS_EJECUCION} FROM dbo.ProyectosEjecuciones e WITH (HOLDLOCK) WHERE e.ProyectoId = @id ORDER BY e.Fecha, e.Id", conexion, transaccion))
+            {
+                comando.Parameters.AddWithValue("@id", proyectoId);
+                contexto.Ejecuciones = await LeerLista(comando, LeerFilaEjecucion).ConfigureAwait(false);
+            }
+            return contexto;
+        }
+
+        public Task<DecisionEjecucion> ReservarEjecucion(int proyectoId, Func<ContextoEjecucion, DecisionEjecucion> decidir, string usuario) =>
+            DecidirEInsertarEjecucion(proyectoId, null, decidir, usuario);
+
+        public Task<DecisionEjecucion> AdoptarEjecucion(int proyectoId, int numeroOrden, Func<ContextoEjecucion, DecisionEjecucion> decidir, string usuario) =>
+            DecidirEInsertarEjecucion(proyectoId, numeroOrden, decidir, usuario);
+
+        private async Task<DecisionEjecucion> DecidirEInsertarEjecucion(int proyectoId, int? numeroOrdenAdoptar, Func<ContextoEjecucion, DecisionEjecucion> decidir, string usuario)
+        {
+            // UNA conexión y UNA transacción (nada de TransactionScope: MSDTC está deshabilitado en producción).
+            using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
+            using (SqlTransaction transaccion = conexion.BeginTransaction())
+            {
+                try
+                {
+                    ContextoEjecucion contexto = await LeerContextoBloqueado(conexion, transaccion, proyectoId).ConfigureAwait(false);
+                    if (numeroOrdenAdoptar.HasValue && contexto.Proyecto != null)
+                    {
+                        string empresa = contexto.Proyecto.Empresa?.Trim();
+                        contexto.Apunte = await LeerApunte(conexion, transaccion, empresa, numeroOrdenAdoptar.Value, string.Empty).ConfigureAwait(false);
+                        using (var comando = new SqlCommand($"SELECT {COLUMNAS_EJECUCION} FROM dbo.ProyectosEjecuciones e WITH (UPDLOCK, HOLDLOCK) " +
+                            "WHERE e.Empresa = @empresa AND e.NumeroOrdenApunteIngreso = @orden", conexion, transaccion))
+                        {
+                            comando.Parameters.Add(new SqlParameter("@empresa", SqlDbType.Char, 3) { Value = empresa });
+                            comando.Parameters.AddWithValue("@orden", numeroOrdenAdoptar.Value);
+                            contexto.EjecucionDelApunte = (await LeerLista(comando, LeerFilaEjecucion).ConfigureAwait(false)).FirstOrDefault();
+                        }
+                    }
+                    DecisionEjecucion decision = decidir(contexto);
+                    if (decision.Error != null || decision.Nueva == null)
+                    {
+                        transaccion.Rollback();
+                        return decision;
+                    }
+                    decision.Nueva.Id = await InsertarEjecucion(conexion, transaccion, decision.Nueva).ConfigureAwait(false);
+                    await Rastro(conexion, transaccion, TABLA_RASTRO_EJECUCION, "(nueva)", JsonConvert.SerializeObject(decision.Nueva), usuario).ConfigureAwait(false);
+                    transaccion.Commit();
+                    return decision;
+                }
+                catch (SqlException ex) when ((ex.Number == 2601 || ex.Number == 2627) && numeroOrdenAdoptar.HasValue)
+                {
+                    Deshacer(transaccion);
+                    return new DecisionEjecucion { Error = ErrorProyecto.Conflicto("APUNTE_YA_ADOPTADO", $"El apunte {numeroOrdenAdoptar} ya es de otra ejecución.") };
+                }
+                catch
+                {
+                    Deshacer(transaccion);
+                    throw;
+                }
+            }
+        }
+
+        private static async Task<int> InsertarEjecucion(SqlConnection conexion, SqlTransaction transaccion, FilaEjecucion e)
+        {
+            const string sql = @"INSERT INTO dbo.ProyectosEjecuciones (ProyectoId, Empresa, Fecha, Horas, Sesiones, Importe, Documento, Concepto, Asiento,
+    NumeroOrdenApunteIngreso, Origen, Usuario, FechaAlta)
+VALUES (@proyecto, @empresa, @fecha, @horas, @sesiones, @importe, @documento, @concepto, @asiento, @orden, @origen, @usuario, @fechaAlta);
+SELECT CAST(SCOPE_IDENTITY() AS int);";
+            using (var comando = new SqlCommand(sql, conexion, transaccion))
+            {
+                comando.Parameters.AddWithValue("@proyecto", e.ProyectoId);
+                comando.Parameters.Add(new SqlParameter("@empresa", SqlDbType.Char, 3) { Value = e.Empresa });
+                comando.Parameters.Add(new SqlParameter("@fecha", SqlDbType.Date) { Value = e.Fecha.Date });
+                comando.Parameters.Add(new SqlParameter("@horas", SqlDbType.Decimal) { Precision = 9, Scale = 2, Value = e.Horas });
+                comando.Parameters.Add(new SqlParameter("@sesiones", SqlDbType.Int) { Value = (object)e.Sesiones ?? DBNull.Value });
+                comando.Parameters.Add(new SqlParameter("@importe", SqlDbType.Decimal) { Precision = 18, Scale = 2, Value = e.Importe });
+                comando.Parameters.Add(new SqlParameter("@documento", SqlDbType.NVarChar, 10) { Value = (object)e.Documento ?? DBNull.Value });
+                comando.Parameters.Add(new SqlParameter("@concepto", SqlDbType.NVarChar, 50) { Value = (object)e.Concepto ?? DBNull.Value });
+                comando.Parameters.Add(new SqlParameter("@asiento", SqlDbType.Int) { Value = (object)e.Asiento ?? DBNull.Value });
+                comando.Parameters.Add(new SqlParameter("@orden", SqlDbType.Int) { Value = (object)e.NumeroOrdenApunteIngreso ?? DBNull.Value });
+                comando.Parameters.Add(new SqlParameter("@origen", SqlDbType.NVarChar, 15) { Value = e.Origen });
+                comando.Parameters.Add(new SqlParameter("@usuario", SqlDbType.NVarChar, 50) { Value = e.Usuario ?? string.Empty });
+                comando.Parameters.Add(new SqlParameter("@fechaAlta", SqlDbType.DateTime) { Value = e.FechaAlta == default ? DateTime.Now : e.FechaAlta });
+                return Convert.ToInt32(await comando.ExecuteScalarAsync().ConfigureAwait(false), CultureInfo.InvariantCulture);
+            }
+        }
+
+        public async Task BorrarReservaEjecucion(int ejecucionId, string motivo, string usuario)
+        {
+            using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
+            using (SqlTransaction transaccion = conexion.BeginTransaction())
+            {
+                try
+                {
+                    FilaEjecucion fila;
+                    using (var comando = new SqlCommand($"SELECT {COLUMNAS_EJECUCION} FROM dbo.ProyectosEjecuciones e WITH (UPDLOCK, HOLDLOCK) WHERE e.Id = @id", conexion, transaccion))
+                    {
+                        comando.Parameters.AddWithValue("@id", ejecucionId);
+                        fila = (await LeerLista(comando, LeerFilaEjecucion).ConfigureAwait(false)).FirstOrDefault();
+                    }
+                    if (fila == null || fila.Asiento.HasValue)
+                    {
+                        // Ya no está, o ya tiene asiento: no se borra nada.
+                        transaccion.Rollback();
+                        return;
+                    }
+                    using (var comando = new SqlCommand("DELETE FROM dbo.ProyectosEjecuciones WHERE Id = @id AND Asiento IS NULL", conexion, transaccion))
+                    {
+                        comando.Parameters.AddWithValue("@id", ejecucionId);
+                        await comando.ExecuteNonQueryAsync().ConfigureAwait(false);
+                    }
+                    await Rastro(conexion, transaccion, TABLA_RASTRO_EJECUCION, JsonConvert.SerializeObject(fila), "(borrada: " + motivo + ")", usuario).ConfigureAwait(false);
+                    transaccion.Commit();
+                }
+                catch
+                {
+                    Deshacer(transaccion);
+                    throw;
+                }
+            }
+        }
+
+        public async Task<int?> CompletarEjecucion(int ejecucionId, int asiento, string usuario)
+        {
+            using (SqlConnection conexion = await Abrir().ConfigureAwait(false))
+            using (SqlTransaction transaccion = conexion.BeginTransaction())
+            {
+                try
+                {
+                    FilaEjecucion fila;
+                    using (var comando = new SqlCommand($"SELECT {COLUMNAS_EJECUCION} FROM dbo.ProyectosEjecuciones e WITH (UPDLOCK, HOLDLOCK) WHERE e.Id = @id", conexion, transaccion))
+                    {
+                        comando.Parameters.AddWithValue("@id", ejecucionId);
+                        fila = (await LeerLista(comando, LeerFilaEjecucion).ConfigureAwait(false)).FirstOrDefault();
+                    }
+                    if (fila == null)
+                    {
+                        throw new InvalidOperationException($"No está la ejecución {ejecucionId} para ponerle el asiento {asiento}.");
+                    }
+                    int? orden;
+                    using (var comando = new SqlCommand(@"SELECT TOP 1 c.[Nº Orden] FROM dbo.Contabilidad c
+WHERE c.Empresa = @empresa AND c.Asiento = @asiento AND c.[Nº Cuenta] = @cuenta AND c.Haber = @importe AND c.Debe = 0
+  AND c.Fecha >= @fecha AND c.Fecha < DATEADD(DAY, 1, @fecha)
+  AND NOT EXISTS (SELECT 1 FROM dbo.ProyectosEjecuciones x WHERE x.Empresa = c.Empresa AND x.NumeroOrdenApunteIngreso = c.[Nº Orden])
+ORDER BY c.[Nº Orden]", conexion, transaccion))
+                    {
+                        comando.Parameters.Add(new SqlParameter("@empresa", SqlDbType.Char, 3) { Value = fila.Empresa });
+                        comando.Parameters.AddWithValue("@asiento", asiento);
+                        comando.Parameters.Add(new SqlParameter("@cuenta", SqlDbType.VarChar, 10) { Value = ReglaEjecucionProyecto.CUENTA_INGRESO_SUBVENCION });
+                        comando.Parameters.Add(new SqlParameter("@importe", SqlDbType.Money) { Value = fila.Importe });
+                        comando.Parameters.Add(new SqlParameter("@fecha", SqlDbType.DateTime) { Value = fila.Fecha.Date });
+                        object valor = await comando.ExecuteScalarAsync().ConfigureAwait(false);
+                        orden = valor == null || valor == DBNull.Value ? (int?)null : Convert.ToInt32(valor, CultureInfo.InvariantCulture);
+                    }
+                    using (var comando = new SqlCommand("UPDATE dbo.ProyectosEjecuciones SET Asiento = @asiento, NumeroOrdenApunteIngreso = @orden WHERE Id = @id", conexion, transaccion))
+                    {
+                        comando.Parameters.AddWithValue("@asiento", asiento);
+                        comando.Parameters.Add(new SqlParameter("@orden", SqlDbType.Int) { Value = (object)orden ?? DBNull.Value });
+                        comando.Parameters.AddWithValue("@id", ejecucionId);
+                        await comando.ExecuteNonQueryAsync().ConfigureAwait(false);
+                    }
+                    string anterior = JsonConvert.SerializeObject(fila);
+                    fila.Asiento = asiento;
+                    fila.NumeroOrdenApunteIngreso = orden;
+                    await Rastro(conexion, transaccion, TABLA_RASTRO_EJECUCION, anterior, JsonConvert.SerializeObject(fila), usuario).ConfigureAwait(false);
+                    transaccion.Commit();
+                    return orden;
+                }
+                catch
+                {
+                    Deshacer(transaccion);
+                    throw;
+                }
+            }
         }
 
         // ------------------------------------------------------------------ Apuntes
@@ -707,7 +1040,40 @@ SELECT CAST(SCOPE_IDENTITY() AS int);";
             Usuario = Texto(r, "Usuario"),
             FechaAlta = r.GetDateTime(r.GetOrdinal("FechaAlta")),
             UsuarioModificacion = Texto(r, "UsuarioModificacion"),
-            FechaModificacion = FechaNula(r, "FechaModificacion")
+            FechaModificacion = FechaNula(r, "FechaModificacion"),
+            HorasTotales = TieneColumna(r, "HorasTotales") ? DecimalNulo(r, "HorasTotales") : null,
+            SesionesTotales = TieneColumna(r, "SesionesTotales") ? EnteroNulo(r, "SesionesTotales") : null,
+            Delegacion = TieneColumna(r, "Delegacion") ? Texto(r, "Delegacion") : null
+        };
+
+        private static bool TieneColumna(SqlDataReader r, string columna)
+        {
+            for (int i = 0; i < r.FieldCount; i++)
+            {
+                if (string.Equals(r.GetName(i), columna, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static FilaEjecucion LeerFilaEjecucion(SqlDataReader r) => new FilaEjecucion
+        {
+            Id = r.GetInt32(r.GetOrdinal("Id")),
+            ProyectoId = r.GetInt32(r.GetOrdinal("ProyectoId")),
+            Empresa = Texto(r, "Empresa"),
+            Fecha = r.GetDateTime(r.GetOrdinal("Fecha")),
+            Horas = DecimalNulo(r, "Horas") ?? 0,
+            Sesiones = EnteroNulo(r, "Sesiones"),
+            Importe = DecimalNulo(r, "Importe") ?? 0,
+            Documento = Texto(r, "Documento"),
+            Concepto = Texto(r, "Concepto"),
+            Asiento = EnteroNulo(r, "Asiento"),
+            NumeroOrdenApunteIngreso = EnteroNulo(r, "NumeroOrdenApunteIngreso"),
+            Origen = Texto(r, "Origen"),
+            Usuario = Texto(r, "Usuario"),
+            FechaAlta = r.GetDateTime(r.GetOrdinal("FechaAlta"))
         };
 
         private static FilaApunteContable LeerFilaApunte(SqlDataReader r) => new FilaApunteContable
