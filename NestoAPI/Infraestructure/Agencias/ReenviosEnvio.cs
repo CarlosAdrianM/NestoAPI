@@ -265,6 +265,83 @@ namespace NestoAPI.Infraestructure.Agencias
     }
 
     /// <summary>
+    /// Circuito de devoluciones, punto 5 (Carlos 02/12/26): Agencias › Devueltos enseña lo de los últimos <see cref="ServicioReenviosEnvio.DIAS_LISTADO"/>
+    /// días como siempre y, de antes, SOLO lo pendiente: con la devolución a origen solicitada («vuelve») o con una decisión apuntada
+    /// (Abonar o Reenviar) sin resolver (<see cref="ReglaDevueltoResuelto"/>). Los resueltos y los incidentados sin marcar, con su límite
+    /// de siempre. PURA.
+    /// </summary>
+    public static class ReglaDevueltosSinLimite
+    {
+        public static bool Sale(EnvioDevueltoDTO d, DateTime desde)
+        {
+            if (d == null)
+            {
+                return false;
+            }
+            if (d.Fecha >= desde)
+            {
+                return true;
+            }
+            if (d.Resuelto)
+            {
+                return false;
+            }
+            string decision = d.Decision?.Trim();
+            return d.Vuelve || decision == DecisionesReenvio.ABONAR || decision == DecisionesReenvio.REENVIAR;
+        }
+    }
+
+    /// <summary>
+    /// Circuito de devoluciones, punto 5: los envíos que pueden estar pendientes FUERA de la ventana de Devueltos, leídos SOLO de las
+    /// tablas pequeñas (EnviosAgenciaReenvios y EnviosAgenciaVuelve), sin recorrer EnviosAgencia (que luego se lee por su clave). Quita ya
+    /// en SQL lo que se sabe resuelto (mismo criterio que <see cref="ReglaDevueltoResuelto"/>; la regla en memoria sigue mandando). Cada
+    /// tabla opcional se mira antes: sin la de «vuelve», sin «ha vuelto» o sin la de abonos, la consulta se arma sin ellas.
+    /// </summary>
+    public class LectorDevueltosPendientes
+    {
+        private readonly NVEntities db;
+
+        public LectorDevueltosPendientes(NVEntities db)
+        {
+            this.db = db ?? throw new ArgumentNullException(nameof(db));
+        }
+
+        /// <summary>El SQL según las tablas que hay (público para la medición nocturna y los tests).</summary>
+        public static string Sql(bool conVuelve, bool conHaVuelto, bool conAbonos)
+        {
+            string haVuelto = $"EXISTS (SELECT 1 FROM dbo.{RepositorioEnviosHaVuelto.TABLA} h WHERE h.Envio = r.EnvioOrigen)";
+            string abonarResuelto = conAbonos
+                ? $"EXISTS (SELECT 1 FROM dbo.{RepositorioAbonosEnvio.TABLA} a WHERE a.Envio = r.EnvioOrigen)"
+                : (conHaVuelto ? haVuelto : "1 = 0");
+            string reenviarResuelto = conHaVuelto
+                ? $"{haVuelto} AND EXISTS (SELECT 1 FROM dbo.EnviosAgencia n WHERE n.Numero = r.EnvioNuevo AND n.Estado >= {Constantes.Agencias.ESTADO_TRAMITADO})"
+                : "1 = 0";
+            string sql =
+                $"SELECT r.EnvioOrigen FROM dbo.{RepositorioReenviosEnvio.TABLA} r " +
+                $"WHERE (r.Decision = '{DecisionesReenvio.ABONAR}' AND NOT ({abonarResuelto})) " +
+                $"OR (r.Decision = '{DecisionesReenvio.REENVIAR}' AND NOT ({reenviarResuelto}))";
+            if (conVuelve)
+            {
+                sql += $" UNION SELECT v.Envio FROM dbo.{RepositorioEnviosVuelven.TABLA} v";
+            }
+            return sql;
+        }
+
+        /// <summary>Vacía sin la tabla de #699.</summary>
+        public async Task<List<int>> LeerAsync()
+        {
+            if (!ColumnasOpcionales.ExisteTabla(db, RepositorioReenviosEnvio.TABLA))
+            {
+                return new List<int>();
+            }
+            string sql = Sql(ColumnasOpcionales.ExisteTabla(db, RepositorioEnviosVuelven.TABLA),
+                ColumnasOpcionales.ExisteTabla(db, RepositorioEnviosHaVuelto.TABLA),
+                ColumnasOpcionales.ExisteTabla(db, RepositorioAbonosEnvio.TABLA));
+            return await db.Database.SqlQuery<int>(sql).ToListAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// NestoAPI#699: acceso a EnviosAgenciaReenvios, por SQL y comprobando que existe (patrón de
     /// <see cref="RegistroReembolsosAlEntregar"/>). Sin el script, <see cref="TablaDisponible"/> es false y los endpoints dan 400.
     /// </summary>
@@ -844,8 +921,10 @@ namespace NestoAPI.Infraestructure.Agencias
             {
                 return null;
             }
-            List<EnvioAgenciaListadoDTO> envios = await datos.LeerDevueltosEIncidentadosAsync(empresa, hoy().Date.AddDays(-DIAS_LISTADO), pedido);
-            List<EnvioDevueltoDTO> lista = await ConDecisiones(envios);
+            DateTime desde = hoy().Date.AddDays(-DIAS_LISTADO);
+            List<EnvioAgenciaListadoDTO> envios = await datos.LeerDevueltosEIncidentadosAsync(empresa, desde, pedido);
+            // Circuito de devoluciones (02/12/26): lo de antes de la ventana solo sigue si está pendiente (LA REGLA).
+            List<EnvioDevueltoDTO> lista = (await ConDecisiones(envios)).Where(d => ReglaDevueltosSinLimite.Sale(d, desde)).ToList();
             // Sugerencia 1552: sin el script de «vuelve» nadie puede marcar, así que no se esconde nada (como siempre).
             bool hayMarcas = vuelven != null && vuelven.TablaDisponible();
             return soloVuelven && hayMarcas ? lista.Where(ReglasVuelve.SaleEnDevueltos).ToList() : lista;
@@ -1124,7 +1203,44 @@ namespace NestoAPI.Infraestructure.Agencias
                 int numeroPedido = pedido.Value;
                 consulta = consulta.Where(e => e.Pedido == numeroPedido);
             }
-            return await EnviosAgenciasController.ProyectarListado(consulta).ToListAsync();
+            List<EnvioAgenciaListadoDTO> envios = await EnviosAgenciasController.ProyectarListado(consulta).ToListAsync();
+
+            // Circuito de devoluciones (02/12/26): lo pendiente de antes de la ventana entra por las tablas pequeñas y se lee por la clave.
+            List<int> pendientes = await LeerPendientesSeguro();
+            if (pendientes.Count > 0)
+            {
+                IQueryable<EnviosAgencia> antiguos = db.EnviosAgencias.Where(e => pendientes.Contains(e.Numero) && e.Empresa == empresa && e.Fecha < desde);
+                if (pedido.HasValue)
+                {
+                    int numeroPedido = pedido.Value;
+                    antiguos = antiguos.Where(e => e.Pedido == numeroPedido);
+                }
+                HashSet<int> ya = new HashSet<int>(envios.Select(e => e.Numero));
+                envios.AddRange((await EnviosAgenciasController.ProyectarListado(antiguos).ToListAsync()).Where(e => !ya.Contains(e.Numero)));
+            }
+            return envios;
+        }
+
+        /// <summary>Lo pendiente sin límite de fecha; si no se puede leer, ELMAH y la ventana de siempre.</summary>
+        private async Task<List<int>> LeerPendientesSeguro()
+        {
+            try
+            {
+                return await new LectorDevueltosPendientes(db).LeerAsync() ?? new List<int>();
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    ElmahHelper.Log(new Exception($"[Circuito de devoluciones] No se ha podido leer lo pendiente de antes de {ServicioReenviosEnvio.DIAS_LISTADO} días " +
+                        $"para Devueltos: {ex.Message}. Sale solo la ventana de siempre.", ex));
+                }
+                catch
+                {
+                    // nunca romper la lista
+                }
+                return new List<int>();
+            }
         }
 
         public Task<List<EnvioAgenciaListadoDTO>> LeerIncidentadosAsync(string empresa)
