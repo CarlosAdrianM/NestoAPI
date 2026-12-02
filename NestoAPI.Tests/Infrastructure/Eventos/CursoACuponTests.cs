@@ -79,6 +79,12 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
                 .Returns(new FacturaCursoCreada { EmpresaPedido = "1", EmpresaFactura = "1", Factura = "NV2617001" });
             A.CallTo(() => pasos.Liquidar(A<DatosCursoACupon>._, A<CursoACuponFila>._, A<string>._))
                 .Returns(new LiquidacionCursoACuponResultado { Estado = LiquidacionCursoACupon.LIQUIDADA, NumOrdenRectificativa = 11, NumOrdenFacturaCupon = 12 });
+            A.CallTo(() => pasos.Regularizar(A<DatosCursoACupon>._, A<CursoACuponFila>._, A<decimal>._, A<string>._))
+                .ReturnsLazily((DatosCursoACupon d, CursoACuponFila f, decimal dif, string u) => new RegularizacionCursoACupon
+                {
+                    Hecha = true, Importe = Math.Abs(dif), Cuenta = ReglasCursoACupon.CuentaRegularizacion(dif), Asiento = 777,
+                    Mensaje = ReglasCursoACupon.MensajeRegularizado(dif, ReglasCursoACupon.CuentaRegularizacion(dif), 777)
+                });
         }
 
         private ServicioCursoACupon Servicio() => new ServicioCursoACupon(lector, pasos, cupones, avisador, () => HOY);
@@ -507,7 +513,8 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             Assert.AreEqual(82.64m, r.FacturaCupon.Base);
             Assert.AreEqual(17.35m, r.FacturaCupon.Iva);
             Assert.AreEqual(99.99m, r.FacturaCupon.Total);
-            Assert.AreEqual(-0.01m, r.Extracto.QuedaPendiente);
+            Assert.AreEqual(0m, r.Extracto.QuedaPendiente, "el céntimo se regulariza (Carlos 02/12/26)");
+            Assert.AreEqual(0.01m, r.Extracto.Regularizado);
             Assert.AreEqual(LiquidacionCursoACupon.PENDIENTE, r.Extracto.EstadoLiquidacion);
             Assert.AreEqual(EstadosCupon.ACTIVO, r.Cupon.Estado);
             Assert.AreEqual("El curso deja de facturarse exento y pasa a llevar IVA: Nueva Visión ingresa 17,35 € de IVA que antes no ingresaba.", r.Aviso);
@@ -769,6 +776,224 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
 
             Assert.IsFalse(lista[0].PuedePasarCursoACupon);
             Assert.IsFalse(lista[0].CursoPasadoACupon);
+        }
+
+        // ---------------- El céntimo: se regulariza como redondeo (Carlos 02/12/26) ----------------
+
+        private const string FRASE_99_99 = "La factura sale por 99,99 €: el céntimo de diferencia con el abono se regulariza como redondeo.";
+
+        [TestMethod]
+        public async Task Regularizacion_Ensayo100EurosAl21_ElCentimoSeRegularizaYElExtractoQuedaACero()
+        {
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, true, ALMACEN);
+
+            A.CallTo(pasos).MustNotHaveHappened();
+            Assert.AreEqual(99.99m, r.FacturaCupon.Total, "la factura no se toca");
+            Assert.AreEqual(0m, r.Extracto.QuedaPendiente);
+            Assert.AreEqual(0.01m, r.Extracto.Regularizado);
+            Assert.AreEqual("75900004", r.Extracto.CuentaRegularizacion, "a favor de la clienta: ingreso");
+            Assert.IsNull(r.Extracto.AsientoRegularizacion);
+            Assert.AreEqual(FRASE_99_99, r.Extracto.TextoRegularizacion);
+            StringAssert.Contains(r.Mensaje, FRASE_99_99);
+            StringAssert.Contains(r.Extracto.Texto, "El extracto queda a cero.");
+        }
+
+        [TestMethod]
+        public async Task Regularizacion_Ensayo60EurosConRecargo_5999_SeRegulariza()
+        {
+            datos = Datos(60m);
+            cupon = Cupon(60m, EstadosCupon.ACTIVO);
+            A.CallTo(() => cupones.LeerPorcentajesIva(A<string>._, A<string>._, A<string>._))
+                .Returns(new PorcentajesIvaCupon { Iva = 21, RecargoEquivalencia = 5.2m });
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, true, ALMACEN);
+
+            Assert.AreEqual(59.99m, r.FacturaCupon.Total);
+            Assert.AreEqual(0m, r.Extracto.QuedaPendiente);
+            Assert.AreEqual(0.01m, r.Extracto.Regularizado);
+            StringAssert.Contains(r.Mensaje, "La factura sale por 59,99 €: el céntimo de diferencia con el abono se regulariza como redondeo.");
+        }
+
+        [TestMethod]
+        public async Task Regularizacion_50Euros_Cuadra_NoRegularizaNada()
+        {
+            datos = Datos(50m);
+            cupon = Cupon(50m, EstadosCupon.ACTIVO);
+
+            ResultadoCursoACuponDTO ensayo = await Servicio().Pasar(7, true, ALMACEN);
+            Assert.AreEqual(0m, ensayo.Extracto.Regularizado);
+            Assert.IsNull(ensayo.Extracto.TextoRegularizacion);
+            Assert.IsNull(ensayo.Extracto.CuentaRegularizacion);
+            Assert.IsFalse(ensayo.Mensaje.Contains("redondeo"));
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, false, ADMINISTRACION);
+            Assert.AreEqual(0m, r.Extracto.Regularizado);
+            Assert.AreEqual(0m, r.Extracto.QuedaPendiente);
+            A.CallTo(() => pasos.Regularizar(A<DatosCursoACupon>._, A<CursoACuponFila>._, A<decimal>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Regularizacion_DeVerdad100Euros_TrasLiquidarYAntesDeTerminar_ConRastro()
+        {
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, false, ADMINISTRACION);
+
+            A.CallTo(() => pasos.Liquidar(datos, A<CursoACuponFila>._, A<string>._)).MustHaveHappenedOnceExactly()
+                .Then(A.CallTo(() => pasos.Regularizar(datos, A<CursoACuponFila>._, -0.01m, A<string>._)).MustHaveHappenedOnceExactly())
+                .Then(A.CallTo(() => pasos.Terminar(A<CursoACuponFila>.That.Matches(f => f.Mensaje.StartsWith("Regularizado 0,01 € como redondeo")),
+                    A<string>._, A<string>.That.Contains("\"Regularizacion\":{\"Importe\":0.01,\"Cuenta\":\"75900004\",\"Asiento\":777}"),
+                    A<string>._)).MustHaveHappenedOnceExactly());
+            Assert.AreEqual(EstadosCursoACupon.HECHO, r.Estado);
+            Assert.AreEqual(99.99m, r.FacturaCupon.Total);
+            Assert.AreEqual(0m, r.Extracto.QuedaPendiente);
+            Assert.AreEqual(0.01m, r.Extracto.Regularizado);
+            Assert.AreEqual(777, r.Extracto.AsientoRegularizacion);
+            Assert.AreEqual("75900004", r.Extracto.CuentaRegularizacion);
+            StringAssert.Contains(r.Extracto.TextoRegularizacion, "se ha regularizado como redondeo (asiento 777, cuenta 75900004)");
+            A.CallTo(() => avisador.Avisar(A<string>._, A<string>._)).MustNotHaveHappened();
+            CuponIntacto();
+        }
+
+        [TestMethod]
+        public async Task Regularizacion_SiFallaElAsiento_HechoIgualConElCentimoEnElExtractoYAviso()
+        {
+            A.CallTo(() => pasos.Regularizar(A<DatosCursoACupon>._, A<CursoACuponFila>._, A<decimal>._, A<string>._))
+                .Throws(new InvalidOperationException("prdContabilizar caído"));
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, false, ADMINISTRACION);
+
+            Assert.AreEqual(EstadosCursoACupon.HECHO, r.Estado, "el céntimo nunca hace fallar el paso");
+            Assert.AreEqual(-0.01m, r.Extracto.QuedaPendiente);
+            Assert.AreEqual(0m, r.Extracto.Regularizado);
+            StringAssert.Contains(r.Extracto.TextoRegularizacion, "No se ha podido regularizar");
+            A.CallTo(() => avisador.Avisar(A<string>.That.Contains("regularizar el redondeo"), A<string>._)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Regularizacion_SinLiquidar_NoSeRegulariza()
+        {
+            A.CallTo(() => pasos.Liquidar(A<DatosCursoACupon>._, A<CursoACuponFila>._, A<string>._))
+                .Returns(new LiquidacionCursoACuponResultado { Estado = LiquidacionCursoACupon.SIN_LIQUIDAR, Mensaje = "No se encuentra el efecto" });
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, false, ADMINISTRACION);
+
+            A.CallTo(() => pasos.Regularizar(A<DatosCursoACupon>._, A<CursoACuponFila>._, A<decimal>._, A<string>._)).MustNotHaveHappened();
+            Assert.AreEqual(-0.01m, r.Extracto.QuedaPendiente);
+            Assert.AreEqual(0m, r.Extracto.Regularizado);
+        }
+
+        [TestMethod]
+        public async Task Regularizacion_YaHecho_LeeLaRegularizacionDeLaFila()
+        {
+            datos = Datos(100m, new CursoACuponFila
+            {
+                InscripcionId = 7, Estado = EstadosCursoACupon.HECHO, FacturaCurso = "CV2600123", EmpresaRectificativa = "1", FacturaRectificativa = "RC2600010",
+                EmpresaFacturaCupon = "1", PedidoCupon = 940002, FacturaCupon = "NV2617001", BaseCupon = 82.64m, IvaCupon = 17.35m, RecargoCupon = 0,
+                TotalCupon = 99.99m, EstadoLiquidacion = LiquidacionCursoACupon.LIQUIDADA,
+                Mensaje = ReglasCursoACupon.MensajeRegularizado(-0.01m, "75900004", 4321)
+            });
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, false, ADMINISTRACION);
+
+            Assert.IsTrue(r.YaHecho);
+            Assert.AreEqual(0m, r.Extracto.QuedaPendiente);
+            Assert.AreEqual(4321, r.Extracto.AsientoRegularizacion);
+            A.CallTo(pasos).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Regularizacion_AlRetomarYaRegularizada_NoSeRepite()
+        {
+            datos = Datos(100m, new CursoACuponFila
+            {
+                InscripcionId = 7, Estado = EstadosCursoACupon.ERROR, Intentos = 1, FacturaCurso = "CV2600123", EmpresaRectificativa = "1",
+                PedidoRectificativa = 940001, FacturaRectificativa = "RC2600010", EmpresaFacturaCupon = "1", PedidoCupon = 940002, FacturaCupon = "NV2617001",
+                BaseCupon = 82.64m, IvaCupon = 17.35m, RecargoCupon = 0, TotalCupon = 99.99m, EstadoLiquidacion = LiquidacionCursoACupon.LIQUIDADA,
+                NumOrdenRectificativa = 11, NumOrdenFacturaCupon = 12, Mensaje = ReglasCursoACupon.MensajeRegularizado(-0.01m, "75900004", 4321)
+            });
+            datos.Correcciones.Add("RC2600010");
+
+            ResultadoCursoACuponDTO r = await Servicio().Pasar(7, false, ADMINISTRACION);
+
+            Assert.AreEqual(EstadosCursoACupon.HECHO, r.Estado);
+            A.CallTo(() => pasos.Regularizar(A<DatosCursoACupon>._, A<CursoACuponFila>._, A<decimal>._, A<string>._)).MustNotHaveHappened();
+            Assert.AreEqual(4321, r.Extracto.AsientoRegularizacion);
+        }
+
+        [TestMethod]
+        public void Regularizacion_PorEncimaDeLaTolerancia_NoSeRegularizaYLoDice()
+        {
+            Assert.IsTrue(ReglasCursoACupon.SeRegulariza(100m, 99.99m));
+            Assert.IsTrue(ReglasCursoACupon.SeRegulariza(100m, 100.05m));
+            Assert.IsFalse(ReglasCursoACupon.SeRegulariza(100m, 100m));
+            Assert.IsFalse(ReglasCursoACupon.SeRegulariza(100m, 99.90m));
+            StringAssert.Contains(ReglasCursoACupon.TextoRegularizacion(100m, 99.90m), "supera la tolerancia de redondeo (0,05 €): no se regulariza");
+            Assert.IsNull(ReglasCursoACupon.TextoRegularizacion(50m, 50m));
+            Assert.AreEqual("La factura sale por 100,02 €: los 2 céntimos de diferencia con el abono se regularizan como redondeo.",
+                ReglasCursoACupon.TextoRegularizacion(100m, 100.02m));
+        }
+
+        [TestMethod]
+        public void Regularizacion_Lineas_CentimoAFavorDeLaClienta_DebeClienteContraHaber75900004()
+        {
+            var efecto = new EfectoPendienteCursoACupon
+            {
+                Empresa = "1  ", NumOrden = 11, Cliente = "33895", Contacto = "0", Documento = "RC2600010", Efecto = "1", ImportePdte = -0.01m,
+                Delegacion = "REI", FormaVenta = "TIE", FormaPago = "TAR", Vendedor = "JE"
+            };
+            List<PreContabilidad> l = ReglasCursoACupon.LineasRegularizacion(efecto, "Redondeo", "Aida", HOY.Date, HOY);
+
+            Assert.AreEqual(2, l.Count);
+            PreContabilidad cliente = l[0], cuenta = l[1];
+            Assert.AreEqual("33895", cliente.Nº_Cuenta);
+            Assert.AreEqual(Constantes.Contabilidad.TiposCuenta.CLIENTE, cliente.TipoCuenta);
+            Assert.AreEqual(0.01m, cliente.Debe);
+            Assert.AreEqual(0m, cliente.Haber);
+            Assert.AreEqual(11, cliente.Liquidado, "liquida el efecto de la rectificativa");
+            Assert.AreEqual("RC2600010", cliente.Nº_Documento);
+            Assert.AreEqual("75900004", cuenta.Nº_Cuenta);
+            Assert.AreEqual(0.01m, cuenta.Haber);
+            Assert.AreEqual(0m, cuenta.Debe);
+            Assert.IsNull(cuenta.Liquidado);
+            Assert.AreEqual(l.Sum(x => x.Debe), l.Sum(x => x.Haber), "el asiento cuadra");
+            Assert.IsTrue(l.All(x => x.Diario == ReglasCursoACupon.DIARIO_REGULARIZACION && x.Empresa == "1" && x.Usuario == "Aida"));
+        }
+
+        [TestMethod]
+        public void Regularizacion_Lineas_CentimoACobrar_HaberClienteContraDebe65900004()
+        {
+            var efecto = new EfectoPendienteCursoACupon { Empresa = "1", NumOrden = 12, Cliente = "33895", Contacto = "0", Documento = "NV2617001", ImportePdte = 0.01m };
+            List<PreContabilidad> l = ReglasCursoACupon.LineasRegularizacion(efecto, "Redondeo", "Aida", HOY.Date, HOY);
+            Assert.AreEqual(0.01m, l[0].Haber);
+            Assert.AreEqual(12, l[0].Liquidado);
+            Assert.AreEqual("65900004", l[1].Nº_Cuenta);
+            Assert.AreEqual(0.01m, l[1].Debe);
+        }
+
+        [TestMethod]
+        public void Regularizacion_AntesDeRegularizar_SoloSiElEfectoTieneJustoElCentimo()
+        {
+            var efecto = new EfectoPendienteCursoACupon { Documento = "RC2600010", ImportePdte = -0.01m };
+            Assert.IsNull(ReglasCursoACupon.AntesDeRegularizar(efecto, -0.01m), "contabilizar");
+
+            efecto.ImportePdte = 0m;
+            RegularizacionCursoACupon ya = ReglasCursoACupon.AntesDeRegularizar(efecto, -0.01m);
+            Assert.IsTrue(ya.Hecha, "ya no queda nada: no se contabiliza otra vez");
+            Assert.IsNotNull(ReglasCursoACupon.LeerRegularizacion(ya.Mensaje));
+
+            efecto.ImportePdte = -5m;
+            Assert.IsFalse(ReglasCursoACupon.AntesDeRegularizar(efecto, -0.01m).Hecha);
+            Assert.IsFalse(ReglasCursoACupon.AntesDeRegularizar(null, -0.01m).Hecha);
+        }
+
+        [TestMethod]
+        public void Regularizacion_LaMarcaDeLaFilaSeLeeIgual()
+        {
+            RegularizacionCursoACupon r = ReglasCursoACupon.LeerRegularizacion(ReglasCursoACupon.MensajeRegularizado(-0.01m, "75900004", 4321));
+            Assert.AreEqual(0.01m, r.Importe);
+            Assert.AreEqual("75900004", r.Cuenta);
+            Assert.AreEqual(4321, r.Asiento);
+            Assert.IsNull(ReglasCursoACupon.LeerRegularizacion("Liquidadas; queda pendiente 0,01 € (céntimo del IVA)."));
+            Assert.IsNull(ReglasCursoACupon.LeerRegularizacion(null));
         }
     }
 }

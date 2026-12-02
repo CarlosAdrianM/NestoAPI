@@ -1,5 +1,6 @@
 using NestoAPI.Infraestructure.Cupones;
 using NestoAPI.Infraestructure.Exceptions;
+using NestoAPI.Infraestructure.Pagos;
 using NestoAPI.Infrastructure;
 using NestoAPI.Models;
 using System;
@@ -163,9 +164,54 @@ namespace NestoAPI.Infraestructure.Eventos
         public decimal ImporteRectificativa { get; set; }
         /// <summary>El efecto de la factura del cupón (positivo).</summary>
         public decimal ImporteFacturaCupon { get; set; }
-        /// <summary>Lo que queda en el extracto tras liquidarlas: 0, o −0,01 (a favor de la clienta) si el IVA no da la señal exacta.</summary>
+        /// <summary>
+        /// Lo que queda en el extracto tras liquidarlas. Carlos 02/12/26: 0 también cuando el IVA no da la señal exacta (100 € al 21 % →
+        /// 99,99), porque ese céntimo se regulariza como redondeo (<see cref="Regularizado"/>). Distinto de 0 solo si no se ha podido
+        /// regularizar (supera la tolerancia, no se han liquidado o ha fallado el asiento).
+        /// </summary>
         public decimal QuedaPendiente { get; set; }
         public string Texto { get; set; }
+        /// <summary>
+        /// Carlos 02/12/26: lo regularizado como redondeo (en positivo; 0 si cuadra o no se regulariza). En el ensayo, lo que se
+        /// regularizará.
+        /// </summary>
+        public decimal Regularizado { get; set; }
+        /// <summary>65900004 (la clienta debería un céntimo: gasto) o 75900004 (lo tenía a favor: ingreso). Null si no hay.</summary>
+        public string CuentaRegularizacion { get; set; }
+        /// <summary>El asiento de la regularización (null en el ensayo o si no se ha hecho).</summary>
+        public int? AsientoRegularizacion { get; set; }
+        /// <summary>«La factura sale por 99,99 €: el céntimo de diferencia con el abono se regulariza como redondeo.» Null si cuadra.</summary>
+        public string TextoRegularizacion { get; set; }
+    }
+
+    /// <summary>El efecto que queda con el céntimo tras liquidar (el de la rectificativa o el de la factura del cupón).</summary>
+    public class EfectoPendienteCursoACupon
+    {
+        public string Empresa { get; set; }
+        public int NumOrden { get; set; }
+        public string Cliente { get; set; }
+        public string Contacto { get; set; }
+        public string Documento { get; set; }
+        public string Efecto { get; set; }
+        public decimal ImportePdte { get; set; }
+        public string Delegacion { get; set; }
+        public string FormaVenta { get; set; }
+        public string FormaPago { get; set; }
+        public string Vendedor { get; set; }
+        public string Ruta { get; set; }
+    }
+
+    /// <summary>Lo que ha pasado con el céntimo (Carlos 02/12/26).</summary>
+    public class RegularizacionCursoACupon
+    {
+        /// <summary>Regularizado ahora o ya lo estaba (el efecto ya no tenía nada pendiente).</summary>
+        public bool Hecha { get; set; }
+        /// <summary>En positivo.</summary>
+        public decimal Importe { get; set; }
+        public string Cuenta { get; set; }
+        public int? Asiento { get; set; }
+        /// <summary>Lo que se apunta en la fila (Mensaje): con <see cref="Hecha"/>, la marca que lee <see cref="ReglasCursoACupon.LeerRegularizacion"/>.</summary>
+        public string Mensaje { get; set; }
     }
 
     public class CuponCursoACuponDTO
@@ -386,7 +432,200 @@ namespace NestoAPI.Infraestructure.Eventos
         /// <summary>Lo que queda en el extracto tras liquidar la rectificativa (−señal) contra la factura del cupón (+total).</summary>
         public static decimal QuedaPendiente(decimal senal, decimal totalCupon) => totalCupon - senal;
 
+        // ---------------- El céntimo: se regulariza como redondeo (Carlos 02/12/26) ----------------
+
+        /// <summary>
+        /// Carlos 02/12/26 («opción 2»): el diario de la regularización. El MISMO mecanismo que <see cref="ToleranciaRedondeoCobro"/>
+        /// (#824), que contabiliza su céntimo en este diario contra las mismas cuentas: así no se estrena un diario.
+        /// </summary>
+        public const string DIARIO_REGULARIZACION = "_CobrosTPV";
+
+        /// <summary>
+        /// ¿El céntimo entre la factura del cupón y la señal se regulariza? Sí si hay diferencia y no pasa de la tolerancia de
+        /// redondeo de los cobros (<see cref="ToleranciaRedondeoCobro.MAXIMA"/>, 0,05 €). Por encima no se toca: queda en el extracto.
+        /// </summary>
+        public static bool SeRegulariza(decimal senal, decimal totalCupon) => ToleranciaRedondeoCobro.EsRedondeo(QuedaPendiente(senal, totalCupon));
+
+        /// <summary>
+        /// La cuenta, como #824: si queda a favor de la clienta (factura por 99,99 contra el abono de 100,00: se lo «quedamos»), al
+        /// Haber de 75900004 (ingreso); si quedaría a cobrarle (100,01), al Debe de 65900004 (gasto).
+        /// </summary>
+        public static string CuentaRegularizacion(decimal queda) =>
+            queda < 0 ? Constantes.Cuentas.REGULARIZACION_SALDO_INGRESO : Constantes.Cuentas.REGULARIZACION_SALDO;
+
+        private static bool UnCentimo(decimal importe) => Math.Round(Math.Abs(importe) * 100M, 0, MidpointRounding.AwayFromZero) == 1;
+
+        private static string Centimos(decimal importe)
+        {
+            int centimos = (int)Math.Round(Math.Abs(importe) * 100M, 0, MidpointRounding.AwayFromZero);
+            return centimos == 1 ? "el céntimo" : $"los {centimos} céntimos";
+        }
+
+        /// <summary>
+        /// El texto del céntimo (null si cuadra). Ensayo o sin hacer: «La factura sale por 99,99 €: el céntimo de diferencia con el
+        /// abono se regulariza como redondeo.» Hecho: «… se ha regularizado como redondeo (asiento N, cuenta 75900004).» Por encima de la
+        /// tolerancia, que no se regulariza.
+        /// </summary>
+        public static string TextoRegularizacion(decimal senal, decimal totalCupon, RegularizacionCursoACupon hecha = null)
+        {
+            decimal queda = QuedaPendiente(senal, totalCupon);
+            if (queda == 0)
+            {
+                return null;
+            }
+            string inicio = $"La factura sale por {Euros(totalCupon)} €: ";
+            if (!SeRegulariza(senal, totalCupon))
+            {
+                return inicio + $"la diferencia de {Euros(Math.Abs(queda))} € con el abono supera la tolerancia de redondeo " +
+                    $"({Euros(ToleranciaRedondeoCobro.MAXIMA)} €): no se regulariza y queda en el extracto.";
+            }
+            if (hecha?.Hecha == true)
+            {
+                string detalle = hecha.Asiento.HasValue ? $"asiento {hecha.Asiento}, cuenta {hecha.Cuenta}" : $"cuenta {hecha.Cuenta}";
+                return inicio + $"{Centimos(queda)} de diferencia con el abono {(UnCentimo(queda) ? "se ha" : "se han")} regularizado como redondeo ({detalle}).";
+            }
+            return inicio + $"{Centimos(queda)} de diferencia con el abono {(UnCentimo(queda) ? "se regulariza" : "se regularizan")} como redondeo.";
+        }
+
+        /// <summary>El concepto del asiento (50 caracteres): «Redondeo curso a cupón RC2600010 / NV2617001».</summary>
+        public static string ConceptoRegularizacion(string facturaRectificativa, string facturaCupon)
+        {
+            string concepto = $"Redondeo curso a cupón {facturaRectificativa?.Trim()} / {facturaCupon?.Trim()}";
+            return concepto.Length > 50 ? concepto.Substring(0, 50) : concepto;
+        }
+
+        /// <summary>
+        /// Qué hacer con el efecto que debería quedar con el céntimo (<paramref name="esperado"/> = total − señal: −0,01 en la
+        /// rectificativa o +0,01 en la factura del cupón). Null: contabilizar. Si no, el resultado (ya regularizado si el efecto ya no
+        /// tiene nada pendiente —se hizo en un intento anterior—; sin hacer si no está o no tiene justo lo esperado).
+        /// </summary>
+        public static RegularizacionCursoACupon AntesDeRegularizar(EfectoPendienteCursoACupon efecto, decimal esperado)
+        {
+            decimal importe = Math.Abs(esperado);
+            string cuenta = CuentaRegularizacion(esperado);
+            if (efecto == null)
+            {
+                return new RegularizacionCursoACupon
+                {
+                    Hecha = false, Importe = importe, Cuenta = cuenta,
+                    Mensaje = $"No se ha regularizado el redondeo de {Euros(importe)} €: no se encuentra el efecto que lo tiene pendiente. Hágalo a mano."
+                };
+            }
+            decimal pendiente = RoundingHelper.DosDecimalesRound(efecto.ImportePdte);
+            if (pendiente == 0)
+            {
+                return new RegularizacionCursoACupon
+                {
+                    Hecha = true, Importe = importe, Cuenta = cuenta,
+                    Mensaje = MensajeRegularizado(importe, cuenta, null) + " El efecto ya no tenía nada pendiente."
+                };
+            }
+            if (pendiente != RoundingHelper.DosDecimalesRound(esperado))
+            {
+                return new RegularizacionCursoACupon
+                {
+                    Hecha = false, Importe = importe, Cuenta = cuenta,
+                    Mensaje = $"No se ha regularizado el redondeo: el efecto {efecto.Documento?.Trim()} tiene {Euros(pendiente)} € pendientes y se " +
+                        $"esperaban {Euros(esperado)} €. Hágalo a mano."
+                };
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Las dos líneas de PreContabilidad (pura): la del cliente, que liquida el efecto que queda con el céntimo (al Debe si es el
+        /// de la rectificativa, negativo; al Haber si es el de la factura del cupón), y la de Regularización de saldo en el lado
+        /// contrario, como <c>ServicioPagos.ConstruirLineasCobro</c> con su tolerancia (#824).
+        /// </summary>
+        public static List<PreContabilidad> LineasRegularizacion(EfectoPendienteCursoACupon efecto, string concepto, string usuario, DateTime hoy, DateTime ahora)
+        {
+            decimal pendiente = RoundingHelper.DosDecimalesRound(efecto.ImportePdte);
+            decimal importe = Math.Abs(pendiente);
+            string empresa = efecto.Empresa?.Trim();
+            string documento = efecto.Documento?.Trim();
+            var cliente = new PreContabilidad
+            {
+                Empresa = empresa,
+                Nº_Cuenta = efecto.Cliente?.Trim(),
+                Contacto = efecto.Contacto?.Trim(),
+                TipoCuenta = Constantes.Contabilidad.TiposCuenta.CLIENTE,
+                TipoApunte = Constantes.TiposExtractoCliente.PAGO,
+                Debe = pendiente < 0 ? importe : 0,
+                Haber = pendiente > 0 ? importe : 0,
+                Concepto = concepto,
+                Nº_Documento = documento,
+                Efecto = efecto.Efecto?.Trim(),
+                Diario = DIARIO_REGULARIZACION,
+                Fecha = hoy,
+                FechaVto = hoy,
+                Asiento = 1,
+                Asiento_Automático = true,
+                Delegación = efecto.Delegacion?.Trim(),
+                FormaVenta = efecto.FormaVenta?.Trim(),
+                FormaPago = efecto.FormaPago?.Trim(),
+                Vendedor = efecto.Vendedor?.Trim(),
+                Ruta = efecto.Ruta?.Trim(),
+                Liquidado = efecto.NumOrden,
+                Origen = empresa,
+                Usuario = usuario,
+                Fecha_Modificación = ahora
+            };
+            var regularizacion = new PreContabilidad
+            {
+                Empresa = empresa,
+                Nº_Cuenta = CuentaRegularizacion(pendiente),
+                TipoCuenta = Constantes.Contabilidad.TiposCuenta.CUENTA_CONTABLE,
+                TipoApunte = Constantes.TiposExtractoCliente.PAGO,
+                Debe = pendiente > 0 ? importe : 0,
+                Haber = pendiente < 0 ? importe : 0,
+                Concepto = concepto,
+                Nº_Documento = documento,
+                Diario = DIARIO_REGULARIZACION,
+                Fecha = hoy,
+                FechaVto = hoy,
+                Asiento = 1,
+                Asiento_Automático = true,
+                Delegación = efecto.Delegacion?.Trim(),
+                FormaVenta = efecto.FormaVenta?.Trim(),
+                FormaPago = efecto.FormaPago?.Trim(),
+                Origen = empresa,
+                Usuario = usuario,
+                Fecha_Modificación = ahora
+            };
+            return new List<PreContabilidad> { cliente, regularizacion };
+        }
+
+        /// <summary>La marca que queda en la fila (Mensaje) y que lee <see cref="LeerRegularizacion"/>.</summary>
+        public static string MensajeRegularizado(decimal importe, string cuenta, int? asiento) =>
+            $"Regularizado {Euros(Math.Abs(importe))} € como redondeo (cuenta {cuenta}{(asiento.HasValue ? $", asiento {asiento}" : "")}).";
+
+        private static readonly System.Text.RegularExpressions.Regex REGULARIZADO = new System.Text.RegularExpressions.Regex(
+            @"Regularizado (?<importe>\d+(?:\.\d{3})*,\d{2}) € como redondeo \(cuenta (?<cuenta>\d+)(?:, asiento (?<asiento>\d+))?\)");
+
+        /// <summary>Lo regularizado según la marca del Mensaje de la fila (null si no se ha regularizado nada).</summary>
+        public static RegularizacionCursoACupon LeerRegularizacion(string mensaje)
+        {
+            System.Text.RegularExpressions.Match m = string.IsNullOrEmpty(mensaje) ? null : REGULARIZADO.Match(mensaje);
+            if (m == null || !m.Success)
+            {
+                return null;
+            }
+            return new RegularizacionCursoACupon
+            {
+                Hecha = true,
+                Importe = decimal.Parse(m.Groups["importe"].Value, es),
+                Cuenta = m.Groups["cuenta"].Value,
+                Asiento = m.Groups["asiento"].Success ? int.Parse(m.Groups["asiento"].Value, CultureInfo.InvariantCulture) : (int?)null,
+                Mensaje = mensaje
+            };
+        }
+
         public static string TextoExtracto(decimal senal, CalculoFacturaCupon c, string estadoLiquidacion, string facturaRectificativa, string facturaCupon)
+            => TextoExtracto(senal, c, estadoLiquidacion, facturaRectificativa, facturaCupon, regularizado: false);
+
+        /// <param name="regularizado">Carlos 02/12/26: el céntimo se regulariza (o se ha regularizado) como redondeo: el extracto queda a cero.</param>
+        public static string TextoExtracto(decimal senal, CalculoFacturaCupon c, string estadoLiquidacion, string facturaRectificativa, string facturaCupon,
+            bool regularizado)
         {
             string rect = string.IsNullOrWhiteSpace(facturaRectificativa) ? "La rectificativa" : $"La rectificativa {facturaRectificativa.Trim()}";
             string nv = string.IsNullOrWhiteSpace(facturaCupon) ? "la factura del cupón" : $"la factura {facturaCupon.Trim()}";
@@ -407,6 +646,12 @@ namespace NestoAPI.Infraestructure.Eventos
             if (queda == 0)
             {
                 texto += " El extracto queda a cero.";
+            }
+            else if (regularizado)
+            {
+                texto += $" {Centimos(queda).Substring(0, 1).ToUpper(es)}{Centimos(queda).Substring(1)} de diferencia ({Euros(Math.Abs(queda))} €: con el IVA al " +
+                    $"{Euros(c.PorcentajeIva)} % ninguna base da {Euros(senal)} € exactos) {(UnCentimo(queda) ? "se regulariza" : "se regularizan")} como redondeo en la cuenta " +
+                    $"{CuentaRegularizacion(queda)}. El extracto queda a cero.";
             }
             else
             {
@@ -498,6 +743,9 @@ namespace NestoAPI.Infraestructure.Eventos
                 fila?.RecargoCupon,
                 fila?.TotalCupon,
                 Liquidacion = fila?.EstadoLiquidacion,
+                Regularizacion = LeerRegularizacion(fila?.Mensaje) is RegularizacionCursoACupon r
+                    ? new { r.Importe, r.Cuenta, r.Asiento }
+                    : null,
                 Cupon = cupon?.Codigo?.Trim(),
                 EstadoCupon = cupon?.Estado?.Trim(),
                 Usuario = usuario
@@ -562,6 +810,12 @@ namespace NestoAPI.Infraestructure.Eventos
         Task<FacturaCursoCreada> Facturar(string empresa, int pedido, string usuario);
         /// <summary>Liquida el efecto de la rectificativa contra el de la factura del cupón (ServicioLiquidarEfectos, prdLiquidar).</summary>
         Task<LiquidacionCursoACuponResultado> Liquidar(DatosCursoACupon d, CursoACuponFila fila, string usuario);
+        /// <summary>
+        /// Carlos 02/12/26: regulariza como redondeo el céntimo que queda tras liquidar (<paramref name="diferencia"/> = total − señal):
+        /// liquida el efecto que lo tiene contra 65900004/75900004 (prdContabilizar, con su propio contexto; nunca dentro de una
+        /// transacción de otro). Si el efecto ya no tiene nada pendiente (intento anterior), no contabiliza nada.
+        /// </summary>
+        Task<RegularizacionCursoACupon> Regularizar(DatosCursoACupon d, CursoACuponFila fila, decimal diferencia, string usuario);
         /// <summary>Estado Hecho y la fila de Modificaciones, en una transacción.</summary>
         Task Terminar(CursoACuponFila fila, string rastroAnterior, string rastroNuevo, string usuario);
     }
@@ -711,6 +965,12 @@ namespace NestoAPI.Infraestructure.Eventos
                     }
                 }
 
+                // 4b. Carlos 02/12/26: el céntimo que queda (100 € al 21 % → 99,99) se regulariza como redondeo, como #824
+                if (fila.EstadoLiquidacion == LiquidacionCursoACupon.LIQUIDADA && ReglasCursoACupon.LeerRegularizacion(fila.Mensaje) == null)
+                {
+                    await RegularizarSinFallar(d, fila, cupon, usuarioSp).ConfigureAwait(false);
+                }
+
                 // 5. Hecho, con su rastro (una transacción)
                 fila.Estado = EstadosCursoACupon.HECHO;
                 await pasos.Terminar(fila, ReglasCursoACupon.RastroAnterior(d), ReglasCursoACupon.RastroNuevo(d, fila, cupon, usuarioAuditoria),
@@ -836,14 +1096,7 @@ namespace NestoAPI.Infraestructure.Eventos
                     Total = c.Total,
                     Importe = c.Total
                 },
-                Extracto = new ExtractoCursoACuponDTO
-                {
-                    EstadoLiquidacion = estadoLiquidacion,
-                    ImporteRectificativa = -senal,
-                    ImporteFacturaCupon = c.Total,
-                    QuedaPendiente = ReglasCursoACupon.QuedaPendiente(senal, c.Total),
-                    Texto = ReglasCursoACupon.TextoExtracto(senal, c, estadoLiquidacion, fila?.FacturaRectificativa, fila?.FacturaCupon)
-                },
+                Extracto = Extracto(senal, c, estadoLiquidacion, fila),
                 Cupon = ReglasCursoACupon.Cupon(cupon, hoy),
                 Aviso = ReglasCursoACupon.Aviso(c),
                 AvisoFinDeMes = yaHecho ? null : ReglasCursoACupon.AvisoFinDeMes(d.Ficha)
@@ -855,11 +1108,91 @@ namespace NestoAPI.Infraestructure.Eventos
                       $"rectificativa {resultado.Rectificativa.Serie} y se facturaría el cupón en NV por {ReglasCursoACupon.Euros(c.Base)} € + " +
                       $"{ReglasCursoACupon.Euros(c.Iva)} € de IVA{(c.Recargo != 0 ? " + " + ReglasCursoACupon.Euros(c.Recargo) + " € de recargo" : "")} " +
                       $"= {ReglasCursoACupon.Euros(c.Total)} €." +
+                      (resultado.Extracto.TextoRegularizacion != null ? " " + resultado.Extracto.TextoRegularizacion : string.Empty) +
                       (resultado.AvisoFinDeMes != null ? " " + resultado.AvisoFinDeMes : string.Empty) +
                       (resultado.Cupon?.Aviso != null ? " " + resultado.Cupon.Aviso : string.Empty) +
                       " No se ha hecho nada."
                     : $"Hecho: rectificativa {fila?.FacturaRectificativa?.Trim()} y factura del cupón {fila?.FacturaCupon?.Trim()}.";
             return resultado;
+        }
+
+        /// <summary>
+        /// El céntimo (Carlos 02/12/26). Nunca hace fallar el paso: las dos facturas y la liquidación ya están hechas; si no se puede
+        /// regularizar (supera la tolerancia, el efecto no tiene lo esperado o falla el asiento) queda como antes de este cambio
+        /// —el céntimo en el extracto— con aviso a Administración, y la fila lo dice en su Mensaje.
+        /// </summary>
+        private async Task RegularizarSinFallar(DatosCursoACupon d, CursoACuponFila fila, CuponLeido cupon, string usuario)
+        {
+            decimal senal = RoundingHelper.DosDecimalesRound(cupon?.Importe ?? 0);
+            decimal total = fila.TotalCupon ?? senal;
+            decimal diferencia = ReglasCursoACupon.QuedaPendiente(senal, total);
+            if (diferencia == 0)
+            {
+                return;
+            }
+            if (!ReglasCursoACupon.SeRegulariza(senal, total))
+            {
+                fila.Mensaje = ReglasCursoACupon.TextoRegularizacion(senal, total);
+                await Avisar(d, fila, "céntimos sin regularizar del curso pasado a cupón", fila.Mensaje).ConfigureAwait(false);
+                return;
+            }
+            try
+            {
+                RegularizacionCursoACupon r = await pasos.Regularizar(d, fila, diferencia, usuario).ConfigureAwait(false);
+                fila.Mensaje = Recortar(r?.Mensaje, 1000);
+                if (r == null || !r.Hecha)
+                {
+                    await Avisar(d, fila, "falta regularizar el redondeo del curso pasado a cupón", r?.Mensaje).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                fila.Mensaje = Recortar($"No se ha podido regularizar el redondeo de {ReglasCursoACupon.Euros(Math.Abs(diferencia))} €: {ex.Message} " +
+                    "Hágalo a mano.", 1000);
+                ElmahHelper.Log(new Exception($"[Curso a cupón] Inscripción {fila.InscripcionId}: no se ha podido regularizar el redondeo " +
+                    $"({ReglasCursoACupon.Euros(diferencia)} €) entre {fila.FacturaRectificativa} y {fila.FacturaCupon}. {ex.Message}", ex));
+                await Avisar(d, fila, "falta regularizar el redondeo del curso pasado a cupón", fila.Mensaje).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// El extracto (Carlos 02/12/26). Sin liquidar todavía (ensayo o a medias): lo que pasará, con el céntimo regularizado si cabe en
+        /// la tolerancia. Liquidada: lo que dice la fila (regularizado o no). Sin liquidar (Administración a mano): sin regularizar.
+        /// </summary>
+        internal static ExtractoCursoACuponDTO Extracto(decimal senal, CalculoFacturaCupon c, string estadoLiquidacion, CursoACuponFila fila)
+        {
+            decimal queda = ReglasCursoACupon.QuedaPendiente(senal, c.Total);
+            RegularizacionCursoACupon hecha = ReglasCursoACupon.LeerRegularizacion(fila?.Mensaje);
+            bool regulariza;
+            switch (estadoLiquidacion)
+            {
+                case LiquidacionCursoACupon.LIQUIDADA:
+                    regulariza = hecha != null;
+                    break;
+                case LiquidacionCursoACupon.SIN_LIQUIDAR:
+                    regulariza = false;
+                    break;
+                default:
+                    regulariza = ReglasCursoACupon.SeRegulariza(senal, c.Total);
+                    break;
+            }
+            regulariza = regulariza && queda != 0;
+            return new ExtractoCursoACuponDTO
+            {
+                EstadoLiquidacion = estadoLiquidacion,
+                ImporteRectificativa = -senal,
+                ImporteFacturaCupon = c.Total,
+                QuedaPendiente = regulariza ? 0 : queda,
+                Regularizado = regulariza ? Math.Abs(queda) : 0,
+                CuentaRegularizacion = regulariza ? ReglasCursoACupon.CuentaRegularizacion(queda) : null,
+                AsientoRegularizacion = regulariza ? hecha?.Asiento : null,
+                TextoRegularizacion = estadoLiquidacion == LiquidacionCursoACupon.LIQUIDADA && hecha == null && queda != 0
+                    ? fila?.Mensaje
+                    : estadoLiquidacion == LiquidacionCursoACupon.SIN_LIQUIDAR
+                        ? null
+                        : ReglasCursoACupon.TextoRegularizacion(senal, c.Total, hecha),
+                Texto = ReglasCursoACupon.TextoExtracto(senal, c, estadoLiquidacion, fila?.FacturaRectificativa, fila?.FacturaCupon, regulariza)
+            };
         }
 
         private async Task GuardarSinFallar(CursoACuponFila fila)

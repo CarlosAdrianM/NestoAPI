@@ -194,8 +194,28 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Cuadre (`ReglasCursoACupon.FacturaCupon`): la base es la del cupón (`ReglasCupon.PrecioLinea` con el IVA y el RE de la ficha, a 2 decimales con
   `RoundingHelper`); si el céntimo de al lado da la señal exacta, ese. 50 € → 41,32 + 8,68 = 50,00; 60 € → 49,59 + 10,41 = 60,00; con RE, 100 € →
   79,24 + 16,64 + 4,12 = 100,00. **100 € al 21 % no cuadra con ninguna base** (82,64 + 17,35 = 99,99; 82,65 + 17,36 = 100,01): sale 99,99 (el mismo
-  céntimo que ya descuenta el cupón: su línea es −82,64) y tras liquidar queda −0,01 € a favor de la clienta en la rectificativa. El ensayo lo dice.
-  Con RE, 60 € tampoco cuadra (47,54 → 59,99; 47,55 → 60,01).
+  céntimo que ya descuenta el cupón: su línea es −82,64) y tras liquidar quedaba −0,01 € a favor de la clienta en la rectificativa: desde el
+  02/12/26 ese céntimo se REGULARIZA en el mismo paso (viñeta siguiente). Con RE, 60 € tampoco cuadra (47,54 → 59,99; 47,55 → 60,01).
+- **El céntimo se regulariza como redondeo (Carlos 02/12/26, la «opción 2» de abajo)**. La factura NO se toca (sigue saliendo por 99,99). Paso
+  4b de `ServicioCursoACupon.Pasar`, tras liquidar y antes de terminar, solo con `EstadoLiquidacion = Liquidada`: si total − señal ≠ 0 y no pasa
+  de `ToleranciaRedondeoCobro.MAXIMA` (0,05 €, la de #824: `ReglasCursoACupon.SeRegulariza`), `PasosCursoACupon.Regularizar` lee el efecto
+  que se queda con el céntimo (el de la RC si queda a favor de la clienta, el de la NV si quedaría a cobrarle; por su `Nº Orden` de la fila) y
+  contabiliza dos líneas (`ReglasCursoACupon.LineasRegularizacion`, pura): la del cliente, TipoApunte 3, que LIQUIDA ese efecto (Debe 0,01 en
+  la RC / Haber 0,01 en la NV, con su documento, efecto, delegación, forma de venta y de pago), y la de Regularización de saldo al lado
+  contrario: Haber de **75900004** (ingreso) si queda a favor de la clienta, Debe de **65900004** (gasto) si quedaría a cobrarle (como #824).
+  Diario `_CobrosTPV` (el que ya usa #824 con esas cuentas; no se estrena diario). Por `IContabilidadService.CrearLineasYContabilizarDiario`,
+  que abre SU contexto y SU transacción: no hay ninguna abierta (nada dentro de un `TransactionScope`). Idempotente: si el efecto ya no tiene
+  nada pendiente (intento anterior) no se contabiliza otra vez; si tiene otro importe, no se toca. Rastro: la marca «Regularizado 0,01 € como
+  redondeo (cuenta 75900004, asiento N).» en `EventosCursoACupon.Mensaje` (sin columnas nuevas: el script de la tabla es de hoy) y
+  `Regularizacion {Importe, Cuenta, Asiento}` en el JSON de Modificaciones. NUNCA hace fallar el paso: si supera la tolerancia, el efecto no
+  tiene lo esperado o falla el asiento, queda como antes (el céntimo en el extracto), la fila lo dice en `Mensaje`, ELMAH si es excepción y
+  correo a Administración; el paso termina Hecho. Sin liquidar (`SinLiquidar`), no se regulariza: lo hace Administración a mano con todo.
+- Respuesta (aditivo en `Extracto`): `QuedaPendiente` pasa a 0 cuando se regulariza (o se regularizará, en el ensayo); `Regularizado` (en
+  positivo), `CuentaRegularizacion`, `AsientoRegularizacion` (null en el ensayo) y `TextoRegularizacion`: en el ensayo «La factura sale por
+  99,99 €: el céntimo de diferencia con el abono se regulariza como redondeo.» (también en `Mensaje`), hecho «… se ha regularizado como redondeo
+  (asiento N, cuenta 75900004).», por encima de la tolerancia «… supera la tolerancia de redondeo (0,05 €): no se regulariza y queda en el
+  extracto.». 50 € (cuadra): nada que regularizar, todo null/0. Tests `Regularizacion_*` en `CursoACuponTests` (100 € al 21 %, 60 € con RE →
+  59,99, 50 €).
 - **¿Los 100,00 € exactos con más decimales en el precio? NO (investigado 02/12/26; código sin cambiar)**. Cómo se calcula el IVA en cada eslabón:
   línea (`GestorPedidosVenta.CalcularImportesLinea` y el auto-fix `ServicioFacturas.RecalcularLineasPedido`, que se ejecuta SIEMPRE antes de
   `prdCrearFacturaVta`): Precio a 4 decimales, Bruto = Cantidad × Precio, **Base = ROUND(Bruto, 2) − ImporteDto** (#242: si no, descuadra el
@@ -208,7 +228,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   importe mínimo. Además una factura con 82,64 de base y 17,36 de IVA al 21 % NO es correcta (82,64 × 21 % = 17,35). El canje del cupón en un
   pedido con más productos al 21 % no tiene «total de línea»: lo que quita al total es −99,99 o −100,00 según el resto de la base de ese tipo,
   y ninguna base fija lo garantiza (ni eligiéndola pedido a pedido: en el 21 % de los casos ni 82,64 ni 82,65 dan −100,00). PrestaShop (`cart_rules`, reduction_tax = 1)
-  enseña −100,00. Opciones (pendiente de Carlos): (1) dejarlo así y que el céntimo lo regularice Administración; (2) **recomendada**: regularizar
+  enseña −100,00. Opciones (Carlos 02/12/26 eligió la 2, ver arriba): (1) dejarlo así y que el céntimo lo regularice Administración; (2) **recomendada**: regularizar
   el céntimo del extracto en el mismo paso, como `ToleranciaRedondeoCobro` (#824: 65900004 / 75900004), sin tocar facturas ni SP; (3) base
   82,65 → 100,01 (la clienta paga un céntimo de más); (4) línea de 0,01 € exenta «redondeo» (apaño fiscal, no); (5) base a 4 decimales o IVA
   forzado en la línea: lo revierte el auto-fix, exige tocar el SP y da una factura con la cuota mal calculada (no).

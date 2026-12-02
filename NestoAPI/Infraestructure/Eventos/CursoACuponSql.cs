@@ -1,4 +1,5 @@
 using NestoAPI.Infraestructure.AlbaranesVenta;
+using NestoAPI.Infraestructure.Contabilidad;
 using NestoAPI.Infraestructure.Cupones;
 using NestoAPI.Infraestructure.ExtractosCliente;
 using NestoAPI.Infraestructure.Facturas;
@@ -235,14 +236,16 @@ COMMIT TRANSACTION;";
         private readonly Func<NVEntities> nuevoContexto;
         private readonly IFacturadorPedidoCurso facturador;
         private readonly Func<IServicioPedidosVenta> servicioPedidos;
+        private readonly IContabilidadService contabilidad;
 
         public PasosCursoACupon(NVEntities db, Func<NVEntities> nuevoContexto = null, IFacturadorPedidoCurso facturador = null,
-            Func<IServicioPedidosVenta> servicioPedidos = null)
+            Func<IServicioPedidosVenta> servicioPedidos = null, IContabilidadService contabilidad = null)
         {
             this.db = db;
             this.nuevoContexto = nuevoContexto ?? (() => new NVEntities());
             this.facturador = facturador ?? new FacturadorPedidoCurso();
             this.servicioPedidos = servicioPedidos ?? (() => new ServicioPedidosVenta());
+            this.contabilidad = contabilidad ?? new ContabilidadService();
         }
 
         public async Task<bool> Reclamar(int inscripcionId, string empresa, string facturaCurso, string usuario) =>
@@ -511,6 +514,61 @@ COMMIT TRANSACTION;";
                 Mensaje = resultado.ImportePdteOrigen != 0 || resultado.ImportePdteDestino != 0
                     ? $"Liquidadas; queda pendiente {ReglasCursoACupon.Euros(resultado.ImportePdteOrigen + resultado.ImportePdteDestino)} € (céntimo del IVA)."
                     : null
+            };
+        }
+
+        /// <summary>
+        /// Carlos 02/12/26: el céntimo, como redondeo (<see cref="ReglasCursoACupon.LineasRegularizacion"/>). Lee el efecto que lo tiene
+        /// (el de la rectificativa si queda a favor de la clienta, el de la factura del cupón si quedaría a cobrarle) y contabiliza las
+        /// dos líneas con <see cref="IContabilidadService.CrearLineasYContabilizarDiario(List{PreContabilidad})"/>, que abre SU contexto
+        /// y SU transacción: aquí no hay ninguna abierta.
+        /// </summary>
+        public async Task<RegularizacionCursoACupon> Regularizar(DatosCursoACupon d, CursoACuponFila fila, decimal diferencia, string usuario)
+        {
+            bool enLaRectificativa = diferencia < 0;
+            int? numOrden = enLaRectificativa ? fila.NumOrdenRectificativa : fila.NumOrdenFacturaCupon;
+            string empresa = (enLaRectificativa ? fila.EmpresaRectificativa : fila.EmpresaFacturaCupon)?.Trim();
+            EfectoPendienteCursoACupon efecto = null;
+            if (numOrden.HasValue)
+            {
+                int orden = numOrden.Value;
+                efecto = await db.ExtractosCliente.Where(e => e.Empresa == empresa && e.Nº_Orden == orden)
+                    .Select(e => new EfectoPendienteCursoACupon
+                    {
+                        Empresa = e.Empresa,
+                        NumOrden = e.Nº_Orden,
+                        Cliente = e.Número,
+                        Contacto = e.Contacto,
+                        Documento = e.Nº_Documento,
+                        Efecto = e.Efecto,
+                        ImportePdte = e.ImportePdte,
+                        Delegacion = e.Delegación,
+                        FormaVenta = e.FormaVenta,
+                        FormaPago = e.FormaPago,
+                        Vendedor = e.Vendedor,
+                        Ruta = e.Ruta
+                    }).FirstOrDefaultAsync().ConfigureAwait(false);
+            }
+            RegularizacionCursoACupon antes = ReglasCursoACupon.AntesDeRegularizar(efecto, diferencia);
+            if (antes != null)
+            {
+                return antes;
+            }
+            string concepto = ReglasCursoACupon.ConceptoRegularizacion(fila.FacturaRectificativa, fila.FacturaCupon);
+            List<PreContabilidad> lineas = ReglasCursoACupon.LineasRegularizacion(efecto, concepto, Truncar(usuario, 30), DateTime.Today, DateTime.Now);
+            int asiento = await contabilidad.CrearLineasYContabilizarDiario(lineas).ConfigureAwait(false);
+            if (asiento <= 0)
+            {
+                throw new InvalidOperationException($"prdContabilizar no ha dado asiento para el redondeo de {fila.FacturaRectificativa} / {fila.FacturaCupon}.");
+            }
+            string cuenta = ReglasCursoACupon.CuentaRegularizacion(diferencia);
+            return new RegularizacionCursoACupon
+            {
+                Hecha = true,
+                Importe = Math.Abs(diferencia),
+                Cuenta = cuenta,
+                Asiento = asiento,
+                Mensaje = ReglasCursoACupon.MensajeRegularizado(diferencia, cuenta, asiento)
             };
         }
 
