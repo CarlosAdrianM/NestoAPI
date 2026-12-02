@@ -3,6 +3,42 @@
 Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.md`). Diferencias de reposición, excepciones del calendario, festivos y días sin reparto.
 Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
 
+### Descartar una reposición en preparación (Carlos, 02/12/26)
+- Caso: la reposición especial de Faby de Alcobendas a Algete (169 líneas, POST …/Exceso) que la tienda dejó para otro día. Mientras existió,
+  la puntual daba «Primero envía la de hoy.» (se bloquea con CUALQUIER línea en preparación, aunque esté a 0) y la API no tenía cómo quitarla:
+  se borró con `Scripts/OneShot_20261202_ReposicionFabyALC_Borrar.sql`. Decisión de Carlos: «Descartar esta reposición» para la tienda,
+  Almacén y Dirección, «pero comprobar si está a medias; en ese caso que lo confirmen bien».
+- `DELETE api/Reposiciones/EnPreparacion?origen=ALC&empresa=1&motivo=…&confirmarAMedias=false&productosLeidos=12&unidadesLeidas=37`
+  (todo por la query string, como los demás DELETE de la API; `[FromUri] PeticionDescartarReposicionDTO`). → 200 `ResultadoDescartarReposicionDTO`
+  {Empresa, Origen, Destino, LineasBorradas, Unidades, AMedias, ResumenAMedias, CabecerasCerradas, Mensaje «Reposición de Alcobendas a Algete
+  descartada: 169 líneas, 359 unidades.»} y «haCambiado» al grupo Reposiciones:{tienda}. 400 sin motivo (≤ 500) o con leídos negativos; 403 de
+  usted si no es de la tienda (AlmacénPedidoVta = origen; desde un origen con ubicaciones, no), Almacén, Dirección o Informática (`PuedeEscribir` +
+  Informática); 404 si no hay ninguna; 409 si cambia mientras tanto.
+- **A medias** (LA REGLA pura `ReglaDescartarReposicion`, `Reposiciones/DescartarReposicion.cs`): la pantalla manda cualquier `ProductosLeidos` o
+  `UnidadesLeidas` > 0, o alguna línea está bajada a 0 (lo único que la API ve: las líneas nacen con cantidad; una bajada sin llegar a 0 no deja
+  rastro). Sin `ConfirmarAMedias`: 409 `ConflictoReposicionAMediasDTO` {Codigo «REPOSICION_A_MEDIAS», Message/Mensaje «Esta reposición está a medio
+  preparar: tiene 12 de 169 productos ya leídos (37 unidades). Si la descarta, se pierde lo leído. Confírmelo expresamente.», Resumen, Origen,
+  Destino, Lineas, Unidades, LineasBajadas, ProductosLeidos, UnidadesLeidas} y no borra nada.
+- **Dónde están las lecturas al preparar una reposición de tienda: NO en la API.** Nesto las tiene en memoria (`_leidasPorLinea`, «Leídas 0 de 1»,
+  «Faltan N unidades por leer») y Ariadna en un borrador de la PDA (`recepciones-sin-terminar.json`, tipo «ENVIO-REPO2», documento
+  «{origen}-{NºOrden mínimo}»). `PreparacionEscaneos` solo recibe lecturas de traspasos con número (recoger en Algete, recibir); los bultos R{n}
+  y sus fotos piden número; las etiquetas de producto no quedan enlazadas a la reposición. Por eso la pantalla manda lo que lleva leído.
+- De verdad, en UNA transacción (el contexto del repositorio): (1) origen con ubicaciones: `DevolverSobrante(…, 0)` de cada línea (como bajarla a
+  0); (2) DELETE con EXACTAMENTE el WHERE de `SQL_LINEAS_EN_PREPARACION` (un test lo compara; nunca nada con NºTraspaso) y 409 si no borra las
+  mismas que leyó; (3) la cabecera abierta de `ReposicionesTraspasos` de la ruta (sin número, sin preparar, sin Omitida, creada desde la fecha de
+  la línea más antigua): Omitida = «Descartada por X el 02/12 10:15: motivo» (sin la columna, se borra); así no la numera el siguiente Terminar,
+  no «cubre» el viaje y, si era del job, el job da el día por tratado (se puede relanzar a mano); (4) Modificaciones Tabla «ReposicionDescartada»,
+  Anterior «Reposicion ALC->ALG 2026-12-02 10:15», Nuevo = JSON {Motivo, Lineas, Unidades, AMedias, ResumenAMedias, ConfirmadaAMedias,
+  ProductosLeidos, UnidadesLeidas, CreadaPor, CreadaDesde, Cabeceras, Productos [{Producto, Cantidad, Destino}]} para poder rehacerla. No toca
+  stock: en preparación nada se ha contabilizado (solo Terminar llama a prdExtrProducto). Sin script de BD.
+- `GET api/Reposiciones/EnPreparacion`, ADITIVO: `PuedeDescartar` (para quien llama), `AMedias` y `ResumenAMedias` (lo que la API ve: líneas a 0).
+  El job y `Puntual/Estado` no cambian: sin líneas, la puntual queda libre.
+- El script del 02/12 dejó ABIERTA la cabecera de la de Faby (no tocó ReposicionesTraspasos). Efecto: la siguiente de la ruta creada por la API trae
+  la suya, más reciente, y es la que se numera; el job solo la tomaría como «cubierta» para cortes anteriores a su creación. Se cierra con
+  `Scripts/OneShot_20261202_ReposicionFabyALC_CabeceraHuerfana.sql` (solo si ALC no tiene nada en preparación).
+- Gemelas: Nesto y Ariadna («Enviar reposición»): botón «Descartar esta reposición» si `PuedeDescartar`, pedir el motivo, mandar lo leído y, con el
+  409, enseñar `Mensaje` y repetir con `confirmarAMedias=true`. Ariadna puede borrar su borrador «ENVIO-REPO2» de esa reposición.
+
 ### Reposición del exceso de una tienda (sugerencia 1429, Manuel, 26/11/26)
 - Una tienda (REI, ALC) devuelve a Algete lo que le sobra de una familia sin ir producto a producto (caso: esmaltes de Faby en Alcobendas).
   `POST api/Reposiciones/Exceso?ensayo=true` (ensayo por defecto: solo calcula) {Empresa, Origen REI|ALC, Destino? (ALG; distinto del origen),

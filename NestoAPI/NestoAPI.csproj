@@ -1012,6 +1012,7 @@
     <Compile Include="Infraestructure\Agencias\RepartoPropio\AvisoParadasReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\CargaFurgoneta.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\CandadoFurgonetaEnvio.cs" />
+    <Compile Include="Infraestructure\Agencias\RepartoPropio\CierreSinParadaReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\CargaObligatoriaReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\EnviosInternosReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\ServicioRepartoPropio.EnviosInternos.cs" />
@@ -1717,6 +1718,7 @@
     <Compile Include="Infraestructure\Reposiciones\DiferenciasReposicion.cs" />
     <Compile Include="Infraestructure\Reposiciones\RecordatorioDiferenciasReposicion.cs" />
     <Compile Include="Infraestructure\Reposiciones\ExcesoReposicion.cs" />
+    <Compile Include="Infraestructure\Reposiciones\DescartarReposicion.cs" />
     <Compile Include="Infraestructure\AlmacenesFicticios\AlmacenesFicticios.cs" />
     <Compile Include="Infraestructure\AlmacenesFicticios\RepositorioAlmacenesFicticiosSql.cs" />
     <Compile Include="Infraestructure\AlmacenesFicticios\ServicioAlmacenesFicticios.cs" />

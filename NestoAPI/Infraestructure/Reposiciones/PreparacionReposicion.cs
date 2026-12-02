@@ -134,6 +134,15 @@ namespace NestoAPI.Infraestructure.Reposiciones
         public int? NumTraspaso { get; set; }
         public List<LineaReposicionEnPreparacionDTO> Lineas { get; set; } = new List<LineaReposicionEnPreparacionDTO>();
         public int Unidades => Lineas.Sum(l => l.Cantidad);
+        /// <summary>02/12/26: quien llama puede descartarla (DELETE api/Reposiciones/EnPreparacion). Solo en GET EnPreparacion.</summary>
+        public bool PuedeDescartar { get; set; }
+        /// <summary>
+        /// 02/12/26: lo que la API ve a medio preparar (líneas ya bajadas a 0). Lo leído en la pantalla no lo sabe la API: la
+        /// pantalla lo suma por su cuenta y lo manda al descartar. Ver <see cref="ReglaDescartarReposicion"/>.
+        /// </summary>
+        public bool AMedias { get; set; }
+        /// <summary>«1 de 169 líneas ya está bajada a 0.» Null si no está a medias.</summary>
+        public string ResumenAMedias { get; set; }
     }
 
     /// <summary>
@@ -317,7 +326,7 @@ namespace NestoAPI.Infraestructure.Reposiciones
         Task<List<Inventarios.FilaInventarioSinContabilizar>> LeerInventarioPendiente(IEnumerable<string> almacenes);
     }
 
-    public class RepositorioPreparacionReposicionSql : IRepositorioPreparacionReposicion
+    public class RepositorioPreparacionReposicionSql : IRepositorioPreparacionReposicion, IRepositorioDescartarReposicion
     {
         private readonly NVEntities db;
         private readonly IServicioExtractoProducto extractos;
@@ -438,6 +447,60 @@ DELETE FROM PreExtrProducto WHERE Empresa = @p0 AND [NºTraspaso] = @p1";
         // Lo contrario de SQL_PEDIDOS_ESPECIALES (sin filtro de empresa, como aquel)
         internal const string SQL_QUITAR_TRASPASO_PEDIDOS_ESPECIALES = @"
 UPDATE PedidosEspeciales SET [NºTraspaso] = NULL WHERE [NºTraspaso] = @p0";
+
+        // Descartar (02/12/26): el MISMO WHERE que SQL_LINEAS_EN_PREPARACION (un test lo compara): nunca nada con NºTraspaso
+        internal const string SQL_BORRAR_EN_PREPARACION = @"
+DELETE p FROM PreExtrProducto p
+WHERE p.Empresa = @p0 AND p.Diario = @p1 AND p.[Almacén] <> @p2 AND p.Estado >= 0 AND ISNULL(p.[NºTraspaso], 0) = 0";
+
+        // Descartar: la cabecera abierta de la ruta (la que numeraría Terminar, SQL_NUMERAR_ABIERTA) queda Omitida con el motivo.
+        // Con la columna IdCompletada (#622) también las enlazadas: van todas por FechaCreacion >= desde. Sin Omitida, se borran.
+        internal const string SQL_CERRAR_CABECERAS_ABIERTAS = @"
+IF OBJECT_ID('dbo.ReposicionesTraspasos') IS NULL
+    SELECT 0
+ELSE IF COL_LENGTH('dbo.ReposicionesTraspasos', 'Omitida') IS NULL
+BEGIN
+    DELETE FROM dbo.ReposicionesTraspasos
+    WHERE Empresa = @p0 AND Origen = @p1 AND Destino = @p2 AND NumTraspaso IS NULL AND FechaPreparada IS NULL AND FechaCreacion >= @p3;
+    SELECT @@ROWCOUNT;
+END
+ELSE
+BEGIN
+    EXEC sp_executesql N'
+UPDATE dbo.ReposicionesTraspasos SET Omitida = @motivo
+WHERE Empresa = @empresa AND Origen = @origen AND Destino = @destino AND NumTraspaso IS NULL AND FechaPreparada IS NULL
+  AND Omitida IS NULL AND FechaCreacion >= @desde;
+SELECT @@ROWCOUNT;',
+        N'@empresa char(3), @origen char(3), @destino char(3), @desde datetime, @motivo varchar(300)',
+        @empresa = @p0, @origen = @p1, @destino = @p2, @desde = @p3, @motivo = @p4;
+END";
+
+        internal const string SQL_MODIFICACION = @"
+INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @p2, @p3)";
+
+        public Task<int> BorrarLineasEnPreparacion(string empresa, string diario, string origen)
+        {
+            return db.Database.ExecuteSqlCommandAsync(SQL_BORRAR_EN_PREPARACION,
+                Char("@p0", empresa, 3), Char("@p1", diario, 10), Char("@p2", origen, 3));
+        }
+
+        public Task<int> CerrarCabecerasAbiertas(string empresa, string origen, string destino, DateTime desde, string motivo)
+        {
+            return db.Database.SqlQuery<int>(SQL_CERRAR_CABECERAS_ABIERTAS,
+                Char("@p0", empresa, 3), Char("@p1", origen, 3), Char("@p2", destino, 3),
+                new SqlParameter("@p3", SqlDbType.DateTime) { Value = desde },
+                new SqlParameter("@p4", SqlDbType.VarChar, ReglaDescartarReposicion.LARGO_OMITIDA) { Value = (object)motivo ?? DBNull.Value })
+                .SingleAsync();
+        }
+
+        public Task ApuntarModificacion(string tabla, string anterior, string nuevo, string usuario)
+        {
+            return db.Database.ExecuteSqlCommandAsync(SQL_MODIFICACION,
+                new SqlParameter("@p0", SqlDbType.NVarChar, 50) { Value = tabla },
+                new SqlParameter("@p1", SqlDbType.NVarChar, -1) { Value = (object)anterior ?? DBNull.Value },
+                new SqlParameter("@p2", SqlDbType.NVarChar, -1) { Value = (object)nuevo ?? DBNull.Value },
+                new SqlParameter("@p3", SqlDbType.NVarChar, 50) { Value = UsuarioAuditoriaHelper.ParaAuditoria(usuario) ?? string.Empty });
+        }
 
         public async Task<DatosAlmacenReposicion> LeerAlmacen(string empresa, string almacen)
         {
@@ -731,6 +794,18 @@ UPDATE PedidosEspeciales SET [NºTraspaso] = NULL WHERE [NºTraspaso] = @p0";
         /// control de ubicaciones, solo Almacén y Dirección). Sugerencia 1429: el ensayo del exceso pide los mismos permisos.
         /// </summary>
         bool PuedeEscribir(IPrincipal usuario, string empresa, string origen, bool controlUbicaciones = false);
+        /// <summary>
+        /// 02/12/26: si <paramref name="usuario"/> puede descartar la reposición en preparación de <paramref name="origen"/>:
+        /// los de <see cref="PuedeEscribir"/> más Informática.
+        /// </summary>
+        Task<bool> PuedeDescartar(IPrincipal usuario, string empresa, string origen);
+        /// <summary>
+        /// 02/12/26 (Carlos): descarta la reposición en preparación del origen. 400 sin motivo; 403 sin permiso; 404 si no hay
+        /// ninguna; 409 <see cref="ReposicionAMediasException"/> si está a medias y no viene ConfirmarAMedias. En una transacción:
+        /// borra sus líneas, libera sus reservas en los huecos (origen con ubicaciones), cierra su cabecera abierta y deja rastro
+        /// en Modificaciones («ReposicionDescartada»). No toca stock: en preparación no se ha contabilizado nada.
+        /// </summary>
+        Task<ResultadoDescartarReposicionDTO> Descartar(string empresa, string origen, PeticionDescartarReposicionDTO peticion, IPrincipal usuario);
     }
 
     /// <summary>
@@ -773,6 +848,8 @@ UPDATE PedidosEspeciales SET [NºTraspaso] = NULL WHERE [NºTraspaso] = @p0";
         private readonly IStockLibreReposicionPuntual stockLibre;
         /// <summary>Sugerencia 753: el stock a 0 de lo que «No está». Null: no se toca (pruebas que no lo miran).</summary>
         private readonly IServicioStockACeroNoEsta stockACero;
+        /// <summary>02/12/26: las escrituras de descartar (las del repositorio SQL; null = no se puede descartar).</summary>
+        private readonly IRepositorioDescartarReposicion descartes;
         private readonly NVEntities dbPropio;
 
         public ServicioPreparacionReposicion() : this(new NVEntities())
@@ -820,8 +897,10 @@ UPDATE PedidosEspeciales SET [NºTraspaso] = NULL WHERE [NºTraspaso] = @p0";
             IViajesReposicionPuntual viajes = null,
             IStockLibreReposicionPuntual stockLibre = null,
             CalculadoraFechaReposicion calculadora = null,
-            IServicioStockACeroNoEsta stockACero = null)
+            IServicioStockACeroNoEsta stockACero = null,
+            IRepositorioDescartarReposicion descartes = null)
         {
+            this.descartes = descartes ?? repositorio as IRepositorioDescartarReposicion;
             this.stockACero = stockACero;
             this.viajes = viajes ?? ViajesReposicionPuntualSinControl.Instancia;
             this.calculadora = calculadora ?? new CalculadoraFechaReposicion((dia, almacen) => false);
@@ -1316,6 +1395,149 @@ UPDATE PedidosEspeciales SET [NºTraspaso] = NULL WHERE [NºTraspaso] = @p0";
                     LineasBorradas = borradas,
                     FilasUbicacionesDevueltas = devuelto.Movimientos.Count,
                     Huecos = devuelto.Huecos.ToList()
+                };
+            }).ConfigureAwait(false);
+        }
+
+        public async Task<bool> PuedeDescartar(IPrincipal usuario, string empresa, string origen)
+        {
+            empresa = Empresa(empresa);
+            origen = Almacen(origen);
+            if (usuario?.Identity?.IsAuthenticated == true && usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA))
+            {
+                return true;
+            }
+            DatosAlmacenReposicion almacen = await repositorio.LeerAlmacen(empresa, origen).ConfigureAwait(false);
+            return almacen != null && PuedeEscribir(usuario, empresa, origen, almacen.ControlUbicaciones);
+        }
+
+        /// <summary>
+        /// 02/12/26 (caso real: la reposición especial de Alcobendas a Algete que la tienda dejó para otro día y, mientras existió,
+        /// no dejaba hacer la puntual; hubo que borrarla con un script). Ver <see cref="IServicioPreparacionReposicion.Descartar"/>.
+        /// <para>Lo que NO hace falta tocar (verificado en el código): el stock (ExtractoProducto solo lo escribe Terminar, con
+        /// prdExtrProducto en <see cref="CerrarPreparacion"/>), PedidosEspeciales (se enlazan al numerar), los bultos R{n} y sus
+        /// fotos (necesitan número de traspaso) y PreparacionEscaneos (las lecturas de una reposición en preparación de tienda no
+        /// llegan a la API: Nesto las tiene en memoria y Ariadna en un borrador de la PDA).</para>
+        /// </summary>
+        public async Task<ResultadoDescartarReposicionDTO> Descartar(string empresa, string origen, PeticionDescartarReposicionDTO peticion, IPrincipal usuario)
+        {
+            empresa = Empresa(empresa);
+            origen = Almacen(origen);
+            string motivo = peticion?.Motivo?.Trim();
+            if (string.IsNullOrEmpty(motivo))
+            {
+                throw new NestoBusinessException("Diga por qué descarta la reposición: el motivo es obligatorio.");
+            }
+            if (motivo.Length > ReglaDescartarReposicion.LARGO_MOTIVO)
+            {
+                throw new NestoBusinessException($"El motivo no puede pasar de {ReglaDescartarReposicion.LARGO_MOTIVO} caracteres.");
+            }
+            if (peticion.ProductosLeidos < 0 || peticion.UnidadesLeidas < 0)
+            {
+                throw new NestoBusinessException("Los productos y unidades leídos no pueden ser negativos.");
+            }
+            if (descartes == null)
+            {
+                throw new NestoBusinessException("No se pueden descartar reposiciones desde aquí.") { StatusCode = HttpStatusCode.InternalServerError };
+            }
+            DatosAlmacenReposicion almacen = await AlmacenConDiario(empresa, origen, a => a.DiarioSalidaRep, "de salida").ConfigureAwait(false);
+            bool informatica = usuario?.Identity?.IsAuthenticated == true && usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA);
+            if (!informatica && !PuedeEscribir(usuario, empresa, origen, almacen.ControlUbicaciones))
+            {
+                throw new UnauthorizedAccessException(almacen.ControlUbicaciones
+                    ? $"Una reposición en preparación de {origen} solo la pueden descartar Almacén, Dirección e Informática."
+                    : $"Una reposición en preparación de {origen} solo la pueden descartar la gente de esa tienda, Almacén, Dirección e Informática. " +
+                      "Su usuario no tiene ese almacén como almacén de pedidos.");
+            }
+            string diario = almacen.DiarioSalidaRep;
+            IUbicacionesReposicion huecos = ubicaciones(origen, almacen.ControlUbicaciones);
+            string quien = UsuarioAuditoriaHelper.Resolver(usuario, null);
+            DateTime momento = ahora();
+
+            return await repositorio.EnTransaccion(async () =>
+            {
+                List<FilaReposicionEnPreparacion> filas = await repositorio.LeerLineasEnPreparacion(empresa, diario, origen).ConfigureAwait(false);
+                if (!filas.Any())
+                {
+                    throw new NestoBusinessException($"{origen} no tiene ninguna reposición en preparación.") { StatusCode = HttpStatusCode.NotFound };
+                }
+                List<string> destinos = filas.Select(f => f.Almacen?.Trim()).Distinct().ToList();
+                string destino = destinos.First();
+                EvaluacionDescarteReposicion evaluacion = ReglaDescartarReposicion.Evaluar(filas, peticion.ProductosLeidos, peticion.UnidadesLeidas);
+                if (evaluacion.AMedias && !peticion.ConfirmarAMedias)
+                {
+                    string mensaje = ReglaDescartarReposicion.MensajeAMedias(evaluacion);
+                    throw new ReposicionAMediasException(new ConflictoReposicionAMediasDTO
+                    {
+                        Message = mensaje,
+                        Mensaje = mensaje,
+                        Resumen = evaluacion.Resumen,
+                        Origen = origen,
+                        Destino = string.Join(", ", destinos),
+                        Lineas = evaluacion.Lineas,
+                        Unidades = evaluacion.Unidades,
+                        LineasBajadas = evaluacion.LineasBajadas,
+                        ProductosLeidos = evaluacion.ProductosLeidos,
+                        UnidadesLeidas = evaluacion.UnidadesLeidas
+                    });
+                }
+                // (1) Con control de ubicaciones (una abierta de Nesto viejo en Algete): lo reservado vuelve a su hueco, como bajar a 0
+                foreach (FilaReposicionEnPreparacion fila in filas.Where(f => f.Cantidad > 0))
+                {
+                    _ = await huecos.DevolverSobrante(empresa, origen, fila.NumeroOrden, fila.Producto, 0, quien).ConfigureAwait(false);
+                }
+                // (2) Fuera las líneas, con el mismo filtro con el que se han leído
+                int borradas = await descartes.BorrarLineasEnPreparacion(empresa, diario, origen).ConfigureAwait(false);
+                if (borradas != filas.Count)
+                {
+                    throw Conflicto($"La reposición de {origen} ha cambiado mientras tanto ({borradas} líneas borradas, {filas.Count} esperadas): " +
+                        "no se ha descartado nada. Vuelva a cargarla.");
+                }
+                // (3) Su cabecera abierta: Omitida con el motivo (ni la numera la siguiente Terminar ni cubre el viaje)
+                DateTime desde = filas.Min(f => f.Fecha).Date;
+                int cabeceras = 0;
+                foreach (string d in destinos)
+                {
+                    cabeceras += await descartes.CerrarCabecerasAbiertas(empresa, origen, d, desde,
+                        ReglaDescartarReposicion.TextoOmitida(quien, momento, motivo)).ConfigureAwait(false);
+                }
+                // (4) El rastro, con lo necesario para rehacerla
+                string nuevo = Newtonsoft.Json.JsonConvert.SerializeObject(new
+                {
+                    Empresa = empresa,
+                    Origen = origen,
+                    Destino = destino,
+                    Diario = diario,
+                    Motivo = motivo,
+                    Lineas = evaluacion.Lineas,
+                    Unidades = evaluacion.Unidades,
+                    AMedias = evaluacion.AMedias,
+                    ResumenAMedias = evaluacion.Resumen,
+                    ConfirmadaAMedias = evaluacion.AMedias && peticion.ConfirmarAMedias,
+                    ProductosLeidos = evaluacion.ProductosLeidos,
+                    UnidadesLeidas = evaluacion.UnidadesLeidas,
+                    CreadaPor = filas.First().Usuario?.Trim(),
+                    CreadaDesde = desde,
+                    Cabeceras = cabeceras,
+                    Productos = filas.Select(f => new { Producto = f.Producto?.Trim(), Cantidad = f.Cantidad, Destino = f.Almacen?.Trim() }).ToList()
+                });
+                await descartes.ApuntarModificacion(ReglaDescartarReposicion.TABLA_MODIFICACIONES,
+                    $"Reposicion {origen}->{destino} {momento:yyyy-MM-dd HH:mm}", nuevo, quien).ConfigureAwait(false);
+
+                string nombreOrigen = await repositorio.LeerNombreAlmacen(empresa, origen).ConfigureAwait(false) ?? origen;
+                string nombreDestino = await repositorio.LeerNombreAlmacen(empresa, destino).ConfigureAwait(false) ?? destino;
+                return new ResultadoDescartarReposicionDTO
+                {
+                    Empresa = empresa,
+                    Origen = origen,
+                    Destino = destino,
+                    LineasBorradas = borradas,
+                    Unidades = evaluacion.Unidades,
+                    AMedias = evaluacion.AMedias,
+                    ResumenAMedias = evaluacion.Resumen,
+                    CabecerasCerradas = cabeceras,
+                    Mensaje = $"Reposición de {nombreOrigen?.Trim()} a {nombreDestino?.Trim()} descartada: " +
+                        $"{(borradas == 1 ? "1 línea" : borradas + " líneas")}, {(evaluacion.Unidades == 1 ? "1 unidad" : evaluacion.Unidades + " unidades")}."
                 };
             }).ConfigureAwait(false);
         }
@@ -1820,7 +2042,16 @@ UPDATE PedidosEspeciales SET [NºTraspaso] = NULL WHERE [NºTraspaso] = @p0";
         private async Task<ReposicionEnPreparacionDTO> LeerEnPreparacion(string empresa, string origen, DatosAlmacenReposicion almacen)
         {
             List<FilaReposicionEnPreparacion> filas = await repositorio.LeerLineasEnPreparacion(empresa, almacen.DiarioSalidaRep, origen).ConfigureAwait(false);
-            return filas.Any() ? await ConNombres(Dto(empresa, origen, almacen.DiarioSalidaRep, filas, null)).ConfigureAwait(false) : null;
+            if (!filas.Any())
+            {
+                return null;
+            }
+            ReposicionEnPreparacionDTO reposicion = await ConNombres(Dto(empresa, origen, almacen.DiarioSalidaRep, filas, null)).ConfigureAwait(false);
+            // 02/12/26: lo que la API ve a medio preparar (las líneas bajadas a 0)
+            EvaluacionDescarteReposicion evaluacion = ReglaDescartarReposicion.Evaluar(filas, 0, 0);
+            reposicion.AMedias = evaluacion.AMedias;
+            reposicion.ResumenAMedias = evaluacion.Resumen;
+            return reposicion;
         }
 
         /// <summary>NestoAPI#600: los nombres de origen y destino y el título («De Algete a Alcobendas»), resueltos aquí.</summary>

@@ -355,7 +355,14 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             {
                 if (ultimo != null && ultimo.Tipo == TiposMovimientoBulto.DESCARGADO)
                 {
-                    return ResultadoReparto<ResultadoMovimientoBultoDTO>.Bien(await RespuestaDescarga(ultimo, usuario, null, true).ConfigureAwait(false));
+                    ResultadoMovimientoBultoDTO yaDescargado = await RespuestaDescarga(ultimo, usuario, null, true).ConfigureAwait(false);
+                    // Sugerencia 1560: volver a leer la NR ya descargada cierra la parada de su recogida si nadie la marcó «Recogido»
+                    string cerradaAntes = await CerrarRecogidaAlDescargar(ultimo, peticion.ClaveIdempotencia, usuario, origen).ConfigureAwait(false);
+                    if (cerradaAntes != null)
+                    {
+                        yaDescargado.Mensaje += " " + cerradaAntes;
+                    }
+                    return ResultadoReparto<ResultadoMovimientoBultoDTO>.Bien(yaDescargado);
                 }
                 return NoEnFurgoneta(codigo.Codigo, ultimo);
             }
@@ -395,6 +402,12 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                 dto.Mensaje += principal != null
                     ? $" También sale {lista}: la parada de una recogida no lleva bulto propio."
                     : $" Sale de la furgoneta {lista}: la parada de una recogida no lleva bulto propio.";
+            }
+            // Sugerencia 1560 (envíos 251436 y 251530): la NR ya está en Algete; si nadie marcó «Recogido» en la parada, se cierra ahora
+            string cerrada = await CerrarRecogidaAlDescargar(principal ?? ultimo, peticion.ClaveIdempotencia, usuario, origen).ConfigureAwait(false);
+            if (cerrada != null)
+            {
+                dto.Mensaje += " " + cerrada;
             }
             return ResultadoReparto<ResultadoMovimientoBultoDTO>.Bien(dto);
         }

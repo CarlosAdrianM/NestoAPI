@@ -591,7 +591,50 @@ namespace NestoAPI.Controllers
         public async Task<IHttpActionResult> GetEnPreparacion(string origen, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
         {
             ReposicionEnPreparacionDTO reposicion = await ConFotos(await preparacion.LeerEnPreparacion(empresa, origen).ConfigureAwait(false)).ConfigureAwait(false);
-            return reposicion == null ? (IHttpActionResult)NotFound() : Ok(reposicion);
+            if (reposicion == null)
+            {
+                return NotFound();
+            }
+            // 02/12/26: ADITIVO, si quien la mira la puede descartar (AMedias y ResumenAMedias ya vienen del servicio)
+            reposicion.PuedeDescartar = await preparacion.PuedeDescartar(User, empresa, origen).ConfigureAwait(false);
+            return Ok(reposicion);
+        }
+
+        // DELETE api/Reposiciones/EnPreparacion?origen=ALC&empresa=1&motivo=La%20tienda%20la%20deja%20para%20otro%20d%C3%ADa
+        //        &confirmarAMedias=false&productosLeidos=12&unidadesLeidas=37
+        /// <summary>
+        /// 02/12/26 (Carlos): descarta la reposición que <paramref name="origen"/> tiene en preparación (sin número de traspaso), con
+        /// motivo obligatorio. La pueden descartar la gente de la tienda (AlmacénPedidoVta = origen), Almacén, Dirección e
+        /// Informática (403 de usted a los demás). Si está a medio preparar (la pantalla manda lo que lleva leído en
+        /// ProductosLeidos/UnidadesLeidas, o hay líneas ya bajadas a 0) y no viene ConfirmarAMedias = true: 409
+        /// <see cref="ConflictoReposicionAMediasDTO"/> (Codigo REPOSICION_A_MEDIAS) sin borrar nada. 404 si no hay ninguna; 400 sin
+        /// motivo. Con ella fuera, la puntual queda libre. Avisa a las pantallas de la tienda («haCambiado»).
+        /// </summary>
+        [HttpDelete]
+        [Route("EnPreparacion")]
+        [ResponseType(typeof(ResultadoDescartarReposicionDTO))]
+        public async Task<IHttpActionResult> DeleteEnPreparacion(string origen, [FromUri] PeticionDescartarReposicionDTO peticion,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (string.IsNullOrWhiteSpace(origen))
+            {
+                return BadRequest("Falta el almacén de origen.");
+            }
+            try
+            {
+                ResultadoDescartarReposicionDTO resultado = await preparacion.Descartar(empresa, origen, peticion ?? new PeticionDescartarReposicionDTO(), User)
+                    .ConfigureAwait(false);
+                AvisarReposiciones(resultado?.Origen ?? origen);
+                return Ok(resultado);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return Prohibido(ex);
+            }
+            catch (ReposicionAMediasException ex)
+            {
+                return Content(HttpStatusCode.Conflict, ex.Conflicto);
+            }
         }
 
         // GET api/Reposiciones/EnPreparacion/Pdf?origen=ALC&empresa=1

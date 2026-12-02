@@ -137,7 +137,8 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             var r = await servicio.Descargar(Lectura($"NR{NOTA_RECOGIDA}-1"), MIGUEL);
             var otraVez = await servicio.Descargar(Lectura($"NR{NOTA_RECOGIDA}-1"), MIGUEL);
 
-            Assert.AreEqual($"Bulto NR{NOTA_RECOGIDA}-1 descargado.", r.Contenido.Mensaje);
+            // Sugerencia 1560: además, la parada de la recogida (sin marcar «Recogido») queda cerrada
+            StringAssert.StartsWith(r.Contenido.Mensaje, $"Bulto NR{NOTA_RECOGIDA}-1 descargado.");
             CollectionAssert.AreEqual(new[] { $"NR{NOTA_RECOGIDA}-1" }, r.Contenido.Descargados);
             Assert.IsTrue(otraVez.Contenido.YaEstaba);
             Assert.AreEqual(0, otraVez.Contenido.Descargados.Count);

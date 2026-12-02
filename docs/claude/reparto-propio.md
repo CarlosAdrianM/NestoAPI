@@ -71,6 +71,31 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   BultosEntregados venga algo de ESA parada: se carga a su nombre (`CargarEnvio` con Reasignar, clave derivada, mismo rastro) y sigue
   (`ReglaCargaObligatoria.Decidir`, `CargaObligatoriaReparto.cs`). Ni NC ni reposiciones; un reintento con la misma clave, tampoco.
 
+### Envíos que nadie cerró en la parada: la recogida al descargar y «Dar por entregado» desde la oficina (sugerencia 1560, 02/12/26)
+- Caso: en Agencias › Retrasados (14) salían a diario 251436 y 251530 (RECOGIDAS: NR «Recogido» y «Descargado», envío en Estado 1) y 251511/251512
+  (entregados sin leer nada, ningún movimiento). Por qué las recogidas: `Recoger` (`ServicioRepartoPropio.Furgoneta.cs`, RecogerBulto) y
+  `Descargar` (DescargarBulto) SOLO apuntan el bulto en RepartoBultosMovimientos; la parada la cierra únicamente `Entregar` (el «Recogido» de la
+  parada en Ariadna, `EntregarEnvio`), y en Ariadna Recoger es la pantalla Furgoneta, aparte de la parada. Si el repartidor lee la NR y no pulsa
+  «Recogido», nadie la cierra (y `POST Recogidas/Abono` le pide la parada recogida). No era deliberado: la solicitud #855 ya la da por «Recogida»
+  con la NR recogida.
+- Arreglo (LA REGLA `ReglasCierreSinParada.CerrarRecogidaAlDescargar`, `CierreSinParadaReparto.cs`): al DESCARGAR una NR (o volver a leerla ya
+  descargada: así se cierran las que ya estaban en Algete) cuya parada de la 14 es una recogida en Tramitado o Incidentado (no «No recogida»
+  pendiente de decidir), se cierra por el MISMO camino que «Recogido» (`EntregarEnvio`: prueba, historia «Reparto propio: recogido (N bultos)»,
+  Estado 2, DetalleEstado), con la fecha y el usuario de la primera lectura «Recogido», BultosRecogidos = NR recogidos, clave derivada de la de la
+  descarga, una línea «Nota» en EnviosHistoria («Recogida cerrada al descargar NR…-1 en Algete: Miguel no la marcó «Recogido» en la parada.») y la
+  señal `RecogidaSinMarcar` (imputada a quien la recogió). El mensaje de la descarga lo dice. Al descargar y no al recoger: si se cerrara al
+  recoger, el «Recogido» que el repartidor pulse después daría 409 «ya está entregado». Nunca rompe la descarga (ELMAH). Recogidas del vendedor
+  e imprevistas (sin parada) no cambian.
+- `POST api/RepartoPropio/Envios/{id}/DarPorEntregado` {Motivo (1..500), FechaEntrega? (no futura ni anterior al envío; sin ella, ahora),
+  ClaveIdempotencia?} (Almacén, Dirección, Informática: `PermisosRepartoPropio.PuedeDarPorEntregado`; 403 de usted): para lo entregado o recogido
+  sin cerrar en la parada. Mismo camino `EntregarEnvio` (como el repartidor; observaciones de la prueba «Dado por entregado desde la oficina: …»)
+  + «Nota» en la historia («Dado por entregado desde la oficina por Alfredo: motivo») + señal `EntregaRepartoDesdeOficina`. LA REGLA
+  `ReglasCierreSinParada.MotivoNoDarPorEntregado`: 409 si ya está entregado, no está en reparto, es nota de cobro, `CON_REEMBOLSO` (el cobro lo
+  registra el repartidor), `RECOGIDA_PENDIENTE_DECIDIR` o `EN_FURGONETA` (el candado: con bultos en una furgoneta, que los descargue o entregue).
+  200 `EstadoEnvioRepartoDTO`; misma clave = misma respuesta. «Dar por cerrado» sigue prohibido en la 14 (CIERRE_NO_PERMITIDO).
+- Antes de esto había un camino, sin motivo ni permisos propios: `POST api/EnviosAgencias/{id}/ModificarDatos` con Estado 2 (pasa el candado si
+  nada va en una furgoneta), pero exige mandar Reembolso y Retorno actuales (si no, los cambia y contabiliza) y no deja prueba de entrega.
+
 ### Manda el bulto: el candado de oficina y las lecturas rechazadas (Carlos 20/11/26)
 - Un bulto del reparto propio está siempre en uno de: almacén sin cargar · furgoneta de un repartidor · entregado · de vuelta en el almacén. LA REGLA
   (pura) `CandadoFurgonetaEnvio.QuienLoLleva` (`CandadoFurgonetaEnvio.cs`): algún RP del envío (o el papel NR de su nota) cuyo último movimiento es
