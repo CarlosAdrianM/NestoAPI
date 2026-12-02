@@ -146,6 +146,14 @@ namespace NestoAPI.Controllers
                 .ToList();
         }
 
+        // Permisos de los pedidos (Carlos 02/12/26): quién puede modificar o borrar un pedido (en sombra hasta el interruptor). Para tests.
+        private Infraestructure.PedidosVenta.Permisos.IServicioPermisosPedido permisosPedido;
+        internal Infraestructure.PedidosVenta.Permisos.IServicioPermisosPedido PermisosPedido
+        {
+            get => permisosPedido ?? (permisosPedido = new Infraestructure.PedidosVenta.Permisos.ServicioPermisosPedido(db, servicioVendedores));
+            set => permisosPedido = value;
+        }
+
         // Novedades 1283: lo que impide borrar un pedido (picking, albarán, envíos, prepagos…). Sustituible en tests.
         private ILectorBorrarPedidoVenta lectorBorrar;
         internal ILectorBorrarPedidoVenta LectorBorrar
@@ -616,6 +624,11 @@ namespace NestoAPI.Controllers
                 return NotFound();
             }
             pedido.Version = version;
+            // Permisos de los pedidos (02/12/26): aditivo, también en sombra. Nunca rompe el GET (null si no se puede calcular).
+            Infraestructure.PedidosVenta.Permisos.DecisionAccesoPedido permiso = await PermisosPedido
+                .Calcular(User, empresa, numero, pedido.vendedor ?? string.Empty).ConfigureAwait(true);
+            pedido.PuedeModificar = permiso?.Puede;
+            pedido.MotivoNoPuedeModificar = permiso?.Motivo;
             return Ok(pedido);
         }
 
@@ -1476,6 +1489,10 @@ namespace NestoAPI.Controllers
         {
             string usuario = UsuarioAuditoriaHelper.Resolver(User, peticion?.Usuario);
             string empresaPedido = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+            // Permisos de los pedidos (Carlos 02/12/26): cambiar el cliente es modificar el pedido (también al pasar los pedidos de un
+            // cliente que cambia de forma fiscal, que hace Administración). Sin cabecera no dice nada: contesta el 404 de siempre.
+            await PermisosPedido.Comprobar(PrincipalParaValidacion(), empresaPedido, numero,
+                Infraestructure.PedidosVenta.Permisos.AccionPedido.Modificar, null).ConfigureAwait(true);
 
             GestorCambioClientePedido gestorCambio = new GestorCambioClientePedido(db, PutPedidoVenta)
             {
@@ -1923,6 +1940,10 @@ namespace NestoAPI.Controllers
             {
                 return NotFound();
             }
+            // Permisos de los pedidos (Carlos 02/12/26): su vendedor o jefe de equipo, quien lo creó, Tiendas y los grupos de oficina. Con el
+            // interruptor a «1», 403 PEDIDO_AJENO; en sombra solo se apunta. Identidad del token (UnirPedidos: el principal de la petición).
+            await PermisosPedido.Comprobar(PrincipalParaValidacion(), pedido.empresa, pedido.numero,
+                Infraestructure.PedidosVenta.Permisos.AccionPedido.Modificar, cabPedidoVta.Vendedor ?? string.Empty).ConfigureAwait(true);
             // NestoAPI#873 (pedido 929555): con Version, si el pedido guardado ya no es el que abrió el usuario, 409 sin tocar nada.
             // Sin Version (NestoApp, TiendasNuevaVision, Nesto viejo), como antes; pero entonces no se quitan los prepagos que no trae.
             bool versionComprobada = false;
@@ -4451,6 +4472,9 @@ namespace NestoAPI.Controllers
             {
                 return NotFound();
             }
+            // Permisos de los pedidos (Carlos 02/12/26): como el PUT, antes de mirar nada más
+            await PermisosPedido.Comprobar(PrincipalParaValidacion(), empresa, numero,
+                Infraestructure.PedidosVenta.Permisos.AccionPedido.Borrar, cabPedidoVta.Vendedor ?? string.Empty).ConfigureAwait(true);
 
             // Novedades 1283: primero «no se puede» (mercancía o dinero en marcha), luego el «¿seguro?» de las inscripciones. Antes de tocar nada.
             DatosBorrarPedidoVenta datosBorrar;

@@ -829,6 +829,8 @@
     <Compile Include="Infraestructure\Agencias\RepartoPropio\InformeReparto.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\AutorizacionesPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Permisos\CreadoresPedidoVenta.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Permisos\ReglaAccesoPedido.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Permisos\ServicioPermisosPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\AvisosAutorizacionPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\RecordatorioAutorizacionesPedidoJobsService.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ReglaAutorizacionDuplicada.cs" />
