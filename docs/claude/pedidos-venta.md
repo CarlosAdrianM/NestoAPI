@@ -67,6 +67,28 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   autorización ya lo ha autorizado Y: es el pedido N.» / «… ya lo ha denegado Y.» / «… ya no hace falta: lo ha anulado Y, que lo pidió.». Al guardarse
   en el buzón, sus Nesto reciben `hayNotificacionesNuevas` y el aviso de la lista de pedidos (Nesto#657) se vuelve a leer.
 
+### Petición de autorización duplicada: aviso al autorizar (incidencia 1556, 02/12/26)
+- Caso: DLopez pidió autorización a las 12:49 (petición 9, 256,28 €, 17 líneas) y a las 12:51 otra vez con dos descuentos cambiados (petición 10,
+  253,41 €, mismas 17 referencias y cantidades). Se autorizó la 10 (pedido creado) y la 9 se quedó pendiente; como las pendientes ya no caducan
+  (Nesto#657), volvió a salir cinco días después. Falló por el modo de servicio; si no, el pedido habría salido DOS veces.
+- LA REGLA (pura) `ReglaAutorizacionDuplicada` (`Infraestructure/PedidosVenta/Autorizaciones/`): una PENDIENTE es «posible duplicada» de otra del
+  mismo empresa + cliente + contacto + solicitante (`EsDe`, con o sin dominio), pedida a `VENTANA` (24 h) o menos antes o después, que está AUTORIZADA
+  con `PedidoCreado`, y cuyas líneas de producto (tipo 1, agrupadas por producto sumando cantidades; las cuentas contables, como los portes, no
+  cuentan) coinciden en producto Y cantidad en al menos `COINCIDENCIA_MINIMA` (80 %: productos iguales / productos distintos de la que más tenga).
+  Precios y descuentos no cuentan (es lo que se cambia al reintentar). Varias: la más cercana en el tiempo.
+- Lectura: `RepositorioAutorizacionesPedido.ParejasPosiblesDuplicadas(idPendiente?)` (`SQL_PAREJAS_DUPLICADAS`): UNA consulta con las parejas
+  Pendiente ↔ Autorizada con pedido del mismo cliente, contacto y solicitante en la ventana, y sus filas CON el JSON (lo normal: ninguna). El listado
+  la hace UNA vez si hay alguna pendiente (nunca por fila); el detalle y Autorizar, con el id. Si falla: ELMAH y sin aviso (no rompe el listado).
+  Medida en la nocturna (`MedicionConsultas`, «i.»).
+- Contrato (aditivo en `AutorizacionPedidoDTO`, listado y detalle, solo en las Pendientes): `PosibleDuplicadaDe` {Id, FechaSolicitud, PedidoCreado,
+  Importe} y `TextoPosibleDuplicada` «Parece la misma petición que la de las 12:51, que ya se autorizó y es el pedido 931878. Si la autoriza, saldrá
+  el pedido dos veces.» (otro día: «… que la del 27/11 a las 12:51, …»); null si no.
+- `POST …/{id}/Autorizar` {Comentario?, `ConfirmarDuplicada`?}: si es posible duplicada y no trae `ConfirmarDuplicada = true`, 409
+  {Message: el texto, Codigo `AUTORIZACION_POSIBLE_DUPLICADA`, PosibleDuplicadaDe} y NO crea nada (se mira con el bloqueo cogido, justo antes del
+  alta). Con la confirmación, como siempre (ni se consulta). Nesto 1.10.71.0 y NestoApp no mandan el campo: reciben el 409 y enseñan su «Message»
+  como error (`ErroresApiReparto.MensajeDelCuerpo` en Nesto), que se lee tal cual; para autorizarla de verdad hará falta la pantalla nueva que
+  pregunte y mande la confirmación. Tests: `AutorizacionDuplicadaTests` (regresión `CasoReal1556_LaPeticion9EsDuplicadaDeLa10`).
+
 ### Recoge en tienda (NestoAPI#571, cortes 1 y 2, 11/11/26)
 - Sin columna: la ruta es la verdad. `TiendasRecogida.EsRutaDeRecogida` (AM, ALC, REI). `PedidoVentaDTO.RecogeEnTienda` (bool?): al leer,
   siempre calculado de la ruta; al escribir, null = no tocar (Nesto y apps viejas), y el POST/PUT lo traducen a ruta con las reglas puras

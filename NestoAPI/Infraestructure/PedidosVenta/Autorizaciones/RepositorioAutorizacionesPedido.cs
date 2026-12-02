@@ -32,6 +32,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         /// hechos hoy, para no repetirlos).
         /// </summary>
         Task<List<string>> RastrosDesde(string tabla, DateTime desde);
+        /// <summary>
+        /// Incidencia 1556: en UNA consulta, con su JSON, las Pendientes (todas, o solo <paramref name="idPendiente"/>) que tienen
+        /// alguna Autorizada con pedido del mismo cliente, contacto y solicitante en la ventana de <see cref="ReglaAutorizacionDuplicada.VENTANA"/>,
+        /// y esas Autorizadas. La decisión (las líneas) la toma <see cref="ReglaAutorizacionDuplicada"/>.
+        /// </summary>
+        Task<List<FilaAutorizacionPedido>> ParejasPosiblesDuplicadas(int? idPendiente);
     }
 
     /// <summary>Novedades 1258: a quién avisar de una solicitud (sustituible en los tests).</summary>
@@ -65,6 +71,18 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         internal const string SQL_LISTADO = "SELECT " + COLUMNAS + ", CAST(NULL AS nvarchar(max)) AS PedidoJson FROM dbo." + TABLA + " a WITH (NOLOCK)" +
             JOIN_CLIENTE + " WHERE (a.Estado = 'Pendiente' OR a.FechaSolicitud >= @desde) AND (@soloPendientes = 0 OR a.Estado = 'Pendiente') " +
             "ORDER BY a.FechaSolicitud DESC, a.Id DESC";
+
+        /// <summary>
+        /// Incidencia 1556: las parejas Pendiente ↔ Autorizada con pedido del mismo cliente, contacto y solicitante a @minutos o menos, y
+        /// sus filas con el JSON (solo las de alguna pareja: lo normal es que no haya ninguna).
+        /// </summary>
+        internal const string SQL_PAREJAS_DUPLICADAS = "WITH Parejas AS (SELECT p.Id AS Pendiente, q.Id AS Autorizada FROM dbo." + TABLA + " p WITH (NOLOCK) " +
+            "INNER JOIN dbo." + TABLA + " q WITH (NOLOCK) ON q.Empresa = p.Empresa AND q.Cliente = p.Cliente AND q.Contacto = p.Contacto " +
+            "AND q.Solicitante = p.Solicitante AND q.Id <> p.Id AND q.Estado = 'Autorizada' AND q.PedidoCreado IS NOT NULL " +
+            "AND q.FechaSolicitud >= DATEADD(MINUTE, -@minutos, p.FechaSolicitud) AND q.FechaSolicitud <= DATEADD(MINUTE, @minutos, p.FechaSolicitud) " +
+            "WHERE p.Estado = 'Pendiente' AND (@id IS NULL OR p.Id = @id)) " +
+            "SELECT " + COLUMNAS + ", a.PedidoJson FROM dbo." + TABLA + " a WITH (NOLOCK)" + JOIN_CLIENTE +
+            " WHERE a.Id IN (SELECT Pendiente FROM Parejas UNION SELECT Autorizada FROM Parejas)";
 
         /// <summary>Nesto#657: las claves de los recordatorios ya hechos desde <c>@desde</c> (Modificaciones.Anterior de la tabla de rastro).</summary>
         internal const string SQL_RASTROS_DESDE = "SELECT CAST(m.Anterior AS nvarchar(200)) FROM dbo.Modificaciones m WITH (NOLOCK) " +
@@ -263,6 +281,17 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 return await db.Database.SqlQuery<string>(SQL_RASTROS_DESDE,
                     new SqlParameter("@tabla", SqlDbType.NVarChar, 50) { Value = tabla },
                     new SqlParameter("@desde", SqlDbType.DateTime) { Value = desde })
+                    .ToListAsync().ConfigureAwait(false);
+            }
+        }
+
+        public async Task<List<FilaAutorizacionPedido>> ParejasPosiblesDuplicadas(int? idPendiente)
+        {
+            using (NVEntities db = crearContexto())
+            {
+                return await db.Database.SqlQuery<FilaAutorizacionPedido>(SQL_PAREJAS_DUPLICADAS,
+                    new SqlParameter("@minutos", SqlDbType.Int) { Value = (int)ReglaAutorizacionDuplicada.VENTANA.TotalMinutes },
+                    new SqlParameter("@id", SqlDbType.Int) { Value = (object)idPendiente ?? DBNull.Value })
                     .ToListAsync().ConfigureAwait(false);
             }
         }

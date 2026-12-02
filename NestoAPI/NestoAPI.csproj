@@ -830,6 +830,7 @@
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\AutorizacionesPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\AvisosAutorizacionPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\RecordatorioAutorizacionesPedidoJobsService.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ReglaAutorizacionDuplicada.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ReglaOmitirValidacionPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\RepositorioAutorizacionesPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ServicioAutorizacionesPedido.cs" />

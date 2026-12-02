@@ -70,7 +70,8 @@ namespace NestoAPI.Controllers
             return Traducir(await Servicio.Leer(User, id).ConfigureAwait(true));
         }
 
-        // POST api/PedidosVenta/Autorizaciones/12/Autorizar   { "Comentario": "…" }
+        // POST api/PedidosVenta/Autorizaciones/12/Autorizar   { "Comentario": "…", "ConfirmarDuplicada": true }
+        // (incidencia 1556: sin ConfirmarDuplicada, si parece la misma petición que otra ya autorizada → 409 AUTORIZACION_POSIBLE_DUPLICADA)
         [HttpPost]
         [Route("api/PedidosVenta/Autorizaciones/{id:int}/Autorizar")]
         [ResponseType(typeof(ResolucionAutorizacionPedidoDTO))]
@@ -143,6 +144,16 @@ namespace NestoAPI.Controllers
                     Message = r.Mensaje,
                     Codigo = TextosAutorizacionPedido.CODIGO_YA_SOLICITADA,
                     Id = r.IdExistente.Value
+                });
+            }
+            if (r.PosibleDuplicadaDe != null)
+            {
+                // Incidencia 1556: mismo formato que YA_SOLICITADA; Nesto y NestoApp enseñan el «Message» como error
+                return Content(HttpStatusCode.Conflict, new
+                {
+                    Message = r.Mensaje,
+                    Codigo = ReglaAutorizacionDuplicada.CODIGO,
+                    r.PosibleDuplicadaDe
                 });
             }
             if (r.Mensaje != null)

@@ -385,6 +385,20 @@ namespace NestoAPI.Infraestructure.Diagnostico
                 }
             });
 
+            // i. Incidencia 1556 (02/12/26): la consulta de las peticiones de autorización duplicadas (una más por listado con pendientes).
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "i. Autorizaciones de pedidos: posibles peticiones duplicadas",
+                Camino = "RepositorioAutorizacionesPedido.ParejasPosiblesDuplicadas (todas), la consulta de ServicioAutorizacionesPedido.Listado con pendientes",
+                Ejecutar = async () =>
+                {
+                    var repositorio = new RepositorioAutorizacionesPedido(Contexto);
+                    List<FilaAutorizacionPedido> filas = await repositorio.ParejasPosiblesDuplicadas(null).ConfigureAwait(false);
+                    int duplicadas = ReglaAutorizacionDuplicada.Duplicadas((filas ?? new List<FilaAutorizacionPedido>()).Select(SolicitudComparable.De)).Count;
+                    return new MedidaConsulta { Filas = filas?.Count ?? 0, Detalle = $"{duplicadas} pendientes parecen duplicadas." };
+                }
+            });
+
             return lista;
         }
 
