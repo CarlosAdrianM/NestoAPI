@@ -137,7 +137,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   El 932041 de las 05:40 ya no avisa ni va al correo: solo faltaba la reposición, espera en silencio y a las 9:06 se resuelve sin ruido. El del
   día antes (fila 365, miércoles 02/12 a las 09:14, el 38409 aún en Reina con su reposición el viernes y fecha 09/12) SÍ avisa, pero solo por el
   38409 (la de Reina llegaba pasado mañana, no «la siguiente»).
-- «Todo junto» no cambia. Hora del correo resumen (9:00 y 15:00): sin tocar, la decide Carlos.
+- «Todo junto» no cambia. Hora del correo resumen: la de la mañana pasó de las 9:00 a las 10:00 ese mismo día (ver «Correo resumen de la
+  mañana a las 10:00» aquí abajo).
 - De paso: lo que viene «de camino» (`ORIGEN_EN_CAMINO`) se daba SIEMPRE por llegado el laborable siguiente a HOY, sin mirar cuándo se terminó
   la reposición ni el calendario: la 81764, terminada el 02/12, daba el jueves 03/12 ese día y el viernes 04/12 en la pasada nocturna del 03/12
   (llegó el 03/12 a las 9:05). Corregido el mismo día: ver «Reposiciones de camino: la terminada antes de hoy llega hoy» aquí abajo.
@@ -167,6 +168,14 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Tests: `ReglaReposicionDeCaminoTests` (Bellsur, hoy, sin fecha, después del corte, sin viaje, fin de semana, puente del 07-08/12, 3 y 4
   laborables, y el motor de verdad). Supuesto sin comprobar: el viaje de Reina del jueves llega antes de las 11:00.
 
+### Correo resumen de la mañana a las 10:00 (NestoAPI#693, Carlos 03/12/26)
+- El correo resumen de los pedidos con la fecha en riesgo (job `promesa-riesgo-correo`, `PromesaRiesgoJobsService.CRON_CORREO`) pasa de
+  `0 9,15 * * 1-5` a `0 10,15 * * 1-5`: L-V a las 10:00 y a las 15:00 (hora local del servidor). Solo cambia el de la mañana. Tras el caso
+  932041 (el de las 9:00 llevó un riesgo que se resolvió a las 9:06 al leer la caja).
+- Hangfire lo recoge al arrancar la API publicada (`RecurringJob.AddOrUpdate` con el mismo Id). No cambian la pasada nocturna (5:40), el
+  recordatorio de autorizaciones (9:20) ni ningún otro job. Los textos del correo no citan la hora; sí la citaban comentarios y esta
+  documentación (puestos al día). Los scripts viejos de #693 y las novedades ya publicadas (1.10.50.0) dicen «9:00» y no se tocan.
+
 ### Promesa en riesgo: «solo mis pedidos», aparte del canal (sugerencia 1585, Alberto Sancho, Carlos 03/12/26)
 - Alberto (jefe de equipo): «Los avisos de pedidos que se retrasan o de "ya sale", no es necesario que me lleguen los de todos los vendedores».
   Le llegan porque `AvisadorPromesaRiesgo.Destinatarios` = comerciales del pedido + su jefe de equipo + Dirección. Carlos: «Añade la opción».
@@ -174,7 +183,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   clase `AlcanceAvisosPromesaRiesgo`): `Todos` (lo de siempre) | `SoloMios`. Fila «(defecto)» = `Todos` con
   `Scripts/Sugerencia1585_ParametroAvisosPedidosEnRiesgoAlcance.sql` (sin la fila ni el script, también Todos).
 - Con `SoloMios` el usuario solo recibe los pedidos en los que es comercial real o que grabó (`AvisadorPromesaRiesgo.UsuariosPropios`), y no los
-  que le tocan solo por ser jefe de equipo o Dirección. Vale para la campana, el correo resumen de las 9:00/15:00 y los «ya sale»: todo pasa por
+  que le tocan solo por ser jefe de equipo o Dirección. Vale para la campana, el correo resumen de las 10:00/15:00 y los «ya sale»: todo pasa por
   `Destinatarios` → `AplicarPreferencias(destinatarios, canal, soloMios, propios)` (pura). Se suma al canal (`AvisosPedidosEnRiesgo`): para
   recibir algo hay que quererlo por los dos. Un correo compartido por varios usuarios se queda mientras alguno lo quiera; sin dueño conocido, no
   se filtra. La ventana de pedidos en riesgo no cambia.

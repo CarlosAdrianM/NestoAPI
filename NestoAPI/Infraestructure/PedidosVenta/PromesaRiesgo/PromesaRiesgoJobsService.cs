@@ -18,8 +18,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// ráfagas de recálculos en horario.</item>
     /// <item><see cref="PasadaNocturna"/> (L-S a las 5:40, fuera de horario): todos los pedidos con promesa de hoy o futura,
     /// para lo que no pasa por la API (Nesto viejo). En oct/26 son unas pocas decenas.</item>
-    /// <item><see cref="EnviarCorreoResumen"/> (L-V a las 9:00 y a las 15:00): un correo por destinatario con lo nuevo (y lo
-    /// que ha empeorado) desde el anterior. En Sombra, uno solo a Informática.</item>
+    /// <item><see cref="EnviarCorreoResumen"/> (L-V a las 10:00 y a las 15:00; el de la mañana era a las 9:00 hasta que Carlos lo
+    /// pasó a las 10:00 el 03/12/26, tras el pedido 932041): un correo por destinatario
+    /// con lo nuevo (y lo que ha empeorado) desde el anterior. En Sombra, uno solo a Informática.</item>
     /// </list>
     /// Con el interruptor Apagado no hacen nada. Nunca rompen: lo que falle va a ELMAH y no se reintenta.
     /// </summary>
@@ -28,7 +29,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public const string ID_JOB_NOCTURNO = "promesa-riesgo-nocturna";
         public const string CRON_NOCTURNO = "40 5 * * 1-6";
         public const string ID_JOB_CORREO = "promesa-riesgo-correo";
-        public const string CRON_CORREO = "0 9,15 * * 1-5";
+        public const string CRON_CORREO = "0 10,15 * * 1-5";
 
         [AutomaticRetry(Attempts = 0)]
         [DisableConcurrentExecution(timeoutInSeconds: 600)]

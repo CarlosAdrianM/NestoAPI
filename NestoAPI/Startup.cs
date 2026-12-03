@@ -1905,7 +1905,7 @@ namespace NestoAPI
             // la API va por eventos (EventosPromesaRiesgo, un job un minuto después); esta pasada nocturna recalcula, fuera de
             // horario, todos los pedidos pendientes con promesa de hoy o futura (unas decenas) para lo que no pasa por la API
             // (Nesto viejo: regularizaciones de inventario, albaranes de compra, cambios del calendario...). Y el correo resumen,
-            // L-V a las 9:00 y a las 15:00. Interruptor Pedidos:AvisoPromesaRiesgo (Apagado/Sombra/Activo) en Web.config.
+            // L-V a las 10:00 y a las 15:00 (Carlos 03/12/26; antes a las 9:00). Interruptor Pedidos:AvisoPromesaRiesgo (Apagado/Sombra/Activo) en Web.config.
             // NestoAPI#715: etiquetado nocturno de PedidosAnomalias (CorregidoEn48h / Abonado / SinCambios) con LinPedidoVta y la
             // tabla Modificaciones. A las 5:30, fuera de horario (recorre Modificaciones, sin índice por fecha). Interruptor
             // Anomalias:Modo (Apagado/Sombra/Activo) en Web.config; Apagado no hace nada.
@@ -1990,13 +1990,13 @@ namespace NestoAPI
             RecurringJob.AddOrUpdate(
                 Infraestructure.PedidosVenta.PromesaRiesgoJobsService.ID_JOB_CORREO,
                 () => Infraestructure.PedidosVenta.PromesaRiesgoJobsService.EnviarCorreoResumen(),
-                Infraestructure.PedidosVenta.PromesaRiesgoJobsService.CRON_CORREO, // Cron: de lunes a viernes a las 9:00 y a las 15:00
+                Infraestructure.PedidosVenta.PromesaRiesgoJobsService.CRON_CORREO, // Cron: de lunes a viernes a las 10:00 y a las 15:00 (la de la mañana era a las 9:00 hasta el 03/12/26)
                 new RecurringJobOptions
                 {
                     TimeZone = TimeZoneInfo.Local
                 }
             );
-            Console.WriteLine("✅ Jobs recurrentes 'promesa-riesgo-nocturna' (L-S 5:40) y 'promesa-riesgo-correo' (L-V 9:00 y 15:00) configurados");
+            Console.WriteLine("✅ Jobs recurrentes 'promesa-riesgo-nocturna' (L-S 5:40) y 'promesa-riesgo-correo' (L-V 10:00 y 15:00) configurados");
 
             // NestoAPI#714 (corte 1, épica #689): clientes que se están yendo (abandono), EN SOMBRA. De lunes a sábado de madrugada
             // (fuera de horario): a las 5:10 se etiquetan las filas de ClientesRiesgoAbandono cuyo horizonte ha vencido

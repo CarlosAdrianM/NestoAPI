@@ -164,6 +164,14 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
         private static readonly DateTime AHORA = new DateTime(2026, 10, 21, 17, 30, 0);
         private const int PEDIDO = 928908;
 
+        [TestMethod]
+        public void CorreoResumen_LvALas10YALas15_ElDeLaMananaYaNoEsALas9()
+        {
+            // Carlos 03/12/26: el de la mañana pasa de las 9:00 a las 10:00; el de las 15:00 no cambia; la pasada nocturna tampoco
+            Assert.AreEqual("0 10,15 * * 1-5", PromesaRiesgoJobsService.CRON_CORREO);
+            Assert.AreEqual("40 5 * * 1-6", PromesaRiesgoJobsService.CRON_NOCTURNO);
+        }
+
         private RepositorioPromesaRiesgoEnMemoria repositorio;
         private IServicioFechaEntregaAgencia fechas;
         private IAvisadorPromesaRiesgo avisador;
