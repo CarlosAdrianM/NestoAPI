@@ -1080,6 +1080,8 @@ ORDER BY Recibido DESC";
                         Texto("@usuarioRastro", peticion.AplicadoPor, 100)).ConfigureAwait(false);
                 }
                 transaccion.Commit();
+                // Carlos 03/12/26: un correo aplicado rehabilita el pedido de compra viejo: que la siguiente lectura vaya a la BD
+                ConfirmacionesPedidoCompra.Olvidar();
                 resultado.Estado = EstadoAplicacionFecha.Aplicada;
                 return resultado;
             }

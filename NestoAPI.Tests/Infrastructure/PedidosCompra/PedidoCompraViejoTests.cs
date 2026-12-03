@@ -93,6 +93,87 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.IsTrue(ReglaPedidoCompraViejo.CuentaParaFechas("1 ", 213727, new DateTime(2024, 11, 5), HOY, () => confirmaciones));
         }
 
+        // ---------------------------------------------- Carlos 03/12/26: también lo rehabilita un correo de seguimiento reciente
+
+        private static KeyValuePair<string, DateTime> AMano(int pedido, DateTime el) =>
+            new KeyValuePair<string, DateTime>(ReglaFechaRecepcionManual.RastroNuevo("1", pedido, new DateTime(2026, 12, 20), new[] { 1 }, "Confirmado", "Carlos"), el);
+
+        private static ConfirmacionesPedidoCompra.CorreoAplicado Correo(int pedido, DateTime el, string empresa = "1") =>
+            new ConfirmacionesPedidoCompra.CorreoAplicado { Empresa = empresa, Pedido = pedido, AplicadoEl = el };
+
+        [TestMethod]
+        public void Juntar_CorreoDeSeguimientoReciente_RehabilitaElPedidoViejo()
+        {
+            Dictionary<string, DateTime> vivos = ConfirmacionesPedidoCompra.Juntar(null, new[] { Correo(219276, new DateTime(2026, 11, 30, 10, 12, 0)) });
+
+            Assert.IsTrue(ReglaPedidoCompraViejo.CuentaParaFechas("1", 219276, new DateTime(2026, 5, 28), HOY, () => vivos), "219276 con un correo de la agencia del 30/11");
+        }
+
+        [TestMethod]
+        public void Juntar_CorreoDeHaceMasDeSeisMeses_NoRehabilita()
+        {
+            Dictionary<string, DateTime> vivos = ConfirmacionesPedidoCompra.Juntar(null, new[] { Correo(219276, new DateTime(2026, 6, 2)) });
+
+            Assert.IsFalse(ReglaPedidoCompraViejo.CuentaParaFechas("1", 219276, new DateTime(2026, 5, 28), HOY, () => vivos));
+        }
+
+        [TestMethod]
+        public void Juntar_LosDosCaminos_ManaLaMasReciente_PorPedidoYEmpresa()
+        {
+            Dictionary<string, DateTime> vivos = ConfirmacionesPedidoCompra.Juntar(
+                new[] { AMano(219276, new DateTime(2026, 5, 1)), AMano(220001, new DateTime(2026, 11, 20)) },
+                new[]
+                {
+                    Correo(219276, new DateTime(2026, 11, 28)),
+                    Correo(220001, new DateTime(2026, 10, 1)),
+                    Correo(219276, new DateTime(2026, 12, 1), empresa: "3  "),
+                    Correo(219999, new DateTime(2026, 12, 1), empresa: " "),
+                    null
+                });
+
+            Assert.AreEqual(3, vivos.Count);
+            Assert.AreEqual(new DateTime(2026, 11, 28), vivos["1/219276"], "el correo, más reciente que la confirmación a mano");
+            Assert.AreEqual(new DateTime(2026, 11, 20), vivos["1/220001"], "la confirmación a mano, más reciente que el correo");
+            Assert.AreEqual(new DateTime(2026, 12, 1), vivos["3/219276"], "otra empresa, otro pedido");
+            Assert.IsTrue(ReglaPedidoCompraViejo.CuentaParaFechas("1", 219276, new DateTime(2026, 5, 28), HOY, () => vivos));
+        }
+
+        [TestMethod]
+        public void Caso213727_SinCorreoNiFechaAMano_SigueFuera()
+        {
+            Dictionary<string, DateTime> vivos = ConfirmacionesPedidoCompra.Juntar(
+                new[] { AMano(220001, new DateTime(2026, 11, 20)) },
+                new[] { Correo(219276, new DateTime(2026, 11, 28)), Correo(213727, new DateTime(2026, 11, 28), empresa: "3") });
+
+            Assert.IsFalse(ReglaPedidoCompraViejo.CuentaParaFechas("1", 213727, new DateTime(2024, 11, 5), HOY, () => vivos),
+                "el correo es de otra empresa: el 1/213727 no tiene ni correo ni fecha a mano");
+            var datos = new DatosSombraModoServicio();
+            RepositorioSombraModoServicioSql.AnadirCompras(datos, new[] { Fila213727(new DateTime(2024, 11, 5)) }, HOY, () => vivos);
+            Assert.AreEqual(0, datos.PendienteRecibir.Count);
+            Assert.AreEqual(0, datos.FechaPrevista.Count);
+        }
+
+        [TestMethod]
+        public void AnadirCompras_ElPedidoViejoConCorreoReciente_DaSuFecha()
+        {
+            var datos = new DatosSombraModoServicio();
+            Dictionary<string, DateTime> vivos = ConfirmacionesPedidoCompra.Juntar(null, new[] { Correo(213727, new DateTime(2026, 12, 2)) });
+
+            RepositorioSombraModoServicioSql.AnadirCompras(datos, new[] { Fila213727(new DateTime(2024, 11, 5)) }, HOY, () => vivos);
+
+            string clave = ResumenStocksProductos.Clave("42890", "ALG");
+            Assert.AreEqual(new DateTime(2027, 1, 7), datos.FechaPrevista[clave]);
+            Assert.AreEqual(213727, datos.PedidoCompraPrevisto[clave]);
+        }
+
+        [TestMethod]
+        public void Consulta_UnaSola_ConLosDosCaminos_YSinLasColumnasSoloAMano()
+        {
+            StringAssert.Contains(ConfirmacionesPedidoCompra.SQL_CONFIRMACIONES, "UNION ALL");
+            StringAssert.Contains(ConfirmacionesPedidoCompra.SQL_CONFIRMACIONES, "dbo.ComprasCorreosSeguimiento c WITH (NOLOCK) WHERE c.PedidoAplicado IS NOT NULL AND c.AplicadoEl >= @desde");
+            StringAssert.Contains(ConfirmacionesPedidoCompra.SQL_CONFIRMACIONES, "COL_LENGTH('dbo.ComprasCorreosSeguimiento', 'PedidoAplicado') IS NOT NULL");
+        }
+
         #endregion
 
         #region Donde lee el motor las compras

@@ -206,6 +206,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Confirmar (Compras, si sí va a llegar): poner la fecha a mano (`PUT api/PedidosCompra/{empresa}/{pedido}/FechaRecepcion`, rastro `CompraFechaAMano`):
   la edad se cuenta desde la última confirmación (`ConfirmacionesPedidoCompra`: Modificaciones de los últimos 6 meses, caché de 10 min que el PUT olvida).
   Las confirmaciones solo se leen si hay algún pedido viejo por fecha (el cálculo normal no lee nada de más).
+  Carlos 03/12/26: también cuenta como confirmación un correo de seguimiento del proveedor o de la agencia (#857) aplicado a ese pedido en los
+  últimos 6 meses (la marca del correo, `AplicadoEl`; misma consulta, `ConfirmacionesPedidoCompra.Juntar`). Detalle en compras.md.
 - Dónde NO: lo pendiente de recibir en cantidades (ficha, plantilla, cálculo de compras, recepción); `ProductoService.FechaEstimadaRecepcion` (GET
   api/Productos: va junto a `PendienteRecibir` y Nesto pinta la fecha siempre que hay pendiente, así que quitarla dejaría 31/12/9999; pregunta para
   Carlos) y la «Próxima compra» del picking (`GestorPicking.ComprasPendientes`, interna de almacén). Sí en «Próxima entrada» (#869, compras.md) y en

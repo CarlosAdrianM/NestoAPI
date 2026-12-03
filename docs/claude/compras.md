@@ -530,3 +530,15 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Las líneas vencidas de un pedido viejo ya NO se recalculan (#865) ni salen en las tablas de vencidas (moverles la fecha no sirve: no dan fechas, y
   era lo que escondía al 213727), y la campana «ProveedorVencido» (#606) no avisa de ellas. Confirmado a mano, vuelve a ser uno más.
 - Sin GET: no había ninguno de vencidas al que colgarlo. Sin script ni interruptor. Tests: `PedidoCompraViejoTests`.
+- **También lo rehabilita un correo de seguimiento reciente (Carlos 03/12/26)**: un pedido viejo vuelve a contar si en los últimos
+  `MESES_UMBRAL` = 6 meses (el MISMO umbral y la misma cuenta que la confirmación a mano: la edad se cuenta desde ese día) se le ha aplicado un correo
+  de seguimiento del proveedor o de la agencia (#857): la marca del propio correo en `dbo.ComprasCorreosSeguimiento` (`EmpresaAplicada`,
+  `PedidoAplicado`, `AplicadoEl`), que ponen el job y «Asignar» a mano cambie o no la fecha. NO el rastro `CompraFechaPorCorreo` de Modificaciones:
+  solo se escribe si cambia alguna fecha y se queda aunque el correo se reasigne a otro pedido. Una sola consulta para todo
+  (`ConfirmacionesPedidoCompra.SQL_CONFIRMACIONES`: rastro `CompraFechaAMano` UNION ALL correos aplicados, por `sp_executesql` para no romper
+  sin las columnas de `Scripts/Issue857d_ComprasCorreosAplicarFecha.sql`; sin ellas, solo lo de a mano), la misma caché de 10 minutos, que se
+  olvida también al aplicar un correo (`RepositorioCorreosSeguimiento`, tras el Commit). La unión, pura: `ConfirmacionesPedidoCompra.Juntar` (por
+  empresa + pedido, el día más reciente de los dos caminos). Vale en todos los sitios que ya usaban las confirmaciones: motor #606
+  (`AnadirCompras`), próxima entrada (#869) y la lista de Compras del correo de vencidas (#865), cuyo texto dice ahora «… ponga la fecha de
+  recepción a mano en el pedido de compra (o asígnele el correo de seguimiento del proveedor o de la agencia) …». El 213727 (sin correo ni fecha
+  a mano) sigue fuera. Tests: `PedidoCompraViejoTests` (los dos caminos, correo de hace más de 6 meses, otra empresa, el 213727, `AnadirCompras`).
