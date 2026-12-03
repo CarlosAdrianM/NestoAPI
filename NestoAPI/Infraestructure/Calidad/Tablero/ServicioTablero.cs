@@ -24,6 +24,10 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string Detalle { get; set; }
         public string Nota { get; set; }
         public DateTime CalculadoEl { get; set; }
+        /// <summary>Solo en {kpi}/Semanas (03/12/26): mediana del Valor de los DEMÁS dueños del mismo tipo esa semana (<see cref="ReglaMedianaResto"/>); null con menos de 2.</summary>
+        public decimal? MedianaResto { get; set; }
+        /// <summary>Cuántos dueños entran en <see cref="MedianaResto"/>.</summary>
+        public int DuenosResto { get; set; }
     }
 
     /// <summary>
@@ -44,6 +48,10 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// <summary>Cuándo se cierra (y su valor pasa a definitivo).</summary>
         public DateTime CerradaEl { get; set; }
         public DateTime CalculadoEl { get; set; }
+        /// <summary>Solo en {kpi}/Semanas (03/12/26): mediana del Valor (también provisional) de los DEMÁS dueños del mismo tipo esa semana; null con menos de 2.</summary>
+        public decimal? MedianaResto { get; set; }
+        /// <summary>Cuántos dueños entran en <see cref="MedianaResto"/>.</summary>
+        public int DuenosResto { get; set; }
     }
 
     public class ValorEnCursoDTO
@@ -514,12 +522,35 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 evolucion.Aviso = "Usted no tiene este indicador.";
                 return evolucion;
             }
-            List<SemanaKpiGuardada> delDueno = repositorio.LeerSemanas(kpi.Clave, tipo, dueno.Trim(), lunesActual.AddDays(-7 * semanas), lunesActual);
+            // UNA lectura de todos los dueños del KPI y el tipo en el rango (03/12/26): de ella salen las filas del dueño (Trim y sin distinguir
+            // mayúsculas, como el Dueno = @Dueno de SQL) y la mediana del resto de cada semana. No añade ninguna consulta.
+            List<SemanaKpiGuardada> delTipo = repositorio.LeerSemanas(kpi.Clave, tipo, null, lunesActual.AddDays(-7 * semanas), lunesActual);
+            string propio = dueno.Trim();
+            List<SemanaKpiGuardada> delDueno = delTipo
+                .Where(s => s.TipoDueno == tipo && string.Equals(s.Dueno?.Trim(), propio, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            Dictionary<DateTime, MedianaRestoKpi> resto = ReglaMedianaResto.PorSemana(kpi, delTipo, tipo, propio);
             evolucion.Semanas = FilasKpi.Definitivas(kpi, delDueno, Hoy)
                 .OrderByDescending(s => s.Semana)
                 .Select(s => Semana(kpi, s, umbrales))
                 .ToList();
             evolucion.Provisionales = Provisionales(kpi, delDueno, umbrales);
+            foreach (SemanaKpiDTO s in evolucion.Semanas)
+            {
+                if (resto.TryGetValue(s.Semana.Date, out MedianaRestoKpi m))
+                {
+                    s.MedianaResto = m.Mediana;
+                    s.DuenosResto = m.Duenos;
+                }
+            }
+            foreach (SemanaProvisionalDTO s in evolucion.Provisionales)
+            {
+                if (resto.TryGetValue(s.Semana.Date, out MedianaRestoKpi m))
+                {
+                    s.MedianaResto = m.Mediana;
+                    s.DuenosResto = m.Duenos;
+                }
+            }
             if (kpi.DiasMaduracion > 0)
             {
                 evolucion.SemanaActualDisponibleEl = SemanaKpi.CerradaEl(lunesActual, kpi.DiasMaduracion);

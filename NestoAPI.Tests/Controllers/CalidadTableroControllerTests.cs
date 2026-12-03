@@ -123,6 +123,23 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
+        public async Task Semanas_ConLaMedianaDelResto_SinDatosDeLosDemas()
+        {
+            var semana = new DateTime(2026, 10, 26);
+            repo.Guardar("PedidoPerfecto", TipoDuenoKpi.Vendedor, "IA", semana, 90);
+            repo.Guardar("PedidoPerfecto", TipoDuenoKpi.Vendedor, "JE", semana, 10);
+            repo.Guardar("PedidoPerfecto", TipoDuenoKpi.Vendedor, "PA", semana, 30);
+
+            var r = await Controller(null, "Vendedores").GetSemanas("PedidoPerfecto") as OkNegotiatedContentResult<EvolucionKpiDTO>;
+
+            SemanaKpiDTO s = r.Content.Semanas.Single();
+            Assert.AreEqual(90m, s.Valor);
+            Assert.AreEqual(20m, s.MedianaResto);
+            Assert.AreEqual(2, s.DuenosResto);
+            Assert.AreEqual(1, repo.Lecturas.Count);
+        }
+
+        [TestMethod]
         public async Task Semanas_TipoQueNoEsDelKpi_400()
         {
             var r = await Controller().GetSemanas("PedidoPerfecto", 12, "Almacen") as BadRequestErrorMessageResult;

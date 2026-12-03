@@ -32,7 +32,16 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             }));
         }
 
-        public List<SemanaKpiGuardada> LeerSemanas(string kpi, TipoDuenoKpi? tipo, string dueno, DateTime desde, DateTime hasta) =>
+        /// <summary>Cada llamada a LeerSemanas (una consulta en SQL).</summary>
+        public List<(string Kpi, TipoDuenoKpi? Tipo, string Dueno)> Lecturas { get; } = new List<(string, TipoDuenoKpi?, string)>();
+
+        public List<SemanaKpiGuardada> LeerSemanas(string kpi, TipoDuenoKpi? tipo, string dueno, DateTime desde, DateTime hasta)
+        {
+            Lecturas.Add((kpi, tipo, dueno));
+            return LeerSinApuntar(kpi, tipo, dueno, desde, hasta);
+        }
+
+        private List<SemanaKpiGuardada> LeerSinApuntar(string kpi, TipoDuenoKpi? tipo, string dueno, DateTime desde, DateTime hasta) =>
             Semanas.Where(s => s.Semana >= desde && s.Semana < hasta && (kpi == null || s.Kpi == kpi) && (!tipo.HasValue || s.TipoDueno == tipo)
                 && (dueno == null || string.Equals(s.Dueno, dueno, StringComparison.OrdinalIgnoreCase))).ToList();
 
@@ -411,6 +420,54 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
 
             CollectionAssert.AreEqual(new decimal?[] { 2, 1 }, e.Semanas.Select(s => s.Valor).ToList());
             Assert.AreEqual(40m, e.EnCurso.Valor);
+        }
+
+        // ---------------------------------------------------------------- Mediana del resto (Carlos 03/12/26)
+
+        [TestMethod]
+        public void Evolucion_MedianaDelResto_EnCadaSemanaCerradaYProvisional_ConUnaSolaLectura()
+        {
+            KpiDePrueba kpi = ConProvisionales(); // ALG: 12 cerradas a 80 y 3 provisionales a 10
+            DateTime cerrada = new DateTime(2026, 10, 26);
+            DateTime provisional = new DateTime(2026, 11, 9);
+            repo.Guardar("M", TipoDuenoKpi.Almacen, "REI", cerrada, 20);
+            repo.Guardar("M", TipoDuenoKpi.Almacen, "ALC", cerrada, 40);
+            repo.Guardar("M", TipoDuenoKpi.Almacen, "XXX", cerrada, 1000);
+            repo.Guardar("M", TipoDuenoKpi.Almacen, "REI", provisional, 5);
+            repo.Guardar("M", TipoDuenoKpi.Almacen, "ALC", provisional, 7);
+            repo.Guardar("M", TipoDuenoKpi.Almacen, "REI", new DateTime(2026, 11, 2), 3);
+            repo.Guardar("M", TipoDuenoKpi.Empresa, "1", cerrada, 500); // otro tipo (y que no es del KPI): fuera
+            repo.Lecturas.Clear();
+
+            EvolucionKpiDTO e = Servicio(kpi).Evolucion(kpi, TipoDuenoKpi.Almacen, "alg ", 12);
+
+            Assert.AreEqual(1, repo.Lecturas.Count, "Una sola lectura de las semanas para todo (las del dueño y las del resto)");
+            Assert.AreEqual(("M", (TipoDuenoKpi?)TipoDuenoKpi.Almacen, (string)null), repo.Lecturas[0]);
+            Assert.IsTrue(e.Semanas.All(s => s.Valor == 80m), "Las suyas siguen siendo solo las suyas");
+            SemanaKpiDTO c = e.Semanas.Single(s => s.Semana == cerrada);
+            Assert.AreEqual(40m, c.MedianaResto, "20, 40 y 1000: la mediana no se deja llevar por el disparatado");
+            Assert.AreEqual(3, c.DuenosResto);
+            SemanaKpiDTO sola = e.Semanas.Single(s => s.Semana == cerrada.AddDays(-7));
+            Assert.IsNull(sola.MedianaResto);
+            Assert.AreEqual(0, sola.DuenosResto);
+            SemanaProvisionalDTO p = e.Provisionales.Single(s => s.Semana == provisional);
+            Assert.AreEqual(6m, p.MedianaResto);
+            Assert.AreEqual(2, p.DuenosResto);
+            SemanaProvisionalDTO conUno = e.Provisionales.Single(s => s.Semana == new DateTime(2026, 11, 2));
+            Assert.IsNull(conUno.MedianaResto, "Con un solo compañero no se da su dato");
+            Assert.AreEqual(1, conUno.DuenosResto);
+        }
+
+        [TestMethod]
+        public void Evolucion_SinDueno_NiLecturaNiMediana()
+        {
+            var kpi = new KpiDePrueba("A", 0);
+            repo.Guardar("A", TipoDuenoKpi.Almacen, "REI", new DateTime(2026, 11, 16), 2);
+
+            EvolucionKpiDTO e = Servicio(kpi).Evolucion(kpi, TipoDuenoKpi.Almacen, null, 12);
+
+            Assert.AreEqual(0, e.Semanas.Count);
+            Assert.AreEqual(0, repo.Lecturas.Count);
         }
 
         [TestMethod]

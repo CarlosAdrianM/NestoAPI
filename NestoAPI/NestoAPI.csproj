@@ -537,6 +537,7 @@
     <Compile Include="Infraestructure\Calidad\Tablero\IdentidadTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpisTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpiTablero.cs" />
+    <Compile Include="Infraestructure\Calidad\Tablero\ReglaMedianaResto.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\ReglaNotaKpi.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\RepositorioTableroSql.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\ServicioTablero.cs" />

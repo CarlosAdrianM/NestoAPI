@@ -478,6 +478,20 @@ madura se calculan y se enseñan como PROVISIONALES. Sin cambiar el esquema: una
   cambia esa fila. Rastro en Modificaciones (Tabla «CalidadKpiUmbrales», Anterior/Nuevo en JSON) en la misma transacción; Usuario = el del token
   (`UsuarioAuditoriaHelper`).
 
+#### Mediana del resto en la evolución (03/12/26)
+Carlos quiere comparar en el gráfico de evolución de Nesto la línea de cada persona con la de sus compañeros. Decidido: la MEDIANA del resto
+(robusta ante un valor disparatado), no la media. Contrato aditivo en `GET api/Calidad/Tablero/{kpi}/Semanas`: cada semana, en `Semanas`
+(`SemanaKpiDTO`) y en `Provisionales` (`SemanaProvisionalDTO`), lleva `MedianaResto` (decimal?) y `DuenosResto` (int).
+- LA REGLA (`ReglaMedianaResto`, pura): «los demás» = filas de `dbo.CalidadKpiSemanas` de ese Kpi, ese TipoDueno y esa semana, con Valor, de un
+  tipo que siga siendo del KPI (`FilasKpi.EsDeSuTipo`) y que no son del dueño pedido (Trim y sin distinguir mayúsculas; dueño null = todos).
+  Mediana clásica (par: media de los dos centrales), sin redondear (redondea quien pinta).
+- Con menos de 2 «demás» (`MINIMO_DUENOS_RESTO`): `MedianaResto` null y `DuenosResto` el número real (0 o 1). Con uno solo, la «mediana» sería el
+  dato exacto de un compañero, y cada persona solo ve lo suyo. No se devuelve nada que identifique a los demás.
+- Provisionales: el job las guarda para TODOS los dueños, así que llevan la misma regla con sus valores provisionales.
+- Rendimiento: ninguna consulta nueva. `Evolucion` hace UNA lectura de todos los dueños del KPI y el tipo en el rango
+  (`LeerSemanas(kpi, tipo, null, …)`) y separa en memoria las filas del dueño (antes leía solo las suyas).
+- Permisos sin cambios (el controlador ya decide de quién se puede ver la evolución). `Mios` y el tablero de Dirección no la llevan.
+
 #### Cómo se aprueban los umbrales
 1. Lanzar el script. 2. `POST …/Recalcular?semanas=26` (se programa para la noche). 3. `GET …/Umbrales/Propuesta?kpi=X` y mirar la distribución.
 4. Carlos aprueba (o ajusta) con `PUT …/Umbrales`, uno por KPI y tipo de dueño. Hasta entonces, el KPI se enseña sin nota.
