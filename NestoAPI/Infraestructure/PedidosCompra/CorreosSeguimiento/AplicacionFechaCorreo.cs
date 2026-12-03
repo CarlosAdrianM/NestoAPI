@@ -68,6 +68,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// desde cuándo, por quién y por qué. Null = no estaba descartado (o se asigna a mano).
         /// </summary>
         public string DescarteQuitado { get; set; }
+        /// <summary>
+        /// 03/12/26 (<see cref="ReglaEntregaConfirmada"/>): la agencia dice que ya está entregado y <see cref="Fecha"/> es hoy: solo se ADELANTAN
+        /// las líneas con fecha posterior a hoy que no son de otro envío vivo (<see cref="OtrosEnvios"/>); si no hay ninguna, no se escribe nada
+        /// (ni se marca el correo: <see cref="EstadoAplicacionFecha.SinAdelantar"/>).
+        /// </summary>
+        public bool EntregaConfirmada { get; set; }
+        /// <summary>03/12/26: con <see cref="EntregaConfirmada"/>, las fechas que puso este mismo envío en el pedido (lo suyo).</summary>
+        public List<DateTime> FechasDelEnvio { get; set; }
+        /// <summary>03/12/26: con <see cref="EntregaConfirmada"/>, los otros envíos vivos del mismo pedido (lo suyo no se toca).</summary>
+        public List<EnvioVivoDelPedido> OtrosEnvios { get; set; }
     }
 
     public enum EstadoAplicacionFecha
@@ -80,7 +90,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         AplicadoAOtro,
         /// <summary>El pedido no tiene ninguna línea en el aire (-1/1 con Enviado).</summary>
         NoEnElAire,
-        NoExisteCorreo
+        NoExisteCorreo,
+        /// <summary>
+        /// 03/12/26: con <see cref="PeticionAplicacionFecha.EntregaConfirmada"/>, ninguna línea del envío tenía fecha posterior a hoy (o eran de
+        /// otro envío): no se ha escrito nada ni se ha marcado el correo.
+        /// </summary>
+        SinAdelantar
     }
 
     public class ResultadoAplicacionFecha
@@ -95,6 +110,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public int? PedidoAnterior { get; set; }
         /// <summary>30/11/26: con un intento fallido, las líneas que tenían otra fecha y NO se han retrasado (no la puso este envío).</summary>
         public List<LineaCompraCorreo> LineasRespetadas { get; set; } = new List<LineaCompraCorreo>();
+        /// <summary>03/12/26: con una entrega confirmada, las líneas con fecha futura que son de otro envío vivo del pedido (no se adelantan).</summary>
+        public List<LineaCompraCorreo> LineasDeOtroEnvio { get; set; } = new List<LineaCompraCorreo>();
     }
 
     /// <summary>
@@ -470,7 +487,14 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 Dia = peticion.IntentoFallidoDia?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 Motivo = peticion.MotivoIntentoFallido,
                 FechasDelEnvio = peticion.SoloRetrasarFechasDelEnvio.Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToList()
-            }
+            },
+            // 03/12/26: la agencia dice que ya está entregado: lo futuro de este envío pasa a hoy
+            EntregaConfirmada = peticion.EntregaConfirmada ? new
+            {
+                Motivo = ReglaEntregaConfirmada.MOTIVO_RASTRO,
+                FechasDelEnvio = (peticion.FechasDelEnvio ?? new List<DateTime>()).Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToList(),
+                OtrosEnviosVivos = peticion.OtrosEnvios?.Count ?? 0
+            } : null
         });
     }
 

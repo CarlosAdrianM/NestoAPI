@@ -1116,6 +1116,7 @@
     <Compile Include="Infrastructure\PedidosCompra\CorreosSeguimientoIntermediariosTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\CorreosSeguimientoIntentoFallidoTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\CorreosSeguimientoSinNovedadTests.cs" />
+    <Compile Include="Infrastructure\PedidosCompra\CorreosSeguimientoEntregaConfirmadaTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FechaRecepcionManualTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\HistoricoCorreosComprasTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\FotosFechaEntregaTests.cs" />

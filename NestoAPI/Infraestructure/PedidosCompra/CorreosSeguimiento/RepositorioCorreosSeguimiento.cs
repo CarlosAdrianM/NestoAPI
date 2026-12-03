@@ -1024,6 +1024,13 @@ ORDER BY Recibido DESC";
                 (List<LineaCompraCorreo> cambian, List<LineaCompraCorreo> respetadas) = ReglaIntentoEntregaFallido.Filtrar(
                     ReglaAplicacionCorreo.QueCambian(resultado.LineasAntes, peticion.Fecha), peticion);
                 resultado.LineasRespetadas = respetadas;
+                // 03/12/26: la agencia dice que ya está entregado: solo lo futuro de este envío pasa a hoy; si no hay nada, ni se escribe ni se marca
+                (cambian, resultado.LineasDeOtroEnvio) = ReglaEntregaConfirmada.Filtrar(cambian, peticion);
+                if (peticion.EntregaConfirmada && !cambian.Any())
+                {
+                    resultado.Estado = EstadoAplicacionFecha.SinAdelantar;
+                    return resultado;
+                }
                 if (cambian.Any())
                 {
                     var parametrosCambio = Pedido().Concat(new[]
@@ -1033,7 +1040,8 @@ ORDER BY Recibido DESC";
                     }).ToList();
                     string sqlCambio = SQL_CAMBIAR_FECHA;
                     // Con líneas respetadas, el UPDATE solo a las que se pueden cambiar (por su nº de orden)
-                    List<int> filtroOrdenes = respetadas.Any() ? cambian.Select(l => l.NumeroOrden).ToList() : peticion.Ordenes;
+                    // 03/12/26: con una entrega confirmada, siempre por nº de orden (solo las que se adelantan)
+                    List<int> filtroOrdenes = respetadas.Any() || peticion.EntregaConfirmada ? cambian.Select(l => l.NumeroOrden).ToList() : peticion.Ordenes;
                     if (filtroOrdenes != null)
                     {
                         List<int> ordenes = filtroOrdenes.Distinct().ToList();

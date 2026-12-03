@@ -774,6 +774,79 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             return datos;
         }
 
+        // 03/12/26 (caso 221028 de Anubis, DHL 0879493413): sus tres avisos, sobre el texto normalizado (ExtractorEntregaEstimada.Normalizar).
+        /// <summary>«DHL - Tu envío 0879493413 ha sido entregado» / «ya ha sido entregado».</summary>
+        private static readonly Regex EntregadoDhl = new Regex(
+            @"(?<![a-z])(?:ha\s+sido\s+entregad[oa]|se\s+ha\s+entregado|(?:envio|paquete)\s+entregad[oa]|has\s+been\s+delivered|was\s+delivered)(?![a-z])",
+            RegexOptions.Compiled);
+        /// <summary>«DHL - Tu envío 0879493413 está en reparto hoy»: llega el día del correo.</summary>
+        private static readonly Regex EnRepartoDhl = new Regex(@"(?<![a-z])(?:esta\s+en\s+reparto|en\s+reparto\s+hoy|out\s+for\s+delivery)(?![a-z])", RegexOptions.Compiled);
+        /// <summary>«DHL - Tu envío 0879493413 está en camino» (con «Fecha prevista de entrega: 3/12/2026», que lee el extractor común).</summary>
+        private static readonly Regex EnCaminoDhl = new Regex(@"(?<![a-z])esta\s+en\s+camino(?![a-z])", RegexOptions.Compiled);
+
+        /// <summary>
+        /// 03/12/26 (caso 221028): DHL no tenía lectura propia y el extractor común solo ve fechas, así que «está en reparto hoy» no decía nada
+        /// (EstadoEnvio y OrigenEntrega a NULL) y la recepción se quedaba en el 03/12 (recibido + 24 h) aunque lo entregó el 02/12 a las 12:26.
+        /// Como GLS: «en reparto» = entrega el día en que se recibe el correo (sin tramo), «ha sido entregado» = Entregado (sin fecha), «está en
+        /// camino» = EnCamino con la fecha que dé. Primero el asunto (DHL dice ahí el estado), luego el cuerpo.
+        /// </summary>
+        public override EntregaAgencia LeerEntrega(CorreoCompras correo)
+        {
+            if (!EsCorreoPropio(correo))
+            {
+                return null;
+            }
+            string asunto = ExtractorEntregaEstimada.Normalizar(correo.Asunto ?? string.Empty);
+            string texto = ExtractorEntregaEstimada.Normalizar(correo.Texto ?? string.Empty);
+            EstadoEnvioAgencia? estado = EstadoDe(asunto) ?? EstadoDe(texto);
+            switch (estado)
+            {
+                case EstadoEnvioAgencia.Entregado:
+                    return new EntregaAgencia { Estado = EstadoEnvioAgencia.Entregado };
+                case EstadoEnvioAgencia.EnReparto:
+                    return new EntregaAgencia { Estado = EstadoEnvioAgencia.EnReparto, Entrega = new EntregaEstimada { Dia = correo.Recibido.Date } };
+            }
+            EntregaEstimada entrega = ExtractorEntregaEstimada.Extraer(correo.Texto, correo.Recibido);
+            if (estado == EstadoEnvioAgencia.EnCamino)
+            {
+                return new EntregaAgencia { Estado = EstadoEnvioAgencia.EnCamino, Entrega = entrega };
+            }
+            return entrega == null ? null : new EntregaAgencia { Entrega = entrega };
+        }
+
+        private static EstadoEnvioAgencia? EstadoDe(string normalizado) =>
+            EntregadoDhl.IsMatch(normalizado) ? EstadoEnvioAgencia.Entregado
+            : EnRepartoDhl.IsMatch(normalizado) ? EstadoEnvioAgencia.EnReparto
+            : EnCaminoDhl.IsMatch(normalizado) ? EstadoEnvioAgencia.EnCamino
+            : (EstadoEnvioAgencia?)null;
+
+        /// <summary>
+        /// 03/12/26 (caso 221028): los avisos de DHL eCommerce traen el botón «Ver estado y gestionar entrega», un enlace de seguimiento SIN el
+        /// código, y el código solo en el texto («con nº de seguimiento 0879493413»). Con el núcleo, el enlace bastaba para no mirar el texto:
+        /// el correo se guardaba sin código (Codigo NULL), cada aviso era un bulto suelto y no se juntaba con el «ha sido entregado» (que sí lo
+        /// traía). Aquí: si ningún enlace da código, el del texto va delante (con el primer enlace), y los enlaces detrás.
+        /// </summary>
+        public override List<SeguimientoCorreo> ExtraerSeguimientos(CorreoCompras correo)
+        {
+            List<SeguimientoCorreo> resultado = base.ExtraerSeguimientos(correo);
+            if (correo == null || !resultado.Any() || resultado.Any(s => !string.IsNullOrWhiteSpace(s.Codigo)) || !Reconoce(correo))
+            {
+                return resultado;
+            }
+            List<string> codigos = CodigosEnTexto(correo).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!codigos.Any())
+            {
+                return resultado;
+            }
+            var conCodigo = new List<SeguimientoCorreo>();
+            for (int i = 0; i < codigos.Count; i++)
+            {
+                conCodigo.Add(new SeguimientoCorreo { Codigo = codigos[i], Url = i == 0 ? resultado[0].Url : null });
+            }
+            conCodigo.AddRange(resultado.Skip(1));
+            return conCodigo;
+        }
+
         public BultosKilosEnvio LeerBultosKilos(string texto)
         {
             if (string.IsNullOrWhiteSpace(texto))

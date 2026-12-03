@@ -821,6 +821,7 @@
     <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\LectorTextoPdf.cs" />
     <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\BoletinesCorreo.cs" />
     <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\EntregaAgencia.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\EntregaConfirmada.cs" />
     <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\IntentoEntregaFallido.cs" />
     <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\DescarteEnvio.cs" />
     <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\FormatosAvisoSalida.cs" />

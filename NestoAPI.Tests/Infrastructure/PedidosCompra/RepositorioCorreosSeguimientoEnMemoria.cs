@@ -160,6 +160,15 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             }
             (List<LineaCompraCorreo> cambian, List<LineaCompraCorreo> respetadas) = ReglaIntentoEntregaFallido.Filtrar(ReglaAplicacionCorreo.QueCambian(lineas, peticion.Fecha), peticion);
             resultado.LineasRespetadas = respetadas.Select(x => new LineaCompraCorreo { NumeroOrden = x.NumeroOrden, Producto = x.Producto, FechaRecepcion = x.FechaRecepcion }).ToList();
+            // 03/12/26: entrega confirmada (lo mismo que el repositorio de verdad)
+            List<LineaCompraCorreo> deOtroEnvio;
+            (cambian, deOtroEnvio) = ReglaEntregaConfirmada.Filtrar(cambian, peticion);
+            resultado.LineasDeOtroEnvio = deOtroEnvio.Select(x => new LineaCompraCorreo { NumeroOrden = x.NumeroOrden, Producto = x.Producto, FechaRecepcion = x.FechaRecepcion }).ToList();
+            if (peticion.EntregaConfirmada && !cambian.Any())
+            {
+                resultado.Estado = EstadoAplicacionFecha.SinAdelantar;
+                return Task.FromResult(resultado);
+            }
             foreach (LineaCompraCorreo linea in cambian)
             {
                 linea.FechaRecepcion = peticion.Fecha.Date;

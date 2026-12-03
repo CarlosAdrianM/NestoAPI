@@ -78,7 +78,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   opacos) se guarda si dice entrega o estado; SEUR toma como código la referencia del remitente («Tu envío PV26-56989 de Postquam»).
   Precedencia (`ReglaFechaRecepcionPorCorreo`, por bulto): entregado > lo que dice la agencia (correo o consulta, `OrigenEntrega` Agencia/Consulta) >
   el aviso del proveedor (Proveedor; también filas de antes sin origen) > recibido + 24/48 h; nunca antes de hoy. Un correo «Entregado» no aplica
-  fecha (desenlace `Entregado`). Consulta (marco, sin ninguna agencia hoy): `IConsultaEntregaAgencia` (se implementa SOLO en la clase de la agencia) +
+  la fecha del envío (desenlace `Entregado`), pero desde el 03/12/26 SÍ adelanta a hoy una fecha futura (sección «Entregado con fecha futura» al final). Consulta (marco, sin ninguna agencia hoy): `IConsultaEntregaAgencia` (se implementa SOLO en la clase de la agencia) +
   job `compras-consulta-entrega-agencias` L-V 7:30 Madrid (`ServicioConsultaEntregaAgencias`: aplicados con pedido en el aire, `ConsultaEntregaSegura`
   8 s y nunca lanza, `Corregir` con `PeticionAplicacionFecha.Corregir`), interruptor `Compras.CorreosSeguimientoConsultarAgencia` (solo «1»; escribir exige
   además el de aplicar). `Scripts/Issue857f_ComprasCorreosEstadoEnvio.sql`: `EstadoEnvio`, `OrigenEntrega`, `EntregaConsultadaEl` (opcionales, mismo trato).
@@ -474,3 +474,44 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   para decidirlo: `LinPedidoCmp.Usuario` (la persona, ≠ «Correo de seguimiento» / «Fecha recalculada (vencida)») y Modificaciones `CompraFechaAMano`.
 - Nesto: en el pedido de compra, una acción «Cambiar la fecha de recepción…» (fecha, líneas marcadas o todas, motivo obligatorio) que llame al PUT
   primero con `Ensayo` y enseñe LineasCambiadas/LineasNoTocadas y el Mensaje. Tests: `FechaRecepcionManualTests`.
+
+## Entregado con fecha futura: pasa a hoy, y DHL lee sus estados (Carlos 03/12/26; caso 221028 de Anubis, DHL 0879493413)
+- Caso: correo 52 (02/12 06:31, «está en camino», fecha prevista 3/12/2026) → recepción 03/12 a las 8:00; correo 55 (02/12 11:44, «está en
+  reparto hoy») → aplicado a las 12:00 SIN adelantar (EstadoEnvio y OrigenEntrega NULL); DHL lo entregó a las 12:26; correo 57 (02/12 20:12,
+  «ha sido entregado») → «no se pone ninguna fecha»; la recepción siguió en el 03/12 y el albarán se hizo el 03/12 a las 10:45.
+- **Por qué el 55 no adelantó (era un fallo, no una decisión)**: `AgenciaEntradaDhl` no tenía `LeerEntrega` propio y el extractor común solo
+  ve fechas («en reparto hoy» no lleva ninguna): sin entrega estimada, el envío se quedaba en recibido + 24 h = 03/12 (el suelo «nunca antes
+  de hoy» no tuvo nada que ver). Además, 52 y 55 se guardaron con Codigo NULL: el botón «Ver estado y gestionar entrega» es un enlace de
+  seguimiento de DHL SIN el código y, con un enlace, el núcleo ya no mira el texto («con nº de seguimiento 0879493413»); así cada aviso era un
+  bulto suelto y el 57 (sin ese botón, con el código del texto) no se juntaba con ellos. Arreglado SOLO en la clase de DHL:
+  `LeerEntrega` (asunto primero, luego el cuerpo, texto normalizado): «ha sido entregado»/«se ha entregado» → `Entregado` sin fecha; «está en
+  reparto (hoy)»/«out for delivery» → `EnReparto` con entrega = el día del correo, sin tramo (como GLS y el «HOY» de SEUR); «está en camino» →
+  `EnCamino` con la fecha que dé el extractor común. `ExtraerSeguimientos`: si ningún enlace da código, el del texto va delante (con el
+  primer enlace como Url) y los enlaces detrás. Supuesto sin comprobar: el HTML real de esos avisos (solo se tenía el extracto).
+- **Decisión de Carlos (03/12/26, literal)**: «En el caso en que la agencia diga que ya está entregado, pero en Nesto el pedido tenga una fecha
+  de recepción futura, sí habría que actualizarla.» LA REGLA (pura) `ReglaEntregaConfirmada` (`EntregaConfirmada.cs`), en el job
+  (`ServicioAplicacionCorreosCompras.AdelantarPorEntrega`, donde antes salía el desenlace `Entregado` sin más): con correos nuevos «entregado»
+  (`EntregaConfirmadaCorreo.Es`), envío inequívoco (`DecisionEnvio.Unico`) e interruptor `Compras.CorreosSeguimientoAplicar` encendido, las
+  líneas del envío en el aire (sin albarán) con fecha de recepción POSTERIOR a hoy pasan a HOY (el día en que se procesa el correo, aunque
+  sea fuera de horario o no laborable: la mercancía ya está dentro). Hoy, pasada o sin fecha: no se toca. Solo las del envío: las del aviso
+  del proveedor si las hay (`Ordenes`, como siempre); nunca las de OTRO envío vivo del mismo pedido (`OtrosEnviosVivos`: otro grupo de
+  `MismoEnvio` aplicado a ese pedido sin entregar; sus `LineasAplicadas` o, si se aplicó a todo el pedido, las líneas con una fecha que
+  puso él y no este, `FechasPuestasPorElEnvio`); y nada si OTRO bulto del mismo envío aún no ha llegado (`FaltaOtroBulto`: el día de
+  llegada del envío sigue siendo futuro). Ya recibido (`YaLlego`) o sin líneas en el aire: nada, como antes.
+- Escritura: el MISMO núcleo (`Aplicar` → `AplicarFecha`, una transacción) con `PeticionAplicacionFecha.EntregaConfirmada`, `FechasDelEnvio`
+  y `OtrosEnvios`; el filtro se aplica dentro de la transacción (repositorio de verdad y el de las pruebas) y el UPDATE va siempre por nº de
+  orden. Rastro en Modificaciones `CompraFechaPorCorreo` con `OrigenFecha` «Entregado» y `EntregaConfirmada` {Motivo «Entrega confirmada por
+  la agencia: la mercancía ya está dentro y la fecha de recepción futura pasa a hoy.», FechasDelEnvio, OtrosEnviosVivos}; Usuario de las
+  líneas «Correo de seguimiento»; el correo queda aplicado con FechaRecepcionAplicada = hoy; promesa en riesgo por la pieza común (adelantar
+  no anota nada). Si no hay nada que adelantar (`EstadoAplicacionFecha.SinAdelantar`), ni se escribe ni se marca el correo (como antes).
+- Reenvío (`TextosReenvioCorreoSeguimiento`, desenlace `Entregado` con `PorQueNoSeAdelanta`/`LineasDeOtroEnvio`): adelantada → «La agencia dice
+  que ya está entregado: la fecha de recepción del pedido de compra 221028 pasa del 03/12/2026 a hoy, 02/12/2026, en 78 líneas (la mercancía ya
+  está dentro; la recepción la marca el albarán).» (+ «N líneas con fecha posterior son de otro envío que aún no ha llegado: no se tocan.»); si
+  no, «La agencia dice que ya está entregado, pero …» + por qué: ya tiene la fecha X, hoy o antes / son de otro envío / otro bulto aún no ha
+  llegado (se espera el …) / poner la fecha está apagado / ya no tiene nada enviado y sin recibir / no se sabe (o puede ser de N) pedidos.
+  Sin motivo, el texto de siempre. Asignar a mano y `Corregir` no cambian (ya calculaban con «Entregado» = día del correo, con el suelo de hoy).
+- En el caso real, con lo de hoy: el 55 habría puesto el 02/12 a las 12:00 y el 57 (que el job, L-V 8:00-18:30, procesa el 03/12 a las
+  8:00) ya no tiene nada que adelantar: «… ya tiene la fecha 02/12/2026, hoy (03/12/2026) o antes». Sin script. Tests:
+  `CorreosSeguimientoEntregaConfirmadaTests` (los tres textos reales en orden; fecha futura, sábado, hoy, pasada, albarán hecho, ya medido
+  como recibido, interruptor apagado, dos envíos del mismo pedido, otro bulto sin llegar); el antiguo
+  `Job_UnEntregadoDeLaAgencia_NoPoneFecha_PeroGuardaElEstado` pasa a `…_AdelantaAHoyLaFechaFutura_YGuardaElEstado`.

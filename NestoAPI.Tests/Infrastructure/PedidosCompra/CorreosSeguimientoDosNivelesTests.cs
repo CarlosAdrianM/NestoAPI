@@ -618,8 +618,9 @@ Gracias por confiar en SEUR.";
         }
 
         [TestMethod]
-        public async Task Job_UnEntregadoDeLaAgencia_NoPoneFecha_PeroGuardaElEstado()
+        public async Task Job_UnEntregadoDeLaAgencia_AdelantaAHoyLaFechaFutura_YGuardaElEstado()
         {
+            // 03/12/26 (Carlos, caso 221028): antes no ponía ninguna fecha; ahora lo futuro del envío pasa a hoy (la mercancía ya está dentro)
             UnPedido();
             await Pasada(Correo("envios@cosmeticos-inventados.es", "Su pedido ha salido", PROVEEDOR_TEXTO, ahora.AddMinutes(-30)));
             ahora = new DateTime(2026, 11, 19, 12, 0, 0);
@@ -627,11 +628,12 @@ Gracias por confiar en SEUR.";
 
             await Pasada(Correo("pkginfo@ups.com", "Actualización de UPS: Paquete entregado", UPS_ENTREGADO.Replace("13/11/2026", "19/11/2026"), ahora.AddMinutes(-10)));
 
-            Assert.AreEqual(rastros, repositorio.Rastros.Count, "No cambia la fecha");
-            Assert.IsTrue(repositorio.Lineas[220950].All(l => l.FechaRecepcion == new DateTime(2026, 11, 25)));
+            Assert.AreEqual(rastros + 1, repositorio.Rastros.Count, "Un rastro: la del 25/11 pasa a hoy");
+            Assert.AreEqual(ReglaFechaRecepcionPorCorreo.ORIGEN_ENTREGADO, repositorio.Rastros.Last().OrigenFecha);
+            Assert.IsTrue(repositorio.Lineas[220950].All(l => l.FechaRecepcion == new DateTime(2026, 11, 19)));
             CorreoSeguimientoFila entregado = repositorio.Correos.Last();
             Assert.AreEqual("Entregado", entregado.EstadoEnvio);
-            Assert.IsNull(entregado.PedidoAplicado);
+            Assert.AreEqual(220950, entregado.PedidoAplicado);
         }
 
         [TestMethod]

@@ -59,6 +59,13 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public string Detalle { get; set; }
         /// <summary>20/11/26: las líneas del aviso a las que se ha puesto la fecha (null = a todo el pedido).</summary>
         public List<LineaCasadaAviso> Lineas { get; set; }
+        /// <summary>
+        /// 03/12/26: con <see cref="DesenlaceCorreoSeguimiento.Entregado"/> sin líneas adelantadas, por qué no (de usted, sin punto final); null =
+        /// el texto de siempre.
+        /// </summary>
+        public string PorQueNoSeAdelanta { get; set; }
+        /// <summary>03/12/26: con <see cref="DesenlaceCorreoSeguimiento.Entregado"/>, las líneas con fecha futura que son de otro envío (no se tocan).</summary>
+        public int LineasDeOtroEnvio { get; set; }
     }
 
     /// <summary>
@@ -123,7 +130,22 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 case DesenlaceCorreoSeguimiento.Error:
                     return "No se ha podido aplicar por un error (queda apuntado).";
                 case DesenlaceCorreoSeguimiento.Entregado:
-                    return "La agencia dice que ya está entregado: no se pone ninguna fecha (la recepción la marca el albarán).";
+                    // 03/12/26 (caso 221028): la verdad en cada caso: si adelantó la fecha, de cuál a cuál; si no, por qué
+                    if (r.LineasCambiadas > 0)
+                    {
+                        List<DateTime> previas = (r.FechasAntes ?? new List<DateTime?>()).Where(f => f.HasValue).Select(f => f.Value.Date).Distinct().OrderBy(f => f).ToList();
+                        string desde = previas.Any() ? "del " + string.Join(" y ", previas.Select(f => Dia(f))) : "de una fecha posterior";
+                        string lineas = r.Lineas != null && r.Lineas.Any() ? $": {TextosLineasAviso.Lista(r.Lineas)}" : string.Empty;
+                        string otro = r.LineasDeOtroEnvio <= 0 ? string.Empty
+                            : r.LineasDeOtroEnvio == 1
+                                ? " Una línea con fecha posterior es de otro envío que aún no ha llegado: no se toca."
+                                : $" {r.LineasDeOtroEnvio} líneas con fecha posterior son de otro envío que aún no ha llegado: no se tocan.";
+                        return $"La agencia dice que ya está entregado: la fecha de recepción del {pedido} pasa {desde} a hoy, " +
+                            $"{Dia(r.FechaNueva)}, en {r.LineasCambiadas} {(r.LineasCambiadas == 1 ? "línea" : "líneas")}{lineas} (la mercancía ya está dentro; la recepción la marca el albarán)." + otro;
+                    }
+                    return string.IsNullOrWhiteSpace(r.PorQueNoSeAdelanta)
+                        ? "La agencia dice que ya está entregado: no se pone ninguna fecha (la recepción la marca el albarán)."
+                        : $"La agencia dice que ya está entregado, pero {r.PorQueNoSeAdelanta.Trim()} (la recepción la marca el albarán).";
                 case DesenlaceCorreoSeguimiento.SinNovedad:
                     return $"Es del {pedido}, al que ya se aplicó este envío. El correo no trae fecha de entrega ni ningún estado nuevo: se mantiene la fecha que tiene.";
                 default:
