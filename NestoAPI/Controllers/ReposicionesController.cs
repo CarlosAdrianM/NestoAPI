@@ -360,6 +360,30 @@ namespace NestoAPI.Controllers
             return Ok(await Calendario.LeerCalendario(empresa).ConfigureAwait(false));
         }
 
+        /// <summary>Sustituible en los tests: el calendario activo de la empresa (por defecto, la BD).</summary>
+        internal Func<string, Task<List<ReposicionCalendario>>> LeerCalendarioActivo { get; set; }
+
+        // GET api/Reposiciones/HorasLlegada?empresa=1
+        /// <summary>
+        /// Carlos (03/12/26): por ruta, la hora de llegada del calendario y las que usa el motor de fechas de entrega, aprendidas de las
+        /// lecturas reales de los últimos 60 días (<see cref="ReglaHoraLlegadaReposicion"/>): (a) mismo día y (b) día posterior, con cuántas
+        /// lecturas y desde cuándo. Solo lectura. Lleva el estado del interruptor (apagado, el motor usa el calendario).
+        /// </summary>
+        [HttpGet]
+        [Route("HorasLlegada")]
+        [Infraestructure.Seguridad.CerradoAClientesTienda]
+        [ResponseType(typeof(List<HoraLlegadaRutaDTO>))]
+        public async Task<IHttpActionResult> GetHorasLlegada(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            string empresaLimpia = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+            List<ReposicionCalendario> filas = LeerCalendarioActivo != null
+                ? await LeerCalendarioActivo(empresaLimpia).ConfigureAwait(false)
+                : await new RepositorioExcepcionesCalendarioReposicionesSql(db).LeerCalendario(empresaLimpia).ConfigureAwait(false);
+            DateTime ahora = DateTime.Now;
+            List<HoraAprendidaRuta> aprendidas = ReglaHoraLlegadaReposicion.Aprender(CacheLecturasReposicion.Actuales(ahora), ahora);
+            return Ok(ReglaHoraLlegadaReposicion.Listar(filas, aprendidas, ahora, InterruptorHoraLlegadaAprendida.Encendido()));
+        }
+
         // GET api/Reposiciones/Calendario/PuedeEditar
         /// <summary>
         /// NestoAPI#577 (09/10/26): si el usuario actual puede cambiar el calendario (PUT Calendario). Son las mismas personas

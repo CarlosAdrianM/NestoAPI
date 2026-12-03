@@ -234,7 +234,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega.FechasOrientativa
                     RepositorioPlazosProveedores repositorioPlazos = RepositorioPlazosProveedores.DesdeConfiguracion();
                     // El mismo motor que ve el usuario, sin el aviso a Compras de proveedor vencido (nadie espera).
                     var fechas = new ServicioFechaEntregaAgencia(new RepositorioFechaEntregaAgencia(db), () => DateTime.Now, GestorFestivos.EsFestivo,
-                        registrar, avisadorProveedorVencido: null, lectorCerteza: ServicioFechaEntregaAgencia.LectorCertezaPorDefecto());
+                        registrar, avisadorProveedorVencido: null, lectorCerteza: ServicioFechaEntregaAgencia.LectorCertezaPorDefecto(),
+                        horasLlegada: Reposiciones.HorasLlegadaReposiciones.PorDefecto);
                     var servicio = new ServicioFechasOrientativas(RepositorioFechasOrientativas.DesdeConfiguracion(),
                         (empresa, pedido) => fechas.CalcularPedido(empresa, pedido),
                         empresa => CachePlazosProveedores.Obtener(() => repositorioPlazos, empresa, registrar),

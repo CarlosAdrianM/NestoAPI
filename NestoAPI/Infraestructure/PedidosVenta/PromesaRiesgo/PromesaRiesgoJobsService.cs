@@ -158,7 +158,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             // Sin el aviso a Compras de proveedor vencido: ya lo da el cálculo cuando alguien mira el pedido, y esta pasada no
             // es «alguien esperando».
             var fechas = new ServicioFechaEntregaAgencia(new RepositorioFechaEntregaAgencia(db), () => DateTime.Now, GestorFestivos.EsFestivo,
-                ex => ElmahHelper.Log(ex), avisadorProveedorVencido: null);
+                ex => ElmahHelper.Log(ex), avisadorProveedorVencido: null, horasLlegada: Reposiciones.HorasLlegadaReposiciones.PorDefecto);
             return new ServicioPromesaRiesgo(new RepositorioPromesaRiesgo(), fechas, CrearAvisador(db));
         }
 

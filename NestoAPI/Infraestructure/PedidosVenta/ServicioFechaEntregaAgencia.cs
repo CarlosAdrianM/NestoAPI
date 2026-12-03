@@ -102,10 +102,16 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>Sugerencia 1340: lo pendiente del cliente para el modo 6. Null = sin modo 6 (los tests de siempre).</summary>
         private readonly IRepositorioJuntoConPendiente juntoConPendiente;
 
+        /// <summary>
+        /// Carlos (03/12/26): las horas de llegada aprendidas de las reposiciones (<see cref="HorasLlegadaReposiciones.PorDefecto"/>), una vez por
+        /// cálculo. Null = las del calendario (los tests de siempre).
+        /// </summary>
+        private readonly Func<DateTime, HorasLlegadaReposiciones> horasLlegada;
+
         public ServicioFechaEntregaAgencia(NVEntities db)
             : this(new RepositorioFechaEntregaAgencia(db), () => DateTime.Now, GestorFestivos.EsFestivo,
                   ex => ElmahHelper.Log(ex), new AvisadorProveedorVencido(), lectorCerteza: LectorCertezaPorDefecto(),
-                  juntoConPendiente: new RepositorioJuntoConPendiente())
+                  juntoConPendiente: new RepositorioJuntoConPendiente(), horasLlegada: HorasLlegadaReposiciones.PorDefecto)
         {
         }
 
@@ -126,8 +132,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             Func<DateTime, string, bool> esFestivo, Action<Exception> registrar, IAvisadorProveedorVencido avisadorProveedorVencido = null,
             Action<string, IEnumerable<string>, string, IDictionary<string, CausaPromesaRiesgo>> anotarPedidoGrabado = null,
             IRepartoStockPorAntiguedad repartoStock = null, ILectorCertezaFechaEntrega lectorCerteza = null,
-            IRepositorioJuntoConPendiente juntoConPendiente = null)
+            IRepositorioJuntoConPendiente juntoConPendiente = null, Func<DateTime, HorasLlegadaReposiciones> horasLlegada = null)
         {
+            this.horasLlegada = horasLlegada;
             this.lectorCerteza = lectorCerteza;
             this.juntoConPendiente = juntoConPendiente;
             this.anotarPedidoGrabado = anotarPedidoGrabado ?? EventosPromesaRiesgo.Anotar;
@@ -392,6 +399,25 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
         }
 
+        private HorasLlegadaReposiciones LeerHorasLlegada(DateTime ahora)
+        {
+            if (horasLlegada == null)
+            {
+                return null;
+            }
+            try
+            {
+                using (SinTransaccion())
+                {
+                    return horasLlegada(ahora);
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static TransactionScope SinTransaccion()
             => new TransactionScope(TransactionScopeOption.Suppress, TransactionScopeAsyncFlowOption.Enabled);
 
@@ -468,7 +494,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             List<ReposicionCalendario> calendario = await repositorio.LeerCalendario(empresa).ConfigureAwait(false) ?? new List<ReposicionCalendario>();
 
-            List<string> tiendasPorOrden = TiendasPorOrden(new CalculadoraFechaReposicion(esFestivo), calendario, horaCorte, ahora, empresa);
+            // Carlos (03/12/26): una lectura de las horas aprendidas por cálculo (con caché de 10 minutos detrás); si falla, el calendario
+            HorasLlegadaReposiciones horas = LeerHorasLlegada(ahora);
+            List<string> tiendasPorOrden = TiendasPorOrden(new CalculadoraFechaReposicion(esFestivo),
+                horas != null ? horas.Aplicar(calendario) : calendario, horaCorte, ahora, empresa);
 
             List<LineaFechaEntregaAgencia> repartidas = RepartidorStockFechaEntregaAgencia.Repartir(deAlgete, datos, tiendasPorOrden, ahora.Date, enAlgete);
             CompletarCerteza(repartidas, empresa, ahora.Date);
@@ -486,7 +515,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 TieneLineasServidas = tieneLineasServidas,
                 Ahora = ahora,
                 HoraCorte = horaCorte,
-                Calendario = calendario
+                Calendario = calendario,
+                HorasLlegada = horas
             };
             ResultadoFechaEntregaAgencia resultado = new CalculadoraFechaEntregaAgencia(esFestivo).Calcular(entrada);
 

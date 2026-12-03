@@ -100,6 +100,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public TimeSpan HoraCorte { get; set; } = HoraCortePicking.POR_DEFECTO;
         /// <summary>Calendario de reposiciones (ReposicionesCalendario).</summary>
         public IEnumerable<ReposicionCalendario> Calendario { get; set; } = new List<ReposicionCalendario>();
+        /// <summary>
+        /// Carlos (03/12/26): las horas de llegada aprendidas de las lecturas reales (<see cref="ReglaHoraLlegadaReposicion"/>), leídas UNA vez
+        /// por ejecución. Null = las del calendario (los tests de siempre, el interruptor apagado o si no se pudieron leer).
+        /// </summary>
+        public HorasLlegadaReposiciones HorasLlegada { get; set; }
     }
 
     /// <summary>NestoAPI#606: cuándo entregamos el pedido a la agencia.</summary>
@@ -419,7 +424,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 TieneLineasServidas = entrada.TieneLineasServidas,
                 Ahora = entrada.Ahora,
                 HoraCorte = entrada.HoraCorte,
-                Calendario = entrada.Calendario
+                Calendario = entrada.Calendario,
+                HorasLlegada = entrada.HorasLlegada
             });
             string nombre = Constantes.Pedidos.ModosServicio.Nombre(alternativo);
             return otro.PrimeraEntrega.HasValue
@@ -574,7 +580,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     string codigo = tienda.Key?.Trim().ToUpperInvariant();
                     if (!reposicionPorTienda.TryGetValue(codigo, out ProximaReposicionDTO reposicion))
                     {
-                        reposicion = calculadoraReposicion.Calcular(entrada.Calendario, codigo, Constantes.Almacenes.ALGETE, entrada.HoraCorte,
+                        // Carlos (03/12/26): con la hora de llegada aprendida de su ruta (la (a), la del mismo día), si la hay
+                        reposicion = calculadoraReposicion.Calcular(CalendarioConHorasAprendidas(entrada), codigo, Constantes.Almacenes.ALGETE, entrada.HoraCorte,
                             entrada.Ahora, entrada.Empresa);
                         reposicionPorTienda[codigo] = reposicion;
                     }
@@ -1022,9 +1029,21 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 List<CorteReposicion> viajes = calculadoraReposicion.CortesQueLleganElDia(entrada.Calendario, dia)
                     .Where(c => c.Origen == tienda && c.Destino == Constantes.Almacenes.ALGETE && c.Empresa == empresa)
                     .ToList();
-                return viajes.Any() ? viajes.Min(c => c.Llegada).TimeOfDay : (TimeSpan?)null;
+                if (!viajes.Any())
+                {
+                    return null;
+                }
+                TimeSpan calendario = viajes.Min(c => c.Llegada).TimeOfDay;
+                // Carlos (03/12/26): la hora aprendida (b), la de las cajas que se leen un día posterior al de su preparación
+                return entrada.HorasLlegada?.DiaPosterior(tienda, Constantes.Almacenes.ALGETE, calendario) ?? calendario;
             }
             return ReglaReposicionDeCamino.SaleEl(entrada.Ahora, reposicion.Terminada, HoraLlegada, entrada.HoraCorte, EsLaborable);
+        }
+
+        /// <summary>Carlos (03/12/26): el calendario con las horas aprendidas (<see cref="HorasLlegadaReposiciones.Aplicar"/>); sin ellas, el de siempre.</summary>
+        private static IEnumerable<ReposicionCalendario> CalendarioConHorasAprendidas(EntradaFechaEntregaAgencia entrada)
+        {
+            return entrada.HorasLlegada != null ? entrada.HorasLlegada.Aplicar(entrada.Calendario) : entrada.Calendario;
         }
 
         /// <summary>El primer laborable de Algete POSTERIOR a <paramref name="dia"/>: lo que se recibe un día sale en el picking del siguiente.</summary>

@@ -3,6 +3,19 @@
 Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.md`). Diferencias de reposición, excepciones del calendario, festivos y días sin reparto.
 Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
 
+### La hora de llegada del calendario ya no es la que usa el motor de fechas (Carlos 03/12/26)
+- `ReposicionesCalendario.HoraLlegadaHabitual` sigue siendo la del calendario (la que se edita en PUT api/Reposiciones/Calendario, el valor
+  inicial y el respaldo), pero el motor de fechas de entrega (#606) usa la aprendida de las lecturas reales de cada ruta
+  (`ReglaHoraLlegadaReposicion`: percentil 80 de FechaRecibida de los últimos 60 días, al cuarto de hora hacia arriba, separando las leídas
+  el mismo día de su preparación y las leídas un día después; con menos de 8 lecturas, la del calendario). Detalle completo, límites e
+  interruptor (`FechasEntrega.HoraLlegadaReposicionAprendida`, sin fila = encendido) en `fechas-entrega.md`, «Hora de llegada de las
+  reposiciones aprendida de las lecturas reales».
+- Para verlo por ruta: GET api/Reposiciones/HorasLlegada?empresa=1 (hora del calendario, (a) mismo día, (b) día posterior, lecturas, desde).
+- Nada más cambia: el cierre, la preparación, la recogida, el job de rellenado y la ventana del calendario siguen con la hora del calendario.
+  Si la hora real cambia de verdad (otro horario de la furgoneta), el motor la recoge solo a medida que entran lecturas nuevas en la ventana.
+  Cambiar el calendario solo mueve los límites (la (a) no baja de calendario − 1 h); para volver en el acto a la hora del calendario, el
+  interruptor a «0».
+
 ### Reimprimir las etiquetas de bulto: una o todas, en otra impresora, sin crear bultos (03/12/26)
 - Caso: tres «no sale la etiqueta de bulto» en cuatro días (novedades 1535, 1581, 1583). En la del 03/12 la API mandó la etiqueta 5 veces a
   «Alcobendas - Zebra» del servidor y el spooler las dio por impresas (155 bytes cada una), pero no salió nada: falló la impresora. La API NO

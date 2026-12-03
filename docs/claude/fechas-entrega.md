@@ -167,6 +167,46 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Afecta a todo lo que sale del motor: correo del pedido, promesa en riesgo (el 932041 de las 05:40 ya daba el jueves), «Dónde está lo que falta».
 - Tests: `ReglaReposicionDeCaminoTests` (Bellsur, hoy, sin fecha, después del corte, sin viaje, fin de semana, puente del 07-08/12, 3 y 4
   laborables, y el motor de verdad). Supuesto sin comprobar: el viaje de Reina del jueves llega antes de las 11:00.
+- La hora de llegada que usa ya no es la fija del calendario: es la (b) aprendida de las lecturas (ver la sección siguiente).
+
+### Hora de llegada de las reposiciones aprendida de las lecturas reales (Carlos 03/12/26)
+- Por qué: el calendario dice 13:30 en ALC→ALG y REI→ALG, pero de verdad (dbo.ReposicionesTraspasos desde el 13/10/26, 156 reposiciones,
+  medido por el coordinador) se leen el mismo día el 69-74 % con mediana 14:34-15:02 (p90 15:51/15:23) y el resto al día siguiente con
+  mediana 8:24-8:51. FechaRecibida es la hora en que se LEE la caja, no la de la furgoneta.
+- LA REGLA (pura, `ReglaHoraLlegadaReposicion`, `Infraestructure/Reposiciones/HorasLlegadaReposiciones.cs`): por ruta (origen → destino,
+  sin la empresa: la furgoneta es la misma), con las reposiciones de los últimos `DIAS_VENTANA` = 60 días naturales por FechaRecibida
+  (Omitida NULL, con FechaPreparada y FechaRecibida; se descartan las leídas antes de prepararse), dos grupos:
+  - (a) leídas el MISMO día en que se prepararon; (b) leídas un día POSTERIOR (la hora de lectura de ese día).
+  - De cada grupo, el percentil 80 interpolado (como PERCENTILE_CONT, que la BD no tiene: se traen las filas y se calcula en C#),
+    redondeado HACIA ARRIBA al cuarto de hora (14:30 se queda; 14:30:01 → 14:45).
+  - Con menos de `LECTURAS_MINIMAS` = 8 lecturas en el grupo: la del calendario (valor inicial y respaldo).
+  - Límites: nunca después de las 19:00 (`HORA_CIERRE_ALMACEN`, supuesto; salvo que el calendario ya diga más tarde). (a) nunca más de 1 hora
+    antes que el calendario (`MARGEN_ANTES_CALENDARIO`: adelantar una promesa es lo arriesgado). (b) nunca antes de las 8:00
+    (`HORA_APERTURA_ALMACEN`): es la lectura de la mañana de lo que llegó tarde o vino en otro viaje y no tiene que ver con la hora de la
+    tarde del calendario; un suelo «calendario menos X» la anularía.
+- Dónde se engancha (una lectura por cálculo, `HorasLlegadaReposiciones` en `EntradaFechaEntregaAgencia.HorasLlegada`):
+  - Lo que está en una tienda (`CalculadoraFechaReposicion.Calcular` desde el motor y `TiendasPorOrden`): el calendario con la hora aprendida
+    en cada fila (`HorasLlegadaReposiciones.Aplicar`, copias; el calendario leído no se toca). Las filas que cierran el mismo día de la llegada
+    (LaborablesAntelacionCierre 0, las de tienda → ALG) llevan la (a); las que cierran antes llevan la (b), porque su caja se prepara un día
+    anterior. Las excepciones extra con hora propia (#867) mantienen su hora.
+  - Lo terminado antes de hoy que llega hoy (`SaleDeCamino`, sección anterior): la (b) en lugar de la hora del viaje del calendario; sigue
+    haciendo falta que el calendario tenga viaje de esa ruta ese día.
+  - Lecturas con caché de 10 minutos (`CacheLecturasReposicion`): una consulta a la BD como mucho cada 10 minutos, por muchos pedidos que
+    calcule la pasada de promesa en riesgo. Si la lectura falla: ELMAH «[Hora de llegada de las reposiciones]» y el calendario. Lo usan
+    el constructor público de `ServicioFechaEntregaAgencia` y los de promesa en riesgo, fotos de fechas y fechas orientativas de compras;
+    los tests de siempre no pasan `horasLlegada` y siguen con el calendario.
+- Interruptor: ParametrosUsuario empresa 1, «(defecto)», `FechasEntrega.HoraLlegadaReposicionAprendida` (`InterruptorHoraLlegadaAprendida`,
+  caché de 5 minutos). SIN FILA = ENCENDIDO (lo pidió encendido; con los límites y el respaldo del calendario lo peor que hace es dar la hora
+  del calendario); «0» = la hora fija del calendario. Script opcional `Scripts/HoraLlegadaReposicionAprendida_Interruptor.sql` (deja la fila
+  a la vista con '1', no pisa un '0').
+- GET api/Reposiciones/HorasLlegada?empresa=1 ([Authorize], cerrado a los clientes de la tienda), solo lectura: por ruta del calendario
+  (filas activas) o con lecturas, `HoraCalendario` (la más temprana de sus filas), `HoraMismoDia`/`HoraDiaPosterior` efectivas (con los
+  límites), si están aprendidas, cuántas lecturas, `Desde` (inicio de la ventana), `PrimeraLectura` y `Encendido`.
+- Efecto esperado: lo de tienda casi no cambia de día (13:30 y ~15:00-15:45 están las dos después del corte de las 11:00); lo terminado
+  antes de hoy que llega con un viaje de la tarde pasa a salir HOY si el P80 de las lecturas de la mañana (b) queda antes del corte (las
+  medianas son 8:24-8:51; el P80 no se ha medido).
+- Tests: `HorasLlegadaReposicionesTests` (percentil, redondeo, pocas lecturas → calendario, los dos grupos, ventana de 60 días, límites,
+  Aplicar, motor con (a) y (b), interruptor, fallo de lectura, una lectura por cálculo, listado y controlador).
 
 ### Correo resumen de la mañana a las 10:00 (NestoAPI#693, Carlos 03/12/26)
 - El correo resumen de los pedidos con la fecha en riesgo (job `promesa-riesgo-correo`, `PromesaRiesgoJobsService.CRON_CORREO`) pasa de
