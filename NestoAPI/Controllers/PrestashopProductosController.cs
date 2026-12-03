@@ -118,10 +118,12 @@ namespace NestoAPI.Controllers
             db.PrestashopProductos.Add(producto);
             await db.SaveChangesAsync();
 
-            await PublicarProductoEnNestoSync(dto.ProductoId);
+            string avisoAlta = await PublicarProductoEnNestoSync(dto.ProductoId);
 
             string location = Url.Content($"~/api/PrestashopProductos/{dto.ProductoId}");
-            return Created(location, MapToDTO(producto));
+            PrestashopProductoDTO creado = MapToDTO(producto);
+            creado.Aviso = avisoAlta;
+            return Created(location, creado);
         }
 
         // PUT: api/PrestashopProductos
@@ -161,7 +163,10 @@ namespace NestoAPI.Controllers
             return Ok(respuesta);
         }
 
-        /// <returns>El aviso para el usuario si la tienda se actualizará más tarde; null si se publicó (o no había que publicar).</returns>
+        /// <returns>
+        /// El aviso para el usuario si la tienda se actualizará más tarde o si el producto NO se publica (NestoAPI#700, sugerencia 1586:
+        /// antes no se decía nada y Laura creía que el 90079 había llegado a la tienda); null si se publicó.
+        /// </returns>
         private async Task<string> PublicarProductoEnNestoSync(string productoId)
         {
             if (_publicacionTienda == null)
@@ -180,7 +185,7 @@ namespace NestoAPI.Controllers
             if (!resultado.Publicable)
             {
                 Console.WriteLine($"⛔ Producto {productoId} no publicable: {resultado.Motivo}");
-                return null;
+                return AvisoNoPublicable(productoId, resultado.Motivo);
             }
 
             string usuario = User?.Identity?.Name;
@@ -188,6 +193,10 @@ namespace NestoAPI.Controllers
                 .PublicarOAplazar(resultado.Dto, "Nesto", usuario).ConfigureAwait(false);
             return publicacion.Aviso;
         }
+
+        /// <summary>NestoAPI#700: lo que se le dice al usuario cuando lo guardado no va a la tienda.</summary>
+        internal static string AvisoNoPublicable(string productoId, string motivo) =>
+            $"Guardado en Nesto, pero el producto {productoId?.Trim()} no se publica en la tienda: {motivo}.";
 
         private static PrestashopProductoDTO MapToDTO(PrestashopProducto producto)
         {

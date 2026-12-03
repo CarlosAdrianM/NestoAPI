@@ -39,7 +39,16 @@ namespace NestoAPI.Infraestructure
             Console.WriteLine($"📤 Publicando mensaje: Producto {productoDTO.Producto?.Trim()}, Source={source}{usuarioInfo}, Kits=[{kitsInfo}], Stocks=[{stocksInfo}]");
 
             // Publicar evento de sincronización con la estructura completa del ProductoDTO
-            var message = new ProductoSyncMessage
+            ProductoSyncMessage message = ConstruirMensaje(productoDTO, source, usuario);
+
+            // Pasar el objeto directamente - GooglePubSubEventPublisher se encarga de serializar
+            await _sincronizacionEventWrapper.PublishSincronizacionEventAsync("sincronizacion-tablas", message);
+        }
+
+        /// <summary>El mensaje de producto que viaja por el bus (sacado aparte para poder probarlo: NestoAPI#700).</summary>
+        internal static ProductoSyncMessage ConstruirMensaje(ProductoDTO productoDTO, string source, string usuario)
+        {
+            return new ProductoSyncMessage
             {
                 Tabla = "Productos",
                 Source = source,
@@ -84,9 +93,6 @@ namespace NestoAPI.Infraestructure
                 // suelo en 0 sobre el total). Es lo que debe ir a stock_availables.
                 CantidadDisponibleTotal = productoDTO.CantidadDisponibleTotal
             };
-
-            // Pasar el objeto directamente - GooglePubSubEventPublisher se encarga de serializar
-            await _sincronizacionEventWrapper.PublishSincronizacionEventAsync("sincronizacion-tablas", message);
         }
     }
 }

@@ -73,6 +73,11 @@ namespace NestoAPI.Infraestructure.Sincronizacion
             "Maystar", "Depil ok", "Eva Visnú"
         };
 
+        internal const string MOTIVO_CURSO_FUERA_DE_LA_LISTA =
+            "es un curso que no está en la lista de cursos publicables (Tienda.CursosPublicables)";
+        internal const string MOTIVO_CURSO_SIN_PRECIO =
+            "es un curso sin precio: ni la ficha de tienda ni Productos tienen un precio mayor que 0";
+
         /// <summary>
         /// Evalúa la puerta y, si el producto es publicable, construye el DTO por el constructor
         /// único (#422). Este es el único camino por el que debe salir un producto hacia la tienda.
@@ -95,6 +100,11 @@ namespace NestoAPI.Infraestructure.Sincronizacion
             }
 
             resultado.Dto = await ProductoDTO.ConstruirParaPublicar(producto, db, productoService).ConfigureAwait(false);
+            // NestoAPI#700 corte 1: un curso de la lista viaja con los dos precios iguales, exento y sin descuentos
+            if (datos.EsCursoPublicable && datos.PrecioCurso.HasValue)
+            {
+                ReglaPrecioCursoTienda.Aplicar(resultado.Dto, datos.PrecioCurso.Value);
+            }
             return resultado;
         }
 
@@ -106,7 +116,24 @@ namespace NestoAPI.Infraestructure.Sincronizacion
         {
             if (datos.Ficticio)
             {
-                return ResultadoPuertaPublicacion.NoPublicable("es un producto ficticio");
+                // NestoAPI#700 corte 1 (Carlos 03/12/26): de los ficticios, solo los cursos (grupo CUR) de la lista explícita
+                if (!ListaCursosPublicablesTienda.EsCurso(datos.Grupo))
+                {
+                    return ResultadoPuertaPublicacion.NoPublicable("es un producto ficticio");
+                }
+                if (!datos.EnListaCursosPublicables)
+                {
+                    return ResultadoPuertaPublicacion.NoPublicable(MOTIVO_CURSO_FUERA_DE_LA_LISTA);
+                }
+                if (!ReglaPrecioCursoTienda.EsExento(datos.IvaRepercutido))
+                {
+                    return ResultadoPuertaPublicacion.NoPublicable(
+                        $"es un curso de la lista de cursos publicables, pero su IVA repercutido es «{datos.IvaRepercutido}» y no exento (EX)");
+                }
+                if (!datos.PrecioCurso.HasValue)
+                {
+                    return ResultadoPuertaPublicacion.NoPublicable(MOTIVO_CURSO_SIN_PRECIO);
+                }
             }
 
             if (ReferenciasVetadas.TryGetValue(datos.Numero, out string motivoVeto))
@@ -212,8 +239,22 @@ namespace NestoAPI.Infraestructure.Sincronizacion
                 Estado = producto.Estado ?? 0,
                 // NestoAPI#501: Familia1 viene con Include desde el job de sincronización.
                 FamiliaSoloVentaPresencial = producto.Familia1 != null && producto.Familia1.SoloVentaPresencial,
-                Nombre = producto.Nombre?.Trim()
+                Nombre = producto.Nombre?.Trim(),
+                IvaRepercutido = producto.IVA_Repercutido?.Trim()
             };
+
+            // NestoAPI#700 corte 1: un curso ficticio de la lista, con el precio que viajará
+            if (datos.Ficticio && ListaCursosPublicablesTienda.EsCurso(datos.Grupo))
+            {
+                datos.EnListaCursosPublicables = ListaCursosPublicablesTienda.Contiene(datos.Numero);
+                if (datos.EnListaCursosPublicables)
+                {
+                    PrestashopProducto fichaTienda = await db.PrestashopProductos
+                        .FirstOrDefaultAsync(pp => pp.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && pp.Número == producto.Número)
+                        .ConfigureAwait(false);
+                    datos.PrecioCurso = ReglaPrecioCursoTienda.Precio(fichaTienda?.PVP_IVA_Incluido, fichaTienda?.VistoBueno, producto.PVP);
+                }
+            }
 
             // Regla del legacy (08/03/19): si el producto tiene proveedores, alguno debe ser el
             // principal (orden 1). Sin proveedores también entra (el LEFT JOIN del original).
@@ -289,5 +330,16 @@ namespace NestoAPI.Infraestructure.Sincronizacion
 
         /// <summary>Nombre de la ficha (recortado). Sin nombre = alta a medias (odoo-custom-addons#23, punto 3).</summary>
         public string Nombre { get; set; }
+
+        /// <summary>NestoAPI#700: Productos.IVA_Repercutido (recortado).</summary>
+        public string IvaRepercutido { get; set; }
+
+        /// <summary>NestoAPI#700: ficticio de grupo CUR cuya referencia está en <see cref="ListaCursosPublicablesTienda"/>.</summary>
+        public bool EnListaCursosPublicables { get; set; }
+
+        /// <summary>NestoAPI#700: el precio del curso (<see cref="ReglaPrecioCursoTienda.Precio"/>); null si no tiene o no es un curso de la lista.</summary>
+        public decimal? PrecioCurso { get; set; }
+
+        public bool EsCursoPublicable => Ficticio && EnListaCursosPublicables && ListaCursosPublicablesTienda.EsCurso(Grupo);
     }
 }

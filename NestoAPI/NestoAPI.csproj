@@ -1901,6 +1901,7 @@
     <Compile Include="Models\Picking\GestorDiasEnServir.cs" />
     <Compile Include="Models\Picking\GestorRutaInternaPicking.cs" />
     <Compile Include="Infraestructure\Sincronizacion\PuertaPublicacionTienda.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\CursosTienda.cs" />
     <Compile Include="Infraestructure\Sincronizacion\PublicacionTienda.cs" />
     <Compile Include="Infraestructure\Sincronizacion\ISyncTableHandler.cs" />
     <Compile Include="Infraestructure\Sincronizacion\SincronizacionEventWrapper.cs" />
