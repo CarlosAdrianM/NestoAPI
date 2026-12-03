@@ -1,0 +1,87 @@
+﻿{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-03",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Regalo de bienvenida en el primer pedido de un cliente",
+      "Descripcion": "Al hacer el primer pedido de un cliente nuevo, tanto en la plantilla de venta como en un pedido nuevo, Nesto añade sola una unidad del regalo de bienvenida al 100 % de descuento y lo avisa. Esa unidad no cuenta para el 5 % de material promocional. Si no se quiere, se quita y no vuelve a aparecer en ese pedido. Solo se propone si hay unidades disponibles en el almacén del pedido.",
+      "Perfiles": [ "Vendedores", "Tiendas" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedidos con la fecha en riesgo: recibir solo los avisos de mis pedidos",
+      "Descripcion": "En los avisos de pedidos que se retrasan y de «ya sale» hay un desplegable nuevo, «Solo mis pedidos», aparte del canal por el que llegan. Con él, quien lleva un equipo deja de recibir los avisos de los pedidos de los demás.",
+      "SugerenciaId": 1585
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Reposiciones: reimprimir las etiquetas de bulto en otra impresora o solo un bulto",
+      "Descripcion": "Al reimprimir las etiquetas de bulto de una reposición se puede elegir la impresora y si se quieren todas o solo la de un bulto. Sirve cuando la impresora de etiquetas no responde: se mandan a otra sin crear bultos nuevos.",
+      "Perfiles": [ "Almacén", "Tiendas" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Proyectos: la concesión de un curso subvencionado",
+      "Descripcion": "En Contabilidad › Proyectos se puede contabilizar la concesión de un curso subvencionado: Nesto enseña el asiento antes de hacerlo y lo contabiliza al confirmar. Si la concesión ya se contabilizó a mano, se adopta sin repetir el asiento. La ficha del proyecto enseña lo que queda pendiente de ejecutar y de cobrar.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Tablero de KPI: gráfico de la evolución",
+      "Descripcion": "Al elegir una fila del tablero de KPI se ve el gráfico de su evolución semana a semana, con la mediana del resto de compañeros para comparar."
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Amazon: diferencia de cambio y pedidos en que Amazon recauda el IVA",
+      "Descripcion": "Al contabilizar un pago de Amazon en otra divisa, Nesto ajusta sola la diferencia de cambio con el importe en euros que se cobró en cada pedido, y avisa si no encuentra alguno o si la diferencia es demasiado grande. Los pedidos en que Amazon recauda el impuesto nacen ya sin IVA, con su texto fiscal y con el prepago por el importe correcto.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Detalle del pedido: el IVA a la vista",
+      "Descripcion": "El IVA del pedido se ve con su etiqueta («IVA: G21» o «(sin IVA)»). Con doble clic se quita y se vuelve a poner, como en la plantilla, y al volver a ponerlo recupera el IVA que tenía el pedido o el de la ficha del cliente."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Agencias › Incidentados: «Cambiar decisión…»",
+      "Descripcion": "La decisión apuntada para un envío con incidencia (volver a enviar o abonar) se puede cambiar también desde la pestaña Incidentados, no solo desde Devueltos.",
+      "Perfiles": [ "Almacén", "Administración" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ofertas y descuentos: «Solo activas» sirve para todas las pestañas",
+      "Descripcion": "La casilla «Solo activas» manda también en Campañas y en Ofertas de Producto. Al desmarcarla aparecen las que ya han terminado, por ejemplo las del último Black Friday.",
+      "Perfiles": [ "Compras" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Fechas de entrega más ajustadas a la realidad",
+      "Descripcion": "La fecha que Nesto da a un pedido que espera una reposición usa ahora la hora a la que de verdad suelen llegar las reposiciones de cada ruta, y no una hora fija. Una reposición que ya está de camino cuenta para hoy. Los pedidos de compra de más de seis meses sin noticias dejan de dar fechas. El correo resumen de pedidos en riesgo de la mañana pasa a las 10:00.",
+      "Perfiles": [ "Vendedores", "Tiendas" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Compras: fechas de recepción",
+      "Descripcion": "Cuando la agencia confirma que un envío está entregado y su fecha de recepción era posterior, pasa a hoy. Los pedidos de compra de más de seis meses van en una sección aparte del correo de fechas vencidas y vuelven a contar si se les pone fecha a mano o llega un correo de seguimiento.",
+      "Perfiles": [ "Compras" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Canales externos: aviso cuando un producto no se publica en la tienda",
+      "Descripcion": "Al guardar la ficha de tienda de un producto, si se guarda en Nesto pero no se va a publicar en la tienda online, Nesto lo dice y explica el motivo. Si el producto ya tenía ficha, al intentar añadirlo se abre la que existe.",
+      "Perfiles": [ "Compras" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Cuenta de explotación por sedes: el PDF en una sola página",
+      "Descripcion": "El PDF de la cuenta de explotación por sedes cabe ahora en una sola página.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Facturar un pedido «Al completar el pedido» con líneas sin albarán",
+      "Descripcion": "Si un pedido que se factura al completarse aún tiene líneas sin albarán, Nesto lo dice antes de tocar nada. Ya no aparece después el aviso de que otra persona ha modificado el pedido, y «Crear albarán y factura» explica qué entra."
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+﻿{
+  "Ambito": "Ariadna",
+  "Fecha": "2026-12-03",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Etiquetas de bulto: reimprimir en otra impresora o solo un bulto",
+      "Descripcion": "En el panel de bultos de una reposición, con F4 se reimprimen las etiquetas eligiendo la impresora y si se quieren todas o solo la de un bulto. Si la impresora de etiquetas no responde, se mandan a otra sin crear bultos nuevos.",
+      "Perfiles": [ "Tiendas", "Almacén" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Enviar reposición: «Descartar esta reposición»",
+      "Descripcion": "Una reposición que se empezó a preparar y no se va a enviar se puede descartar con F7, indicando el motivo. Si ya tenía productos leídos, Ariadna lo avisa y pide confirmación.",
+      "Perfiles": [ "Tiendas", "Almacén" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ha vuelto un paquete: Ariadna dice qué hacer con la caja",
+      "Descripcion": "Al leer la caja de un envío devuelto, Ariadna dice qué se decidió hacer con ella. Si es para volver a enviar, saca en ese momento la etiqueta nueva.",
+      "Perfiles": [ "Almacén" ]
+    }
+  ]
+}
