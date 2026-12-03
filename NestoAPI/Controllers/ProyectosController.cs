@@ -320,6 +320,47 @@ namespace NestoAPI.Controllers
             }
             return Respuesta(await servicio.AdoptarEjecucion(id, peticion, Usuario).ConfigureAwait(false));
         }
+
+        // ------------------------------------------------------------------ Corte 2b: la concesión del curso subvencionado
+
+        // GET api/Proyectos/5/Concesion
+        [HttpGet]
+        [Route("api/Proyectos/{id:int}/Concesion")]
+        [ResponseType(typeof(ConcesionProyectoDTO))]
+        public async Task<IHttpActionResult> GetConcesion(int id)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.Concesion(id).ConfigureAwait(false));
+        }
+
+        // POST api/Proyectos/5/Concesion  { "Expediente": "2026/9547", "Fecha": "2026-12-03", "Importe": 81315, "HorasTotales": 650, "Ensayo": true }  (Ensayo por defecto true)
+        [HttpPost]
+        [Route("api/Proyectos/{id:int}/Concesion")]
+        [ResponseType(typeof(ResultadoConcesionProyectoDTO))]
+        public async Task<IHttpActionResult> PostConcesion(int id, [FromBody] PeticionConcesionProyectoDTO peticion)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.RegistrarConcesion(id, peticion, Usuario).ConfigureAwait(false));
+        }
+
+        // POST api/Proyectos/5/Concesion/Adoptar  { "NumeroOrdenApunte": 7000001, "Expediente": "2026/9543" }
+        [HttpPost]
+        [Route("api/Proyectos/{id:int}/Concesion/Adoptar")]
+        [ResponseType(typeof(ResultadoConcesionProyectoDTO))]
+        public async Task<IHttpActionResult> PostAdoptarConcesion(int id, [FromBody] PeticionAdoptarConcesionDTO peticion)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.AdoptarConcesion(id, peticion, Usuario).ConfigureAwait(false));
+        }
     }
 
     /// <summary>NestoAPI#901: cuerpo de los errores de api/Proyectos.</summary>

@@ -281,5 +281,94 @@ namespace NestoAPI.Tests.Infrastructure.Proyectos
             fila.NumeroOrdenApunteIngreso = apunte?.NumeroOrden;
             return Task.FromResult(fila.NumeroOrdenApunteIngreso);
         }
+
+        // ---- Corte 2b: concesión
+
+        public bool HayConcesiones { get; set; } = true;
+        public bool FallaCompletarConcesion { get; set; }
+        public List<FilaConcesion> Concesiones { get; } = new List<FilaConcesion>();
+        public DateTime? UltimoDesdeApuntes { get; private set; }
+        private int siguienteConcesion = 1;
+
+        public Task<bool> ConcesionesExisten() => Task.FromResult(HayTablas && HayEjecuciones && HayConcesiones);
+
+        public Task<List<FilaConcesion>> LeerConcesiones(IList<int> ids) =>
+            Task.FromResult(HayConcesiones ? Concesiones.Where(c => ids.Contains(c.ProyectoId)).Select(c => c.Copia()).ToList() : new List<FilaConcesion>());
+
+        public Task<List<FilaCobroConcesion>> LeerCobrosConcesion(string empresa, IList<string> expedientes) => Task.FromResult(Apuntes
+            .Where(a => a.Empresa == empresa && a.Cuenta == ReglaConcesionProyecto.CUENTA_DEUDA && expedientes.Contains(a.Documento))
+            .Select(a => new FilaCobroConcesion { Expediente = a.Documento, Fecha = a.Fecha, Debe = a.Debe, Haber = a.Haber, Concepto = a.Concepto, Asiento = a.Asiento })
+            .ToList());
+
+        private ContextoConcesion ContextoConcesion(int proyectoId, DateTime desdeApuntes)
+        {
+            UltimoDesdeApuntes = desdeApuntes;
+            FilaProyecto p = Proyectos.FirstOrDefault(x => x.Id == proyectoId)?.Copia();
+            var contexto = new ContextoConcesion { Proyecto = p };
+            if (p == null)
+            {
+                return contexto;
+            }
+            contexto.Ejecuciones = Ejecuciones.Where(e => e.ProyectoId == proyectoId).ToList();
+            contexto.ConcesionesEmpresa = Concesiones.Where(c => c.Empresa == p.Empresa).Select(c => c.Copia()).ToList();
+            contexto.ApuntesDeuda = Apuntes.Where(a => a.Empresa == p.Empresa && a.Cuenta == ReglaConcesionProyecto.CUENTA_DEUDA && a.Debe > 0 && a.Fecha >= desdeApuntes).ToList();
+            return contexto;
+        }
+
+        public Task<ContextoConcesion> LeerContextoConcesion(int proyectoId, DateTime desdeApuntes) => Task.FromResult(ContextoConcesion(proyectoId, desdeApuntes));
+
+        private DecisionConcesion InsertarConcesion(ContextoConcesion contexto, Func<ContextoConcesion, DecisionConcesion> decidir)
+        {
+            if (ProyectoOcupado)
+            {
+                throw new ProyectoOcupadoException(contexto.Proyecto?.Id ?? 0);
+            }
+            DecisionConcesion decision = decidir(contexto);
+            if (decision.Error != null || decision.Nueva == null)
+            {
+                return decision;
+            }
+            if (decision.CambiaProyecto)
+            {
+                int i = Proyectos.FindIndex(p => p.Id == decision.Proyecto.Id);
+                Proyectos[i] = decision.Proyecto.Copia();
+                Rastro.Add(Tuple.Create(RepositorioProyectos.TABLA_RASTRO_PROYECTO, contexto.Proyecto.Codigo, decision.Proyecto.Codigo));
+            }
+            decision.Nueva.Id = siguienteConcesion++;
+            Concesiones.Add(decision.Nueva.Copia());
+            Rastro.Add(Tuple.Create(RepositorioProyectos.TABLA_RASTRO_CONCESION, "(nueva)", decision.Nueva.Id.ToString()));
+            return decision;
+        }
+
+        public Task<DecisionConcesion> ReservarConcesion(int proyectoId, DateTime desdeApuntes, Func<ContextoConcesion, DecisionConcesion> decidir, string usuario) =>
+            Task.FromResult(InsertarConcesion(ContextoConcesion(proyectoId, desdeApuntes), decidir));
+
+        public Task<DecisionConcesion> AdoptarConcesion(int proyectoId, int numeroOrden, Func<ContextoConcesion, DecisionConcesion> decidir, string usuario)
+        {
+            ContextoConcesion contexto = ContextoConcesion(proyectoId, DateTime.Today);
+            contexto.Apunte = Apuntes.FirstOrDefault(a => a.Empresa == contexto.Proyecto?.Empresa && a.NumeroOrden == numeroOrden);
+            return Task.FromResult(InsertarConcesion(contexto, decidir));
+        }
+
+        public Task BorrarReservaConcesion(int concesionId, string motivo, string usuario)
+        {
+            Concesiones.RemoveAll(c => c.Id == concesionId && !c.Asiento.HasValue);
+            Rastro.Add(Tuple.Create(RepositorioProyectos.TABLA_RASTRO_CONCESION, concesionId.ToString(), "(borrada: " + motivo + ")"));
+            return Task.CompletedTask;
+        }
+
+        public Task<int?> CompletarConcesion(int concesionId, int asiento, string usuario)
+        {
+            if (FallaCompletarConcesion)
+            {
+                throw new InvalidOperationException("Se ha caído la conexión");
+            }
+            FilaConcesion fila = Concesiones.Single(c => c.Id == concesionId);
+            FilaApunteContable apunte = Apuntes.FirstOrDefault(a => a.Empresa == fila.Empresa && a.Asiento == asiento
+                && a.Cuenta == ReglaConcesionProyecto.CUENTA_DEUDA && a.Debe == fila.Importe);
+            fila.Asiento = asiento;
+            fila.NumeroOrdenApunteDeuda = apunte?.NumeroOrden;
+            return Task.FromResult(fila.NumeroOrdenApunteDeuda);
+        }
     }
 }

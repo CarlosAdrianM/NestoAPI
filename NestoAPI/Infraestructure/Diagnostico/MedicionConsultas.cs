@@ -574,6 +574,32 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
             // l. Circuito de devoluciones (02/12/26): lo pendiente de Devueltos sin el límite de 60 días y las líneas para abonar de un envío.
             AgregarCircuitoDevoluciones(lista);
 
+            // m. Concesión de cursos subvencionados (NestoAPI#901 corte 2b, 03/12/26): las dos lecturas nuevas de Contabilidad.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = $"m. Concesiones de cursos: la 47080001 al Debe desde {new DateTime(hoy.Year - 1, 1, 1):dd/MM/yyyy} y los cobros del último expediente",
+                Camino = "RepositorioProyectos.LeerApuntesDeuda (la del contexto de la concesión) y LeerCobrosConcesion (la de la ficha del proyecto)",
+                Ejecutar = async () =>
+                {
+                    string expediente;
+                    using (NVEntities db = Contexto())
+                    {
+                        expediente = db.Database.SqlQuery<string>(SQL_ULTIMO_EXPEDIENTE_SUBVENCION,
+                            new System.Data.SqlClient.SqlParameter("@Cuenta", ReglaPagoSubvencionCurso.CUENTA_SUBVENCION)).FirstOrDefault();
+                    }
+                    Proyectos.RepositorioProyectos repositorio = Proyectos.RepositorioProyectos.DesdeConfiguracion();
+                    List<Proyectos.FilaApunteContable> deuda = await repositorio.LeerApuntesDeuda(Constantes.Empresas.EMPRESA_POR_DEFECTO, new DateTime(hoy.Year - 1, 1, 1))
+                        .ConfigureAwait(false);
+                    List<Proyectos.FilaCobroConcesion> cobros = expediente == null ? new List<Proyectos.FilaCobroConcesion>()
+                        : await repositorio.LeerCobrosConcesion(Constantes.Empresas.EMPRESA_POR_DEFECTO, new List<string> { expediente }).ConfigureAwait(false);
+                    return new MedidaConsulta
+                    {
+                        Filas = deuda.Count + cobros.Count,
+                        Detalle = $"{deuda.Count} apunte(s) al Debe de la 47080001; {cobros.Count} cobro(s) del expediente {expediente ?? "(ninguno)"}."
+                    };
+                }
+            });
+
             return lista;
         }
 

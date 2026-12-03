@@ -101,11 +101,15 @@ namespace NestoAPI.Infraestructure.Proyectos
                 ? new List<FilaEjecucion>()
                 : await repositorio.LeerEjecuciones(filas.Select(f => f.Id).ToList()).ConfigureAwait(false);
             ILookup<int, FilaEjecucion> ejecucionesPorProyecto = ejecuciones.ToLookup(e => e.ProyectoId);
+            // Corte 2b: la concesión y lo cobrado (sin el script, vacío y todo como antes).
+            Tuple<List<FilaConcesion>, List<FilaCobroConcesion>> concesiones = await LeerConcesionesYCobros(filas.Select(f => f.Id).ToList()).ConfigureAwait(false);
             return filas.Select(f =>
             {
                 ProyectoDTO dto = CalculoCuentaExplotacionProyecto.Dto(f);
                 CalculoCuentaExplotacionProyecto.PonerTotales(dto, porProyecto[f.Id]);
                 ReglaEjecucionProyecto.PonerEjecucion(dto, f, ejecucionesPorProyecto[f.Id]);
+                FilaConcesion concesion = concesiones.Item1.FirstOrDefault(c => c.ProyectoId == f.Id);
+                ReglaConcesionProyecto.PonerConcesion(dto, concesion, concesiones.Item2);
                 return dto;
             }).ToList();
         }

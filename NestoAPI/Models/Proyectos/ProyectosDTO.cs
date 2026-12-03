@@ -50,6 +50,147 @@ namespace NestoAPI.Models.Proyectos
         public decimal ImporteReconocido { get; set; }
         /// <summary>Solo lectura: horas ejecutadas / horas totales en % (0-100, 2 decimales); null sin horas totales.</summary>
         public decimal? PorcentajeEjecutado { get; set; }
+
+        // Corte 2b (Carlos 03/12/26): la concesión. Todo solo lectura y null si no hay concesión registrada (o sin Scripts/Issue901c).
+        /// <summary>«2026/9543».</summary>
+        public string Expediente { get; set; }
+        public decimal? ImporteConcedido { get; set; }
+        public DateTime? FechaConcesion { get; set; }
+        /// <summary>Null también si está reservada sin asiento.</summary>
+        public int? AsientoConcesion { get; set; }
+        /// <summary>Concedido − ingreso reconocido (lo que queda en la 52200000 de este curso).</summary>
+        public decimal? PendienteEjecutar { get; set; }
+        /// <summary>Haber − Debe de la 47080001 con el expediente en el documento.</summary>
+        public decimal? Cobrado { get; set; }
+        /// <summary>Concedido − cobrado (lo que queda en la 47080001 de este curso).</summary>
+        public decimal? PendienteCobrar { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2b: cuerpo de POST api/Proyectos/{id}/Concesion.</summary>
+    public class PeticionConcesionProyectoDTO
+    {
+        /// <summary>Obligatorio: «2026/9543» (también vale «FCCC/2026/9543»).</summary>
+        public string Expediente { get; set; }
+        /// <summary>Obligatorio: la fecha del asiento (la de la resolución).</summary>
+        public DateTime? Fecha { get; set; }
+        /// <summary>Lo concedido; null = el presupuesto de ingresos del proyecto. Pasa a ser el presupuesto de ingresos.</summary>
+        public decimal? Importe { get; set; }
+        /// <summary>Null = no tocar las del proyecto.</summary>
+        public decimal? HorasTotales { get; set; }
+        /// <summary>Null = no tocar las del proyecto.</summary>
+        public int? SesionesTotales { get; set; }
+        /// <summary>Null = no tocar la del proyecto.</summary>
+        public DateTime? FechaDesde { get; set; }
+        /// <summary>Null = no tocar la del proyecto.</summary>
+        public DateTime? FechaHasta { get; set; }
+        /// <summary>«Nº Documento» del asiento; null = el del proyecto sin la «I» del certificado (IMPE0210 → MPE0210).</summary>
+        public string Curso { get; set; }
+        /// <summary>Null = «Subvención MPE0210 2026». Como mucho 50.</summary>
+        public string Concepto { get; set; }
+        /// <summary>Por defecto TRUE (también si llega null): calcula y devuelve el asiento sin escribir nada.</summary>
+        public bool? Ensayo { get; set; } = true;
+        /// <summary>Contabilizar aunque haya en la 47080001 una concesión a mano del mismo curso e importe sin proyecto. Null = no.</summary>
+        public bool? Confirmar { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2b: cuerpo de POST api/Proyectos/{id}/Concesion/Adoptar.</summary>
+    public class PeticionAdoptarConcesionDTO
+    {
+        /// <summary>Contabilidad.[Nº Orden] del apunte de la 47080001 al Debe contabilizado a mano.</summary>
+        public int NumeroOrdenApunte { get; set; }
+        /// <summary>«2026/9543».</summary>
+        public string Expediente { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2b: una línea del asiento (la que se haría en el ensayo y la que se ha hecho).</summary>
+    public class LineaAsientoProyectoDTO
+    {
+        public string Cuenta { get; set; }
+        public decimal Debe { get; set; }
+        public decimal Haber { get; set; }
+        public string Concepto { get; set; }
+        public string Documento { get; set; }
+        public DateTime Fecha { get; set; }
+        public string Delegacion { get; set; }
+        public string FormaVenta { get; set; }
+        public string Diario { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2b: respuesta de POST api/Proyectos/{id}/Concesion (y de …/Adoptar).</summary>
+    public class ResultadoConcesionProyectoDTO
+    {
+        public bool Ensayo { get; set; }
+        /// <summary>Ya estaba registrada igual: no se ha escrito ni contabilizado nada (repetir la petición no duplica el asiento).</summary>
+        public bool YaRegistrada { get; set; }
+        public int ProyectoId { get; set; }
+        public string Codigo { get; set; }
+        public string Expediente { get; set; }
+        public string Curso { get; set; }
+        public DateTime Fecha { get; set; }
+        public decimal Importe { get; set; }
+        public string Documento { get; set; }
+        public string Concepto { get; set; }
+        public string Delegacion { get; set; }
+        /// <summary>47080001.</summary>
+        public string CuentaDebe { get; set; }
+        /// <summary>52200000.</summary>
+        public string CuentaHaber { get; set; }
+        /// <summary>Las líneas del asiento (vacío al adoptar o si ya estaba registrada).</summary>
+        public List<LineaAsientoProyectoDTO> Lineas { get; set; } = new List<LineaAsientoProyectoDTO>();
+        /// <summary>El proyecto como queda.</summary>
+        public decimal? PresupuestoIngresos { get; set; }
+        public decimal? HorasTotales { get; set; }
+        public int? SesionesTotales { get; set; }
+        public DateTime FechaDesde { get; set; }
+        public DateTime? FechaHasta { get; set; }
+        /// <summary>Se cambian (o se cambiarían) datos del proyecto.</summary>
+        public bool CambiaProyecto { get; set; }
+        /// <summary>«Contabilizada» o «Adoptada».</summary>
+        public string Origen { get; set; }
+        /// <summary>Null en ensayo.</summary>
+        public int? Asiento { get; set; }
+        /// <summary>Null en ensayo.</summary>
+        public int? ConcesionId { get; set; }
+        public List<string> Avisos { get; set; } = new List<string>();
+        public string Mensaje { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2b: un cobro (o devolución, en negativo) del expediente en la 47080001.</summary>
+    public class CobroConcesionDTO
+    {
+        public DateTime Fecha { get; set; }
+        public decimal Importe { get; set; }
+        public string Concepto { get; set; }
+        public int? Asiento { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2b: GET api/Proyectos/{id}/Concesion.</summary>
+    public class ConcesionProyectoDTO
+    {
+        public int ProyectoId { get; set; }
+        public string Codigo { get; set; }
+        /// <summary>False: el proyecto no tiene concesión registrada (el resto de datos de la concesión, null).</summary>
+        public bool Registrada { get; set; }
+        public int? Id { get; set; }
+        public string Expediente { get; set; }
+        public string Curso { get; set; }
+        public DateTime? Fecha { get; set; }
+        public decimal? Importe { get; set; }
+        public string Documento { get; set; }
+        public string Concepto { get; set; }
+        public int? Asiento { get; set; }
+        public string Origen { get; set; }
+        public string Usuario { get; set; }
+        public DateTime? FechaAlta { get; set; }
+        public string CuentaDeuda { get; set; }
+        public string CuentaSubvencionPendiente { get; set; }
+        public decimal? PresupuestoIngresos { get; set; }
+        public decimal ImporteReconocido { get; set; }
+        public decimal? PendienteEjecutar { get; set; }
+        public decimal? Cobrado { get; set; }
+        public decimal? PendienteCobrar { get; set; }
+        public List<CobroConcesionDTO> Cobros { get; set; } = new List<CobroConcesionDTO>();
+        public List<string> Avisos { get; set; } = new List<string>();
     }
 
     /// <summary>NestoAPI#901 corte 2a: una ejecución (horas de un periodo y su ingreso reconocido).</summary>

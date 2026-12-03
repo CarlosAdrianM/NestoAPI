@@ -229,6 +229,55 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
+        public async Task Concesion_Permisos403_ClienteTienda403_SinScript503()
+        {
+            FilaProyecto p = repositorio.Proyecto("IMPE0210-9547", producto: "IMPE0210");
+            ProyectosController almacen = Controlador("Almacén");
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.GetConcesion(p.Id)));
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.PostConcesion(p.Id, new PeticionConcesionProyectoDTO())));
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.PostAdoptarConcesion(p.Id, new PeticionAdoptarConcesionDTO())));
+            var identidad = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "cliente@x.es"), new Claim("cliente", "15191"), new Claim(ClaimTypes.Role, "Dirección") }, "Bearer");
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await Controlador(new ClaimsPrincipal(identidad)).PostConcesion(p.Id, new PeticionConcesionProyectoDTO())));
+
+            repositorio.HayConcesiones = false;
+            IHttpActionResult sin = await Controlador("Administración").PostConcesion(p.Id, new PeticionConcesionProyectoDTO { Expediente = "2026/9547" });
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, Estado(sin));
+            RespuestaErrorProyectoDTO cuerpo = Cuerpo<RespuestaErrorProyectoDTO>(sin);
+            Assert.AreEqual("SIN_TABLA", cuerpo.Codigo);
+            StringAssert.Contains(cuerpo.Message, "Issue901c_ProyectosConcesiones.sql");
+            Assert.AreEqual(HttpStatusCode.OK, Estado(await Controlador("Administración").GetProyecto(p.Id)));
+        }
+
+        [TestMethod]
+        public async Task Concesion_Ensayo200_Validaciones400_Repetida409_404()
+        {
+            FilaProyecto p = repositorio.Proyecto("IMPE0210-9547", producto: "IMPE0210");
+            ProyectosController c = Controlador("Administración");
+            var peticion = new PeticionConcesionProyectoDTO { Expediente = "2026/9547", Fecha = new DateTime(2026, 11, 20), Importe = 81315M, HorasTotales = 650 };
+
+            IHttpActionResult ensayo = await c.PostConcesion(p.Id, peticion);
+            Assert.AreEqual(HttpStatusCode.OK, Estado(ensayo));
+            ResultadoConcesionProyectoDTO r = Cuerpo<ResultadoConcesionProyectoDTO>(ensayo);
+            Assert.IsTrue(r.Ensayo);
+            Assert.AreEqual("47080001", r.CuentaDebe);
+            Assert.AreEqual("52200000", r.CuentaHaber);
+            Assert.AreEqual(2, r.Lineas.Count);
+
+            IHttpActionResult sinExpediente = await c.PostConcesion(p.Id, new PeticionConcesionProyectoDTO { Fecha = new DateTime(2026, 11, 20), Importe = 1 });
+            Assert.AreEqual(HttpStatusCode.BadRequest, Estado(sinExpediente));
+            Assert.AreEqual("EXPEDIENTE_NO_VALIDO", Cuerpo<RespuestaErrorProyectoDTO>(sinExpediente).Codigo);
+
+            repositorio.Concesiones.Add(new FilaConcesion { Id = 1, ProyectoId = p.Id, Empresa = "1", Expediente = "2026/9547", Importe = 80000M, Asiento = 1 });
+            IHttpActionResult otra = await c.PostConcesion(p.Id, peticion);
+            Assert.AreEqual(HttpStatusCode.Conflict, Estado(otra));
+            Assert.AreEqual("CONCESION_YA_REGISTRADA", Cuerpo<RespuestaErrorProyectoDTO>(otra).Codigo);
+
+            Assert.AreEqual(HttpStatusCode.OK, Estado(await c.GetConcesion(p.Id)));
+            Assert.AreEqual(HttpStatusCode.NotFound, Estado(await c.GetConcesion(99)));
+            Assert.AreEqual(HttpStatusCode.NotFound, Estado(await c.PostConcesion(99, peticion)));
+        }
+
+        [TestMethod]
         public async Task Comparativa_SinNada400()
         {
             Assert.AreEqual(HttpStatusCode.BadRequest, Estado(await Controlador("Dirección").GetComparativa()));

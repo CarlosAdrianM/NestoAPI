@@ -212,6 +212,49 @@ Related files:
 - SIN anular ni borrar ejecuciones en este corte: una equivocada se corrige con un contraasiento a mano (y quitando su fila de
   dbo.ProyectosEjecuciones). Una fila sin asiento que se queda así (caída entre 1 y 3) cuenta como ejecutada y sale en los avisos.
 
+### Proyectos: la concesión de un curso subvencionado, datos iniciales y asiento 47080001/52200000 (corte 2b, Carlos 03/12/26)
+- Carlos: «No tengo claro qué cuentas tienen que imputarse siempre, de momento lo dejamos [el control "sin imputar"]. Sí necesito poder meter los
+  datos iniciales en la 522, en la del grupo 4, etc. cuando nos conceden un nuevo curso». Hasta ahora la concesión se metía a mano.
+- EL ASIENTO, calcado de las concesiones de 2026 hechas a mano (las que ya lee el cuadre de banco): **47080001 al DEBE / 52200000 al HABER** por lo
+  concedido, «Nº Documento» = CÓDIGO DEL CURSO (MPE0210), NO el expediente: `ReglaPagoSubvencionCurso.EsConcesion` reconoce la concesión precisamente
+  porque su documento no es un expediente (el expediente va en el documento de los COBROS, 47080001 al Haber). Concepto por defecto «Subvención MPE0210
+  2026» (año del expediente; las de 2026 añadían «Compromiso contratación»: se puede mandar en `Concepto`). Delegación la del proyecto o ALC, forma de
+  venta VAR, diario `_CobrosTPV`, usuario del token, por `IContabilidadService.CrearLineasYContabilizarDiario` (el mismo camino y la misma línea,
+  `ReglaEjecucionProyecto.LineaAsiento`, que las ejecuciones). Curso por defecto: el producto o el código hasta el guion SIN la «I» del certificado
+  del SEPE (IMPE0210 → MPE0210, como las tres de 2026; avisa); tiene que ser letras + cifras o 400 CURSO_NO_VALIDO. Test que lo ata: la concesión que
+  deja la API la reconoce `ReglaPagoSubvencionCurso.Decidir` en el primer pago (25 %).
+- Así: concedido − ingreso reconocido = lo que queda en la 52200000 del curso (`PendienteEjecutar`) y concedido − cobrado (Haber − Debe de la
+  47080001 con el expediente en el documento) = lo que queda en la 47080001 (`PendienteCobrar`).
+- LA REGLA (pura) `ReglaConcesionProyecto` (`Infraestructure/Proyectos/ReglaConcesionProyecto.cs`): proyecto `CursoSEPE` (409 NO_ES_CURSO_SUBVENCIONADO)
+  abierto (409 PROYECTO_CERRADO); expediente «AAAA/NNNN» ≤ 10 (también «FCCC/2026/9543…»; 400 EXPEDIENTE_NO_VALIDO) que no sea de otro proyecto (409
+  EXPEDIENTE_REPETIDO); importe = el pedido o el presupuesto de ingresos, > 0 y 2 decimales (400 IMPORTE_NO_POSITIVO); fecha (la de la resolución)
+  obligatoria y no más de 7 días después de hoy (400 FECHA_FUTURA); horas y sesiones > 0; fin ≥ inicio. Lo concedido PASA A SER el presupuesto de
+  ingresos, y horas, sesiones y fechas se ponen en el proyecto si llegan (null = no tocar); con ejecuciones, ni importe ni horas cambian (409
+  PROYECTO_CON_EJECUCIONES). Una concesión por proyecto: IDÉNTICA (mismo expediente e importe) → 200 con `YaRegistrada` y sin escribir ni contabilizar
+  (idempotente); distinta → 409 CONCESION_YA_REGISTRADA; reservada sin asiento → 409 CONCESION_A_MEDIAS. Si en la 47080001 hay una concesión A MANO
+  (al Debe, con el curso en el documento) del mismo curso e importe, desde el 1 de enero del año anterior, que no está en ningún proyecto → 409
+  CONCESION_A_MANO con su nº de orden (lo normal es ADOPTARLA) salvo `Confirmar` (también en ensayo). Avisos: el presupuesto cambia, sin horas
+  totales, fecha de otro año que el expediente, código del proyecto que termina en otro número de expediente, el documento sin la «I».
+- `Scripts/Issue901c_ProyectosConcesiones.sql`: `dbo.ProyectosConcesiones` (una por proyecto; expediente único por empresa; Asiento NULL = reservada;
+  Origen Contabilizada/Adoptada; un apunte de la 47080001 en una sola). Sin él: lo nuevo da 503 SIN_TABLA y lo demás igual. NO rellena nada: las
+  cuatro de 2026 se ADOPTAN.
+- `GET api/Proyectos/{id}/Concesion` → `ConcesionProyectoDTO` (Registrada, Expediente, Curso, Fecha, Importe, Asiento, Origen, ImporteReconocido,
+  PendienteEjecutar, Cobros [{Fecha, Importe, Concepto, Asiento}], Cobrado, PendienteCobrar, Avisos). `POST api/Proyectos/{id}/Concesion` { Expediente,
+  Fecha, Importe?, HorasTotales?, SesionesTotales?, FechaDesde?, FechaHasta?, Curso?, Concepto?, Ensayo (por defecto y con null, TRUE), Confirmar? } →
+  `ResultadoConcesionProyectoDTO` con las `Lineas` del asiento (en ensayo, las que haría). `POST …/Concesion/Adoptar` { NumeroOrdenApunte, Expediente }:
+  registra la concesión hecha a mano sin contabilizar ni tocar el proyecto (404 APUNTE_NO_EXISTE, 400 CUENTA_NO_ES_CONCESION / APUNTE_NO_ES_CONCESION,
+  409 APUNTE_YA_ADOPTADO; repetida → YaRegistrada). Permisos de `ProyectosController`. `ProyectoDTO` (aditivo, solo lectura, null sin concesión):
+  Expediente, ImporteConcedido, FechaConcesion, AsientoConcesion, PendienteEjecutar, Cobrado, PendienteCobrar (lista y detalle; los cobros, una
+  consulta por empresa con concesiones).
+- Pasos como las ejecuciones (sin TransactionScope): 1) reservar con el `sp_getapplock` «ProyectoEjecucion:{id}» (el mismo: concesión y horas del
+  mismo proyecto no se cruzan), proyecto con UPDLOCK y concesiones de la empresa con HOLDLOCK; cambia el proyecto (rastro «Proyecto») e inserta la
+  concesión sin asiento (rastro «ProyectoConcesion»); 2) contabilizar; si falla, se borra la reserva y 409 CONTABILIZACION_FALLIDA (los datos del
+  proyecto se quedan, y lo dice); 3) completar con el asiento y el nº de orden del apunte de la 47080001 (si falla: ELMAH y aviso «NO lo vuelva a
+  contabilizar»). Sin imputación (la 4708 y la 522 no son 6/7). Sin anular: una concesión equivocada, contraasiento a mano y quitar su fila.
+- Medición nocturna: consulta «m» de `CatalogoMedicionConsultas` (la 47080001 al Debe desde el 1 de enero del año anterior y los cobros del último
+  expediente). Abierto (preguntas a Carlos): si todas llevan «Compromiso contratación»; si alguna concesión se parte en anualidades o va a otra
+  cuenta del grupo 4 (hoy, una sola 47080001); si la delegación de la concesión es la del curso (ALC).
+
 ### Cuenta de explotación por sedes: una sola consulta (Carlos 01/12/26)
 - `NestoAPI/Infraestructure/Informes/CuentaExplotacionSedes.sql` (antes `Scripts/Consulta_CuentaExplotacionSedes.sql`, que queda como nota; solo
   lectura, tablas temporales; Carlos la lanza en SSMS y pega la rejilla 1 en su Excel). Sustituye a las

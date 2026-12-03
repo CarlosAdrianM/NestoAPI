@@ -424,37 +424,39 @@ namespace NestoAPI.Infraestructure.Proyectos
         // ---------------------------------------------------------------- El asiento
 
         /// <summary>Las dos líneas del asiento, calcando el de octubre: 52200000 al Debe y 74000005 al Haber.</summary>
-        public static List<PreContabilidad> Lineas(FilaEjecucion ejecucion, string delegacion, string usuario, DateTime ahora)
+        public static List<PreContabilidad> Lineas(FilaEjecucion ejecucion, string delegacion, string usuario, DateTime ahora) => new List<PreContabilidad>
         {
-            string usuarioContable = Cortar(string.IsNullOrWhiteSpace(usuario) ? "NestoAPI" : usuario.Trim(), LONGITUD_USUARIO_CONTABILIDAD);
-            PreContabilidad Linea(string cuenta, decimal debe, decimal haber) => new PreContabilidad
+            LineaAsiento(ejecucion.Empresa, CUENTA_CONTRAPARTIDA_SUBVENCION, ejecucion.Importe, 0, ejecucion.Concepto, ejecucion.Documento, ejecucion.Fecha, delegacion, usuario, ahora),
+            LineaAsiento(ejecucion.Empresa, CUENTA_INGRESO_SUBVENCION, 0, ejecucion.Importe, ejecucion.Concepto, ejecucion.Documento, ejecucion.Fecha, delegacion, usuario, ahora)
+        };
+
+        /// <summary>
+        /// UNA línea de un asiento de subvenciones de proyectos (la usan las ejecuciones y la concesión, NestoAPI#901): cuenta contable,
+        /// tipo de apunte 0, diario <see cref="DIARIO"/>, forma de venta VAR, sin departamento ni centro de coste, usuario del token.
+        /// </summary>
+        public static PreContabilidad LineaAsiento(string empresa, string cuenta, decimal debe, decimal haber, string concepto, string documento,
+            DateTime fecha, string delegacion, string usuario, DateTime ahora) => new PreContabilidad
             {
-                Empresa = ejecucion.Empresa?.Trim(),
+                Empresa = empresa?.Trim(),
                 Nº_Cuenta = cuenta,
                 TipoCuenta = Constantes.Contabilidad.TiposCuenta.CUENTA_CONTABLE,
                 TipoApunte = Constantes.TiposExtractoCliente.SIN_ESPECIFICAR,
                 Debe = debe,
                 Haber = haber,
-                Concepto = Cortar(ejecucion.Concepto, LONGITUD_CONCEPTO),
-                Nº_Documento = Cortar(ejecucion.Documento, LONGITUD_DOCUMENTO),
+                Concepto = Cortar(concepto, LONGITUD_CONCEPTO),
+                Nº_Documento = Cortar(documento, LONGITUD_DOCUMENTO),
                 Diario = DIARIO,
-                Fecha = ejecucion.Fecha.Date,
-                FechaVto = ejecucion.Fecha.Date,
+                Fecha = fecha.Date,
+                FechaVto = fecha.Date,
                 Asiento = 1,
                 Asiento_Automático = true,
                 Delegación = delegacion,
                 FormaVenta = FORMA_VENTA,
                 Departamento = null,
                 CentroCoste = null,
-                Usuario = usuarioContable,
+                Usuario = Cortar(string.IsNullOrWhiteSpace(usuario) ? "NestoAPI" : usuario.Trim(), LONGITUD_USUARIO_CONTABILIDAD),
                 Fecha_Modificación = ahora
             };
-            return new List<PreContabilidad>
-            {
-                Linea(CUENTA_CONTRAPARTIDA_SUBVENCION, ejecucion.Importe, 0),
-                Linea(CUENTA_INGRESO_SUBVENCION, 0, ejecucion.Importe)
-            };
-        }
 
         /// <summary>El comentario de la imputación del apunte de ingreso al proyecto.</summary>
         public static string ComentarioImputacion(FilaEjecucion e) =>

@@ -102,6 +102,28 @@ namespace NestoAPI.Infraestructure.Proyectos
         Task BorrarReservaEjecucion(int ejecucionId, string motivo, string usuario);
         /// <summary>Pone el asiento a la reserva y busca su apunte de la 74000005 (devuelve su nº de orden, o null si no lo encuentra).</summary>
         Task<int?> CompletarEjecucion(int ejecucionId, int asiento, string usuario);
+
+        // ---- Corte 2b: concesión (Scripts/Issue901c_ProyectosConcesiones.sql)
+
+        /// <summary>Está dbo.ProyectosConcesiones (y lo del corte 2a).</summary>
+        Task<bool> ConcesionesExisten();
+        /// <summary>Las concesiones de esos proyectos (vacío sin el script).</summary>
+        Task<List<FilaConcesion>> LeerConcesiones(IList<int> ids);
+        /// <summary>Los apuntes de la 47080001 con esos expedientes en el documento (los cobros).</summary>
+        Task<List<FilaCobroConcesion>> LeerCobrosConcesion(string empresa, IList<string> expedientes);
+        /// <summary>Para el ensayo, sin bloquear: proyecto, ejecuciones, concesiones de la empresa y apuntes de la 47080001 al Debe desde <paramref name="desdeApuntes"/>.</summary>
+        Task<ContextoConcesion> LeerContextoConcesion(int proyectoId, DateTime desdeApuntes);
+        /// <summary>
+        /// Con sp_getapplock «ProyectoEjecucion:{id}» (el mismo de las ejecuciones) en una transacción: lee el contexto (proyecto con UPDLOCK),
+        /// decide y, si procede, cambia el proyecto e INSERTA la concesión sin asiento (la reserva) con su rastro.
+        /// </summary>
+        Task<DecisionConcesion> ReservarConcesion(int proyectoId, DateTime desdeApuntes, Func<ContextoConcesion, DecisionConcesion> decidir, string usuario);
+        /// <summary>Como <see cref="ReservarConcesion"/>, leyendo además el apunte; inserta la concesión adoptada (con su asiento) y no toca el proyecto.</summary>
+        Task<DecisionConcesion> AdoptarConcesion(int proyectoId, int numeroOrden, Func<ContextoConcesion, DecisionConcesion> decidir, string usuario);
+        /// <summary>Borra una reserva sin asiento (la contabilización ha fallado), con su rastro.</summary>
+        Task BorrarReservaConcesion(int concesionId, string motivo, string usuario);
+        /// <summary>Pone el asiento a la reserva y busca su apunte de la 47080001 al Debe (devuelve su nº de orden, o null si no lo encuentra).</summary>
+        Task<int?> CompletarConcesion(int concesionId, int asiento, string usuario);
     }
 
     /// <summary>NestoAPI#901 corte 2a: otra persona está contabilizando horas del mismo proyecto a la vez.</summary>
@@ -110,7 +132,7 @@ namespace NestoAPI.Infraestructure.Proyectos
         public ProyectoOcupadoException(int proyectoId) : base($"Otra persona está contabilizando horas del proyecto {proyectoId} ahora mismo: vuelva a intentarlo en unos segundos.") { }
     }
 
-    public class RepositorioProyectos : IRepositorioProyectos
+    public partial class RepositorioProyectos : IRepositorioProyectos
     {
         private const string NOMBRE_APLICACION = "NestoAPI Proyectos";
         internal const string TABLA_RASTRO_PROYECTO = "Proyecto";
