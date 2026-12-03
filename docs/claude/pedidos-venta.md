@@ -671,3 +671,36 @@ CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02
 - Otros bloqueos de #590 (mismo patrón, `Scripts/Issue590_*_BloqueoNestoViejo.sql`): QuitarPicking, Inventario, DireccionesClientes,
   VendedorClientes, PlazosPagoPedido, FormaPagoYCccPedido, LineasOtroAlmacen (también sobre LinPedidoVta: UPDATE/DELETE de las tiendas en
   líneas de otro almacén), Facturas; el fin de mes, en `Issue898_FinDeMesNestoViejo_y_POEntera.sql` (facturacion-contabilidad.md).
+
+## Regalo de bienvenida en el primer pedido de cada cliente (NestoAPI#912, Carlos 03/12/26)
+- Es una PROPUESTA, no una línea que añada la API: Nesto (plantilla de venta y pedido nuevo) y NestoApp (plantilla) la leen de UN sitio,
+  `GET api/PedidosVenta/RegaloPrimerPedido?empresa&cliente&contacto&almacen&pedido` (`PedidosVentaRegaloPrimerPedidoController`, `[Authorize]`,
+  cerrado a clientes de la tienda; solo lectura), y pintan la línea; el vendedor la ve y puede quitarla, y si la quita no vuelve sola en ese
+  pedido (lo lleva el cliente: pregunta una vez). Ni el POST/PUT, ni la tienda online, ni la app de clientes ni Amazon la añaden.
+  200 `RegaloPrimerPedidoDTO` {Producto, Texto (nombre), Cantidad 1, Precio (PVP de ficha), Descuento 1 (tanto por uno, el descuento de
+  producto que el motor ya da a las MMP), AplicarDescuento true, Iva, Familia, Grupo, Subgrupo, Motivo «Regalo de bienvenida por su primer
+  pedido», Almacen, Disponible, HayStock, AvisoStock} o 204. `contacto` no cambia nada (cuenta el cliente entero); `almacen` opcional, solo
+  para el stock (sin él, todas las sedes); `pedido` opcional al modificar uno guardado (cuentan solo los anteriores a él).
+- No va como una «sugerencia de oferta» más (`POST …/OfertasSugeridas`): esas se recalculan con cada cambio del pedido (volvería tras quitarla,
+  contra la decisión de Carlos), dependen de su interruptor y de la caché por huella, y se apoyan en que el pedido ya tenga líneas.
+- Producto por DATO: ParametrosUsuario empresa 1 «(defecto)» `PedidoVenta.ProductoBienvenida` (`RegaloPrimerPedido.CLAVE`, caché 60 s); vacío o
+  sin fila = APAGADO. `Scripts/Issue912_ProductoBienvenida.sql` crea la fila vacía; Carlos la enciende con «39322» (PLANNING NV, MMP, PVP 4 €).
+  Producto nulo, sin ficha o con Estado null → no se propone (`ReglaRegaloPrimerPedido.EsVendible`).
+- «Primer pedido» (`RegaloPrimerPedido.EsPrimerPedido`): el cliente, con CUALQUIERA de sus contactos y con sus fichas equivalentes
+  (`ClientesEquivalentes.Todas`, #876), no tiene ninguna línea con TipoLinea 1 y Estado >= -1 en la empresa ni en la espejo (3); con `pedido`
+  > 0, solo las de pedidos con número menor. UNA consulta (`RepositorioRegaloPrimerPedidoSql.Sql`: TOP (1), NOLOCK, por Empresa + Nº Cliente con
+  parámetros char(10), sin ORDER BY: corta en la primera línea), fuera de la transacción de quien guarda. Si falla: «no es el primero» + ELMAH.
+- Validación (lo de verdad exacto): `RegaloPrimerPedido.Exencion` = UNA unidad si el pedido lleva el producto de bienvenida DE REGALO (línea de
+  producto a base 0 sin oferta, `ValidadorRegaloSinStock.EsRegalo`) y es el primer pedido (caché de 10 s solo para no repetir la consulta en la
+  misma validación; el GET no la usa). `ValidadorMuestrasYMaterialPromocional` resta esa unidad del importe (si la ficha es COS/MMP) y de las 10
+  unidades; `ValidadorRegaloPrimerPedido` (aceptación, segundo de la lista: el último da el motivo cuando nadie acepta) acepta el producto solo
+  si va exactamente UNA unidad de regalo (vale aunque la ficha no sea cosmética). Dos unidades: la segunda cuenta como siempre. Un pedido
+  posterior: cuenta entero. Sin parámetro, ni una consulta (solo se mira si el pedido lleva algún regalo).
+- Stock: se propone igual sin stock, con `HayStock` false y `AvisoStock`. OJO: el validador DURO de regalos sin stock (`ValidadorRegaloSinStock`,
+  #529) NO se ha tocado: si al guardar no hay planning donde tiene que salir (su almacén en «Según vaya entrando»; todas las sedes en los demás
+  modos; Algete si es muestra de un pedido por ruta, #649), el guardado da 400 «No se puede regalar el producto 39322: no hay stock…» y el
+  vendedor lo quita. Si se guarda con stock y luego falta en el picking, es una MUESTRA (MMP): al terminar el picking se quita del pedido
+  (`GestorMuestrasSinStock`, «Faltas al terminar el picking»), sin dejar pendiente, si sale algo más que muestras. En un pedido de tienda
+  (REI/ALC) la regla de «Muestras o regalos sin stock» solo quita las que frena `ValidadorMaterialPromocional`, no las del validador duro.
+- Tests: `RegaloPrimerPedidoTests` (5 % justo con el planning, segundo pedido, dos unidades, apagado, ficha no cosmética, equivalentes,
+  nulo, sin stock, 204/200/400).

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Web;
+using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosVenta;
 
@@ -45,9 +46,13 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 // Solo cuentan las unidades sueltas: las que cubre una oferta combinada (incluida 1
                 // talla del grupo de alternativas) no gastan el 5 % reservado a las muestras sueltas.
                 int unidadesCubiertas = ValidadorOfertasCombinadas.UnidadesCubiertas(pedido, numeroProducto, servicio);
-                int maximoUnidades = pedido.Lineas.Where(l => l.Producto == numeroProducto).Sum(l => l.Cantidad) - unidadesCubiertas;
+                // NestoAPI#912: la unidad del regalo de bienvenida del primer pedido tampoco gasta el 5 % (ni las 10 unidades)
+                (string productoBienvenida, int unidadesBienvenida) = RegaloPrimerPedido.Exencion(pedido);
+                int exentasPropias = MismoProducto(productoBienvenida, numeroProducto) ? unidadesBienvenida : 0;
+                int maximoUnidades = pedido.Lineas.Where(l => l.Producto == numeroProducto).Sum(l => l.Cantidad) - unidadesCubiertas - exentasPropias;
 
-                var importeMuestras = CalcularImporteMuestrasNoJustificadas(pedido, numeroProducto, servicio);
+                var importeMuestras = CalcularImporteMuestrasNoJustificadas(pedido, numeroProducto, servicio)
+                    - ImporteBienvenidaExento(productoBienvenida, unidadesBienvenida, servicio);
 
                 if (importeMuestras <= baseImponiblePedido * PORCENTAJE_MAXIMO_MUESTRAS && maximoUnidades <= UNIDADES_MAXIMO_MUESTRAS)
                 {
@@ -155,10 +160,32 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             return importeTotal - importeJustificadas - coberturaPropia;
         }
 
+        private static bool MismoProducto(string a, string b)
+            => !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// NestoAPI#912: lo que el regalo de bienvenida exento suma en el importe de muestras (PVP × unidades exentas), solo si su ficha
+        /// es cosmética MMP (las únicas que entran en <see cref="IServicioPrecios.CalcularImporteGrupo"/>); si no, 0.
+        /// </summary>
+        private static decimal ImporteBienvenidaExento(string productoBienvenida, int unidades, IServicioPrecios servicio)
+        {
+            if (unidades <= 0 || string.IsNullOrWhiteSpace(productoBienvenida))
+            {
+                return 0;
+            }
+            Producto ficha = servicio.BuscarProducto(productoBienvenida.Trim());
+            return ficha != null && ficha.Grupo?.Trim() == Constantes.Productos.GRUPO_COSMETICA
+                && ficha.SubGrupo?.Trim() == Constantes.Productos.SUBGRUPO_MUESTRAS
+                ? (ficha.PVP ?? 0) * unidades
+                : 0;
+        }
+
         /// <summary>
         /// ¿Hay algún validador de aceptación DISTINTO de éste que justifique el producto a ese precio?
         /// (típicamente una oferta combinada cuyo regalo es la muestra). Se excluye a sí mismo para no
         /// recursar. Si la lista aún no se ha cargado, devuelve false (comportamiento original).
+        /// NestoAPI#912: tampoco cuenta el del regalo de bienvenida, que se descuenta aparte por unidades
+        /// (<see cref="ImporteBienvenidaExento"/>): si no, se restaría dos veces.
         /// </summary>
         private bool OtroValidadorDeAceptacionLaJustifica(PedidoVentaDTO pedido, string producto, IServicioPrecios servicio)
         {
@@ -168,7 +195,7 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             }
 
             return GestorPrecios.listaValidadoresAceptacion
-                .Where(v => !(v is ValidadorMuestrasYMaterialPromocional))
+                .Where(v => !(v is ValidadorMuestrasYMaterialPromocional) && !(v is ValidadorRegaloPrimerPedido))
                 .Any(v => v.EsPedidoValido(pedido, producto, servicio).ValidacionSuperada);
         }
 

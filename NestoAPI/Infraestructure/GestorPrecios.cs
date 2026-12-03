@@ -413,6 +413,9 @@ namespace NestoAPI.Infraestructure
                     // NestoAPI#613: la línea del cupón (sus reglas son duras, fuera del pipeline). La primera: el motivo del
                     // rechazo que se enseña si nadie acepta es el del último.
                     new ValidadorCupon(),
+                    // NestoAPI#912: una unidad del regalo de bienvenida en el primer pedido del cliente. No va la última: si nadie
+                    // acepta, el motivo que se enseña es el del último de la lista.
+                    new ValidadorRegaloPrimerPedido(),
                     new ValidadorOfertasCombinadas(),
                     new ValidadorOfertasEscalonadas(),
                     new ValidadorMuestrasYMaterialPromocional(),

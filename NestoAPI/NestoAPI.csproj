@@ -780,6 +780,7 @@
     <Compile Include="Controllers\PedidosVentaTransferenciaController.cs" />
     <Compile Include="Controllers\PedidosVentaSolicitudesController.cs" />
     <Compile Include="Controllers\PedidosVentaCondicionesCampanaController.cs" />
+    <Compile Include="Controllers\PedidosVentaRegaloPrimerPedidoController.cs" />
     <Compile Include="Controllers\EnvioDocumentosCorreoController.cs" />
     <Compile Include="Controllers\DocumentosController.cs" />
     <Compile Include="Controllers\PedidosVentaPromesaRiesgoController.cs" />
@@ -1960,6 +1961,8 @@
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertaSinBeneficio.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorFamiliasIncompatibles.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorRegaloSinStock.cs" />
+    <Compile Include="Infraestructure\ValidadoresPedido\ValidadorRegaloPrimerPedido.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\RegaloPrimerPedido.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorMuestrasYMaterialPromocional.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasCombinadas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasEscalonadas.cs" />
