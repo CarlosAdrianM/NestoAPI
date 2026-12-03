@@ -610,6 +610,12 @@ namespace NestoAPI.Infraestructure.Agencias
         Task<List<EnvioDevueltoDTO>> LeerDevueltosAsync(string empresa, int? pedido = null, bool soloVuelven = false);
         /// <summary>Sugerencia 1552: los incidentados de la empresa con su marca «vuelve» y lo apuntado para cuando llegue. Null sin la tabla de #699.</summary>
         Task<List<EnvioDevueltoDTO>> LeerIncidentadosConDecisionAsync(string empresa);
+        /// <summary>
+        /// Carlos 03/12/26 (NestoApp 2.30.0, seis «Reenviar» de David en un minuto): ¿es un INCIDENTADO sin la devolución a origen solicitada
+        /// y cuya caja no ha vuelto (<see cref="ReglasVuelve.DevolucionSinSolicitar"/>)? False si no existe, si no es incidentado o sin el
+        /// script de «vuelve» (nadie podría marcarlo: como antes).
+        /// </summary>
+        Task<bool> DevolucionSinSolicitarAsync(int envio);
     }
 
     /// <summary>
@@ -913,6 +919,22 @@ namespace NestoAPI.Infraestructure.Agencias
                 Decision = DecisionesReenvio.ABONAR,
                 Mensaje = "Marcado para abonar: hágalo con Copiar factura (abono + rehacer si hiciera falta)."
             });
+        }
+
+        public async Task<bool> DevolucionSinSolicitarAsync(int envio)
+        {
+            if (vuelven == null || !vuelven.TablaDisponible())
+            {
+                return false;
+            }
+            EnviosAgencia origen = await datos.LeerEnvioAsync(envio);
+            if (origen == null || origen.Estado != Constantes.Agencias.ESTADO_INCIDENTADO)
+            {
+                return false;
+            }
+            bool vuelve = await vuelven.LeerAsync(envio) != null;
+            bool haVueltoYa = haVuelto != null && haVuelto.TablaDisponible() && await haVuelto.LeerAsync(envio) != null;
+            return ReglasVuelve.DevolucionSinSolicitar(origen.Estado, vuelve, haVueltoYa);
         }
 
         public async Task<List<EnvioDevueltoDTO>> LeerDevueltosAsync(string empresa, int? pedido = null, bool soloVuelven = false)

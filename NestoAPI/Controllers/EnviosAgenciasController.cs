@@ -2800,7 +2800,7 @@ namespace NestoAPI.Controllers
         /// 400 si falta el script de la tabla. Sugerencia 1356 (19/11/26): con <paramref name="pedido"/>, solo los de ese pedido (la
         /// pestaña Entrega del pedido en Nesto); sin él, como siempre. Sugerencia 1552 (02/12/26): con <paramref name="soloVuelven"/>,
         /// solo los devueltos y los incidentados marcados «vuelve» (o cuya caja ya ha vuelto) (<see cref="ReglasVuelve.SaleEnDevueltos(EnvioDevueltoDTO)"/>);
-        /// sin el script Issue1552 se ignora. Sin él (false), como siempre.
+        /// sin el script Issue1552 se ignora. Desde el 03/12/26 (NestoApp 2.30.0) ese filtro se aplica SIEMPRE: el parámetro ya no cambia nada.
         /// </summary>
         [HttpGet]
         [Route("api/EnviosAgencias/Devueltos")]
@@ -2815,7 +2815,10 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest("Indique la empresa.");
             }
-            List<EnvioDevueltoDTO> envios = await ServicioReenvios.LeerDevueltosAsync(empresa.Trim(), pedido, soloVuelven);
+            // Carlos 03/12/26: SIEMPRE solo lo que vuelve (ReglasVuelve.SaleEnDevueltos), venga o no «soloVuelven». NestoApp 2.30.0 y la
+            // pestaña Entrega del pedido en Nesto lo pedían sin él y ofrecían al vendedor incidentados que nadie había pedido devolver;
+            // los incidentados sin marcar tienen su propia lista (Incidentados/Decisiones). El parámetro se acepta por compatibilidad.
+            List<EnvioDevueltoDTO> envios = await ServicioReenvios.LeerDevueltosAsync(empresa.Trim(), pedido, soloVuelven: true);
             if (envios == null)
             {
                 return BadRequest(ServicioReenviosEnvio.MENSAJE_SIN_TABLA);
@@ -2940,6 +2943,10 @@ namespace NestoAPI.Controllers
             {
                 return prohibido;
             }
+            if (await DevolucionSinSolicitar(id) is IHttpActionResult sinSolicitar)
+            {
+                return sinSolicitar;
+            }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
             return RespuestaReenvio(await ServicioReenvios.ReenviarAsync(id, datos, usuario));
         }
@@ -2961,6 +2968,10 @@ namespace NestoAPI.Controllers
             if (await SinPermisoParaDecidirDevuelto(id) is IHttpActionResult prohibido)
             {
                 return prohibido;
+            }
+            if (await DevolucionSinSolicitar(id) is IHttpActionResult sinSolicitar)
+            {
+                return sinSolicitar;
             }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
             return RespuestaReenvio(await ServicioReenvios.AbonarAsync(id, usuario));
@@ -3184,6 +3195,24 @@ namespace NestoAPI.Controllers
             return PermisosDevueltos.PuedeDecidir(User, comerciales)
                 ? null
                 : Content(HttpStatusCode.Forbidden, new { Message = mensaje });
+        }
+
+        /// <summary>
+        /// Carlos 03/12/26: un incidentado sin la devolución a origen solicitada (y cuya caja no ha vuelto) no lo decide quien solo tiene
+        /// permiso por ser el vendedor o haber hecho el pedido: 409 DEVOLUCION_NO_SOLICITADA (<see cref="ReglasVuelve.DevolucionSinSolicitar"/>).
+        /// Logística (Administración), Almacén, Dirección e Informática siguen pudiendo apuntar la decisión anticipada. Null si puede seguir.
+        /// </summary>
+        private async Task<IHttpActionResult> DevolucionSinSolicitar(int id)
+        {
+            if (PermisosDevueltos.EsDeLosGruposQueDeciden(User) || !await ServicioReenvios.DevolucionSinSolicitarAsync(id))
+            {
+                return null;
+            }
+            return Content(HttpStatusCode.Conflict, new
+            {
+                Message = ReglasVuelve.MensajeDevolucionNoSolicitada(id),
+                Codigo = ReglasVuelve.CODIGO_DEVOLUCION_NO_SOLICITADA
+            });
         }
 
         /// <summary>403 para un token de cliente de la tienda online en los endpoints de Devueltos (datos de otros clientes).</summary>

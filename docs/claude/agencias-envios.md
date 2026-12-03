@@ -58,6 +58,29 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   hacen quien hizo el pedido, su vendedor, Almacén, Dirección, Informática y Administración (403 `MENSAJE_DECIDIR` / `MENSAJE_VUELVE`).
   «Ya está aquí» (`GRUPOS_HA_VUELTO`) sigue solo Almacén, Dirección e Informática. Sustituye lo de «Administración NO» del 19/11/26.
 
+### Al vendedor solo se le pregunta lo que ya se ha decidido que vuelva (Carlos 03/12/26; NestoApp 2.30.0)
+- Caso: NestoApp 2.30.0 (pantallas «envios-devueltos»/«envio-devuelto») llama a `GET api/EnviosAgencias/Devueltos?empresa=1` (y `…&pedido=N`) SIN
+  `soloVuelven=true`: la API le devolvía también los incidentados sin «Solicitada devolución a origen» y el vendedor David pulsó
+  «Reenviar» en seis en un minuto (`POST …/{id}/Reenviar`), creando reenvíos que nadie había pedido; Aida (Logística) los vio como decisiones
+  falsas. Carlos: el sistema solo debe preguntar al vendedor qué hacer «cuando ya se ha decidido que venga devuelto».
+- **(a) `Devueltos` filtra SIEMPRE** con `ReglasVuelve.SaleEnDevueltos` (devueltos 4, incidentados marcados «vuelve» o cuya caja ha vuelto, y
+  los EntregadoPorLaAgencia), venga o no `soloVuelven` (se acepta por compatibilidad y ya no cambia nada), para todos. Quién lo usaba sin el
+  parámetro: NestoApp 2.30.0 y la pestaña «Entrega» del detalle del pedido en Nesto (`CargarDelPedido`, `?pedido=N`), los dos para preguntar
+  al vendedor; la pestaña Devueltos de Agencias ya mandaba `soloVuelven=true` y la de Incidentados usa `Incidentados/Decisiones`. Nadie
+  legítimo necesitaba la lista sin filtro, así que no hay parámetro para pedir «todos». Sin el script Issue1552, como antes (nadie puede marcar).
+- **(b) Defensa en profundidad**: `POST …/{id}/Reenviar` y `…/{id}/Abonar` sobre un INCIDENTADO (3) sin marca «vuelve» y cuya caja no ha vuelto
+  (LA REGLA pura `ReglasVuelve.DevolucionSinSolicitar`; lectura `IServicioReenviosEnvio.DevolucionSinSolicitarAsync`), si quien lo pide NO es de
+  `PermisosDevueltos.GRUPOS_DECIDEN` (Almacén, Dirección, Informática, Administración) —es decir, solo tiene permiso por ser el vendedor o haber
+  hecho el pedido— → 409 `{ Message, Codigo = "DEVOLUCION_NO_SOLICITADA" }`: «Este envío (N) sigue en reparto con incidencia: Logística aún no ha
+  solicitado su devolución a origen, así que todavía no hay que decidir si se vuelve a enviar o se abona. Si el cliente necesita otra cosa,
+  hable con Logística (Administración).». Va DESPUÉS del 403 de permisos. Logística y los demás grupos siguen apuntando la decisión anticipada
+  de la sugerencia 1552. Los devueltos (4) no cambian. Sin el script Issue1552, no se bloquea (como antes). `CambiarDecision` no se toca (solo
+  cambia una decisión ya tomada).
+- Los seis reenvíos que ya creó David NO se tocan desde aquí: Logística decide (anular con `CambiarDecision` → SinDecidir, que anula el reenvío
+  si aún no tiene etiqueta). NestoApp: issue gemela para tratar el 409 `DEVOLUCION_NO_SOLICITADA` (enseñar el Message). Tests en
+  `ReenviosEnvioTests` (el controlador siempre pide `soloVuelven`, vendedor y quien hizo el pedido 409 en los dos, con la marca sí, Logística y
+  Almacén sí, devuelto de verdad sí, sin script como antes, la regla).
+
 ### Circuito completo de devoluciones (Carlos 02/12/26)
 El circuito de punta a punta: (1) Logística marca un incidentado «Solicitada devolución a origen»; (2) sale en Devueltos; (3) se apunta qué
 se hará al llegar (Abonar o Reenviar), y se puede cambiar mientras no llegue; (4) Almacén lee la caja («ha vuelto»); (5a) si era para

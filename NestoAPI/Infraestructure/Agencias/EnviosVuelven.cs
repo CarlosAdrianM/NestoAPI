@@ -102,6 +102,22 @@ namespace NestoAPI.Infraestructure.Agencias
         public static bool SaleEnDevueltos(EnvioDevueltoDTO d)
             => d != null && SaleEnDevueltos(d.Estado, d.Vuelve, d.HaVuelto, d.Decision);
 
+        /// <summary>
+        /// Carlos 03/12/26 (NestoApp 2.30.0 pedía Devueltos sin «soloVuelven» y el vendedor reenvió seis incidentados que nadie había
+        /// pedido devolver): al vendedor solo se le pregunta qué hacer «cuando ya se ha decidido que venga devuelto». Un INCIDENTADO (3) sin
+        /// la devolución a origen solicitada y cuya caja no ha vuelto sigue en reparto: el vendedor (o quien hizo el pedido) no puede
+        /// apuntar Reenviar ni Abonar. Logística y los demás grupos que deciden sí (la decisión anticipada de la sugerencia 1552). Lo
+        /// devuelto (4) no cambia.
+        /// </summary>
+        public static bool DevolucionSinSolicitar(short estado, bool vuelve, bool haVuelto)
+            => estado == Constantes.Agencias.ESTADO_INCIDENTADO && !vuelve && !haVuelto;
+
+        public const string CODIGO_DEVOLUCION_NO_SOLICITADA = "DEVOLUCION_NO_SOLICITADA";
+
+        public static string MensajeDevolucionNoSolicitada(int envio) =>
+            $"Este envío ({envio}) sigue en reparto con incidencia: Logística aún no ha solicitado su devolución a origen, así que todavía " +
+            "no hay que decidir si se vuelve a enviar o se abona. Si el cliente necesita otra cosa, hable con Logística (Administración).";
+
         public static string MensajeNoIncidentado(int id)
             => $"El envío {id} no está incidentado: solo se solicita la devolución a origen de un envío incidentado.";
 

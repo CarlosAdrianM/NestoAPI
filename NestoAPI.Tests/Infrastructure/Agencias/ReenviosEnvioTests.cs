@@ -545,17 +545,101 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         }
 
         [TestMethod]
-        public async Task Controlador_Devueltos_PasaSoloVuelven()
+        public async Task Controlador_Devueltos_SiempreSoloLosQueVuelven_VengaONoElParametro_03dic26()
         {
+            // Carlos 03/12/26: NestoApp 2.30.0 (y la pestaña Entrega del pedido en Nesto) pedían sin «soloVuelven» y ofrecían al vendedor
+            // incidentados que nadie había pedido devolver. Ahora el filtro va siempre, para todos.
             var falso = A.Fake<IServicioReenviosEnvio>();
             A.CallTo(() => falso.LeerDevueltosAsync(A<string>._, A<int?>._, A<bool>._)).Returns(new List<EnvioDevueltoDTO>());
-            var c = new EnviosAgenciasController(A.Fake<NVEntities>()) { ServicioReenvios = falso, User = Usuario("Andre", Constantes.GruposSeguridad.ALMACEN) };
+            var c = new EnviosAgenciasController(A.Fake<NVEntities>()) { ServicioReenvios = falso, User = Usuario("david", null, "DV") };
 
             await c.GetEnviosDevueltos("1  ", null, soloVuelven: true);
             await c.GetEnviosDevueltos("1");
+            await c.GetEnviosDevueltos("1", 932100);
 
-            A.CallTo(() => falso.LeerDevueltosAsync("1", null, true)).MustHaveHappenedOnceExactly();
-            A.CallTo(() => falso.LeerDevueltosAsync("1", null, false)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => falso.LeerDevueltosAsync("1", null, true)).MustHaveHappenedTwiceExactly();
+            A.CallTo(() => falso.LeerDevueltosAsync("1", 932100, true)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => falso.LeerDevueltosAsync(A<string>._, A<int?>._, false)).MustNotHaveHappened();
+        }
+
+        // ===== Carlos 03/12/26: NestoApp 2.30.0, el vendedor David reenvió seis incidentados en un minuto sin que nadie hubiera pedido devolverlos =====
+
+        private EnviosAgenciasController ControladorConMarcas(ClaimsPrincipal usuario, EnviosVuelvenTests.RepoVuelvenFalso marcas)
+        {
+            EnviosAgenciasController c = ControladorDe(usuario);
+            c.ServicioReenvios = new ServicioReenviosEnvio(datos, new RegistroPlazasAgencias(new[] { PlazaYCodigoBarrasFija.Ctt() }), () => HOY, vuelven: marcas);
+            return c;
+        }
+
+        [DataTestMethod]
+        [DataRow("david", "JE", DisplayName = "Su vendedor desde NestoApp (claim Vendedor)")]
+        [DataRow(@"NUEVAVISION\Pilar", null, DisplayName = "Quien hizo el pedido")]
+        public async Task IncidentadoSinDevolucionSolicitada_ElVendedorNoReenviaNiAbona_409(string nombre, string vendedor)
+        {
+            datos.Envios[251300] = Devuelto(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            var marcas = new EnviosVuelvenTests.RepoVuelvenFalso();
+            EnviosAgenciasController c = ControladorConMarcas(Usuario(nombre, null, vendedor), marcas);
+
+            IHttpActionResult reenviar = await c.Reenviar(251300, new ReenviarEnvioDTO());
+            IHttpActionResult abonar = await c.Abonar(251300);
+
+            foreach (IHttpActionResult r in new[] { reenviar, abonar })
+            {
+                Assert.AreEqual(409, Estado(r));
+                string contenido = Newtonsoft.Json.JsonConvert.SerializeObject(r.GetType().GetProperty("Content").GetValue(r));
+                StringAssert.Contains(contenido, ReglasVuelve.CODIGO_DEVOLUCION_NO_SOLICITADA);
+                StringAssert.Contains(contenido, "sigue en reparto con incidencia: Logística aún no ha solicitado su devolución a origen");
+            }
+            Assert.IsFalse(datos.Repo.Filas.ContainsKey(251300), "ni decisión");
+            Assert.AreEqual(0, datos.Anadidos.Count, "ni reenvío");
+        }
+
+        [TestMethod]
+        public async Task IncidentadoConDevolucionSolicitada_ElVendedorSiDecide()
+        {
+            datos.Envios[251300] = Devuelto(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            var marcas = new EnviosVuelvenTests.RepoVuelvenFalso();
+            marcas.Filas[251300] = new RegistroVuelve { Envio = 251300, Usuario = "Aida", Fecha = HOY };
+
+            Assert.AreEqual(200, Estado(await ControladorConMarcas(Usuario("david", null, "JE"), marcas).Reenviar(251300, new ReenviarEnvioDTO())));
+            Assert.AreEqual(DecisionesReenvio.REENVIAR, datos.Repo.Filas[251300].Decision);
+        }
+
+        [TestMethod]
+        public async Task IncidentadoSinDevolucionSolicitada_LogisticaSigueApuntandoLaDecisionAnticipada()
+        {
+            datos.Envios[251300] = Devuelto(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            datos.Envios[251301] = Devuelto(numero: 251301, estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            var marcas = new EnviosVuelvenTests.RepoVuelvenFalso();
+
+            Assert.AreEqual(200, Estado(await ControladorConMarcas(Usuario("Aida", Constantes.GruposSeguridad.ADMINISTRACION), marcas).Reenviar(251300, new ReenviarEnvioDTO())));
+            Assert.AreEqual(200, Estado(await ControladorConMarcas(Usuario("Andre", Constantes.GruposSeguridad.ALMACEN), marcas).Abonar(251301)));
+        }
+
+        [TestMethod]
+        public async Task DevueltoDeVerdad_ElVendedorDecideComoSiempre()
+        {
+            datos.Envios[251300] = Devuelto();
+
+            Assert.AreEqual(200, Estado(await ControladorConMarcas(Usuario("david", null, "JE"), new EnviosVuelvenTests.RepoVuelvenFalso()).Abonar(251300)));
+        }
+
+        [TestMethod]
+        public async Task IncidentadoSinElScriptDeVuelve_ComoAntes()
+        {
+            datos.Envios[251300] = Devuelto(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+
+            Assert.AreEqual(200, Estado(await ControladorConMarcas(Usuario("david", null, "JE"), new EnviosVuelvenTests.RepoVuelvenFalso { Tabla = false })
+                .Abonar(251300)), "sin el script nadie puede solicitar la devolución: no se bloquea");
+        }
+
+        [TestMethod]
+        public void Regla_DevolucionSinSolicitar()
+        {
+            Assert.IsTrue(ReglasVuelve.DevolucionSinSolicitar(Constantes.Agencias.ESTADO_INCIDENTADO, false, false));
+            Assert.IsFalse(ReglasVuelve.DevolucionSinSolicitar(Constantes.Agencias.ESTADO_INCIDENTADO, true, false), "con la devolución solicitada");
+            Assert.IsFalse(ReglasVuelve.DevolucionSinSolicitar(Constantes.Agencias.ESTADO_INCIDENTADO, false, true), "la caja ya ha vuelto");
+            Assert.IsFalse(ReglasVuelve.DevolucionSinSolicitar(Constantes.Agencias.ESTADO_DEVUELTO, false, false), "devuelto de verdad");
         }
 
         [TestMethod]
