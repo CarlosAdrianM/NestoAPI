@@ -124,3 +124,25 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
 ## Borrar un pedido con prepagos: nunca, aunque sumen 0 (Carlos, 02/12/26)
 - `DELETE api/PedidosVenta` (`ReglaBorrarPedidoVenta`) ya no mira la SUMA: con CUALQUIER fila de Prepagos del pedido (también +X y −X) contesta 409
   `PEDIDO_NO_SE_PUEDE_BORRAR` diciendo cuántos cobros tiene apuntados y cuánto suman. Detalle en `docs/claude/pedidos-venta.md` («Borrar un pedido»).
+
+## Prepago en euros de cada pedido de Amazon, para la diferencia de cambio (Carlos/Dirección 03/12/26)
+- Para qué: Nesto (`ReglaDiferenciaCambioAmazon`, ventana de pagos de canales externos, `OnContabilizarPago`) ajusta contra 66800001 /
+  76800000 la diferencia entre el prepago en € (al cambio del día del pedido) y lo que liquida Amazon en otra divisa; le faltaba el
+  prepago de cada AmazonOrderId.
+- `POST api/Prepagos/CanalExterno/Buscar` (`PrepagosController.BuscarPrepagosCanalExterno`; SOLO LECTURA; [Authorize], cerrado a los
+  clientes de la tienda con [CerradoAClientesTienda] en la clase, y el permiso de `GET …/Huerfanos`: Administración, Dirección o
+  Informática, 403 de usted si no). POST por ser cientos de ids.
+  - Cuerpo: `{ "Empresa": "1", "AmazonOrderIds": ["406-1234567-1234567", "FBA 171-…"], "Meses": 12 }` (`Meses` opcional, 1-36, 12 por
+    defecto). Los ids se limpian (espacios, «FBA » delante, repetidos) y solo se admiten letras, cifras y guiones (5-40); como mucho 500
+    por llamada (`ReglaPrepagosCanalExterno.MAXIMO_IDS`). Si no, 400 de usted.
+  - Respuesta (`RespuestaPrepagosCanalExternoDTO`): `{ Prepagos: [{ AmazonOrderId, Importe, CuentaContable, Pedido, Facturado,
+    NumeroPrepagos, Detalle: [{ Id, Pedido, Importe, CuentaContable, Concepto, Factura, FechaModificacion }] }], NoEncontrados: [ids],
+    ConVariosPrepagos: [ids], Desde }`. `Importe` = suma de `Prepagos.Importe` cuyo `ConceptoAdicional` contiene el OrderId (el concepto
+    es «{Market} {OrderId}» o «{Market} FBA {OrderId}»); NO se filtra por `Origen` (los anteriores al 01/12/26 no lo llevan).
+    `CuentaContable`/`Pedido` solo si todos los prepagos del id coinciden (si no, null); `Facturado` = todos con Factura. Con más de un
+    prepago, el id va también en `ConVariosPrepagos` para que Nesto avise en vez de ajustar a ciegas.
+- Rendimiento (`LectorPrepagosCanalExternoSql`): UNA consulta para toda la lista: los ids como parámetros en una tabla `VALUES` cruzada
+  con Prepagos por `LIKE N'%' + id + N'%'`. Ese LIKE no puede usar índice (y no hay índice conocido en el concepto), así que se acota por
+  `Empresa` y `FechaModificacion >= hoy − Meses` (los pagos de Amazon liquidan pedidos de las últimas semanas; 12 meses es margen). La
+  fecha es la del último cambio del prepago (computada en la BD): facturarlo o moverlo la sube, nunca la baja.
+- Tests: `PrepagosCanalExternoTests`.
