@@ -24,6 +24,11 @@ namespace NestoAPI.Controllers
         public int Desde { get; set; }
         public int Limite { get; set; }
         public List<DiferenciaStockAmazonDTO> Diferencias { get; set; } = new List<DiferenciaStockAmazonDTO>();
+        /// <summary>
+        /// Enrique 03/12/26: TODOS los SKU de envío propio con sufijo «/N» (cuadren o no: <c>Motivo</c> null si cuadran), sin paginar y con el
+        /// filtro <c>sku</c> aplicado, para comparar con el stock que él les pone a mano (los recambios antiguos de Staleks).
+        /// </summary>
+        public List<DiferenciaStockAmazonDTO> ConSufijo { get; set; } = new List<DiferenciaStockAmazonDTO>();
     }
 
     /// <summary>
@@ -104,10 +109,13 @@ namespace NestoAPI.Controllers
             {
                 filtradas = filtradas.Where(d => string.Equals(d.Motivo, motivo.Trim(), StringComparison.OrdinalIgnoreCase));
             }
+            IEnumerable<DiferenciaStockAmazonDTO> conSufijo = resultado?.ConSufijo ?? new List<DiferenciaStockAmazonDTO>();
             if (!string.IsNullOrWhiteSpace(sku))
             {
                 string buscado = sku.Trim();
                 filtradas = filtradas.Where(d => (d.Sku ?? string.Empty).IndexOf(buscado, StringComparison.OrdinalIgnoreCase) >= 0
+                    || string.Equals(d.Producto, buscado, StringComparison.OrdinalIgnoreCase));
+                conSufijo = conSufijo.Where(d => (d.Sku ?? string.Empty).IndexOf(buscado, StringComparison.OrdinalIgnoreCase) >= 0
                     || string.Equals(d.Producto, buscado, StringComparison.OrdinalIgnoreCase));
             }
             List<DiferenciaStockAmazonDTO> lista = filtradas.ToList();
@@ -121,7 +129,8 @@ namespace NestoAPI.Controllers
                 TotalFiltradas = lista.Count,
                 Desde = inicio,
                 Limite = tope,
-                Diferencias = lista.Skip(inicio).Take(tope).ToList()
+                Diferencias = lista.Skip(inicio).Take(tope).ToList(),
+                ConSufijo = conSufijo.ToList()
             };
         }
     }

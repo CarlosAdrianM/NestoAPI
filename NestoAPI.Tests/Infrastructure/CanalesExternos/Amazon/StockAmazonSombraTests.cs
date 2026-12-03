@@ -195,12 +195,14 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
                 .CalcularAsync(refrescarInforme: false);
 
             Assert.AreEqual("R1", r.InformeAmazon);
-            Assert.AreEqual("Repartida", r.EstrategiaDuplicados);
+            Assert.AreEqual("Compartida", r.EstrategiaDuplicados);
             Assert.AreEqual(1, r.Resumen.Fba);
             DiferenciaStockAmazonDTO a = r.Diferencias.Single(d => d.Sku == "A");
-            Assert.AreEqual(2, a.CantidadCalculada, "4 disponibles repartidos entre A y A/2");
+            Assert.AreEqual(4, a.CantidadCalculada, "Enrique 03/12/26: cada duplicado, los 4 disponibles enteros");
             Assert.AreEqual("ACeroConStock", a.Motivo);
-            Assert.AreEqual(2, r.Diferencias.Single(d => d.Sku == "A/2").CantidadCalculada);
+            Assert.AreEqual(4, r.Diferencias.Single(d => d.Sku == "A/2").CantidadCalculada);
+            Assert.AreEqual("A/2", r.ConSufijo.Single().Sku, "los «/N» salen aparte, cuadren o no");
+            Assert.AreEqual(1, r.Resumen.ConSufijo);
             // K: 0 montados + (9 − 1) / 2 = 4 montables; K y Kx2 no son el mismo grupo: K = 4, Kx2 = 4 / 2 = 2.
             Assert.AreEqual(4, r.Diferencias.Single(d => d.Sku == "K").CantidadCalculada);
             Assert.AreEqual(2, r.Diferencias.Single(d => d.Sku == "Kx2").CantidadCalculada);

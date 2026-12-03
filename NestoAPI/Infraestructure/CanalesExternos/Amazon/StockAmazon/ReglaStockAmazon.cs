@@ -82,7 +82,9 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
 
     /// <summary>
     /// Cómo se reparten las unidades entre los listados que venden lo mismo (el base y sus duplicados «/N», o los duplicados de un
-    /// mismo pack). La issue lo deja «a decidir»: estrategia intercambiable, decisión abierta de Carlos.
+    /// mismo pack). Decisión de Enrique (03/12/26, pasada por Carlos): «todos deben mostrar la cantidad entera… prefiero no poder servir
+    /// un pedido que nos llegue que dejar de vender» → <see cref="DuplicadosCompartidos"/>, la única. (El reparto a partes iguales, que
+    /// era el de por defecto del corte 2, se quitó ese día.)
     /// </summary>
     public interface IEstrategiaDuplicadosAmazon
     {
@@ -92,29 +94,9 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
     }
 
     /// <summary>
-    /// POR DEFECTO (la prudente, 03/12/26): las unidades se reparten entre los listados y la suma nunca pasa de lo que hay, así que la
-    /// misma unidad no se puede vender dos veces. A partes iguales; el resto, uno a uno empezando por el base (con 1 unidad y dos
-    /// listados: 1 y 0).
+    /// Todos los listados muestran la cantidad entera: dos pedidos a la vez pueden llevarse la misma unidad, y se acepta (Enrique 03/12/26:
+    /// «ante la duda, enseñar más stock»). Vale también para los SKU antiguos con sufijo «/2», «/3»… (los recambios de Staleks).
     /// </summary>
-    public class DuplicadosRepartidos : IEstrategiaDuplicadosAmazon
-    {
-        public string Nombre => "Repartida";
-
-        public IReadOnlyList<int> Repartir(int cantidad, int listados)
-        {
-            if (listados <= 0)
-            {
-                return new int[0];
-            }
-            int total = Math.Max(0, cantidad);
-            int cada = total / listados;
-            int resto = total % listados;
-            return Enumerable.Range(0, listados).Select(i => cada + (i < resto ? 1 : 0)).ToList();
-        }
-    }
-
-    /// <summary>La alternativa: todos los listados muestran la cantidad entera (se vende más deprisa, pero dos pedidos a la vez pueden
-    /// llevarse la misma unidad).</summary>
     public class DuplicadosCompartidos : IEstrategiaDuplicadosAmazon
     {
         public string Nombre => "Compartida";
@@ -184,7 +166,11 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
     /// montar con lo disponible en Algete de sus componentes (<see cref="ProductoService.CalcularKitsMontables"/>). 1 día.</item>
     /// <item>Si eso es 0 y la empresa tiene disponible (está en las tiendas): ese disponible, con 3 días.</item>
     /// <item>Nulo (estado &lt; 0), ficticio o inexistente: 0.</item>
-    /// <item>Packs «xN»: las unidades entre N, hacia abajo. Duplicados «/N»: según la estrategia (por defecto, repartidas).</item>
+    /// <item>Packs «xN»: las unidades entre N, hacia abajo, sin reservar nada: el suelto enseña todo su disponible y el pack de N
+    /// floor(disponible / N) (Enrique 03/12/26). Duplicados «/N»: cada uno la cantidad entera (Enrique 03/12/26).</item>
+    /// <item>Kits y componentes: cada uno su disponible completo, sin reservas cruzadas (el kit, su stock más los que se pueden montar;
+    /// el componente, el suyo, sin restarle lo que se usaría para montar kits). La regla 11 de la consulta heredada (sumar al componente
+    /// lo que hay en kits ya montados) no está.</item>
     /// <item>FBA: no se toca (cantidad null).</item>
     /// </list>
     /// </summary>
@@ -197,7 +183,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
 
         public ReglaStockAmazon(IEstrategiaDuplicadosAmazon estrategia = null)
         {
-            this.estrategia = estrategia ?? new DuplicadosRepartidos();
+            this.estrategia = estrategia ?? new DuplicadosCompartidos();
         }
 
         public IEstrategiaDuplicadosAmazon Estrategia => estrategia;

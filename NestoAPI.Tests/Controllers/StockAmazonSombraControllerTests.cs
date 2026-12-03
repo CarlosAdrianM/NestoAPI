@@ -23,7 +23,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 Calculado = new DateTime(2026, 12, 3, 6, 40, 0),
                 InformeAmazon = "R1",
-                EstrategiaDuplicados = "Repartida",
+                EstrategiaDuplicados = "Compartida",
                 Resumen = new ResumenStockAmazonDTO { Listados = 4, EnvioPropio = 4, Diferencias = 4 },
                 Diferencias = new List<DiferenciaStockAmazonDTO>
                 {
@@ -31,6 +31,11 @@ namespace NestoAPI.Tests.Controllers
                     new DiferenciaStockAmazonDTO { Sku = "B", Producto = "B", Motivo = "ACeroConStock" },
                     new DiferenciaStockAmazonDTO { Sku = "C", Producto = "C", Motivo = "ACeroConStock" },
                     new DiferenciaStockAmazonDTO { Sku = "Dx9", Producto = "D", Motivo = "SufijoSinActualizar" }
+                },
+                ConSufijo = new List<DiferenciaStockAmazonDTO>
+                {
+                    new DiferenciaStockAmazonDTO { Sku = "A/2", Producto = "A", Motivo = "SufijoSinActualizar" },
+                    new DiferenciaStockAmazonDTO { Sku = "41677/2", Producto = "41677", Motivo = null }
                 }
             };
         }
@@ -70,6 +75,17 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual("R1", r.Content.InformeAmazon);
             Assert.AreEqual(StockAmazonSombraController.LIMITE_POR_DEFECTO, r.Content.Limite);
             CollectionAssert.AreEqual(new[] { false }, llamadas, "sin recalcular, la pasada guardada");
+        }
+
+        [TestMethod]
+        public async Task ConSufijo_TodosSinPaginarYConElFiltroDeSku()
+        {
+            var todos = await Controlador().GetSombra(motivo: "ACeroConStock", limite: 1) as OkNegotiatedContentResult<StockAmazonSombraDTO>;
+            var deStaleks = await Controlador().GetSombra(sku: "41677") as OkNegotiatedContentResult<StockAmazonSombraDTO>;
+
+            Assert.AreEqual(2, todos.Content.ConSufijo.Count, "el motivo y la página no los recortan (Enrique 03/12/26)");
+            Assert.AreEqual("41677/2", deStaleks.Content.ConSufijo.Single().Sku);
+            Assert.IsNull(deStaleks.Content.ConSufijo.Single().Motivo, "cuadra, y sale igual");
         }
 
         [TestMethod]

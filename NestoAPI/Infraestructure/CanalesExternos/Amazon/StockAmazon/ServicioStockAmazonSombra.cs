@@ -155,6 +155,8 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
         public string EstrategiaDuplicados { get; set; }
         public ResumenStockAmazonDTO Resumen { get; set; } = new ResumenStockAmazonDTO();
         public List<DiferenciaStockAmazonDTO> Diferencias { get; set; } = new List<DiferenciaStockAmazonDTO>();
+        /// <summary>Enrique 03/12/26: todos los SKU de envío propio con sufijo «/N», cuadren o no (<see cref="ComparadorStockAmazon.ConSufijo"/>).</summary>
+        public List<DiferenciaStockAmazonDTO> ConSufijo { get; set; } = new List<DiferenciaStockAmazonDTO>();
     }
 
     /// <summary>
@@ -197,7 +199,8 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
                 FechaInformeAmazonUtc = informe?.FechaInformeUtc,
                 EstrategiaDuplicados = regla.Estrategia.Nombre,
                 Resumen = resumen,
-                Diferencias = diferencias
+                Diferencias = diferencias,
+                ConSufijo = ComparadorStockAmazon.ConSufijo(todos, calculadas)
             };
         }
 
@@ -393,7 +396,7 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
             ResumenStockAmazonDTO s = r?.Resumen ?? new ResumenStockAmazonDTO();
             sb.Append($"{ETIQUETA} (informativo) Informe {r?.InformeAmazon ?? "-"}: {s.Listados} listados, {s.EnvioPropio} de envío propio " +
                 $"({s.Fba} de FBA sin tocar); coinciden {s.Coinciden}, diferencias {s.Diferencias}; con 3 días {s.ConTresDias}. " +
-                $"Duplicados: {r?.EstrategiaDuplicados}.");
+                $"Duplicados: {r?.EstrategiaDuplicados}. Con sufijo «/N» {s.ConSufijo} (no cuadran {s.ConSufijoDiferencias}).");
             if (s.PorMotivo.Count > 0)
             {
                 sb.Append(" Por motivo: ").Append(string.Join(", ", s.PorMotivo.OrderBy(m => m.Key).Select(m => $"{m.Key} {m.Value}"))).Append('.');

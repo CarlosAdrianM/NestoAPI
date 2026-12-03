@@ -48,6 +48,10 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public int Diferencias { get; set; }
         /// <summary>Los de envío propio con 3 días (salen de las tiendas).</summary>
         public int ConTresDias { get; set; }
+        /// <summary>Enrique 03/12/26: los de envío propio con sufijo «/N» (duplicados y packs duplicados, p. ej. los recambios antiguos de
+        /// Staleks), a los que él pone el stock a mano; y cuántos de ellos no cuadran.</summary>
+        public int ConSufijo { get; set; }
+        public int ConSufijoDiferencias { get; set; }
         public Dictionary<string, int> PorMotivo { get; set; } = new Dictionary<string, int>();
     }
 
@@ -147,11 +151,57 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                     Motivo = clave
                 });
             }
+            List<DiferenciaStockAmazonDTO> conSufijo = ConSufijo(listados, calculadas);
+            resumen.ConSufijo = conSufijo.Count;
+            resumen.ConSufijoDiferencias = conSufijo.Count(d => d.Motivo != null);
             diferencias = diferencias
                 .OrderBy(d => (int)Enum.Parse(typeof(MotivoDiferenciaStockAmazon), d.Motivo))
                 .ThenBy(d => d.Sku, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             return (resumen, diferencias);
+        }
+
+        /// <summary>
+        /// Enrique 03/12/26: TODOS los SKU de envío propio con sufijo «/N» (cuadren o no; <c>Motivo</c> null si cuadran), para comparar con
+        /// lo que él pone a mano. El SKU «producto/N» se resuelve al producto de delante de la barra (<see cref="InterpreteSkuAmazon"/>) y
+        /// enseña su disponible entero, como cualquier duplicado. Ordenados por SKU.
+        /// </summary>
+        public static List<DiferenciaStockAmazonDTO> ConSufijo(IEnumerable<ListadoAmazon> listados, IEnumerable<CantidadSkuAmazon> calculadas)
+        {
+            var porSku = new Dictionary<string, CantidadSkuAmazon>(StringComparer.OrdinalIgnoreCase);
+            foreach (CantidadSkuAmazon c in calculadas ?? Enumerable.Empty<CantidadSkuAmazon>())
+            {
+                if (c?.Sku != null && !porSku.ContainsKey(c.Sku))
+                {
+                    porSku[c.Sku] = c;
+                }
+            }
+            var resultado = new List<DiferenciaStockAmazonDTO>();
+            foreach (ListadoAmazon listado in listados ?? Enumerable.Empty<ListadoAmazon>())
+            {
+                if (listado == null || listado.EsFba || !porSku.TryGetValue(listado.Sku ?? string.Empty, out CantidadSkuAmazon calculada)
+                    || calculada.Tipo == TipoSkuAmazon.Fba || calculada.Tipo == TipoSkuAmazon.NoReconocido
+                    || (listado.Sku ?? string.Empty).IndexOf('/') < 0)
+                {
+                    continue;
+                }
+                resultado.Add(new DiferenciaStockAmazonDTO
+                {
+                    Sku = listado.Sku,
+                    Producto = calculada.Producto,
+                    Asin = listado.Asin,
+                    Nombre = listado.Nombre,
+                    EstadoListado = listado.Estado,
+                    Tipo = calculada.Tipo.ToString(),
+                    UnidadesPorPack = calculada.UnidadesPorPack,
+                    CantidadAmazon = listado.Cantidad,
+                    CantidadCalculada = calculada.Cantidad,
+                    DiasTramitacion = calculada.DiasTramitacion,
+                    Origen = calculada.Origen.ToString(),
+                    Motivo = Motivo(listado, calculada)?.ToString()
+                });
+            }
+            return resultado.OrderBy(d => d.Sku, StringComparer.OrdinalIgnoreCase).ToList();
         }
     }
 }

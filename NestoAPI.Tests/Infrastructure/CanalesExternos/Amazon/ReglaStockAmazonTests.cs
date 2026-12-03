@@ -178,56 +178,73 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
             Assert.AreEqual(0, De(new ReglaStockAmazon().Calcular(kit), "K").Cantidad);
         }
 
-        // --- Duplicados y packs ---
+        // --- Duplicados y packs (respuestas de Enrique, 03/12/26: «ante la duda, enseñar más stock») ---
 
         [TestMethod]
-        public void Duplicados_PorDefectoRepartidos_LaSumaNuncaPasaDeLoQueHay()
+        public void Duplicados_Respuesta1_TodosEnsenanLaCantidadEntera()
         {
+            // «Todos deben mostrar la cantidad entera… prefiero no poder servir un pedido que nos llegue que dejar de vender.»
             List<CantidadSkuAmazon> r = new ReglaStockAmazon().Calcular(Entrada("A", new[] { S("ALG", 7) }, "A/3", "A", "A/2"));
 
-            Assert.AreEqual(3, De(r, "A").Cantidad, "el resto empieza por el base");
-            Assert.AreEqual(2, De(r, "A/2").Cantidad);
-            Assert.AreEqual(2, De(r, "A/3").Cantidad);
-            Assert.AreEqual(7, r.Sum(c => c.Cantidad));
+            Assert.AreEqual(7, De(r, "A").Cantidad);
+            Assert.AreEqual(7, De(r, "A/2").Cantidad);
+            Assert.AreEqual(7, De(r, "A/3").Cantidad);
             CollectionAssert.AreEqual(new[] { "A/3", "A", "A/2" }, r.Select(c => c.Sku).ToList(), "una fila por SKU, en el orden recibido");
+            Assert.AreEqual("Compartida", new ReglaStockAmazon().Estrategia.Nombre);
         }
 
         [TestMethod]
-        public void Duplicados_UnaUnidadYDosListados_UnoYCero()
+        public void Duplicados_UnaUnidadYDosListados_LosDosEnsenanUna()
         {
             List<CantidadSkuAmazon> r = new ReglaStockAmazon().Calcular(Entrada("A", new[] { S("ALG", 1) }, "A", "A/2"));
 
             Assert.AreEqual(1, De(r, "A").Cantidad);
-            Assert.AreEqual(0, De(r, "A/2").Cantidad);
+            Assert.AreEqual(1, De(r, "A/2").Cantidad);
         }
 
         [TestMethod]
-        public void Duplicados_EstrategiaCompartida_TodosLaCantidadEntera()
+        public void SufijoStaleks_SoloElSkuConSufijo_SeResuelveAlProductoYEnsenaElDisponibleEntero()
         {
-            List<CantidadSkuAmazon> r = new ReglaStockAmazon(new DuplicadosCompartidos())
-                .Calcular(Entrada("A", new[] { S("ALG", 7) }, "A", "A/2"));
+            // Enrique pone a mano el stock de los SKU antiguos de Staleks («/2», «/3»…), aunque el base no esté en Amazon.
+            List<CantidadSkuAmazon> r = new ReglaStockAmazon().Calcular(Entrada("41677", new[] { S("ALG", 12, 2) }, "41677/2", "41677/3"));
 
-            Assert.AreEqual(7, De(r, "A").Cantidad);
-            Assert.AreEqual(7, De(r, "A/2").Cantidad);
+            Assert.AreEqual("41677", De(r, "41677/2").Producto);
+            Assert.AreEqual(TipoSkuAmazon.Duplicado, De(r, "41677/2").Tipo);
+            Assert.AreEqual(10, De(r, "41677/2").Cantidad);
+            Assert.AreEqual(10, De(r, "41677/3").Cantidad);
         }
 
         [TestMethod]
-        public void Pack_StockEntreN_HaciaAbajo()
+        public void Pack_Respuesta2_ElPackEnsenaLosPacksQueHayYElSueltoTodo()
         {
+            // «Que muestre la cantidad total de packs que haya y toda la cantidad también en el producto suelto.»
             List<CantidadSkuAmazon> r = new ReglaStockAmazon().Calcular(Entrada("A", new[] { S("ALG", 20) }, "A", "Ax9"));
 
-            Assert.AreEqual(20, De(r, "A").Cantidad);
+            Assert.AreEqual(20, De(r, "A").Cantidad, "el suelto, sin reservar nada para el pack");
             Assert.AreEqual(2, De(r, "Ax9").Cantidad, "20 / 9 = 2,2 → 2");
             Assert.AreEqual(9, De(r, "Ax9").UnidadesPorPack);
         }
 
         [TestMethod]
-        public void Pack_ConDuplicado_SeRepartenLosPacks()
+        public void Pack_ConDuplicado_LosDosEnsenanTodosLosPacks()
         {
             List<CantidadSkuAmazon> r = new ReglaStockAmazon().Calcular(Entrada("A", new[] { S("ALG", 30) }, "Ax9", "Ax9/2"));
 
-            Assert.AreEqual(2, De(r, "Ax9").Cantidad, "30 / 9 = 3 packs: 2 y 1");
-            Assert.AreEqual(1, De(r, "Ax9/2").Cantidad);
+            Assert.AreEqual(3, De(r, "Ax9").Cantidad, "30 / 9 = 3 packs");
+            Assert.AreEqual(3, De(r, "Ax9/2").Cantidad);
+        }
+
+        [TestMethod]
+        public void Kit_Respuesta4_KitYComponenteEnsenanCadaUnoSuDisponibleSinReservas()
+        {
+            // «Prefiero duplicar stocks que dejar de vender algo»: el kit cuenta los que se pueden montar y el componente no pierde esas unidades.
+            EntradaStockAmazon kit = Entrada("K", new[] { S("ALG", 0) }, "K");
+            kit.Componentes = new List<ProductoKit> { new ProductoKit { ProductoId = "C1", Cantidad = 1 } };
+            kit.DisponibleAlgeteComponentes["C1"] = 5;
+            EntradaStockAmazon componente = Entrada("C1", new[] { S("ALG", 5) }, "C1");
+
+            Assert.AreEqual(5, De(new ReglaStockAmazon().Calcular(kit), "K").Cantidad);
+            Assert.AreEqual(5, De(new ReglaStockAmazon().Calcular(componente), "C1").Cantidad);
         }
 
         [TestMethod]
@@ -255,11 +272,35 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
         }
 
         [TestMethod]
-        public void Estrategias_RepartirConCeroListadosOCantidadNegativa()
+        public void Estrategia_ConCeroListadosOCantidadNegativa()
         {
-            Assert.AreEqual(0, new DuplicadosRepartidos().Repartir(5, 0).Count);
-            CollectionAssert.AreEqual(new[] { 0, 0 }, new DuplicadosRepartidos().Repartir(-3, 2).ToList());
+            Assert.AreEqual(0, new DuplicadosCompartidos().Repartir(5, 0).Count);
             CollectionAssert.AreEqual(new[] { 0, 0 }, new DuplicadosCompartidos().Repartir(-3, 2).ToList());
+        }
+
+        // --- Informe de la sombra: los SKU con sufijo, cuadren o no ---
+
+        [TestMethod]
+        public void ConSufijo_ListaTodosLosDeEnvioPropioConBarra_CuadrenONo()
+        {
+            List<CantidadSkuAmazon> calculadas = new ReglaStockAmazon().Calcular(Entrada("A", new[] { S("ALG", 4) }, "A", "A/2", "A/3", "Ax2/2"));
+            var listados = new List<ListadoAmazon>
+            {
+                new ListadoAmazon { Sku = "A", Cantidad = 4 },
+                new ListadoAmazon { Sku = "A/2", Cantidad = 4 },
+                new ListadoAmazon { Sku = "A/3", Cantidad = 0 },
+                new ListadoAmazon { Sku = "Ax2/2", Cantidad = 2 }
+            };
+
+            List<DiferenciaStockAmazonDTO> conSufijo = ComparadorStockAmazon.ConSufijo(listados, calculadas);
+            (ResumenStockAmazonDTO resumen, _) = ComparadorStockAmazon.Comparar(listados, calculadas);
+
+            CollectionAssert.AreEqual(new[] { "A/2", "A/3", "Ax2/2" }, conSufijo.Select(d => d.Sku).ToList());
+            Assert.IsNull(conSufijo.Single(d => d.Sku == "A/2").Motivo, "cuadra: sale igual");
+            Assert.AreEqual("SufijoSinActualizar", conSufijo.Single(d => d.Sku == "A/3").Motivo);
+            Assert.AreEqual(4, conSufijo.Single(d => d.Sku == "A/3").CantidadCalculada);
+            Assert.AreEqual(3, resumen.ConSufijo);
+            Assert.AreEqual(1, resumen.ConSufijoDiferencias);
         }
     }
 }

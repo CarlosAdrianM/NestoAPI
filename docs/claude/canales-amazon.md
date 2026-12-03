@@ -83,12 +83,10 @@ Nada escribe en Amazon ni cambia ningún stock. Todo en `Infraestructure/Canales
   sin pasar del disponible de la EMPRESA (la misma función sobre ALG + REI + ALC: el de #818, sin reposiciones), más los kits montables con lo
   disponible en Algete de sus componentes (`ProductoService.CalcularKitsMontables`, el de la tienda) → 1 día. Si eso es 0 y la empresa tiene
   disponible (está en las tiendas): ese, con 3 días (reglas 9, 13 y 15 del corte 1, afinadas). Estado < 0 o nulo, ficticio o inexistente: 0.
-  Las reglas 2 a 7 (listas de estados, familias y números) y la 11 NO están: se esperan las decisiones del corte 1.
+  Las reglas 2 a 7 (listas de estados, familias y números) y la 11 NO están (Enrique 03/12/26: no hacen falta en Amazon, ver abajo).
 - **SKU** (`InterpreteSkuAmazon`): `producto` (base), `producto/N` (duplicado), `productoxN` (pack de N, también `productoxN/M`); «FBA» en el SKU
-  o canal distinto de DEFAULT = FBA, no se toca (cantidad null); lo demás, `NoReconocido`. Packs: unidades entre N, hacia abajo. Los listados
-  que venden lo mismo (mismo tamaño de pack) se reparten las unidades con `IEstrategiaDuplicadosAmazon`: por defecto **`DuplicadosRepartidos`**
-  (a partes iguales y el resto desde el base; la suma nunca pasa de lo que hay: la prudente); la alternativa, `DuplicadosCompartidos` (todos la
-  cantidad entera). DECISIÓN ABIERTA de Carlos.
+  o canal distinto de DEFAULT = FBA, no se toca (cantidad null); lo demás, `NoReconocido`. Packs: unidades entre N, hacia abajo. Duplicados:
+  cada listado la cantidad entera (`DuplicadosCompartidos`, la única desde el 03/12/26; ver «Decisiones de Enrique»).
 - **Lo que hay en Amazon**: informe `GET_MERCHANT_LISTINGS_ALL_DATA` de Amazon.es por la SP-API de informes (`AmazonInformesGateway`, solo
   lectura; columnas por nombre en `ParserListadosAmazon`). `LectorListadosAmazonSpApi` reutiliza el último terminado de menos de 20 horas; si no
   hay (o se pide refrescar), pide uno y espera hasta 10 minutos. El token del vendedor y la descarga de documentos son el núcleo común
@@ -110,5 +108,41 @@ Nada escribe en Amazon ni cambia ningún stock. Todo en `Infraestructure/Canales
   a Enrique y Laura), será una tabla con su script.
 - **Pendiente** para dar el corte 2 por cerrado: comparar también con lo que sube la plantilla (hoy no está en ningún sitio que lea la API), y
   que la lista diaria les llegue a Enrique y a Laura (hoy solo ELMAH y el endpoint).
-- **Decisiones abiertas** (Carlos): duplicados repartidos o compartidos; si los packs comparten las unidades con el base (hoy sí: un pack de 9 y
-  el base pueden vender la misma unidad, como dice la issue); qué reglas de productos (2 a 7) siguen; la 11 (vender componentes de kits montados).
+- ~~Decisiones abiertas~~: contestadas por Enrique el 03/12/26 (sección siguiente).
+
+## Decisiones de Enrique sobre el corte 2 (NestoAPI#917, 03/12/26, pasadas por Carlos)
+**Principio común (decisión de Enrique, 03/12/26): «ante la duda, enseñar más stock: preferimos no poder servir un pedido a dejar de vender».**
+Sigue todo en sombra y de solo lectura; FBA no se toca y las tiendas siguen con sus 3 días.
+1. **Duplicados** (varios SKU del mismo producto): «todos deben mostrar la cantidad entera. Si pasa, será algo residual, pero prefiero no poder
+   servir un pedido que nos llegue que dejar de vender». → `ReglaStockAmazon` usa `DuplicadosCompartidos` (cada SKU el disponible entero);
+   `DuplicadosRepartidos` (el reparto a partes iguales, que era el de por defecto) se ha quitado del código.
+2. **Packs y suelto**: «que muestre la cantidad total de packs que haya y toda la cantidad también en el producto suelto». → el pack de N
+   floor(disponible / N) y el suelto el disponible entero, sin reservar unidades para ninguno (ya era así; con la 1, un pack duplicado
+   «x9/2» enseña también todos los packs).
+3. **Reglas 3 a 7 de la consulta heredada**: «en Amazon da igual todo eso» (esos productos no existen en Seller Central y el listing de Starsoft
+   está cerrado). → NO están en la regla (nunca se pusieron en el corte 2) y no se ponen: el universo lo acota el informe de listados de Amazon
+   (solo se calcula lo que existe allí). Las que se omiten: 3 «fuera por grupo» (recambios de aparatología APA/010 y grupo MTP); 4 «fuera por
+   número de producto» (cortapuntas 36486, Starsoft 37150-37154, Química Alemana 32755 y 40789, cartílago de tiburón 22072 y 24211); 5 «fuera
+   el material promocional 999 de Anubis, Paraíso, Faby y Lisap»; 6 «fuera los Otros aparatos de Maystar, Depil ok y Eva Visnú»; 7 «estados
+   admitidos» por familia y lista (queda solo: nulo, sin estado o ficticio = 0). La 2 (proveedor «de orden 1») tampoco está (ya «sobra»).
+4. **Regla 11 (kits que se desmontan para vender componentes)**: «son cosas muy raras… prefiero duplicar stocks que dejar de vender algo». →
+   kit y componentes enseñan cada uno su disponible completo, sin reservas cruzadas: el kit, su stock más los que se pueden montar con lo
+   disponible de sus componentes; el componente, el suyo, sin restarle lo que se usaría para montar kits. Lo que la 11 hacía (SUMAR al
+   componente las unidades de los kits ya montados) sigue sin estar: si Enrique lo quiere también, es una línea más en `Disponible`.
+- **La subida manual, hoy** (Enrique): (a) la última fue el 03/12 por la mañana; se sube a diario. (b) El informe de errores de Amazon da unas
+  5.000 advertencias al día porque la plantilla sube TODOS los productos y Amazon solo tiene algunos: no es un problema y, con el informe de
+  listados como universo, desaparece. (c) **Paso a mano que no se veía**: Enrique pone el stock a mano a los SKU antiguos de Staleks (los
+  recambios que venían en negro), con sufijo «/2», «/3»…; la consulta no los cubre.
+- **SKU con sufijo «/N»**: `InterpreteSkuAmazon` los resuelve al producto de delante de la barra («41677/2» → 41677, `Duplicado`) y, con la 1,
+  enseñan el disponible entero, aunque el SKU base no exista en Amazon. Quedan fuera (salen `NoReconocido` o como otro producto): un sufijo que no
+  sea un número («12345/abc»), un sufijo con guion («12345-2» se lee como el producto «12345-2», que no existe → `ProductoNoExiste` si Amazon tiene
+  cantidad), y los productos con «x» o «/» en el número (el patrón los parte). En el informe de la sombra salen TODOS, cuadren o no: `ConSufijo`
+  en el GET de la sombra (con el filtro `sku`, sin paginar; `Motivo` null si cuadra) y `Resumen.ConSufijo` / `ConSufijoDiferencias`, también en
+  el texto de ELMAH del job, para que Enrique lo compare con lo que pone a mano.
+- **Qué cambia en la sombra** (esperable): suben los duplicados «/N» (antes se repartían) y los packs duplicados «xN/M»; los demás no cambian.
+  Los `SufijoSinActualizar` cambian de cifra: dejan de salir los que Amazon tenía por encima del reparto y hasta el disponible entero, y salen
+  los que Amazon tiene por debajo de él (los «/N» de Staleks, puestos a mano, se verán aquí).
+- **Para pasar de la sombra a subir de verdad** (corte 3): permiso de escritura de listados en la aplicación de la SP-API y sus límites; el
+  disparo por producto desde la cola de #818 más la pasada nocturna; guardar y avisar lo que Amazon rechace; el interruptor apagado por defecto;
+  comparar también con lo que sube hoy la plantilla y que la lista diaria de diferencias les llegue a Enrique y Laura; y su visto bueno sobre la
+  sombra (condición de la issue) antes de que Carlos lo encienda, primero con unos pocos SKU.
