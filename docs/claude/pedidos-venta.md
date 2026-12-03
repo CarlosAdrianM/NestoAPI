@@ -623,3 +623,27 @@ CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02
   `PuedeModificar`.
 - `CabPedidoVta.Usuario` sigue viniendo del cuerpo y pisándose en cada PUT (la auditoría de quién lo tocó el último).
 - `PermitirVerTodosLosPedidos` no da permiso para modificar (no estaba en la decisión); la búsqueda tampoco lo mira.
+
+## IVA del pedido: el del contacto, salvo «IM»/«EX» de un canal externo (pedido 929498, 28/10/26; excepción Carlos 03/12/26)
+- LA REGLA (`ReglaIvaContacto`, `Infraestructure/PedidosVenta/ReglaIvaContacto.cs`, solo en el POST): el IVA de cabecera es el de la
+  ficha del CONTACTO; si el pedido trae otro, se sustituye, se vacían sus `ParametrosIva` y queda en ELMAH «[IVA del contacto]». Null (sin
+  IVA, «Cambiar IVA») se respeta. Caso 929498: la plantilla mandó G21 a un contacto de recargo (E52).
+- EXCEPCIÓN (Carlos/Dirección 03/12/26, «Sí, abrir la excepción»; caso 932434 y novedad 1545 de Nesto): en los pedidos de Amazon en que
+  Amazon recauda el impuesto del destino, Nesto (`ReglaFiscalImpuestoRecaudadoAmazon`) manda «IM» (Reino Unido) o «EX» (Suiza, Noruega,
+  resto) y las líneas con tipo «EX» al 0 %; el cliente genérico de Amazon es G21 en la ficha y la API lo machacaba. Se respeta el IVA del
+  pedido SOLO si (`RespetaIvaDelCanalExterno`): es «IM» o «EX» (sin mayúsculas ni espacios), el pedido trae al menos un prepago con
+  `Origen = CANAL_EXTERNO` (`PrepagoDTO.Origen`, medida 3 de los prepagos: lo manda Nesto CanalesExternos en todos sus prepagos desde el
+  01/12/26; un valor desconocido o a mano no cuenta) y quien llama NO es un cliente de la tienda (token con claim «cliente»). Señal
+  elegida: el `Origen` del prepago, porque es explícito, solo lo pone la importación de canales externos y no depende de la cuenta
+  contable ni del texto del concepto. Cualquier otro caso (G21, E52, otro IVA con prepago de canal externo, IM/EX sin ese prepago), como
+  el 28/10. Con la excepción se vacían también los `ParametrosIva` que traiga el pedido (podrían ser los de la ficha) y el POST los lee de
+  ParametrosIVA para «IM»/«EX». Ojo: Nesto pone «IM» a TODOS los pedidos de Reino Unido (`CanalExternoPedidosAmazon`, desde siempre), no solo
+  a los que recauda Amazon; también se respetan.
+- Las LÍNEAS: los importes los calcula `GestorPedidosVenta.CalcularImportesLinea` con `ParametrosIVA` (IVA de cabecera + tipo de la
+  línea); sin fila, 0 % en silencio. Para no grabar un pedido con IVA de más ni uno que luego no se pueda facturar, con la excepción
+  aplicada `MotivoIvaCanalExterno` exige que cada línea que no sea de texto tenga su combinación en ParametrosIVA y al 0 % (IVA y recargo);
+  si no, 400 de usted ANTES de grabar: «… la combinación EX + EX no está en los parámetros de IVA (ParametrosIVA) de la empresa 1. Avise a
+  Informática para que la dé de alta al 0 %…» o «… saldría con IVA: la combinación … tiene un 21 % …». COMPROBACIÓN PENDIENTE (sin mirar
+  producción): que existan IM + EX y EX + EX al 0 % en ParametrosIVA de la empresa 1 (IM + EX casi seguro, los pedidos de GB llevan años
+  así; EX + EX no se sabe). Si falta, el primer pedido de Suiza/Noruega dará ese 400 y la importación de Nesto lo enseñará.
+- Tests: `ReglaIvaContactoTests` (regresión del 929498, la excepción y sus límites, el 0 % de la línea).

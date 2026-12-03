@@ -3841,12 +3841,19 @@ namespace NestoAPI.Controllers
 
             // Pedido 929498 (28/10/26): el IVA del pedido es el del contacto de la ficha (la plantilla mandaba el del contacto
             // de la página de cliente aunque la entrega fuera a uno de recargo). Red de seguridad: nunca impide crear el pedido.
+            // Excepción (Carlos 03/12/26): «IM»/«EX» con un prepago de canal externo (Amazon recauda el impuesto) se respeta.
+            bool esClienteTiendaIva = Infraestructure.Seguridad.ValidadorAccesoCliente.EsClienteTienda(usuarioValidacion);
+            if (Infraestructure.PedidosVenta.ReglaIvaContacto.RespetaIvaDelCanalExterno(pedido, esClienteTiendaIva))
+            {
+                _ = Infraestructure.PedidosVenta.ReglaIvaContacto.Ajustar(pedido, null, esClienteTiendaIva);
+            }
+            else
             try
             {
                 string ivaContacto = db.Clientes
                     .Where(c => c.Empresa == pedido.empresa && c.Nº_Cliente == pedido.cliente && c.Contacto == pedido.contacto)
                     .Select(c => c.IVA).FirstOrDefault();
-                string ivaQueVenia = Infraestructure.PedidosVenta.ReglaIvaContacto.Ajustar(pedido, ivaContacto);
+                string ivaQueVenia = Infraestructure.PedidosVenta.ReglaIvaContacto.Ajustar(pedido, ivaContacto, esClienteTiendaIva);
                 if (ivaQueVenia != null)
                 {
                     ElmahHelper.Log(new Exception(Infraestructure.PedidosVenta.ReglaIvaContacto.MensajeElmah(pedido, ivaQueVenia)));
@@ -3875,7 +3882,9 @@ namespace NestoAPI.Controllers
             // (PlanCuentas.IVA); en Nesto no hay dónde escribirlo.
             CompletarIvaLineasDeCuenta(pedido, cuenta => IvaDeLaCuentaSinFallar(pedido.empresa, cuenta));
 
-            string faltaIva = ValidarIvaLineas(pedido, pedido.ParametrosIva);
+            // Carlos 03/12/26: con el IVA «IM»/«EX» de un canal externo, las líneas tienen que salir al 0 % (lo cobra Amazon).
+            string faltaIva = Infraestructure.PedidosVenta.ReglaIvaContacto.MotivoIvaCanalExterno(pedido, pedido.ParametrosIva, esClienteTiendaIva)
+                ?? ValidarIvaLineas(pedido, pedido.ParametrosIva);
             if (faltaIva != null)
             {
                 return BadRequest(faltaIva);
