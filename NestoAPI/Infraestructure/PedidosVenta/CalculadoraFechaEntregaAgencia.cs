@@ -158,7 +158,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// <item>Cuándo está cada unidad en Algete: libres → ya; en una tienda → el día en que sale el pedido que espera la
     /// próxima reposición de esa tienda (<see cref="CalculadoraFechaReposicion"/>: sale ese mismo día si la fila del
     /// calendario llega a Algete ANTES de la hora de corte del picking, <see cref="HoraCortePicking"/>; si no, el laborable
-    /// siguiente); en camino desde una tienda → el laborable siguiente a hoy; del proveedor → el laborable siguiente a su
+    /// siguiente); en camino desde una tienda → el laborable siguiente a hoy, salvo la reposición terminada antes de hoy, que llega hoy
+    /// con el viaje del calendario (<see cref="ReglaReposicionDeCamino"/>, pedido 932041); del proveedor → el laborable siguiente a su
     /// fecha prevista (la fecha no tiene hora; si la prevista cae en sábado, domingo o festivo, cuenta como el siguiente
     /// laborable, NestoAPI#627); con la fecha prevista vencida, se supone que llega el laborable siguiente a
     /// hoy y sale el laborable siguiente a ese (<see cref="ResultadoFechaEntregaAgencia.ProveedorVencido"/>); el resto, sin
@@ -595,7 +596,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         continue;
                     }
                     enCaminoConDato += unidades;
-                    Lote lote = Nuevo(unidades, SiguienteLaborable(hoy), ORIGEN_EN_CAMINO);
+                    // Pedido 932041 (03/12/26): la terminada antes de hoy llega hoy, con el viaje del calendario (ReglaReposicionDeCamino)
+                    Lote lote = Nuevo(unidades, SaleDeCamino(reposicion, entrada), ORIGEN_EN_CAMINO);
                     lote.DeTienda = true;
                     lote.TraspasoEnCamino = reposicion.Traspaso;
                     lote.TiendaEnCamino = reposicion.Tienda?.Trim().ToUpperInvariant();
@@ -1001,6 +1003,29 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         /// <summary>NestoAPI#841: ¿ese día no sale nuestra ruta? No laborable en Algete o día sin reparto propio.</summary>
         private bool SinRepartoPropio(DateTime dia) => !EsLaborable(dia) || GestorFestivos.EsFestivoRepartoPropio(dia, esFestivo);
+
+        /// <summary>
+        /// Pedido 932041 (03/12/26): el día en que puede salir lo que viene de camino en esa reposición (<see cref="ReglaReposicionDeCamino"/>):
+        /// la hora de llegada es la del primer viaje de su ruta (tienda → Algete, misma empresa) que el calendario tenga ese día, con las
+        /// excepciones por fecha (#867) y los días sin furgoneta (#841) de <see cref="CalculadoraFechaReposicion.CortesQueLleganElDia"/>.
+        /// </summary>
+        private DateTime SaleDeCamino(ReposicionEnCaminoAlgete reposicion, EntradaFechaEntregaAgencia entrada)
+        {
+            string tienda = reposicion.Tienda?.Trim().ToUpperInvariant();
+            string empresa = string.IsNullOrWhiteSpace(entrada.Empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : entrada.Empresa.Trim();
+            TimeSpan? HoraLlegada(DateTime dia)
+            {
+                if (string.IsNullOrEmpty(tienda))
+                {
+                    return null;
+                }
+                List<CorteReposicion> viajes = calculadoraReposicion.CortesQueLleganElDia(entrada.Calendario, dia)
+                    .Where(c => c.Origen == tienda && c.Destino == Constantes.Almacenes.ALGETE && c.Empresa == empresa)
+                    .ToList();
+                return viajes.Any() ? viajes.Min(c => c.Llegada).TimeOfDay : (TimeSpan?)null;
+            }
+            return ReglaReposicionDeCamino.SaleEl(entrada.Ahora, reposicion.Terminada, HoraLlegada, entrada.HoraCorte, EsLaborable);
+        }
 
         /// <summary>El primer laborable de Algete POSTERIOR a <paramref name="dia"/>: lo que se recibe un día sale en el picking del siguiente.</summary>
         private DateTime SiguienteLaborable(DateTime dia) => GestorFestivos.PrimerLaborableDesde(dia.Date.AddDays(1), Constantes.Almacenes.ALGETE, esFestivo);

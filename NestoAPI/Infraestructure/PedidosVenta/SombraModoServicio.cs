@@ -55,6 +55,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>La tienda de la que sale (PreExtrProducto.Delegación de la entrada en Algete: REI, ALC). Null si no se sabe.</summary>
         public string Tienda { get; set; }
         public int Unidades { get; set; }
+        /// <summary>
+        /// Pedido 932041 (03/12/26): cuándo se terminó la reposición (PreExtrProducto.Fecha de la entrada en Algete, la que pone Terminar).
+        /// Null = no se sabe (como antes: llega el laborable siguiente a hoy). Ver <see cref="ReglaReposicionDeCamino"/>.
+        /// </summary>
+        public DateTime? Terminada { get; set; }
     }
 
     /// <summary>NestoAPI#606 (kits): una fila de la tabla Kits: <see cref="Cantidad"/> unidades de <see cref="Componente"/> por cada <see cref="Kit"/>.</summary>

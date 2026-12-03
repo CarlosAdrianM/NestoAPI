@@ -138,11 +138,34 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   día antes (fila 365, miércoles 02/12 a las 09:14, el 38409 aún en Reina con su reposición el viernes y fecha 09/12) SÍ avisa, pero solo por el
   38409 (la de Reina llegaba pasado mañana, no «la siguiente»).
 - «Todo junto» no cambia. Hora del correo resumen (9:00 y 15:00): sin tocar, la decide Carlos.
-- De paso (sin cambiar): lo que viene «de camino» (`ORIGEN_EN_CAMINO`) se da SIEMPRE por llegado el laborable siguiente a HOY
-  (`CalculadoraFechaEntregaAgencia.LotesDeLinea`, `SiguienteLaborable(hoy)`), sin mirar cuándo se terminó la reposición ni el calendario: la 81764,
-  terminada el 02/12, daba el jueves 03/12 ese día y el viernes 04/12 en la pasada nocturna del 03/12 (llegó el 03/12 a las 9:05).
+- De paso: lo que viene «de camino» (`ORIGEN_EN_CAMINO`) se daba SIEMPRE por llegado el laborable siguiente a HOY, sin mirar cuándo se terminó
+  la reposición ni el calendario: la 81764, terminada el 02/12, daba el jueves 03/12 ese día y el viernes 04/12 en la pasada nocturna del 03/12
+  (llegó el 03/12 a las 9:05). Corregido el mismo día: ver «Reposiciones de camino: la terminada antes de hoy llega hoy» aquí abajo.
 - Tests: `PromesaRiesgoRetieneLaSalidaTests` (con el motor de verdad: los dos días del 932041, todo junto con lo mismo, retenedor del proveedor,
   solo la reposición de hoy, sin fecha, y el servicio de la pasada a la lectura de la caja).
+
+### Reposiciones de camino: la terminada antes de hoy llega hoy (pedido 932041, Carlos 03/12/26)
+- Caso: Bellsur, 932041. La 81764 de Reina se terminó el miércoles 02/12; la pasada del jueves 03/12 a las 05:40 dio «viernes 04/12» y el correo
+  de las 9:00 lo dijo; la caja se leyó a las 9:05. Lo de camino iba SIEMPRE al laborable siguiente a hoy, así que se corría un día cada noche
+  hasta que alguien leía la caja. Carlos: «Sí, corregir».
+- LA REGLA (pura, `ReglaReposicionDeCamino.SaleEl`, `Infraestructure/PedidosVenta/ReglaReposicionDeCamino.cs`; la usa
+  `CalculadoraFechaEntregaAgencia.SaleDeCamino` para cada reposición de `EnCaminoReposiciones`):
+  - Terminada HOY o sin fecha de terminación: como siempre (el laborable siguiente a hoy).
+  - Terminada ANTES de hoy: llega el día de llegada (hoy si es laborable en Algete; si no, el siguiente laborable) con el PRIMER viaje de su
+    ruta (tienda → ALG, misma empresa) que tenga ese día el calendario (`CalculadoraFechaReposicion.CortesQueLleganElDia`: excepciones #867,
+    días sin furgoneta #841). Si llega ANTES de la hora de corte del picking, sale ese día (como cualquier entrada de hoy).
+  - Sin viaje de esa ruta ese día, sin tienda conocida, o llegada a la hora de corte o después: como siempre. La regla solo ADELANTA, nunca da
+    una fecha posterior a la de antes (el sábado sigue dando el lunes).
+  - Más de `LABORABLES_MAXIMOS_DE_CAMINO` = 3 laborables de Algete de camino (desde el día siguiente a la terminación hasta el de llegada,
+    ambos incluidos: terminada el viernes y hoy lunes = 1) sin leerse: NO se da por llegada hoy. Hoy el motor, en ese caso, daba (y sigue
+    dando) el laborable siguiente a hoy, cada día uno más. Se deja así a propósito: ese corrimiento es lo que hace que la promesa en riesgo
+    «empeore» y avise (`EmpeoraLoEsperado`); dar «hoy» cada mañana la dejaría esperando en silencio con una caja perdida.
+  - Pasado el corte, la línea ya no entra en el picking de hoy (su `Elegible` es mañana), así que «llega hoy» no adelanta nada de más.
+- Dato nuevo: `ReposicionEnCaminoAlgete.Terminada` = `MAX(PreExtrProducto.Fecha)` de la entrada en Algete (`SQL_EN_CAMINO_A_ALGETE`, misma
+  consulta; la Fecha la pone Terminar en `SQL_ASIGNAR_TRASPASO` y Nesto viejo). Lo de camino sin reposición conocida, como siempre.
+- Afecta a todo lo que sale del motor: correo del pedido, promesa en riesgo (el 932041 de las 05:40 ya daba el jueves), «Dónde está lo que falta».
+- Tests: `ReglaReposicionDeCaminoTests` (Bellsur, hoy, sin fecha, después del corte, sin viaje, fin de semana, puente del 07-08/12, 3 y 4
+  laborables, y el motor de verdad). Supuesto sin comprobar: el viaje de Reina del jueves llega antes de las 11:00.
 
 ### Promesa en riesgo: «solo mis pedidos», aparte del canal (sugerencia 1585, Alberto Sancho, Carlos 03/12/26)
 - Alberto (jefe de equipo): «Los avisos de pedidos que se retrasan o de "ya sale", no es necesario que me lleguen los de todos los vendedores».

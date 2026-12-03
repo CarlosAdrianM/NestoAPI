@@ -61,9 +61,12 @@ GROUP BY p.Número";
         /// tienda de la que sale (la Delegación de la entrada). Neto por empresa, traspaso y producto (como SQL_REPOSICIONES_EN_CAMINO de #865):
         /// mientras la salida de la tienda sigue en PreExtrProducto suma cero (la unidad sigue en el extracto de la tienda); terminada, queda la
         /// entrada en Algete (diario PendRepo2) hasta que se recibe.
+        /// <para>Pedido 932041 (03/12/26): y cuándo se terminó (la Fecha de la entrada en Algete, la que pone Terminar: SQL_ASIGNAR_TRASPASO de
+        /// PreparacionReposicion y Nesto viejo), para <see cref="ReglaReposicionDeCamino"/>.</para>
         /// </summary>
         internal const string SQL_EN_CAMINO_A_ALGETE = @"
-SELECT RTRIM(p.Número), p.NºTraspaso, RTRIM(MAX(CASE WHEN p.Cantidad > 0 THEN p.[Delegación] END)), SUM(CAST(p.Cantidad AS int))
+SELECT RTRIM(p.Número), p.NºTraspaso, RTRIM(MAX(CASE WHEN p.Cantidad > 0 THEN p.[Delegación] END)), SUM(CAST(p.Cantidad AS int)),
+       MAX(CASE WHEN p.Cantidad > 0 THEN p.Fecha END)
 FROM PreExtrProducto p WITH (NOLOCK)
 WHERE p.Empresa IN (@empresa, @espejo) AND p.Número IN ({0}) AND p.NºTraspaso > 0
 GROUP BY p.Empresa, p.Número, p.NºTraspaso
@@ -240,7 +243,8 @@ VALUES (@origen, @empresa, @pedido, @esPresupuesto, @cliente, @contacto, @usuari
                                 Producto = Cadena(lector, 0),
                                 Traspaso = Convert.ToInt32(lector.GetValue(1)),
                                 Tienda = Cadena(lector, 2),
-                                Unidades = lector.GetInt32(3)
+                                Unidades = lector.GetInt32(3),
+                                Terminada = lector.IsDBNull(4) ? (DateTime?)null : lector.GetDateTime(4)
                             });
                         }
                     });
