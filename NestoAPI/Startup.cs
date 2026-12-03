@@ -2054,6 +2054,21 @@ namespace NestoAPI
                 }
             );
             Console.WriteLine("✅ Job recurrente 'calidad-encuestas-sombra' configurado (diario a las 4:45; solo con Calidad.EncuestasSombra = 1 y las tablas)");
+
+            // NestoAPI#917 (stock de Amazon al momento, corte 2): EN SOMBRA Y DE SOLO LECTURA. Todos los días a las 6:40 de Madrid pide el
+            // informe de listados de Amazon, calcula la cantidad que mandaría a cada SKU de envío propio y deja el resumen de diferencias
+            // en ELMAH («[Stock Amazon en sombra]»); la lista entera, en GET api/CanalesExternos/Amazon/Stock/Sombra. No escribe nada.
+            // Interruptor ParametrosUsuario «(defecto)» CanalesExternos.Amazon.StockSombra («0» = apagado; sin fila, encendido).
+            RecurringJob.AddOrUpdate(
+                Infraestructure.CanalesExternos.Amazon.StockAmazon.StockAmazonSombraJobsService.JOB_ID,
+                () => Infraestructure.CanalesExternos.Amazon.StockAmazon.StockAmazonSombraJobsService.Ejecutar(),
+                Infraestructure.CanalesExternos.Amazon.StockAmazon.StockAmazonSombraJobsService.CRON, // Cron: todos los días a las 6:40
+                new RecurringJobOptions
+                {
+                    TimeZone = ZonaHorariaPeninsular()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'amazon-stock-sombra' configurado (diario a las 6:40 de Madrid; solo lectura)");
         }
     }
 }

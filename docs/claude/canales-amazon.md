@@ -75,3 +75,40 @@ están a 0» está en la consulta de la tienda pero NO en la de Amazon.
 **Lo que falta saber de Enrique** (antes de dar por bueno el corte 1): cuándo fue la última subida, si mira el informe de errores de cada
 subida (7 de los 11 listados «con stock y cantidad 0» del 02/12 llevaban cantidad en la plantilla y Amazon seguía a 0), y si hay más
 pasos a mano entre la consulta y la plantilla.
+
+## Stock de Amazon al momento, corte 2: en sombra y de solo lectura (NestoAPI#917, 03/12/26)
+Nada escribe en Amazon ni cambia ningún stock. Todo en `Infraestructure/CanalesExternos/Amazon/StockAmazon/`.
+- **LA REGLA** (pura): `ReglaStockAmazon` (`ReglaStockAmazon.cs`). Por producto, sin repetir la fórmula de stock:
+  disponible de Algete = `ProductoDTO.CalcularCantidadDisponibleTotal` sobre ALG (stock − pendiente de entregar, empresas 1 y 3, nunca < 0),
+  sin pasar del disponible de la EMPRESA (la misma función sobre ALG + REI + ALC: el de #818, sin reposiciones), más los kits montables con lo
+  disponible en Algete de sus componentes (`ProductoService.CalcularKitsMontables`, el de la tienda) → 1 día. Si eso es 0 y la empresa tiene
+  disponible (está en las tiendas): ese, con 3 días (reglas 9, 13 y 15 del corte 1, afinadas). Estado < 0 o nulo, ficticio o inexistente: 0.
+  Las reglas 2 a 7 (listas de estados, familias y números) y la 11 NO están: se esperan las decisiones del corte 1.
+- **SKU** (`InterpreteSkuAmazon`): `producto` (base), `producto/N` (duplicado), `productoxN` (pack de N, también `productoxN/M`); «FBA» en el SKU
+  o canal distinto de DEFAULT = FBA, no se toca (cantidad null); lo demás, `NoReconocido`. Packs: unidades entre N, hacia abajo. Los listados
+  que venden lo mismo (mismo tamaño de pack) se reparten las unidades con `IEstrategiaDuplicadosAmazon`: por defecto **`DuplicadosRepartidos`**
+  (a partes iguales y el resto desde el base; la suma nunca pasa de lo que hay: la prudente); la alternativa, `DuplicadosCompartidos` (todos la
+  cantidad entera). DECISIÓN ABIERTA de Carlos.
+- **Lo que hay en Amazon**: informe `GET_MERCHANT_LISTINGS_ALL_DATA` de Amazon.es por la SP-API de informes (`AmazonInformesGateway`, solo
+  lectura; columnas por nombre en `ParserListadosAmazon`). `LectorListadosAmazonSpApi` reutiliza el último terminado de menos de 20 horas; si no
+  hay (o se pide refrescar), pide uno y espera hasta 10 minutos. El token del vendedor y la descarga de documentos son el núcleo común
+  `ClienteSpApiVendedor` (sacado de `AmazonFeedsGateway`, #366, que ahora lo usa; los documentos se leen con su juego de caracteres, Cp1252 o UTF-8).
+- **Lo de Nesto** (`LectorDatosStockAmazonSql`, NOLOCK, tandas de 500): fichas (estado, ficticio), componentes de los kits y el stock por el lector
+  de la pestaña «Kit» (`LectorDisponiblesProductosSql`, empresas 1 y 3, ALG/REI/ALC).
+- **La comparación** (`ComparadorStockAmazon`, pura): solo envío propio; un motivo por SKU, en este orden: `SkuNoReconocido`, `ProductoNoExiste`
+  (solo si Amazon tiene cantidad), `SufijoSinActualizar` (duplicado o pack que no cuadra), `ACeroConStock`, `MasEnAmazonQueEnAlmacen`,
+  `MenosEnAmazonQueEnAlmacen`. Resumen: listados, envío propio, FBA, coinciden, diferencias, con 3 días y por motivo.
+- **Endpoint**: `GET api/CanalesExternos/Amazon/Stock/Sombra?motivo=&sku=&desde=0&limite=200&recalcular=false` (`StockAmazonSombraController`,
+  `[Authorize]`; cliente de la tienda 403; motivo que no existe 400; apagado 503; límite máximo 2.000; `sku` busca en el SKU o el producto). Sin
+  `recalcular` devuelve la última pasada en memoria (`CacheStockAmazonSombra`, 12 horas, una pasada a la vez); con él, recalcula con el informe
+  reciente.
+- **Job** `amazon-stock-sombra` (`StockAmazonSombraJobsService`, todos los días a las 6:40 de Madrid, sin reintentos): informe nuevo, pasada y el
+  resumen a ELMAH con «[Stock Amazon en sombra] (informativo)» y las 25 primeras diferencias; si falla, a ELMAH con la misma etiqueta.
+- **Interruptor**: ParametrosUsuario empresa 1 «(defecto)» `CanalesExternos.Amazon.StockSombra`: sin fila, encendido (es solo lectura); «0»,
+  ni job ni endpoint (`InterruptorStockAmazonSombra`, `InterruptorCacheado` de 5 minutos).
+- Sin tabla ni script: la pasada vive en memoria y su resumen en ELMAH. Si hace falta el histórico de diferencias por día (para la lista diaria
+  a Enrique y Laura), será una tabla con su script.
+- **Pendiente** para dar el corte 2 por cerrado: comparar también con lo que sube la plantilla (hoy no está en ningún sitio que lea la API), y
+  que la lista diaria les llegue a Enrique y a Laura (hoy solo ELMAH y el endpoint).
+- **Decisiones abiertas** (Carlos): duplicados repartidos o compartidos; si los packs comparten las unidades con el base (hoy sí: un pack de 9 y
+  el base pueden vender la misma unidad, como dice la issue); qué reglas de productos (2 a 7) siguen; la 11 (vender componentes de kits montados).

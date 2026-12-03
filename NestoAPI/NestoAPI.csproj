@@ -1988,6 +1988,13 @@
     <Compile Include="Infraestructure\CanalesExternos\Amazon\AlmacenFacturasAmazon.cs" />
     <Compile Include="Infraestructure\CanalesExternos\Amazon\ServicioFacturasAmazon.cs" />
     <Compile Include="Infraestructure\CanalesExternos\Amazon\AmazonFacturasJobsService.cs" />
+    <Compile Include="Infraestructure\CanalesExternos\Amazon\ClienteSpApiVendedor.cs" />
+    <Compile Include="Infraestructure\CanalesExternos\Amazon\AmazonInformesGateway.cs" />
+    <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\ReglaStockAmazon.cs" />
+    <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\ListadosAmazon.cs" />
+    <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\ComparadorStockAmazon.cs" />
+    <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\ServicioStockAmazonSombra.cs" />
+    <Compile Include="Controllers\StockAmazonSombraController.cs" />
     <Compile Include="Infraestructure\CorreosPostCompra\CorreosPostCompraJobsService.cs" />
     <Compile Include="Infraestructure\CorreosPostCompra\GrupoControlPostCompra.cs" />
     <Compile Include="Infraestructure\CorreosPostCompra\InformeConversionPostCompra.cs" />
