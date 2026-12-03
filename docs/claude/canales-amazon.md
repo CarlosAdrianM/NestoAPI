@@ -146,3 +146,26 @@ Sigue todo en sombra y de solo lectura; FBA no se toca y las tiendas siguen con 
   disparo por producto desde la cola de #818 más la pasada nocturna; guardar y avisar lo que Amazon rechace; el interruptor apagado por defecto;
   comparar también con lo que sube hoy la plantilla y que la lista diaria de diferencias les llegue a Enrique y Laura; y su visto bueno sobre la
   sombra (condición de la issue) antes de que Carlos lo encienda, primero con unos pocos SKU.
+
+## Correo diario de la sombra para Enrique (NestoAPI#917 corte 2, Carlos 03/12/26: «Correo diario de momento»)
+- **Qué**: tras la pasada del job `amazon-stock-sombra` (6:40), DENTRO de ese mismo job de Hangfire (nunca en una petición), un correo con las
+  diferencias de esa pasada: por fila SKU, producto, nombre, cantidad en Amazon, calculada, diferencia (calculada − Amazon) y el motivo en
+  palabras (`ReglaCorreoStockAmazonSombra.MotivoLegible`, nunca el código interno); de mayor a menor diferencia en valor absoluto. Los que
+  cuadran no salen: arriba solo «N listados de envío propio, M con diferencia» (los de FBA, aparte y sin tocar). Aparte y SIEMPRE, el bloque
+  «Listados con sufijo (/2, /3…)» con todos los `ConSufijo` (cuadren o no: «Cuadra»). Más de 200 filas en un bloque: las 200 primeras en el
+  cuerpo y TODO en un CSV adjunto (`StockAmazonSombra_aaaa-mm-dd.csv`, punto y coma y BOM, columna «Bloque» Diferencia/Sufijo). Sin precios
+  ni márgenes. Cabecera de usted: cálculo en sombra que NO sube nada, compara el stock de ahora con lo que hay en Amazon (su última subida),
+  conteste a Carlos con lo que no le cuadre. HTML de tablas con estilos en línea (Outlook), como los demás correos internos.
+- **Destinatarios por dato**: ParametrosUsuario «(defecto)» `CanalesExternos.Amazon.StockSombraCorreo`, direcciones separadas por «;» (las mal
+  escritas se saltan). Sin fila o vacía = NO se manda (apagado por defecto). `Scripts/Issue917_StockAmazonSombraCorreo.sql` crea la fila VACÍA;
+  las pone Carlos (ojo: `Valor` es char(162)). Remitente `nesto@nuevavision.es` «Nesto - Nueva Visión», como el correo semanal de calidad.
+- **Reglas del envío** (`ServicioCorreoStockAmazonSombra.EnviarDiario`): solo si la pasada ha ido bien (si falla ya va a ELMAH y no hay
+  correo); solo laborables (`JobsFestivos.EsLaborable` con los festivos de Algete); uno al día: se apunta en `dbo.Modificaciones` (Tabla
+  `StockAmazonSombraCorreo`, Anterior «Día aaaa-mm-dd») y si ya está, no se repite aunque se relance el job; si el servidor de correo no lo
+  acepta, no se apunta y va a ELMAH. Un fallo del correo no tumba la pasada. El interruptor `CanalesExternos.Amazon.StockSombra` a «0» apaga
+  la pasada y, con ella, el correo.
+- **Ensayo** `POST api/CanalesExternos/Amazon/Stock/Sombra/Correo` `{Ensayo: true, Destinatario}` (Dirección e Informática; 403 si no, 400 sin
+  `Ensayo` o con un destinatario que no sea UNA dirección @nuevavision.es, 503 apagado): con la última pasada (o una nueva si no la hay),
+  devuelve `{Estado, Mensaje, Enviado, Destinatarios, Asunto, ConDiferencia, ConSufijo, ConAdjunto, Html}`; con `Destinatario` lo manda SOLO a
+  esa dirección con «[ENSAYO]» en el asunto, sin mirar el día ni marcarlo como enviado.
+- Tests: `CorreoStockAmazonSombraTests` (17).

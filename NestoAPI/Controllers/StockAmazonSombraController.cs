@@ -1,4 +1,7 @@
+using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon;
+using NestoAPI.Infraestructure.Clientes.Bienvenida;
+using NestoAPI.Infrastructure;
 using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Models;
 using System;
@@ -31,6 +34,14 @@ namespace NestoAPI.Controllers
         public List<DiferenciaStockAmazonDTO> ConSufijo { get; set; } = new List<DiferenciaStockAmazonDTO>();
     }
 
+    /// <summary>El cuerpo del POST del correo de la sombra (solo ensayo).</summary>
+    public class PeticionCorreoStockAmazonSombraDTO
+    {
+        public bool Ensayo { get; set; }
+        /// <summary>Opcional: una dirección @nuevavision.es a la que mandar el ensayo. Sin ella, solo se devuelve el HTML.</summary>
+        public string Destinatario { get; set; }
+    }
+
     /// <summary>
     /// NestoAPI#917 corte 2: el stock de Amazon EN SOMBRA. Solo lectura: lo que hay en cada listado de envío propio frente a lo que
     /// mandaría NestoAPI, y por qué no cuadra. No escribe nada en Amazon ni en Nesto.
@@ -45,8 +56,13 @@ namespace NestoAPI.Controllers
         public const string MENSAJE_MOTIVO_NO_VALIDO = "El motivo no es válido. Valores: SkuNoReconocido, ProductoNoExiste, SufijoSinActualizar, "
             + "ACeroConStock, MasEnAmazonQueEnAlmacen, MenosEnAmazonQueEnAlmacen.";
 
+        public const string MENSAJE_CORREO_SIN_PERMISO = "Solo Dirección e Informática pueden ensayar el correo del stock de Amazon.";
+        public const string MENSAJE_CORREO_DESTINO = "El ensayo solo se manda a UNA dirección @nuevavision.es.";
+        public const string MENSAJE_CORREO_SOLO_ENSAYO = "Este endpoint solo hace el ensayo (Ensayo: true): el correo del día lo manda el job de las 6:40.";
+
         private readonly Func<bool, Task<ResultadoStockAmazonSombra>> obtener;
         private readonly Func<bool> encendido;
+        private readonly Func<ServicioCorreoStockAmazonSombra> servicioCorreo;
 
         public StockAmazonSombraController()
             : this(recalcular => CacheStockAmazonSombra.ObtenerAsync(() => CalcularConInformeReciente(), recalcular, DateTime.Now),
@@ -54,10 +70,49 @@ namespace NestoAPI.Controllers
         {
         }
 
-        internal StockAmazonSombraController(Func<bool, Task<ResultadoStockAmazonSombra>> obtener, Func<bool> encendido)
+        internal StockAmazonSombraController(Func<bool, Task<ResultadoStockAmazonSombra>> obtener, Func<bool> encendido,
+            Func<ServicioCorreoStockAmazonSombra> servicioCorreo = null)
         {
             this.obtener = obtener ?? throw new ArgumentNullException(nameof(obtener));
             this.encendido = encendido ?? throw new ArgumentNullException(nameof(encendido));
+            this.servicioCorreo = servicioCorreo ?? (() => new ServicioCorreoStockAmazonSombra());
+        }
+
+        // POST api/CanalesExternos/Amazon/Stock/Sombra/Correo {Ensayo: true, Destinatario}
+        /// <summary>
+        /// El ensayo del correo diario de la sombra con la última pasada: 200 {Estado, Mensaje, Enviado, Destinatarios, Asunto, ConDiferencia,
+        /// ConSufijo, ConAdjunto, Html}. Con <c>Destinatario</c> (solo @nuevavision.es) lo manda SOLO a esa dirección, sin marcar el día como
+        /// enviado. 400 sin Ensayo o con un destinatario de fuera; 403 si no es Dirección ni Informática; 503 apagado.
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/CanalesExternos/Amazon/Stock/Sombra/Correo")]
+        [ResponseType(typeof(RespuestaCorreoStockAmazonSombraDTO))]
+        public async Task<IHttpActionResult> PostCorreo([FromBody] PeticionCorreoStockAmazonSombraDTO peticion)
+        {
+            if (User == null || ValidadorAccesoCliente.EsClienteTienda(User) || !(User.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
+                || User.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA)))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_CORREO_SIN_PERMISO);
+            }
+            if (peticion == null || !peticion.Ensayo)
+            {
+                return BadRequest(MENSAJE_CORREO_SOLO_ENSAYO);
+            }
+            if (!string.IsNullOrWhiteSpace(peticion.Destinatario))
+            {
+                string motivo = ReglaDestinoEnsayoBienvenida.Motivo(peticion.Destinatario);
+                if (motivo != null)
+                {
+                    return BadRequest(MENSAJE_CORREO_DESTINO);
+                }
+            }
+            if (!encendido())
+            {
+                return Content(HttpStatusCode.ServiceUnavailable, MENSAJE_APAGADO);
+            }
+            ResultadoStockAmazonSombra resultado = await obtener(false).ConfigureAwait(false);
+            return Ok(servicioCorreo().Ensayo(resultado, peticion.Destinatario));
         }
 
         private static async Task<ResultadoStockAmazonSombra> CalcularConInformeReciente()

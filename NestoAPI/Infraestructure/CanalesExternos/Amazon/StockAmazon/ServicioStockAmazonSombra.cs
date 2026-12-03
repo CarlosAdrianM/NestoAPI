@@ -381,11 +381,34 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
                         .ObtenerAsync(() => servicio.CalcularAsync(refrescarInforme: true), recalcular: true, DateTime.Now)
                         .ConfigureAwait(false);
                     ElmahHelper.Log(new Exception(Resumen(resultado)));
+                    MandarCorreoDelDia(resultado);
                 }
             }
             catch (Exception ex)
             {
                 ElmahHelper.Log(new Exception($"{ETIQUETA} La pasada diaria ha fallado: {ex.Message}", ex));
+            }
+        }
+
+        /// <summary>
+        /// El correo diario con las diferencias para Enrique (Carlos 03/12/26), dentro de este mismo job de Hangfire y solo si la pasada ha ido
+        /// bien (si falla, ya va a ELMAH y no hay correo). Apagado sin direcciones; un correo al día; solo laborables. Un fallo del correo no
+        /// tumba la pasada: va a ELMAH.
+        /// </summary>
+        internal static void MandarCorreoDelDia(ResultadoStockAmazonSombra resultado, ServicioCorreoStockAmazonSombra servicio = null,
+            Func<DateTime> ahora = null)
+        {
+            try
+            {
+                RespuestaCorreoStockAmazonSombraDTO r = (servicio ?? new ServicioCorreoStockAmazonSombra()).EnviarDiario(resultado, (ahora ?? (() => DateTime.Now))());
+                if (r.Estado == nameof(EstadoCorreoStockAmazonSombra.Fallo))
+                {
+                    ElmahHelper.Log(new Exception($"{ETIQUETA} Correo diario: {r.Mensaje}"));
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"{ETIQUETA} El correo diario ha fallado: {ex.Message}", ex));
             }
         }
 

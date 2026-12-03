@@ -2007,6 +2007,7 @@
     <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\ReglaStockAmazon.cs" />
     <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\ListadosAmazon.cs" />
     <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\ComparadorStockAmazon.cs" />
+    <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\CorreoStockAmazonSombra.cs" />
     <Compile Include="Infraestructure\CanalesExternos\Amazon\StockAmazon\ServicioStockAmazonSombra.cs" />
     <Compile Include="Controllers\StockAmazonSombraController.cs" />
     <Compile Include="Infraestructure\CorreosPostCompra\CorreosPostCompraJobsService.cs" />

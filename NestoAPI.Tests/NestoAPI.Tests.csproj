@@ -1241,6 +1241,7 @@
     <Compile Include="Controllers\AmpliarPedidoAlStockMaximoTests.cs" />
     <Compile Include="Infrastructure\CanalesExternos\Amazon\AwsSignatureV4Tests.cs" />
     <Compile Include="Infrastructure\CanalesExternos\Amazon\ReglaStockAmazonTests.cs" />
+    <Compile Include="Infrastructure\CanalesExternos\Amazon\CorreoStockAmazonSombraTests.cs" />
     <Compile Include="Infrastructure\CanalesExternos\Amazon\StockAmazonSombraTests.cs" />
     <Compile Include="Infrastructure\Pagos\FormatoCorreoReclamacionTests.cs" />
     <Compile Include="Infrastructure\Pagos\RedsysServiceTests.cs" />
