@@ -350,3 +350,34 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   → 400 «Los parámetros 'empresa', 'cliente' y 'contacto' son obligatorios» (sin consultar); si no existe → 404 con el motivo (#283). No se
   resuelve al contacto principal: es la ficha de UN contacto (dirección, personas, CCC) que la plantilla y la modificación guardan como tal.
   Nesto ya trata cualquier no-200 como «sin datos». Tests `GetClienteCrear_*` en `ClientesControllerTests`.
+
+## Correo de bienvenida que explica la app (NestoAPI#911, 03/12/26): SOLO PLANTILLA Y ENSAYO
+Objetivo de la issue: que todo cliente nuevo se descargue la app (el 25/11 la tenían 58 de 1.695 clientes con pedido en 90 días). Hoy NO se manda
+a ningún cliente: no hay job, ni disparador, ni interruptor.
+- **Plantilla** `PlantillaCorreoBienvenida` (pura, `Infraestructure/Clientes/Bienvenida/CorreoBienvenidaCliente.cs`): tablas con estilos en línea
+  (Outlook), modo claro y oscuro (`color-scheme`, `@media (prefers-color-scheme: dark)` y `[data-ogsc]` para Outlook.com), de usted, con tildes y
+  sin precios ni el NIF. Cuenta cómo entrar tal y como funciona la app: correo + NIF/CIF + código de 6 cifras por correo (`api/auth/request-code`),
+  sin contraseña; las ventajas de la issue; botón a Google Play con `EnlacesTienda.GooglePlay("correo_bienvenida")` (referrer UTM para Play
+  Console); pie como el de los correos de vídeos (responder para la baja; los avisos de pedidos y facturas siguen). Texto prudente hasta que lo
+  dé Marketing.
+- **`GET api/Clientes/{empresa}/{cliente}/CorreoBienvenida?contacto=`** → el HTML (text/html) con el correo de la primera persona de contacto
+  de la ficha (la principal si no se dice contacto). 403 si no es Dirección ni Informática; 404 si no existe.
+- **`POST api/Clientes/{empresa}/{cliente}/CorreoBienvenida/Ensayo`** `{Para, Contacto}` → lo manda SOLO a `Para`, que tiene que ser una
+  dirección `@nuevavision.es` (400 si falta, no es un correo, son varias o es de fuera), con «[ENSAYO]» en el asunto, sin copias ni CCO.
+  Remitente `Constantes.Correos.TIENDA_ONLINE`, «El equipo de Nueva Visión». Devuelve `CorreoBienvenidaEnsayoDTO`: `Enviado`, `Para`, `Asunto`,
+  `Cliente`, `Contacto`, `NombreCliente`, `EmailCliente`, `PuedeEntrar` (con la MISMA búsqueda del inicio de sesión,
+  `ServicioGestorClientes.BuscarClientePorEmailNif`: ¿ese correo y el NIF de la ficha llevan a este cliente?) y `MotivoNoPuedeEntrar`,
+  `DeBajaDeTodo` (baja general de `CorreosPostCompraBajas`, Tipo NULL, #532), `AceptaBoletin` (`EnviarBoletin` de la persona) y `Avisos`.
+  Las comprobaciones son informativas: en un ensayo no frenan el envío. 403 / 404 como el GET. Los dos, `[Authorize]` y cerrados a clientes
+  de la tienda.
+- **Preferencias**: no se ha creado un tipo nuevo en `TiposCorreoCliente` (saldría en las preferencias de la app): el envío de verdad deberá
+  saltarse a quien tenga la baja general. #845 (listas por tipo) sigue abierta.
+- **El envío de verdad (NO construido; describirlo es lo pedido)**: un job de Hangfire diario detrás de un interruptor APAGADO (p. ej.
+  `Clientes.CorreoBienvenida` en ParametrosUsuario «(defecto)»), que elija los clientes nuevos según lo que decida Carlos, se salte los de baja
+  general y los que no puedan entrar (avisando a quien los dio de alta), apunte en `Modificaciones` cada envío para no repetirlo y mida en
+  Analytics instalaciones e inicios de sesión de esos clientes.
+- **Decisiones abiertas** (comentadas en la issue): cuándo se manda y quién cuenta como nuevo (al alta, tras el primer pedido, con el correo del
+  pedido); remitente; el texto del paso 4 del embudo de Odoo dice «entra con tu correo… He olvidado mi contraseña», que no es como se entra hoy
+  (correo + NIF + código: se ha seguido la issue y la app); el enlace de iOS cuando TNV esté en la App Store; si se marca como tipo propio en
+  las preferencias (#845); avisar a quien dio de alta si no puede entrar; texto y diseño con Marketing; cómo medirlo.
+- Tests: `CorreoBienvenidaClienteTests` (16).
