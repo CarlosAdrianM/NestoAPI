@@ -39,6 +39,15 @@ namespace NestoAPI.Tests.Infrastructure
                 PedidoPreguntado = pedido;
                 return TieneLineas;
             }
+
+            public int PendientesEnElPedido { get; set; }
+            public int PedidoDeLasPendientes { get; private set; }
+
+            public int UnidadesPendientesEnElPedido(string empresa, int pedido, string producto, string almacen)
+            {
+                PedidoDeLasPendientes = pedido;
+                return PendientesEnElPedido;
+            }
         }
 
         private IServicioPrecios servicioAnterior;
@@ -60,6 +69,8 @@ namespace NestoAPI.Tests.Infrastructure
             _ = A.CallTo(() => servicio.BuscarProducto("AA11")).Returns(new Producto { Número = "AA11", PVP = 10, Grupo = "COS", SubGrupo = "001", Estado = 0 });
             _ = A.CallTo(() => servicio.BuscarProducto("MUESTRA")).Returns(new Producto { Número = "MUESTRA", PVP = 1, Grupo = "COS", SubGrupo = "MMP", Estado = 0 });
             _ = A.CallTo(() => servicio.BuscarProducto(PLANNING)).Returns(Planning());
+            // Por defecto hay stock del regalo (sin stock no se propone: Carlos 03/12/26); las pruebas de «sin stock» lo cambian.
+            _ = A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(A<string>._, A<string>._)).Returns(5);
         }
 
         [TestCleanup]
@@ -179,19 +190,25 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual("G21", regalo.Iva);
             Assert.AreEqual("MMP", regalo.Subgrupo);
             Assert.AreEqual("Regalo de bienvenida por su primer pedido", regalo.Motivo);
-            Assert.IsTrue(regalo.HayStock);
-            Assert.IsNull(regalo.AvisoStock);
+            Assert.AreEqual(25, regalo.Disponible);
         }
 
         [TestMethod]
-        public void Proponer_SinStock_SeProponeIgualConElAviso()
+        public void Proponer_SinStock_NoSePropone_ComoSiNoExistiera()
         {
-            RegaloPrimerPedidoDTO regalo = ReglaRegaloPrimerPedido.Proponer(PLANNING, Planning(), true, 0, "ALG");
+            // Carlos 03/12/26: «Si no hay stock, no se tiene ni que ofrecer, directamente como si no existiera».
+            Assert.IsNull(ReglaRegaloPrimerPedido.Proponer(PLANNING, Planning(), true, 0, "ALG"));
+            Assert.IsNull(ReglaRegaloPrimerPedido.Proponer(PLANNING, Planning(), true, -3, null));
+            Assert.IsNotNull(ReglaRegaloPrimerPedido.Proponer(PLANNING, Planning(), true, 1, "ALG"), "con una unidad, sí");
+        }
 
-            Assert.IsNotNull(regalo);
-            Assert.IsFalse(regalo.HayStock);
-            StringAssert.Contains(regalo.AvisoStock, "en ALG");
-            StringAssert.Contains(regalo.AvisoStock, "Quítelo");
+        [TestMethod]
+        public void Proponer_Ficticio_SinStockSePropone_ComoEnElValidadorDeRegalosSinStock()
+        {
+            Producto ficticio = Planning();
+            ficticio.Ficticio = true;
+
+            Assert.IsNotNull(ReglaRegaloPrimerPedido.Proponer(PLANNING, ficticio, true, 0, "ALG"));
         }
 
         [TestMethod]
@@ -340,12 +357,59 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
-        public void Consultar_SinStock_SeProponeIgual()
+        public void Consultar_SinStockEnElAlmacenDelPedido_Null_YConStockEnOtro_NoCuenta()
         {
             _ = A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(PLANNING, "ALG")).Returns(0);
-            RegaloPrimerPedidoDTO regalo = ServicioRegaloPrimerPedido.Consultar("1", "5", 0, "ALG", servicio);
-            Assert.IsNotNull(regalo);
-            Assert.IsFalse(regalo.HayStock);
+            _ = A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(PLANNING, "REI")).Returns(8);
+
+            Assert.IsNull(ServicioRegaloPrimerPedido.Consultar("1", "5", 0, "ALG", servicio));
+            Assert.IsNotNull(ServicioRegaloPrimerPedido.Consultar("1", "5", 0, "REI", servicio));
+        }
+
+        [TestMethod]
+        public void Consultar_UnoEnStockYUnoPendienteDeEntregar_NoSePropone()
+        {
+            // Carlos 03/12/26: «Si tengo 1 en stock y 1 pendiente de entregar, tampoco lo ofrecemos». BuscarStockDisponibleParaRegalar es
+            // ya el disponible (stock − pendiente de entregar + reposición pendiente), el mismo que usa ValidadorRegaloSinStock.
+            const int stock = 1, pendienteDeEntregar = 1;
+            _ = A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(PLANNING, "ALG")).Returns(stock - pendienteDeEntregar);
+
+            Assert.IsNull(ServicioRegaloPrimerPedido.Consultar("1", "5", 0, "ALG", servicio));
+        }
+
+        [TestMethod]
+        public void Consultar_AlModificarSuPedido_SuPropiaLineaNoSeRestaASiMisma()
+        {
+            // El pedido 900 ya lleva la unidad de bienvenida pendiente: el disponible (0) ya la ha restado.
+            _ = A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(PLANNING, "ALG")).Returns(0);
+            repositorio.PendientesEnElPedido = 1;
+
+            RegaloPrimerPedidoDTO enSuPedido = ServicioRegaloPrimerPedido.Consultar("1", "5", 900, "ALG", servicio);
+            RegaloPrimerPedidoDTO nuevo = ServicioRegaloPrimerPedido.Consultar("1", "5", 0, "ALG", servicio);
+
+            Assert.IsNotNull(enSuPedido);
+            Assert.AreEqual(900, repositorio.PedidoDeLasPendientes);
+            Assert.IsNull(nuevo, "en un pedido nuevo no hay nada propio que devolver");
+        }
+
+        [TestMethod]
+        public void Sql_PendientesEnElPedido_LoMismoQueRestaElDisponible()
+        {
+            string sql = RepositorioRegaloPrimerPedidoSql.SqlPendientesEnElPedido(true);
+            StringAssert.Contains(sql, "WITH (NOLOCK)");
+            StringAssert.Contains(sql, "[Número] = @pedido");
+            StringAssert.Contains(sql, "Estado IN (@pendiente, @enCurso)");
+            StringAssert.Contains(sql, "[Almacén] = @almacen");
+            StringAssert.Contains(RepositorioRegaloPrimerPedidoSql.SqlPendientesEnElPedido(false), "@s0");
+        }
+
+        [TestMethod]
+        public void Consultar_SinAlmacen_MiraElStockDeTodasLasSedes()
+        {
+            _ = A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(PLANNING, null)).Returns(0);
+
+            Assert.IsNull(ServicioRegaloPrimerPedido.Consultar("1", "5", 0, " ", servicio));
+            A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(PLANNING, null)).MustHaveHappened();
         }
 
         [TestMethod]
@@ -377,6 +441,21 @@ namespace NestoAPI.Tests.Infrastructure
 
             Assert.IsNotNull(resultado);
             Assert.AreEqual(PLANNING, resultado.Content.Producto);
+        }
+
+        [TestMethod]
+        public void Controlador_SinStock_204_ConStock_200()
+        {
+            _ = A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(PLANNING, "ALC")).Returns(0);
+            _ = A.CallTo(() => servicio.BuscarStockDisponibleParaRegalar(PLANNING, "ALG")).Returns(3);
+            var controlador = new PedidosVentaRegaloPrimerPedidoController(() => servicio);
+
+            var sinStock = controlador.GetRegaloPrimerPedido("1", "5", "0", "ALC") as StatusCodeResult;
+            var conStock = controlador.GetRegaloPrimerPedido("1", "5", "0", "ALG") as OkNegotiatedContentResult<RegaloPrimerPedidoDTO>;
+
+            Assert.AreEqual(System.Net.HttpStatusCode.NoContent, sinStock.StatusCode);
+            Assert.AreEqual(PLANNING, conStock.Content.Producto);
+            Assert.AreEqual(3, conStock.Content.Disponible);
         }
 
         [TestMethod]

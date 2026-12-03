@@ -36,11 +36,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public string Motivo { get; set; }
         /// <summary>El almacén por el que se ha preguntado el stock (null = todas las sedes).</summary>
         public string Almacen { get; set; }
-        /// <summary>Lo que se puede regalar (el mismo cálculo que el validador de regalos sin stock); 0 si no hay.</summary>
+        /// <summary>
+        /// Lo que se puede regalar (el mismo cálculo que el validador de regalos sin stock #529); siempre 1 o más (sin stock no se propone,
+        /// Carlos 03/12/26). 0 solo en un producto ficticio, que no lleva stock.
+        /// </summary>
         public int Disponible { get; set; }
-        public bool HayStock { get; set; }
-        /// <summary>Si no hay stock: qué pasará al guardar (de usted). Null si hay stock.</summary>
-        public string AvisoStock { get; set; }
     }
 
     /// <summary>NestoAPI#912: LA REGLA (pura) del regalo de bienvenida en el primer pedido de un cliente.</summary>
@@ -90,8 +90,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
 
         /// <summary>
-        /// La propuesta: null si no hay producto configurado, no es el primer pedido o la ficha no es vendible. Sin stock se propone igual,
-        /// con <see cref="RegaloPrimerPedidoDTO.AvisoStock"/> (salvo producto ficticio, que no lleva stock).
+        /// La propuesta: null si no hay producto configurado, no es el primer pedido, la ficha no es vendible o NO HAY STOCK para regalar una
+        /// unidad (Carlos 03/12/26: «si no hay stock, no se tiene ni que ofrecer, directamente como si no existiera»; mismo disponible que
+        /// <see cref="ValidadoresPedido.ValidadorRegaloSinStock"/>, para no proponer nunca lo que luego rechace la validación). Un producto
+        /// ficticio no lleva stock y se propone siempre, como en ese validador.
         /// </summary>
         public static RegaloPrimerPedidoDTO Proponer(string productoBienvenida, Producto ficha, bool esPrimerPedido, int disponible, string almacen)
         {
@@ -100,7 +102,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 return null;
             }
             string producto = productoBienvenida.Trim();
-            bool hayStock = ficha.Ficticio || disponible >= 1;
+            if (!ficha.Ficticio && disponible < 1)
+            {
+                return null;
+            }
             return new RegaloPrimerPedidoDTO
             {
                 Producto = producto,
@@ -115,19 +120,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 Subgrupo = ficha.SubGrupo?.Trim(),
                 Motivo = MOTIVO,
                 Almacen = string.IsNullOrWhiteSpace(almacen) ? null : almacen.Trim(),
-                Disponible = Math.Max(0, disponible),
-                HayStock = hayStock,
-                AvisoStock = hayStock ? null : TextoSinStock(producto, ficha.Nombre, almacen)
+                Disponible = Math.Max(0, disponible)
             };
         }
 
-        public static string TextoSinStock(string producto, string nombre, string almacen)
-        {
-            string quien = string.IsNullOrWhiteSpace(nombre) ? producto?.Trim() : $"{producto?.Trim()} {nombre.Trim()}";
-            string donde = string.IsNullOrWhiteSpace(almacen) ? "en ningún almacén" : $"en {almacen.Trim()}";
-            return $"Ahora mismo no hay stock del regalo de bienvenida ({quien}) {donde}: si lo deja en el pedido, al guardarlo le dirá " +
-                "que no se puede regalar sin stock. Quítelo del pedido si no quiere esperar.";
-        }
     }
 
     /// <summary>NestoAPI#912: lo que se lee de la base de datos para el regalo de bienvenida (sustituible en los tests).</summary>
@@ -142,6 +138,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// su espejo, de un pedido anterior a <paramref name="pedido"/> (0 = pedido nuevo: cualquiera)?
         /// </summary>
         bool TieneLineasAnteriores(string empresa, IReadOnlyList<string> clientes, int pedido);
+        /// <summary>
+        /// Las unidades de <paramref name="producto"/> que ese mismo pedido ya tiene pendientes de entregar (Estado -1 o 1) en
+        /// <paramref name="almacen"/> (null = las sedes), en la empresa o su espejo: el disponible ya las resta y, al modificar el pedido, no
+        /// deben restarse a sí mismas (Carlos 03/12/26).
+        /// </summary>
+        int UnidadesPendientesEnElPedido(string empresa, int pedido, string producto, string almacen);
     }
 
     public class RepositorioRegaloPrimerPedidoSql : IRepositorioRegaloPrimerPedido
@@ -205,6 +207,47 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     parametros.Add(new SqlParameter("@pedido", SqlDbType.Int) { Value = pedido });
                 }
                 return db.Database.SqlQuery<int>(Sql(lista.Count, pedido > 0), parametros.ToArray()).ToList().Any();
+            }
+        }
+
+        /// <summary>Lo mismo que resta <see cref="IServicioPrecios.BuscarStockDisponibleParaRegalar"/> como pendiente de entregar, solo de ese pedido.</summary>
+        internal static string SqlPendientesEnElPedido(bool conAlmacen)
+            => "SELECT ISNULL(SUM(CAST(Cantidad AS int)), 0) FROM LinPedidoVta WITH (NOLOCK) " +
+                "WHERE Empresa IN (@empresa, @espejo) AND [Número] = @pedido AND Producto = @producto " +
+                "AND Estado IN (@pendiente, @enCurso) AND " + (conAlmacen ? "[Almacén] = @almacen" : "[Almacén] IN (" +
+                string.Join(", ", Constantes.Sedes.ListaSedes.Select((_, i) => "@s" + i)) + ")");
+
+        public int UnidadesPendientesEnElPedido(string empresa, int pedido, string producto, string almacen)
+        {
+            if (pedido <= 0 || string.IsNullOrWhiteSpace(producto))
+            {
+                return 0;
+            }
+            bool conAlmacen = !string.IsNullOrWhiteSpace(almacen);
+            using (new TransactionScope(TransactionScopeOption.Suppress))
+            using (var db = new NVEntities())
+            {
+                var parametros = new List<object>
+                {
+                    new SqlParameter("@empresa", SqlDbType.Char, 3) { Value = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim() },
+                    new SqlParameter("@espejo", SqlDbType.Char, 3) { Value = Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO },
+                    new SqlParameter("@pedido", SqlDbType.Int) { Value = pedido },
+                    new SqlParameter("@producto", SqlDbType.Char, 15) { Value = producto.Trim() },
+                    new SqlParameter("@pendiente", SqlDbType.SmallInt) { Value = Constantes.EstadosLineaVenta.PENDIENTE },
+                    new SqlParameter("@enCurso", SqlDbType.SmallInt) { Value = Constantes.EstadosLineaVenta.EN_CURSO }
+                };
+                if (conAlmacen)
+                {
+                    parametros.Add(new SqlParameter("@almacen", SqlDbType.Char, 3) { Value = almacen.Trim() });
+                }
+                else
+                {
+                    for (int i = 0; i < Constantes.Sedes.ListaSedes.Count; i++)
+                    {
+                        parametros.Add(new SqlParameter("@s" + i, SqlDbType.Char, 3) { Value = Constantes.Sedes.ListaSedes[i] });
+                    }
+                }
+                return db.Database.SqlQuery<int>(SqlPendientesEnElPedido(conAlmacen), parametros.ToArray()).FirstOrDefault();
             }
         }
     }
@@ -362,8 +405,30 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     public static class ServicioRegaloPrimerPedido
     {
         /// <summary>
+        /// Al modificar un pedido ya guardado, lo que ese pedido ya tiene pendiente del producto no se resta a sí mismo. Si no se puede leer,
+        /// 0 (lo más estricto: antes no proponer que proponer sin disponible).
+        /// </summary>
+        internal static int PropiasDelPedido(string empresa, int pedido, string producto, string almacen)
+        {
+            if (pedido <= 0)
+            {
+                return 0;
+            }
+            try
+            {
+                return Math.Max(0, RegaloPrimerPedido.Repositorio.UnidadesPendientesEnElPedido(empresa, pedido, producto, almacen));
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Regalo primer pedido #912] No se han podido leer las unidades del pedido {pedido}: {ex.Message}", ex));
+                return 0;
+            }
+        }
+
+        /// <summary>
         /// La línea de regalo que proponer o null. <paramref name="servicio"/>: el de precios (ficha y stock, el mismo núcleo que los
-        /// validadores). <paramref name="almacen"/> opcional: sin él, el stock de todas las sedes.
+        /// validadores). <paramref name="almacen"/>: el del pedido; sin él, el stock de todas las sedes (el que mira el validador de regalos
+        /// sin stock cuando el pedido no va «Según vaya entrando»). Sin stock, null (204).
         /// </summary>
         public static RegaloPrimerPedidoDTO Consultar(string empresa, string cliente, int pedido, string almacen, IServicioPrecios servicio)
         {
@@ -385,7 +450,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             {
                 return null;
             }
-            int disponible = ficha.Ficticio ? 0 : servicio.BuscarStockDisponibleParaRegalar(producto, string.IsNullOrWhiteSpace(almacen) ? null : almacen.Trim());
+            string donde = string.IsNullOrWhiteSpace(almacen) ? null : almacen.Trim();
+            // El DISPONIBLE (Carlos 03/12/26: «si tengo 1 en stock y 1 pendiente de entregar, tampoco lo ofrecemos»): stock menos lo pendiente
+            // de entregar más la reposición pendiente, el mismo cálculo que ValidadorRegaloSinStock (#529).
+            int disponible = ficha.Ficticio ? 0 : servicio.BuscarStockDisponibleParaRegalar(producto, donde) + PropiasDelPedido(empresa, pedido, producto, donde);
             return ReglaRegaloPrimerPedido.Proponer(producto, ficha, true, disponible, almacen);
         }
     }

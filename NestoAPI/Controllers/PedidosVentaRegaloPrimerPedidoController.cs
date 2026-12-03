@@ -31,10 +31,10 @@ namespace NestoAPI.Controllers
         /// <summary>
         /// GET api/PedidosVenta/RegaloPrimerPedido?empresa=1&amp;cliente=15191&amp;contacto=0&amp;almacen=ALG&amp;pedido=0 (solo lectura).
         /// 200 con la línea que proponer (<see cref="RegaloPrimerPedidoDTO"/>) o 204 si no aplica: función apagada (parámetro
-        /// «PedidoVenta.ProductoBienvenida» vacío), producto nulo o no vendible, o el cliente ya tiene alguna línea de producto que no es
-        /// presupuesto (con cualquier contacto o en sus fichas equivalentes). <c>contacto</c> no cambia nada (cuenta el cliente entero);
-        /// <c>almacen</c> (opcional) solo para el stock; <c>pedido</c> (opcional) al modificar un pedido ya guardado: cuentan solo los
-        /// anteriores a él. Sin stock se propone igual, con <c>HayStock</c> false y <c>AvisoStock</c>.
+        /// «PedidoVenta.ProductoBienvenida» vacío), producto nulo o no vendible, sin stock para regalar una unidad en <c>almacen</c> (Carlos
+        /// 03/12/26: «como si no existiera»), o el cliente ya tiene alguna línea de producto que no es presupuesto (con cualquier contacto o en
+        /// sus fichas equivalentes). <c>contacto</c> no cambia nada (cuenta el cliente entero); <c>almacen</c>: el del pedido (sin él, el stock de
+        /// todas las sedes); <c>pedido</c> (opcional) al modificar un pedido ya guardado: cuentan solo los anteriores a él.
         /// </summary>
         [HttpGet]
         [Route("RegaloPrimerPedido")]

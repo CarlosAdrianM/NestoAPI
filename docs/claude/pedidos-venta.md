@@ -679,8 +679,9 @@ CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02
   pedido (lo lleva el cliente: pregunta una vez). Ni el POST/PUT, ni la tienda online, ni la app de clientes ni Amazon la añaden.
   200 `RegaloPrimerPedidoDTO` {Producto, Texto (nombre), Cantidad 1, Precio (PVP de ficha), Descuento 1 (tanto por uno, el descuento de
   producto que el motor ya da a las MMP), AplicarDescuento true, Iva, Familia, Grupo, Subgrupo, Motivo «Regalo de bienvenida por su primer
-  pedido», Almacen, Disponible, HayStock, AvisoStock} o 204. `contacto` no cambia nada (cuenta el cliente entero); `almacen` opcional, solo
-  para el stock (sin él, todas las sedes); `pedido` opcional al modificar uno guardado (cuentan solo los anteriores a él).
+  pedido», Almacen, Disponible} o 204. `contacto` no cambia nada (cuenta el cliente entero); `almacen`: el del pedido, para el disponible (sin
+  él, todas las sedes); `pedido` opcional al modificar uno guardado (cuentan solo los anteriores a él). `HayStock` y `AvisoStock` se quitaron
+  el 03/12/26: sin disponible ya no hay propuesta.
 - No va como una «sugerencia de oferta» más (`POST …/OfertasSugeridas`): esas se recalculan con cada cambio del pedido (volvería tras quitarla,
   contra la decisión de Carlos), dependen de su interruptor y de la caché por huella, y se apoyan en que el pedido ya tenga líneas.
 - Producto por DATO: ParametrosUsuario empresa 1 «(defecto)» `PedidoVenta.ProductoBienvenida` (`RegaloPrimerPedido.CLAVE`, caché 60 s); vacío o
@@ -696,11 +697,19 @@ CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02
   unidades; `ValidadorRegaloPrimerPedido` (aceptación, segundo de la lista: el último da el motivo cuando nadie acepta) acepta el producto solo
   si va exactamente UNA unidad de regalo (vale aunque la ficha no sea cosmética). Dos unidades: la segunda cuenta como siempre. Un pedido
   posterior: cuenta entero. Sin parámetro, ni una consulta (solo se mira si el pedido lleva algún regalo).
-- Stock: se propone igual sin stock, con `HayStock` false y `AvisoStock`. OJO: el validador DURO de regalos sin stock (`ValidadorRegaloSinStock`,
-  #529) NO se ha tocado: si al guardar no hay planning donde tiene que salir (su almacén en «Según vaya entrando»; todas las sedes en los demás
-  modos; Algete si es muestra de un pedido por ruta, #649), el guardado da 400 «No se puede regalar el producto 39322: no hay stock…» y el
-  vendedor lo quita. Si se guarda con stock y luego falta en el picking, es una MUESTRA (MMP): al terminar el picking se quita del pedido
-  (`GestorMuestrasSinStock`, «Faltas al terminar el picking»), sin dejar pendiente, si sale algo más que muestras. En un pedido de tienda
-  (REI/ALC) la regla de «Muestras o regalos sin stock» solo quita las que frena `ValidadorMaterialPromocional`, no las del validador duro.
+- **Sin disponible, ni se ofrece** (decisión de Carlos 03/12/26: «Si no hay stock, no se tiene ni que ofrecer, directamente como si no
+  existiera… Más que sin stock, es sin stock DISPONIBLE. Si tengo 1 en stock y 1 pendiente de entregar, tampoco lo ofrecemos»): el GET
+  contesta 204 si el disponible del producto en `almacen` (sin él, las sedes) es menor que 1. Es el MISMO disponible que usa el validador
+  duro de regalos sin stock (`ValidadorRegaloSinStock`, #529): `IServicioPrecios.BuscarStockDisponibleParaRegalar` = stock de las empresas 1 y 3
+  − pendiente de entregar (Estado -1 y 1) + reposición pendiente. Así nunca se propone algo que la validación luego rechace (el validador puede
+  mirar todas las sedes en los modos que no son «Según vaya entrando», que da igual o más). Un producto ficticio no lleva stock y se propone
+  siempre, como en ese validador. Con `pedido` > 0 (modificar uno guardado), lo que ESE pedido ya tiene pendiente del producto en ese almacén
+  se le devuelve al disponible (`RepositorioRegaloPrimerPedidoSql.SqlPendientesEnElPedido`, NOLOCK): su propia línea no se resta a sí misma;
+  si no se puede leer, 0 (lo estricto) y ELMAH.
+- Si el pedido ya lleva la línea y el disponible se agota después, se queda como hasta ahora: la exención del 5 % no cambia; al volver a
+  guardar con unidades nuevas lo frena el validador duro de regalos sin stock (400, el vendedor lo quita), y si falta en el picking, como es
+  una MUESTRA (MMP), al terminar se quita del pedido (`GestorMuestrasSinStock`, «Faltas al terminar el picking»), sin dejar pendiente, si sale
+  algo más que muestras. En un pedido de tienda (REI/ALC) la regla de «Muestras o regalos sin stock» solo quita las que frena
+  `ValidadorMaterialPromocional`, no las del validador duro.
 - Tests: `RegaloPrimerPedidoTests` (5 % justo con el planning, segundo pedido, dos unidades, apagado, ficha no cosmética, equivalentes,
-  nulo, sin stock, 204/200/400).
+  nulo, sin disponible → 204 y con disponible → 200, «1 en stock y 1 pendiente → no se propone», su propia línea al modificar, ficticio, 400).
