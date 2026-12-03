@@ -48,6 +48,9 @@ namespace NestoAPI.Controllers
         /// <summary>Carlos (28/10/26): lo que recibe el usuario (parámetro AvisosPedidosEnRiesgo). Sustituibles en los tests.</summary>
         internal Func<string, string> LeerPreferencia { get; set; }
         internal Func<string, string, string> GuardarPreferencia { get; set; }
+        /// <summary>Sugerencia 1585 (03/12/26): de qué pedidos (parámetro AvisosPedidosEnRiesgoAlcance). Sustituibles en los tests.</summary>
+        internal Func<string, string> LeerAlcance { get; set; }
+        internal Func<string, string, string> GuardarAlcance { get; set; }
 
         // GET api/PedidosVenta/PromesaEnRiesgo/Avisos
         /// <summary>Qué avisos de pedidos en riesgo recibe el usuario (Todo | SoloCorreo | SoloCampana | Nada) y las opciones.</summary>
@@ -62,11 +65,15 @@ namespace NestoAPI.Controllers
                 return Unauthorized();
             }
             Func<string, string> leer = LeerPreferencia ?? (u => PreferenciaAvisosPromesaRiesgo.Leer(db, u));
-            return Ok(AvisosPromesaRiesgoDTO.De(leer(usuario)));
+            Func<string, string> leerAlcance = LeerAlcance ?? (u => AlcanceAvisosPromesaRiesgo.Leer(db, u));
+            return Ok(AvisosPromesaRiesgoDTO.De(leer(usuario), leerAlcance(usuario)));
         }
 
-        // PUT api/PedidosVenta/PromesaEnRiesgo/Avisos   { "Valor": "SoloCorreo" }
-        /// <summary>Cambia lo que recibe el usuario. 400 si el valor no es uno de los cuatro.</summary>
+        // PUT api/PedidosVenta/PromesaEnRiesgo/Avisos   { "Valor": "SoloCorreo" }  y/o  { "Alcance": "SoloMios" }
+        /// <summary>
+        /// Cambia lo que recibe el usuario. 400 si el valor no es uno de los cuatro. Sugerencia 1585 (03/12/26): «Alcance» (Todos | SoloMios),
+        /// independiente; cada campo es opcional (el que no viene no se toca), pero tiene que venir alguno.
+        /// </summary>
         [HttpPut]
         [Route("api/PedidosVenta/PromesaEnRiesgo/Avisos")]
         [ResponseType(typeof(AvisosPromesaRiesgoDTO))]
@@ -77,12 +84,23 @@ namespace NestoAPI.Controllers
             {
                 return Unauthorized();
             }
-            if (!PreferenciaAvisosPromesaRiesgo.EsValido(peticion?.Valor))
+            bool conValor = !string.IsNullOrWhiteSpace(peticion?.Valor);
+            bool conAlcance = !string.IsNullOrWhiteSpace(peticion?.Alcance);
+            if (!conAlcance && !PreferenciaAvisosPromesaRiesgo.EsValido(peticion?.Valor) || conValor && !PreferenciaAvisosPromesaRiesgo.EsValido(peticion.Valor))
             {
                 return BadRequest($"El valor tiene que ser uno de: {string.Join(", ", PreferenciaAvisosPromesaRiesgo.OPCIONES)}.");
             }
+            if (conAlcance && !AlcanceAvisosPromesaRiesgo.EsValido(peticion.Alcance))
+            {
+                return BadRequest($"El alcance tiene que ser uno de: {string.Join(", ", AlcanceAvisosPromesaRiesgo.OPCIONES)}.");
+            }
             Func<string, string, string> guardar = GuardarPreferencia ?? ((u, v) => PreferenciaAvisosPromesaRiesgo.Guardar(db, u, v));
-            return Ok(AvisosPromesaRiesgoDTO.De(guardar(usuario, peticion.Valor)));
+            Func<string, string> leer = LeerPreferencia ?? (u => PreferenciaAvisosPromesaRiesgo.Leer(db, u));
+            Func<string, string, string> guardarAlcance = GuardarAlcance ?? ((u, v) => AlcanceAvisosPromesaRiesgo.Guardar(db, u, v));
+            Func<string, string> leerAlcance = LeerAlcance ?? (u => AlcanceAvisosPromesaRiesgo.Leer(db, u));
+            string valor = conValor ? guardar(usuario, peticion.Valor) : leer(usuario);
+            string alcance = conAlcance ? guardarAlcance(usuario, peticion.Alcance) : leerAlcance(usuario);
+            return Ok(AvisosPromesaRiesgoDTO.De(valor, alcance));
         }
 
         // GET api/PedidosVenta/PromesaEnRiesgo?empresa=1&vendedor=JGP&resueltos=true

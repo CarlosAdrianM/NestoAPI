@@ -144,6 +144,21 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Tests: `PromesaRiesgoRetieneLaSalidaTests` (con el motor de verdad: los dos días del 932041, todo junto con lo mismo, retenedor del proveedor,
   solo la reposición de hoy, sin fecha, y el servicio de la pasada a la lectura de la caja).
 
+### Promesa en riesgo: «solo mis pedidos», aparte del canal (sugerencia 1585, Alberto Sancho, Carlos 03/12/26)
+- Alberto (jefe de equipo): «Los avisos de pedidos que se retrasan o de "ya sale", no es necesario que me lleguen los de todos los vendedores».
+  Le llegan porque `AvisadorPromesaRiesgo.Destinatarios` = comerciales del pedido + su jefe de equipo + Dirección. Carlos: «Añade la opción».
+- Preferencia NUEVA e independiente del canal: parámetro de usuario `AvisosPedidosEnRiesgoAlcance` (`Parametros.Claves.AvisosPedidosEnRiesgoAlcance`,
+  clase `AlcanceAvisosPromesaRiesgo`): `Todos` (lo de siempre) | `SoloMios`. Fila «(defecto)» = `Todos` con
+  `Scripts/Sugerencia1585_ParametroAvisosPedidosEnRiesgoAlcance.sql` (sin la fila ni el script, también Todos).
+- Con `SoloMios` el usuario solo recibe los pedidos en los que es comercial real o que grabó (`AvisadorPromesaRiesgo.UsuariosPropios`), y no los
+  que le tocan solo por ser jefe de equipo o Dirección. Vale para la campana, el correo resumen de las 9:00/15:00 y los «ya sale»: todo pasa por
+  `Destinatarios` → `AplicarPreferencias(destinatarios, canal, soloMios, propios)` (pura). Se suma al canal (`AvisosPedidosEnRiesgo`): para
+  recibir algo hay que quererlo por los dos. Un correo compartido por varios usuarios se queda mientras alguno lo quiera; sin dueño conocido, no
+  se filtra. La ventana de pedidos en riesgo no cambia.
+- API: `GET api/PedidosVenta/PromesaEnRiesgo/Avisos` trae además `Alcance`, `TextoAlcance` y `OpcionesAlcance`; el `PUT` acepta `Valor` y/o
+  `Alcance` (el que no viene no se toca; Nesto hoy solo manda `Valor` y sigue igual). Pendiente: la casilla en la ventana de pedidos en riesgo de
+  Nesto (`ServicioPedidosPromesaRiesgo.LeerAvisos/GuardarAvisos`, `PedidosPromesaRiesgoViewModel`).
+
 ### No fiarse de los pedidos de compra de más de 6 meses (pedido 931890, Carlos 03/12/26)
 - Caso: pedido 931890 (cliente 36925, todo de Cazcarra, proveedor 1154). El correo decía «42506, 43418, 43883: aún no hay pedido al proveedor que
   lo cubra; estimamos que podría salir sobre el lunes 14/12/2026» y «42890: el pedido a proveedor 213727 está previsto para el jueves 07/01/2027;

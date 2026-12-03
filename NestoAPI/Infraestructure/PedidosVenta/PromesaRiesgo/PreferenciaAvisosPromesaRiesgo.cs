@@ -55,38 +55,45 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         /// <summary>Lo guardado para el usuario (sin dominio); si no tiene fila, la de «(defecto)»; si tampoco, Todo.</summary>
         public static string Leer(NVEntities db, string usuario)
+            => Normalizar(LeerValor(db, usuario, Parametros.Claves.AvisosPedidosEnRiesgo));
+
+        /// <summary>Guarda (o crea) la fila del usuario. Devuelve el valor normalizado.</summary>
+        public static string Guardar(NVEntities db, string usuario, string valor)
+            => GuardarValor(db, usuario, Parametros.Claves.AvisosPedidosEnRiesgo, Normalizar(valor));
+
+        /// <summary>El valor crudo de la clave para el usuario (sin dominio); si no tiene fila, el de «(defecto)»; si tampoco, null.</summary>
+        internal static string LeerValor(NVEntities db, string usuario, string clave)
         {
             string sinDominio = ComercialesPedido.SinDominio(usuario);
             if (db == null || string.IsNullOrWhiteSpace(sinDominio))
             {
-                return TODO;
+                return null;
             }
             List<ParametroUsuario> filas = db.ParametrosUsuario
-                .Where(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && p.Clave == Parametros.Claves.AvisosPedidosEnRiesgo
+                .Where(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && p.Clave == clave
                     && (p.Usuario == sinDominio || p.Usuario == USUARIO_DEFECTO))
                 .ToList();
             ParametroUsuario fila = filas.FirstOrDefault(f => string.Equals(f.Usuario?.Trim(), sinDominio, StringComparison.OrdinalIgnoreCase))
                 ?? filas.FirstOrDefault(f => string.Equals(f.Usuario?.Trim(), USUARIO_DEFECTO, StringComparison.OrdinalIgnoreCase));
-            return Normalizar(fila?.Valor);
+            return fila?.Valor;
         }
 
-        /// <summary>Guarda (o crea) la fila del usuario. Devuelve el valor normalizado.</summary>
-        public static string Guardar(NVEntities db, string usuario, string valor)
+        /// <summary>Guarda (o crea) la fila del usuario con el valor ya normalizado y lo devuelve.</summary>
+        internal static string GuardarValor(NVEntities db, string usuario, string clave, string normalizado)
         {
             string sinDominio = ComercialesPedido.SinDominio(usuario);
             if (db == null || string.IsNullOrWhiteSpace(sinDominio))
             {
                 throw new ArgumentException("Falta el usuario.", nameof(usuario));
             }
-            string normalizado = Normalizar(valor);
             ParametroUsuario fila = db.ParametrosUsuario.FirstOrDefault(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO
-                && p.Clave == Parametros.Claves.AvisosPedidosEnRiesgo && p.Usuario == sinDominio);
+                && p.Clave == clave && p.Usuario == sinDominio);
             if (fila == null)
             {
                 fila = new ParametroUsuario
                 {
                     Empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO,
-                    Clave = Parametros.Claves.AvisosPedidosEnRiesgo,
+                    Clave = clave,
                     Usuario = sinDominio
                 };
                 db.ParametrosUsuario.Add(fila);
@@ -99,22 +106,68 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
     }
 
-    /// <summary>GET/PUT api/PedidosVenta/PromesaEnRiesgo/Avisos: lo elegido y las opciones, para el desplegable de Nesto.</summary>
+    /// <summary>
+    /// Sugerencia 1585 (Alberto Sancho, aprobada por Carlos el 03/12/26: «Añade la opción»): «los avisos de pedidos que se retrasan o de
+    /// "ya sale", no es necesario que me lleguen los de todos los vendedores». Independiente del canal (<see cref="PreferenciaAvisosPromesaRiesgo"/>):
+    /// con <see cref="SOLO_MIOS"/> el usuario solo recibe (campana, correo resumen, «ya sale») los pedidos en los que es comercial o que grabó,
+    /// no los que le tocan solo por ser jefe de equipo o Dirección. Parámetro <see cref="Parametros.Claves.AvisosPedidosEnRiesgoAlcance"/>;
+    /// sin fila (ni la suya ni «(defecto)»), Todos.
+    /// </summary>
+    public static class AlcanceAvisosPromesaRiesgo
+    {
+        public const string TODOS = "Todos";
+        public const string SOLO_MIOS = "SoloMios";
+
+        public static readonly IReadOnlyList<string> OPCIONES = new[] { TODOS, SOLO_MIOS };
+
+        /// <summary>El valor bien escrito; null o desconocido = Todos.</summary>
+        public static string Normalizar(string valor)
+        {
+            string limpio = valor?.Trim();
+            return OPCIONES.FirstOrDefault(o => string.Equals(o, limpio, StringComparison.OrdinalIgnoreCase)) ?? TODOS;
+        }
+
+        public static bool EsValido(string valor) => OPCIONES.Any(o => string.Equals(o, valor?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        public static bool SoloMios(string valor) => Normalizar(valor) == SOLO_MIOS;
+
+        public static string Texto(string valor)
+            => SoloMios(valor) ? "Solo mis pedidos (los que llevo o grabé)" : "Todos los que me tocan (también los de mi equipo)";
+
+        public static string Leer(NVEntities db, string usuario)
+            => Normalizar(PreferenciaAvisosPromesaRiesgo.LeerValor(db, usuario, Parametros.Claves.AvisosPedidosEnRiesgoAlcance));
+
+        public static string Guardar(NVEntities db, string usuario, string valor)
+            => PreferenciaAvisosPromesaRiesgo.GuardarValor(db, usuario, Parametros.Claves.AvisosPedidosEnRiesgoAlcance, Normalizar(valor));
+    }
+
+    /// <summary>
+    /// GET/PUT api/PedidosVenta/PromesaEnRiesgo/Avisos: lo elegido y las opciones, para el desplegable de Nesto. Sugerencia 1585 (03/12/26):
+    /// además <see cref="Alcance"/> (Todos | SoloMios) con sus opciones; en el PUT cada uno es opcional (null = no tocar).
+    /// </summary>
     public class AvisosPromesaRiesgoDTO
     {
         public string Valor { get; set; }
         public string Texto { get; set; }
         public List<OpcionAvisosPromesaRiesgoDTO> Opciones { get; set; } = new List<OpcionAvisosPromesaRiesgoDTO>();
+        public string Alcance { get; set; }
+        public string TextoAlcance { get; set; }
+        public List<OpcionAvisosPromesaRiesgoDTO> OpcionesAlcance { get; set; } = new List<OpcionAvisosPromesaRiesgoDTO>();
 
-        public static AvisosPromesaRiesgoDTO De(string valor)
+        public static AvisosPromesaRiesgoDTO De(string valor, string alcance = null)
         {
             string v = PreferenciaAvisosPromesaRiesgo.Normalizar(valor);
+            string a = AlcanceAvisosPromesaRiesgo.Normalizar(alcance);
             return new AvisosPromesaRiesgoDTO
             {
                 Valor = v,
                 Texto = PreferenciaAvisosPromesaRiesgo.Texto(v),
                 Opciones = PreferenciaAvisosPromesaRiesgo.OPCIONES
-                    .Select(o => new OpcionAvisosPromesaRiesgoDTO { Valor = o, Texto = PreferenciaAvisosPromesaRiesgo.Texto(o) }).ToList()
+                    .Select(o => new OpcionAvisosPromesaRiesgoDTO { Valor = o, Texto = PreferenciaAvisosPromesaRiesgo.Texto(o) }).ToList(),
+                Alcance = a,
+                TextoAlcance = AlcanceAvisosPromesaRiesgo.Texto(a),
+                OpcionesAlcance = AlcanceAvisosPromesaRiesgo.OPCIONES
+                    .Select(o => new OpcionAvisosPromesaRiesgoDTO { Valor = o, Texto = AlcanceAvisosPromesaRiesgo.Texto(o) }).ToList()
             };
         }
     }

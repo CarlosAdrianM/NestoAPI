@@ -54,11 +54,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         /// <param name="preferenciaDeUsuario">Carlos (28/10/26): (usuario) → Todo | SoloCorreo | SoloCampana | Nada
         /// (<see cref="PreferenciaAvisosPromesaRiesgo"/>). Null = todos reciben todo.</param>
+        /// <param name="alcanceDeUsuario">Sugerencia 1585 (03/12/26): (usuario) → Todos | SoloMios (<see cref="AlcanceAvisosPromesaRiesgo"/>).
+        /// Null = Todos.</param>
         public AvisadorPromesaRiesgo(ILectorComercialesPedido lector, IServicioVendedores vendedores, IServicioNotificacionesPush notificaciones,
             IServicioCorreoElectronico correo, Func<List<string>> usuariosDireccion, Func<string, string> correoDeUsuario, Action<Exception> registrar = null,
-            Func<string, string> preferenciaDeUsuario = null)
+            Func<string, string> preferenciaDeUsuario = null, Func<string, string> alcanceDeUsuario = null)
         {
             this.preferenciaDeUsuario = preferenciaDeUsuario;
+            this.alcanceDeUsuario = alcanceDeUsuario;
             this.lector = lector;
             this.vendedores = vendedores;
             this.notificaciones = notificaciones;
@@ -207,27 +210,95 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             return valor;
         }
 
+        private readonly Func<string, string> alcanceDeUsuario;
+        private readonly Dictionary<string, bool> alcances = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Sugerencia 1585: ¿quiere el usuario (sin dominio) solo sus pedidos? Leído una vez por pasada. Sin función o si falla, no (Todos).</summary>
+        private bool SoloMios(string usuario)
+        {
+            string sinDominio = ComercialesPedido.SinDominio(usuario) ?? string.Empty;
+            if (alcances.TryGetValue(sinDominio, out bool guardado))
+            {
+                return guardado;
+            }
+            bool valor = false;
+            if (alcanceDeUsuario != null)
+            {
+                try
+                {
+                    valor = AlcanceAvisosPromesaRiesgo.SoloMios(alcanceDeUsuario(sinDominio));
+                }
+                catch (Exception ex)
+                {
+                    Registrar($"no se ha podido leer el alcance de avisos de {sinDominio}", ex);
+                }
+            }
+            alcances[sinDominio] = valor;
+            return valor;
+        }
+
         /// <summary>
         /// Pura: quita de la campana a quien no la quiere y del correo a quien no lo quiere. Un correo se queda mientras alguno de
         /// sus usuarios lo quiera (o no se sepa de quién es).
         /// </summary>
         internal static DestinatariosPromesaRiesgo AplicarPreferencias(DestinatariosPromesaRiesgo destinatarios, Func<string, string> preferencia)
+            => AplicarPreferencias(destinatarios, preferencia, null, null);
+
+        /// <summary>
+        /// Pura. Además del canal, la sugerencia 1585 (03/12/26): quien tiene <paramref name="soloMios"/> (usuario sin dominio → true) solo se
+        /// queda si está en <paramref name="propios"/> (los usuarios, sin dominio, que son comercial del pedido o lo grabaron); si no, sale de
+        /// la campana y deja de contar para sus correos. Un correo compartido se queda mientras alguno de sus usuarios lo quiera (o no se sepa
+        /// de quién es), como siempre.
+        /// </summary>
+        internal static DestinatariosPromesaRiesgo AplicarPreferencias(DestinatariosPromesaRiesgo destinatarios, Func<string, string> preferencia,
+            Func<string, bool> soloMios, ICollection<string> propios)
         {
-            if (destinatarios == null || preferencia == null)
+            if (destinatarios == null || (preferencia == null && soloMios == null))
             {
                 return destinatarios;
             }
+            Func<string, string> canal = preferencia ?? (_ => PreferenciaAvisosPromesaRiesgo.TODO);
+            bool PorAlcance(string sinDominio) => soloMios == null || !soloMios(sinDominio)
+                || (propios != null && propios.Contains(sinDominio, StringComparer.OrdinalIgnoreCase));
             var filtrados = new DestinatariosPromesaRiesgo { UsuariosDeCorreo = destinatarios.UsuariosDeCorreo };
-            filtrados.Usuarios.AddRange(destinatarios.Usuarios.Where(u => PreferenciaAvisosPromesaRiesgo.Campana(preferencia(ComercialesPedido.SinDominio(u)))));
+            filtrados.Usuarios.AddRange(destinatarios.Usuarios.Where(u =>
+            {
+                string sinDominio = ComercialesPedido.SinDominio(u);
+                return PreferenciaAvisosPromesaRiesgo.Campana(canal(sinDominio)) && PorAlcance(sinDominio);
+            }));
             foreach (string correo in destinatarios.Correos)
             {
                 List<string> usuarios = destinatarios.UsuariosDeCorreo != null && destinatarios.UsuariosDeCorreo.TryGetValue(correo, out List<string> lista) ? lista : null;
-                if (usuarios == null || usuarios.Count == 0 || usuarios.Any(u => PreferenciaAvisosPromesaRiesgo.Correo(preferencia(u))))
+                if (usuarios == null || usuarios.Count == 0 || usuarios.Any(u => PreferenciaAvisosPromesaRiesgo.Correo(canal(u)) && PorAlcance(u)))
                 {
                     filtrados.Correos.Add(correo);
                 }
             }
             return filtrados;
+        }
+
+        /// <summary>
+        /// Sugerencia 1585: los usuarios (sin dominio) para los que el pedido es «suyo»: los de sus comerciales reales y quien lo grabó. Pura.
+        /// </summary>
+        internal static List<string> UsuariosPropios(ComercialesPedido comerciales)
+        {
+            var propios = new List<string>();
+            if (comerciales == null)
+            {
+                return propios;
+            }
+            IEnumerable<string> candidatos = (comerciales.Comerciales ?? new List<ComercialPedido>())
+                .Where(ComercialesPedido.EsComercialReal)
+                .SelectMany(c => c.Usuarios ?? new List<string>())
+                .Concat(new[] { comerciales.UsuarioPedido });
+            foreach (string u in candidatos.Select(ComercialesPedido.SinDominio).Where(u => !string.IsNullOrWhiteSpace(u)))
+            {
+                if (!propios.Contains(u, StringComparer.OrdinalIgnoreCase))
+                {
+                    propios.Add(u);
+                }
+            }
+            return propios;
         }
 
         /// <summary>Los del pedido (vendedores y sus jefes) más Dirección, ya con la preferencia de cada uno. Cacheados por pedido durante la pasada.</summary>
@@ -250,7 +321,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             List<string> direccion = usuariosDireccion() ?? new List<string>();
             DestinatariosPromesaRiesgo destinatarios = Componer(comerciales, jefesPedido, direccion,
                 direccion.Select(u => new KeyValuePair<string, string>(u, correoDeUsuario(u))).Where(c => !string.IsNullOrWhiteSpace(c.Value)).ToList());
-            destinatarios = AplicarPreferencias(destinatarios, Preferencia);
+            destinatarios = AplicarPreferencias(destinatarios, Preferencia, SoloMios, UsuariosPropios(comerciales));
             destinatariosPedido[riesgo.Pedido] = destinatarios;
             return destinatarios;
         }

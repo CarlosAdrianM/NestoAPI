@@ -1337,6 +1337,135 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             await Task.CompletedTask;
         }
 
+        // ---------- Sugerencia 1585 (Alberto Sancho, Carlos 03/12/26): «solo mis pedidos», aparte del canal ----------
+
+        /// <summary>Pedido de Javier (JGP), grabado por Laura; jefe de equipo Alberto (ASH); Dirección Carlos y Manuel.</summary>
+        private static (DestinatariosPromesaRiesgo Todos, List<string> Propios) PedidoDeJavierConJefeAlberto(string grabadoPor = "Laura")
+        {
+            var comerciales = new ComercialesPedido
+            {
+                Pedido = PEDIDO,
+                UsuarioPedido = grabadoPor,
+                Comerciales = new List<ComercialPedido> { new ComercialPedido { Vendedor = "JGP", Correo = "javier@nuevavision.es", Usuarios = new List<string> { "Javier" } } }
+            };
+            var jefe = new ComercialesPedido
+            {
+                Comerciales = new List<ComercialPedido> { new ComercialPedido { Vendedor = "ASH", Correo = "alberto@nuevavision.es", Usuarios = new List<string> { "Alberto" } } }
+            };
+            DestinatariosPromesaRiesgo todos = AvisadorPromesaRiesgo.Componer(comerciales, new[] { jefe }, new[] { "Carlos", "Manuel" },
+                new[] { new KeyValuePair<string, string>("Carlos", "carlosadrian@nuevavision.es"), new KeyValuePair<string, string>("Manuel", "manuelrodriguez@nuevavision.es") });
+            return (todos, AvisadorPromesaRiesgo.UsuariosPropios(comerciales));
+        }
+
+        [TestMethod]
+        public void SoloMios_JefeDeEquipoConLaOpcion_NoRecibeLosDeSuEquipo_Sugerencia1585()
+        {
+            var (todos, propios) = PedidoDeJavierConJefeAlberto();
+
+            DestinatariosPromesaRiesgo d = AvisadorPromesaRiesgo.AplicarPreferencias(todos, u => null, u => u == "Alberto", propios);
+
+            CollectionAssert.AreEqual(new[] { "NUEVAVISION\\Javier", "NUEVAVISION\\Carlos", "NUEVAVISION\\Manuel" }, d.Usuarios, "ni campana");
+            CollectionAssert.DoesNotContain(d.Correos, "alberto@nuevavision.es", "ni correo resumen (ni «ya sale»: van por el mismo sitio)");
+            CollectionAssert.Contains(d.Correos, "javier@nuevavision.es");
+        }
+
+        [TestMethod]
+        public void SoloMios_JefeDeEquipoConLaOpcion_SiRecibeLosSuyos_ComoComercialOQuienLoGrabo()
+        {
+            var comerciales = new ComercialesPedido
+            {
+                Pedido = PEDIDO,
+                Comerciales = new List<ComercialPedido> { new ComercialPedido { Vendedor = "ASH", Correo = "alberto@nuevavision.es", Usuarios = new List<string> { @"NUEVAVISION\Alberto" } } }
+            };
+            DestinatariosPromesaRiesgo suyo = AvisadorPromesaRiesgo.AplicarPreferencias(
+                AvisadorPromesaRiesgo.Componer(comerciales, new List<ComercialesPedido>(), new string[0], new string[0]), u => null, u => true,
+                AvisadorPromesaRiesgo.UsuariosPropios(comerciales));
+            CollectionAssert.AreEqual(new[] { "NUEVAVISION\\Alberto" }, suyo.Usuarios, "como comercial");
+            CollectionAssert.AreEqual(new[] { "alberto@nuevavision.es" }, suyo.Correos);
+
+            var (todos, propios) = PedidoDeJavierConJefeAlberto(grabadoPor: @"NUEVAVISION\Alberto");
+            DestinatariosPromesaRiesgo grabado = AvisadorPromesaRiesgo.AplicarPreferencias(todos, u => null, u => u == "Alberto", propios);
+            CollectionAssert.Contains(grabado.Usuarios, "NUEVAVISION\\Alberto", "lo grabó él");
+            CollectionAssert.Contains(grabado.Correos, "alberto@nuevavision.es");
+        }
+
+        [TestMethod]
+        public void SoloMios_SinLaOpcion_ComoHoy_YElVendedorNormalSinCambios()
+        {
+            var (todos, propios) = PedidoDeJavierConJefeAlberto();
+
+            DestinatariosPromesaRiesgo sinOpcion = AvisadorPromesaRiesgo.AplicarPreferencias(todos, u => null, u => false, propios);
+            DestinatariosPromesaRiesgo vendedorConOpcion = AvisadorPromesaRiesgo.AplicarPreferencias(todos, u => null, u => u == "Javier", propios);
+
+            CollectionAssert.AreEqual(todos.Usuarios, sinOpcion.Usuarios, "jefe sin la opción: como hoy");
+            CollectionAssert.AreEqual(todos.Correos, sinOpcion.Correos);
+            CollectionAssert.AreEqual(todos.Usuarios, vendedorConOpcion.Usuarios, "el vendedor del pedido lo sigue recibiendo");
+            CollectionAssert.AreEqual(todos.Correos, vendedorConOpcion.Correos);
+        }
+
+        [TestMethod]
+        public void SoloMios_DireccionConLaOpcion_NoRecibeLosDeOtros_YSeSumaAlCanal()
+        {
+            var (todos, propios) = PedidoDeJavierConJefeAlberto();
+
+            DestinatariosPromesaRiesgo d = AvisadorPromesaRiesgo.AplicarPreferencias(todos, u => u == "Javier" ? "SoloCampana" : null, u => u == "Carlos", propios);
+
+            CollectionAssert.DoesNotContain(d.Usuarios, "NUEVAVISION\\Carlos");
+            CollectionAssert.DoesNotContain(d.Correos, "carlosadrian@nuevavision.es");
+            CollectionAssert.Contains(d.Correos, "manuelrodriguez@nuevavision.es", "Manuel sin la opción");
+            CollectionAssert.DoesNotContain(d.Correos, "javier@nuevavision.es", "el canal sigue mandando: Javier solo campana");
+        }
+
+        [TestMethod]
+        public void SoloMios_CorreoCompartido_SeQuedaMientrasAlgunoLoQuiera()
+        {
+            var d = new DestinatariosPromesaRiesgo();
+            d.Correos.Add("equipo@nuevavision.es");
+            d.UsuariosDeCorreo["equipo@nuevavision.es"] = new List<string> { "Alberto", "Rosa" };
+
+            Assert.AreEqual(1, AvisadorPromesaRiesgo.AplicarPreferencias(d, u => null, u => u == "Alberto", new List<string>()).Correos.Count, "Rosa lo quiere");
+            Assert.AreEqual(0, AvisadorPromesaRiesgo.AplicarPreferencias(d, u => null, u => true, new List<string>()).Correos.Count, "ninguno");
+            Assert.AreEqual(1, AvisadorPromesaRiesgo.AplicarPreferencias(d, u => null, u => true, new List<string> { "rosa" }).Correos.Count, "es de Rosa");
+        }
+
+        [TestMethod]
+        public void AlcanceAvisos_NormalizaYOpciones()
+        {
+            Assert.AreEqual("Todos", AlcanceAvisosPromesaRiesgo.Normalizar(null), "sin fila ni «(defecto)»: todos, como hoy");
+            Assert.AreEqual("SoloMios", AlcanceAvisosPromesaRiesgo.Normalizar(" solomios "));
+            Assert.IsFalse(AlcanceAvisosPromesaRiesgo.EsValido("Mios"));
+            AvisosPromesaRiesgoDTO dto = AvisosPromesaRiesgoDTO.De("SoloCorreo", "SoloMios");
+            Assert.AreEqual("SoloCorreo", dto.Valor);
+            Assert.AreEqual("SoloMios", dto.Alcance);
+            Assert.AreEqual(2, dto.OpcionesAlcance.Count);
+        }
+
+        [TestMethod]
+        public void Controlador_Avisos_AlcanceIndependienteDelCanal_Sugerencia1585()
+        {
+            (PedidosVentaPromesaRiesgoController controlador, _, _) = Controlador(Usuario("Alberto"));
+            var canal = new Dictionary<string, string>();
+            var alcance = new Dictionary<string, string>();
+            controlador.LeerPreferencia = u => canal.TryGetValue(u, out string v) ? v : null;
+            controlador.GuardarPreferencia = (u, v) => canal[u] = PreferenciaAvisosPromesaRiesgo.Normalizar(v);
+            controlador.LeerAlcance = u => alcance.TryGetValue(u, out string v) ? v : null;
+            controlador.GuardarAlcance = (u, v) => alcance[u] = AlcanceAvisosPromesaRiesgo.Normalizar(v);
+
+            var leido = (OkNegotiatedContentResult<AvisosPromesaRiesgoDTO>)controlador.GetAvisos();
+            Assert.AreEqual("Todos", leido.Content.Alcance);
+
+            var cambiado = (OkNegotiatedContentResult<AvisosPromesaRiesgoDTO>)controlador.PutAvisos(new AvisosPromesaRiesgoDTO { Alcance = "solomios" });
+            Assert.AreEqual("SoloMios", cambiado.Content.Alcance);
+            Assert.AreEqual("Todo", cambiado.Content.Valor, "el canal no se toca");
+            Assert.AreEqual(0, canal.Count);
+
+            var soloCanal = (OkNegotiatedContentResult<AvisosPromesaRiesgoDTO>)controlador.PutAvisos(new AvisosPromesaRiesgoDTO { Valor = "SoloCorreo" });
+            Assert.AreEqual("SoloMios", soloCanal.Content.Alcance, "lo que manda Nesto hoy (solo Valor) no toca el alcance");
+
+            Assert.IsInstanceOfType(controlador.PutAvisos(new AvisosPromesaRiesgoDTO { Alcance = "Mios" }), typeof(BadRequestErrorMessageResult));
+            Assert.IsInstanceOfType(controlador.PutAvisos(new AvisosPromesaRiesgoDTO { Valor = "Siempre", Alcance = "SoloMios" }), typeof(BadRequestErrorMessageResult));
+        }
+
         [TestMethod]
         public void Controlador_Avisos_LeeYGuardaLaPreferenciaDelUsuario()
         {

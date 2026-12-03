@@ -165,7 +165,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         {
             return new AvisadorPromesaRiesgo(new LectorComercialesPedido(db), new ServicioVendedores(), new ServicioNotificacionesPush(),
                 new ServicioCorreoElectronico(), InterruptorAvisoPromesaRiesgo.UsuariosDireccion, usuario => CorreoDeUsuario(db, usuario),
-                preferenciaDeUsuario: usuario => PreferenciaAvisosPromesaRiesgo.Leer(db, usuario));
+                preferenciaDeUsuario: usuario => PreferenciaAvisosPromesaRiesgo.Leer(db, usuario),
+                alcanceDeUsuario: usuario => AlcanceAvisosPromesaRiesgo.Leer(db, usuario));
         }
 
         /// <summary>El CorreoDefecto de ParametrosUsuario (Dirección: Carlos y Manuel lo tienen).</summary>
