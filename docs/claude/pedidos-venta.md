@@ -647,3 +647,27 @@ CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02
   producción): que existan IM + EX y EX + EX al 0 % en ParametrosIVA de la empresa 1 (IM + EX casi seguro, los pedidos de GB llevan años
   así; EX + EX no se sabe). Si falta, el primer pedido de Suiza/Noruega dará ese 400 y la importación de Nesto lo enseñará.
 - Tests: `ReglaIvaContactoTests` (regresión del 929498, la excepción y sus límites, el 0 % de la línea).
+
+## Nesto viejo ya no mete líneas de producto en los pedidos (épica #590, Carlos 03/12/26: «Bloquear líneas ya»)
+- Caso: del 1 al 2/12 entraron 17 líneas en las tiendas con descuentos de «Black Friday 2026» ya caducada (DescuentosProducto con FechaHasta
+  30/11): Nesto viejo (VB6, directo a la BD, `APP_NAME()` = 'Nesto') no mira las fechas; Nesto (Ventas › Pedidos) va por la API, que sí.
+- `Scripts/Issue590_LinPedidoVta_BloqueoNestoViejo.sql` (sa, tras `Issue590_fnEsNestoViejo.sql`; SIN LANZAR a 03/12/26): disparador
+  `trgLinPedidoVtaNestoViejoLineas` (AFTER INSERT, UPDATE) sobre `dbo.LinPedidoVta`. Bloquea el INSERT de Nesto viejo (`fnEsNestoViejo() = 1`,
+  `TRIGGER_NESTLEVEL() = 1`) con alguna línea `TipoLinea = 1` y `Cantidad > 0`: ROLLBACK de la sentencia y «Las líneas de pedido ya solo se
+  pueden meter desde Nesto (Ventas › Pedidos). Si no puede hacer algo allí, avise a Informática.». No bloquea: negativas (abonos de Alfredo y
+  Santiago), texto/cuenta contable/inmovilizado, UPDATE, DELETE, lo anidado de otros disparadores, la API, SSMS, sa ni los jobs.
+- Mecanismo común de #590: `ParametrosUsuario` «(defecto)» `NestoViejo_LineasPedido_Modo` = `Bloqueo` (empieza así) | `Sombra`;
+  excepción por usuario `NestoViejo_LineasPedido` = '1' (queda 'Permitido'); rastro en `dbo.NestoViejoSombra` (Operacion 'LineasPedido',
+  Detalle con «Pedido por: …», el principio del lote del cliente por `sys.dm_exec_input_buffer` de su propia sesión, para distinguir una línea
+  a mano de un `prd…`). Apagado total: `DISABLE TRIGGER dbo.trgLinPedidoVtaNestoViejoLineas ON dbo.LinPedidoVta`. Se pone «First» en INSERT
+  si ningún otro lo es (se repone en cada lanzamiento: ALTER TRIGGER quita el orden).
+- El UPDATE nunca se bloquea, pero el que convierte una línea en producto con cantidad positiva se apunta como 'Sombra' («RELLENA»): si Nesto
+  viejo diera de alta la línea vacía y la rellenara después, el INSERT no pararía nada y se vería ahí.
+- Riesgos (en la cabecera del script, con dos consultas de comprobación de solo lectura: `sys.sql_modules` y los .xel de la sombra de
+  escrituras de #590): TRIGGER_NESTLEVEL solo cuenta disparadores, así que un `prd…` que Nesto viejo llama y que inserta líneas positivas se
+  para igual. Candidatos sin comprobar: `prdAgruparOfertasPedido` dentro de `prdCrearAlbaranVta` (albarán desde Nesto viejo; el más serio),
+  `prdInsertarCopiaLineaVta` (copiar/duplicar), partir una línea, unir pedidos, traspaso a la espejo desde Nesto viejo, abono «con cambio»
+  en una sola sentencia.
+- Otros bloqueos de #590 (mismo patrón, `Scripts/Issue590_*_BloqueoNestoViejo.sql`): QuitarPicking, Inventario, DireccionesClientes,
+  VendedorClientes, PlazosPagoPedido, FormaPagoYCccPedido, LineasOtroAlmacen (también sobre LinPedidoVta: UPDATE/DELETE de las tiendas en
+  líneas de otro almacén), Facturas; el fin de mes, en `Issue898_FinDeMesNestoViejo_y_POEntera.sql` (facturacion-contabilidad.md).
