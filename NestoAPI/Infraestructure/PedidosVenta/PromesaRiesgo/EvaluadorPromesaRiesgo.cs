@@ -282,7 +282,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <item>un pack (<c>Montaje</c>) que solo espera un componente que llega de una de esas dos formas.</item>
         /// </list>
         /// Falso (se avisa en el acto, como siempre) si el pedido queda sin fecha, si lo retiene su fecha de entrega o lo pendiente del cliente
-        /// (modo 6), o si falta algo del proveedor, sin stock, sin fecha o sin calendario.
+        /// (modo 6), o si falta algo del proveedor, sin stock, sin fecha o sin calendario. Pedido 932041 (03/12/26): solo cuenta lo que
+        /// RETIENE la salida (<see cref="TextosPromesaRiesgo.RetieneLaSalida"/>); en un pedido que no va todo junto, lo del proveedor que sale
+        /// más tarde por su cuenta no impide esperar a la reposición.
         /// </summary>
         /// <param name="hoy">El día del recálculo.</param>
         /// <param name="esFestivoAlgete">Fines de semana y festivos de Algete (null: solo fines de semana).</param>

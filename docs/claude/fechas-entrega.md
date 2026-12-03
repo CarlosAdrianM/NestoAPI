@@ -118,3 +118,28 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   ENCENDIDO; «No», «Apagado», «False» o «0» → como antes (las filas que esperaban avisan en su siguiente recálculo). Ojo: el Web.config del
   servidor se pisa al publicar (vuelve a encendido). Sin las columnas de `Scripts/PromesaRiesgo_CausaOriginal.sql`, como antes.
 - Tests: `PromesaRiesgoEsperarReposicionTests` (los dos ejemplos, mandan menos, proveedor, orientativa, empeora, interruptor).
+
+### Promesa en riesgo: solo es culpable lo que retiene la salida (pedido 932041, Carlos 03/12/26)
+- Caso: pedido 932041 (cliente 24236, «Tras reponer de tiendas», el modo por defecto; prometido el jueves 03/12). Fila 381, pasada nocturna del
+  03/12 a las 05:40, fecha nueva viernes 04/12: «Faltan 2 productos: 38409 viene de camino en la reposición 81764 de Reina (viernes 04/12) y 42276
+  del proveedor (lunes 21/12). Sin fecha segura (orientativo: martes 22/12).» → correo de las 9:00; a las 9:05 se lee la caja de la 81764 y a las
+  9:06 «Vuelve a cumplir la fecha prometida»; a las 9:16 picking con todo menos 11 del 42276. Carlos: «¿por qué sale en este listado?».
+- CAUSA: el motor da en los modos que no van todo junto la fecha de la PRIMERA entrega (`FechaEntregaAgencia` con `Aplica` = «Primera»); en el
+  modo 3 esa entrega espera a lo de las tiendas (el 38409), no al proveedor: el 42276 que falta saldría después en otra entrega. Pero
+  `TextosPromesaRiesgo.Culpables` tomaba TODO lo que sale después de la prometida, así que el 42276 era culpable y `ReglaEsperarReposicion`
+  veía «falta algo del proveedor → se avisa en el acto»; y la frase mezclaba «Ahora: viernes 04/12» con «Sin fecha segura (orientativo: 22/12)».
+- LA REGLA (pura, `TextosPromesaRiesgo.RetieneLaSalida`): con `Aplica` = «Completa» («Todo junto» y modo 6) o sin fecha en el pedido, todo retiene
+  (como siempre). En el resto, retiene la salida lo que puede salir ese día o antes (lo que el motor esperó para sacarla); lo que sale después o sin
+  fecha va en otra entrega y NO es culpable (`TextosPromesaRiesgo.VanAparte`). Afecta a todo lo que usa `Culpables`: `MereceAviso`,
+  `SoloFaltaLaReposicion`, `EmpeoraLoEsperado`, la causa original (`Faltas`) y la frase.
+- Frase: lo que va aparte, al final y en una frase propia, sin fecha de salida del pedido: «Falta 38409 (1 ud.): viene de camino en la reposición
+  81764 de Reina. Sale el viernes 04/12 (seguro). Va aparte, más tarde, y no retrasa el pedido: 42276 (12 uds.) del proveedor (lunes 21/12).»
+  El 932041 de las 05:40 ya no avisa ni va al correo: solo faltaba la reposición, espera en silencio y a las 9:06 se resuelve sin ruido. El del
+  día antes (fila 365, miércoles 02/12 a las 09:14, el 38409 aún en Reina con su reposición el viernes y fecha 09/12) SÍ avisa, pero solo por el
+  38409 (la de Reina llegaba pasado mañana, no «la siguiente»).
+- «Todo junto» no cambia. Hora del correo resumen (9:00 y 15:00): sin tocar, la decide Carlos.
+- De paso (sin cambiar): lo que viene «de camino» (`ORIGEN_EN_CAMINO`) se da SIEMPRE por llegado el laborable siguiente a HOY
+  (`CalculadoraFechaEntregaAgencia.LotesDeLinea`, `SiguienteLaborable(hoy)`), sin mirar cuándo se terminó la reposición ni el calendario: la 81764,
+  terminada el 02/12, daba el jueves 03/12 ese día y el viernes 04/12 en la pasada nocturna del 03/12 (llegó el 03/12 a las 9:05).
+- Tests: `PromesaRiesgoRetieneLaSalidaTests` (con el motor de verdad: los dos días del 932041, todo junto con lo mismo, retenedor del proveedor,
+  solo la reposición de hoy, sin fecha, y el servicio de la pasada a la lectura de la caja).

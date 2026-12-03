@@ -156,8 +156,11 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
                     Origen = PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA, Producto = "37569", Unidades = 1, Tienda = "ALC",
                     FechaOrientativa = MIERCOLES_02, Certeza = PartidaFechaEntregaAgenciaDTO.CERTEZA_ORIENTATIVA
                 });
-            orientativa.Aplica = FechaEntregaAgenciaDTO.APLICA_PRIMERA;
             Assert.IsFalse(ReglaEsperarReposicion.SoloFaltaLaReposicion(MIERCOLES_02, orientativa, MARTES_01, EsFestivo));
+            // Pedido 932041 (03/12/26): si NO va todo junto y el pedido sale el jueves sin esperarla, la orientativa va aparte (no retiene
+            // la salida): solo cuenta la de Reina, que llega mañana.
+            orientativa.Aplica = FechaEntregaAgenciaDTO.APLICA_PRIMERA;
+            Assert.IsTrue(ReglaEsperarReposicion.SoloFaltaLaReposicion(MIERCOLES_02, orientativa, MARTES_01, EsFestivo));
             // Aunque traiga fecha, si el motor la da por orientativa no calla el aviso
             FechaEntregaAgenciaDTO marcada = Ejemplo932144();
             marcada.Desglose[1].Certeza = PartidaFechaEntregaAgenciaDTO.CERTEZA_ORIENTATIVA;

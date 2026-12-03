@@ -74,11 +74,37 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
 
         /// <summary>
-        /// Los culpables: lo que NO está listo en Algete (tienda, de camino, proveedor, sin stock, kit) y sale después de la prometida. En
-        /// «Todo junto», con la prometida pasada, hasta lo de Algete «sale después»: eso no es culpa de nadie (Carlos, 23/10/26).
+        /// Los culpables: lo que NO está listo en Algete (tienda, de camino, proveedor, sin stock, kit), sale después de la prometida y
+        /// RETIENE la salida del pedido (<see cref="RetieneLaSalida"/>). En «Todo junto», con la prometida pasada, hasta lo de Algete «sale
+        /// después»: eso no es culpa de nadie (Carlos, 23/10/26). Pedido 932041 (03/12/26): en un pedido que no va todo junto, lo que sale
+        /// más tarde por su cuenta (después de la fecha que da el motor) no es culpable: no la retrasa.
         /// </summary>
         public static List<PartidaFechaEntregaAgenciaDTO> Culpables(DateTime prometida, FechaEntregaAgenciaDTO calculo) =>
-            PartidasQueFallan(prometida, calculo).Where(p => !EstaListaEnAlgete(p)).ToList();
+            PartidasQueFallan(prometida, calculo).Where(p => !EstaListaEnAlgete(p) && RetieneLaSalida(p, calculo)).ToList();
+
+        /// <summary>
+        /// Pedido 932041 (03/12/26): lo que no está listo en Algete y sale después de la prometida, pero NO retiene la salida del pedido:
+        /// saldrá más tarde, aparte (solo en los pedidos que no van todo junto). Se dice aparte en <see cref="Motivo"/>; no es culpable.
+        /// </summary>
+        public static List<PartidaFechaEntregaAgenciaDTO> VanAparte(DateTime prometida, FechaEntregaAgenciaDTO calculo) =>
+            PartidasQueFallan(prometida, calculo).Where(p => !EstaListaEnAlgete(p) && !RetieneLaSalida(p, calculo)).ToList();
+
+        /// <summary>
+        /// Pedido 932041 (Carlos, 03/12/26): si la partida retiene la fecha de salida que da el motor (<see cref="FechaEntregaAgenciaDTO.FechaEntregaAgencia"/>).
+        /// En «Todo junto» (y modo 6), la fecha es la de la entrega completa: todo la retiene, como siempre. En el resto la fecha es la de la
+        /// PRIMERA entrega: la retiene lo que sale ese día o antes (lo que el motor esperó para sacarla, p. ej. lo de las tiendas en el modo
+        /// «Tras reponer de tiendas»); lo que sale después, o sin fecha, va en otra entrega y no la retrasa. Sin fecha en el pedido, todo la
+        /// retiene (no se sabe cuál).
+        /// </summary>
+        public static bool RetieneLaSalida(PartidaFechaEntregaAgenciaDTO partida, FechaEntregaAgenciaDTO calculo)
+        {
+            DateTime? fecha = calculo?.FechaEntregaAgencia?.Date;
+            if (partida == null || !fecha.HasValue || calculo.Aplica == FechaEntregaAgenciaDTO.APLICA_COMPLETA)
+            {
+                return true;
+            }
+            return partida.PuedeSalirEl.HasValue && partida.PuedeSalirEl.Value.Date <= fecha.Value;
+        }
 
         /// <summary>
         /// Sugerencia 1340: un pedido en modo 6 que llega tarde porque lo pendiente del cliente con lo que se junta sale después de la
@@ -140,10 +166,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             {
                 return MotivoJuntoConPendiente(calculo, hoy);
             }
+            string aparte = Aparte(VanAparte(prometida, calculo), hoy);
             if (!culpables.Any())
             {
                 string fechaEntrega = FraseDelMotor(motor, "Tiene fecha de entrega");
-                return fechaEntrega != null ? "El pedido " + char.ToLower(fechaEntrega[0], castellano) + fechaEntrega.Substring(1) : TODO_EN_ALGETE;
+                return fechaEntrega != null ? "El pedido " + char.ToLower(fechaEntrega[0], castellano) + fechaEntrega.Substring(1) + aparte : TODO_EN_ALGETE;
             }
 
             List<Grupo> grupos = Agrupar(culpables);
@@ -182,7 +209,24 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             {
                 motivo += " Va todo junto.";
             }
-            return motivo;
+            return motivo + aparte;
+        }
+
+        /// <summary>
+        /// Pedido 932041 (03/12/26): lo que sale más tarde por su cuenta, sin retrasar el pedido, en una frase aparte (con espacio delante):
+        /// « Va aparte, más tarde, y no retrasa el pedido: 42276 (12 uds.) del proveedor (lunes 21/12).» Vacío si no hay nada.
+        /// </summary>
+        private static string Aparte(List<PartidaFechaEntregaAgenciaDTO> partidas, DateTime hoy)
+        {
+            if (partidas == null || !partidas.Any())
+            {
+                return string.Empty;
+            }
+            List<Grupo> grupos = Agrupar(partidas);
+            var partes = grupos.Select(g => (g.Productos.Count == 1 ? g.Productos[0] : $"{g.Productos[0]} {YMas(g.Productos.Count - 1)}") +
+                $" ({Unidades(g.Unidades)}) {FraseCorta(g.Primera, g.Productos.Count > 1 || g.Unidades > 1, hoy)}").ToList();
+            bool varios = partidas.Select(p => p.Producto?.Trim() ?? string.Empty).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1;
+            return $" {(varios ? "Van" : "Va")} aparte, más tarde, y no {(varios ? "retrasan" : "retrasa")} el pedido: {Enumerar(partes)}.";
         }
 
         /// <summary>
