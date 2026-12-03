@@ -23,7 +23,18 @@ namespace NestoAPI.Infraestructure.Informes
         private static readonly string[] SEDES_DEFECTO = { "Algete", "Reina", "Alcobendas" };
         private static readonly CultureInfo ES = CultureInfo.GetCultureInfo("es-ES");
 
+        /// <summary>
+        /// Carlos 03/12/26: «¿se podría meter en una sola página?». Hasta este número de filas, el informe (avisos, tabla y línea del cuadre)
+        /// se encoge lo justo para caber en UNA página (el SQL da 62 filas con los cursos separados). Con más, fluye en varias como antes.
+        /// </summary>
+        public const int MAXIMO_FILAS_EN_UNA_PAGINA = 90;
+
         public ByteArrayContent GenerarPdf(CuentaExplotacionSedesDTO informe)
+        {
+            return new ByteArrayContent(CrearDocumento(informe).GeneratePdf());
+        }
+
+        internal static IDocument CrearDocumento(CuentaExplotacionSedesDTO informe)
         {
             if (informe == null)
             {
@@ -33,32 +44,43 @@ namespace NestoAPI.Infraestructure.Informes
             List<string> avisos = (informe.Avisos ?? new List<string>()).Where(a => !string.IsNullOrWhiteSpace(a)).ToList();
             string[] sedes = informe.Sedes != null && informe.Sedes.Count == 3 ? informe.Sedes.ToArray() : SEDES_DEFECTO;
             DateTime generado = DateTime.Now;
+            bool enUnaPagina = filas.Count <= MAXIMO_FILAS_EN_UNA_PAGINA;
 
-            var documento = Document.Create(container =>
+            return Document.Create(container =>
             {
                 container.Page(page =>
                 {
                     page.Size(PageSizes.A4);
-                    page.MarginVertical(1.2f, Unit.Centimetre);
+                    page.MarginVertical(1f, Unit.Centimetre);
                     page.MarginHorizontal(1.2f, Unit.Centimetre);
-                    page.DefaultTextStyle(x => x.FontSize(9));
+                    page.DefaultTextStyle(x => x.FontSize(8));
 
                     page.Header().Element(c => ComponerCabecera(c, informe));
                     page.Content().Column(contenido =>
                     {
+                        // El informe en sí: avisos, tabla y cuadre. En una página si no es desmesurado (ScaleToFit lo encoge lo justo).
+                        IContainer cuerpo = enUnaPagina ? contenido.Item().ScaleToFit() : contenido.Item();
+                        cuerpo.Column(principal =>
+                        {
+                            if (avisos.Any())
+                            {
+                                principal.Item().PaddingBottom(8).Element(c => ComponerAvisos(c, avisos));
+                            }
+                            principal.Item().Element(c => ComponerTabla(c, sedes, filas));
+                            if (!avisos.Any() && informe.Cuadre != null)
+                            {
+                                principal.Item().PaddingTop(6).Text(TextoCuadra(informe.Cuadre))
+                                    .FontSize(8).Italic().FontColor(Colors.Grey.Darken1);
+                            }
+                        });
                         if (avisos.Any())
                         {
-                            contenido.Item().PaddingBottom(8).Element(c => ComponerAvisos(c, avisos));
-                        }
-                        contenido.Item().Element(c => ComponerTabla(c, sedes, filas));
-                        if (avisos.Any())
-                        {
+                            // El detalle de los avisos, aparte: no le quita sitio a la página del informe.
+                            if (enUnaPagina)
+                            {
+                                contenido.Item().PageBreak();
+                            }
                             contenido.Item().PaddingTop(14).Element(c => ComponerDetalle(c, informe, sedes));
-                        }
-                        else if (informe.Cuadre != null)
-                        {
-                            contenido.Item().PaddingTop(6).Text(TextoCuadra(informe.Cuadre))
-                                .FontSize(8).Italic().FontColor(Colors.Grey.Darken1);
                         }
                     });
                     page.Footer().Row(row =>
@@ -76,13 +98,11 @@ namespace NestoAPI.Infraestructure.Informes
                     });
                 });
             });
-
-            return new ByteArrayContent(documento.GeneratePdf());
         }
 
         private static void ComponerCabecera(IContainer container, CuentaExplotacionSedesDTO informe)
         {
-            container.PaddingBottom(10).Row(row =>
+            container.PaddingBottom(6).Row(row =>
             {
                 row.RelativeItem().Text(NOMBRE_EMPRESA).Bold().FontSize(11);
                 row.RelativeItem(2).AlignCenter().Column(centro =>
@@ -299,7 +319,7 @@ namespace NestoAPI.Infraestructure.Informes
         {
             // El borde antes del relleno, para que la raya de las líneas importantes sea continua de lado a lado.
             IContainer celda = fila.EsTotal ? container.BorderTop(0.75f).BorderColor(Colors.Grey.Darken1) : container;
-            return celda.PaddingVertical(1.5f).PaddingHorizontal(2);
+            return celda.PaddingVertical(1f).PaddingHorizontal(2);
         }
 
         /// <summary>«Cuadra con la contabilidad (resultado: X €).»: la línea discreta cuando no hay avisos.</summary>

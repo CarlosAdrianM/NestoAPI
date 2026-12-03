@@ -118,6 +118,42 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsTrue(largo.Length > corto.Length);
         }
 
+        /// <summary>Carlos 03/12/26: «¿se podría meter en una sola página?». El SQL da 62 filas con los cursos separados.</summary>
+        private static CuentaExplotacionSedesDTO InformeDeTamanoReal(bool conAvisos = false)
+        {
+            CuentaExplotacionSedesDTO informe = Informe(conAvisos);
+            List<FilaCuentaExplotacionSedesDTO> molde = informe.Filas.ToList();
+            while (informe.Filas.Count < 62)
+            {
+                FilaCuentaExplotacionSedesDTO otra = molde[informe.Filas.Count % molde.Count];
+                informe.Filas.Add(Fila(otra.Concepto, otra.Algete, otra.Reina, otra.Alcobendas, otra.Total));
+            }
+            return informe;
+        }
+
+        private static int Paginas(CuentaExplotacionSedesDTO informe) =>
+            QuestPDF.Fluent.GenerateExtensions.GenerateImages(GeneradorPdfCuentaExplotacionSedes.CrearDocumento(informe)).Count();
+
+        [TestMethod]
+        public void GenerarPdf_InformeDeTamanoReal_CabeEnUnaPagina()
+        {
+            Assert.AreEqual(1, Paginas(InformeDeTamanoReal()));
+        }
+
+        [TestMethod]
+        public void GenerarPdf_TamanoRealConAvisos_ElInformeEnLaPrimeraYElDetalleAparte()
+        {
+            Assert.AreEqual(2, Paginas(InformeDeTamanoReal(conAvisos: true)));
+        }
+
+        [TestMethod]
+        public void GenerarPdf_Desmesurado_FluyeEnVariasPaginas()
+        {
+            CuentaExplotacionSedesDTO informe = Informe(filasDeMas: 300);
+            Assert.IsTrue(informe.Filas.Count > GeneradorPdfCuentaExplotacionSedes.MAXIMO_FILAS_EN_UNA_PAGINA);
+            Assert.IsTrue(Paginas(informe) > 1);
+        }
+
         [TestMethod]
         public async Task GenerarPdf_DatosVaciosONulos_NoFalla()
         {

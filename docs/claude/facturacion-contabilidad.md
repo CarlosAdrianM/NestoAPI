@@ -255,6 +255,10 @@ Related files:
   `MilisegundosConsulta`. `EsTotal` (`ReglaFilaCuentaExplotacion`, por el texto): todas las palabras de 2 o más letras en mayúsculas (las abreviaturas de
   una letra no cuentan: «BENEFICIO/(PERDIDA) a/i» es total; «I.A.E.» no). `EsPorcentaje`: empieza por «%» (importes en tanto por uno).
 - Medición nocturna: consulta «k» de `CatalogoMedicionConsultas` (del 1 de enero al fin del mes anterior).
+- EN UNA SOLA PÁGINA (Carlos 03/12/26: «¿se podría meter en una sola página?»): con 62 filas salía en dos. Hasta `GeneradorPdfCuentaExplotacionSedes.MAXIMO_FILAS_EN_UNA_PAGINA` (90) filas, el informe (avisos, tabla y línea del cuadre) va dentro de un
+  `ScaleToFit` de QuestPDF, que lo encoge lo justo para caber en una página (letra base 8, márgenes verticales de 1 cm); el detalle de los avisos,
+  si lo hay, va aparte tras un salto de página. Con más filas fluye en varias como antes. `CrearDocumento` (internal) para contar páginas en
+  las pruebas con `GenerateImages()`.
 - EL PDF, para el botón de Nesto (02/12/26): `GET api/Informes/CuentaExplotacionSedes/Pdf?desde=&hasta=[&separarCursos=false]` → `application/pdf`
   (como `Balance/Pdf`: solo `Content-Type`, sin nombre de fichero). Permiso, 403 y 400 IDÉNTICOS al JSON: los dos pasan por
   `InformesController.LeerCuentaExplotacionSedes` (único punto). `GeneradorPdfCuentaExplotacionSedes` (QuestPDF, calca `GeneradorPdfBalance`) pinta
