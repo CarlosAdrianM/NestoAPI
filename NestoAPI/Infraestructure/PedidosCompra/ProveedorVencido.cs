@@ -34,6 +34,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public short Estado { get; set; } = 1;
         /// <summary>NestoAPI#865: el día en que se pidió (CabPedidoCmp.[Fecha Modificación], como los plazos de #853). Null si no consta.</summary>
         public DateTime? FechaPedido { get; set; }
+        /// <summary>
+        /// 03/12/26 (pedido 931890): la fecha de la cabecera (CabPedidoCmp.Fecha o, sin ella, [Fecha Modificación]) para
+        /// <see cref="ReglaPedidoCompraViejo"/>. Null si no consta (no es viejo).
+        /// </summary>
+        public DateTime? FechaCabecera { get; set; }
 
         /// <summary>Clave de la línea para no avisar dos veces el mismo día: «1/220515/3».</summary>
         public string Clave => $"{Empresa?.Trim()}/{Pedido}/{Orden}";
@@ -105,6 +110,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         /// leyó) y deja el rastro en Modificaciones. False si la línea ya no estaba así (no se toca nada).
         /// </summary>
         bool GuardarFechaRecalculada(LineaCompraVencida linea, DateTime fecha, string usuario, string anterior, string nuevo);
+        /// <summary>
+        /// 03/12/26 (pedido 931890): los pedidos de compra enviados y con líneas de producto sin recibir cuya cabecera es anterior a
+        /// <paramref name="limite"/> (<see cref="ReglaPedidoCompraViejo.Limite"/>), sin mirar las confirmaciones (eso lo decide la regla).
+        /// </summary>
+        List<PedidoCompraViejo> LeerPedidosViejos(string empresa, DateTime limite);
     }
 
     /// <summary>
@@ -148,7 +158,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
 
         internal const string SQL_LINEAS = @"
 SELECT RTRIM(c.Empresa), c.Número, c.NºOrden, RTRIM(c.NºProveedor), RTRIM(pr.Nombre), RTRIM(c.Producto), RTRIM(c.Texto),
-       RTRIM(c.Almacén), CAST(c.Cantidad AS int), c.FechaRecepción, CAST(c.Estado AS int), cab.[Fecha Modificación]
+       RTRIM(c.Almacén), CAST(c.Cantidad AS int), c.FechaRecepción, CAST(c.Estado AS int), cab.[Fecha Modificación],
+       ISNULL(cab.Fecha, cab.[Fecha Modificación])
 FROM LinPedidoCmp c WITH (NOLOCK)
 LEFT JOIN CabPedidoCmp cab WITH (NOLOCK) ON cab.Empresa = c.Empresa AND cab.Número = c.Número
 OUTER APPLY (SELECT TOP 1 p.Nombre FROM Proveedores p WITH (NOLOCK)
@@ -157,6 +168,20 @@ OUTER APPLY (SELECT TOP 1 p.Nombre FROM Proveedores p WITH (NOLOCK)
 WHERE c.Empresa IN (@empresa, @espejo) AND c.Estado IN (-1, 1) AND c.Enviado = 1
   AND c.FechaRecepción IS NOT NULL AND c.FechaRecepción < @hoy AND c.Producto IS NOT NULL{0}
 ORDER BY c.FechaRecepción, c.Número, c.NºOrden";
+
+        // 03/12/26 (pedido 931890): pedidos de compra viejos que siguen abiertos (enviados, con líneas de producto sin recibir)
+        internal const string SQL_PEDIDOS_VIEJOS = @"
+SELECT RTRIM(c.Empresa), c.Número, RTRIM(MAX(c.NºProveedor)), RTRIM(MAX(pr.Nombre)), MIN(ISNULL(cab.Fecha, cab.[Fecha Modificación])),
+       COUNT(*), ISNULL(SUM(CAST(c.Cantidad AS int)), 0), MIN(c.FechaRecepción), MAX(c.FechaRecepción)
+FROM LinPedidoCmp c WITH (NOLOCK)
+INNER JOIN CabPedidoCmp cab WITH (NOLOCK) ON cab.Empresa = c.Empresa AND cab.Número = c.Número
+OUTER APPLY (SELECT TOP 1 p.Nombre FROM Proveedores p WITH (NOLOCK)
+             WHERE p.Empresa = c.Empresa AND p.Número = c.NºProveedor
+             ORDER BY CASE WHEN p.Contacto = c.Contacto THEN 0 ELSE 1 END, p.ProveedorPrincipal DESC) pr
+WHERE c.Empresa IN (@empresa, @espejo) AND c.Estado IN (-1, 1) AND c.Enviado = 1 AND c.[TipoLínea] = '1'
+  AND ISNULL(cab.Fecha, cab.[Fecha Modificación]) < @limite
+GROUP BY c.Empresa, c.Número
+ORDER BY MIN(ISNULL(cab.Fecha, cab.[Fecha Modificación])), c.Número";
 
         internal const string SQL_PENDIENTES = @"
 SELECT RTRIM(l.Producto), RTRIM(l.Almacén), l.Número, ISNULL(SUM(CAST(l.Cantidad AS int)), 0)
@@ -248,7 +273,8 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
                             Cantidad = lector.IsDBNull(8) ? 0 : lector.GetInt32(8),
                             FechaPrevista = lector.GetDateTime(9),
                             Estado = lector.IsDBNull(10) ? (short)1 : (short)lector.GetInt32(10),
-                            FechaPedido = lector.IsDBNull(11) ? (DateTime?)null : lector.GetDateTime(11)
+                            FechaPedido = lector.IsDBNull(11) ? (DateTime?)null : lector.GetDateTime(11),
+                            FechaCabecera = lector.IsDBNull(12) ? (DateTime?)null : lector.GetDateTime(12)
                         });
                     }
                 }
@@ -345,6 +371,37 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
         }
 
         public List<string> LeerDestinatarios() => DestinatariosAvisoProveedorVencido.Lista(DestinatariosAvisoProveedorVencido.LeerValor());
+
+        public List<PedidoCompraViejo> LeerPedidosViejos(string empresa, DateTime limite)
+        {
+            var pedidos = new List<PedidoCompraViejo>();
+            using (SqlConnection conexion = Abrir())
+            using (SqlCommand comando = Comando(conexion, SQL_PEDIDOS_VIEJOS))
+            {
+                comando.Parameters.Add("@empresa", SqlDbType.VarChar, 3).Value = empresa ?? Constantes.Empresas.EMPRESA_POR_DEFECTO;
+                comando.Parameters.Add("@espejo", SqlDbType.VarChar, 3).Value = Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO;
+                comando.Parameters.Add("@limite", SqlDbType.DateTime).Value = limite.Date;
+                using (SqlDataReader lector = comando.ExecuteReader())
+                {
+                    while (lector.Read())
+                    {
+                        pedidos.Add(new PedidoCompraViejo
+                        {
+                            Empresa = Cadena(lector, 0),
+                            Pedido = lector.GetInt32(1),
+                            Proveedor = Cadena(lector, 2),
+                            NombreProveedor = Cadena(lector, 3),
+                            FechaPedido = lector.GetDateTime(4),
+                            Lineas = lector.GetInt32(5),
+                            Unidades = lector.GetInt32(6),
+                            PrimeraFechaRecepcion = lector.IsDBNull(7) ? (DateTime?)null : lector.GetDateTime(7),
+                            UltimaFechaRecepcion = lector.IsDBNull(8) ? (DateTime?)null : lector.GetDateTime(8)
+                        });
+                    }
+                }
+            }
+            return pedidos;
+        }
 
         public List<string> LeerRecalculosAnteriores(DateTime desde)
         {
@@ -464,19 +521,22 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
         private readonly IServicioNotificacionesPush notificaciones;
         private readonly Func<DateTime> reloj;
         private readonly Action<Exception> registrar;
+        private readonly Func<IReadOnlyDictionary<string, DateTime>> confirmaciones;
 
         public AvisadorProveedorVencido()
-            : this(RepositorioProveedorVencidoSql.DesdeConfiguracion, new ServicioNotificacionesPush(), () => DateTime.Now, ex => ElmahHelper.Log(ex))
+            : this(RepositorioProveedorVencidoSql.DesdeConfiguracion, new ServicioNotificacionesPush(), () => DateTime.Now, ex => ElmahHelper.Log(ex),
+                  ConfirmacionesPedidoCompra.Actuales)
         {
         }
 
         internal AvisadorProveedorVencido(Func<IRepositorioProveedorVencido> repositorio, IServicioNotificacionesPush notificaciones,
-            Func<DateTime> reloj, Action<Exception> registrar)
+            Func<DateTime> reloj, Action<Exception> registrar, Func<IReadOnlyDictionary<string, DateTime>> confirmaciones = null)
         {
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.notificaciones = notificaciones ?? throw new ArgumentNullException(nameof(notificaciones));
             this.reloj = reloj ?? (() => DateTime.Now);
             this.registrar = registrar ?? (_ => { });
+            this.confirmaciones = confirmaciones;
         }
 
         /// <summary>La marca de una línea dentro de los Datos de la notificación.</summary>
@@ -503,8 +563,11 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
                 }
 
                 IRepositorioProveedorVencido datos = repositorio();
+                // 03/12/26 (pedido 931890): un pedido de compra de más de 6 meses ya no da fechas: no hay nada que avisar de él aquí (va en el
+                // correo diario de Compras, en su sección)
                 List<LineaCompraVencida> lineas = datos.LeerLineasVencidas(empresaLimpia, nuevos, hoy)
                     .Where(l => string.Equals(l.Almacen?.Trim(), Constantes.Almacenes.ALGETE, StringComparison.OrdinalIgnoreCase))
+                    .Where(l => ReglaPedidoCompraViejo.CuentaParaFechas(l.Empresa, l.Pedido, l.FechaCabecera, hoy, confirmaciones))
                     .ToList();
                 List<string> destinatarios = lineas.Any() ? datos.LeerDestinatarios() : new List<string>();
                 if (lineas.Any() && !destinatarios.Any())
@@ -589,6 +652,8 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
         public ServicioFechasVencidas FechasVencidas { get; set; }
         /// <summary>NestoAPI#865 (corte 2): días sin llegada de reposición (por defecto, sábados y domingos; en producción, sin reparto propio).</summary>
         public Func<DateTime, bool> SinLlegadaReposicion { get; set; }
+        /// <summary>03/12/26: los pedidos de compra confirmados a mano (null = ninguno; en producción, <see cref="ConfirmacionesPedidoCompra.Actuales"/>).</summary>
+        public Func<IReadOnlyDictionary<string, DateTime>> Confirmaciones { get; set; }
     }
 
     /// <summary>
@@ -618,6 +683,7 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
                     Ahora = DateTime.Now,
                     EsFestivo = JobsFestivos.EsFestivoAlgete,
                     SinLlegadaReposicion = d => Models.RecursosHumanos.GestorFestivos.EsFestivoRepartoPropio(d),
+                    Confirmaciones = ConfirmacionesPedidoCompra.Actuales,
                     FechasVencidas = new ServicioFechasVencidas(repositorio, PlazosEntrega.RepositorioPlazosProveedores.DesdeConfiguracion(),
                         new CorreosSeguimiento.RepositorioCorreosSeguimiento(), JobsFestivos.EsFestivoAlgete,
                         registrar: ex => ElmahHelper.Log(ex, USUARIO_SISTEMA))
@@ -639,9 +705,14 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
                 return false;
             }
             DateTime hoy = deps.Ahora.Date;
-            List<LineaCompraVencida> lineas = deps.Repositorio.LeerLineasVencidas(Constantes.Empresas.EMPRESA_POR_DEFECTO, null, hoy)
-                ?? new List<LineaCompraVencida>();
-            if (!lineas.Any())
+            // 03/12/26 (pedido 931890): los pedidos de compra de más de 6 meses que siguen abiertos van en su propia sección y NO se recalculan
+            // ni salen como vencidos: ya no dan fechas a los clientes, así que moverles la fecha no sirve de nada (y es lo que escondía al 213727).
+            List<PedidoCompraViejo> viejos = PedidosViejos(deps, hoy);
+            List<LineaCompraVencida> lineas = (deps.Repositorio.LeerLineasVencidas(Constantes.Empresas.EMPRESA_POR_DEFECTO, null, hoy)
+                ?? new List<LineaCompraVencida>())
+                .Where(l => ReglaPedidoCompraViejo.CuentaParaFechas(l.Empresa, l.Pedido, l.FechaCabecera, hoy, deps.Confirmaciones))
+                .ToList();
+            if (!lineas.Any() && !viejos.Any())
             {
                 return false;
             }
@@ -665,7 +736,7 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
             {
                 espera.LlegadaReposicion = llegadaReposicion ?? (llegadaReposicion = ReposicionEnCaminoProveedorVencido.Llegada(hoy, deps.SinLlegadaReposicion));
             }
-            using (MailMessage correo = ConstruirCorreo(lineas, esperas, hoy, recalculos))
+            using (MailMessage correo = ConstruirCorreo(lineas, esperas, hoy, recalculos, viejos))
             {
                 if (!deps.Correo.EnviarCorreoSMTP(correo))
                 {
@@ -676,12 +747,30 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
             return true;
         }
 
+        /// <summary>03/12/26: los pedidos de compra viejos y sin confirmar. Si no se pueden leer, ELMAH y ninguno (el correo de siempre).</summary>
+        internal static List<PedidoCompraViejo> PedidosViejos(DependenciasProveedoresVencidos deps, DateTime hoy)
+        {
+            try
+            {
+                return (deps.Repositorio.LeerPedidosViejos(Constantes.Empresas.EMPRESA_POR_DEFECTO, ReglaPedidoCompraViejo.Limite(hoy)) ?? new List<PedidoCompraViejo>())
+                    .Where(p => p != null && !ReglaPedidoCompraViejo.CuentaParaFechas(p.Empresa, p.Pedido, p.FechaPedido, hoy, deps.Confirmaciones))
+                    .OrderBy(p => p.FechaPedido).ThenBy(p => p.Pedido)
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception("[Pedido de compra viejo] No se han podido leer los pedidos de compra viejos: " + ex.Message, ex), USUARIO_SISTEMA);
+                return new List<PedidoCompraViejo>();
+            }
+        }
+
         internal static EsperaClientesProducto Espera(Dictionary<string, EsperaClientesProducto> esperas, LineaCompraVencida linea)
             => esperas != null && esperas.TryGetValue(RepositorioProveedorVencidoSql.ClaveEspera(linea.Producto, linea.Almacen), out EsperaClientesProducto e) ? e : null;
 
         internal static MailMessage ConstruirCorreo(List<LineaCompraVencida> lineas, Dictionary<string, EsperaClientesProducto> esperas, DateTime hoy,
-            Dictionary<string, ResultadoFechaVencida> recalculos = null)
+            Dictionary<string, ResultadoFechaVencida> recalculos = null, List<PedidoCompraViejo> viejos = null)
         {
+            viejos = viejos ?? new List<PedidoCompraViejo>();
             int conEspera = lineas.Count(l => (Espera(esperas, l)?.Faltan ?? 0) > 0);
             int pedidos = lineas.Select(l => $"{l.Empresa}/{l.Pedido}").Distinct().Count();
             int llamar = recalculos == null ? 0 : lineas.Count(l => Recalculo(recalculos, l)?.HayQueLlamar == true);
@@ -691,13 +780,14 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
                 // 30/11/26: el lector de correos de seguimiento reconoce este asunto como nuestro (CorreoDelSistema): no lo cambie sin ella
                 Subject = $"{CorreosSeguimiento.CorreoDelSistema.ASUNTO_FECHAS_VENCIDAS} ({hoy.ToString("dd/MM/yyyy", es)}): {pedidos} " +
                     $"{(pedidos == 1 ? "pedido" : "pedidos")}, {conEspera} {(conEspera == 1 ? "línea" : "líneas")} con clientes esperando" +
-                    (llamar > 0 ? $", {llamar} {(llamar == 1 ? "línea" : "líneas")} para llamar al proveedor" : string.Empty),
+                    (llamar > 0 ? $", {llamar} {(llamar == 1 ? "línea" : "líneas")} para llamar al proveedor" : string.Empty) +
+                    (viejos.Any() ? $", {viejos.Count} {(viejos.Count == 1 ? "pedido" : "pedidos")} de más de {ReglaPedidoCompraViejo.MESES_UMBRAL} meses" : string.Empty),
                 IsBodyHtml = true,
                 BodyEncoding = Encoding.UTF8,
                 SubjectEncoding = Encoding.UTF8
             };
             mail.To.Add(Constantes.Correos.COMPRAS);
-            mail.Body = GenerarHtml(lineas, esperas, hoy, recalculos);
+            mail.Body = GenerarHtml(lineas, esperas, hoy, recalculos, viejos);
             return mail;
         }
 
@@ -715,7 +805,7 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
             "Si sabe otra fecha, póngala en el pedido de compra; si ya ha llegado, recíbalo.</p>";
 
         internal static string GenerarHtml(List<LineaCompraVencida> lineas, Dictionary<string, EsperaClientesProducto> esperas, DateTime hoy,
-            Dictionary<string, ResultadoFechaVencida> recalculos = null)
+            Dictionary<string, ResultadoFechaVencida> recalculos = null, List<PedidoCompraViejo> viejos = null)
         {
             List<LineaCompraVencida> conEspera = lineas.Where(l => (Espera(esperas, l)?.Faltan ?? 0) > 0)
                 .OrderBy(l => l.FechaPrevista).ThenBy(l => l.Pedido).ThenBy(l => l.Orden).ToList();
@@ -745,6 +835,10 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
             else
             {
                 sb.AppendLine("<p>Ninguno.</p>");
+            }
+            if (viejos != null && viejos.Any())
+            {
+                TablaViejos(sb, viejos);
             }
             sb.AppendLine(recalculos == null
                 ? "<p style='color:#666'>Se calcula cada mañana en el momento de mandar el correo (NestoAPI#606).</p>"
@@ -781,6 +875,33 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
                     sb.Append("<td>").Append(CeldaClientes(Espera(esperas, l))).Append("</td>");
                 }
                 sb.AppendLine("</tr>");
+            }
+            sb.AppendLine("</table>");
+        }
+
+        /// <summary>
+        /// 03/12/26 (pedido 931890): «Pedidos de compra de más de 6 meses que siguen abiertos»: pedido, proveedor, fecha, líneas y fecha de
+        /// recepción, con lo que tiene que hacer Compras.
+        /// </summary>
+        internal static void TablaViejos(StringBuilder sb, List<PedidoCompraViejo> viejos)
+        {
+            // Textos fijos nuestros (sin HTML): van tal cual, con sus tildes
+            sb.AppendLine($"<h2 style='color:#b00'>{TextosPedidoCompraViejo.Titulo}</h2>");
+            sb.AppendLine($"<p>{TextosPedidoCompraViejo.Explicacion}</p>");
+            sb.AppendLine("<table style='border-collapse: collapse;' cellpadding='4' border='1'>");
+            sb.AppendLine("<tr style='background:#eee'><th>Pedido</th><th>Proveedor</th><th>Fecha del pedido</th><th>Líneas sin recibir</th>" +
+                "<th>Uds.</th><th>Fecha de recepción</th></tr>");
+            foreach (PedidoCompraViejo p in viejos)
+            {
+                string proveedor = string.IsNullOrWhiteSpace(p.NombreProveedor) ? Html(p.Proveedor) : $"{Html(p.NombreProveedor)} ({Html(p.Proveedor)})";
+                sb.Append("<tr>")
+                    .Append($"<td>{p.Pedido}</td>")
+                    .Append($"<td>{proveedor}</td>")
+                    .Append($"<td>{TextosPedidoCompraViejo.Dia(p.FechaPedido)}</td>")
+                    .Append($"<td style='text-align:right'>{p.Lineas}</td>")
+                    .Append($"<td style='text-align:right'>{p.Unidades}</td>")
+                    .Append($"<td>{Html(TextosPedidoCompraViejo.FechasRecepcion(p))}</td>")
+                    .AppendLine("</tr>");
             }
             sb.AppendLine("</table>");
         }

@@ -415,6 +415,8 @@ WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND c.[NºOrden] = @orden A
                 respuesta.LineasNoTocadas = respuesta.LineasNoTocadas.OrderBy(n => n.Orden).ToList();
                 if (hechas.Any())
                 {
+                    // 03/12/26: poner la fecha a mano CONFIRMA un pedido de compra viejo (ReglaPedidoCompraViejo): que cuente ya, sin esperar a la caché
+                    ConfirmacionesPedidoCompra.Olvidar();
                     AnotarPromesaRiesgo(empresa, pedido, hechas, fecha);
                 }
             }

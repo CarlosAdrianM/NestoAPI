@@ -1354,6 +1354,7 @@
     <Compile Include="Infraestructure\PedidosCompra\IPedidosCompraService.cs" />
     <Compile Include="Infraestructure\PedidosCompra\PedidosCompraService.cs" />
     <Compile Include="Infraestructure\PedidosCompra\ProveedorVencido.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\PedidoCompraViejo.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FechasVencidas.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FechaRecepcionManual.cs" />
     <Compile Include="Infraestructure\RecursosGraficos.cs" />

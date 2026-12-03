@@ -1141,6 +1141,7 @@
     <Compile Include="Infrastructure\PedidosVenta\ServicioFechaEntregaAgenciaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\Issue687TransaccionAmbienteTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\ProveedorVencidoTests.cs" />
+    <Compile Include="Infrastructure\PedidosCompra\PedidoCompraViejoTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FechasVencidasTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FechasVencidasAgenciaEnCaminoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\SombraModoServicioTests.cs" />

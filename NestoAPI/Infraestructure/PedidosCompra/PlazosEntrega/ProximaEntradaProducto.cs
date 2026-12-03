@@ -22,6 +22,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
         public int Cantidad { get; set; }
         /// <summary>LinPedidoCmp.Usuario: «Correo de seguimiento» (#857) o «Fecha recalculada (vencida)» (#865) si la puso la API.</summary>
         public string Usuario { get; set; }
+        /// <summary>03/12/26: la fecha de la cabecera del pedido de compra (CabPedidoCmp.Fecha o [Fecha Modificación]); null si no consta.</summary>
+        public DateTime? FechaPedido { get; set; }
     }
 
     /// <summary>NestoAPI#869: respuesta de GET api/Productos/ProximaEntrada. Solo lectura.</summary>
@@ -64,6 +66,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
         public bool Recalculada { get; set; }
         /// <summary>La fecha del pedido ya ha pasado y nadie la ha cambiado aún.</summary>
         public bool PrevistaPasada { get; set; }
+        /// <summary>
+        /// 03/12/26 (pedido 931890): los pedidos de compra en el aire de más de 6 meses que NO se cuentan (<see cref="ReglaPedidoCompraViejo"/>):
+        /// como en el motor, lo que cubren es como si no estuviera pedido. Vacía si no hay.
+        /// </summary>
+        public List<int> PedidosViejosSinContar { get; set; } = new List<int>();
 
         // Caso 2 (y datos del proveedor habitual en cualquier caso)
         public string ProveedorHabitual { get; set; }
@@ -107,7 +114,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
 
         public static ProximaEntradaProductoDTO Calcular(DateTime hoy, string producto, string almacen, IEnumerable<LineaCompraEnElAire> lineas,
             IEnumerable<CorreoAplicadoPedidoCompra> correos, PlazosProveedores plazos, string proveedorHabitual,
-            IDictionary<string, string> nombres)
+            IDictionary<string, string> nombres, Func<IReadOnlyDictionary<string, DateTime>> confirmaciones = null)
         {
             hoy = hoy.Date;
             var resultado = new ProximaEntradaProductoDTO
@@ -118,7 +125,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
             };
             resultado.NombreProveedorHabitual = Nombre(nombres, resultado.ProveedorHabitual);
 
-            List<LineaCompraEnElAire> enElAire = (lineas ?? Enumerable.Empty<LineaCompraEnElAire>()).Where(l => l != null && l.Cantidad > 0).ToList();
+            List<LineaCompraEnElAire> todas = (lineas ?? Enumerable.Empty<LineaCompraEnElAire>()).Where(l => l != null && l.Cantidad > 0).ToList();
+            // 03/12/26 (pedido 931890): la misma regla que el motor (misma fuente): un pedido de compra de más de 6 meses no da fecha
+            List<LineaCompraEnElAire> enElAire = todas
+                .Where(l => ReglaPedidoCompraViejo.CuentaParaFechas(l.Empresa, l.Pedido, l.FechaPedido, hoy, confirmaciones))
+                .ToList();
+            resultado.PedidosViejosSinContar = todas.Except(enElAire).Select(l => l.Pedido).Distinct().OrderBy(p => p).ToList();
             CompletarOrientativa(resultado, hoy, plazos);
 
             if (enElAire.Any())
@@ -156,7 +168,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
                         : PartidaFechaEntregaAgenciaDTO.CERTEZA_APROXIMADA;
                     resultado.EtiquetaCerteza = TextosCertezaFechaEntrega.Etiqueta(resultado.Certeza);
                 }
-                resultado.Texto = TextosProximaEntrada.Pedido(resultado, hoy);
+                resultado.Texto = TextosProximaEntrada.ConViejos(TextosProximaEntrada.Pedido(resultado, hoy), resultado);
                 return resultado;
             }
 
@@ -177,7 +189,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
             resultado.Fecha = resultado.LlegadaConPedidoHabitual ?? resultado.FechaSiSePidieraHoy;
             resultado.Certeza = PartidaFechaEntregaAgenciaDTO.CERTEZA_ORIENTATIVA;
             resultado.EtiquetaCerteza = TextosCertezaFechaEntrega.Etiqueta(resultado.Certeza);
-            resultado.Texto = TextosProximaEntrada.Orientativa(resultado, hoy);
+            resultado.Texto = TextosProximaEntrada.ConViejos(TextosProximaEntrada.Orientativa(resultado, hoy), resultado);
             return resultado;
         }
 
@@ -216,7 +228,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
             resultado.Certeza = null;
             resultado.EtiquetaCerteza = null;
             resultado.Motivo = motivo;
-            resultado.Texto = motivo;
+            resultado.Texto = TextosProximaEntrada.ConViejos(motivo, resultado);
             return resultado;
         }
 
@@ -281,6 +293,24 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
         }
 
         /// <summary>
+        /// 03/12/26: «… No se cuenta el pedido 213727: es de hace más de 6 meses y sigue abierto (Compras debe anularlo o confirmarlo).»
+        /// Sin pedidos viejos, el texto tal cual.
+        /// </summary>
+        public static string ConViejos(string texto, ProximaEntradaProductoDTO p)
+        {
+            List<int> viejos = p?.PedidosViejosSinContar ?? new List<int>();
+            if (!viejos.Any())
+            {
+                return texto;
+            }
+            string cuales = viejos.Count == 1
+                ? $"No se cuenta el pedido {viejos[0]}: es de hace más de {ReglaPedidoCompraViejo.MESES_UMBRAL} meses y sigue abierto"
+                : $"No se cuentan los pedidos {string.Join(", ", viejos)}: son de hace más de {ReglaPedidoCompraViejo.MESES_UMBRAL} meses y siguen abiertos";
+            string unidos = viejos.Count == 1 ? "anularlo o confirmarlo" : "anularlos o confirmarlos";
+            return $"{(texto ?? string.Empty).TrimEnd().TrimEnd('.')}. {cuales} (Compras debe {unidos}).";
+        }
+
+        /// <summary>
         /// «Orientativa: no hay pedido; si se pidiera hoy, llegaría hacia el 03/12. El próximo pedido habitual al proveedor sería hacia el
         /// 20/11 y llegaría hacia el 08/12 (orientativo, no es un compromiso)».
         /// </summary>
@@ -315,12 +345,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
         private readonly IRepositorioProximaEntrada repositorio;
         private readonly ILectorCertezaFechaEntrega lector;
         private readonly Func<DateTime> hoy;
+        private readonly Func<IReadOnlyDictionary<string, DateTime>> confirmaciones;
 
-        public ServicioProximaEntradaProducto(IRepositorioProximaEntrada repositorio, ILectorCertezaFechaEntrega lector, Func<DateTime> hoy)
+        /// <param name="confirmaciones">03/12/26: los pedidos de compra confirmados a mano (por defecto, <see cref="ConfirmacionesPedidoCompra.Actuales"/>).</param>
+        public ServicioProximaEntradaProducto(IRepositorioProximaEntrada repositorio, ILectorCertezaFechaEntrega lector, Func<DateTime> hoy,
+            Func<IReadOnlyDictionary<string, DateTime>> confirmaciones = null)
         {
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.lector = lector ?? throw new ArgumentNullException(nameof(lector));
             this.hoy = hoy ?? (() => DateTime.Today);
+            this.confirmaciones = confirmaciones ?? ConfirmacionesPedidoCompra.Actuales;
         }
 
         /// <summary>Null si el producto no existe.</summary>
@@ -353,7 +387,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
                 ? repositorio.NombresProveedores(empresa, proveedores) ?? new Dictionary<string, string>()
                 : new Dictionary<string, string>();
 
-            return ReglaProximaEntrada.Calcular(hoy(), producto, almacen, lineas, correos, plazos, habitual, nombres);
+            return ReglaProximaEntrada.Calcular(hoy(), producto, almacen, lineas, correos, plazos, habitual, nombres, confirmaciones);
         }
     }
 
@@ -365,7 +399,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega
         internal const string SQL_FICTICIO = "SELECT CAST(Ficticio AS bit) FROM Productos WITH (NOLOCK) WHERE Empresa = @empresa AND [Número] = @producto";
 
         internal const string SQL_EN_EL_AIRE = @"
-SELECT RTRIM(l.Empresa), l.[Número], RTRIM(c.[NºProveedor]), CAST(l.[FechaRecepción] AS datetime), CAST(ISNULL(l.Cantidad, 0) AS int), RTRIM(l.Usuario)
+SELECT RTRIM(l.Empresa), l.[Número], RTRIM(c.[NºProveedor]), CAST(l.[FechaRecepción] AS datetime), CAST(ISNULL(l.Cantidad, 0) AS int), RTRIM(l.Usuario),
+       CAST(ISNULL(c.Fecha, c.[Fecha Modificación]) AS datetime)
 FROM LinPedidoCmp l WITH (NOLOCK)
 INNER JOIN CabPedidoCmp c WITH (NOLOCK) ON c.Empresa = l.Empresa AND c.[Número] = l.[Número]
 WHERE l.Empresa IN (@empresa, @espejo) AND l.Producto = @producto AND l.[Almacén] = @almacen AND l.[TipoLínea] = '1'
@@ -436,7 +471,8 @@ GROUP BY p.[Número]";
                             Proveedor = lector.IsDBNull(2) ? null : lector.GetString(2),
                             FechaRecepcion = lector.IsDBNull(3) ? (DateTime?)null : lector.GetDateTime(3),
                             Cantidad = lector.GetInt32(4),
-                            Usuario = lector.IsDBNull(5) ? null : lector.GetString(5)
+                            Usuario = lector.IsDBNull(5) ? null : lector.GetString(5),
+                            FechaPedido = lector.IsDBNull(6) ? (DateTime?)null : lector.GetDateTime(6)
                         });
                     }
                 }

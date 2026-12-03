@@ -515,3 +515,18 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `CorreosSeguimientoEntregaConfirmadaTests` (los tres textos reales en orden; fecha futura, sábado, hoy, pasada, albarán hecho, ya medido
   como recibido, interruptor apagado, dos envíos del mismo pedido, otro bulto sin llegar); el antiguo
   `Job_UnEntregadoDeLaAgencia_NoPoneFecha_PeroGuardaElEstado` pasa a `…_AdelantaAHoyLaFechaFutura_YGuardaElEstado`.
+
+## Pedidos de compra de más de 6 meses: ya no dan fechas y Compras recibe la lista (Carlos 03/12/26; caso 213727 en el pedido de venta 931890)
+- La regla y dónde se aplica en el motor: fechas-entrega.md («No fiarse de los pedidos de compra de más de 6 meses»). `ReglaPedidoCompraViejo`
+  (`PedidoCompraViejo.cs`): cabecera anterior a hoy − 6 meses y sin confirmar a mano en los últimos 6 meses.
+- **Próxima entrada (#869)**: `ReglaProximaEntrada.Calcular` no usa sus líneas (con solo esas, sale la orientativa de lo no pedido) y lo dice:
+  `PedidosViejosSinContar` y al final del `Texto` «No se cuenta el pedido 213727: es de hace más de 6 meses y sigue abierto (Compras debe anularlo o
+  confirmarlo).». `SQL_EN_EL_AIRE` trae la fecha de la cabecera.
+- **Aviso a Compras, en el correo de vencidas (#865, job L-V 8:00, `ProveedoresVencidosJobsService`)**, sin correo nuevo: sección «Pedidos de compra
+  de más de 6 meses que siguen abiertos» (pedido, proveedor, fecha del pedido, líneas de producto sin recibir, uds. y fecha de recepción; el más
+  antiguo primero) con «Ya no se usan para dar fechas a los clientes… Anúlelos o confirme la fecha: si sí van a llegar, ponga la fecha de recepción
+  a mano…». Asunto: «…, N pedidos de más de 6 meses». El correo sale también si solo hay viejos. Lectura `IRepositorioProveedorVencido.LeerPedidosViejos`
+  (`SQL_PEDIDOS_VIEJOS`, enviados con líneas TipoLínea 1 sin recibir); si falla, ELMAH «[Pedido de compra viejo]» y el correo de siempre.
+- Las líneas vencidas de un pedido viejo ya NO se recalculan (#865) ni salen en las tablas de vencidas (moverles la fecha no sirve: no dan fechas, y
+  era lo que escondía al 213727), y la campana «ProveedorVencido» (#606) no avisa de ellas. Confirmado a mano, vuelve a ser uno más.
+- Sin GET: no había ninguno de vencidas al que colgarlo. Sin script ni interruptor. Tests: `PedidoCompraViejoTests`.

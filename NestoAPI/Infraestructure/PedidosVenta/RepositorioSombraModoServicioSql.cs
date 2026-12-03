@@ -4,10 +4,24 @@ using System.Configuration;
 using System.Data;
 using System.Data.SqlClient;
 using System.Linq;
+using NestoAPI.Infraestructure.PedidosCompra;
 using NestoAPI.Models;
 
 namespace NestoAPI.Infraestructure.PedidosVenta
 {
+    /// <summary>Una fila de SQL_COMPRAS: lo enviado y sin recibir de un producto en un almacén de UN pedido de compra.</summary>
+    public class FilaCompraEnElAire
+    {
+        public string Producto { get; set; }
+        public string Almacen { get; set; }
+        public int Cantidad { get; set; }
+        public DateTime? FechaRecepcion { get; set; }
+        public int Pedido { get; set; }
+        public string Empresa { get; set; }
+        /// <summary>03/12/26: la fecha de la cabecera del pedido de compra (CabPedidoCmp.Fecha o, sin ella, [Fecha Modificación]).</summary>
+        public DateTime? FechaPedido { get; set; }
+    }
+
     /// <summary>
     /// NestoAPI#563: <see cref="IRepositorioSombraModoServicio"/> con ADO.NET (como la sombra de precios medios, #547):
     /// sin tocar el EDMX para la tabla nueva. Lecturas agrupadas por la lista de productos del pedido, todas con
@@ -60,9 +74,12 @@ SELECT RTRIM(p.Número), p.Estado, RTRIM(p.Nombre)
 FROM Productos p WITH (NOLOCK)
 WHERE p.Empresa = @empresa AND p.Número IN ({0})";
 
+        // 03/12/26 (pedido 931890): y la fecha de la cabecera del pedido de compra, para no fiarse de los de más de 6 meses (ReglaPedidoCompraViejo)
         internal const string SQL_COMPRAS = @"
-SELECT RTRIM(c.Producto), RTRIM(c.Almacén), ISNULL(SUM(CAST(c.Cantidad AS int)), 0), MIN(c.FechaRecepción), c.Número, RTRIM(c.Empresa)
+SELECT RTRIM(c.Producto), RTRIM(c.Almacén), ISNULL(SUM(CAST(c.Cantidad AS int)), 0), MIN(c.FechaRecepción), c.Número, RTRIM(c.Empresa),
+       MIN(ISNULL(cab.Fecha, cab.[Fecha Modificación]))
 FROM LinPedidoCmp c WITH (NOLOCK)
+LEFT JOIN CabPedidoCmp cab WITH (NOLOCK) ON cab.Empresa = c.Empresa AND cab.Número = c.Número
 WHERE c.Empresa IN (@empresa, @espejo) AND c.Producto IN ({0}) AND c.Estado IN (-1, 1) AND c.Enviado = 1
 GROUP BY c.Producto, c.Almacén, c.Número, c.Empresa";
 
@@ -239,25 +256,55 @@ VALUES (@origen, @empresa, @pedido, @esPresupuesto, @cliente, @contacto, @usuari
                         datos.Nombres[ResumenStocksProductos.Clave(Cadena(lector, 0))] = Cadena(lector, 2);
                     }
                 });
-                Leer(conexion, SQL_COMPRAS, lista, enLista, empresa, pedidoExcluir, lector =>
+                var compras = new List<FilaCompraEnElAire>();
+                Leer(conexion, SQL_COMPRAS, lista, enLista, empresa, pedidoExcluir, lector => compras.Add(new FilaCompraEnElAire
                 {
-                    string clave = ResumenStocksProductos.Clave(Cadena(lector, 0), Cadena(lector, 1));
-                    ResumenStocksProductos.Sumar(datos.PendienteRecibir, clave, lector.GetInt32(2));
-                    if (!lector.IsDBNull(3))
-                    {
-                        DateTime fecha = lector.GetDateTime(3);
-                        if (!datos.FechaPrevista.TryGetValue(clave, out DateTime actual) || fecha < actual)
-                        {
-                            datos.FechaPrevista[clave] = fecha;
-                            // NestoAPI#606 (correo del pedido): el pedido a proveedor de esa fecha más temprana.
-                            datos.PedidoCompraPrevisto[clave] = lector.GetInt32(4);
-                            // NestoAPI#853: y su empresa (la 1 o la espejo), para buscar su correo de seguimiento.
-                            datos.EmpresaCompraPrevista[clave] = Cadena(lector, 5);
-                        }
-                    }
-                });
+                    Producto = Cadena(lector, 0),
+                    Almacen = Cadena(lector, 1),
+                    Cantidad = lector.GetInt32(2),
+                    FechaRecepcion = lector.IsDBNull(3) ? (DateTime?)null : lector.GetDateTime(3),
+                    Pedido = lector.GetInt32(4),
+                    Empresa = Cadena(lector, 5),
+                    FechaPedido = lector.IsDBNull(6) ? (DateTime?)null : lector.GetDateTime(6)
+                }));
+                AnadirCompras(datos, compras, DateTime.Today, ConfirmacionesPedidoCompra.Actuales);
             }
             return datos;
+        }
+
+        /// <summary>
+        /// Las compras en el aire (SQL_COMPRAS) a los datos: lo pendiente de recibir y la fecha prevista más temprana con su pedido y empresa.
+        /// Decisión de Carlos (03/12/26, pedido 931890): las de un pedido de compra de más de 6 meses (<see cref="ReglaPedidoCompraViejo"/>) NO
+        /// entran, ni unidades ni fecha: para las fechas es como si no hubiera pedido al proveedor (misma estimación y mismo texto «aún no hay
+        /// pedido al proveedor que lo cubra»). Este es el ÚNICO sitio donde el motor #606, el sugeridor y la sombra del modo de servicio leen
+        /// las compras. Pura (las confirmaciones solo se leen si hay algún pedido viejo por fecha).
+        /// </summary>
+        internal static void AnadirCompras(DatosSombraModoServicio datos, IEnumerable<FilaCompraEnElAire> filas, DateTime hoy,
+            Func<IReadOnlyDictionary<string, DateTime>> confirmaciones)
+        {
+            IReadOnlyDictionary<string, DateTime> leidas = null;
+            IReadOnlyDictionary<string, DateTime> Confirmaciones() => leidas ?? (leidas = confirmaciones?.Invoke() ?? new Dictionary<string, DateTime>());
+            foreach (FilaCompraEnElAire fila in filas ?? Enumerable.Empty<FilaCompraEnElAire>())
+            {
+                if (fila == null || !ReglaPedidoCompraViejo.CuentaParaFechas(fila.Empresa, fila.Pedido, fila.FechaPedido, hoy, Confirmaciones))
+                {
+                    continue;
+                }
+                string clave = ResumenStocksProductos.Clave(fila.Producto, fila.Almacen);
+                ResumenStocksProductos.Sumar(datos.PendienteRecibir, clave, fila.Cantidad);
+                if (fila.FechaRecepcion.HasValue)
+                {
+                    DateTime fecha = fila.FechaRecepcion.Value;
+                    if (!datos.FechaPrevista.TryGetValue(clave, out DateTime actual) || fecha < actual)
+                    {
+                        datos.FechaPrevista[clave] = fecha;
+                        // NestoAPI#606 (correo del pedido): el pedido a proveedor de esa fecha más temprana.
+                        datos.PedidoCompraPrevisto[clave] = fila.Pedido;
+                        // NestoAPI#853: y su empresa (la 1 o la espejo), para buscar su correo de seguimiento.
+                        datos.EmpresaCompraPrevista[clave] = fila.Empresa;
+                    }
+                }
+            }
         }
 
         /// <summary>

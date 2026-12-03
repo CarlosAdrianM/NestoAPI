@@ -143,3 +143,24 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   terminada el 02/12, daba el jueves 03/12 ese día y el viernes 04/12 en la pasada nocturna del 03/12 (llegó el 03/12 a las 9:05).
 - Tests: `PromesaRiesgoRetieneLaSalidaTests` (con el motor de verdad: los dos días del 932041, todo junto con lo mismo, retenedor del proveedor,
   solo la reposición de hoy, sin fecha, y el servicio de la pasada a la lectura de la caja).
+
+### No fiarse de los pedidos de compra de más de 6 meses (pedido 931890, Carlos 03/12/26)
+- Caso: pedido 931890 (cliente 36925, todo de Cazcarra, proveedor 1154). El correo decía «42506, 43418, 43883: aún no hay pedido al proveedor que
+  lo cubra; estimamos que podría salir sobre el lunes 14/12/2026» y «42890: el pedido a proveedor 213727 está previsto para el jueves 07/01/2027;
+  … viernes 08/01/2027»: lo NO pedido salía antes que lo «pedido». El 213727 es del 05/11/2024, sigue abierto con 15 líneas y su fecha de
+  recepción se había ido corriendo (#865 la recalcula cada vez que vence). En producción hay dos así (213727 y 219276 del 28/05/2026).
+- Decisión de Carlos: «No fiarse y avisar a Compras». LA REGLA (pura, `ReglaPedidoCompraViejo` en `Infraestructure/PedidosCompra/PedidoCompraViejo.cs`,
+  `MESES_UMBRAL` = 6): un pedido de compra cuya cabecera (`CabPedidoCmp.Fecha`, o `[Fecha Modificación]` si no tiene) es anterior a hoy − 6 meses
+  NO cuenta para las fechas (justo 6 meses aún cuenta; sin fecha, se fía). Se aplica en UN sitio del motor: `RepositorioSombraModoServicioSql.AnadirCompras`
+  (lo que lee `SQL_COMPRAS`, que ahora trae la fecha de la cabecera): sus líneas no entran ni en `PendienteRecibir` ni en `FechaPrevista`, así que
+  todo lo que viene detrás (repartidor, «pedido a más de 15 días», orientativa de lo no pedido de #853, certeza, correo, promesa en riesgo, «Dónde
+  está lo que falta», fotos y #861) lo trata EXACTAMENTE como si no hubiera pedido: mismo texto y misma estimación. Ese lector también da los
+  datos al sugeridor del modo de servicio y a su sombra (#563): misma fuente, misma regla.
+- Confirmar (Compras, si sí va a llegar): poner la fecha a mano (`PUT api/PedidosCompra/{empresa}/{pedido}/FechaRecepcion`, rastro `CompraFechaAMano`):
+  la edad se cuenta desde la última confirmación (`ConfirmacionesPedidoCompra`: Modificaciones de los últimos 6 meses, caché de 10 min que el PUT olvida).
+  Las confirmaciones solo se leen si hay algún pedido viejo por fecha (el cálculo normal no lee nada de más).
+- Dónde NO: lo pendiente de recibir en cantidades (ficha, plantilla, cálculo de compras, recepción); `ProductoService.FechaEstimadaRecepcion` (GET
+  api/Productos: va junto a `PendienteRecibir` y Nesto pinta la fecha siempre que hay pendiente, así que quitarla dejaría 31/12/9999; pregunta para
+  Carlos) y la «Próxima compra» del picking (`GestorPicking.ComprasPendientes`, interna de almacén). Sí en «Próxima entrada» (#869, compras.md) y en
+  los avisos de vencidas (#865). Tests: `PedidoCompraViejoTests` (el 931890 con el motor de verdad: los cuatro juntos «Todo el pedido: … lunes
+  14/12/2026»; el control con el 213727 de hace 3 meses da el texto de producción).
