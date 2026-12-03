@@ -662,6 +662,17 @@ Related files:
   «Por entregas» solo se recomienda si está permitido (`PorEntregasPermitido`: contado, CR o fin de mes, o plazos de la ficha). En CrearFactura
   (`MensajeBloqueoAlCompletar`, solo en el camino del error) se lee el permiso de quien factura y una consulta a CondPagoClientes; si fallan, ni
   permiso ni «Por entregas». Facturar rutas lee el permiso una vez por tanda y no consulta los plazos (no recomienda «Por entregas»).
+- **Sin escribir nada antes (Nesto#658, 03/12/26)**: el procedimiento rechazaba DESPUÉS de que `CrearFactura` hubiera escrito en el pedido
+  (serie del abono puro, CCC en blanco, visto bueno #338 y el recálculo preventivo de líneas): la RowVersion de las líneas cambiaba (Version
+  de #873) sin cambiar Usuario/Fecha ni `HuellaContenido`, y Nesto decía «lo ha modificado <el último que lo editó>» y daba 409 al guardar
+  (pedido 931867). Ahora `ComprobarBloqueoAlCompletarSinEscribir`, justo después de `ValidarLineasParaFacturar` y del IVA y antes de la
+  primera escritura, mira LO MISMO que el procedimiento EN LA BD (`MantenerJunto` de la cabecera y alguna línea con `Estado < 2`; no la
+  memoria, que con el contexto compartido de rutas puede ser de antes de albaranar) y lanza el mismo error de arriba (código, mensaje,
+  `AsWarning`, ELMAH; `Data["Comprobacion"]`). Si la lectura falla, ELMAH y sigue: el procedimiento es la última barrera (el `catch` de
+  #915 se queda). El recálculo y el visto bueno siguen igual cuando la factura sí se intenta. Tests `…_Nesto658` en
+  `ServicioFacturasCrearFacturaTests`. Queda fuera: el traspaso a la empresa espejo (pedidos sin IVA) va ANTES de esta comprobación (no se
+  ha movido: no está claro que el pedido de origen y el traspasado tengan las mismas líneas), y los OTROS rechazos del procedimiento siguen
+  dejando escrito lo de antes (deshacerlo exigiría una transacción alrededor de un procedimiento que abre y deshace la suya, #276/#291).
 
 ### Facturar lo servido (Carlos 01/12/26, Dirección)
 - Por qué: un pedido «Al completar el pedido» (MantenerJunto = 1), o con plazos de pago distintos de los de la ficha (los triggers lo dejan

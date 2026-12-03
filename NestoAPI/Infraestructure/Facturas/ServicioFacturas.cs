@@ -580,6 +580,12 @@ namespace NestoAPI.Infraestructure.Facturas
                     usuario: usuario);
             }
 
+            // Nesto#658 (03/12/26): «Al completar el pedido» con líneas sin albarán lo rechaza el procedimiento, pero hasta ahora lo
+            // hacía DESPUÉS de que aquí se escribiera en el pedido (serie, CCC, visto bueno, recálculo de líneas): la RowVersion de las
+            // líneas cambiaba sin cambiar quién ni cuándo, y Nesto decía luego «modificado por <el último que lo editó>» y daba 409 al
+            // guardar. Se mira lo mismo que el procedimiento, en la BD y sin escribir, ANTES de tocar nada.
+            ComprobarBloqueoAlCompletarSinEscribir(cabPedido, empresa, pedido, usuario, usuarioAutenticado);
+
             // Verifactu #39 (Fase C, gate server-side 20/08/26): un ABONO PURO (todas las líneas
             // pendientes en negativo, sin ningún suministro positivo) facturado por una serie
             // normal saldría como F1 negativo sin vinculaciones — con Verifactu operativo no se
@@ -1070,6 +1076,54 @@ namespace NestoAPI.Infraestructure.Facturas
                 ElmahHelper.Log(new Exception($"[#915] No se ha podido saber si los plazos del pedido {cabPedido?.Número} son de la ficha: {ex.Message}", ex));
             }
             return ReglaBloqueoModoFacturacion.Mensaje(lineas, permiso, ReglaBloqueoModoFacturacion.PorEntregasPermitido(cabPedido, plazosDeLaFicha));
+        }
+
+        /// <summary>
+        /// Nesto#658: ¿rechazará prdCrearFacturaVta el pedido por «Al completar el pedido»? La misma condición que el procedimiento
+        /// (<c>MantenerJunto = 1</c> y alguna línea con <c>Estado &lt; 2</c>), leída de la BD: con el contexto compartido (rutas, copia de
+        /// pedidos) lo que hay en memoria puede ser de antes de albaranar. Sustituible en los tests.
+        /// </summary>
+        internal Func<string, int, bool> BloqueoAlCompletarEnBd { get; set; }
+
+        /// <summary>
+        /// Nesto#658: si el procedimiento va a rechazar el pedido por «Al completar el pedido», el mismo error que daría (#915, con el
+        /// camino real) ANTES de escribir nada en el pedido. Si no se puede leer, sigue: el procedimiento es la última barrera.
+        /// </summary>
+        internal void ComprobarBloqueoAlCompletarSinEscribir(CabPedidoVta cabPedido, string empresa, int pedido, string usuario, string usuarioAutenticado)
+        {
+            bool bloquea;
+            try
+            {
+                bloquea = (BloqueoAlCompletarEnBd ?? LeerBloqueoAlCompletar)(empresa, pedido);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Nesto#658] No se ha podido comprobar antes de facturar si el pedido {pedido} está «Al completar» con " +
+                    $"líneas sin albarán (lo dirá el procedimiento): {ex.Message}", ex));
+                return;
+            }
+            if (!bloquea)
+            {
+                return;
+            }
+            throw new FacturacionException(
+                MensajeBloqueoAlCompletar(cabPedido, usuarioAutenticado ?? usuario),
+                ReglaBloqueoModoFacturacion.CODIGO,
+                empresa: empresa,
+                pedido: pedido,
+                usuario: usuario)
+                .WithData("StoredProcedure", "prdCrearFacturaVta")
+                .WithData("Comprobacion", "Antes de escribir en el pedido (Nesto#658)")
+                .AsWarning()
+                .ConRegistroEnLog();
+        }
+
+        private bool LeerBloqueoAlCompletar(string empresa, int pedido)
+        {
+            short albaran = Constantes.EstadosLineaVenta.ALBARAN;
+            bool mantenerJunto = db.CabPedidoVtas.Where(c => c.Empresa == empresa && c.Número == pedido)
+                .Select(c => c.MantenerJunto).FirstOrDefault();
+            return mantenerJunto && db.LinPedidoVtas.Any(l => l.Empresa == empresa && l.Número == pedido && l.Estado < albaran);
         }
 
         private bool? LeerPlazosSonDeLaFicha(CabPedidoVta pedido)

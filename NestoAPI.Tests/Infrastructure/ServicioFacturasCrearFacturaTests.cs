@@ -696,6 +696,153 @@ namespace NestoAPI.Tests.Infrastructure
             StringAssert.Contains(ex.Message, "Debe especificar un IVA");
         }
 
+        // Nesto#658 (03/12/26): un intento de factura que el procedimiento va a rechazar por «Al completar el pedido» ya no escribe
+        // nada en el pedido antes (visto bueno, recálculo de líneas): cambiaba la RowVersion de las líneas sin cambiar quién ni cuándo,
+        // y Nesto decía luego «modificado por <el último que lo editó>» y daba 409 al guardar.
+
+        private CabPedidoVta PedidoAlCompletar(int numero)
+        {
+            return new CabPedidoVta
+            {
+                Empresa = "1",
+                Número = numero,
+                Nº_Cliente = "8518",
+                Contacto = "2",
+                Vendedor = "NV",
+                IVA = "G21",
+                MantenerJunto = true,
+                Periodo_Facturacion = Constantes.Pedidos.PERIODO_FACTURACION_NORMAL,
+                LinPedidoVtas = new List<LinPedidoVta>
+                {
+                    LineaAlbaran(),
+                    new LinPedidoVta { Estado = Constantes.EstadosLineaVenta.EN_CURSO, VtoBueno = false }
+                }
+            };
+        }
+
+        [TestMethod]
+        public async Task CrearFactura_AlCompletarConLineasSinAlbaran_NoEscribeNadaEnElPedido_Nesto658()
+        {
+            CabPedidoVta pedido = PedidoAlCompletar(931867);
+            ConfigurarFakeDbSet(fakePedidos, new List<CabPedidoVta> { pedido }.AsQueryable());
+            int recalculos = 0;
+            var llamadasSP = new List<int>();
+            var servicio = new ServicioFacturas(db)
+            {
+                ClienteExigeSuPedido = (e, c) => false,
+                BloqueoAlCompletarEnBd = (e, p) => true,
+                RecalculoPreventivoLineas = _ => { recalculos++; return Task.FromResult(true); },
+                ProcedimientoCrearFacturaVta = (e, p, u) => { llamadasSP.Add(p); return Task.FromResult("NV1"); },
+                PermisoFacturarLoServido = u => false,
+                PlazosSonDeLaFicha = p => true
+            };
+
+            var ex = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 931867, "test"));
+
+            Assert.AreEqual(ReglaBloqueoModoFacturacion.CODIGO, ex.Context.ErrorCode);
+            Assert.AreEqual("No se puede facturar todavía: el pedido está en modo de facturación «Al completar el pedido» y le queda 1 línea " +
+                "sin albarán. Para facturar solo lo servido, cambie el modo de facturación a «Por entregas» o pídaselo a Facturación («Facturar lo servido»).", ex.Message);
+            Assert.IsTrue(ex.IsWarning);
+            Assert.AreEqual(0, recalculos, "sin recálculo de líneas");
+            Assert.AreEqual(0, llamadasSP.Count, "ni se llama al procedimiento");
+            Assert.IsFalse(pedido.LinPedidoVtas.Last().VtoBueno, "sin visto bueno");
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+            A.CallTo(() => db.SaveChanges()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task CrearFactura_SinBloqueoAlCompletar_RecalculaYLlamaAlSP_Nesto658()
+        {
+            // El recálculo antes de facturar (decisión documentada) sigue cuando la factura SÍ sale.
+            CabPedidoVta pedido = PedidoAlCompletar(931868);
+            ConfigurarFakeDbSet(fakePedidos, new List<CabPedidoVta> { pedido }.AsQueryable());
+            int recalculos = 0;
+            var llamadasSP = new List<int>();
+            var servicio = new ServicioFacturas(db)
+            {
+                ClienteExigeSuPedido = (e, c) => false,
+                BloqueoAlCompletarEnBd = (e, p) => false,
+                RecalculoPreventivoLineas = _ => { recalculos++; return Task.FromResult(false); },
+                ProcedimientoCrearFacturaVta = (e, p, u) => { llamadasSP.Add(p); throw new System.InvalidOperationException("SP falso: aquí se para el test"); }
+            };
+
+            _ = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 931868, "test"));
+
+            Assert.AreEqual(1, recalculos);
+            CollectionAssert.AreEqual(new[] { 931868 }, llamadasSP);
+            Assert.IsTrue(pedido.LinPedidoVtas.Last().VtoBueno, "el visto bueno de #338 se sigue dando cuando se va a facturar");
+        }
+
+        [TestMethod]
+        public async Task CrearFactura_NoSePuedeLeerElBloqueo_SigueYDecideElProcedimiento_Nesto658()
+        {
+            CabPedidoVta pedido = PedidoAlCompletar(931869);
+            ConfigurarFakeDbSet(fakePedidos, new List<CabPedidoVta> { pedido }.AsQueryable());
+            var llamadasSP = new List<int>();
+            var servicio = new ServicioFacturas(db)
+            {
+                ClienteExigeSuPedido = (e, c) => false,
+                BloqueoAlCompletarEnBd = (e, p) => throw new System.InvalidOperationException("BD caída"),
+                RecalculoPreventivoLineas = _ => Task.FromResult(false),
+                ProcedimientoCrearFacturaVta = (e, p, u) => { llamadasSP.Add(p); throw new System.InvalidOperationException("SP falso"); }
+            };
+
+            _ = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 931869, "test"));
+
+            CollectionAssert.AreEqual(new[] { 931869 }, llamadasSP);
+        }
+
+        [TestMethod]
+        public async Task CrearFactura_AlCompletarConLineasYaAlbaraneadasEnLaBD_NoBloquea_Nesto658()
+        {
+            // Contexto compartido (rutas): en memoria la línea sigue en curso, pero en la BD ya está en albarán. Manda la BD, como
+            // en el procedimiento.
+            CabPedidoVta pedido = PedidoAlCompletar(931870);
+            ConfigurarFakeDbSet(fakePedidos, new List<CabPedidoVta> { pedido }.AsQueryable());
+            ConfigurarFakeLineas(new List<LinPedidoVta>
+            {
+                new LinPedidoVta { Empresa = "1", Número = 931870, Estado = Constantes.EstadosLineaVenta.ALBARAN },
+                new LinPedidoVta { Empresa = "1", Número = 931870, Estado = Constantes.EstadosLineaVenta.ALBARAN }
+            });
+            var llamadasSP = new List<int>();
+            var servicio = new ServicioFacturas(db)
+            {
+                ClienteExigeSuPedido = (e, c) => false,
+                RecalculoPreventivoLineas = _ => Task.FromResult(false),
+                ProcedimientoCrearFacturaVta = (e, p, u) => { llamadasSP.Add(p); throw new System.InvalidOperationException("SP falso"); }
+            };
+
+            _ = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 931870, "test"));
+
+            CollectionAssert.AreEqual(new[] { 931870 }, llamadasSP);
+        }
+
+        [TestMethod]
+        public async Task CrearFactura_AlCompletarConLineasSinAlbaranEnLaBD_BloqueaSinLlamarAlSP_Nesto658()
+        {
+            CabPedidoVta pedido = PedidoAlCompletar(931871);
+            ConfigurarFakeDbSet(fakePedidos, new List<CabPedidoVta> { pedido }.AsQueryable());
+            ConfigurarFakeLineas(new List<LinPedidoVta>
+            {
+                new LinPedidoVta { Empresa = "1", Número = 931871, Estado = Constantes.EstadosLineaVenta.ALBARAN },
+                new LinPedidoVta { Empresa = "1", Número = 931871, Estado = Constantes.EstadosLineaVenta.PENDIENTE }
+            });
+            var llamadasSP = new List<int>();
+            var servicio = new ServicioFacturas(db)
+            {
+                ClienteExigeSuPedido = (e, c) => false,
+                RecalculoPreventivoLineas = _ => Task.FromResult(false),
+                ProcedimientoCrearFacturaVta = (e, p, u) => { llamadasSP.Add(p); return Task.FromResult("NV1"); },
+                PermisoFacturarLoServido = u => false,
+                PlazosSonDeLaFicha = p => false
+            };
+
+            var ex = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 931871, "test"));
+
+            Assert.AreEqual(ReglaBloqueoModoFacturacion.CODIGO, ex.Context.ErrorCode);
+            Assert.AreEqual(0, llamadasSP.Count);
+        }
+
         /// <summary>SqlException no tiene constructor público: por reflexión, con el mensaje que da el RAISERROR (clase 11, estado 1).</summary>
         private static System.Data.SqlClient.SqlException SqlExceptionFalsa(string mensaje)
         {
