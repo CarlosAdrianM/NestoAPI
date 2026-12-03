@@ -5,6 +5,7 @@ using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Infrastructure;
 using NestoAPI.Models;
 using NestoAPI.Models.Proyectos;
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Net;
@@ -74,7 +75,7 @@ namespace NestoAPI.Controllers
                 case TipoErrorProyecto.SinTabla: estado = HttpStatusCode.ServiceUnavailable; break;
                 default: estado = HttpStatusCode.BadRequest; break;
             }
-            return Content(estado, new RespuestaErrorProyectoDTO { Message = error.Mensaje, Codigo = error.Codigo });
+            return Content(estado, new RespuestaErrorProyectoDTO { Message = error.Mensaje, Codigo = error.Codigo, NumeroOrdenApunte = error.NumeroOrdenApunte });
         }
 
         private static DatosProyecto Datos(ProyectoDTO p) => p == null ? null : new DatosProyecto
@@ -368,5 +369,11 @@ namespace NestoAPI.Controllers
     {
         public string Message { get; set; }
         public string Codigo { get; set; }
+        /// <summary>
+        /// 409 CONCESION_A_MANO (03/12/26): el nº de orden del apunte de la concesión hecha a mano, el que se manda a
+        /// POST …/Concesion/Adoptar. No sale en los demás errores (null no se escribe).
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public int? NumeroOrdenApunte { get; set; }
     }
 }

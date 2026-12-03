@@ -149,6 +149,11 @@ namespace NestoAPI.Infraestructure.Proyectos
         public TipoErrorProyecto Tipo { get; set; }
         public string Codigo { get; set; }
         public string Mensaje { get; set; }
+        /// <summary>
+        /// NestoAPI#901 (03/12/26): con 409 CONCESION_A_MANO, el nº de orden del apunte de la 47080001 hecho a mano (el que se adopta con
+        /// POST …/Concesion/Adoptar), para que el cliente no lo saque del texto. Null en los demás errores.
+        /// </summary>
+        public int? NumeroOrdenApunte { get; set; }
 
         public static ErrorProyecto Invalido(string mensaje, string codigo = "DATOS_NO_VALIDOS") =>
             new ErrorProyecto { Tipo = TipoErrorProyecto.Invalido, Codigo = codigo, Mensaje = mensaje };

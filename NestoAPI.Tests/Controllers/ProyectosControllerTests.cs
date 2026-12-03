@@ -278,6 +278,32 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
+        public async Task Concesion_AMano409_LlevaElNumeroDeOrdenComoDato_YLosDemasErroresNo()
+        {
+            // 03/12/26: Nesto sacaba el nº de orden del texto con una expresión regular; ahora va en NumeroOrdenApunte.
+            FilaProyecto p = repositorio.Proyecto("IMPE0210-9547", producto: "IMPE0210");
+            FilaApunteContable aMano = repositorio.Apunte(7100001, "47080001", 81315.00M, 0, "1", new DateTime(2026, 7, 15));
+            aMano.Documento = "MPE0210";
+            aMano.Asiento = 1100001;
+            ProyectosController c = Controlador("Administración");
+            var peticion = new PeticionConcesionProyectoDTO { Expediente = "2026/9547", Fecha = new DateTime(2026, 11, 20), Importe = 81315M, HorasTotales = 650 };
+
+            IHttpActionResult aManoSinAdoptar = await c.PostConcesion(p.Id, peticion);
+
+            Assert.AreEqual(HttpStatusCode.Conflict, Estado(aManoSinAdoptar));
+            RespuestaErrorProyectoDTO cuerpo = Cuerpo<RespuestaErrorProyectoDTO>(aManoSinAdoptar);
+            Assert.AreEqual("CONCESION_A_MANO", cuerpo.Codigo);
+            Assert.AreEqual(7100001, cuerpo.NumeroOrdenApunte);
+            StringAssert.Contains(cuerpo.Message, "nº de orden 7100001", "el texto sigue igual para quien no lea el campo");
+            StringAssert.Contains(Newtonsoft.Json.JsonConvert.SerializeObject(cuerpo), "\"NumeroOrdenApunte\":7100001");
+
+            IHttpActionResult sinExpediente = await c.PostConcesion(p.Id, new PeticionConcesionProyectoDTO { Fecha = new DateTime(2026, 11, 20), Importe = 1 });
+            RespuestaErrorProyectoDTO otro = Cuerpo<RespuestaErrorProyectoDTO>(sinExpediente);
+            Assert.IsNull(otro.NumeroOrdenApunte);
+            Assert.IsFalse(Newtonsoft.Json.JsonConvert.SerializeObject(otro).Contains("NumeroOrdenApunte"), "en los demás errores ni aparece");
+        }
+
+        [TestMethod]
         public async Task Comparativa_SinNada400()
         {
             Assert.AreEqual(HttpStatusCode.BadRequest, Estado(await Controlador("Dirección").GetComparativa()));

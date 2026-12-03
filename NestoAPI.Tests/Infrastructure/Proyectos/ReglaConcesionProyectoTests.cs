@@ -253,6 +253,7 @@ namespace NestoAPI.Tests.Infrastructure.Proyectos
             ErrorProyecto e = ReglaConcesionProyecto.Decidir(c, 7, Peticion(), "C", AHORA).Error;
             Assert.AreEqual("CONCESION_A_MANO", e.Codigo);
             StringAssert.Contains(e.Mensaje, "nº de orden 501");
+            Assert.AreEqual(501, e.NumeroOrdenApunte, "03/12/26: también como dato, para que Nesto no lo saque del texto");
 
             DecisionConcesion confirmada = ReglaConcesionProyecto.Decidir(c, 7, Peticion(confirmar: true), "C", AHORA);
             Assert.IsNull(confirmada.Error);

@@ -342,6 +342,7 @@ namespace NestoAPI.Infraestructure.Proyectos
                     $"En la {CUENTA_DEUDA} ya hay {(aMano.Count == 1 ? "una concesión" : aMano.Count + " concesiones")} del curso {curso} por {Euros(importe)} " +
                     $"que no está en ningún proyecto (asiento {primero.Asiento} del {primero.Fecha:dd/MM/yyyy}, nº de orden {primero.NumeroOrden}). " +
                     "Si es la de este proyecto, adóptela en vez de contabilizarla otra vez; si es la de otra convocatoria, vuelva a mandarlo confirmándolo.");
+                decision.Error.NumeroOrdenApunte = primero.NumeroOrden;
                 return decision;
             }
 

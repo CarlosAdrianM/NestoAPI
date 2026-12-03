@@ -233,7 +233,9 @@ Related files:
   PROYECTO_CON_EJECUCIONES). Una concesión por proyecto: IDÉNTICA (mismo expediente e importe) → 200 con `YaRegistrada` y sin escribir ni contabilizar
   (idempotente); distinta → 409 CONCESION_YA_REGISTRADA; reservada sin asiento → 409 CONCESION_A_MEDIAS. Si en la 47080001 hay una concesión A MANO
   (al Debe, con el curso en el documento) del mismo curso e importe, desde el 1 de enero del año anterior, que no está en ningún proyecto → 409
-  CONCESION_A_MANO con su nº de orden (lo normal es ADOPTARLA) salvo `Confirmar` (también en ensayo). Avisos: el presupuesto cambia, sin horas
+  CONCESION_A_MANO con su nº de orden (lo normal es ADOPTARLA) salvo `Confirmar` (también en ensayo); el nº de orden (el de la primera, si hay
+  varias) va además como dato en el cuerpo del error, `NumeroOrdenApunte` (junto a `Message` y `Codigo`; es el que se manda a `…/Concesion/Adoptar`;
+  Nesto no tiene que sacarlo del texto, que sigue igual; en los demás errores no aparece, `ErrorProyecto.NumeroOrdenApunte`). Avisos: el presupuesto cambia, sin horas
   totales, fecha de otro año que el expediente, código del proyecto que termina en otro número de expediente, el documento sin la «I».
 - `Scripts/Issue901c_ProyectosConcesiones.sql`: `dbo.ProyectosConcesiones` (una por proyecto; expediente único por empresa; Asiento NULL = reservada;
   Origen Contabilizada/Adoptada; un apunte de la 47080001 en una sola). Sin él: lo nuevo da 503 SIN_TABLA y lo demás igual. NO rellena nada: las
