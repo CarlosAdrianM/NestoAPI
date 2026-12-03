@@ -1039,7 +1039,9 @@ namespace NestoAPI.Controllers
             ?? new Infraestructure.PreparacionAlmacen.ServicioBultosReposicion(new Infraestructure.PreparacionAlmacen.RepositorioBultosReposicionSql(db),
                 new LectorParametrosUsuario(), Infraestructure.PreparacionAlmacen.ImpresoraEtiquetasConAjuste.EnWindows(),
                 // Carlos 26/11/26: con algún bulto ya en una furgoneta no se cambia el número de bultos (409)
-                new Infraestructure.PreparacionAlmacen.LectorFurgonetaReposicionSql(db));
+                new Infraestructure.PreparacionAlmacen.LectorFurgonetaReposicionSql(db),
+                // Carlos 03/12/26: cada reimpresión, a Modificaciones
+                rastro: new Infraestructure.PreparacionAlmacen.RastroReimpresionBultosSql(db));
 
         // POST api/Reposiciones/81010/Bultos?empresa=1   { "Bultos": 3, "Imprimir": true }
         /// <summary>
@@ -1057,14 +1059,36 @@ namespace NestoAPI.Controllers
             return await ConErroresDeBultos(() => Bultos.Crear(EmpresaBultos(empresa), numTraspaso, peticion, UsuarioAuditoriaHelper.Resolver(User, null))).ConfigureAwait(false);
         }
 
-        // POST api/Reposiciones/81010/Bultos/Reimprimir?empresa=1
-        /// <summary>NestoAPI#645: vuelve a imprimir las etiquetas de bulto que ya tiene. 404 si no tiene; 502 si la impresión falla.</summary>
+        // POST api/Reposiciones/81010/Bultos/Reimprimir?empresa=1   [{ "Bulto": 2, "Impresora": "\\\\RDS2016\\etiquetas2" }]
+        /// <summary>
+        /// NestoAPI#645: vuelve a imprimir las etiquetas de bulto que ya tiene. Carlos 03/12/26 (novedades 1535, 1581, 1583): cuerpo
+        /// OPCIONAL {Bulto?, Impresora?} para reimprimir solo un bulto y/o en otra impresora (una de GET Bultos/Impresoras); sin cuerpo,
+        /// todas en la del usuario, como siempre. Nunca crea, renumera ni borra bultos ni toca FechaLectura; cada reimpresión queda en
+        /// Modificaciones (Tabla «ReposicionBultosReimpresos»). 200 con Mensaje; 400 si la impresora no vale; 404 si no tiene bultos o
+        /// no tiene ese bulto; 502 si la impresión falla o el usuario no tiene impresora (y no ha elegido otra); 503 sin la tabla.
+        /// </summary>
         [HttpPost]
         [Route("{numTraspaso:int}/Bultos/Reimprimir")]
         [ResponseType(typeof(ResultadoBultosReposicionDTO))]
-        public async Task<IHttpActionResult> PostReimprimirBultos(int numTraspaso, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        public async Task<IHttpActionResult> PostReimprimirBultos(int numTraspaso, [FromBody] ReimprimirBultosReposicionDTO peticion,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
         {
-            return await ConErroresDeBultos(() => Bultos.Reimprimir(EmpresaBultos(empresa), numTraspaso, UsuarioAuditoriaHelper.Resolver(User, null))).ConfigureAwait(false);
+            return await ConErroresDeBultos(() => Bultos.Reimprimir(EmpresaBultos(empresa), numTraspaso, UsuarioAuditoriaHelper.Resolver(User, null), peticion))
+                .ConfigureAwait(false);
+        }
+
+        // GET api/Reposiciones/Bultos/Impresoras?empresa=1
+        /// <summary>
+        /// Carlos 03/12/26: las impresoras de etiquetas para elegir al reimprimir los bultos (las de Algete, Reina y Alcobendas y, si es
+        /// otra, la del usuario al final; EsLaDelUsuario marca la suya). La misma lista que GET api/Almacen/EtiquetasProducto/Impresoras,
+        /// pero para cualquiera identificado: las tiendas también reimprimen sus bultos.
+        /// </summary>
+        [HttpGet]
+        [Route("Bultos/Impresoras")]
+        [ResponseType(typeof(List<ImpresoraEtiquetasDTO>))]
+        public IHttpActionResult GetImpresorasBultos(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            return Ok(Bultos.Impresoras(EmpresaBultos(empresa), UsuarioAuditoriaHelper.Resolver(User, null)));
         }
 
         // GET api/Reposiciones/Bultos/R81010-2?empresa=1

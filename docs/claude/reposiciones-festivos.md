@@ -3,6 +3,35 @@
 Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.md`). Diferencias de reposición, excepciones del calendario, festivos y días sin reparto.
 Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
 
+### Reimprimir las etiquetas de bulto: una o todas, en otra impresora, sin crear bultos (03/12/26)
+- Caso: tres «no sale la etiqueta de bulto» en cuatro días (novedades 1535, 1581, 1583). En la del 03/12 la API mandó la etiqueta 5 veces a
+  «Alcobendas - Zebra» del servidor y el spooler las dio por impresas (155 bytes cada una), pero no salió nada: falló la impresora. La API NO
+  puede saber si el papel sale; lo que faltaba era volver a mandarla limpio, sin Informática.
+- YA EXISTÍA (NestoAPI#645/#685) `POST api/Reposiciones/{n}/Bultos/Reimprimir?empresa=1`: Nesto «Enviar reposición» (`ServicioEnvioReposiciones`,
+  también sobre las de GET `Enviadas`) y Ariadna (`ReimprimirBultosAsync`: F5 tras un 502 y «Reimprimir etiquetas de bulto» F4 en Salidas,
+  sugerencia 733) ya lo llaman. Solo leía ReposicionesBultos e imprimía todas en la ImpresoraCodBarras del usuario. Se completa, sin duplicar:
+  - Cuerpo OPCIONAL `ReimprimirBultosReposicionDTO` {`Bulto`? (solo ese), `Impresora`? (otra)}. Sin cuerpo, como siempre (los clientes de hoy
+    no cambian). La impresora elegida se valida con LA REGLA común `ReglaImpresoraEtiquetas.Elegir`/`MotivoNoValida` (ruta \\servidor\cola en un
+    servidor de impresión conocido): si no vale, 400 «… Elíjala de la lista.».
+  - LA REGLA pura `ReglaReimpresionBultos` (`PreparacionAlmacen/ReimpresionBultosReposicion.cs`): `Elegir` (todas por orden o la del bulto; 404
+    «La reposición 81797 no tiene etiquetas de bulto.» / «… no tiene el bulto 4: tiene 3 bultos.»), `Mensaje` (200: «3 etiquetas mandadas a
+    \\RDS2016\etiquetas2. Si no sale ninguna, revise la impresora (papel, cinta, luz roja) o elija otra y vuelva a reimprimir.»), `MensajeFallo`
+    (502 «No se han podido reimprimir las etiquetas de la reposición 81797 en X: motivo. Pruebe otra vez o elija otra impresora.»; ya no dice
+    «están creados») y `MensajeSinImpresora` (502 «… el usuario Y no tiene impresora de etiquetas (parámetro ImpresoraCodBarras). Elija una
+    impresora de la lista y vuelva a reimprimir.»).
+  - Nunca crea, renumera ni borra bultos ni toca FechaLectura (no llama a `Reemplazar`; un test con el repositorio estricto lo vigila). Cada
+    etiqueta sale con su «bulto 2/3» de siempre.
+  - Rastro en Modificaciones (`RastroReimpresionBultosSql`): Tabla «ReposicionBultosReimpresos», Anterior = número de traspaso, Usuario = quien
+    reimprime, Nuevo = JSON {Empresa, Traspaso, Bultos ["R81797-2"], Impresora, ImpresoraElegida, Impresa, Error}; también cuando Windows no
+    acepta el trabajo. Si el rastro falla: ELMAH y la etiqueta sale igual. Sin script de BD.
+- `GET api/Reposiciones/Bultos/Impresoras?empresa=1` → [{Almacen «ALG»|«REI»|«ALC»|null, Nombre, Impresora, EsLaDelUsuario}]: la misma lista que
+  GET api/Almacen/EtiquetasProducto/Impresoras (`ReglaImpresoraEtiquetas.Lista`) pero para cualquiera identificado (las tiendas reimprimen sus
+  bultos; aquella pide Almacén/Dirección). Literal antes que `Bultos/{codigo}` en el enrutado.
+- Gemelas: Nesto y Ariadna, «Reimprimir» con desplegable de impresora (por defecto la suya) y, opcional, el número de bulto; enseñar `Mensaje`.
+- NestoAPI#847 («reimprimir no debe crear otro envío»): es del reparto propio (etiqueta RP), no de estos bultos, y su parte 1 ya está hecha
+  (930f5bf1 409 ENVIO_REPARTO_PROPIO_REPETIDO en POST/DesdePedido; 2f4daf14 en el PUT de un pendiente; d428d815 sin etiqueta RP en recogidas y
+  cobros). Queda abierta por la parte 2 (la Zebra de la primera etiqueta del día: registro de impresión del servidor), que no es de código.
+
 ### Descartar una reposición en preparación (Carlos, 02/12/26)
 - Caso: la reposición especial de Faby de Alcobendas a Algete (169 líneas, POST …/Exceso) que la tienda dejó para otro día. Mientras existió,
   la puntual daba «Primero envía la de hoy.» (se bloquea con CUALQUIER línea en preparación, aunque esté a 0) y la API no tenía cómo quitarla:

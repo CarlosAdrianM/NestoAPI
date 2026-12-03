@@ -409,9 +409,15 @@ SELECT RTRIM(@o) AS Origen, RTRIM(@d) AS Destino";
         /// <exception cref="BultosReposicionException">Sin tabla (503), traspaso desconocido (404), algún bulto ya leído (409), número que no vale (400).</exception>
         /// <exception cref="ImpresionBultosException">Los bultos se han creado pero no se han podido imprimir (502).</exception>
         Task<ResultadoBultosReposicionDTO> Crear(string empresa, int traspaso, CrearBultosReposicionDTO peticion, string usuario);
-        /// <exception cref="BultosReposicionException">Sin tabla (503) o sin bultos (404).</exception>
-        /// <exception cref="ImpresionBultosException">No se han podido imprimir (502).</exception>
-        Task<ResultadoBultosReposicionDTO> Reimprimir(string empresa, int traspaso, string usuario);
+        /// <summary>
+        /// Vuelve a mandar las etiquetas que ya tiene (todas o el bulto de <paramref name="peticion"/>), a la impresora del usuario o
+        /// a la de la petición. No crea, renumera ni borra bultos ni toca FechaLectura. Deja rastro en Modificaciones.
+        /// </summary>
+        /// <exception cref="BultosReposicionException">Sin tabla (503), sin bultos o sin ese bulto (404), impresora que no vale (400).</exception>
+        /// <exception cref="ImpresionBultosException">No se han podido imprimir o el usuario no tiene impresora (502).</exception>
+        Task<ResultadoBultosReposicionDTO> Reimprimir(string empresa, int traspaso, string usuario, ReimprimirBultosReposicionDTO peticion = null);
+        /// <summary>Las impresoras de etiquetas para elegir al reimprimir (las de los tres almacenes y la del usuario).</summary>
+        List<ImpresoraEtiquetasDTO> Impresoras(string empresa, string usuario);
         /// <summary>Null si esa etiqueta no es de ninguna reposición.</summary>
         /// <exception cref="BultosReposicionException">Sin tabla (503).</exception>
         Task<LecturaBultoReposicionDTO> Leer(string empresa, string codigo);
@@ -442,16 +448,19 @@ SELECT RTRIM(@o) AS Origen, RTRIM(@d) AS Destino";
         private readonly IImpresoraEtiquetasAlmacen impresora;
         private readonly ILectorFurgonetaReposicion furgoneta;
         private readonly Func<DateTime> ahora;
+        private readonly IRastroReimpresionBultos rastro;
 
         /// <param name="furgoneta">Null: no se mira si algún bulto va ya en una furgoneta (como antes).</param>
+        /// <param name="rastro">Null: las reimpresiones no se apuntan en Modificaciones.</param>
         public ServicioBultosReposicion(IRepositorioBultosReposicion repositorio, ILectorParametrosUsuario parametros, IImpresoraEtiquetasAlmacen impresora,
-            ILectorFurgonetaReposicion furgoneta = null, Func<DateTime> ahora = null)
+            ILectorFurgonetaReposicion furgoneta = null, Func<DateTime> ahora = null, IRastroReimpresionBultos rastro = null)
         {
             this.repositorio = repositorio;
             this.parametros = parametros;
             this.impresora = impresora;
             this.furgoneta = furgoneta;
             this.ahora = ahora ?? (() => DateTime.Now);
+            this.rastro = rastro;
         }
 
         public async Task<ResultadoBultosReposicionDTO> Crear(string empresa, int traspaso, CrearBultosReposicionDTO peticion, string usuario)
@@ -484,18 +493,78 @@ SELECT RTRIM(@o) AS Origen, RTRIM(@d) AS Destino";
             return resultado;
         }
 
-        public async Task<ResultadoBultosReposicionDTO> Reimprimir(string empresa, int traspaso, string usuario)
+        public async Task<ResultadoBultosReposicionDTO> Reimprimir(string empresa, int traspaso, string usuario, ReimprimirBultosReposicionDTO peticion = null)
         {
             await ComprobarTabla().ConfigureAwait(false);
-            List<FilaBultoReposicion> filas = await repositorio.Leer(empresa, traspaso).ConfigureAwait(false);
-            if (filas == null || !filas.Any())
-            {
-                throw new BultosReposicionException(HttpStatusCode.NotFound, $"La reposición {traspaso} no tiene etiquetas de bulto.");
-            }
+            // Carlos 03/12/26: solo lee ReposicionesBultos; nunca crea, renumera ni borra bultos ni toca FechaLectura
+            List<FilaBultoReposicion> filas = ReglaReimpresionBultos.Elegir(traspaso,
+                await repositorio.Leer(empresa, traspaso).ConfigureAwait(false), peticion?.Bulto);
+            string pedida = string.IsNullOrWhiteSpace(peticion?.Impresora) ? null : peticion.Impresora.Trim();
+            string destino = ImpresoraReimpresion(empresa, usuario, pedida, traspaso);
             OrigenDestinoReposicion datos = await repositorio.LeerOrigenDestino(empresa, traspaso).ConfigureAwait(false) ?? new OrigenDestinoReposicion();
             ResultadoBultosReposicionDTO resultado = Resultado(traspaso, datos, filas);
-            Imprimir(empresa, usuario, resultado);
+            resultado.Impresora = destino;
+            List<string> codigos = resultado.Bultos.Select(b => b.Codigo).ToList();
+            try
+            {
+                _ = impresora.Imprimir(destino, GeneradorEtiquetasBulto.Trabajo(resultado.Bultos, resultado.Traspaso, resultado.Origen, resultado.Destino));
+            }
+            catch (ImpresionEtiquetasException ex)
+            {
+                await ApuntarReimpresion(usuario, traspaso, ReglaReimpresionBultos.Rastro(empresa, traspaso, codigos, destino, pedida != null, false, ex.Message)).ConfigureAwait(false);
+                throw new ImpresionBultosException(ReglaReimpresionBultos.MensajeFallo(traspaso, destino, ex.Message), resultado, ex);
+            }
+            await ApuntarReimpresion(usuario, traspaso, ReglaReimpresionBultos.Rastro(empresa, traspaso, codigos, destino, pedida != null, true, null)).ConfigureAwait(false);
+            resultado.Mensaje = ReglaReimpresionBultos.Mensaje(codigos.Count, destino);
             return resultado;
+        }
+
+        public List<ImpresoraEtiquetasDTO> Impresoras(string empresa, string usuario)
+            => ReglaImpresoraEtiquetas.Lista(ReglaImpresoraEtiquetas.LectorDefecto(parametros),
+                () => ServicioEtiquetasHueco.ImpresoraDelUsuario(parametros, empresa, usuario));
+
+        /// <summary>
+        /// La pedida (validada como en las demás etiquetas: 400 si no vale) o, sin ella, la del usuario (502 si no tiene, como al crear).
+        /// </summary>
+        private string ImpresoraReimpresion(string empresa, string usuario, string pedida, int traspaso)
+        {
+            Func<string> delUsuario = () => ServicioEtiquetasHueco.ImpresoraDelUsuario(parametros, empresa, usuario);
+            if (pedida != null)
+            {
+                try
+                {
+                    return ReglaImpresoraEtiquetas.Elegir(pedida, null, ReglaImpresoraEtiquetas.LectorDefecto(parametros), delUsuario).Impresora;
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new BultosReposicionException(HttpStatusCode.BadRequest, ex.Message);
+                }
+            }
+            try
+            {
+                return delUsuario();
+            }
+            catch (ArgumentException)
+            {
+                throw new ImpresionBultosException(ReglaReimpresionBultos.MensajeSinImpresora(traspaso, usuario), null, null);
+            }
+        }
+
+        /// <summary>El rastro no frena la reimpresión: si falla, a ELMAH.</summary>
+        private async Task ApuntarReimpresion(string usuario, int traspaso, string nuevo)
+        {
+            if (rastro == null)
+            {
+                return;
+            }
+            try
+            {
+                await rastro.Apuntar(usuario, traspaso, nuevo).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Bultos de reposición] No se ha podido apuntar la reimpresión de la reposición {traspaso}: {ex.Message}", ex));
+            }
         }
 
         public async Task<LecturaBultoReposicionDTO> Leer(string empresa, string codigo)

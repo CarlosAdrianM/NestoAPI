@@ -699,6 +699,7 @@
     <Compile Include="Infraestructure\PreparacionAlmacen\ServicioPreparacionAlmacen.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\UbicacionesAlmacen.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\BultosReposicion.cs" />
+    <Compile Include="Infraestructure\PreparacionAlmacen\ReimpresionBultosReposicion.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\EtiquetasHuecoAlmacen.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\LenguajeEtiquetas.cs" />
     <Compile Include="Models\PreparacionAlmacen\EtiquetasHuecoDTO.cs" />
