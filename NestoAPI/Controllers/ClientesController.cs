@@ -802,7 +802,23 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(ClienteCrear))]
         public async Task<IHttpActionResult> GetClienteCrear(string empresa, string cliente, string contacto)
         {
-            ClienteCrear respuesta = await _gestorClientes.ConstruirClienteCrear(empresa, cliente, contacto);
+            // ELMAH 03/12/26 («No existe el cliente 1/41223/», Nesto 1.10.72.0 al proponer el correo del cobro con tarjeta antes de tener
+            // contacto): como GetCCCs, sin contacto es un 400 y un cliente/contacto que no existe un 404 con el motivo (#283). Antes, la
+            // NotFoundException salía como 500 y a ELMAH. No se resuelve al contacto principal: esta ficha es la de UN contacto (su
+            // dirección, sus personas, su CCC) y la plantilla y la modificación del cliente la guardan como tal.
+            if (string.IsNullOrWhiteSpace(empresa) || string.IsNullOrWhiteSpace(cliente) || string.IsNullOrWhiteSpace(contacto))
+            {
+                return BadRequest("Los parámetros 'empresa', 'cliente' y 'contacto' son obligatorios");
+            }
+            ClienteCrear respuesta;
+            try
+            {
+                respuesta = await _gestorClientes.ConstruirClienteCrear(empresa, cliente, contacto);
+            }
+            catch (NotFoundException ex)
+            {
+                return Content(HttpStatusCode.NotFound, ex.Message);
+            }
             // NestoAPI#623: el origen del cliente, para que la modificación lo enseñe (null si no tiene o no se puede leer).
             if (respuesta != null)
             {

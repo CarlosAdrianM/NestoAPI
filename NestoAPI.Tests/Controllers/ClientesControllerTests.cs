@@ -365,5 +365,34 @@ namespace NestoAPI.Tests.Controllers
             Assert.IsNotNull(dto.motivoNoValido);
         }
 
+        // ELMAH 03/12/26: «No existe el cliente 1/41223/» (y 1/4272/), 3 veces cada uno, desde GetClienteCrear sin contacto (Nesto
+        // 1.10.72.0, correo del cobro con tarjeta). Era un 500 y una ficha de ELMAH; ahora 400 sin preguntar al gestor y 404 si no existe.
+        [TestMethod]
+        public async Task GetClienteCrear_SinContacto_400SinBuscarElCliente()
+        {
+            IGestorClientes gestor = A.Fake<IGestorClientes>();
+            var controller = new ClientesController(gestor, A.Fake<IServicioVendedores>(), A.Fake<IGestorSincronizacion>());
+
+            System.Web.Http.IHttpActionResult resultado = await controller.GetClienteCrear("1", "41223", "");
+
+            Assert.IsInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
+            A.CallTo(() => gestor.ConstruirClienteCrear(A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task GetClienteCrear_ClienteQueNoExiste_404ConElMotivoYNoExcepcion()
+        {
+            IGestorClientes gestor = A.Fake<IGestorClientes>();
+            A.CallTo(() => gestor.ConstruirClienteCrear("1", "41223", "7")).ThrowsAsync(new NotFoundException("No existe el cliente 1/41223/7"));
+            var controller = new ClientesController(gestor, A.Fake<IServicioVendedores>(), A.Fake<IGestorSincronizacion>());
+
+            System.Web.Http.IHttpActionResult resultado = await controller.GetClienteCrear("1", "41223", "7");
+
+            var contenido = resultado as NegotiatedContentResult<string>;
+            Assert.IsNotNull(contenido, "404 con el motivo");
+            Assert.AreEqual(System.Net.HttpStatusCode.NotFound, contenido.StatusCode);
+            Assert.AreEqual("No existe el cliente 1/41223/7", contenido.Content);
+        }
+
     }
 }

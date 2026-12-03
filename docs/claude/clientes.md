@@ -342,3 +342,11 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   manda el cliente (los saca de `ComprobarDatosGenerales`, que ya corrige).
 - Tests: `CodigoPostalGoogleTests` (regla, servicio con la fuente simulada —corrige, confirma, no contesta, tiempo agotado—, controlador, alta,
   modificación y regresión 28949 → 28049). Los tests antiguos de `GestorClientes` usan `ResolvedorCodigoPostal.Ninguno` (sin red).
+
+### GetClienteCrear sin contacto o de un cliente que no existe: 400 y 404, no 500 (ELMAH 03/12/26)
+- «No existe el cliente 1/41223/» y «1/4272/» (3 veces cada uno, Alfredo): Nesto 1.10.72.0 pide la ficha para proponer el móvil y el correo del
+  cobro con tarjeta (sugerencia 1554, `PedidoVentaService.LeerContactoCobroTarjeta`) con el contacto del pedido todavía vacío. La
+  `NotFoundException` de `GestorClientes.ConstruirClienteCrear` salía como 500 y a ELMAH. Ahora, como `GetCCCs`: sin empresa, cliente o contacto
+  → 400 «Los parámetros 'empresa', 'cliente' y 'contacto' son obligatorios» (sin consultar); si no existe → 404 con el motivo (#283). No se
+  resuelve al contacto principal: es la ficha de UN contacto (dirección, personas, CCC) que la plantilla y la modificación guardan como tal.
+  Nesto ya trata cualquier no-200 como «sin datos». Tests `GetClienteCrear_*` en `ClientesControllerTests`.
