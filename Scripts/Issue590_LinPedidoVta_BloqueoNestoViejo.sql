@@ -5,7 +5,7 @@
     Windows, APP_NAME() = 'Nesto') no mira la fecha. Nesto (Ventas › Pedidos) pasa por la API, que sí la mira.
     Requiere antes Issue590_fnEsNestoViejo.sql. Como sa en NV. Se puede lanzar entero y repetir (idempotente). NO lo lanza Claude.
 
-    EMPIEZA EN MODO BLOQUEO: desde Nesto viejo no se guarda la línea y sale el mensaje
+    EMPIEZA EN MODO SOMBRA (Carlos 03/12/26: «lo dejamos en sombra un par de días»; solo apunta, no rechaza nada). EN MODO BLOQUEO: desde Nesto viejo no se guarda la línea y sale el mensaje
         «Las líneas de pedido ya solo se pueden meter desde Nesto (Ventas › Pedidos). Si no puede hacer algo allí, avise a Informática.»
     Cada intento queda en dbo.NestoViejoSombra (Operacion 'LineasPedido').
     INTERRUPTOR (pasa a solo apuntar, una línea):
@@ -136,10 +136,10 @@ ORDER BY t.name, te.type_desc;
 SELECT 'ANTES' Momento, Empresa, Clave, Usuario, Valor FROM ParametrosUsuario WHERE Empresa = '1' AND Clave LIKE 'NestoViejo[_]LineasPedido%';
 GO
 
--- 1) Filas «(defecto)»: modo Bloqueo y sin excepciones (si ya existen, NO se tocan)
+-- 1) Filas «(defecto)»: modo Sombra (Carlos 03/12/26: un par de días apuntando antes de bloquear) y sin excepciones (si ya existen, NO se tocan)
 IF NOT EXISTS (SELECT 1 FROM ParametrosUsuario WHERE Empresa = '1' AND Clave = 'NestoViejo_LineasPedido_Modo' AND Usuario = '(defecto)')
     INSERT INTO ParametrosUsuario (Empresa, Clave, Usuario, Valor, Usuario2, [Fecha Modificación])
-    VALUES ('1', 'NestoViejo_LineasPedido_Modo', '(defecto)', 'Bloqueo', 'NestoAPI#590', GETDATE());
+    VALUES ('1', 'NestoViejo_LineasPedido_Modo', '(defecto)', 'Sombra', 'NestoAPI#590', GETDATE());
 IF NOT EXISTS (SELECT 1 FROM ParametrosUsuario WHERE Empresa = '1' AND Clave = 'NestoViejo_LineasPedido' AND Usuario = '(defecto)')
     INSERT INTO ParametrosUsuario (Empresa, Clave, Usuario, Valor, Usuario2, [Fecha Modificación])
     VALUES ('1', 'NestoViejo_LineasPedido', '(defecto)', '0', 'NestoAPI#590', GETDATE());
