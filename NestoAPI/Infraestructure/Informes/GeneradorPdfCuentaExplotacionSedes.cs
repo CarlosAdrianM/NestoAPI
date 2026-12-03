@@ -109,11 +109,6 @@ namespace NestoAPI.Infraestructure.Informes
                 {
                     centro.Item().AlignCenter().Text(TITULO).Bold().FontSize(12);
                     centro.Item().AlignCenter().Text(Periodo(informe.FechaDesde, informe.FechaHasta)).FontSize(9);
-                    if (informe.SepararCursos)
-                    {
-                        centro.Item().AlignCenter().Text("Con los cursos subvencionados separados del margen.")
-                            .FontSize(8).Italic().FontColor(Colors.Grey.Darken1);
-                    }
                 });
                 row.RelativeItem();
             });
