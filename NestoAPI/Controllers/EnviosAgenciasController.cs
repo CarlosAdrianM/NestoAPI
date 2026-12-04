@@ -1039,6 +1039,14 @@ namespace NestoAPI.Controllers
                 .ToListAsync())
                 .FirstOrDefault();
 
+            // Carlos 04/12/26: pasar a tramitado a mano un envío con reembolso, no (el reembolso no se contabilizaría nunca)
+            string tramitarAMano = registrado == null ? null
+                : ReglaTramitarAManoConReembolso.Motivo(id, registrado.Estado, enviosAgencia.Estado, enviosAgencia.Reembolso, enviosAgencia.Agencia);
+            if (tramitarAMano != null)
+            {
+                return BadRequest(tramitarAMano);
+            }
+
             // Carlos 20/11/26: cambiar la agencia o pasar a un estado terminal un envío del reparto propio con bultos en una furgoneta, no.
             if (registrado != null && Infraestructure.Agencias.RepartoPropio.CandadoFurgonetaEnvio.CambioQueFrena(registrado, enviosAgencia.Agencia, enviosAgencia.Estado))
             {

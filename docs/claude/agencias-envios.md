@@ -202,3 +202,21 @@ nuevos siempre `{ Message, Codigo }` (`CodigosCircuitoDevoluciones`). Código: `
   (`GuardarCambioConfirmadoPorAgenciaAsync(…, estadoAnterior, …)`).
 - Tramitado, entregado (#809), incidentado, devuelto (sugerencia 544) o cerrado a mano: como antes (Deshago/Rehago, o nada si hay fila
   diferida sin contabilizar de #742; nada en la 14).
+
+### Pasar a tramitado «a mano» un envío con reembolso, no (Carlos 04/12/26, «Bloquearlo»)
+
+- El hueco que dejó la sección anterior: el reembolso se contabiliza (o se deja pendiente para la entrega, #742) SOLO en el camino normal
+  de tramitar (POST …/Tramitar, …/ConfirmarTramitacion, TramitarTodos: `ReembolsoAlTramitarAsync`). Comprobado en el código que dos caminos
+  cambian el Estado a mano: el PUT api/EnviosAgencias/{id} (copia el Estado del cuerpo) y POST …/{id}/ModificarDatos (`AplicarCambios` copia
+  `datos.Estado`). Si por ellos un envío pasa de pendiente o en curso a tramitado o más, nadie contabiliza su reembolso: el PUT no
+  contabiliza nada, y «Modificar datos» tampoco, porque mira el estado ANTERIOR (`SinTramitarNoHayReembolsoContabilizado`).
+- LA REGLA (`ReglaTramitarAManoConReembolso.Motivo`, el único punto, en los dos caminos y antes de nada más): estado anterior <
+  `ESTADO_TRAMITADO`, estado nuevo >= `ESTADO_TRAMITADO` y reembolso > 0 → 400 de usted («Tramítelo por el camino normal (Tramitar) para que
+  se contabilice») y no se guarda nada (en «Modificar datos», antes de hablar con la agencia). Ni con la confirmación de la agencia (#725):
+  el problema es la contabilidad, no la agencia.
+- Se puede, como siempre: sin reembolso (o con el -1 «no cobrar»), tramitado → tramitado o más, pendiente → en curso, y el reparto propio
+  (agencia 14): su reembolso no se contabiliza al tramitar sino al entregar contra la caja del repartidor (`MomentosContabilizarReembolso`).
+- Incluye entregado, incidentado, devuelto y cerrado a mano desde un envío nunca tramitado (todos son >= 1). El cierre manual de
+  `CierreManualEnvio` va por su propio endpoint y no pasa por la regla.
+- Tests: `ReglaTramitarAManoConReembolsoTests`, `PutEnviosAgenciaReembolsoTests` (TramitarAMano_*) y `ModificarDatosReenvioAgenciaTests`
+  (TramitarAMano_*).

@@ -653,6 +653,12 @@ namespace NestoAPI.Infraestructure.Agencias
                 // cuenta (su FechaPagoReembolso la lleva desde que nace).
                 throw new NestoBusinessException("No se puede modificar este envío, porque ya está cobrado");
             }
+            // Carlos 04/12/26: pasar a tramitado a mano un envío con reembolso, no (antes de hablar con la agencia y sin guardar nada).
+            string tramitarAMano = ReglaTramitarAManoConReembolso.Motivo(envio.Numero, envio.Estado, datos.Estado, datos.Reembolso, envio.Agencia);
+            if (tramitarAMano != null)
+            {
+                throw new NestoBusinessException(tramitarAMano);
+            }
 
             // NestoAPI#597: qué pasa con la agencia ANTES de tocar nada (409 entregado, 502 rechazo).
             ReenvioAgencia reenvio = await ResolverAgenciaAsync(envio, datos).ConfigureAwait(false);

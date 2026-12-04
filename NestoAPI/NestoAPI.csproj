@@ -978,6 +978,7 @@
     <Compile Include="Infraestructure\Agencias\ServicioEnviosAgencia.cs" />
     <Compile Include="Infraestructure\Agencias\DatosQueViajaronALaAgencia.cs" />
     <Compile Include="Infraestructure\Agencias\TramitacionEnviosService.cs" />
+    <Compile Include="Infraestructure\Agencias\ReglaTramitarAManoConReembolso.cs" />
     <Compile Include="Infraestructure\Agencias\ReembolsosAlEntregar.cs" />
     <Compile Include="Infraestructure\Agencias\FacturasConReembolsoPendienteDeEntrega.cs" />
     <Compile Include="Infraestructure\Agencias\ReenvioEntregadoPorLaAgencia.cs" />

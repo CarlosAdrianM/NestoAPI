@@ -247,8 +247,9 @@ namespace NestoAPI.Tests.Controllers
         [TestMethod]
         public async Task RegistradoEnCTT_CambiarSoloLoNuestro_GuardaSinPreguntar()
         {
-            _ = Registrado();
-            EnviosAgencia enviado = Envio();
+            // Sin reembolso: desde el 04/12/26 pasar a tramitado a mano con reembolso es un 400 (TramitarAMano_*, más abajo).
+            _ = Registrado(reembolso: 0M);
+            EnviosAgencia enviado = Envio(reembolso: 0M);
             enviado.Atencion = "Aida";
             enviado.Estado = Constantes.Agencias.ESTADO_TRAMITADO;
 
@@ -578,6 +579,67 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual("134.16", fila.ValorAnterior);
             StringAssert.StartsWith(fila.Observaciones, ReembolsoEtiquetaPendiente.OBSERVACIONES_CAMBIO_MANUAL);
             Assert.IsTrue(ReembolsoEtiquetaPendiente.HayCambioManual(historia));
+        }
+
+        // ---- Carlos 04/12/26: pasar a tramitado a mano un envío con reembolso, no (no se contabilizaría nunca) ----
+
+        [TestMethod]
+        public async Task TramitarAMano_EnCursoATramitadoConReembolso_400YNoGuarda()
+        {
+            _ = Registrado(agencia: Constantes.Agencias.AGENCIA_GLS, codigoBarras: "61771001234567", reembolso: 645.06M);
+            EnviosAgencia enviado = Envio(agencia: Constantes.Agencias.AGENCIA_GLS, codigoBarras: "61771001234567",
+                estado: Constantes.Agencias.ESTADO_TRAMITADO, reembolso: 645.06M);
+
+            IHttpActionResult resultado = await controller.PutEnviosAgencia(249990, enviado);
+
+            BadRequestErrorMessageResult error = resultado as BadRequestErrorMessageResult;
+            Assert.IsNotNull(error, "400 con el motivo");
+            StringAssert.Contains(error.Message, "Tramítelo por el camino normal");
+            Assert.AreEqual(0, controller.Marcados.Count);
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+            Assert.AreEqual(0, historia.Count);
+        }
+
+        [TestMethod]
+        public async Task TramitarAMano_ConReembolsoYConfirmadoConLaAgencia_TambienBloquea()
+        {
+            // Ni con la confirmación de la agencia (#725): el problema no es la agencia sino la contabilidad.
+            _ = Registrado(reembolso: 500M);
+
+            IHttpActionResult resultado = await controller.PutEnviosAgencia(249990, Envio(estado: Constantes.Agencias.ESTADO_TRAMITADO, reembolso: 300M),
+                confirmadoConLaAgencia: true, confirmacionAgencia: CONFIRMACION);
+
+            Assert.IsInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+            A.CallTo(() => contabilidad.CrearLineas(A<NVEntities>._, A<List<PreContabilidad>>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task TramitarAMano_SinReembolso_SeGuardaComoSiempre()
+        {
+            _ = Registrado(agencia: Constantes.Agencias.AGENCIA_GLS, codigoBarras: "61771001234567", reembolso: 0M);
+            EnviosAgencia enviado = Envio(agencia: Constantes.Agencias.AGENCIA_GLS, codigoBarras: "61771001234567",
+                estado: Constantes.Agencias.ESTADO_TRAMITADO, reembolso: 0M);
+
+            IHttpActionResult resultado = await controller.PutEnviosAgencia(249990, enviado);
+
+            Assert.IsNotInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
+            Assert.AreEqual(Constantes.Agencias.ESTADO_TRAMITADO, controller.Marcados.Single().Estado);
+        }
+
+        [TestMethod]
+        public async Task TramitarAMano_YaTramitadoConReembolso_SeGuardaComoSiempre()
+        {
+            _ = Registrado(agencia: Constantes.Agencias.AGENCIA_GLS, codigoBarras: "61771001234567",
+                estado: Constantes.Agencias.ESTADO_TRAMITADO, reembolso: 645.06M);
+            EnviosAgencia enviado = Envio(agencia: Constantes.Agencias.AGENCIA_GLS, codigoBarras: "61771001234567",
+                estado: Constantes.Agencias.ESTADO_TRAMITADO, reembolso: 645.06M);
+            enviado.Observaciones = "Llamar antes";
+
+            IHttpActionResult resultado = await controller.PutEnviosAgencia(249990, enviado);
+
+            Assert.IsNotInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
+            Assert.AreEqual(1, controller.Marcados.Count);
         }
     }
 }

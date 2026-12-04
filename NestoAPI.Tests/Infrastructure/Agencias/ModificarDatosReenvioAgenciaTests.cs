@@ -429,6 +429,50 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         }
 
         [TestMethod]
+        public async Task TramitarAMano_EnCursoConReembolsoATramitado_NoSeGuardaNiLlamaALaAgencia()
+        {
+            // Carlos 04/12/26: el reembolso solo se contabiliza en el camino normal de tramitar; pasando el estado a mano no se
+            // contabilizaría nunca (y aquí tampoco, porque se mira el estado ANTERIOR).
+            EnviosAgencia envio = Envio(Constantes.Agencias.AGENCIA_CTT, (short)Constantes.Agencias.ESTADO_EN_CURSO, ALBARAN_CTT, "CTT", reembolso: 645.06M);
+            ModificarDatosEnvioDTO datos = SinCambios(envio);
+            datos.Estado = Constantes.Agencias.ESTADO_TRAMITADO;
+
+            NestoAPI.Infraestructure.Exceptions.NestoBusinessException ex = await Assert.ThrowsExceptionAsync<NestoAPI.Infraestructure.Exceptions.NestoBusinessException>(
+                () => servicio.ModificarDatosAsync(envio.Numero, datos, USUARIO));
+
+            StringAssert.Contains(ex.Message, "Tramítelo por el camino normal");
+            Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, ex.StatusCode);
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_EN_CURSO, envio.Estado);
+            Assert.AreEqual(0, historiaGuardada.Count);
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+            A.CallTo(() => ctt.ModificarYEtiquetarAsync(A<DatosEnvioRemoto>.Ignored, A<string>.Ignored)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task TramitarAMano_EnCursoSinReembolsoATramitado_SeGuarda()
+        {
+            EnviosAgencia envio = EnvioCtt((short)Constantes.Agencias.ESTADO_EN_CURSO);
+            ModificarDatosEnvioDTO datos = SinCambios(envio);
+            datos.Estado = Constantes.Agencias.ESTADO_TRAMITADO;
+
+            _ = await servicio.ModificarDatosAsync(envio.Numero, datos, USUARIO);
+
+            Assert.AreEqual(Constantes.Agencias.ESTADO_TRAMITADO, envio.Estado);
+        }
+
+        [TestMethod]
+        public async Task TramitarAMano_TramitadoConReembolsoAEntregado_SeGuarda()
+        {
+            EnviosAgencia envio = Envio(Constantes.Agencias.AGENCIA_CTT, Constantes.Agencias.ESTADO_TRAMITADO, ALBARAN_CTT, "CTT", reembolso: 645.06M);
+            ModificarDatosEnvioDTO datos = SinCambios(envio);
+            datos.Estado = Constantes.Agencias.ESTADO_ENTREGADO;
+
+            _ = await servicio.ModificarDatosAsync(envio.Numero, datos, USUARIO);
+
+            Assert.AreEqual(Constantes.Agencias.ESTADO_ENTREGADO, envio.Estado);
+        }
+
+        [TestMethod]
         public async Task Pendiente_CambiaRetorno_LibreSinLlamar()
         {
             EnviosAgencia envio = EnvioCtt((short)Constantes.Agencias.ESTADO_PENDIENTE, codigoBarras: null);
