@@ -146,3 +146,30 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   `Empresa` y `FechaModificacion >= hoy − Meses` (los pagos de Amazon liquidan pedidos de las últimas semanas; 12 meses es margen). La
   fecha es la del último cambio del prepago (computada en la BD): facturarlo o moverlo la sube, nunca la baja.
 - Tests: `PrepagosCanalExternoTests`.
+
+## La fecha de cobro en el Detalle del pedido de Nesto, y cambiarla en los prepagos a mano (Carlos 04/12/26)
+- Por qué (Carlos): «en Pago, en los prepagos, no se ve la fecha. Debería mostrarse y cuando son cobros manuales, como los que mete Aida de
+  las transferencias, debería poder modificarse para poner exactamente la fecha que tiene en el banco y que luego cuadre todo al conciliar».
+- Lo que ya había en la API (#860 y medida 3, sin cambios): `PrepagoDTO.FechaCobro` se lee en el GET y se guarda en el POST/PUT (null = no
+  se toca lo guardado; solo cuenta el día); posterior a hoy → 400 (`ReglasFechaCobroPrepago.MotivoRechazo`); en un automático, otro día → 400
+  (`ReglaPrepagoAutomatico.MotivoNoSeModifica`). Lo que faltaba era Nesto: su `PrepagoDTO` no tenía `FechaCobro`, así que ni se veía ni se
+  mandaba.
+- NUEVO en la API: la fecha de un prepago FACTURADO (ya contabilizado) tampoco se cambia. Antes el PUT los ignoraba en silencio (solo mira
+  los de Factura NULL); ahora, si el guardado trae uno facturado (emparejado por factura y concepto) con una fecha de OTRO día que la
+  guardada (también ponérsela a uno que no la tenía), 400 de usted «Este prepago ya está facturado (factura X): su cobro ya está
+  contabilizado y la fecha de cobro no se puede cambiar.» (`ReglasFechaCobroPrepago.MotivoFacturado`, en el PUT tras el de los
+  automáticos: `PedidosVentaController.MotivoFechaCobroPrepagoFacturadoAlModificar`, que solo lee las fechas si el guardado trae algún
+  facturado con fecha; si no se pueden leer, como antes y ELMAH). Sin fecha en el guardado (NestoApp, TNV, Nesto antiguo) no se compara.
+- Nesto (`Nesto.Models/PedidoVenta/PrepagoDTO.vb`): `FechaCobro As Date?` (viaja en el JSON, ida y vuelta: el PUT reenvía la misma y la
+  API no hace nada si es el mismo día) y `PuedeCambiarFechaCobro` (JsonIgnore) = a mano (sin origen conocido) y sin factura. Columna
+  «Fecha cobro» SIEMPRE visible en la rejilla de prepagos de la pestaña Pago (`DetallePedidoView.xaml`): dd/MM/yyyy y, al editar, un
+  DatePicker habilitado solo si `PuedeCambiarFechaCobro`, con DisplayDateEnd = hoy. El prepago nuevo a mano nace con la fecha de hoy
+  (`PedidoVentaWrapper.RellenarPrepagoPorDefecto`, que solo actúa sobre los que se añaden en la rejilla: los que vienen del servidor sin
+  fecha NO se rellenan, para no cambiar su contabilización). Guardar con una copia vieja (#873, `FusionCambiosPedido.FusionarPrepagos`): la
+  fecha que cambió el usuario se fusiona como el importe (si el otro no la tocó se lleva la suya; si puso otra, conflicto «la fecha de
+  cobro del prepago …»); el prepago nuevo del usuario conserva su fecha.
+- PREGUNTAS abiertas para Carlos (NO implementado, no se inventa): ¿un límite hacia atrás (ejercicio cerrado, `FechasPermitidas`, mes ya
+  conciliado)? Hoy solo se impide el futuro. ¿Y el importe de un prepago facturado? La rejilla sigue dejando escribirlo (el PUT lo ignora
+  en silencio, como siempre); no se ha tocado.
+- Tests: `FechaCobroPrepagosTests` (MotivoFacturado y MotivoFechaCobroPrepagoFacturadoAlModificar) en la API; `PrepagoFechaCobroTests`
+  (PedidoVentaTests) en Nesto.

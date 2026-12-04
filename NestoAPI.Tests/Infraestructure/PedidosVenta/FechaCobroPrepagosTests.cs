@@ -226,6 +226,93 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             A.CallTo(() => db.CabPedidoVtas).MustHaveHappened();
         }
 
+        // ===== Carlos 04/12/26: la fecha de cobro de un prepago facturado no se cambia (antes, ignorada en silencio) =====
+
+        private static PrepagoGuardado Facturado(DateTime? fecha, string factura = "NV26/000123", int id = 7) => new PrepagoGuardado
+        {
+            Id = id,
+            Importe = 100m,
+            CuentaContable = "57200001",
+            ConceptoAdicional = "Transferencia",
+            Factura = factura,
+            FechaCobro = fecha
+        };
+
+        [TestMethod]
+        public void MotivoFacturado_OtroDia_DaElMensajeDeUsted()
+        {
+            string motivo = ReglasFechaCobroPrepago.MotivoFacturado(new[] { Facturado(new DateTime(2026, 11, 10)) },
+                new[] { Prepago(new DateTime(2026, 11, 11), factura: "NV26/000123  ") });
+
+            StringAssert.Contains(motivo, "ya está facturado (factura NV26/000123)");
+            StringAssert.Contains(motivo, "no se puede cambiar");
+        }
+
+        [TestMethod]
+        public void MotivoFacturado_PonerFechaAUnoQueNoLaTenia_TambienRechaza()
+        {
+            Assert.IsNotNull(ReglasFechaCobroPrepago.MotivoFacturado(new[] { Facturado(null) },
+                new[] { Prepago(new DateTime(2026, 11, 11), factura: "NV26/000123") }));
+        }
+
+        [TestMethod]
+        public void MotivoFacturado_MismoDiaConHora_SinFecha_OSinEmparejar_Vale()
+        {
+            PrepagoGuardado[] guardados = { Facturado(new DateTime(2026, 11, 10)) };
+
+            Assert.IsNull(ReglasFechaCobroPrepago.MotivoFacturado(guardados, new[] { Prepago(new DateTime(2026, 11, 10, 9, 30, 0), factura: "NV26/000123") }));
+            Assert.IsNull(ReglasFechaCobroPrepago.MotivoFacturado(guardados, new[] { Prepago(null, factura: "NV26/000123") }), "sin fecha (NestoApp, TNV) no se compara");
+            Assert.IsNull(ReglasFechaCobroPrepago.MotivoFacturado(guardados, new[] { Prepago(new DateTime(2026, 11, 11), factura: "NV26/000999") }));
+            Assert.IsNull(ReglasFechaCobroPrepago.MotivoFacturado(guardados, new[] { Prepago(new DateTime(2026, 11, 11)) }), "uno sin facturar no es cosa de esta regla");
+            Assert.IsNull(ReglasFechaCobroPrepago.MotivoFacturado(new PrepagoGuardado[0], new[] { Prepago(new DateTime(2026, 11, 11), factura: "NV26/000123") }));
+        }
+
+        [TestMethod]
+        public void MotivoFechaCobroPrepagoFacturadoAlModificar_SinFacturadosConFecha_NoLeeNada()
+        {
+            IRepositorioFechaCobroPrepagos repositorio = A.Fake<IRepositorioFechaCobroPrepagos>();
+            PedidosVentaController controller = new PedidosVentaController(A.Fake<NVEntities>()) { RepositorioFechaCobroPrepagos = repositorio };
+            CabPedidoVta cabecera = new CabPedidoVta { Empresa = "1  ", Número = 930000 };
+            cabecera.Prepagos.Add(new Prepago { Id = 7, Factura = "NV26/000123", ConceptoAdicional = "Transferencia" });
+            PedidoVentaDTO pedido = new PedidoVentaDTO { empresa = "1", numero = 930000 };
+            pedido.Prepagos.Add(Prepago(null, factura: "NV26/000123"));
+            pedido.Prepagos.Add(Prepago(HOY));
+
+            Assert.IsNull(controller.MotivoFechaCobroPrepagoFacturadoAlModificar(cabecera, pedido));
+            A.CallTo(() => repositorio.Leer(A<string>._, A<int>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void MotivoFechaCobroPrepagoFacturadoAlModificar_CambiaLaDeUnFacturado_Motivo()
+        {
+            IRepositorioFechaCobroPrepagos repositorio = A.Fake<IRepositorioFechaCobroPrepagos>();
+            A.CallTo(() => repositorio.Leer("1  ", 930000)).Returns(new Dictionary<int, DateTime> { [7] = new DateTime(2026, 11, 10) });
+            PedidosVentaController controller = new PedidosVentaController(A.Fake<NVEntities>()) { RepositorioFechaCobroPrepagos = repositorio };
+            CabPedidoVta cabecera = new CabPedidoVta { Empresa = "1  ", Número = 930000 };
+            cabecera.Prepagos.Add(new Prepago { Id = 7, Factura = "NV26/000123", ConceptoAdicional = "Transferencia", Importe = 100m });
+            PedidoVentaDTO pedido = new PedidoVentaDTO { empresa = "1", numero = 930000 };
+            pedido.Prepagos.Add(Prepago(new DateTime(2026, 11, 12), factura: "NV26/000123"));
+
+            StringAssert.Contains(controller.MotivoFechaCobroPrepagoFacturadoAlModificar(cabecera, pedido), "ya está facturado");
+
+            System.Linq.Enumerable.Single(pedido.Prepagos).FechaCobro = new DateTime(2026, 11, 10);
+            Assert.IsNull(controller.MotivoFechaCobroPrepagoFacturadoAlModificar(cabecera, pedido), "la misma fecha que tenía, como siempre");
+        }
+
+        [TestMethod]
+        public void MotivoFechaCobroPrepagoFacturadoAlModificar_SiNoSePuedeLeer_ComoAntes()
+        {
+            IRepositorioFechaCobroPrepagos repositorio = A.Fake<IRepositorioFechaCobroPrepagos>();
+            A.CallTo(() => repositorio.Leer(A<string>._, A<int>._)).Throws(new InvalidOperationException("caída"));
+            PedidosVentaController controller = new PedidosVentaController(A.Fake<NVEntities>()) { RepositorioFechaCobroPrepagos = repositorio };
+            CabPedidoVta cabecera = new CabPedidoVta { Empresa = "1  ", Número = 930000 };
+            cabecera.Prepagos.Add(new Prepago { Id = 7, Factura = "NV26/000123", ConceptoAdicional = "Transferencia" });
+            PedidoVentaDTO pedido = new PedidoVentaDTO { empresa = "1", numero = 930000 };
+            pedido.Prepagos.Add(Prepago(new DateTime(2026, 11, 12), factura: "NV26/000123"));
+
+            Assert.IsNull(controller.MotivoFechaCobroPrepagoFacturadoAlModificar(cabecera, pedido));
+        }
+
         private static async Task<object> SinExcepciones(Func<Task<System.Web.Http.IHttpActionResult>> accion)
         {
             try

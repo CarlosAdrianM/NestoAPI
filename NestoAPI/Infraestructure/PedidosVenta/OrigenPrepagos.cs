@@ -126,6 +126,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public string ConceptoAdicional { get; set; }
         public DateTime? FechaCobro { get; set; }
         public string Origen { get; set; }
+        /// <summary>Solo para los facturados (<see cref="ReglasFechaCobroPrepago.MotivoFacturado"/>); null en los sin facturar.</summary>
+        public string Factura { get; set; }
     }
 
     /// <summary>Medida 3: los orígenes que hay que escribir tras el SaveChanges (las filas nuevas aún no tienen Id).</summary>

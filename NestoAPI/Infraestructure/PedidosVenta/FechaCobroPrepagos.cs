@@ -31,6 +31,36 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             return prepagos.Any(p => p != null && Normalizar(p.FechaCobro) > hoy.Date) ? MENSAJE_FECHA_FUTURA : null;
         }
+
+        /// <summary>
+        /// Carlos 04/12/26 (fecha de cobro en el Detalle del pedido de Nesto): un prepago FACTURADO ya está contabilizado con su fecha de
+        /// cobro; no se le cambia. El PUT del pedido nunca los tocaba (solo mira los de Factura NULL), pero lo ignoraba en silencio: ahora,
+        /// si el guardado trae un facturado (emparejado por factura y concepto) con una fecha de cobro de OTRO día que la guardada, 400 de
+        /// usted. Sin fecha en el guardado (NestoApp, TNV, Nesto antiguo) no se compara nada.
+        /// </summary>
+        public static string MotivoFacturado(IEnumerable<PrepagoGuardado> guardadosFacturados, IEnumerable<PrepagoDTO> delGuardado)
+        {
+            List<PrepagoGuardado> guardados = (guardadosFacturados ?? Enumerable.Empty<PrepagoGuardado>())
+                .Where(g => g != null && !string.IsNullOrWhiteSpace(g.Factura)).ToList();
+            if (!guardados.Any() || delGuardado == null)
+            {
+                return null;
+            }
+            foreach (PrepagoDTO nuevo in delGuardado.Where(p => p != null && !string.IsNullOrWhiteSpace(p.Factura) && p.FechaCobro.HasValue))
+            {
+                PrepagoGuardado guardado = guardados.FirstOrDefault(g => string.Equals(g.Factura.Trim(), nuevo.Factura.Trim(), StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(g.ConceptoAdicional?.Trim(), nuevo.ConceptoAdicional?.Trim(), StringComparison.Ordinal));
+                if (guardado != null && Normalizar(nuevo.FechaCobro) != guardado.FechaCobro?.Date)
+                {
+                    return $"Este prepago ya está facturado (factura {guardado.Factura.Trim()}): su cobro ya está contabilizado y la fecha de cobro no se puede cambiar.";
+                }
+            }
+            return null;
+        }
+
+        /// <summary>¿El guardado trae algún prepago facturado con fecha de cobro? Si no, no hace falta leer nada para <see cref="MotivoFacturado"/>.</summary>
+        public static bool TraeFacturadosConFecha(IEnumerable<PrepagoDTO> delGuardado)
+            => delGuardado != null && delGuardado.Any(p => p != null && !string.IsNullOrWhiteSpace(p.Factura) && p.FechaCobro.HasValue);
     }
 
     /// <summary>

@@ -1049,6 +1049,39 @@ namespace NestoAPI.Controllers
         }
 
         /// <summary>
+        /// Carlos 04/12/26: ¿el guardado cambia la fecha de cobro de un prepago YA FACTURADO? Motivo de usted para un 400 antes de tocar nada,
+        /// o null. Solo lee las fechas si el guardado trae algún facturado con fecha. Si no se pueden leer, como antes (se ignoran, y ELMAH).
+        /// </summary>
+        internal string MotivoFechaCobroPrepagoFacturadoAlModificar(CabPedidoVta cabPedidoVta, PedidoVentaDTO pedido)
+        {
+            List<Prepago> facturados = (cabPedidoVta?.Prepagos ?? new List<Prepago>()).Where(p => p.Factura != null).ToList();
+            if (!facturados.Any() || !ReglasFechaCobroPrepago.TraeFacturadosConFecha(pedido?.Prepagos))
+            {
+                return null;
+            }
+            Dictionary<int, DateTime> fechas;
+            try
+            {
+                fechas = RepositorioFechaCobroPrepagos.Leer(cabPedidoVta.Empresa, cabPedidoVta.Número) ?? new Dictionary<int, DateTime>();
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fecha de cobro del prepago #860] Pedido {cabPedidoVta.Número}: no se ha podido comprobar la de los facturados: {ex.Message}", ex));
+                return null;
+            }
+            List<PrepagoGuardado> guardados = facturados.Select(p => new PrepagoGuardado
+            {
+                Id = p.Id,
+                Importe = p.Importe,
+                CuentaContable = p.CuentaContable,
+                ConceptoAdicional = p.ConceptoAdicional,
+                Factura = p.Factura,
+                FechaCobro = fechas.TryGetValue(p.Id, out DateTime fecha) ? fecha : (DateTime?)null
+            }).ToList();
+            return ReglasFechaCobroPrepago.MotivoFacturado(guardados, pedido.Prepagos);
+        }
+
+        /// <summary>
         /// NestoAPI#860: tras guardar el pedido, escribe la fecha real del cobro de los prepagos que la traían. Sin la columna
         /// (script sin lanzar) no hace nada. Nunca lanza: si falla, ELMAH y el prepago se queda sin fecha (al contabilizar, la
         /// de la factura, como siempre).
@@ -2780,6 +2813,12 @@ namespace NestoAPI.Controllers
             if (motivoPrepagoAutomatico != null)
             {
                 return BadRequest(motivoPrepagoAutomatico);
+            }
+            // Carlos 04/12/26: la fecha de cobro de un prepago ya facturado tampoco (ya está contabilizada); antes se ignoraba en silencio.
+            string motivoPrepagoFacturado = MotivoFechaCobroPrepagoFacturadoAlModificar(cabPedidoVta, pedido);
+            if (motivoPrepagoFacturado != null)
+            {
+                return BadRequest(motivoPrepagoFacturado);
             }
 
             // NestoAPI#860: las fechas de cobro que traen los prepagos se escriben tras guardar (columna fuera del EDMX)
