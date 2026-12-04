@@ -658,6 +658,7 @@ namespace NestoAPI.Infraestructure.Agencias
             ReenvioAgencia reenvio = await ResolverAgenciaAsync(envio, datos).ConfigureAwait(false);
 
             decimal reembolsoAnterior = envio.Reembolso;
+            short estadoAnterior = envio.Estado;
             List<EnvioHistoria> historia = ConstruirHistoria(envio, datos, usuario, DateTime.Now);
             string albaranNuevo = reenvio.Resultado?.Albaran?.Trim();
             string albaranAnterior = envio.CodigoBarras?.Trim();
@@ -669,7 +670,7 @@ namespace NestoAPI.Infraestructure.Agencias
 
             try
             {
-                return await GuardarModificacionAsync(envio, datos, usuario, reembolsoAnterior, historia, reenvio, albaranNuevo).ConfigureAwait(false);
+                return await GuardarModificacionAsync(envio, datos, usuario, reembolsoAnterior, estadoAnterior, historia, reenvio, albaranNuevo).ConfigureAwait(false);
             }
             catch (Exception ex) when (reenvio.Resultado != null)
             {
@@ -690,7 +691,7 @@ namespace NestoAPI.Infraestructure.Agencias
         }
 
         private async Task<ResultadoModificacionEnvio> GuardarModificacionAsync(EnviosAgencia envio, ModificarDatosEnvioDTO datos, string usuario,
-            decimal reembolsoAnterior, List<EnvioHistoria> historia, ReenvioAgencia reenvio, string albaranNuevo)
+            decimal reembolsoAnterior, short estadoAnterior, List<EnvioHistoria> historia, ReenvioAgencia reenvio, string albaranNuevo)
         {
             return await _transaccion.EjecutarAsync(_db, async () =>
             {
@@ -711,7 +712,7 @@ namespace NestoAPI.Infraestructure.Agencias
                 int asiento = 0;
                 if (reembolsoAnterior != datos.Reembolso)
                 {
-                    asiento = await ContabilizarModificacionReembolsoAsync(envio, reembolsoAnterior, datos.Reembolso, usuario).ConfigureAwait(false);
+                    asiento = await ContabilizarModificacionReembolsoAsync(envio, estadoAnterior, reembolsoAnterior, datos.Reembolso, usuario).ConfigureAwait(false);
                 }
 
                 bool rehusado = false;
@@ -961,10 +962,12 @@ namespace NestoAPI.Infraestructure.Agencias
         /// de la confirmación y el usuario; el descuadre, si lo hay, es imputable a la agencia. Si cambia el reembolso, se
         /// contabiliza como en «Modificar datos» (<see cref="ContabilizarModificacionReembolsoAsync"/>). Todo en una transacción:
         /// <paramref name="guardarEnvio"/> es el guardado del envío que hace el llamante (el PUT) y su SaveChanges escribe
-        /// también la historia y las modificaciones. Devuelve el asiento del reembolso (0 si no cambia).
+        /// también la historia y las modificaciones. <paramref name="estadoAnterior"/> es el Estado grabado ANTES del PUT (sin
+        /// tramitar no se contabiliza nada: <see cref="SinTramitarNoHayReembolsoContabilizado"/>). Devuelve el asiento del
+        /// reembolso (0 si no cambia o no tocaba).
         /// </summary>
         public async Task<int> GuardarCambioConfirmadoPorAgenciaAsync(int numeroEnvio, IList<DatosQueViajaronALaAgencia.CampoCambiado> cambios,
-            decimal reembolsoAnterior, decimal reembolsoNuevo, string confirmacion, string usuario, Func<Task> guardarEnvio)
+            short estadoAnterior, decimal reembolsoAnterior, decimal reembolsoNuevo, string confirmacion, string usuario, Func<Task> guardarEnvio)
         {
             if (cambios == null || cambios.Count == 0)
             {
@@ -1000,7 +1003,7 @@ namespace NestoAPI.Infraestructure.Agencias
                     .ToListAsync()
                     .ConfigureAwait(false);
                 EnviosAgencia envio = envios.SingleOrDefault() ?? throw new NestoBusinessException($"No existe el envío {numeroEnvio}.");
-                return await ContabilizarModificacionReembolsoAsync(envio, reembolsoAnterior, reembolsoNuevo, usuario).ConfigureAwait(false);
+                return await ContabilizarModificacionReembolsoAsync(envio, estadoAnterior, reembolsoAnterior, reembolsoNuevo, usuario).ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
 
@@ -1141,12 +1144,27 @@ namespace NestoAPI.Infraestructure.Agencias
         }
 
         /// <summary>
+        /// 04/12/26 (envío 251932 de CTT, pedido 932456): un envío que aún no estaba tramitado (pendiente o en curso, aunque
+        /// tenga la etiqueta registrada en la agencia) no tiene nada contabilizado del reembolso: se contabiliza (o se difiere,
+        /// #742) al tramitar, con el importe que tenga entonces. Cambiarle el reembolso no deshace ni rehace nada; antes se
+        /// apuntaba un «Deshago» de 645,06 € que nunca se había contabilizado y descuadraba la 55500092. Se mira el estado
+        /// ANTERIOR al cambio (el que tenía al llegar la petición), no el que se graba con ella.
+        /// </summary>
+        internal static bool SinTramitarNoHayReembolsoContabilizado(short estadoAnterior)
+            => estadoAnterior < Constantes.Agencias.ESTADO_TRAMITADO;
+
+        /// <summary>
         /// Calcado de <c>AgenciasViewModel.contabilizarModificacionReembolso</c>: se desliquida el pago
         /// anterior si estaba liquidado, se deshace (debe, asiento 1) y se rehace (haber, asiento 2)
-        /// en el diario _Reembolso. Devuelve el asiento (0 si no había nada que apuntar).
+        /// en el diario _Reembolso. Devuelve el asiento (0 si no había nada que apuntar, o si el envío aún no estaba
+        /// tramitado: <see cref="SinTramitarNoHayReembolsoContabilizado"/>).
         /// </summary>
-        internal async Task<int> ContabilizarModificacionReembolsoAsync(EnviosAgencia envio, decimal importeAnterior, decimal importeNuevo, string usuario)
+        internal async Task<int> ContabilizarModificacionReembolsoAsync(EnviosAgencia envio, short estadoAnterior, decimal importeAnterior, decimal importeNuevo, string usuario)
         {
+            if (SinTramitarNoHayReembolsoContabilizado(estadoAnterior))
+            {
+                return 0;
+            }
             // NestoAPI#742: si el reembolso está diferido y aún sin contabilizar, no hay nada que deshacer ni rehacer: basta con
             // el campo, y al entregarse se contabiliza el importe nuevo. Así un devuelto (Sugerencia 544) se queda sin reembolso
             // sin un solo apunte (decisión 2 de Carlos: los devueltos no se contabilizan nunca).
@@ -1638,6 +1656,6 @@ namespace NestoAPI.Infraestructure.Agencias
         Task<ResultadoModificacionEnvio> ModificarDatosAsync(int numeroEnvio, ModificarDatosEnvioDTO datos, string usuario);
         Task<ResultadoModificacionEnvio> QuitarReembolsoDevueltoAsync(int numeroEnvio, string usuario);
         Task<int> GuardarCambioConfirmadoPorAgenciaAsync(int numeroEnvio, IList<DatosQueViajaronALaAgencia.CampoCambiado> cambios,
-            decimal reembolsoAnterior, decimal reembolsoNuevo, string confirmacion, string usuario, Func<Task> guardarEnvio);
+            short estadoAnterior, decimal reembolsoAnterior, decimal reembolsoNuevo, string confirmacion, string usuario, Func<Task> guardarEnvio);
     }
 }

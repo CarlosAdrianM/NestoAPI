@@ -312,7 +312,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             envio.Agencia = Constantes.Agencias.AGENCIA_REPARTO_PROPIO;
             envio.AgenciasTransporte = new AgenciaTransporte { Numero = 14, Nombre = "Reparto propio", CuentaReembolsos = null };
 
-            int asiento = await servicio.ContabilizarModificacionReembolsoAsync(envio, 0M, 84.80M, USUARIO);
+            int asiento = await servicio.ContabilizarModificacionReembolsoAsync(envio, Constantes.Agencias.ESTADO_TRAMITADO, 0M, 84.80M, USUARIO);
 
             Assert.AreEqual(0, asiento);
             A.CallTo(() => contabilidad.CrearLineas(A<NVEntities>._, A<List<PreContabilidad>>._)).MustNotHaveHappened();
@@ -328,7 +328,39 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             envio.AgenciasTransporte = new AgenciaTransporte { Numero = 1, Nombre = "ASM", CuentaReembolsos = null };
 
             _ = await Assert.ThrowsExceptionAsync<NestoAPI.Infraestructure.Exceptions.NestoBusinessException>(
-                () => servicio.ContabilizarModificacionReembolsoAsync(envio, 0M, 84.80M, USUARIO));
+                () => servicio.ContabilizarModificacionReembolsoAsync(envio, Constantes.Agencias.ESTADO_TRAMITADO, 0M, 84.80M, USUARIO));
+        }
+
+        [TestMethod]
+        public async Task ContabilizarModificacionReembolso_EnvioSinTramitar_NiApuntesNiContabiliza()
+        {
+            // Regresión 04/12/26 (envío 251932 de CTT, pedido 932456): en curso con la etiqueta ya registrada, 645,06 → 0. Sin
+            // tramitar no había nada contabilizado; se apuntaba un «Deshago» que descuadró la 55500092.
+            NVEntities db = A.Fake<NVEntities>();
+            IContabilidadService contabilidad = A.Fake<IContabilidadService>();
+            TramitacionEnviosService servicio = new TramitacionEnviosService(db, contabilidad, () => HOY);
+            EnviosAgencia envio = EnvioConReembolso(0M);
+            envio.CodigoBarras = "0082800082809772552452";
+
+            int enCurso = await servicio.ContabilizarModificacionReembolsoAsync(envio, (short)Constantes.Agencias.ESTADO_EN_CURSO, 645.06M, 0M, USUARIO);
+            int pendiente = await servicio.ContabilizarModificacionReembolsoAsync(envio, (short)Constantes.Agencias.ESTADO_PENDIENTE, 0M, 645.06M, USUARIO);
+
+            Assert.AreEqual(0, enCurso);
+            Assert.AreEqual(0, pendiente);
+            A.CallTo(() => contabilidad.CrearLineas(A<NVEntities>._, A<List<PreContabilidad>>._)).MustNotHaveHappened();
+            A.CallTo(() => contabilidad.ContabilizarDiario(A<NVEntities>._, A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void SinTramitarNoHayReembolsoContabilizado_SoloPendienteYEnCurso()
+        {
+            Assert.IsTrue(TramitacionEnviosService.SinTramitarNoHayReembolsoContabilizado((short)Constantes.Agencias.ESTADO_PENDIENTE));
+            Assert.IsTrue(TramitacionEnviosService.SinTramitarNoHayReembolsoContabilizado((short)Constantes.Agencias.ESTADO_EN_CURSO));
+            Assert.IsFalse(TramitacionEnviosService.SinTramitarNoHayReembolsoContabilizado(Constantes.Agencias.ESTADO_TRAMITADO));
+            Assert.IsFalse(TramitacionEnviosService.SinTramitarNoHayReembolsoContabilizado(Constantes.Agencias.ESTADO_ENTREGADO));
+            Assert.IsFalse(TramitacionEnviosService.SinTramitarNoHayReembolsoContabilizado(Constantes.Agencias.ESTADO_INCIDENTADO));
+            Assert.IsFalse(TramitacionEnviosService.SinTramitarNoHayReembolsoContabilizado(Constantes.Agencias.ESTADO_DEVUELTO));
+            Assert.IsFalse(TramitacionEnviosService.SinTramitarNoHayReembolsoContabilizado(Constantes.Agencias.ESTADO_CERRADO_A_MANO));
         }
 
         // ===== Elección del movimiento a liquidar =====

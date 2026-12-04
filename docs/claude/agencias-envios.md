@@ -187,3 +187,18 @@ nuevos siempre `{ Message, Codigo }` (`CodigosCircuitoDevoluciones`). Código: `
   lleva alguno de sus pickings; sin dato, si no está terminado (entregado 2 o cerrado a mano 5: lo terminado no puede contener lo que sigue en el
   almacén). Lo mismo filtra las etiquetas a anular y los envíos del reparto propio a los que se mueve el día. La usan el PUT del pedido (por línea)
   y AvisarLogisticaAplazamiento. Caso 930358: el 250999 entregado (picking 100095) ya no bloquea aplazar el 100114.
+
+### Cambiar el reembolso de un envío sin tramitar no contabiliza nada (envío 251932, 04/12/26)
+
+- El caso: envío 251932 de CTT (pedido 932456, cliente 42171), en curso (Estado 0) con la etiqueta ya registrada en CTT. Alfredo pasó el
+  reembolso de 645,06 a 0 con «cambio confirmado por la agencia por teléfono» (#725) y 30 s después lo tramitó. La modificación metió un
+  «Deshago Reembolso 932456 a CTT» de 645,06 (cliente al Debe, 55500092 al Haber) de algo que nunca se había contabilizado: descuadre en la
+  55500092 («Aviso descuadre en Agencia») que Administración quitó a mano.
+- LA REGLA (`TramitacionEnviosService.SinTramitarNoHayReembolsoContabilizado`, el único punto, al principio de
+  `ContabilizarModificacionReembolsoAsync`): si el envío estaba pendiente o en curso (Estado < `ESTADO_TRAMITADO`) ANTES del cambio, no hay
+  nada que deshacer ni rehacer, porque el reembolso se contabiliza (o se difiere, #742) al tramitar con el importe que tenga entonces. Se
+  guardan igual el campo, la historia y Modificaciones; solo no hay apuntes. Se mira el estado anterior, no el que trae la petición: «Modificar
+  datos» (`ModificarDatosAsync`) lo toma antes de `AplicarCambios` y el PUT con cambio confirmado pasa `registrado.Estado`
+  (`GuardarCambioConfirmadoPorAgenciaAsync(…, estadoAnterior, …)`).
+- Tramitado, entregado (#809), incidentado, devuelto (sugerencia 544) o cerrado a mano: como antes (Deshago/Rehago, o nada si hay fila
+  diferida sin contabilizar de #742; nada en la 14).

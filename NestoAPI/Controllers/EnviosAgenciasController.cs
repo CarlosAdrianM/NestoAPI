@@ -1190,7 +1190,7 @@ namespace NestoAPI.Controllers
                     // Confirmado con la agencia: se guarda y queda marcado (historia + Modificaciones, y el reembolso contabilizado).
                     string usuario = UsuarioAuditoriaHelper.ParaAuditoria(UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"));
                     ITramitacionEnviosService servicio = tramitacionEnviosService ?? new TramitacionEnviosService(db);
-                    _ = await servicio.GuardarCambioConfirmadoPorAgenciaAsync(id, cambiosQueViajaron, registrado.Reembolso, enviosAgencia.Reembolso,
+                    _ = await servicio.GuardarCambioConfirmadoPorAgenciaAsync(id, cambiosQueViajaron, registrado.Estado, registrado.Reembolso, enviosAgencia.Reembolso,
                         confirmacionAgencia.Trim(), usuario, async () =>
                         {
                             MarcarEnvioModificado(enviosAgencia);

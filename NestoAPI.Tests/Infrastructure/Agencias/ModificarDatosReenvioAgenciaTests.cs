@@ -338,6 +338,25 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         }
 
         [TestMethod]
+        public async Task CttEnCursoSinTramitar_CambiaReembolso_ReenviaYGuardaSinContabilizar()
+        {
+            // Regresión 04/12/26 (envío 251932 de CTT): sin tramitar no hay nada contabilizado del reembolso; se contabiliza al
+            // tramitar con el importe que tenga entonces. Cambiarlo no deshace ni rehace nada.
+            EnviosAgencia envio = Envio(Constantes.Agencias.AGENCIA_CTT, (short)Constantes.Agencias.ESTADO_EN_CURSO, ALBARAN_CTT, "CTT", reembolso: 645.06M);
+            CttAcepta();
+            ModificarDatosEnvioDTO datos = SinCambios(envio);
+            datos.Reembolso = 0M;
+
+            ResultadoModificacionEnvio resultado = await servicio.ModificarDatosAsync(envio.Numero, datos, USUARIO);
+
+            Assert.AreEqual(0M, envio.Reembolso);
+            Assert.AreEqual(0, resultado.Asiento);
+            Assert.AreEqual("Reembolso", historiaGuardada.First().Campo);
+            A.CallTo(() => contabilidad.CrearLineas(A<NVEntities>.Ignored, A<List<PreContabilidad>>.Ignored)).MustNotHaveHappened();
+            A.CallTo(() => procedimientos.DesliquidarAsync(A<NVEntities>.Ignored, A<string>.Ignored, A<int>.Ignored)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
         public async Task GlsSinCerrar_CambiaRetorno_LibreConAvisoDelCierre()
         {
             EnviosAgencia envio = EnvioGls(Constantes.Agencias.ESTADO_EN_CURSO);

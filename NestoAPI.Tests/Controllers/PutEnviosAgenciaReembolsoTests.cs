@@ -347,11 +347,12 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
-        public async Task Confirmado_CambioDeReembolso_ContabilizaComoModificarDatos()
+        public async Task Confirmado_CambioDeReembolsoDeUnTramitadoSinFilaDiferida_ContabilizaComoModificarDatos()
         {
-            _ = Registrado(reembolso: 500M);
+            // Tramitado sin fila de #742: su reembolso se contabilizó al tramitar, así que se deshace y se rehace.
+            _ = Registrado(reembolso: 500M, estado: Constantes.Agencias.ESTADO_TRAMITADO);
 
-            IHttpActionResult resultado = await controller.PutEnviosAgencia(249990, Envio(reembolso: 0M),
+            IHttpActionResult resultado = await controller.PutEnviosAgencia(249990, Envio(reembolso: 0M, estado: Constantes.Agencias.ESTADO_TRAMITADO),
                 confirmadoConLaAgencia: true, confirmacionAgencia: CONFIRMACION);
 
             Assert.IsNotInstanceOfType(resultado, typeof(ResponseMessageResult));
@@ -363,6 +364,28 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(500M, apuntes[0].Debe);
             Assert.AreEqual("_Reembolso", apuntes[0].Diario);
             A.CallTo(() => contabilidad.ContabilizarDiario(db, "1", "_Reembolso", A<string>.Ignored)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Confirmado_CambioDeReembolsoDeUnEnCursoConEtiquetaViva_GuardaYMarcaSinContabilizar()
+        {
+            // Regresión 04/12/26 (envío 251932 de CTT, pedido 932456): en curso con la etiqueta registrada en CTT y sin tramitar,
+            // Alfredo lo pasa de 645,06 a 0 con la confirmación de la agencia. Sin tramitar no había nada contabilizado: se apuntó un
+            // «Deshago» de 645,06 que descuadró la 55500092. Se guarda y queda marcado igual, pero sin un solo apunte.
+            _ = Registrado(reembolso: 645.06M);
+
+            IHttpActionResult resultado = await controller.PutEnviosAgencia(249990, Envio(reembolso: 0M),
+                confirmadoConLaAgencia: true, confirmacionAgencia: CONFIRMACION);
+
+            Assert.IsNotInstanceOfType(resultado, typeof(ResponseMessageResult));
+            Assert.IsNotInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
+            Assert.AreEqual(0M, controller.Marcados.Single().Reembolso, "el reembolso se guarda");
+            Assert.AreEqual("Reembolso", historia.Single().Campo);
+            StringAssert.StartsWith(historia.Single().ValorAnterior, "645,06");
+            StringAssert.Contains(modificaciones.Single().Nuevo, CONFIRMACION);
+            Assert.IsNull(apuntes, "sin tramitar no hay nada que deshacer");
+            A.CallTo(() => contabilidad.CrearLineas(A<NVEntities>._, A<List<PreContabilidad>>._)).MustNotHaveHappened();
+            A.CallTo(() => contabilidad.ContabilizarDiario(A<NVEntities>._, A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
