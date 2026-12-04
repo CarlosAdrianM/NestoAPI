@@ -65,7 +65,15 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         /// <summary>Días de candidatura [Desde, Hasta).</summary>
         public DateTime Desde { get; set; }
         public DateTime Hasta { get; set; }
+        /// <summary>Días entre encuestas si contestó la última (Calidad.EncuestasDiasEntre o el de la petición).</summary>
         public int DiasEntre { get; set; }
+        /// <summary>Días entre encuestas si NO contestó la última (Calidad.EncuestasDiasEntreSinRespuesta o el de la petición). En la
+        /// simulación nadie contesta, así que es el que manda.</summary>
+        public int DiasEntreSinRespuesta { get; set; }
+        /// <summary>Tope de encuestas al día (Calidad.EncuestasTopeDiario).</summary>
+        public int TopeDiario { get; set; }
+        /// <summary>Encuestas que se quedaron fuera por el tope diario.</summary>
+        public int FueraPorTopeDiario { get; set; }
         public int Dias { get; set; }
         public int Candidatas { get; set; }
         public int Encuestas { get; set; }
@@ -96,6 +104,8 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
     public class FilaComparacionEncuestasDTO
     {
         public int DiasEntre { get; set; }
+        public int DiasEntreSinRespuesta { get; set; }
+        public int FueraPorTopeDiario { get; set; }
         public int Encuestas { get; set; }
         public decimal MediaPorDia { get; set; }
         public int MaximoPorDia { get; set; }
@@ -114,6 +124,7 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         public DateTime Desde { get; set; }
         public DateTime Hasta { get; set; }
         public int Candidatas { get; set; }
+        public int TopeDiario { get; set; }
         public List<FilaComparacionEncuestasDTO> Comparacion { get; set; } = new List<FilaComparacionEncuestasDTO>();
         public List<SimulacionEncuestasDTO> Simulaciones { get; set; } = new List<SimulacionEncuestasDTO>();
         public string Aviso { get; set; }
@@ -130,9 +141,13 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
 
     public interface IServicioEncuestas
     {
-        /// <summary>Con <paramref name="diasEntre"/> null, el del parámetro (60 sin fila).</summary>
-        SimulacionEncuestasDTO Simular(string empresa, DateTime desde, DateTime hasta, int? diasEntre);
-        ComparacionSimulacionEncuestasDTO Comparar(string empresa, DateTime desde, DateTime hasta, IReadOnlyList<int> intervalos);
+        /// <summary>
+        /// Con <paramref name="diasEntre"/> null, el del parámetro (60 sin fila); con <paramref name="diasEntreSinRespuesta"/> null, el del
+        /// parámetro (30 sin fila). El tope diario, siempre el del parámetro.
+        /// </summary>
+        SimulacionEncuestasDTO Simular(string empresa, DateTime desde, DateTime hasta, int? diasEntre, int? diasEntreSinRespuesta);
+        /// <summary><paramref name="intervalos"/> son de contestada; el sin respuesta es el mismo para todos (nunca mayor que cada uno).</summary>
+        ComparacionSimulacionEncuestasDTO Comparar(string empresa, DateTime desde, DateTime hasta, IReadOnlyList<int> intervalos, int? diasEntreSinRespuesta);
         SimulacionEncuestasDTO Sombra(string empresa, int dias);
         /// <summary>Lo guardado en sombra con día en [desde, hasta) (el correo semanal: la semana cerrada).</summary>
         SimulacionEncuestasDTO SombraEntre(string empresa, DateTime desde, DateTime hasta);
@@ -156,7 +171,7 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         public const string MENSAJE_SIN_TABLAS = "Faltan las tablas de las encuestas (Scripts/Issue914e_CalidadEncuestas.sql): todavía no se ha guardado nada en sombra.";
         public static readonly TimeSpan DURACION_CACHE = TimeSpan.FromMinutes(30);
         public const int TOP_CLIENTES_TOPE = 20;
-        /// <summary>Cuánto historial se lee para decidir (el intervalo como mucho es de un año; con margen para las ignoradas y los 12 meses del tema).</summary>
+        /// <summary>Cuánto historial se lee para decidir (los 12 meses del tema repetido y la racha de enviadas sin contestar del freno, con margen).</summary>
         public const int DIAS_HISTORIAL = 800;
         private const string PREFIJO = "[Encuestas #914]";
 
@@ -193,6 +208,32 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
 
         /// <summary>El intervalo del parámetro Calidad.EncuestasDiasEntre (60 sin fila; con suelo de 30 y techo de 180).</summary>
         public int DiasEntreDelParametro(out string aviso) => ParametrosEncuestas.DiasEntreDesdeParametro(Parametro(ParametrosEncuestas.DIAS_ENTRE), out aviso);
+
+        /// <summary>El intervalo sin respuesta del parámetro Calidad.EncuestasDiasEntreSinRespuesta (30 sin fila; 14 a <paramref name="diasEntre"/>).</summary>
+        public int DiasEntreSinRespuestaDelParametro(int diasEntre, out string aviso) =>
+            ParametrosEncuestas.DiasEntreSinRespuestaDesdeParametro(Parametro(ParametrosEncuestas.DIAS_ENTRE_SIN_RESPUESTA), GobernadorEncuestas.ConSuelo(diasEntre), out aviso);
+
+        /// <summary>El tope diario del parámetro Calidad.EncuestasTopeDiario (150 sin fila; nunca menos de 70).</summary>
+        public int TopeDiarioDelParametro(out string aviso) => ParametrosEncuestas.TopeDiarioDesdeParametro(Parametro(ParametrosEncuestas.TOPE_DIARIO), out aviso);
+
+        /// <summary>
+        /// El intervalo sin respuesta pedido (o el del parámetro) con sus límites respecto al de contestada; si se ha tenido que bajar al de
+        /// contestada, lo dice en <paramref name="aviso"/>.
+        /// </summary>
+        internal int SinRespuestaParaSimular(int? pedido, int diasEntre, out string aviso)
+        {
+            if (!pedido.HasValue)
+            {
+                return DiasEntreSinRespuestaDelParametro(diasEntre, out aviso);
+            }
+            aviso = null;
+            int dias = GobernadorEncuestas.SinRespuestaConLimites(pedido.Value, diasEntre);
+            if (dias != pedido.Value)
+            {
+                aviso = $"Los días sin respuesta pedidos ({pedido.Value}) se han dejado en {dias} (entre {ParametrosEncuestas.DIAS_ENTRE_SIN_RESPUESTA_MINIMO} y los de quien contesta, {GobernadorEncuestas.ConSuelo(diasEntre)}).";
+            }
+            return dias;
+        }
 
         public ParametrosFuentesEncuesta ParametrosFuentes() => new ParametrosFuentesEncuesta
         {
@@ -248,10 +289,11 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
 
         /// <summary>
         /// Recorre los días [desde, hasta) como si el gobernador se hubiera encendido en <paramref name="desde"/>: historial en memoria que
-        /// empieza vacío; ninguna cuenta como ignorada (en sombra no se manda nada). PURO sobre los datos ya leídos.
+        /// empieza vacío; ninguna se envía ni se contesta (en sombra no se manda nada), así que manda el intervalo sin respuesta y nunca el
+        /// freno: el volumen máximo. Con el tope diario. PURO sobre los datos ya leídos.
         /// </summary>
         public static List<DecisionEncuestaCliente> SimularDias(IEnumerable<CandidataEncuesta> candidatas, ContextoClientesEncuesta contexto,
-            DateTime desde, DateTime hasta, int diasEntre)
+            DateTime desde, DateTime hasta, int diasEntre, int diasEntreSinRespuesta, int topeDiario)
         {
             var historial = new Dictionary<string, List<EncuestaHistorial>>(StringComparer.OrdinalIgnoreCase);
             var todas = new List<DecisionEncuestaCliente>();
@@ -260,7 +302,7 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             {
                 DateTime hoy = dia;
                 List<DecisionEncuestaCliente> decisiones = GobernadorEncuestas.DecidirDia(hoy, porDia[hoy], historial,
-                    cliente => ReglaCanalEncuesta.Situacion(contexto, cliente, hoy), diasEntre);
+                    cliente => ReglaCanalEncuesta.Situacion(contexto, cliente, hoy), diasEntre, diasEntreSinRespuesta, topeDiario);
                 foreach (DecisionEncuestaCliente d in decisiones.Where(d => d.Elegida != null))
                 {
                     if (!historial.TryGetValue(d.Elegida.Cliente, out List<EncuestaHistorial> suyo))
@@ -268,63 +310,90 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
                         suyo = new List<EncuestaHistorial>();
                         historial[d.Elegida.Cliente] = suyo;
                     }
-                    suyo.Add(new EncuestaHistorial { Cliente = d.Elegida.Cliente, Dia = hoy, Tema = d.Elegida.Tema, ClaveTema = d.Elegida.ClaveTema, Ignorada = false });
+                    suyo.Add(new EncuestaHistorial
+                    {
+                        Cliente = d.Elegida.Cliente,
+                        Dia = hoy,
+                        Tema = d.Elegida.Tema,
+                        ClaveTema = d.Elegida.ClaveTema,
+                        Enviada = false,
+                        Contestada = false
+                    });
                 }
                 todas.AddRange(decisiones);
             }
             return todas;
         }
 
-        public SimulacionEncuestasDTO Simular(string empresa, DateTime desde, DateTime hasta, int? diasEntre)
+        public SimulacionEncuestasDTO Simular(string empresa, DateTime desde, DateTime hasta, int? diasEntre, int? diasEntreSinRespuesta)
         {
-            string avisoParametro = null;
-            int dias = diasEntre.HasValue ? GobernadorEncuestas.ConSuelo(diasEntre.Value) : DiasEntreDelParametro(out avisoParametro);
+            var avisos = new List<string>();
+            string aviso = null;
+            int dias = diasEntre.HasValue ? GobernadorEncuestas.ConSuelo(diasEntre.Value) : DiasEntreDelParametro(out aviso);
+            avisos.Add(aviso);
+            int sinRespuesta = SinRespuestaParaSimular(diasEntreSinRespuesta, dias, out aviso);
+            avisos.Add(aviso);
+            int tope = TopeDiarioDelParametro(out aviso);
+            avisos.Add(aviso);
             DatosSimulacionEncuestas datos = Datos(empresa, desde, hasta);
-            return SimularConDatos(datos, empresa, desde, hasta, dias, avisoParametro, ahora());
+            return SimularConDatos(datos, empresa, desde, hasta, dias, sinRespuesta, tope, avisos, ahora());
         }
 
-        public ComparacionSimulacionEncuestasDTO Comparar(string empresa, DateTime desde, DateTime hasta, IReadOnlyList<int> intervalos)
+        public ComparacionSimulacionEncuestasDTO Comparar(string empresa, DateTime desde, DateTime hasta, IReadOnlyList<int> intervalos, int? diasEntreSinRespuesta)
         {
             DatosSimulacionEncuestas datos = Datos(empresa, desde, hasta);
             DateTime calculado = ahora();
+            int tope = TopeDiarioDelParametro(out string avisoTope);
             var resultado = new ComparacionSimulacionEncuestasDTO
             {
                 Empresa = empresa,
                 Desde = desde.Date,
                 Hasta = hasta.Date,
                 Candidatas = datos.Candidatas.Count,
-                Aviso = Aviso(datos.Avisos),
+                TopeDiario = tope,
                 CalculadoEl = calculado
             };
+            var avisos = new List<string> { avisoTope };
+            avisos.AddRange(datos.Avisos);
             foreach (int intervalo in (intervalos ?? new List<int>()).Select(GobernadorEncuestas.ConSuelo).Distinct().OrderBy(i => i))
             {
-                SimulacionEncuestasDTO simulacion = SimularConDatos(datos, empresa, desde, hasta, intervalo, null, calculado);
+                int sinRespuesta = SinRespuestaParaSimular(diasEntreSinRespuesta, intervalo, out string avisoSinRespuesta);
+                avisos.Add(avisoSinRespuesta);
+                SimulacionEncuestasDTO simulacion = SimularConDatos(datos, empresa, desde, hasta, intervalo, sinRespuesta, tope, null, calculado);
                 resultado.Simulaciones.Add(simulacion);
                 resultado.Comparacion.Add(Fila(simulacion));
             }
+            avisos.Add(AVISO_NADIE_CONTESTA);
+            resultado.Aviso = Aviso(avisos);
             return resultado;
         }
 
+        internal const string AVISO_NADIE_CONTESTA = "En la simulación nadie contesta (no se envía nada): a todos se les aplica el intervalo sin respuesta, así que " +
+            "el de quien contesta no cambia el resultado y sale el volumen máximo.";
+
         internal static SimulacionEncuestasDTO SimularConDatos(DatosSimulacionEncuestas datos, string empresa, DateTime desde, DateTime hasta,
-            int diasEntre, string avisoParametro, DateTime calculado)
+            int diasEntre, int diasEntreSinRespuesta, int topeDiario, IEnumerable<string> avisosParametros, DateTime calculado)
         {
-            List<DecisionEncuestaCliente> decisiones = SimularDias(datos.Candidatas, datos.Contexto, desde, hasta, diasEntre);
-            var avisos = new List<string>(datos.Avisos);
-            if (avisoParametro != null)
-            {
-                avisos.Insert(0, avisoParametro);
-            }
+            List<DecisionEncuestaCliente> decisiones = SimularDias(datos.Candidatas, datos.Contexto, desde, hasta, diasEntre, diasEntreSinRespuesta, topeDiario);
+            var avisos = new List<string>(avisosParametros ?? Enumerable.Empty<string>());
+            avisos.AddRange(datos.Avisos);
             avisos.Add("Simulación: el canal, las bajas y los impagos son los de HOY (no hay foto de cómo estaban cada día); un impagado ya cobrado no se ve.");
-            return Resumir(empresa, desde, hasta, GobernadorEncuestas.ConSuelo(diasEntre),
+            avisos.Add(AVISO_NADIE_CONTESTA);
+            SimulacionEncuestasDTO resumen = Resumir(empresa, desde, hasta, GobernadorEncuestas.ConSuelo(diasEntre),
                 datos.Candidatas,
                 decisiones.Where(d => d.Elegida != null).Select(d => d.Elegida).ToList(),
                 decisiones.SelectMany(d => d.Descartes).ToList(),
                 null, avisos, calculado);
+            resumen.DiasEntreSinRespuesta = diasEntreSinRespuesta;
+            resumen.TopeDiario = topeDiario;
+            return resumen;
         }
 
         internal static FilaComparacionEncuestasDTO Fila(SimulacionEncuestasDTO s) => new FilaComparacionEncuestasDTO
         {
             DiasEntre = s.DiasEntre,
+            DiasEntreSinRespuesta = s.DiasEntreSinRespuesta,
+            FueraPorTopeDiario = s.FueraPorTopeDiario,
             Encuestas = s.Encuestas,
             MediaPorDia = s.MediaPorDia,
             MaximoPorDia = s.MaximoPorDia,
@@ -365,9 +434,13 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             {
                 avisos.Add($"El job en sombra está apagado (ParametrosUsuario «(defecto)» {ParametrosEncuestas.SOMBRA} distinto de «1»).");
             }
-            SimulacionEncuestasDTO resumen = Resumir(empresa, desde, hasta, sombra.UltimoIntervalo ?? DiasEntreDelParametro(out _), candidatas, sombra.Encuestas,
+            int diasEntre = sombra.UltimoIntervalo ?? DiasEntreDelParametro(out _);
+            SimulacionEncuestasDTO resumen = Resumir(empresa, desde, hasta, diasEntre, candidatas, sombra.Encuestas,
                 sombra.Descartes, sombra.CandidatasPorDia, avisos, ahora());
             resumen.DiasProcesados = sombra.CandidatasPorDia?.Count ?? 0;
+            // No se guardan por día: los de HOY en los parámetros (lo guardado por encuesta, IntervaloDias, es el aplicado de verdad).
+            resumen.DiasEntreSinRespuesta = DiasEntreSinRespuestaDelParametro(diasEntre, out _);
+            resumen.TopeDiario = TopeDiarioDelParametro(out _);
             return resumen;
         }
 
@@ -415,6 +488,7 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
                 ClientesEncuestados = porCliente.Count,
                 MaximoEncuestasMismoCliente = porCliente.Select(g => g.Count()).DefaultIfEmpty(0).Max(),
                 PerdidasPorTope = porTope.Count,
+                FueraPorTopeDiario = descartes.Count(d => d.Value == MotivoDescarteEncuesta.TopeDiario),
                 PorDia = porDia,
                 CalculadoEl = calculado
             };
@@ -498,17 +572,18 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
                     return null;
                 }
                 int diasEntre = DiasEntreDelParametro(out string aviso);
-                if (aviso != null)
-                {
-                    registrarError(new Exception($"{PREFIJO} {aviso}"));
-                }
+                AvisarParametro(aviso);
+                int diasEntreSinRespuesta = DiasEntreSinRespuestaDelParametro(diasEntre, out aviso);
+                AvisarParametro(aviso);
+                int topeDiario = TopeDiarioDelParametro(out aviso);
+                AvisarParametro(aviso);
                 DatosSimulacionEncuestas datos = Preparar(l, empresa, dia, dia.AddDays(1), ParametrosFuentes());
-                Dictionary<string, List<EncuestaHistorial>> historial = l.LeerHistorial(empresa, dia.AddDays(-DIAS_HISTORIAL), dia)
+                Dictionary<string, List<EncuestaHistorial>> historial = l.LeerHistorial(empresa, dia.AddDays(-DIAS_HISTORIAL))
                     .Where(h => h.Dia.Date < dia)
                     .GroupBy(h => h.Cliente, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
                 List<DecisionEncuestaCliente> decisiones = GobernadorEncuestas.DecidirDia(dia, datos.Candidatas, historial,
-                    cliente => ReglaCanalEncuesta.Situacion(datos.Contexto, cliente, dia), diasEntre);
+                    cliente => ReglaCanalEncuesta.Situacion(datos.Contexto, cliente, dia), diasEntre, diasEntreSinRespuesta, topeDiario);
                 l.GuardarDia(empresa, dia, datos.Candidatas.Count, GobernadorEncuestas.ConSuelo(diasEntre), decisiones);
                 return decisiones.Count(d => d.Elegida != null);
             }
@@ -516,6 +591,14 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             {
                 registrarError(new Exception($"{PREFIJO} No se han podido decidir las encuestas en sombra del {dia:dd/MM/yyyy}: {ex.Message}", ex));
                 return null;
+            }
+        }
+
+        private void AvisarParametro(string aviso)
+        {
+            if (aviso != null)
+            {
+                registrarError(new Exception($"{PREFIJO} {aviso}"));
             }
         }
 

@@ -28,19 +28,28 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
                 FechaEvento = evento ?? HOY.AddDays(-2)
             };
 
-        private static EncuestaHistorial Historial(int haceDias, TemaEncuesta tema, string vendedor = null, bool ignorada = false) => new EncuestaHistorial
-        {
-            Cliente = "1000",
-            Dia = HOY.AddDays(-haceDias),
-            Tema = tema,
-            ClaveTema = CandidataEncuesta.ClaveDeTema(tema, vendedor),
-            Ignorada = ignorada
-        };
+        /// <summary>Por defecto, contestada (para que los tests de tema y prioridad no dependan del intervalo sin respuesta).</summary>
+        private static EncuestaHistorial Historial(int haceDias, TemaEncuesta tema, string vendedor = null, bool enviada = true, bool contestada = true,
+            string cliente = "1000") => new EncuestaHistorial
+            {
+                Cliente = cliente,
+                Dia = HOY.AddDays(-haceDias),
+                Tema = tema,
+                ClaveTema = CandidataEncuesta.ClaveDeTema(tema, vendedor),
+                Enviada = enviada,
+                Contestada = contestada
+            };
+
+        private static EncuestaHistorial SinContestar(int haceDias, TemaEncuesta tema = TemaEncuesta.PreparacionEntrega) =>
+            Historial(haceDias, tema, enviada: true, contestada: false);
+
+        private static EncuestaHistorial Sombra(int haceDias, TemaEncuesta tema = TemaEncuesta.PreparacionEntrega) =>
+            Historial(haceDias, tema, enviada: false, contestada: false);
 
         private static DecisionEncuestaCliente Decidir(IEnumerable<EncuestaHistorial> historial, int diasEntre = 60,
             SituacionClienteEncuesta situacion = null, params CandidataEncuesta[] candidatas)
             => GobernadorEncuestas.Decidir(HOY, (historial ?? Enumerable.Empty<EncuestaHistorial>()).ToList(), situacion ?? new SituacionClienteEncuesta(),
-                candidatas, diasEntre);
+                candidatas, diasEntre, 30);
 
         private static MotivoDescarteEncuesta MotivoDe(DecisionEncuestaCliente d) => d.Descartes.Single().Value;
 
@@ -113,60 +122,141 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             StringAssert.Contains(aviso, "mínimo de 30");
         }
 
+        // ------------------------------------------------------------ intervalo según si contestó (Carlos 04/12/26)
+
         [TestMethod]
-        public void Intervalo_UnaIgnorada_NoDuplica()
+        public void Intervalo_SinHistorial_ElDeContestada()
         {
-            Assert.AreEqual(60, GobernadorEncuestas.Intervalo(new[] { Historial(70, TemaEncuesta.Vendedor, ignorada: true) }, 60));
+            Assert.AreEqual(60, GobernadorEncuestas.Intervalo(null, 60, 30));
         }
 
         [TestMethod]
-        public void Intervalo_DosUltimasIgnoradas_Duplica()
+        public void Intervalo_UltimaContestada_60()
         {
-            var historial = new[] { Historial(70, TemaEncuesta.Vendedor, ignorada: true), Historial(140, TemaEncuesta.PreparacionEntrega, ignorada: true) };
-
-            Assert.AreEqual(120, GobernadorEncuestas.Intervalo(historial, 60));
+            Assert.AreEqual(60, GobernadorEncuestas.Intervalo(new[] { Historial(70, TemaEncuesta.Vendedor) }, 60, 30));
         }
 
         [TestMethod]
-        public void Intervalo_TresIgnoradas_VuelveADuplicar()
+        public void Intervalo_UltimaSinContestar_30()
         {
-            var historial = new[]
-            {
-                Historial(70, TemaEncuesta.Vendedor, ignorada: true), Historial(140, TemaEncuesta.PreparacionEntrega, ignorada: true),
-                Historial(210, TemaEncuesta.AdministracionCobro, ignorada: true)
-            };
-
-            Assert.AreEqual(240, GobernadorEncuestas.Intervalo(historial, 60));
+            Assert.AreEqual(30, GobernadorEncuestas.Intervalo(new[] { SinContestar(70) }, 60, 30));
         }
 
         [TestMethod]
-        public void Intervalo_MuchasIgnoradas_ConTopeDeUnAno()
+        public void Intervalo_UltimaContestada_AunqueAntesNoContestase()
         {
-            List<EncuestaHistorial> historial = Enumerable.Range(1, 8).Select(i => Historial(i * 70, TemaEncuesta.Vendedor, ignorada: true)).ToList();
+            var historial = new[] { Historial(70, TemaEncuesta.Vendedor), SinContestar(140), SinContestar(210), SinContestar(280), SinContestar(350) };
 
-            Assert.AreEqual(GobernadorEncuestas.INTERVALO_MAXIMO_DIAS, GobernadorEncuestas.Intervalo(historial, 60));
+            Assert.AreEqual(60, GobernadorEncuestas.Intervalo(historial, 60, 30));
         }
 
         [TestMethod]
-        public void Intervalo_LaUltimaContestada_NoDuplicaAunqueAntesIgnorase()
+        public void Intervalo_UltimaDeSombra_CuentaComoSinContestar()
         {
-            var historial = new[]
-            {
-                Historial(70, TemaEncuesta.Vendedor, ignorada: false), Historial(140, TemaEncuesta.PreparacionEntrega, ignorada: true),
-                Historial(210, TemaEncuesta.AdministracionCobro, ignorada: true)
-            };
-
-            Assert.AreEqual(60, GobernadorEncuestas.Intervalo(historial, 60));
+            Assert.AreEqual(30, GobernadorEncuestas.Intervalo(new[] { Sombra(40) }, 60, 30));
         }
 
         [TestMethod]
-        public void Intervalo_DuplicaElQueToque_ConTreintaSon60()
+        public void Intervalo_TresSinContestar_SigueEn30()
         {
-            var historial = new[] { Historial(40, TemaEncuesta.Vendedor, ignorada: true), Historial(80, TemaEncuesta.PreparacionEntrega, ignorada: true) };
+            Assert.AreEqual(30, GobernadorEncuestas.Intervalo(new[] { SinContestar(30), SinContestar(60), SinContestar(90) }, 60, 30));
+        }
 
-            Assert.AreEqual(60, GobernadorEncuestas.Intervalo(historial, 30));
-            DecisionEncuestaCliente d = Decidir(historial, 30, null, Candidata(TemaEncuesta.AdministracionCobro));
+        [TestMethod]
+        public void Intervalo_CuatroEnviadasSeguidasSinContestar_Freno90()
+        {
+            var historial = new[] { SinContestar(30), SinContestar(60), SinContestar(90), SinContestar(120) };
+
+            Assert.AreEqual(GobernadorEncuestas.INTERVALO_FRENO_DIAS, GobernadorEncuestas.Intervalo(historial, 60, 30));
+            Assert.AreEqual(90, GobernadorEncuestas.INTERVALO_FRENO_DIAS);
+            Assert.AreEqual(4, GobernadorEncuestas.SIN_CONTESTAR_PARA_FRENO);
+        }
+
+        [TestMethod]
+        public void Intervalo_LasDeSombraNoCuentanParaElFreno_NiCortanLaRacha()
+        {
+            var soloSombra = Enumerable.Range(1, 8).Select(i => Sombra(i * 30)).ToList();
+            var mezcla = new[] { Sombra(30), SinContestar(60), Sombra(90), SinContestar(120), SinContestar(150), SinContestar(180) };
+            var tresYSombra = new[] { Sombra(30), SinContestar(60), Sombra(90), SinContestar(120), SinContestar(150) };
+
+            Assert.AreEqual(30, GobernadorEncuestas.Intervalo(soloSombra, 60, 30), "En sombra nunca hay freno: la simulación da el volumen máximo");
+            Assert.AreEqual(90, GobernadorEncuestas.Intervalo(mezcla, 60, 30));
+            Assert.AreEqual(30, GobernadorEncuestas.Intervalo(tresYSombra, 60, 30));
+        }
+
+        [TestMethod]
+        public void Intervalo_UnaContestadaCortaLaRachaDelFreno()
+        {
+            var historial = new[] { SinContestar(30), SinContestar(60), SinContestar(90), Historial(120, TemaEncuesta.Vendedor), SinContestar(150) };
+
+            Assert.AreEqual(30, GobernadorEncuestas.Intervalo(historial, 60, 30));
+        }
+
+        [TestMethod]
+        public void Intervalo_FrenoNuncaPorDebajoDelDeContestada()
+        {
+            var historial = new[] { SinContestar(30), SinContestar(60), SinContestar(90), SinContestar(120) };
+
+            Assert.AreEqual(120, GobernadorEncuestas.Intervalo(historial, 120, 30));
+        }
+
+        [DataTestMethod]
+        [DataRow(30, 60, 30)]
+        [DataRow(10, 60, 14)]
+        [DataRow(90, 60, 60)]
+        [DataRow(45, 20, 30)]
+        public void SinRespuestaConLimites_SueloDe14YNuncaMasQueElDeContestada(int sinRespuesta, int contestada, int esperado)
+        {
+            Assert.AreEqual(esperado, GobernadorEncuestas.SinRespuestaConLimites(sinRespuesta, contestada));
+        }
+
+        [TestMethod]
+        public void Decidir_SinContestarHace30Dias_YaSePuede_YElIntervaloAplicadoSeGuarda()
+        {
+            DecisionEncuestaCliente d = Decidir(new[] { SinContestar(30, TemaEncuesta.Vendedor) }, 60, null, Candidata(TemaEncuesta.AdministracionCobro));
+
+            Assert.IsNotNull(d.Elegida);
+            Assert.AreEqual(30, d.IntervaloDias);
+        }
+
+        [TestMethod]
+        public void Decidir_SinContestarHace29Dias_TopeEntreEncuestas()
+        {
+            DecisionEncuestaCliente d = Decidir(new[] { SinContestar(29, TemaEncuesta.Vendedor) }, 60, null, Candidata(TemaEncuesta.AdministracionCobro));
+
             Assert.AreEqual(MotivoDescarteEncuesta.TopeEntreEncuestas, MotivoDe(d));
+        }
+
+        [DataTestMethod]
+        [DataRow(null, 60, 30, false)]
+        [DataRow("", 60, 30, false)]
+        [DataRow("21", 60, 21, false)]
+        [DataRow("14", 60, 14, false)]
+        [DataRow("13", 60, 14, true)]
+        [DataRow("90", 60, 60, true)]
+        [DataRow("45", 30, 30, true)]
+        [DataRow("pocos", 60, 30, true)]
+        public void DiasEntreSinRespuestaDesdeParametro_Limites(string valor, int contestada, int esperado, bool conAviso)
+        {
+            int dias = ParametrosEncuestas.DiasEntreSinRespuestaDesdeParametro(valor, contestada, out string aviso);
+
+            Assert.AreEqual(esperado, dias);
+            Assert.AreEqual(conAviso, aviso != null);
+        }
+
+        [DataTestMethod]
+        [DataRow(null, 150, false)]
+        [DataRow("", 150, false)]
+        [DataRow("70", 70, false)]
+        [DataRow("200", 200, false)]
+        [DataRow("69", 70, true)]
+        [DataRow("muchas", 150, true)]
+        public void TopeDiarioDesdeParametro_Limites(string valor, int esperado, bool conAviso)
+        {
+            int tope = ParametrosEncuestas.TopeDiarioDesdeParametro(valor, out string aviso);
+
+            Assert.AreEqual(esperado, tope);
+            Assert.AreEqual(conAviso, aviso != null);
         }
 
         [TestMethod]
@@ -319,20 +409,90 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
 
             List<DecisionEncuestaCliente> d = GobernadorEncuestas.DecidirDia(HOY,
                 new[] { Candidata(TemaEncuesta.PreparacionEntrega, cliente: "1000"), Candidata(TemaEncuesta.PreparacionEntrega, cliente: "2000") },
-                historial, _ => new SituacionClienteEncuesta(), 60);
+                historial, _ => new SituacionClienteEncuesta(), 60, 30, 150);
 
             Assert.AreEqual(2, d.Count);
             Assert.AreEqual(1, d.Count(x => x.Elegida != null));
             Assert.AreEqual("2000", d.Single(x => x.Elegida != null).Elegida.Cliente);
         }
 
+        // ------------------------------------------------------------ tope diario (Carlos 04/12/26)
+
+        private static List<DecisionEncuestaCliente> DiaConClientes(int clientes, int tope, Func<int, CandidataEncuesta> candidata,
+            IReadOnlyDictionary<string, List<EncuestaHistorial>> historial = null) =>
+            GobernadorEncuestas.DecidirDia(HOY, Enumerable.Range(1, clientes).Select(candidata).ToList(), historial,
+                _ => new SituacionClienteEncuesta(), 60, 30, tope);
+
         [TestMethod]
-        public void Ignorada_SoloSiSeEnvioYPasan14DiasSinRespuesta()
+        public void TopeDiario_PorDebajo_NoQuitaNada()
         {
-            Assert.IsFalse(ReglaEncuestaIgnorada.EsIgnorada(null, null, HOY), "En sombra no se envía: nunca ignorada");
-            Assert.IsFalse(ReglaEncuestaIgnorada.EsIgnorada(HOY.AddDays(-13), null, HOY));
-            Assert.IsTrue(ReglaEncuestaIgnorada.EsIgnorada(HOY.AddDays(-14), null, HOY));
-            Assert.IsFalse(ReglaEncuestaIgnorada.EsIgnorada(HOY.AddDays(-30), HOY.AddDays(-29), HOY));
+            List<DecisionEncuestaCliente> d = DiaConClientes(70, 70, i => Candidata(TemaEncuesta.PreparacionEntrega, cliente: (1000 + i).ToString()));
+
+            Assert.AreEqual(70, d.Count(x => x.Elegida != null));
+            Assert.IsFalse(d.SelectMany(x => x.Descartes).Any());
+        }
+
+        [TestMethod]
+        public void TopeDiario_PorEncima_SeQuedanLasDeMasPrioridad_YLasDemasConSuMotivo()
+        {
+            // Los 5 primeros, problema resuelto; los 70 siguientes, primera vez; los 25 últimos, otra.
+            List<DecisionEncuestaCliente> d = DiaConClientes(100, 72, i => Candidata(
+                i <= 5 ? TemaEncuesta.ProblemaResuelto : i <= 75 ? TemaEncuesta.AdministracionCobro : TemaEncuesta.PreparacionEntrega,
+                i <= 5 ? ClaseCandidataEncuesta.ProblemaResuelto : i <= 75 ? ClaseCandidataEncuesta.PrimeraVez : ClaseCandidataEncuesta.Otra,
+                cliente: (1000 + i).ToString()));
+
+            List<CandidataEncuesta> elegidas = d.Where(x => x.Elegida != null).Select(x => x.Elegida).ToList();
+            List<KeyValuePair<CandidataEncuesta, MotivoDescarteEncuesta>> fuera = d.SelectMany(x => x.Descartes).ToList();
+            Assert.AreEqual(72, elegidas.Count);
+            Assert.AreEqual(5, elegidas.Count(e => e.Clase == ClaseCandidataEncuesta.ProblemaResuelto));
+            Assert.AreEqual(0, elegidas.Count(e => e.Clase == ClaseCandidataEncuesta.Otra));
+            Assert.AreEqual(28, fuera.Count);
+            Assert.IsTrue(fuera.All(f => f.Value == MotivoDescarteEncuesta.TopeDiario));
+            Assert.AreEqual(25, fuera.Count(f => f.Key.Clase == ClaseCandidataEncuesta.Otra));
+        }
+
+        [TestMethod]
+        public void TopeDiario_AIgualdadDeClase_GanaQuienHaceMasQueNoSeLePreguntaPorEseTema()
+        {
+            var historial = new Dictionary<string, List<EncuestaHistorial>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["1001"] = new List<EncuestaHistorial>
+                {
+                    Historial(400, TemaEncuesta.Vendedor, "PA", cliente: "1001"), Historial(500, TemaEncuesta.PreparacionEntrega, cliente: "1001")
+                },
+                ["1002"] = new List<EncuestaHistorial> { Historial(500, TemaEncuesta.InformacionTecnica, cliente: "1002") }
+            };
+
+            // Tope 1 (por debajo del mínimo del parámetro, pero la regla es pura): el 1002 nunca ha tenido una de entrega; el 1001 hace 500 días.
+            List<DecisionEncuestaCliente> d = DiaConClientes(2, 1, i => Candidata(TemaEncuesta.PreparacionEntrega, cliente: (1000 + i).ToString()), historial);
+
+            Assert.AreEqual("1002", d.Single(x => x.Elegida != null).Elegida.Cliente);
+            Assert.AreEqual("1001", d.Single(x => x.Elegida == null).Descartes.Single().Key.Cliente);
+        }
+
+        [TestMethod]
+        public void TopeDiario_EsDeterminista()
+        {
+            Func<int, CandidataEncuesta> candidata = i => Candidata(TemaEncuesta.PreparacionEntrega, cliente: (1000 + i).ToString());
+
+            string[] a = DiaConClientes(90, 70, candidata).Where(x => x.Elegida != null).Select(x => x.Elegida.Cliente).OrderBy(x => x).ToArray();
+            string[] b = DiaConClientes(90, 70, candidata).Where(x => x.Elegida != null).Select(x => x.Elegida.Cliente).OrderBy(x => x).ToArray();
+
+            CollectionAssert.AreEqual(a, b);
+            Assert.AreEqual("1001", a.First());
+        }
+
+        [TestMethod]
+        public void TopeDiario_Aplicar_DevuelveCuantasQuita()
+        {
+            var decisiones = Enumerable.Range(1, 5).Select(i => new DecisionEncuestaCliente
+            {
+                Elegida = Candidata(TemaEncuesta.PreparacionEntrega, cliente: i.ToString())
+            }).ToList();
+
+            Assert.AreEqual(2, ReglaTopeDiarioEncuestas.Aplicar(decisiones, 3));
+            Assert.AreEqual(3, decisiones.Count(x => x.Elegida != null));
+            Assert.AreEqual(0, ReglaTopeDiarioEncuestas.Aplicar(decisiones, 0), "Tope 0: sin tope");
         }
     }
 }

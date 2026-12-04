@@ -43,12 +43,12 @@ namespace NestoAPI.Controllers
             this.hoyMadrid = hoyMadrid ?? (() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Startup.ZonaHorariaPeninsular()).Date);
         }
 
-        // GET api/Calidad/Encuestas/Simulacion?desde=2026-08-29&hasta=2026-11-27&diasEntre=60&comparar=30,45,60
+        // GET api/Calidad/Encuestas/Simulacion?desde=2026-08-29&hasta=2026-11-27&diasEntre=60&diasEntreSinRespuesta=30&comparar=30,45,60
         [HttpGet]
         [Route("api/Calidad/Encuestas/Simulacion")]
         [ResponseType(typeof(SimulacionEncuestasDTO))]
         public IHttpActionResult GetSimulacion(DateTime? desde = null, DateTime? hasta = null, int? diasEntre = null, string comparar = null,
-            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO, int? diasEntreSinRespuesta = null)
         {
             if (!CalidadPedidoPerfectoController.PuedeVer(User))
             {
@@ -57,6 +57,7 @@ namespace NestoAPI.Controllers
             List<int> intervalos = null;
             string error = Periodo(desde, hasta, hoyMadrid(), out DateTime inicio, out DateTime fin)
                 ?? ValidarDiasEntre(diasEntre)
+                ?? ValidarDiasEntreSinRespuesta(diasEntreSinRespuesta)
                 ?? Intervalos(comparar, out intervalos);
             if (error != null)
             {
@@ -64,8 +65,8 @@ namespace NestoAPI.Controllers
             }
             string emp = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
             return Calcular(() => intervalos == null
-                ? (IHttpActionResult)Ok(servicio().Simular(emp, inicio, fin, diasEntre))
-                : Ok(servicio().Comparar(emp, inicio, fin, intervalos)));
+                ? (IHttpActionResult)Ok(servicio().Simular(emp, inicio, fin, diasEntre, diasEntreSinRespuesta))
+                : Ok(servicio().Comparar(emp, inicio, fin, intervalos, diasEntreSinRespuesta)));
         }
 
         // GET api/Calidad/Encuestas/Sombra?dias=30
@@ -125,6 +126,12 @@ namespace NestoAPI.Controllers
         internal static string ValidarDiasEntre(int? diasEntre) =>
             diasEntre.HasValue && (diasEntre.Value < ParametrosEncuestas.DIAS_ENTRE_MINIMO || diasEntre.Value > ParametrosEncuestas.DIAS_ENTRE_MAXIMO)
                 ? $"Los días entre encuestas tienen que estar entre {ParametrosEncuestas.DIAS_ENTRE_MINIMO} y {ParametrosEncuestas.DIAS_ENTRE_MAXIMO}."
+                : null;
+
+        /// <summary>Entre 14 y 180 (si es mayor que el de contestada, el servicio lo baja a ese y lo dice en el Aviso). Null si vale.</summary>
+        internal static string ValidarDiasEntreSinRespuesta(int? dias) =>
+            dias.HasValue && (dias.Value < ParametrosEncuestas.DIAS_ENTRE_SIN_RESPUESTA_MINIMO || dias.Value > ParametrosEncuestas.DIAS_ENTRE_MAXIMO)
+                ? $"Los días entre encuestas sin respuesta tienen que estar entre {ParametrosEncuestas.DIAS_ENTRE_SIN_RESPUESTA_MINIMO} y {ParametrosEncuestas.DIAS_ENTRE_MAXIMO}."
                 : null;
 
         /// <summary>«30,45,60» → [30, 45, 60]. Vacío: null (sin comparación). Cada uno entre 30 y 180; como mucho 5. Null si vale.</summary>

@@ -34,14 +34,19 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         Baja,
         /// <summary>Tiene un impagado sin liquidar (ExtractoCliente TipoApunte 4 con ImportePdte ≠ 0, como ModeloImpagados).</summary>
         Impago,
-        /// <summary>No han pasado los días entre encuestas desde la última (con la duplicación por ignoradas).</summary>
+        /// <summary>No han pasado los días entre encuestas desde la última (60 si la contestó, 30 si no, 90 tras 4 enviadas sin contestar).</summary>
         TopeEntreEncuestas,
         /// <summary>La última encuesta fue de ese tema, o hubo una de ese tema hace menos de 12 meses (Vendedor: del MISMO vendedor).</summary>
         TemaRepetido,
         /// <summary>Ni app de clientes con avisos ni correo válido.</summary>
         SinCanal,
         /// <summary>Pasaba todo, pero ese día ganó otra candidata del mismo cliente (como mucho una al día).</summary>
-        OtraCandidataElegida
+        OtraCandidataElegida,
+        /// <summary>
+        /// Era la elegida del cliente, pero ese día ya había más encuestas que el tope diario (Calidad.EncuestasTopeDiario) y otras tenían
+        /// más prioridad (<see cref="ReglaTopeDiarioEncuestas"/>).
+        /// </summary>
+        TopeDiario
     }
 
     /// <summary>Por dónde se mandaría (solo se calcula en E1; nunca los dos a la vez).</summary>
@@ -120,8 +125,10 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         public DateTime Dia { get; set; }
         public TemaEncuesta Tema { get; set; }
         public string ClaveTema { get; set; }
-        /// <summary>Se mandó y no la contestó (<see cref="ReglaEncuestaIgnorada"/>). En sombra, nunca.</summary>
-        public bool Ignorada { get; set; }
+        /// <summary>Se mandó de verdad (EnviadaEl con valor). Las de sombra, no: no cuentan para el freno de las 4 seguidas sin contestar.</summary>
+        public bool Enviada { get; set; }
+        /// <summary>La contestó (RespondidaEl con valor). Las de sombra nunca: cuentan como «sin contestar» para el intervalo.</summary>
+        public bool Contestada { get; set; }
     }
 
     /// <summary>Lo que el gobernador sabe del cliente además de su historial.</summary>
@@ -135,10 +142,15 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
     public class DecisionEncuestaCliente
     {
         public CandidataEncuesta Elegida { get; set; }
-        /// <summary>El intervalo que se ha aplicado (con la duplicación por ignoradas).</summary>
+        /// <summary>El intervalo que se ha aplicado (según si contestó la última y el freno de las 4 sin contestar).</summary>
         public int IntervaloDias { get; set; }
         public List<KeyValuePair<CandidataEncuesta, MotivoDescarteEncuesta>> Descartes { get; set; } =
             new List<KeyValuePair<CandidataEncuesta, MotivoDescarteEncuesta>>();
+        /// <summary>
+        /// Cuándo se le preguntó por última vez por el tema de la elegida (MinValue = nunca): el segundo criterio de prioridad del gobernador,
+        /// que el tope diario vuelve a usar entre clientes.
+        /// </summary>
+        internal DateTime UltimaVezTemaElegida { get; set; }
     }
 
     /// <summary>
@@ -147,8 +159,16 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
     /// </summary>
     public static class ParametrosEncuestas
     {
-        /// <summary>Días entre encuestas a un mismo cliente (60 sin fila; nunca menos de <see cref="DIAS_ENTRE_MINIMO"/>).</summary>
+        /// <summary>Días entre encuestas a un mismo cliente si CONTESTÓ la última (60 sin fila; nunca menos de <see cref="DIAS_ENTRE_MINIMO"/>).</summary>
         public const string DIAS_ENTRE = "Calidad.EncuestasDiasEntre";
+        /// <summary>
+        /// Días entre encuestas si NO contestó la última (30 sin fila; nunca menos de <see cref="DIAS_ENTRE_SIN_RESPUESTA_MINIMO"/> ni más que el
+        /// de contestada). Carlos 04/12/26: «Si no contesta, sí que lo podemos bajar a 30 o menos si quieres, porque no le estamos quitando
+        /// tiempo, solo le damos más oportunidades de contestar».
+        /// </summary>
+        public const string DIAS_ENTRE_SIN_RESPUESTA = "Calidad.EncuestasDiasEntreSinRespuesta";
+        /// <summary>Como mucho tantas encuestas al día entre todos los clientes (150 sin fila; nunca menos de <see cref="TOPE_DIARIO_MINIMO"/>).</summary>
+        public const string TOPE_DIARIO = "Calidad.EncuestasTopeDiario";
         /// <summary>Interruptor del job en sombra: SOLO «1» enciende; sin fila, apagado.</summary>
         public const string SOMBRA = "Calidad.EncuestasSombra";
         /// <summary>Días desde la entrega de un aparato hasta preguntar por la información técnica (15 sin fila).</summary>
@@ -163,6 +183,64 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         public const int DIAS_ENTRE_MAXIMO = 180;
         public const int DIAS_TRAS_APARATO_POR_DEFECTO = 15;
         public const int DIAS_TRAS_FORMACION_POR_DEFECTO = 7;
+        public const int DIAS_ENTRE_SIN_RESPUESTA_POR_DEFECTO = 30;
+        /// <summary>Suelo del intervalo sin respuesta. Decisión del agente (04/12/26), no de Carlos: menos de dos semanas ya sería insistir.</summary>
+        public const int DIAS_ENTRE_SIN_RESPUESTA_MINIMO = 14;
+        public const int TOPE_DIARIO_POR_DEFECTO = 150;
+        /// <summary>Carlos 04/12/26: «70 no lo veo excesivo, si ponemos tope que sea por encima de eso, cuando pueda dar problemas de spam».</summary>
+        public const int TOPE_DIARIO_MINIMO = 70;
+
+        /// <summary>
+        /// El intervalo sin respuesta a partir del valor del parámetro: sin fila, 30; ilegible, 30; por debajo de 14, 14; por encima del de
+        /// contestada (<paramref name="diasEntre"/>, ya con sus límites), el de contestada. Con <paramref name="aviso"/> de usted si no se ha
+        /// podido usar tal cual.
+        /// </summary>
+        public static int DiasEntreSinRespuestaDesdeParametro(string valor, int diasEntre, out string aviso)
+        {
+            aviso = null;
+            int dias = DIAS_ENTRE_SIN_RESPUESTA_POR_DEFECTO;
+            if (!string.IsNullOrWhiteSpace(valor))
+            {
+                if (!int.TryParse(valor.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out dias))
+                {
+                    aviso = $"El parámetro {DIAS_ENTRE_SIN_RESPUESTA} vale «{valor.Trim()}», que no es un número de días: se usan {DIAS_ENTRE_SIN_RESPUESTA_POR_DEFECTO}.";
+                    dias = DIAS_ENTRE_SIN_RESPUESTA_POR_DEFECTO;
+                }
+                else if (dias < DIAS_ENTRE_SIN_RESPUESTA_MINIMO)
+                {
+                    aviso = $"El parámetro {DIAS_ENTRE_SIN_RESPUESTA} vale {dias}, por debajo del mínimo de {DIAS_ENTRE_SIN_RESPUESTA_MINIMO} días: se usan {DIAS_ENTRE_SIN_RESPUESTA_MINIMO}.";
+                    dias = DIAS_ENTRE_SIN_RESPUESTA_MINIMO;
+                }
+            }
+            if (dias > diasEntre)
+            {
+                string otro = $"El intervalo sin respuesta ({dias} días) no puede ser mayor que el de quien contesta ({DIAS_ENTRE}, {diasEntre}): se usan {diasEntre}.";
+                aviso = aviso == null ? otro : aviso + " " + otro;
+                dias = diasEntre;
+            }
+            return dias;
+        }
+
+        /// <summary>El tope diario a partir del valor del parámetro: sin fila o ilegible, 150; por debajo de 70, 70. Con aviso de usted.</summary>
+        public static int TopeDiarioDesdeParametro(string valor, out string aviso)
+        {
+            aviso = null;
+            if (string.IsNullOrWhiteSpace(valor))
+            {
+                return TOPE_DIARIO_POR_DEFECTO;
+            }
+            if (!int.TryParse(valor.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tope))
+            {
+                aviso = $"El parámetro {TOPE_DIARIO} vale «{valor.Trim()}», que no es un número de encuestas: se usan {TOPE_DIARIO_POR_DEFECTO}.";
+                return TOPE_DIARIO_POR_DEFECTO;
+            }
+            if (tope < TOPE_DIARIO_MINIMO)
+            {
+                aviso = $"El parámetro {TOPE_DIARIO} vale {tope}, por debajo del mínimo de {TOPE_DIARIO_MINIMO} encuestas al día: se usan {TOPE_DIARIO_MINIMO}.";
+                return TOPE_DIARIO_MINIMO;
+            }
+            return tope;
+        }
 
         /// <summary>
         /// El intervalo a partir del valor del parámetro: sin fila o ilegible, 60; por debajo del suelo, 30; por encima del techo, 180. Con
@@ -205,17 +283,5 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
     {
         public int DiasTrasAparato { get; set; } = ParametrosEncuestas.DIAS_TRAS_APARATO_POR_DEFECTO;
         public int DiasTrasFormacion { get; set; } = ParametrosEncuestas.DIAS_TRAS_FORMACION_POR_DEFECTO;
-    }
-
-    /// <summary>
-    /// E2: una encuesta enviada cuenta como IGNORADA si pasan <see cref="DIAS_PARA_IGNORADA"/> días sin respuesta. En E1 (sombra) no se envía
-    /// nada, así que ninguna lo es. PURA.
-    /// </summary>
-    public static class ReglaEncuestaIgnorada
-    {
-        public const int DIAS_PARA_IGNORADA = 14;
-
-        public static bool EsIgnorada(DateTime? enviadaEl, DateTime? respondidaEl, DateTime hoy) =>
-            enviadaEl.HasValue && !respondidaEl.HasValue && (hoy.Date - enviadaEl.Value.Date).TotalDays >= DIAS_PARA_IGNORADA;
     }
 }

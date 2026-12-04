@@ -57,8 +57,8 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         /// <summary>Candidatas con DÍA de candidatura en [<paramref name="desde"/>, <paramref name="hasta"/>).</summary>
         LecturaCandidatasEncuesta LeerCandidatas(string empresa, DateTime desde, DateTime hasta, ParametrosFuentesEncuesta parametros);
         ContextoClientesEncuesta LeerContexto(string empresa, IReadOnlyCollection<string> clientes);
-        /// <summary>Las encuestas decididas (sombra o no) con día desde <paramref name="desde"/>; <paramref name="hoy"/> para saber si se ignoraron.</summary>
-        List<EncuestaHistorial> LeerHistorial(string empresa, DateTime desde, DateTime hoy);
+        /// <summary>Las encuestas decididas (sombra o no) con día desde <paramref name="desde"/>, con si se enviaron y si se contestaron.</summary>
+        List<EncuestaHistorial> LeerHistorial(string empresa, DateTime desde);
         bool DiaProcesado(string empresa, DateTime dia);
         void GuardarDia(string empresa, DateTime dia, int candidatas, int intervaloDias, IReadOnlyList<DecisionEncuestaCliente> decisiones);
         LecturaSombraEncuestas LeerSombra(string empresa, DateTime desde, DateTime hasta);
@@ -198,7 +198,7 @@ ORDER BY Fecha;";
                         continue;
                     }
                     int retraso = fuente.RetrasoDias(parametros);
-                    Tuple<DateTime, DateTime> ventana = VentanaEvento(desde, hasta, retraso);
+                    Tuple<DateTime, DateTime> ventana = fuente.Ventana(desde, hasta, retraso);
                     using (SqlCommand comando = Comando(conexion, fuente.Sql))
                     {
                         comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = empresa;
@@ -342,7 +342,7 @@ ORDER BY Fecha;";
             }
         }
 
-        public List<EncuestaHistorial> LeerHistorial(string empresa, DateTime desde, DateTime hoy)
+        public List<EncuestaHistorial> LeerHistorial(string empresa, DateTime desde)
         {
             var historial = new List<EncuestaHistorial>();
             using (SqlConnection conexion = Abrir())
@@ -364,8 +364,8 @@ ORDER BY Fecha;";
                             Dia = r.GetDateTime(1),
                             Tema = tema,
                             ClaveTema = r.GetString(3),
-                            Ignorada = ReglaEncuestaIgnorada.EsIgnorada(r.IsDBNull(4) ? (DateTime?)null : r.GetDateTime(4),
-                                r.IsDBNull(5) ? (DateTime?)null : r.GetDateTime(5), hoy)
+                            Enviada = !r.IsDBNull(4),
+                            Contestada = !r.IsDBNull(5)
                         });
                     }
                 }

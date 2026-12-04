@@ -140,26 +140,51 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual(esperado, ReglaVendedorEncuesta.EsPersona(vendedor, estado));
         }
 
+        private static readonly string[] COLUMNAS_CAMBIO =
+            { "Cliente", "Contacto", "Fecha", "Vendedor", "VendedorAnterior", "NombreVendedor", "EstadoVendedor", "PrimerContacto" };
+
         [TestMethod]
-        public void CambioFicha_Estetica_CandidataDeCambio()
+        public void CambioFicha_Estetica_ConContactoALos5Dias_SaleUnMesDespues()
         {
             var fuente = new FuenteVendedorCambioFicha();
-            List<CandidataEncuesta> c = fuente.Construir(Filas(new[] { "Cliente", "Contacto", "Fecha", "Vendedor", "VendedorAnterior", "NombreVendedor", "EstadoVendedor" },
-                new object[] { "17000", "0", EVENTO, "MJ", "PA", "María José", 0 }), "1", fuente.RetrasoDias(null));
+            List<CandidataEncuesta> c = fuente.Construir(Filas(COLUMNAS_CAMBIO,
+                new object[] { "17000", "0", EVENTO, "MJ", "PA", "María José", 0, EVENTO.AddDays(5) }), "1", fuente.RetrasoDias(null));
 
             Assert.AreEqual(1, c.Count);
             Assert.AreEqual(ClaseCandidataEncuesta.Cambio, c[0].Clase);
             Assert.AreEqual("MJ", c[0].Vendedor);
             Assert.AreEqual(AmbitosVendedorEncuesta.ESTETICA, c[0].AmbitoVendedor);
-            Assert.AreEqual(EVENTO.Date.AddDays(14), c[0].Dia);
+            Assert.AreEqual(EVENTO.Date.AddDays(30), c[0].Dia);
+            Assert.AreEqual(EVENTO, c[0].FechaEvento);
+            Assert.AreEqual("Desde el 20/11 le atiende María José de estética.", c[0].Motivo);
+        }
+
+        [TestMethod]
+        public void CambioFicha_Estetica_SinContactoDelNuevo_NoSaleTodavia()
+        {
+            var fuente = new FuenteVendedorCambioFicha();
+            List<CandidataEncuesta> c = fuente.Construir(Filas(COLUMNAS_CAMBIO,
+                new object[] { "17000", "0", EVENTO, "MJ", "PA", "María José", 0, null }), "1", fuente.RetrasoDias(null));
+
+            Assert.AreEqual(0, c.Count);
+        }
+
+        [TestMethod]
+        public void CambioFicha_Estetica_ContactoTardio_SaleTresDiasDespuesDelContacto()
+        {
+            var fuente = new FuenteVendedorCambioFicha();
+            List<CandidataEncuesta> c = fuente.Construir(Filas(COLUMNAS_CAMBIO,
+                new object[] { "17000", "0", EVENTO, "MJ", "PA", "María José", 0, EVENTO.AddDays(50) }), "1", fuente.RetrasoDias(null));
+
+            Assert.AreEqual(EVENTO.Date.AddDays(53), c.Single().Dia);
         }
 
         [TestMethod]
         public void CambioFicha_AlVendedorGeneral_NoSale()
         {
             var fuente = new FuenteVendedorCambioFicha();
-            List<CandidataEncuesta> c = fuente.Construir(Filas(new[] { "Cliente", "Contacto", "Fecha", "Vendedor", "VendedorAnterior", "NombreVendedor", "EstadoVendedor" },
-                new object[] { "17000", "0", EVENTO, "NV", "PA", "Nueva Visión", 0 }), "1", 14);
+            List<CandidataEncuesta> c = fuente.Construir(Filas(COLUMNAS_CAMBIO,
+                new object[] { "17000", "0", EVENTO, "NV", "PA", "Nueva Visión", 0, EVENTO.AddDays(1) }), "1", 30);
 
             Assert.AreEqual(0, c.Count);
         }
@@ -168,15 +193,79 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         public void CambioFicha_Peluqueria_CandidataDelNuevoDePeluqueria()
         {
             var fuente = new FuenteVendedorPeluqueriaCambioFicha();
-            List<CandidataEncuesta> c = fuente.Construir(Filas(new[] { "Cliente", "Contacto", "Fecha", "Vendedor", "VendedorAnterior", "NombreVendedor", "EstadoVendedor" },
-                new object[] { "18000", "0", EVENTO, "AP", "RS", "Ana Pérez", 4 },
-                new object[] { "18001", "0", EVENTO, "AP", "ap", "Ana Pérez", 4 }), "1", fuente.RetrasoDias(null));
+            List<CandidataEncuesta> c = fuente.Construir(Filas(COLUMNAS_CAMBIO,
+                new object[] { "18000", "0", EVENTO, "AP", "RS", "Ana Pérez", 4, EVENTO.AddDays(10) },
+                new object[] { "18001", "0", EVENTO, "AP", "ap", "Ana Pérez", 4, EVENTO.AddDays(10) }), "1", fuente.RetrasoDias(null));
 
             Assert.AreEqual(1, c.Count, "Si el anterior es el mismo, no es un cambio");
             Assert.AreEqual("18000", c[0].Cliente);
             Assert.AreEqual(AmbitosVendedorEncuesta.PELUQUERIA, c[0].AmbitoVendedor);
             Assert.AreEqual(ClaseCandidataEncuesta.Cambio, c[0].Clase);
             Assert.AreEqual("Vendedor|AP", c[0].ClaveTema);
+            Assert.AreEqual(EVENTO.Date.AddDays(30), c[0].Dia);
+        }
+
+        [TestMethod]
+        public void CambioFicha_LasDosFuentes_LeenLosCambiosDeLosUltimos180Dias()
+        {
+            var desde = new DateTime(2026, 12, 3);
+            foreach (IFuenteCandidatosEncuesta fuente in new IFuenteCandidatosEncuesta[] { new FuenteVendedorCambioFicha(), new FuenteVendedorPeluqueriaCambioFicha() })
+            {
+                Tuple<DateTime, DateTime> v = fuente.Ventana(desde, desde.AddDays(1), fuente.RetrasoDias(null));
+
+                Assert.AreEqual(desde.AddDays(-180), v.Item1, fuente.Nombre);
+                Assert.AreEqual(desde.AddDays(-29), v.Item2, fuente.Nombre);
+                StringAssert.Contains(fuente.Sql, "SeguimientoCliente", fuente.Nombre);
+                StringAssert.Contains(fuente.Sql, "PrimerContacto", fuente.Nombre);
+            }
+            Assert.AreEqual(Tuple.Create(desde.AddDays(-2), desde.AddDays(-1)), new FuenteEntregaPedido().Ventana(desde, desde.AddDays(1), 2),
+                "Las demás fuentes, como siempre");
+        }
+
+        // ------------------------------------------------------------ qué día sale un cambio de vendedor (regla pura)
+
+        private static readonly DateTime CAMBIO = new DateTime(2026, 6, 1, 17, 45, 0);
+
+        [TestMethod]
+        public void DiaCambio_SinContacto_Null()
+        {
+            Assert.IsNull(ReglaDiaCambioVendedor.Dia(CAMBIO, null));
+        }
+
+        [TestMethod]
+        public void DiaCambio_ContactoElMismoDia_UnMesDespues()
+        {
+            Assert.AreEqual(CAMBIO.Date.AddDays(30), ReglaDiaCambioVendedor.Dia(CAMBIO, CAMBIO.Date));
+        }
+
+        [TestMethod]
+        public void DiaCambio_ContactoAlDia27_ElDia30()
+        {
+            Assert.AreEqual(CAMBIO.Date.AddDays(30), ReglaDiaCambioVendedor.Dia(CAMBIO, CAMBIO.AddDays(27)));
+        }
+
+        [TestMethod]
+        public void DiaCambio_ContactoAlDia28_ElDia31()
+        {
+            Assert.AreEqual(CAMBIO.Date.AddDays(31), ReglaDiaCambioVendedor.Dia(CAMBIO, CAMBIO.AddDays(28)));
+        }
+
+        [TestMethod]
+        public void DiaCambio_ElLimiteDe180Dias()
+        {
+            Assert.AreEqual(CAMBIO.Date.AddDays(180), ReglaDiaCambioVendedor.Dia(CAMBIO, CAMBIO.Date.AddDays(177)));
+            Assert.IsNull(ReglaDiaCambioVendedor.Dia(CAMBIO, CAMBIO.Date.AddDays(178)));
+        }
+
+        [TestMethod]
+        public void DiaCambio_ElMismoCambioSaleSiempreElMismoDia()
+        {
+            // El job lee cada día con otra ventana; con el mismo primer contacto, el día no cambia: la candidata no sale dos días distintos.
+            DateTime? a = ReglaDiaCambioVendedor.Dia(CAMBIO, CAMBIO.AddDays(40));
+            DateTime? b = ReglaDiaCambioVendedor.Dia(CAMBIO, CAMBIO.AddDays(40));
+
+            Assert.AreEqual(a, b);
+            Assert.AreEqual(CAMBIO.Date.AddDays(43), a);
         }
 
         // ------------------------------------------------------------ problema resuelto

@@ -6,64 +6,83 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
 {
     /// <summary>
     /// NestoAPI#914 (encuestas, corte E1): EL GOBERNADOR. Toda encuesta pasa por aquí. PURO: dado el historial de encuestas de un cliente, su
-    /// situación y las candidatas de un día, elige como mucho UNA y dice por qué las demás no. Reglas (Carlos 27/11/26):
+    /// situación y las candidatas de un día, elige como mucho UNA y dice por qué las demás no. Reglas (Carlos 27/11/26 y 04/12/26):
     /// <list type="number">
     /// <item>Fuera quien tenga baja de comunicaciones (<see cref="MotivoDescarteEncuesta.Baja"/>) o un impago en gestión (<see cref="MotivoDescarteEncuesta.Impago"/>).</item>
-    /// <item>Como mucho una encuesta cada <c>diasEntre</c> días (el que se le pase; nunca menos de <see cref="ParametrosEncuestas.DIAS_ENTRE_MINIMO"/>).
-    /// Si ignoró las dos últimas, el intervalo se duplica, y se sigue duplicando con cada ignorada más (tope <see cref="INTERVALO_MAXIMO_DIAS"/>).</item>
+    /// <item>Días desde la última encuesta según si la contestó (<see cref="Intervalo"/>): contestada, <c>diasEntre</c> (60; nunca menos de
+    /// <see cref="ParametrosEncuestas.DIAS_ENTRE_MINIMO"/>); sin contestar, <c>diasEntreSinRespuesta</c> (30); con
+    /// <see cref="SIN_CONTESTAR_PARA_FRENO"/> o más enviadas seguidas sin contestar, <see cref="INTERVALO_FRENO_DIAS"/>.</item>
     /// <item>Nunca el mismo tema dos veces seguidas ni el mismo tema en menos de 12 meses (en el de Vendedor, por vendedor: <see cref="CandidataEncuesta.ClaveTema"/>).</item>
     /// <item>Sin canal (ni push ni correo válido), fuera.</item>
     /// <item>Entre las que quedan: problema resuelto &gt; un cambio &gt; una primera vez &gt; el resto; a igualdad, el tema por el que hace más
     /// tiempo que no se le pregunta (nunca = el que más); después, el evento más reciente.</item>
+    /// <item>Y en el día entero, como mucho el tope diario (<see cref="ReglaTopeDiarioEncuestas"/>), con el mismo orden de prioridad.</item>
     /// </list>
     /// </summary>
     public static class GobernadorEncuestas
     {
-        /// <summary>Tope de la duplicación por ignoradas: como mucho una encuesta al año.</summary>
-        public const int INTERVALO_MAXIMO_DIAS = 365;
         public const int MESES_SIN_REPETIR_TEMA = 12;
-        /// <summary>Cuántas ignoradas seguidas (las últimas) hacen falta para empezar a duplicar.</summary>
-        public const int IGNORADAS_PARA_DUPLICAR = 2;
+        /// <summary>
+        /// FRENO (decisión del agente, 04/12/26, NO de Carlos): con tantas encuestas ENVIADAS seguidas sin contestar (las de sombra no cuentan
+        /// ni cortan la racha; una contestada la corta), el intervalo pasa a <see cref="INTERVALO_FRENO_DIAS"/>. Sustituye a la duplicación por
+        /// ignoradas del 27/11.
+        /// </summary>
+        public const int SIN_CONTESTAR_PARA_FRENO = 4;
+        /// <summary>El intervalo del freno (decisión del agente). Nunca por debajo del de contestada.</summary>
+        public const int INTERVALO_FRENO_DIAS = 90;
 
-        /// <summary>El intervalo base con el suelo aplicado (ningún valor lo baja de 30).</summary>
+        /// <summary>El intervalo de contestada con el suelo aplicado (ningún valor lo baja de 30).</summary>
         public static int ConSuelo(int diasEntre) => Math.Max(diasEntre, ParametrosEncuestas.DIAS_ENTRE_MINIMO);
 
+        /// <summary>El intervalo sin respuesta con sus límites: nunca menos de 14 ni más que el de contestada (con su suelo).</summary>
+        public static int SinRespuestaConLimites(int diasEntreSinRespuesta, int diasEntre) =>
+            Math.Min(Math.Max(diasEntreSinRespuesta, ParametrosEncuestas.DIAS_ENTRE_SIN_RESPUESTA_MINIMO), ConSuelo(diasEntre));
+
         /// <summary>
-        /// El intervalo que toca con ese historial: el base (con suelo) y, si las <see cref="IGNORADAS_PARA_DUPLICAR"/> últimas fueron ignoradas,
-        /// ×2, ×4, ×8… con cada ignorada más, hasta <see cref="INTERVALO_MAXIMO_DIAS"/>.
+        /// El intervalo que toca con ese historial (Carlos 04/12/26: «depende de si ha contestado o no»):
+        /// <list type="bullet">
+        /// <item>Sin historial o la ÚLTIMA contestada: el de contestada (<paramref name="diasEntre"/>, con suelo).</item>
+        /// <item>La última sin contestar (también las de sombra, que nunca se contestan: así la simulación da el volumen máximo): el sin
+        /// respuesta (<paramref name="diasEntreSinRespuesta"/>, con sus límites).</item>
+        /// <item>Con <see cref="SIN_CONTESTAR_PARA_FRENO"/> o más ENVIADAS seguidas sin contestar: <see cref="INTERVALO_FRENO_DIAS"/> (o el de
+        /// contestada si es mayor).</item>
+        /// </list>
         /// </summary>
-        public static int Intervalo(IEnumerable<EncuestaHistorial> historial, int diasEntre)
+        public static int Intervalo(IEnumerable<EncuestaHistorial> historial, int diasEntre, int diasEntreSinRespuesta)
         {
-            int baseDias = ConSuelo(diasEntre);
-            int ignoradasSeguidas = 0;
-            foreach (EncuestaHistorial h in (historial ?? Enumerable.Empty<EncuestaHistorial>()).OrderByDescending(h => h.Dia))
+            int contestada = ConSuelo(diasEntre);
+            List<EncuestaHistorial> previas = (historial ?? Enumerable.Empty<EncuestaHistorial>()).Where(h => h != null)
+                .OrderByDescending(h => h.Dia).ToList();
+            EncuestaHistorial ultima = previas.FirstOrDefault();
+            if (ultima == null || ultima.Contestada)
             {
-                if (!h.Ignorada)
+                return contestada;
+            }
+            int sinContestarSeguidas = 0;
+            foreach (EncuestaHistorial h in previas)
+            {
+                if (h.Contestada)
                 {
                     break;
                 }
-                ignoradasSeguidas++;
+                if (h.Enviada)
+                {
+                    sinContestarSeguidas++;
+                }
             }
-            if (ignoradasSeguidas < IGNORADAS_PARA_DUPLICAR)
-            {
-                return Math.Min(baseDias, INTERVALO_MAXIMO_DIAS);
-            }
-            long dias = baseDias;
-            for (int i = IGNORADAS_PARA_DUPLICAR; i <= ignoradasSeguidas && dias < INTERVALO_MAXIMO_DIAS; i++)
-            {
-                dias *= 2;
-            }
-            return (int)Math.Min(dias, INTERVALO_MAXIMO_DIAS);
+            return sinContestarSeguidas >= SIN_CONTESTAR_PARA_FRENO
+                ? Math.Max(INTERVALO_FRENO_DIAS, contestada)
+                : SinRespuestaConLimites(diasEntreSinRespuesta, diasEntre);
         }
 
         /// <summary>Las candidatas de UN cliente para UN día.</summary>
         public static DecisionEncuestaCliente Decidir(DateTime dia, IReadOnlyCollection<EncuestaHistorial> historial,
-            SituacionClienteEncuesta situacion, IReadOnlyCollection<CandidataEncuesta> candidatas, int diasEntre)
+            SituacionClienteEncuesta situacion, IReadOnlyCollection<CandidataEncuesta> candidatas, int diasEntre, int diasEntreSinRespuesta)
         {
             dia = dia.Date;
             List<EncuestaHistorial> previas = (historial ?? new List<EncuestaHistorial>()).Where(h => h != null && h.Dia.Date <= dia)
                 .OrderByDescending(h => h.Dia).ToList();
-            var decision = new DecisionEncuestaCliente { IntervaloDias = Intervalo(previas, diasEntre) };
+            var decision = new DecisionEncuestaCliente { IntervaloDias = Intervalo(previas, diasEntre, diasEntreSinRespuesta) };
             EncuestaHistorial ultima = previas.FirstOrDefault();
             bool enTope = ultima != null && (dia - ultima.Dia.Date).TotalDays < decision.IntervaloDias;
             DateTime haceUnAno = dia.AddMonths(-MESES_SIN_REPETIR_TEMA);
@@ -104,6 +123,10 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
 
             List<CandidataEncuesta> ordenadas = Ordenar(validas, previas);
             decision.Elegida = ordenadas.FirstOrDefault();
+            if (decision.Elegida != null)
+            {
+                decision.UltimaVezTemaElegida = UltimaDelTema(previas, decision.Elegida.Tema);
+            }
             foreach (CandidataEncuesta otra in ordenadas.Skip(1))
             {
                 decision.Descartes.Add(new KeyValuePair<CandidataEncuesta, MotivoDescarteEncuesta>(otra, MotivoDescarteEncuesta.OtraCandidataElegida));
@@ -120,14 +143,15 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             return previas.Any(h => string.Equals(h.ClaveTema, clave, StringComparison.OrdinalIgnoreCase) && h.Dia.Date > haceUnAno);
         }
 
+        private static DateTime UltimaDelTema(IEnumerable<EncuestaHistorial> previas, TemaEncuesta tema) =>
+            previas.Where(h => h.Tema == tema).Select(h => h.Dia).DefaultIfEmpty(DateTime.MinValue).Max();
+
         /// <summary>Por prioridad (la primera gana). Determinista.</summary>
         internal static List<CandidataEncuesta> Ordenar(IEnumerable<CandidataEncuesta> candidatas, IReadOnlyCollection<EncuestaHistorial> previas)
         {
-            DateTime UltimaDelTema(TemaEncuesta tema) =>
-                previas.Where(h => h.Tema == tema).Select(h => h.Dia).DefaultIfEmpty(DateTime.MinValue).Max();
             return candidatas
                 .OrderBy(c => (int)c.Clase)
-                .ThenBy(c => UltimaDelTema(c.Tema))
+                .ThenBy(c => UltimaDelTema(previas, c.Tema))
                 .ThenByDescending(c => c.FechaEvento)
                 .ThenBy(c => (int)c.Tema)
                 .ThenBy(c => c.Origen, StringComparer.Ordinal)
@@ -138,11 +162,12 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         }
 
         /// <summary>
-        /// Un día entero: agrupa las candidatas por cliente y decide cada uno con su historial (el de <paramref name="historial"/>, que NO se
-        /// modifica: quien llama añade las elegidas si sigue simulando).
+        /// Un día entero: agrupa las candidatas por cliente, decide cada uno con su historial (el de <paramref name="historial"/>, que NO se
+        /// modifica: quien llama añade las elegidas si sigue simulando) y, al final, aplica el tope diario (<see cref="ReglaTopeDiarioEncuestas"/>).
         /// </summary>
         public static List<DecisionEncuestaCliente> DecidirDia(DateTime dia, IEnumerable<CandidataEncuesta> candidatas,
-            IReadOnlyDictionary<string, List<EncuestaHistorial>> historial, Func<string, SituacionClienteEncuesta> situacion, int diasEntre)
+            IReadOnlyDictionary<string, List<EncuestaHistorial>> historial, Func<string, SituacionClienteEncuesta> situacion, int diasEntre,
+            int diasEntreSinRespuesta, int topeDiario)
         {
             var decisiones = new List<DecisionEncuestaCliente>();
             foreach (IGrouping<string, CandidataEncuesta> cliente in (candidatas ?? Enumerable.Empty<CandidataEncuesta>())
@@ -152,9 +177,47 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             {
                 List<EncuestaHistorial> suyo = null;
                 _ = historial != null && historial.TryGetValue(cliente.Key, out suyo);
-                decisiones.Add(Decidir(dia, suyo, situacion?.Invoke(cliente.Key), cliente.ToList(), diasEntre));
+                decisiones.Add(Decidir(dia, suyo, situacion?.Invoke(cliente.Key), cliente.ToList(), diasEntre, diasEntreSinRespuesta));
             }
+            _ = ReglaTopeDiarioEncuestas.Aplicar(decisiones, topeDiario);
             return decisiones;
+        }
+    }
+
+    /// <summary>
+    /// NestoAPI#914 (encuestas): TOPE DIARIO (Carlos 04/12/26: «70 no lo veo excesivo, si ponemos tope que sea por encima de eso, cuando pueda
+    /// dar problemas de spam»; parámetro Calidad.EncuestasTopeDiario, 150 sin fila, nunca menos de 70). Con las encuestas del día ya decididas
+    /// cliente a cliente, si pasan del tope se quedan las de más prioridad (EL MISMO orden que usa el gobernador entre candidatas: clase, el
+    /// tema por el que hace más que no se le pregunta a ESE cliente, el evento más reciente, tema, fuente, pedido, vendedor, contacto; y, para
+    /// que sea determinista entre clientes, el cliente) y las demás pasan a descartes con <see cref="MotivoDescarteEncuesta.TopeDiario"/>. PURA.
+    /// </summary>
+    public static class ReglaTopeDiarioEncuestas
+    {
+        /// <summary>Deja como mucho <paramref name="tope"/> elegidas (tope ≤ 0 = sin tope). Devuelve cuántas ha quitado.</summary>
+        public static int Aplicar(IList<DecisionEncuestaCliente> decisiones, int tope)
+        {
+            if (decisiones == null || tope <= 0)
+            {
+                return 0;
+            }
+            List<DecisionEncuestaCliente> fuera = decisiones.Where(d => d?.Elegida != null)
+                .OrderBy(d => (int)d.Elegida.Clase)
+                .ThenBy(d => d.UltimaVezTemaElegida)
+                .ThenByDescending(d => d.Elegida.FechaEvento)
+                .ThenBy(d => (int)d.Elegida.Tema)
+                .ThenBy(d => d.Elegida.Origen, StringComparer.Ordinal)
+                .ThenBy(d => d.Elegida.Pedido ?? int.MaxValue)
+                .ThenBy(d => d.Elegida.Vendedor ?? string.Empty, StringComparer.Ordinal)
+                .ThenBy(d => d.Elegida.Contacto ?? string.Empty, StringComparer.Ordinal)
+                .ThenBy(d => d.Elegida.Cliente ?? string.Empty, StringComparer.Ordinal)
+                .Skip(tope)
+                .ToList();
+            foreach (DecisionEncuestaCliente d in fuera)
+            {
+                d.Descartes.Add(new KeyValuePair<CandidataEncuesta, MotivoDescarteEncuesta>(d.Elegida, MotivoDescarteEncuesta.TopeDiario));
+                d.Elegida = null;
+            }
+            return fuera.Count;
         }
     }
 }

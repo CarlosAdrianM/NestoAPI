@@ -78,7 +78,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         [TestMethod]
         public void SimularDias_ClienteQueCompraCadaSemana_NoSeLeAtosiga()
         {
-            List<DecisionEncuestaCliente> d = ServicioEncuestas.SimularDias(ClienteQueCompraCadaSemana("1000"), ConCorreo("1000"), DESDE, HASTA, 60);
+            List<DecisionEncuestaCliente> d = ServicioEncuestas.SimularDias(ClienteQueCompraCadaSemana("1000"), ConCorreo("1000"), DESDE, HASTA, 60, 30, 150);
 
             List<CandidataEncuesta> elegidas = d.Where(x => x.Elegida != null).Select(x => x.Elegida).ToList();
             // 90 días con 60 de intervalo: el primer día (entrega); las entregas de las 8 semanas siguientes, por el tope; a los 63 días,
@@ -90,22 +90,52 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
-        public void SimularDias_HistorialEnMemoria_CadaIntervaloDaSuVolumen()
+        public void SimularDias_HistorialEnMemoria_CadaIntervaloSinRespuestaDaSuVolumen()
+        {
+            List<CandidataEncuesta> candidatas = TresTemasCadaSemana("1000");
+            ContextoClientesEncuesta ctx = ConCorreo("1000");
+
+            int con30 = ServicioEncuestas.SimularDias(candidatas, ctx, DESDE, HASTA, 60, 30, 150).Count(x => x.Elegida != null);
+            int con60 = ServicioEncuestas.SimularDias(candidatas, ctx, DESDE, HASTA, 60, 60, 150).Count(x => x.Elegida != null);
+
+            Assert.AreEqual(3, con30);
+            Assert.AreEqual(2, con60);
+        }
+
+        private static List<CandidataEncuesta> TresTemasCadaSemana(string cliente)
         {
             var candidatas = new List<CandidataEncuesta>();
             for (DateTime dia = DESDE; dia < HASTA; dia = dia.AddDays(7))
             {
-                candidatas.Add(Candidata("1000", dia, TemaEncuesta.PreparacionEntrega));
-                candidatas.Add(Candidata("1000", dia, TemaEncuesta.InformacionTecnica));
-                candidatas.Add(Candidata("1000", dia, TemaEncuesta.Vendedor, vendedor: "PA"));
+                candidatas.Add(Candidata(cliente, dia, TemaEncuesta.PreparacionEntrega));
+                candidatas.Add(Candidata(cliente, dia, TemaEncuesta.InformacionTecnica));
+                candidatas.Add(Candidata(cliente, dia, TemaEncuesta.Vendedor, vendedor: "PA"));
             }
+            return candidatas;
+        }
+
+        [TestMethod]
+        public void SimularDias_NadieContesta_ElIntervaloDeContestadaNoCambiaNada()
+        {
+            List<CandidataEncuesta> candidatas = TresTemasCadaSemana("1000");
             ContextoClientesEncuesta ctx = ConCorreo("1000");
 
-            int con30 = ServicioEncuestas.SimularDias(candidatas, ctx, DESDE, HASTA, 30).Count(x => x.Elegida != null);
-            int con60 = ServicioEncuestas.SimularDias(candidatas, ctx, DESDE, HASTA, 60).Count(x => x.Elegida != null);
+            int con60 = ServicioEncuestas.SimularDias(candidatas, ctx, DESDE, HASTA, 60, 30, 150).Count(x => x.Elegida != null);
+            int con180 = ServicioEncuestas.SimularDias(candidatas, ctx, DESDE, HASTA, 180, 30, 150).Count(x => x.Elegida != null);
 
-            Assert.AreEqual(3, con30);
-            Assert.AreEqual(2, con60);
+            Assert.AreEqual(con60, con180);
+        }
+
+        [TestMethod]
+        public void SimularDias_ConTopeDiario_LasDeMasSalenConSuMotivo()
+        {
+            List<CandidataEncuesta> candidatas = Enumerable.Range(1, 80).Select(i => Candidata((2000 + i).ToString(), DESDE, TemaEncuesta.PreparacionEntrega)).ToList();
+            ContextoClientesEncuesta ctx = ConCorreo(candidatas.Select(c => c.Cliente).ToArray());
+
+            List<DecisionEncuestaCliente> d = ServicioEncuestas.SimularDias(candidatas, ctx, DESDE, DESDE.AddDays(1), 60, 30, 70);
+
+            Assert.AreEqual(70, d.Count(x => x.Elegida != null));
+            Assert.AreEqual(10, d.SelectMany(x => x.Descartes).Count(x => x.Value == MotivoDescarteEncuesta.TopeDiario));
         }
 
         [TestMethod]
@@ -116,7 +146,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
                 .Returns(new LecturaCandidatasEncuesta { Candidatas = candidatas });
             A.CallTo(() => lector.LeerContexto(A<string>._, A<IReadOnlyCollection<string>>._)).Returns(ConCorreo("1000", "2000"));
 
-            ComparacionSimulacionEncuestasDTO r = Servicio().Comparar("1", DESDE, HASTA, new List<int> { 60, 30, 45 });
+            ComparacionSimulacionEncuestasDTO r = Servicio().Comparar("1", DESDE, HASTA, new List<int> { 60, 30, 45 }, null);
 
             A.CallTo(() => lector.LeerCandidatas(A<string>._, A<DateTime>._, A<DateTime>._, A<ParametrosFuentesEncuesta>._)).MustHaveHappenedOnceExactly();
             CollectionAssert.AreEqual(new[] { 30, 45, 60 }, r.Comparacion.Select(c => c.DiasEntre).ToArray());
@@ -126,6 +156,37 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual(2, r.Comparacion[2].ClientesCon2);
             Assert.AreEqual(2, r.Comparacion[2].MaximoEncuestasMismoCliente);
             Assert.IsTrue(r.Comparacion[2].PerdidasPorTope > 0);
+            Assert.AreEqual(30, r.Comparacion[2].DiasEntreSinRespuesta);
+            Assert.AreEqual(150, r.TopeDiario);
+            StringAssert.Contains(r.Aviso, "nadie contesta");
+        }
+
+        [TestMethod]
+        public void Simular_DiceQueIntervaloSinRespuestaYQueTopeHaUsado()
+        {
+            valores[ParametrosEncuestas.DIAS_ENTRE_SIN_RESPUESTA] = "21";
+            valores[ParametrosEncuestas.TOPE_DIARIO] = "50";
+            A.CallTo(() => lector.LeerCandidatas(A<string>._, A<DateTime>._, A<DateTime>._, A<ParametrosFuentesEncuesta>._))
+                .Returns(new LecturaCandidatasEncuesta());
+
+            SimulacionEncuestasDTO r = Servicio().Simular("1", DESDE, HASTA, null, null);
+
+            Assert.AreEqual(60, r.DiasEntre);
+            Assert.AreEqual(21, r.DiasEntreSinRespuesta);
+            Assert.AreEqual(70, r.TopeDiario);
+            StringAssert.Contains(r.Aviso, "mínimo de 70");
+        }
+
+        [TestMethod]
+        public void Simular_SinRespuestaPedidoMayorQueElDeContestada_SeBajaYLoDice()
+        {
+            A.CallTo(() => lector.LeerCandidatas(A<string>._, A<DateTime>._, A<DateTime>._, A<ParametrosFuentesEncuesta>._))
+                .Returns(new LecturaCandidatasEncuesta());
+
+            SimulacionEncuestasDTO r = Servicio().Simular("1", DESDE, HASTA, 45, 60);
+
+            Assert.AreEqual(45, r.DiasEntreSinRespuesta);
+            StringAssert.Contains(r.Aviso, "se han dejado en 45");
         }
 
         [TestMethod]
@@ -135,7 +196,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             A.CallTo(() => lector.LeerCandidatas(A<string>._, A<DateTime>._, A<DateTime>._, A<ParametrosFuentesEncuesta>._))
                 .Returns(new LecturaCandidatasEncuesta());
 
-            SimulacionEncuestasDTO r = Servicio().Simular("1", DESDE, HASTA, null);
+            SimulacionEncuestasDTO r = Servicio().Simular("1", DESDE, HASTA, null, null);
 
             Assert.AreEqual(30, r.DiasEntre);
             StringAssert.Contains(r.Aviso, "mínimo de 30");
@@ -147,7 +208,10 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             A.CallTo(() => lector.LeerCandidatas(A<string>._, A<DateTime>._, A<DateTime>._, A<ParametrosFuentesEncuesta>._))
                 .Returns(new LecturaCandidatasEncuesta());
 
-            Assert.AreEqual(60, Servicio().Simular("1", DESDE, HASTA, null).DiasEntre);
+            SimulacionEncuestasDTO r = Servicio().Simular("1", DESDE, HASTA, null, null);
+            Assert.AreEqual(60, r.DiasEntre);
+            Assert.AreEqual(30, r.DiasEntreSinRespuesta);
+            Assert.AreEqual(150, r.TopeDiario);
         }
 
         [TestMethod]
@@ -161,7 +225,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
                 });
             A.CallTo(() => lector.LeerContexto(A<string>._, A<IReadOnlyCollection<string>>._)).Returns(ConCorreo("1000"));
 
-            SimulacionEncuestasDTO r = Servicio().Simular("1", DESDE, HASTA, 60);
+            SimulacionEncuestasDTO r = Servicio().Simular("1", DESDE, HASTA, 60, null);
 
             Assert.AreEqual(1, r.Candidatas);
             Assert.AreEqual(1, r.Encuestas);
@@ -175,7 +239,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             A.CallTo(() => lector.LeerCandidatas(A<string>._, A<DateTime>._, A<DateTime>._, A<ParametrosFuentesEncuesta>._))
                 .Returns(new LecturaCandidatasEncuesta());
 
-            _ = Servicio().Simular("1", DESDE, HASTA, 60);
+            _ = Servicio().Simular("1", DESDE, HASTA, 60, null);
 
             A.CallTo(() => lector.LeerCandidatas("1", DESDE, HASTA, A<ParametrosFuentesEncuesta>.That.Matches(p => p.DiasTrasAparato == 21 && p.DiasTrasFormacion == 7)))
                 .MustHaveHappenedOnceExactly();
@@ -308,7 +372,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
                 Candidatas = new List<CandidataEncuesta> { Candidata("1000", AYER, TemaEncuesta.PreparacionEntrega), Candidata("2000", AYER, TemaEncuesta.PreparacionEntrega) }
             });
             A.CallTo(() => lector.LeerContexto(A<string>._, A<IReadOnlyCollection<string>>._)).Returns(ConCorreo("1000", "2000"));
-            A.CallTo(() => lector.LeerHistorial("1", A<DateTime>._, AYER)).Returns(new List<EncuestaHistorial>
+            A.CallTo(() => lector.LeerHistorial("1", A<DateTime>._)).Returns(new List<EncuestaHistorial>
             {
                 new EncuestaHistorial { Cliente = "1000", Dia = AYER.AddDays(-10), Tema = TemaEncuesta.Vendedor, ClaveTema = "Vendedor|PA" }
             });
@@ -321,6 +385,41 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual(1, encuestas);
             Assert.AreEqual("2000", guardadas.Single(d => d.Elegida != null).Elegida.Cliente);
             Assert.AreEqual(MotivoDescarteEncuesta.TopeEntreEncuestas, guardadas.Single(d => d.Elegida == null).Descartes.Single().Value);
+        }
+
+        [TestMethod]
+        public void ProcesarDia_ConElTopeDiario_GuardaLasQueSobranComoTopeDiario()
+        {
+            valores[ParametrosEncuestas.SOMBRA] = "1";
+            A.CallTo(() => lector.ExistenTablas()).Returns(true);
+            List<CandidataEncuesta> candidatas = Enumerable.Range(1, 75).Select(i => Candidata((3000 + i).ToString(), AYER, TemaEncuesta.PreparacionEntrega)).ToList();
+            A.CallTo(() => lector.LeerCandidatas("1", AYER, AYER.AddDays(1), A<ParametrosFuentesEncuesta>._)).Returns(new LecturaCandidatasEncuesta { Candidatas = candidatas });
+            A.CallTo(() => lector.LeerContexto(A<string>._, A<IReadOnlyCollection<string>>._)).Returns(ConCorreo(candidatas.Select(c => c.Cliente).ToArray()));
+            A.CallTo(() => lector.LeerHistorial("1", A<DateTime>._)).Returns(new List<EncuestaHistorial>());
+            valores[ParametrosEncuestas.TOPE_DIARIO] = "70";
+            IReadOnlyList<DecisionEncuestaCliente> guardadas = null;
+            A.CallTo(() => lector.GuardarDia("1", AYER, 75, 60, A<IReadOnlyList<DecisionEncuestaCliente>>._))
+                .Invokes((string e, DateTime d, int c, int i, IReadOnlyList<DecisionEncuestaCliente> decisiones) => guardadas = decisiones);
+
+            Assert.AreEqual(70, Servicio().ProcesarDia("1", AYER));
+            Assert.AreEqual(5, guardadas.SelectMany(d => d.Descartes).Count(x => x.Value == MotivoDescarteEncuesta.TopeDiario));
+            Assert.AreEqual(0, errores.Count);
+        }
+
+        [TestMethod]
+        public void Resumir_CuentaLasQueSeQuedaronFueraPorElTopeDiario()
+        {
+            var descartes = new List<KeyValuePair<CandidataEncuesta, MotivoDescarteEncuesta>>
+            {
+                new KeyValuePair<CandidataEncuesta, MotivoDescarteEncuesta>(Candidata("5", DESDE, TemaEncuesta.PreparacionEntrega), MotivoDescarteEncuesta.TopeDiario),
+                new KeyValuePair<CandidataEncuesta, MotivoDescarteEncuesta>(Candidata("6", DESDE, TemaEncuesta.PreparacionEntrega), MotivoDescarteEncuesta.TopeDiario)
+            };
+
+            SimulacionEncuestasDTO r = ServicioEncuestas.Resumir("1", DESDE, DESDE.AddDays(1), 60, descartes.Select(d => d.Key).ToList(),
+                new List<CandidataEncuesta>(), descartes, null, null, DESDE);
+
+            Assert.AreEqual(2, r.FueraPorTopeDiario);
+            Assert.AreEqual(2, r.Descartes.Single(d => d.Motivo == "TopeDiario").Candidatas);
         }
 
         [TestMethod]

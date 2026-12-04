@@ -90,7 +90,7 @@ BEGIN
         Tema varchar(30) NOT NULL,
         ClaveTema varchar(60) NOT NULL,
         Origen varchar(50) NOT NULL,
-        Motivo varchar(30) NOT NULL,                -- Baja | Impago | TopeEntreEncuestas | TemaRepetido | SinCanal | OtraCandidataElegida
+        Motivo varchar(30) NOT NULL,                -- Baja | Impago | TopeEntreEncuestas | TemaRepetido | SinCanal | OtraCandidataElegida | TopeDiario (04/12/26; sin CHECK, no hace falta script)
         FechaEvento datetime NOT NULL,
         Pedido int NULL,
         Vendedor varchar(10) NULL,

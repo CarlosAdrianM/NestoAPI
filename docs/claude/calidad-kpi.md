@@ -144,19 +144,32 @@ plantillas ni página de respuesta (eso es E2). Código en `Infraestructure/Cali
 
 - **El gobernador** (`GobernadorEncuestas`, PURO, con tests): historial del cliente + su situación + las candidatas de un día → como mucho UNA y, de
   las demás, por qué no (`MotivoDescarteEncuesta`, el primero que se cumple, en este orden): `Baja` → `Impago` → `TopeEntreEncuestas` → `TemaRepetido`
-  → `SinCanal`; las que pasan y no ganan, `OtraCandidataElegida`.
-  - Intervalo: el que se le PASA (la regla no lee parámetros). Suelo `ParametrosEncuestas.DIAS_ENTRE_MINIMO` = 30 (Carlos 27/11/26: se puede bajar a
-    45 o 30 para recoger datos, NUNCA menos): `ConSuelo`. Si las DOS últimas encuestas fueron ignoradas, ×2; con cada ignorada más, ×2 otra vez
-    (sobre el intervalo que toque: con 30, 60, 120…); tope 365. Ignorada (`ReglaEncuestaIgnorada`) = enviada y 14 días sin respuesta: en sombra no
-    hay ninguna.
+  → `SinCanal`; las que pasan y no ganan, `OtraCandidataElegida`; y, con el día entero decidido, las que pasan del tope diario, `TopeDiario`.
+  - Intervalo (desde el 04/12/26, sustituye al ×2 por ignoradas): los que se le PASAN (la regla no lee parámetros), según la ÚLTIMA encuesta del
+    cliente (`GobernadorEncuestas.Intervalo`):
+    - Contestada (`RespondidaEl` con valor) o sin historial: `diasEntre` (60). Suelo `DIAS_ENTRE_MINIMO` = 30 (Carlos 27/11/26: NUNCA menos): `ConSuelo`.
+    - Sin contestar: `diasEntreSinRespuesta` (30), con suelo de 14 y nunca más que el de contestada (`SinRespuestaConLimites`).
+    - FRENO (decisión del agente, NO de Carlos): con `SIN_CONTESTAR_PARA_FRENO` = 4 o más ENVIADAS seguidas sin contestar, `INTERVALO_FRENO_DIAS` = 90
+      (o el de contestada si es mayor). Una contestada corta la racha.
+    - Las filas en SOMBRA (EnviadaEl NULL) cuentan como «sin contestar» para el intervalo (30) pero NO para el freno (ni suman ni cortan la racha: no
+      se enviaron). Así, en sombra y en la simulación (nadie contesta nunca) sale el VOLUMEN MÁXIMO y el intervalo de contestada no cambia nada.
+    - `IntervaloDias` de cada encuesta guardada = el aplicado de verdad (30, 60 o 90); el de `CalidadEncuestasDias` sigue siendo el de contestada.
+    - `ReglaEncuestaIgnorada` (14 días sin respuesta) se ha QUITADO: ya no la usaba nadie (cuando el intervalo importa ya han pasado ≥ 30 días desde la
+      última, así que «sin respuesta» basta). Si E3 la necesita, que la vuelva a crear.
+  - Tope diario (`ReglaTopeDiarioEncuestas`, PURA, 04/12/26): tras decidir cada cliente, si las elegidas del día pasan de `topeDiario`, se quedan las
+    de más prioridad con EL MISMO orden que entre candidatas (clase, el tema por el que hace más que no se le pregunta a ese cliente, evento más
+    reciente, tema, fuente, pedido, vendedor, contacto y, entre clientes, el cliente) y el resto va a descartes con `TopeDiario`. Lo aplica
+    `DecidirDia`, así que vale igual en el job y en la simulación.
   - Tema repetido: la última fue de esa clave, o hubo una de esa clave hace menos de 12 meses. Clave (`CandidataEncuesta.ClaveTema`) = el tema y, en el
     de Vendedor, «Vendedor|código»: si le cambian el vendedor se le puede preguntar por el nuevo (el tope general sigue mandando). Decisión de este
     corte: «dos seguidas» también se mira por vendedor.
   - Prioridad (`ClaseCandidataEncuesta`): ProblemaResuelto > Cambio > PrimeraVez > Otra; a igualdad, el TEMA por el que hace más que no se le pregunta
     (nunca = el que más); después el evento más reciente; después un orden fijo (tema, fuente, pedido, vendedor).
-- **Parámetros** (ParametrosUsuario empresa 1, «(defecto)», leídos con `LeerParametroSinDefecto`: no crean fila): `Calidad.EncuestasDiasEntre` (60
-  sin fila; < 30 → 30, > 180 → 180, ilegible → 60, y la respuesta lo dice en `Aviso`), `Calidad.EncuestasSombra` (solo «1» enciende el job; nace
-  apagado), `Calidad.EncuestasDiasTrasAparato` (15), `Calidad.EncuestasDiasTrasFormacion` (7).
+- **Parámetros** (ParametrosUsuario empresa 1, «(defecto)», leídos con `LeerParametroSinDefecto`: no crean fila): `Calidad.EncuestasDiasEntre` (si
+  CONTESTÓ la última; 60 sin fila; < 30 → 30, > 180 → 180, ilegible → 60, y la respuesta lo dice en `Aviso`), `Calidad.EncuestasDiasEntreSinRespuesta`
+  (04/12/26; si NO contestó; 30 sin fila; < 14 → 14; mayor que el de contestada → el de contestada; ilegible → 30; con `Aviso`),
+  `Calidad.EncuestasTopeDiario` (04/12/26; 150 sin fila; < 70 → 70; ilegible → 150; con `Aviso`), `Calidad.EncuestasSombra` (solo «1» enciende el
+  job; nace apagado), `Calidad.EncuestasDiasTrasAparato` (15), `Calidad.EncuestasDiasTrasFormacion` (7). En el job, un `Aviso` de parámetro va a ELMAH.
 - **Bajas**: la baja de TODO de `CorreosPostCompraBajas` (#532, Tipo NULL; por cliente o por cualquiera de sus correos), con la misma lectura que el
   recordatorio de reposición (`RepositorioRecordatorioReposicionSql.SQL_BAJAS` + `ConstruirBajas`). Las bajas por tipo (vídeos, reposición) y las de
   push de `NotificacionesClientesBajas` (#692: solo EventosYCursos y AvisosReposicion) NO cuentan: son de otra cosa. Sin la tabla o si falla, no se
@@ -172,15 +185,16 @@ plantillas ni página de respuesta (eso es E2). Código en `Infraestructure/Cali
 
 #### Candidatas por evento (`IFuenteCandidatosEncuesta`, una clase por evento; `FuentesCandidatosEncuesta.Todas()`)
 Cada fuente lee con NOLOCK, en UNA consulta, la ventana de FECHAS DEL EVENTO = la de días de candidatura menos su retraso; el día de la candidata =
-fecha del evento + retraso. Cada candidata lleva cliente, contacto, tema, clase, motivo de usted, fecha del evento y enlaces (pedido, factura, envío,
+fecha del evento + retraso (salvo los cambios de vendedor, que ensanchan la ventana con `Ventana` y ponen su día con `ReglaDiaCambioVendedor`; ver
+abajo). Cada candidata lleva cliente, contacto, tema, clase, motivo de usted, fecha del evento y enlaces (pedido, factura, envío,
 evento, producto, vendedor + nombre + ámbito, profesora).
 
 | Fuente | Tema / clase | Evento (de dónde) | Retraso |
 |---|---|---|---|
 | `EntregaPedido` | Entrega / Otra | `EnviosAgencia` Estado 2 + `FechaEntrega` (la real en ese estado: la pone el seguimiento de GLS, Innovatrans y CTT y el repartidor de la 14 en Ariadna). Sin notas, rectificativas ni copias; con alguna línea de producto servida. | 2 |
 | `VendedorPrimerPedido` | Vendedor / PrimeraVez | Primer pedido del cliente con ESE vendedor por ámbito, con LA REGLA de comisiones y factura (`ComercialesPedido.CodigosVendedores`, sin dar la peluquería huérfana al de estética): líneas PEL → `VendedoresPedidoGrupoProducto` PEL; el resto → `CabPedidoVta.Vendedor`. Un pedido mixto da DOS. | 3 |
-| `VendedorCambioFicha` | Vendedor / Cambio | `LogModificaciones` (trgClientesUpd: Tabla Clientes, Columna Vendedor, ValorAntiguo); el nuevo = el que tiene HOY la ficha. | 14 |
-| `VendedorPeluqueriaCambioFicha` | Vendedor / Cambio | `VendedoresClienteGrupoProducto` PEL NO deja rastro: su `FechaModificacion` y un vendedor distinto del de peluquería del último pedido ANTERIOR del cliente. Sin pedido PEL anterior, no sale. | 14 |
+| `VendedorCambioFicha` | Vendedor / Cambio | `LogModificaciones` (trgClientesUpd: Tabla Clientes, Columna Vendedor, ValorAntiguo); el nuevo = el que tiene HOY la ficha; el cambio que cuenta es el ÚLTIMO (se leen los apuntes desde el inicio de la ventana hasta hoy y se exige `HAVING MAX(Fecha) < @hasta`). Solo con CONTACTO del nuevo (ver abajo). | 30 y contacto (`ReglaDiaCambioVendedor`) |
+| `VendedorPeluqueriaCambioFicha` | Vendedor / Cambio | `VendedoresClienteGrupoProducto` PEL NO deja rastro: su `FechaModificacion` y un vendedor distinto del de peluquería del último pedido ANTERIOR del cliente. Sin pedido PEL anterior, no sale. Solo con CONTACTO del nuevo. | 30 y contacto |
 | `ProblemaNotaEntregaPendiente` | Problema / ProblemaResuelto | La nota de lo pendiente (`NotaEntrega` = 1 con `PedidoOrigen`, #542) entregada (su envío en Estado 2). | 2 |
 | `ProblemaReenvioEntregado` | Problema | `EnviosAgenciaReenvios` «Reenviar» con el reenvío entregado. Opcional (tabla). | 2 |
 | `ProblemaBultosPendientesCerrados` | Problema | `RepartoBultosPendientes` (#880) con TODOS los bultos del envío cerrados; el último `FechaCierre`. Opcional. | 2 |
@@ -190,6 +204,28 @@ evento, producto, vendedor + nombre + ámbito, profesora).
 | `TecnicaFormacionSinEvento` | Información técnica | Línea CUR facturada (`[Fecha Factura]`, Estado ≥ 4) que es formación sin evento (`ReglasFormacionPlantilla.EsFormacion` y no el `ProductoCurso` de ningún evento). | `DiasTrasFormacion` (7) |
 | `TecnicaAsistenciaEvento` | Información técnica | `EventosInscripciones` Estado «Asistio» (#908; de pago o gratuito); profesora = `Eventos.Ponente`. Los cursos CON evento solo salen por aquí (si asistió). | 2 |
 
+- **Cambio de vendedor: un mes y solo con contacto (04/12/26)**. `ReglaDiaCambioVendedor` (PURA): día = el mayor entre (cambio + 30) y (primer
+  contacto + 3); sin contacto, no sale TODAVÍA (no se descarta: sale cuando lo haya); pasados 180 días desde el cambio, ya no sale. Contacto = el
+  PRIMERO desde el DÍA del cambio de: un rapport hablado del vendedor nuevo (`SeguimientoCliente` Empresa + Número = cliente, `Vendedor` = el nuevo,
+  `Estado` 0, `Tipo` T/V/W, como la cartera de rapports) o un pedido del cliente con él (estética: `CabPedidoVta.Vendedor`; peluquería:
+  `VendedoresPedidoGrupoProducto` PEL, la regla de `VendedorPrimerPedido`; sin notas de entrega ni rectificativas). Las dos fuentes leen los cambios
+  de [días − 180, días − 30) (`Ventana`) y el contacto en la MISMA consulta (subconsulta por cliente con NOLOCK: busca por Empresa + cliente en
+  `SeguimientoCliente` y `CabPedidoVta`, nunca pedidos por fecha a pelo). No sale dos días distintos: con el mismo primer contacto el día es
+  siempre el mismo y el job procesa cada día una sola vez; si un rapport se apunta con fecha atrasada, el día nuevo ya está procesado y no se
+  repite (como mucho se pierde); y el tema repetido «Vendedor|código» (12 meses) lo frenaría igual. Duda abierta: un pedido que el cliente hace
+  solo (tienda online, app) lleva el vendedor de la ficha y cuenta como contacto aunque el vendedor no haya hablado con él.
+  Decisiones del AGENTE (no de Carlos): los 3 días tras el contacto, el límite de 180 días y contar el pedido desde el DÍA del cambio (no la hora).
+- **Qué se pregunta (para E2, 04/12/26)**: una NOTA obligatoria y un COMENTARIO opcional. Lo que se procesa (KPI, avisos de E3) es la NOTA; el
+  comentario se guarda (`Texto`) para leerlo. Nada programado todavía.
+- **Decisiones de Carlos del 04/12/26, literales** (el resto de esta tanda, marcado arriba como del agente):
+  - Intervalo: «depende de si ha contestado o no. Si contesta, no le enviaría otra en menos de 60 días. Si no contesta, sí que lo podemos bajar a
+    30 o menos si quieres, porque no le estamos quitando tiempo, solo le damos más oportunidades de contestar.»
+  - Volumen: «70 no lo veo excesivo, si ponemos tope que sea por encima de eso, cuando pueda dar problemas de spam.» (tope 150 por defecto y suelo
+    de 70: elección del agente dentro de eso).
+  - Qué se pregunta: «nota, más comentario opcional. Lo que procesamos es la nota.»
+  - Cambio de vendedor: «Igual no conoce todavía al nuevo si lanzamos la pregunta el mismo día que se cambia, igual debía ser un mes después.»
+  - Del agente: el freno de 90 días tras 4 enviadas seguidas sin contestar, el suelo de 14 del intervalo sin respuesta, el tope por defecto de 150,
+    los 3 días tras el contacto y el límite de 180 días del cambio de vendedor.
 - Fuera por falta de datos: el CAMBIO DE FORMA DE PAGO de la ficha (`CondPagoCliente` no tiene fecha ni el disparador lo apunta); las incidencias de
   agencia que acabaron entregadas sin reenvío (el seguimiento no guarda la historia del estado); la entrega de lo que no va por agencia (recoge en
   tienda, agencias sin seguimiento, que nunca llegan a Estado 2); quién hizo la puesta en marcha o la formación de un aparato (no consta: haría falta
@@ -203,26 +239,32 @@ evento, producto, vendedor + nombre + ámbito, profesora).
 - `dbo.CalidadEncuestas`: una fila por encuesta decidida (UNIQUE Empresa + Cliente + Fecha), con todo lo de la candidata, `CanalPrevisto`, `Correo`,
   `IntervaloDias`, `Sombra` = 1 y las columnas de E2 vacías (`EnviadaEl`, `CanalEnvio`, `RespondidaEl`, `Nota` 1-3, `Texto`). GRANT SELECT, INSERT, UPDATE.
 - `dbo.CalidadEncuestasDescartes` (las candidatas no cogidas y el motivo) y `dbo.CalidadEncuestasDias` (día procesado: lo que hace el job idempotente).
-  GRANT SELECT, INSERT.
+  GRANT SELECT, INSERT. `Motivo` es varchar(30) SIN CHECK: el motivo nuevo `TopeDiario` (04/12/26) se guarda sin script.
 - Sin el script: la simulación funciona (no escribe), el job no hace nada (ELMAH una vez) y `…/Sombra` da 503 (ELMAH una vez).
 
 #### Job y endpoints
 - Job `calidad-encuestas-sombra` (todos los días 4:45, cola «indicadores»): con `Calidad.EncuestasSombra` = 1 y las tablas, las candidatas de AYER →
-  gobernador con el historial GUARDADO (sombra incluida, 800 días) → guarda en una transacción encuestas, descartes y el día. Día ya procesado: nada.
+  gobernador con el historial GUARDADO (sombra incluida, 800 días; `EnviadaEl`/`RespondidaEl` → enviada/contestada) y el tope diario → guarda en
+  una transacción encuestas, descartes (también los `TopeDiario`) y el día. Día ya procesado: nada.
   Nunca lanza (ELMAH).
-- `GET api/Calidad/Encuestas/Simulacion?desde=&hasta=&diasEntre=&comparar=` (Dirección e Informática, 403 de usted; `CalidadPedidoPerfectoController.PuedeVer`).
-  Días de candidatura [desde, hasta): por defecto los 90 hasta hoy; como mucho 180; hasta ≤ hoy. `diasEntre` 30-180 (si no, 400); sin él, el del
-  parámetro. NO escribe: recorre día a día con el historial EN MEMORIA desde vacío (nadie ignora). Lee las candidatas UNA vez (caché 30 min por
-  rango y retrasos) y con `comparar=30,45,60` (hasta 5, cada uno 30-180) aplica el gobernador una vez por intervalo →
-  `ComparacionSimulacionEncuestasDTO` {Empresa, Desde, Hasta, Candidatas, Comparacion[{DiasEntre, Encuestas, MediaPorDia, MaximoPorDia,
-  ClientesEncuestados, ClientesCon1, ClientesCon2, ClientesCon3oMas, MaximoEncuestasMismoCliente, PerdidasPorTope, PorTema}], Simulaciones[], Aviso,
-  CalculadoEl}. Sin `comparar` → `SimulacionEncuestasDTO` {Empresa, Desde, Hasta, DiasEntre, Dias, Candidatas, Encuestas, MediaPorDia, MaximoPorDia,
+- `GET api/Calidad/Encuestas/Simulacion?desde=&hasta=&diasEntre=&diasEntreSinRespuesta=&comparar=` (Dirección e Informática, 403 de usted;
+  `CalidadPedidoPerfectoController.PuedeVer`). Días de candidatura [desde, hasta): por defecto los 90 hasta hoy; como mucho 180; hasta ≤ hoy.
+  `diasEntre` (el de CONTESTADA) 30-180 (si no, 400); sin él, el del parámetro. `diasEntreSinRespuesta` 14-180 (si no, 400); sin él, el del
+  parámetro; mayor que el de contestada → el de contestada, y el `Aviso` lo dice. El tope diario, siempre el del parámetro. NO escribe: recorre día a
+  día con el historial EN MEMORIA desde vacío; nadie contesta, así que manda el intervalo sin respuesta (volumen máximo; el `Aviso` lo dice). Lee las
+  candidatas UNA vez (caché 30 min por rango y retrasos) y con `comparar=30,45,60` (hasta 5, cada uno 30-180, de contestada) aplica el gobernador
+  una vez por intervalo → `ComparacionSimulacionEncuestasDTO` {Empresa, Desde, Hasta, Candidatas, TopeDiario, Comparacion[{DiasEntre,
+  DiasEntreSinRespuesta, FueraPorTopeDiario, Encuestas, MediaPorDia, MaximoPorDia, ClientesEncuestados, ClientesCon1, ClientesCon2,
+  ClientesCon3oMas, MaximoEncuestasMismoCliente, PerdidasPorTope, PorTema}], Simulaciones[], Aviso, CalculadoEl}. Sin `comparar` →
+  `SimulacionEncuestasDTO` {Empresa, Desde, Hasta, DiasEntre, DiasEntreSinRespuesta, TopeDiario, FueraPorTopeDiario, Dias, Candidatas, Encuestas,
+  MediaPorDia, MaximoPorDia,
   DiaDelMaximo, ClientesConCandidatas, ClientesEncuestados, ClientesPorNumeroDeEncuestas[{«1»|«2»|«3 o más», Clientes}], MaximoEncuestasMismoCliente,
   PerdidasPorTope, PorTema[{Tema, Candidatas, Encuestas}], PorCanal[{Canal, Encuestas}], PorOrigen[{Origen, Tema, Candidatas, Encuestas}],
   Descartes[{Motivo, Candidatas}], PorDia[{Dia, Candidatas, Encuestas}], MasDescartadosPorTope (20: {Cliente, Candidatas, DescartadasPorTope,
   Encuestas}), Aviso, CalculadoEl}. Límite: canal, bajas e impagos son los de HOY (un impagado ya cobrado no se ve); lo dice el `Aviso`. Fallo → 503.
 - `GET api/Calidad/Encuestas/Sombra?dias=30` (1-365): lo guardado por el job en [hoy − dias, hoy), con el mismo `SimulacionEncuestasDTO`
-  (`DiasEntre` = el del último día procesado). 503 sin el script.
+  (`DiasEntre` = el del último día procesado; `DiasEntreSinRespuesta` y `TopeDiario`, los de HOY en los parámetros: no se guardan por día;
+  `FueraPorTopeDiario`, de los descartes guardados). 503 sin el script.
 ### Almacén: preparación de pedidos, corte 2 (NestoAPI#914, 27/11/26)
 - Solo lectura y en sombra, mismos permisos que el pedido perfecto (Dirección e Informática; 403 de usted). Aquí SÍ van nombres (es por preparador):
   antes de enseñárselo a nadie más, informar a los trabajadores (principio de la issue).

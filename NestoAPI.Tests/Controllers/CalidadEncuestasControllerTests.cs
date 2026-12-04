@@ -23,8 +23,8 @@ namespace NestoAPI.Tests.Controllers
         public void Preparar()
         {
             servicio = A.Fake<IServicioEncuestas>();
-            A.CallTo(() => servicio.Simular(A<string>._, A<DateTime>._, A<DateTime>._, A<int?>._)).Returns(new SimulacionEncuestasDTO());
-            A.CallTo(() => servicio.Comparar(A<string>._, A<DateTime>._, A<DateTime>._, A<IReadOnlyList<int>>._)).Returns(new ComparacionSimulacionEncuestasDTO());
+            A.CallTo(() => servicio.Simular(A<string>._, A<DateTime>._, A<DateTime>._, A<int?>._, A<int?>._)).Returns(new SimulacionEncuestasDTO());
+            A.CallTo(() => servicio.Comparar(A<string>._, A<DateTime>._, A<DateTime>._, A<IReadOnlyList<int>>._, A<int?>._)).Returns(new ComparacionSimulacionEncuestasDTO());
             A.CallTo(() => servicio.Sombra(A<string>._, A<int>._)).Returns(new SimulacionEncuestasDTO());
         }
 
@@ -43,7 +43,7 @@ namespace NestoAPI.Tests.Controllers
             var r = (NegotiatedContentResult<string>)Controller(rol).GetSimulacion();
 
             Assert.AreEqual(HttpStatusCode.Forbidden, r.StatusCode);
-            A.CallTo(() => servicio.Simular(A<string>._, A<DateTime>._, A<DateTime>._, A<int?>._)).MustNotHaveHappened();
+            A.CallTo(() => servicio.Simular(A<string>._, A<DateTime>._, A<DateTime>._, A<int?>._, A<int?>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
@@ -59,7 +59,7 @@ namespace NestoAPI.Tests.Controllers
         {
             Assert.IsInstanceOfType(Controller("Dirección").GetSimulacion(), typeof(OkNegotiatedContentResult<SimulacionEncuestasDTO>));
 
-            A.CallTo(() => servicio.Simular("1", HOY.AddDays(-90), HOY, null)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => servicio.Simular("1", HOY.AddDays(-90), HOY, null, null)).MustHaveHappenedOnceExactly();
         }
 
         [DataTestMethod]
@@ -79,7 +79,26 @@ namespace NestoAPI.Tests.Controllers
         {
             _ = Controller("Informática").GetSimulacion(diasEntre: 30);
 
-            A.CallTo(() => servicio.Simular("1", A<DateTime>._, A<DateTime>._, 30)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => servicio.Simular("1", A<DateTime>._, A<DateTime>._, 30, null)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void Simulacion_DiasEntreSinRespuesta_SePasaAlServicio()
+        {
+            _ = Controller("Informática").GetSimulacion(diasEntre: 60, diasEntreSinRespuesta: 21);
+
+            A.CallTo(() => servicio.Simular("1", A<DateTime>._, A<DateTime>._, 60, 21)).MustHaveHappenedOnceExactly();
+        }
+
+        [DataTestMethod]
+        [DataRow(13)]
+        [DataRow(181)]
+        public void Simulacion_DiasEntreSinRespuestaFueraDeRango_400(int dias)
+        {
+            var r = Controller("Informática").GetSimulacion(diasEntreSinRespuesta: dias) as BadRequestErrorMessageResult;
+
+            Assert.IsNotNull(r);
+            StringAssert.Contains(r.Message, "entre 14 y 180");
         }
 
         [TestMethod]
@@ -88,9 +107,9 @@ namespace NestoAPI.Tests.Controllers
             var r = Controller("Dirección").GetSimulacion(comparar: "60, 30,45,30");
 
             Assert.IsInstanceOfType(r, typeof(OkNegotiatedContentResult<ComparacionSimulacionEncuestasDTO>));
-            A.CallTo(() => servicio.Comparar("1", A<DateTime>._, A<DateTime>._, A<IReadOnlyList<int>>.That.Matches(l => l.SequenceEqual(new[] { 30, 45, 60 }))))
+            A.CallTo(() => servicio.Comparar("1", A<DateTime>._, A<DateTime>._, A<IReadOnlyList<int>>.That.Matches(l => l.SequenceEqual(new[] { 30, 45, 60 })), null))
                 .MustHaveHappenedOnceExactly();
-            A.CallTo(() => servicio.Simular(A<string>._, A<DateTime>._, A<DateTime>._, A<int?>._)).MustNotHaveHappened();
+            A.CallTo(() => servicio.Simular(A<string>._, A<DateTime>._, A<DateTime>._, A<int?>._, A<int?>._)).MustNotHaveHappened();
         }
 
         [DataTestMethod]
@@ -117,7 +136,7 @@ namespace NestoAPI.Tests.Controllers
         [TestMethod]
         public void Simulacion_FallaLaLectura_503()
         {
-            A.CallTo(() => servicio.Simular(A<string>._, A<DateTime>._, A<DateTime>._, A<int?>._)).Throws(new InvalidOperationException("BD"));
+            A.CallTo(() => servicio.Simular(A<string>._, A<DateTime>._, A<DateTime>._, A<int?>._, A<int?>._)).Throws(new InvalidOperationException("BD"));
 
             var r = (NegotiatedContentResult<string>)Controller("Dirección").GetSimulacion();
 

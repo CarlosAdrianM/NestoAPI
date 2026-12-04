@@ -23,13 +23,22 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         string TablaNecesaria { get; }
         /// <summary>Días desde el evento hasta que es candidata.</summary>
         int RetrasoDias(ParametrosFuentesEncuesta parametros);
+        /// <summary>
+        /// La ventana de FECHAS DEL EVENTO [@desde, @hasta) que se lee para los días de candidatura [<paramref name="desde"/>,
+        /// <paramref name="hasta"/>). Por defecto, los días menos el retraso; una fuente cuyo día depende de algo más (el cambio de vendedor:
+        /// cuándo hay contacto) la ensancha.
+        /// </summary>
+        Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta, int retrasoDias);
         string Sql { get; }
         /// <summary>Parámetros de más que necesite el SQL (además de @empresa, @desde y @hasta).</summary>
         IDictionary<string, object> ParametrosExtra { get; }
         List<CandidataEncuesta> Construir(IDataReader filas, string empresa, int retrasoDias);
     }
 
-    /// <summary>Lo común: leer columnas por nombre y montar la candidata (Dia = FechaEvento + retraso).</summary>
+    /// <summary>
+    /// Lo común: leer columnas por nombre y montar la candidata (Dia = FechaEvento + retraso, salvo que la fuente ya lo haya puesto en
+    /// <see cref="DeFila"/>: el cambio de vendedor).
+    /// </summary>
     public abstract class FuenteCandidatosEncuestaBase : IFuenteCandidatosEncuesta
     {
         internal const string CABECERA_SQL = "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\n";
@@ -38,6 +47,8 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         public abstract TemaEncuesta Tema { get; }
         public virtual string TablaNecesaria => null;
         public abstract int RetrasoDias(ParametrosFuentesEncuesta parametros);
+        public virtual Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta, int retrasoDias) =>
+            LectorEncuestasSql.VentanaEvento(desde, hasta, retrasoDias);
         public abstract string Sql { get; }
         public virtual IDictionary<string, object> ParametrosExtra => new Dictionary<string, object>();
 
@@ -61,7 +72,7 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
                     c.Contacto = string.IsNullOrWhiteSpace(c.Contacto) ? "0" : c.Contacto.Trim();
                     c.Tema = Tema;
                     c.Origen = Nombre;
-                    c.Dia = c.FechaEvento.Date.AddDays(retrasoDias);
+                    c.Dia = c.Dia == default(DateTime) ? c.FechaEvento.Date.AddDays(retrasoDias) : c.Dia.Date;
                     resultado.Add(c);
                 }
             }
@@ -257,63 +268,152 @@ WHERE c.Empresa = @empresa AND c.Fecha >= @desde AND c.Fecha < @hasta
     }
 
     /// <summary>
+    /// NestoAPI#914 (04/12/26): QUÉ DÍA sale la candidata de un cambio de vendedor. Carlos: «Igual no conoce todavía al nuevo si lanzamos la
+    /// pregunta el mismo día que se cambia, igual debía ser un mes después» → nunca antes de <see cref="DIAS_TRAS_CAMBIO"/> días del cambio, y
+    /// solo cuando el vendedor NUEVO ya ha tenido contacto con el cliente desde el cambio (un rapport hablado o un pedido con él). Si a los 30
+    /// días aún no lo ha habido, no se descarta: sale cuando lo haya. Día = el mayor entre (cambio + 30) y (primer contacto +
+    /// <see cref="DIAS_TRAS_CONTACTO"/>); pasados <see cref="DIAS_LIMITE"/> desde el cambio, ya no sale. PURA.
+    /// </summary>
+    public static class ReglaDiaCambioVendedor
+    {
+        /// <summary>Carlos 04/12/26 («un mes después»).</summary>
+        public const int DIAS_TRAS_CAMBIO = 30;
+        /// <summary>Decisión del agente (04/12/26), NO de Carlos: unos días para que el contacto haya «calado».</summary>
+        public const int DIAS_TRAS_CONTACTO = 3;
+        /// <summary>
+        /// Decisión del agente (04/12/26), NO de Carlos: más allá de medio año ya no es «el cambio»; y acota la ventana que leen las fuentes
+        /// (cambios de los últimos 180 días).
+        /// </summary>
+        public const int DIAS_LIMITE = 180;
+
+        /// <summary>El día de la candidata, o null si aún no hay contacto o se pasaría del límite.</summary>
+        public static DateTime? Dia(DateTime cambio, DateTime? primerContacto)
+        {
+            if (!primerContacto.HasValue)
+            {
+                return null;
+            }
+            DateTime porCambio = cambio.Date.AddDays(DIAS_TRAS_CAMBIO);
+            DateTime porContacto = primerContacto.Value.Date.AddDays(DIAS_TRAS_CONTACTO);
+            DateTime dia = porContacto > porCambio ? porContacto : porCambio;
+            return (dia - cambio.Date).TotalDays > DIAS_LIMITE ? (DateTime?)null : dia;
+        }
+
+        /// <summary>Los cambios que pueden dar candidata en los días [desde, hasta): los de [desde − 180, hasta − 30).</summary>
+        public static Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta) =>
+            Tuple.Create(desde.Date.AddDays(-DIAS_LIMITE), hasta.Date.AddDays(-DIAS_TRAS_CAMBIO));
+
+        /// <summary>
+        /// Lo común de las dos fuentes de cambio (estética y peluquería): vendedor persona, distinto del anterior, y su día por la regla.
+        /// </summary>
+        internal static CandidataEncuesta Candidata(string cliente, string contacto, DateTime? cambio, DateTime? primerContacto, string vendedor,
+            string vendedorAnterior, string nombreVendedor, int? estadoVendedor, string ambito)
+        {
+            if (!cambio.HasValue || !ReglaVendedorEncuesta.EsPersona(vendedor, estadoVendedor)
+                || string.Equals(vendedor?.Trim(), vendedorAnterior?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            DateTime? dia = Dia(cambio.Value, primerContacto);
+            if (!dia.HasValue)
+            {
+                return null;
+            }
+            string nombre = ReglaVendedorEncuesta.Nombre(nombreVendedor, vendedor);
+            return new CandidataEncuesta
+            {
+                Cliente = cliente,
+                Contacto = contacto,
+                Clase = ClaseCandidataEncuesta.Cambio,
+                FechaEvento = cambio.Value,
+                Dia = dia.Value,
+                Vendedor = vendedor,
+                NombreVendedor = nombre,
+                AmbitoVendedor = ambito,
+                Motivo = $"Desde el {cambio.Value.ToString("dd/MM", CultureInfo.InvariantCulture)} le atiende {nombre} {AmbitosVendedorEncuesta.Texto(ambito)}."
+            };
+        }
+    }
+
+    /// <summary>
     /// Vendedor, cambio en la ficha (estética): Clientes.Vendedor cambiado (trgClientesUpd lo apunta en LogModificaciones: Tabla «Clientes»,
     /// Columna «Vendedor», Numero = cliente, ValorAntiguo = el de antes, Fecha). El nuevo = el que tiene HOY la ficha (el rastro no guarda el
-    /// nuevo) y solo de los contactos tocados desde entonces (su [Fecha Modificación]; el rastro no dice el contacto). 14 días después, para
-    /// que haya podido tratar con él. Un cliente con varios contactos cambiados da una candidata por vendedor.
+    /// nuevo) y solo de los contactos tocados desde entonces (su [Fecha Modificación]; el rastro no dice el contacto). El cambio que cuenta
+    /// es el ÚLTIMO (se leen los apuntes desde el inicio de la ventana HASTA HOY y luego se exige que el último caiga en la ventana: así un
+    /// cambio anterior no se toma por el del vendedor de hoy). Su día, por <see cref="ReglaDiaCambioVendedor"/>: un mes después y con contacto
+    /// del nuevo (PrimerContacto = el primer rapport hablado —Estado 0, Tipo T/V/W, de ese vendedor— o el primer pedido con él en la
+    /// cabecera, desde el día del cambio). Un cliente con varios contactos cambiados da una candidata por vendedor.
     /// </summary>
     public class FuenteVendedorCambioFicha : FuenteCandidatosEncuestaBase
     {
-        public const int RETRASO = 14;
+        public const int RETRASO = ReglaDiaCambioVendedor.DIAS_TRAS_CAMBIO;
         internal const string SQL = CABECERA_SQL + @"
-SELECT RTRIM(l.Numero) AS Cliente, MIN(RTRIM(c.Contacto)) AS Contacto, MAX(l.Fecha) AS Fecha, RTRIM(c.Vendedor) AS Vendedor,
-       MAX(RTRIM(ISNULL(l.ValorAntiguo, ''))) AS VendedorAnterior, MAX(RTRIM(v.[Descripción])) AS NombreVendedor, MAX(v.Estado) AS EstadoVendedor
-FROM LogModificaciones l WITH (NOLOCK)
-INNER JOIN Clientes c WITH (NOLOCK) ON c.Empresa = l.Empresa AND c.[Nº Cliente] = l.Numero
-LEFT JOIN Vendedores v WITH (NOLOCK) ON v.Empresa = c.Empresa AND v.[Número] = c.Vendedor
-WHERE l.Empresa = @empresa AND l.Tabla = 'Clientes' AND l.Columna = 'Vendedor' AND l.Fecha >= @desde AND l.Fecha < @hasta
-  AND ISNULL(c.Estado, 0) >= 0 AND c.Vendedor IS NOT NULL AND RTRIM(c.Vendedor) <> RTRIM(ISNULL(l.ValorAntiguo, ''))
-  AND c.[Fecha Modificación] >= DATEADD(minute, -5, l.Fecha)
-GROUP BY l.Numero, c.Vendedor;";
+SELECT t.Cliente, t.Contacto, t.Fecha, t.Vendedor, t.VendedorAnterior, t.NombreVendedor, t.EstadoVendedor,
+       (SELECT MIN(x.Dia) FROM (
+            SELECT MIN(s.Fecha) AS Dia
+            FROM SeguimientoCliente s WITH (NOLOCK)
+            WHERE s.Empresa = @empresa AND s.[Número] = t.ClienteClave AND s.Vendedor = t.VendedorClave
+              AND s.Fecha >= CAST(CAST(t.Fecha AS date) AS datetime) AND s.Estado = 0 AND s.Tipo IN ('T', 'V', 'W')
+            UNION ALL
+            SELECT MIN(o.Fecha)
+            FROM CabPedidoVta o WITH (NOLOCK)
+            WHERE o.Empresa = @empresa AND o.[Nº Cliente] = t.ClienteClave AND o.Vendedor = t.VendedorClave
+              AND o.Fecha >= CAST(CAST(t.Fecha AS date) AS datetime)
+              AND o.NotaEntrega = 0 AND NULLIF(RTRIM(o.TipoRectificativa), '') IS NULL) x) AS PrimerContacto
+FROM (SELECT MIN(c.[Nº Cliente]) AS ClienteClave, c.Vendedor AS VendedorClave,
+             RTRIM(l.Numero) AS Cliente, MIN(RTRIM(c.Contacto)) AS Contacto, MAX(l.Fecha) AS Fecha, RTRIM(c.Vendedor) AS Vendedor,
+             MAX(RTRIM(ISNULL(l.ValorAntiguo, ''))) AS VendedorAnterior, MAX(RTRIM(v.[Descripción])) AS NombreVendedor, MAX(v.Estado) AS EstadoVendedor
+      FROM LogModificaciones l WITH (NOLOCK)
+      INNER JOIN Clientes c WITH (NOLOCK) ON c.Empresa = l.Empresa AND c.[Nº Cliente] = l.Numero
+      LEFT JOIN Vendedores v WITH (NOLOCK) ON v.Empresa = c.Empresa AND v.[Número] = c.Vendedor
+      WHERE l.Empresa = @empresa AND l.Tabla = 'Clientes' AND l.Columna = 'Vendedor' AND l.Fecha >= @desde
+        AND ISNULL(c.Estado, 0) >= 0 AND c.Vendedor IS NOT NULL AND RTRIM(c.Vendedor) <> RTRIM(ISNULL(l.ValorAntiguo, ''))
+        AND c.[Fecha Modificación] >= DATEADD(minute, -5, l.Fecha)
+      GROUP BY l.Numero, c.Vendedor
+      HAVING MAX(l.Fecha) < @hasta) t;";
 
         public override TemaEncuesta Tema => TemaEncuesta.Vendedor;
         public override int RetrasoDias(ParametrosFuentesEncuesta parametros) => RETRASO;
+        public override Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta, int retrasoDias) => ReglaDiaCambioVendedor.Ventana(desde, hasta);
         public override string Sql => SQL;
 
         protected override IEnumerable<CandidataEncuesta> DeFila(IDataRecord r)
         {
-            DateTime? fecha = Fecha(r, "Fecha");
-            string vendedor = Texto(r, "Vendedor");
-            if (!fecha.HasValue || !ReglaVendedorEncuesta.EsPersona(vendedor, Entero(r, "EstadoVendedor")))
+            CandidataEncuesta c = ReglaDiaCambioVendedor.Candidata(Texto(r, "Cliente"), Texto(r, "Contacto"), Fecha(r, "Fecha"), Fecha(r, "PrimerContacto"),
+                Texto(r, "Vendedor"), Texto(r, "VendedorAnterior"), Texto(r, "NombreVendedor"), Entero(r, "EstadoVendedor"), AmbitosVendedorEncuesta.ESTETICA);
+            if (c != null)
             {
-                yield break;
+                yield return c;
             }
-            string nombre = ReglaVendedorEncuesta.Nombre(Texto(r, "NombreVendedor"), vendedor);
-            yield return new CandidataEncuesta
-            {
-                Cliente = Texto(r, "Cliente"),
-                Contacto = Texto(r, "Contacto"),
-                Clase = ClaseCandidataEncuesta.Cambio,
-                FechaEvento = fecha.Value,
-                Vendedor = vendedor,
-                NombreVendedor = nombre,
-                AmbitoVendedor = AmbitosVendedorEncuesta.ESTETICA,
-                Motivo = $"Desde el {Dia(fecha.Value)} le atiende {nombre} {AmbitosVendedorEncuesta.Texto(AmbitosVendedorEncuesta.ESTETICA)}."
-            };
         }
     }
 
     /// <summary>
     /// Vendedor, cambio en la ficha (peluquería): VendedoresClienteGrupoProducto (PEL) NO deja rastro del cambio; lo que hay es su
     /// FechaModificacion. Se toma como cambio si su vendedor es distinto del vendedor de peluquería del último pedido del cliente ANTERIOR a
-    /// esa fecha (VendedoresPedidoGrupoProducto PEL). Sin pedido de peluquería anterior no se sabe si es un cambio: no sale. 14 días después.
+    /// esa fecha (VendedoresPedidoGrupoProducto PEL). Sin pedido de peluquería anterior no se sabe si es un cambio: no sale. Su día, por
+    /// <see cref="ReglaDiaCambioVendedor"/>: un mes después y con contacto del nuevo (PrimerContacto = el primer rapport hablado de ese
+    /// vendedor o el primer pedido con él como vendedor de peluquería —VendedoresPedidoGrupoProducto PEL, la regla de
+    /// <see cref="FuenteVendedorPrimerPedido"/>— desde el día del cambio). Como solo existe la fila de hoy, el cambio es siempre el último.
     /// </summary>
     public class FuenteVendedorPeluqueriaCambioFicha : FuenteCandidatosEncuestaBase
     {
-        public const int RETRASO = 14;
+        public const int RETRASO = ReglaDiaCambioVendedor.DIAS_TRAS_CAMBIO;
         internal const string SQL = CABECERA_SQL + @"
 SELECT RTRIM(v.Cliente) AS Cliente, RTRIM(v.Contacto) AS Contacto, v.FechaModificacion AS Fecha, RTRIM(v.Vendedor) AS Vendedor,
-       RTRIM(ant.Vendedor) AS VendedorAnterior, RTRIM(ve.[Descripción]) AS NombreVendedor, ve.Estado AS EstadoVendedor
+       RTRIM(ant.Vendedor) AS VendedorAnterior, RTRIM(ve.[Descripción]) AS NombreVendedor, ve.Estado AS EstadoVendedor,
+       (SELECT MIN(x.Dia) FROM (
+            SELECT MIN(s.Fecha) AS Dia
+            FROM SeguimientoCliente s WITH (NOLOCK)
+            WHERE s.Empresa = v.Empresa AND s.[Número] = v.Cliente AND s.Vendedor = v.Vendedor
+              AND s.Fecha >= CAST(CAST(v.FechaModificacion AS date) AS datetime) AND s.Estado = 0 AND s.Tipo IN ('T', 'V', 'W')
+            UNION ALL
+            SELECT MIN(o.Fecha)
+            FROM CabPedidoVta o WITH (NOLOCK)
+            INNER JOIN VendedoresPedidoGrupoProducto vo WITH (NOLOCK) ON vo.Empresa = o.Empresa AND vo.Pedido = o.[Número] AND vo.GrupoProducto = 'PEL'
+            WHERE o.Empresa = v.Empresa AND o.[Nº Cliente] = v.Cliente AND vo.Vendedor = v.Vendedor
+              AND o.Fecha >= CAST(CAST(v.FechaModificacion AS date) AS datetime)
+              AND o.NotaEntrega = 0 AND NULLIF(RTRIM(o.TipoRectificativa), '') IS NULL) x) AS PrimerContacto
 FROM VendedoresClienteGrupoProducto v WITH (NOLOCK)
 CROSS APPLY (SELECT TOP 1 vo.Vendedor
              FROM CabPedidoVta o WITH (NOLOCK)
@@ -326,29 +426,17 @@ WHERE v.Empresa = @empresa AND v.GrupoProducto = 'PEL' AND v.FechaModificacion >
 
         public override TemaEncuesta Tema => TemaEncuesta.Vendedor;
         public override int RetrasoDias(ParametrosFuentesEncuesta parametros) => RETRASO;
+        public override Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta, int retrasoDias) => ReglaDiaCambioVendedor.Ventana(desde, hasta);
         public override string Sql => SQL;
 
         protected override IEnumerable<CandidataEncuesta> DeFila(IDataRecord r)
         {
-            DateTime? fecha = Fecha(r, "Fecha");
-            string vendedor = Texto(r, "Vendedor");
-            if (!fecha.HasValue || !ReglaVendedorEncuesta.EsPersona(vendedor, Entero(r, "EstadoVendedor"))
-                || string.Equals(vendedor, Texto(r, "VendedorAnterior"), StringComparison.OrdinalIgnoreCase))
+            CandidataEncuesta c = ReglaDiaCambioVendedor.Candidata(Texto(r, "Cliente"), Texto(r, "Contacto"), Fecha(r, "Fecha"), Fecha(r, "PrimerContacto"),
+                Texto(r, "Vendedor"), Texto(r, "VendedorAnterior"), Texto(r, "NombreVendedor"), Entero(r, "EstadoVendedor"), AmbitosVendedorEncuesta.PELUQUERIA);
+            if (c != null)
             {
-                yield break;
+                yield return c;
             }
-            string nombre = ReglaVendedorEncuesta.Nombre(Texto(r, "NombreVendedor"), vendedor);
-            yield return new CandidataEncuesta
-            {
-                Cliente = Texto(r, "Cliente"),
-                Contacto = Texto(r, "Contacto"),
-                Clase = ClaseCandidataEncuesta.Cambio,
-                FechaEvento = fecha.Value,
-                Vendedor = vendedor,
-                NombreVendedor = nombre,
-                AmbitoVendedor = AmbitosVendedorEncuesta.PELUQUERIA,
-                Motivo = $"Desde el {Dia(fecha.Value)} le atiende {nombre} {AmbitosVendedorEncuesta.Texto(AmbitosVendedorEncuesta.PELUQUERIA)}."
-            };
         }
     }
 
