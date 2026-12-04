@@ -100,7 +100,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         {
             StringAssert.Contains(LectorCalidadAlmacenSql.Lote(true, true), LectorReclamacionesEnvioSql.SQL_RECLAMACIONES);
             StringAssert.Contains(LectorCalidadAlmacenSql.Lote(true, true), "INTO #s0 FROM #l l");
-            string pedidoPerfecto = LectorPedidoPerfectoSql.Lote(true, true, true, true, true);
+            string pedidoPerfecto = LectorPedidoPerfectoSql.Lote(true, true, true, true, true, true);
             StringAssert.Contains(pedidoPerfecto, LectorReclamacionesEnvioSql.SQL_RECLAMACIONES);
             StringAssert.Contains(pedidoPerfecto, "INTO #s0");
             // Antes de soltar las temporales de las que parte

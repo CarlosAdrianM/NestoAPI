@@ -54,7 +54,8 @@ SELECT CAST(CASE WHEN OBJECT_ID('dbo.EnviosAgenciaReenvios', 'U') IS NULL THEN 0
        CAST(CASE WHEN OBJECT_ID('dbo.RepartoBultosPendientes', 'U') IS NULL THEN 0 ELSE 1 END AS bit) AS BultosPendientes,
        CAST(CASE WHEN OBJECT_ID('dbo.FechasEntregaFotos', 'U') IS NULL THEN 0 ELSE 1 END AS bit) AS Fotos,
        CAST(CASE WHEN OBJECT_ID('dbo.PedidosModoServicioOrigen', 'U') IS NULL THEN 0 ELSE 1 END AS bit) AS Origen,
-       CAST(CASE WHEN OBJECT_ID('dbo.CalidadEventos', 'U') IS NULL THEN 0 ELSE 1 END AS bit) AS Eventos";
+       CAST(CASE WHEN OBJECT_ID('dbo.CalidadEventos', 'U') IS NULL THEN 0 ELSE 1 END AS bit) AS Eventos,
+       CAST(CASE WHEN OBJECT_ID('dbo.EnviosAgenciaPruebasEntrega', 'U') IS NULL THEN 0 ELSE 1 END AS bit) AS PruebasEntrega";
 
         /// <summary>El universo del mes en #p (y sus facturas en #f). Ver docs/claude/calidad-kpi.md, «Universo».</summary>
         internal const string SQL_UNIVERSO = @"
@@ -159,10 +160,10 @@ INNER JOIN ExtractoCliente e WITH (NOLOCK) ON e.Empresa = f.Empresa AND e.[Núme
 WHERE e.TipoApunte = '4' AND e.Importe > 0 AND ISNULL(e.Concepto, '') NOT LIKE 'Gastos Impagado%';
 ";
 
-        /// <summary>Resultado 5: los envíos que han salido (Estado ≥ 1). {0} reenvío, {1} ha vuelto, {2} bultos pendientes (o NULL sin tabla).</summary>
+        /// <summary>Resultado 5: los envíos que han salido (Estado ≥ 1). {0} reenvío, {1} ha vuelto, {2} bultos pendientes, {3} repartidor (o NULL sin tabla).</summary>
         internal const string SQL_ENVIOS = @"
 SELECT e.Pedido, e.Numero, e.Agencia, e.Estado, CAST(CAST(e.Fecha AS date) AS datetime) AS Fecha, RTRIM(ISNULL(e.DetalleEstado, '')) AS DetalleEstado,
-       {0} AS Reenvio, {1} AS HaVuelto, {2} AS BultosPendientes
+       {0} AS Reenvio, {1} AS HaVuelto, {2} AS BultosPendientes, {3} AS Repartidor
 FROM EnviosAgencia e WITH (NOLOCK)
 INNER JOIN #p p ON p.Empresa = e.Empresa AND p.Pedido = e.Pedido
 WHERE e.Estado >= 1;
@@ -171,6 +172,14 @@ WHERE e.Estado >= 1;
         internal const string SQL_ENVIO_HA_VUELTO = "CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.EnviosAgenciaHaVuelto h WITH (NOLOCK) WHERE h.Envio = e.Numero) THEN 1 ELSE 0 END AS bit)";
         internal const string SQL_ENVIO_BULTOS = "CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.RepartoBultosPendientes b WITH (NOLOCK) WHERE b.EnvioId = e.Numero) THEN 1 ELSE 0 END AS bit)";
         internal const string SQL_NULO = "CAST(NULL AS bit)";
+        /// <summary>
+        /// El repartidor de un envío de la 14 (Carlos 04/12/26): el Usuario de su prueba de entrega «Entrega» más reciente (Ariadna, #739). Sin
+        /// dominio y en mayúsculas lo deja <see cref="ReglaRepartidorReparto.Normalizar"/>. Una subconsulta por envío de la 14 por el índice
+        /// IX_EnviosAgenciaPruebasEntrega_EnvioId (EnvioId, Tipo): ni consulta nueva ni otro recorrido.
+        /// </summary>
+        internal const string SQL_ENVIO_REPARTIDOR = "CASE WHEN e.Agencia = 14 THEN (SELECT TOP 1 RTRIM(pe.Usuario) FROM dbo.EnviosAgenciaPruebasEntrega pe WITH (NOLOCK) " +
+            "WHERE pe.EnvioId = e.Numero AND pe.Tipo = 'Entrega' ORDER BY pe.FechaHora DESC, pe.Id DESC) END";
+        internal const string SQL_TEXTO_NULO = "CAST(NULL AS varchar(50))";
 
         /// <summary>Resultado 6 (con la tabla): pedidos con alguna foto en sus 3 primeros días de algo que no sale del stock de Algete.</summary>
         internal const string SQL_FOTOS = @"
@@ -254,10 +263,10 @@ GROUP BY e.Tipo;";
         }
 
         /// <summary>El lote de un mes con las tablas opcionales que haya (público para poder lanzarlo a mano).</summary>
-        public static string Lote(bool reenvios, bool haVuelto, bool bultos, bool fotos, bool origen) =>
+        public static string Lote(bool reenvios, bool haVuelto, bool bultos, bool fotos, bool origen, bool pruebasEntrega) =>
             SQL_UNIVERSO + SQL_PEDIDOS + SQL_RECTIFICATIVAS_IMPAGADOS
             + string.Format(CultureInfo.InvariantCulture, SQL_ENVIOS, reenvios ? SQL_ENVIO_REENVIO : SQL_NULO, haVuelto ? SQL_ENVIO_HA_VUELTO : SQL_NULO,
-                bultos ? SQL_ENVIO_BULTOS : SQL_NULO)
+                bultos ? SQL_ENVIO_BULTOS : SQL_NULO, pruebasEntrega ? SQL_ENVIO_REPARTIDOR : SQL_TEXTO_NULO)
             + (fotos ? SQL_FOTOS : string.Empty) + (origen ? SQL_ORIGEN : string.Empty) + SQL_RECLAMACIONES + SQL_FIN_LOTE;
 
         /// <summary>Los meses (o trozos de mes) en que se parte [desde, hasta).</summary>
@@ -284,7 +293,7 @@ GROUP BY e.Tipo;";
             using (var conexion = new SqlConnection(cadenaConexion))
             {
                 conexion.Open();
-                bool reenvios, haVuelto, bultos, fotos, origen, eventos;
+                bool reenvios, haVuelto, bultos, fotos, origen, eventos, pruebasEntrega;
                 using (var comando = new SqlCommand(SQL_TABLAS, conexion) { CommandTimeout = TIMEOUT_SEGUNDOS })
                 using (SqlDataReader r = comando.ExecuteReader())
                 {
@@ -295,6 +304,7 @@ GROUP BY e.Tipo;";
                     fotos = r.GetBoolean(3);
                     origen = r.GetBoolean(4);
                     eventos = r.GetBoolean(5);
+                    pruebasEntrega = r.GetBoolean(6);
                 }
                 AnotarQueFalta(lectura, reenvios, "dbo.EnviosAgenciaReenvios");
                 AnotarQueFalta(lectura, haVuelto, "dbo.EnviosAgenciaHaVuelto");
@@ -302,9 +312,10 @@ GROUP BY e.Tipo;";
                 AnotarQueFalta(lectura, fotos, "dbo.FechasEntregaFotos");
                 AnotarQueFalta(lectura, origen, "dbo.PedidosModoServicioOrigen");
                 AnotarQueFalta(lectura, eventos, "dbo.CalidadEventos");
+                AnotarQueFalta(lectura, pruebasEntrega, "dbo.EnviosAgenciaPruebasEntrega");
 
                 lectura.DiasReclamacionEnvio = LectorReclamacionesEnvioSql.LeerDias(conexion, empresa);
-                string lote = Lote(reenvios, haVuelto, bultos, fotos, origen);
+                string lote = Lote(reenvios, haVuelto, bultos, fotos, origen, pruebasEntrega);
                 foreach (Tuple<DateTime, DateTime> tanda in Tandas(desde, hasta))
                 {
                     LeerTanda(conexion, lote, empresa, tanda.Item1, tanda.Item2, fotos, origen, lectura.Pedidos, lectura.Reclamaciones, lectura.DiasReclamacionEnvio);
@@ -461,7 +472,7 @@ GROUP BY e.Tipo;";
                             continue;
                         }
                         AnadirEnvio(h, Convert.ToInt32(r.GetValue(2), CultureInfo.InvariantCulture), Convert.ToInt16(r.GetValue(3), CultureInfo.InvariantCulture),
-                            r.GetDateTime(4), r.GetString(5), BoolNulo(r, 6), BoolNulo(r, 7), BoolNulo(r, 8));
+                            r.GetDateTime(4), r.GetString(5), BoolNulo(r, 6), BoolNulo(r, 7), BoolNulo(r, 8), r.IsDBNull(9) ? null : r.GetString(9));
                     }
                     if (fotos)
                     {
@@ -534,7 +545,7 @@ GROUP BY e.Tipo;";
 
         /// <summary>Lo que aporta un envío a los hechos del pedido (puro, para los tests).</summary>
         internal static void AnadirEnvio(HechosPedidoPerfecto h, int agencia, short estado, DateTime fecha, string detalleEstado,
-            bool? reenvio, bool? haVuelto, bool? bultosPendientes)
+            bool? reenvio, bool? haVuelto, bool? bultosPendientes, string repartidor = null)
         {
             h.EnviosSalidos++;
             if (estado == Models.Constantes.Agencias.ESTADO_INCIDENTADO || estado == Models.Constantes.Agencias.ESTADO_DEVUELTO
@@ -557,11 +568,19 @@ GROUP BY e.Tipo;";
                 {
                     h.PrimerEnvioRepartoPropio = fecha;
                 }
-                if (bultosPendientes == true || (detalleEstado != null
-                    && detalleEstado.StartsWith(Agencias.RepartoPropio.EntregaIncompletaReparto.PREFIJO_DETALLE, StringComparison.OrdinalIgnoreCase)))
+                bool incompleta = bultosPendientes == true || (detalleEstado != null
+                    && detalleEstado.StartsWith(Agencias.RepartoPropio.EntregaIncompletaReparto.PREFIJO_DETALLE, StringComparison.OrdinalIgnoreCase));
+                if (incompleta)
                 {
                     h.EntregaIncompleta = true;
                 }
+                h.EntregasRepartoPropio.Add(new EntregaRepartoPropioPedido
+                {
+                    Fecha = fecha,
+                    Incompleta = incompleta,
+                    Repartidor = ReglaRepartidorReparto.Normalizar(repartidor)
+                });
+                h.RepartidorRepartoPropio = ReglaRepartidorReparto.DelPedido(h.EntregasRepartoPropio);
             }
         }
 

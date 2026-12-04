@@ -42,6 +42,45 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         void AprobarUmbrales(UmbralesKpi umbrales, string rastroAnterior, string rastroNuevo);
     }
 
+    /// <summary>
+    /// Tipos de dueño que los CHECK de las tablas del tablero (Scripts/Issue914t) no admitían al nacer: hace falta Scripts/Issue914u (Carlos
+    /// 04/12/26, el repartidor). Sin ese script, el INSERT de una de esas filas choca con el CHECK y, como la semana se guarda en una transacción,
+    /// se perderían también las demás: el repositorio las deja fuera y guarda el resto (puro, para los tests).
+    /// </summary>
+    public static class ReglaTiposDuenoGuardables
+    {
+        public const string SCRIPT = "Scripts/Issue914u_CalidadTablero_TipoDuenoRepartidor.sql";
+        public const string CHECK_SEMANAS = "CK_CalidadKpiSemanas_TipoDueno";
+        public const string CHECK_UMBRALES = "CK_CalidadKpiUmbrales_TipoDueno";
+        /// <summary>Número de error de SQL Server de un conflicto con una restricción (CHECK, FOREIGN KEY…).</summary>
+        public const int ERROR_RESTRICCION = 547;
+
+        /// <summary>Los tipos que necesitan <see cref="SCRIPT"/>.</summary>
+        public static readonly IReadOnlyList<TipoDuenoKpi> NUEVOS = new[] { TipoDuenoKpi.Repartidor };
+
+        public static bool NecesitaScript(TipoDuenoKpi tipo) => NUEVOS.Contains(tipo);
+
+        /// <summary>¿El error es el CHECK del tipo de dueño de esa restricción (la tabla todavía sin el script)?</summary>
+        public static bool EsCheckTipoDueno(int numero, string mensaje, string restriccion) =>
+            numero == ERROR_RESTRICCION && mensaje != null && mensaje.IndexOf(restriccion, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>Las filas que se pueden guardar con el CHECK viejo (sin los tipos nuevos); en <paramref name="fuera"/>, cuántas se quedan fuera.</summary>
+        public static List<ValorKpi> ConCheckViejo(IEnumerable<ValorKpi> valores, out int fuera)
+        {
+            List<ValorKpi> todas = (valores ?? Enumerable.Empty<ValorKpi>()).ToList();
+            List<ValorKpi> guardables = todas.Where(v => v == null || !NecesitaScript(v.TipoDueno)).ToList();
+            fuera = todas.Count - guardables.Count;
+            return guardables;
+        }
+
+        public static string MensajeFilasFuera(string kpi, DateTime lunes, int fuera) =>
+            $"[Tablero #914] {kpi} de la semana del {lunes:dd/MM/yyyy}: {fuera} filas de tipo {string.Join("/", NUEVOS)} no se han guardado porque el CHECK " +
+            $"de dbo.CalidadKpiSemanas todavía no las admite; las demás sí. Hay que lanzar {SCRIPT} (como sa) y recalcular. Este aviso sale una vez por proceso.";
+
+        public static string MensajeUmbrales(TipoDuenoKpi tipo) =>
+            $"Todavía no se pueden guardar umbrales de tipo {tipo}: falta lanzar {SCRIPT} en la base de datos. Avise a Informática.";
+    }
+
     /// <summary>NestoAPI#914: dbo.CalidadKpiSemanas y dbo.CalidadKpiUmbrales (fuera del EDMX). Lecturas con NOLOCK; escrituras, en transacción.</summary>
     public class RepositorioTableroSql : IRepositorioTablero
     {
@@ -49,6 +88,15 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         internal const int TIMEOUT_SEGUNDOS = 60;
         public const string TABLA_SEMANAS = "dbo.CalidadKpiSemanas";
         public const string TABLA_UMBRALES = "dbo.CalidadKpiUmbrales";
+
+        /// <summary>El aviso de «falta Issue914u» sale una vez por proceso.</summary>
+        private static bool sinScriptTiposAvisado;
+        /// <summary>
+        /// En esta instancia (una por ejecución del job o por petición) ya se ha visto que el CHECK no admite los tipos nuevos: no se vuelve a
+        /// intentar. Al ser por instancia, tras lanzar el script la siguiente ejecución vuelve a guardarlos sin reiniciar nada.
+        /// </summary>
+        private bool checkSinTiposNuevos;
+        private readonly Action<Exception> registrar;
 
         internal const string SQL_TABLAS = @"
 SELECT CAST(CASE WHEN OBJECT_ID('dbo.CalidadKpiSemanas', 'U') IS NULL OR OBJECT_ID('dbo.CalidadKpiUmbrales', 'U') IS NULL THEN 0 ELSE 1 END AS bit)";
@@ -86,9 +134,10 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@Tabla,
 
         private readonly string cadenaConexion;
 
-        public RepositorioTableroSql(string cadenaConexion)
+        public RepositorioTableroSql(string cadenaConexion, Action<Exception> registrar = null)
         {
             this.cadenaConexion = cadenaConexion;
+            this.registrar = registrar ?? (ex => ElmahHelper.Log(ex, TableroKpiJobsService.USUARIO_ELMAH));
         }
 
         public static RepositorioTableroSql DesdeConfiguracion()
@@ -113,6 +162,36 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@Tabla,
 
         public void GuardarSemana(string kpi, DateTime lunes, IReadOnlyList<ValorKpi> valores, DateTime calculadoEl)
         {
+            List<ValorKpi> filas = (valores ?? new List<ValorKpi>()).Where(x => x != null && !string.IsNullOrWhiteSpace(x.Dueno)).ToList();
+            if (checkSinTiposNuevos)
+            {
+                Guardar(kpi, lunes, ReglaTiposDuenoGuardables.ConCheckViejo(filas, out _), calculadoEl);
+                return;
+            }
+            try
+            {
+                Guardar(kpi, lunes, filas, calculadoEl);
+            }
+            catch (SqlException ex) when (ReglaTiposDuenoGuardables.EsCheckTipoDueno(ex.Number, ex.Message, ReglaTiposDuenoGuardables.CHECK_SEMANAS))
+            {
+                // La transacción ya se ha deshecho: se guardan las demás filas y se deja fuera lo que el CHECK viejo no admite.
+                List<ValorKpi> guardables = ReglaTiposDuenoGuardables.ConCheckViejo(filas, out int fuera);
+                if (fuera == 0)
+                {
+                    throw;
+                }
+                checkSinTiposNuevos = true;
+                Guardar(kpi, lunes, guardables, calculadoEl);
+                if (!sinScriptTiposAvisado)
+                {
+                    sinScriptTiposAvisado = true;
+                    registrar(new Exception(ReglaTiposDuenoGuardables.MensajeFilasFuera(kpi, lunes, fuera), ex));
+                }
+            }
+        }
+
+        private void Guardar(string kpi, DateTime lunes, List<ValorKpi> filas, DateTime calculadoEl)
+        {
             using (var conexion = new SqlConnection(cadenaConexion))
             {
                 conexion.Open();
@@ -124,7 +203,7 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@Tabla,
                         _ = borrar.Parameters.Add(new SqlParameter("@Semana", SqlDbType.Date) { Value = lunes.Date });
                         _ = borrar.ExecuteNonQuery();
                     }
-                    foreach (ValorKpi v in (valores ?? new List<ValorKpi>()).Where(x => x != null && !string.IsNullOrWhiteSpace(x.Dueno)))
+                    foreach (ValorKpi v in filas)
                     {
                         using (var insertar = new SqlCommand(SQL_INSERTAR_SEMANA, conexion, transaccion) { CommandTimeout = TIMEOUT_SEGUNDOS })
                         {
@@ -215,7 +294,14 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@Tabla,
                     _ = comando.Parameters.Add(new SqlParameter("@Tabla", SqlDbType.NVarChar, 50) { Value = "CalidadKpiUmbrales" });
                     _ = comando.Parameters.Add(new SqlParameter("@Anterior", SqlDbType.NVarChar, -1) { Value = (object)rastroAnterior ?? DBNull.Value });
                     _ = comando.Parameters.Add(new SqlParameter("@Nuevo", SqlDbType.NVarChar, -1) { Value = (object)rastroNuevo ?? DBNull.Value });
-                    _ = comando.ExecuteNonQuery();
+                    try
+                    {
+                        _ = comando.ExecuteNonQuery();
+                    }
+                    catch (SqlException ex) when (ReglaTiposDuenoGuardables.EsCheckTipoDueno(ex.Number, ex.Message, ReglaTiposDuenoGuardables.CHECK_UMBRALES))
+                    {
+                        throw new ErrorTableroException(ReglaTiposDuenoGuardables.MensajeUmbrales(u.TipoDueno));
+                    }
                     transaccion.Commit();
                 }
             }

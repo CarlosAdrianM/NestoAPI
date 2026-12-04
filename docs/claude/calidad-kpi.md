@@ -368,7 +368,7 @@ evolución. Cada persona ve SOLO los suyos; Dirección e Informática, los de to
 a los trabajadores (ya dicho en la épica).
 
 - Código: `Infraestructure/Calidad/Tablero/`. `IKpiTablero` (una clase por KPI, `KpisTablero.cs`; catálogo `CatalogoKpiTablero.Todos`): Clave
-  estable, Nombre, Descripcion (de usted), TiposDueno (`Empresa`, `Almacen`, `Vendedor`, `Preparador`), Unidad (Porcentaje, Euros, Unidades),
+  estable, Nombre, Descripcion (de usted), TiposDueno (`Empresa`, `Almacen`, `Vendedor`, `Preparador`, `Repartidor` desde el 04/12/26), Unidad (Porcentaje, Euros, Unidades),
   Sentido (MasEsMejor/MenosEsMejor), DiasMaduracion, PorQueMadura, AvisoProvisional (30/11/26), TieneFuente y `Calcular(PeriodoKpi, IFuentesKpi)` → [{TipoDueno, Dueno, Valor,
   Numerador, Denominador, Detalle}]. Las fuentes (`FuentesKpiSql`) NO tienen consultas paralelas: reutilizan la de #893, el pedido perfecto y las
   filas de #634/#906; memoria por instancia (dos KPI que leen lo mismo, una lectura) y los pedidos por MESES naturales enteros.
@@ -381,7 +381,7 @@ a los trabajadores (ya dicho en la épica).
 | `DiferenciasReposicion` | Almacén o tienda imputado | € a coste, menos es mejor | 7 | Diferencias de `DiferenciasReposiciones` con FechaRecepcion en la semana, imputadas a QUIEN PIERDE (`ReglaQuienPierdeReposicion`): Confirmada/NoEstaba → origen y ErrorRecepcion/Sobraba → destino (`ReglaIndicadorErrores.ErroresDe`); Desacuerdo → lo que decidió `ReglaImputacionDesacuerdo` unidad a unidad (`DiferenciasReposicionImputaciones.AlmacenImputado`). Pendientes (o sin origen): sin imputar, en el Detalle. Valor = unidades imputadas × `Productos.PrecioMedio` de hoy (faltas y sobras); Numerador = unidades. Sin la tabla de #634: nada. |
 | `DiferenciasInventario` | Almacén | € a coste, menos es mejor | 0 | Las filas `_RegInvent` de la MISMA consulta de #893 en la semana (la fecha del inventario contabilizado). Por producto, altas y bajas SIN netear entre sí: Valor = Σ (altas + bajas) × coste; Numerador = productos descuadrados («líneas»; un producto contado dos veces en la semana cuenta una). |
 | `EntregasIncompletas` | Vendedor del pedido (`HechosPedidoPerfecto.Vendedor`, Trim + mayúsculas, sin los vacíos) y empresa («1») | %, menos es mejor | 3 | Universo «servidos desde Algete» (`ServidosDesdeAlgete`, ver abajo). Incompleto = SOLO `TieneNotaEntregaPendiente` (#542, motivo EntregaIncompleta: el pedido se factura entero con unidades que no se entregan; es una decisión de la venta, no del almacén). Las notas que solo llevan aparatos NO cuentan (30/11/26, el mismo hecho que el motivo; el Detalle dice cuántos se han dejado fuera por eso). Valor = incompletos / servidos. Cambio del 30/11/26 (antes: dueño empresa y almacén de salida, todos los almacenes, y contaba también los bultos de menos del reparto). |
-| `BultosDeMenosReparto` («Entregas del reparto con bultos de menos») | Almacén (solo sale ALG) y empresa («1») | %, menos es mejor | 3 | Del universo «servidos desde Algete», los que fueron por NUESTRO reparto (`PrimerEnvioRepartoPropio` con valor: algún envío de la agencia 14). Incompleto = `EntregaIncompleta` (#880: DetalleEstado «Entregado (reparto propio): …» o `RepartoBultosPendientes`). Solo cuentan los pedidos en los que la regla PUDO mirar el motivo EntregaIncompletaDelReparto (no está en `NoEvaluados`: hay rastro desde el 19/11/26, por la fecha del primer envío de la 14); los demás salen en el Detalle. Sin ninguno evaluado: Valor, Numerador y Denominador null (no se inventan ceros). Madura 3 días: lo servido el viernes se entrega el lunes o el martes. (30/11/26) |
+| `BultosDeMenosReparto` («Entregas del reparto con bultos de menos») | Repartidor que lo entregó (`HechosPedidoPerfecto.RepartidorRepartoPropio`, 04/12/26; antes Almacén ALG) y empresa («1») | %, menos es mejor | 3 | Del universo «servidos desde Algete», los que fueron por NUESTRO reparto (`PrimerEnvioRepartoPropio` con valor: algún envío de la agencia 14). Incompleto = `EntregaIncompleta` (#880: DetalleEstado «Entregado (reparto propio): …» o `RepartoBultosPendientes`). Solo cuentan los pedidos en los que la regla PUDO mirar el motivo EntregaIncompletaDelReparto (no está en `NoEvaluados`: hay rastro desde el 19/11/26, por la fecha del primer envío de la 14); los demás salen en el Detalle. Sin ninguno evaluado: Valor, Numerador y Denominador null (no se inventan ceros). Una fila por repartidor (ordenadas por nombre) con la misma cuenta sobre sus pedidos; los pedidos sin repartidor conocido (sin prueba de entrega) solo cuentan para la empresa y su Detalle dice cuántos son. Madura 3 días: lo servido el viernes se entrega el lunes o el martes. (30/11/26; por repartidor, 04/12/26) |
 | `PedidoPerfecto` | Vendedor (`CabPedidoVta.Vendedor`) y empresa | %, más es mejor | 21 (`ReglaPedidoPerfecto.DIAS_PLAZO_SIN_SERVIR`, el plazo más largo de la regla) | Pedidos METIDOS en la semana (universo y regla del corte 1), perfectos SIN contar los informativos (`PerfectoSinContarInformativos`: «no se cobró al contado» y «tiene copia» no son culpa de nadie). Detalle = el motivo de error con más pedidos («Lo que más resta: NoSalioAlDiaSiguiente (2 de 4 pedidos)…»). Un impagado que llega cuando la semana ya no se recalcula (más de 8 semanas cerradas) no la cambia. |
 | `ReenviadoSinCoste` | Preparador | € | 14 (provisional) | SIN FUENTE: el indicador `ErrorDeEnvioReclamado` del corte de almacén se programa en otra rama. La clase está registrada, devuelve vacío, el job no la calcula y el tablero la lista como «todavía no disponible». TODO en la clase: el lector a enchufar. |
 
@@ -398,12 +398,33 @@ a los trabajadores (ya dicho en la épica).
 - Filas viejas: hasta el 30/11/26 había filas de `EntregasIncompletas` con TipoDueno Almacen (ALC, ALG, AMZ, REI). Las lecturas las ignoran (solo
   valen las de un tipo que siga en `TiposDueno`, `FilasKpi.EsDeSuTipo`) y `GuardarSemana` borra TODAS las filas del KPI y la semana (cualquier
   tipo) antes de insertar: tras publicar, `POST api/Calidad/Tablero/Recalcular?semanas=12` las quita (y calcula `BultosDeMenosReparto` hacia atrás).
+  Lo mismo con las filas de `BultosDeMenosReparto` de tipo Almacen (ALG) hasta el 04/12/26.
+
+#### KPI de reparto: por repartidor, no por almacén (Carlos 04/12/26)
+«Los KPI de reparto no deben ser de Algete, todo el reparto es Algete, no habrá nunca nada con qué compararlo. Deben colgar del repartidor, para
+poder comparar unos con otros.» Los KPI de reparto que se añadan nacen con dueño `Repartidor` (y empresa), nunca `Almacen`.
+- Repartidor de un envío de la 14 = el `Usuario` de su prueba de entrega `Tipo = 'Entrega'` más reciente (`dbo.EnviosAgenciaPruebasEntrega`, fuera
+  del EDMX, opcional en el lector por `SQL_TABLAS`): UNA columna más de `SQL_ENVIOS` (subconsulta TOP 1 correlacionada con NOLOCK, solo si
+  `e.Agencia = 14`; `LectorPedidoPerfectoSql.SQL_ENVIO_REPARTIDOR`). Normalizado sin dominio, Trim y mayúsculas (`ReglaRepartidorReparto.Normalizar`,
+  la misma forma que `DuenoKpi`: «NUEVAVISION\Andre» = «Andre» = «ANDRE»).
+- Repartidor del PEDIDO (`ReglaRepartidorReparto.DelPedido`, pura): el del envío de la 14 con entrega incompleta si alguno tiene repartidor (el
+  más antiguo); si no, el del primer envío de la 14 (por fecha) que tenga repartidor; sin ninguna prueba de entrega, null. No toca los motivos
+  del pedido perfecto.
+- En el correo semanal: el nombre del repartidor («Andre»), «del repartidor Andre», «por repartidor».
+- Sin `Scripts/Issue914u` (CHECK viejo): `RepositorioTableroSql.GuardarSemana` intenta guardar la semana entera; si choca con
+  `CK_CalidadKpiSemanas_TipoDueno` (error 547), la transacción se deshace y se vuelve a guardar SIN las filas de tipo Repartidor
+  (`ReglaTiposDuenoGuardables.ConCheckViejo`): las demás (la empresa) se guardan. El resto de esa ejecución ya no lo intenta (por instancia: tras
+  lanzar el script, la siguiente ejecución los guarda sin reiniciar nada). UN aviso en ELMAH por proceso que nombra el script. Aprobar umbrales
+  de tipo Repartidor sin el script: 400 de usted.
 
 #### Tablas (fuera del EDMX; `Scripts/Issue914t_CalidadTablero.sql`, idempotente, como sa)
 - `dbo.CalidadKpiSemanas` (Id, Kpi, TipoDueno, Dueno, Semana date = lunes (CHECK), Valor, Numerador, Denominador decimal(19,4), Detalle nvarchar(400),
   CalculadoEl; ÚNICA Kpi+TipoDueno+Dueno+Semana). Cada semana de un KPI se sustituye entera (DELETE + INSERT en transacción). GRANT SELECT, INSERT, DELETE.
 - `dbo.CalidadKpiUmbrales` (Id, Kpi, TipoDueno, CortePoorFair, CorteFairGood, CorteGoodFantastic, VigenteDesde (lunes), Usuario, FechaModificacion;
   ÚNICA Kpi+TipoDueno+VigenteDesde). GRANT SELECT, INSERT, UPDATE.
+- CHECK del tipo de dueño en las dos (`CK_CalidadKpiSemanas_TipoDueno`, `CK_CalidadKpiUmbrales_TipoDueno`): Empresa, Almacen, Vendedor, Preparador
+  y Repartidor. En las tablas ya creadas, el Repartidor lo añade `Scripts/Issue914u_CalidadTablero_TipoDuenoRepartidor.sql` (04/12/26, como sa,
+  idempotente: «ya aplicado» si la definición ya nombra Repartidor); el CREATE de Issue914t ya lo lleva para instalaciones nuevas.
 - Sin el script: los endpoints dan 503 (de usted, con el nombre del script) y el job no hace nada (ELMAH una vez).
 
 #### Nota y tendencia (LA REGLA, `ReglaNotaKpi`, pura)
@@ -447,6 +468,7 @@ madura se calculan y se enseñan como PROVISIONALES. Sin cambiar el esquema: una
 - Almacén: `AlmacénPedidoVta` (ParametrosUsuario) SOLO para los grupos Almacén (sin él, ALG) y Tiendas (sin él, ninguno). Un vendedor con
   AlmacénPedidoVta no es dueño de un almacén.
 - Preparador: el usuario sin dominio (el de Ariadna), si es de Almacén o Tiendas.
+- Repartidor (04/12/26): el usuario sin dominio, solo si es del grupo Almacén (los repartidores son de Almacén); cada repartidor ve SOLO el suyo.
 - Empresa: Dirección. Informática ve todo en la vista de Dirección pero no tiene «suyos» de empresa.
 - Se quedan sin KPI (lista vacía): Administración, Compras, Facturación, Informática sin vendedor, Tiendas sin AlmacénPedidoVta, clientes de la tienda.
 
@@ -456,8 +478,8 @@ madura se calculan y se enseñan como PROVISIONALES. Sin cambiar el esquema: una
   UltimaSemana {Semana, Valor, Numerador, Denominador, Detalle, Nota, CalculadoEl}, Tendencia, Mejora, Ultimas [{Semana, Valor, Nota}] (8, de la más
   antigua a la más nueva), Provisionales [{Semana, Valor, Numerador, Denominador, Detalle, NotaProvisional, CerradaEl, CalculadoEl}] (30/11/26: las
   terminadas sin cerrar, de la más antigua a la más nueva; vacía si no hay; `NotaProvisional` con el umbral vigente esa semana, como la del en curso),
-  TieneUmbrales, Aviso}]. Nunca los de otro; sin ninguno, [] (200). Desde el 30/11/26 un vendedor ve también sus `EntregasIncompletas`, y Almacén
-  (ALG) sus `BultosDeMenosReparto`.
+  TieneUmbrales, Aviso}]. Nunca los de otro; sin ninguno, [] (200). Desde el 30/11/26 un vendedor ve también sus `EntregasIncompletas`; desde el
+  04/12/26, cada repartidor (usuario de Almacén) sus `BultosDeMenosReparto` (los suyos, no los de Algete).
 - `GET api/Calidad/Tablero/{kpi}/Semanas?semanas=12[&tipoDueno=&dueno=]` → {Kpi, Nombre, Unidad, Sentido, TipoDueno, Dueno, DiasMaduracion,
   PorQueMadura, Disponible, Semanas [SemanaKpiDTO] (SOLO las cerradas, de la más nueva a la más antigua), Provisionales (como en Mios), EnCurso,
   SemanaActualDisponibleEl, Umbrales (vigentes), Aviso}.

@@ -30,6 +30,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
     /// usuario «Vendedor», claim «Vendedor» de NestoApp y UsuarioVendedor).</item>
     /// <item>Almacén: su AlmacénPedidoVta (ParametrosUsuario), solo si es del grupo Almacén (ALG si no lo tiene) o Tiendas (sin él, ninguno).</item>
     /// <item>Preparador: su usuario sin dominio (el de Ariadna), si es del grupo Almacén o Tiendas.</item>
+    /// <item>Repartidor: su usuario sin dominio (el de las pruebas de entrega de Ariadna), si es del grupo Almacén (04/12/26).</item>
     /// <item>Empresa: Dirección.</item>
     /// </list>
     /// </summary>
@@ -42,6 +43,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public List<string> Vendedores { get; set; } = new List<string>();
         public string Almacen { get; set; }
         public string Preparador { get; set; }
+        /// <summary>Su usuario sin dominio, si es del grupo Almacén (los repartidores son de Almacén; Carlos 04/12/26).</summary>
+        public string Repartidor { get; set; }
 
         /// <summary>Los dueños de este usuario para un KPI (en el orden de los tipos del KPI).</summary>
         public List<DuenoKpi> Duenos(IKpiTablero kpi)
@@ -70,6 +73,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                         if (!string.IsNullOrWhiteSpace(Preparador))
                         {
                             duenos.Add(new DuenoKpi(tipo, Preparador));
+                        }
+                        break;
+                    case TipoDuenoKpi.Repartidor:
+                        if (!string.IsNullOrWhiteSpace(Repartidor))
+                        {
+                            duenos.Add(new DuenoKpi(tipo, Repartidor));
                         }
                         break;
                 }
@@ -105,6 +114,10 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 string suyo = almacenDelUsuario?.Invoke(nombre)?.Trim().ToUpperInvariant();
                 identidad.Almacen = !string.IsNullOrEmpty(suyo) ? suyo : (almacen ? Constantes.Almacenes.ALGETE : null);
                 identidad.Preparador = nombre;
+            }
+            if (almacen)
+            {
+                identidad.Repartidor = nombre;
             }
             return identidad;
         }

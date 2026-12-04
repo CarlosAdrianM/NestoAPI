@@ -191,6 +191,13 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
         public DateTime? PrimerEnvioRepartoPropio { get; set; }
         /// <summary>Envío de la 14 entregado incompleto (DetalleEstado de #880 o bultos pendientes).</summary>
         public bool EntregaIncompleta { get; set; }
+        /// <summary>Los envíos de la 14 con su repartidor (el Usuario de su prueba de entrega «Entrega» más reciente), tal como se leen.</summary>
+        public List<EntregaRepartoPropioPedido> EntregasRepartoPropio { get; set; } = new List<EntregaRepartoPropioPedido>();
+        /// <summary>
+        /// Quién entregó el pedido en nuestro reparto (Carlos 04/12/26: los KPI de reparto cuelgan del repartidor), normalizado sin dominio, Trim y
+        /// en mayúsculas: <see cref="ReglaRepartidorReparto.DelPedido"/>. Null sin ninguna prueba de entrega. No interviene en los motivos.
+        /// </summary>
+        public string RepartidorRepartoPropio { get; set; }
 
         /// <summary>Alguna foto de las fechas de entrega en sus primeros días con algo que no salía del stock de Algete.</summary>
         public bool FaltabaStockEnFoto { get; set; }
@@ -203,6 +210,42 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
         /// servicio con la lectura del periodo. Vacía: no se ha podido mirar (no evaluado).
         /// </summary>
         public List<Reclamaciones.ResultadoReclamacion> ReclamacionesEnvio { get; set; } = new List<Reclamaciones.ResultadoReclamacion>();
+    }
+
+    /// <summary>Un envío de la agencia 14 del pedido con el repartidor que lo entregó (normalizado; null si no hay prueba de entrega).</summary>
+    public class EntregaRepartoPropioPedido
+    {
+        public DateTime Fecha { get; set; }
+        public bool Incompleta { get; set; }
+        public string Repartidor { get; set; }
+    }
+
+    /// <summary>
+    /// El repartidor de un pedido (Carlos 04/12/26: «Los KPI de reparto no deben ser de Algete […]. Deben colgar del repartidor, para poder
+    /// comparar unos con otros»). Puro.
+    /// </summary>
+    public static class ReglaRepartidorReparto
+    {
+        /// <summary>«NUEVAVISION\Andre», « Andre » y «andre» son el mismo: sin dominio, Trim y mayúsculas invariantes (la forma de DuenoKpi). Vacío: null.</summary>
+        public static string Normalizar(string usuario)
+        {
+            string limpio = NestoAPI.Infraestructure.UsuarioAuditoriaHelper.SinDominio(usuario)?.Trim();
+            return string.IsNullOrEmpty(limpio) ? null : limpio.ToUpperInvariant();
+        }
+
+        /// <summary>
+        /// El del envío de la 14 con entrega incompleta si alguno tiene repartidor (el más antiguo); si no, el del PRIMER envío de la 14 (por fecha)
+        /// que tenga repartidor. Sin ninguna prueba de entrega: null.
+        /// </summary>
+        public static string DelPedido(IEnumerable<EntregaRepartoPropioPedido> entregas)
+        {
+            List<EntregaRepartoPropioPedido> conRepartidor = (entregas ?? Enumerable.Empty<EntregaRepartoPropioPedido>())
+                .Where(e => e != null && !string.IsNullOrWhiteSpace(e.Repartidor))
+                .ToList();
+            EntregaRepartoPropioPedido elegida = conRepartidor.Where(e => e.Incompleta).OrderBy(e => e.Fecha).FirstOrDefault()
+                ?? conRepartidor.OrderBy(e => e.Fecha).FirstOrDefault();
+            return elegida == null ? null : Normalizar(elegida.Repartidor);
+        }
     }
 
     /// <summary>Una factura del pedido que tiene rectificativa (LinFacturaVtaRectificacion.FacturaOriginalNumero), con sus unidades.</summary>

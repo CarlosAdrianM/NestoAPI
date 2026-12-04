@@ -14,7 +14,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         Empresa,
         Almacen,
         Vendedor,
-        Preparador
+        Preparador,
+        /// <summary>
+        /// Quien entregó en nuestro reparto (Carlos 04/12/26: «Los KPI de reparto no deben ser de Algete […]. Deben colgar del repartidor»).
+        /// Necesita Scripts/Issue914u en los CHECK de las tablas; sin él, sus filas no se guardan (ReglaTiposDuenoGuardables).
+        /// </summary>
+        Repartidor
     }
 
     public enum UnidadKpi

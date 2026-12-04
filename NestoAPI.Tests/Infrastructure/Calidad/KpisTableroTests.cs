@@ -206,12 +206,13 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         private static HechosPedidoPerfecto Servido(int n, DateTime fecha, DateTime? albaran, string almacen, string vendedor = "JE", bool nota = false,
-            bool bultosDeMenos = false, bool reparto = false, int lineasAmazon = 0, string cliente = "40483") =>
+            bool bultosDeMenos = false, bool reparto = false, int lineasAmazon = 0, string cliente = "40483", string repartidor = "ANDRE") =>
             new HechosPedidoPerfecto
             {
                 Pedido = n, Fecha = fecha, PrimerAlbaran = albaran, Almacen = almacen, Vendedor = vendedor, Cliente = cliente, LineasAmazon = lineasAmazon,
                 TieneNotaEntregaPendiente = nota, EntregaIncompleta = bultosDeMenos,
-                EnviosRepartoPropio = reparto ? 1 : 0, PrimerEnvioRepartoPropio = reparto ? albaran : null
+                EnviosRepartoPropio = reparto ? 1 : 0, PrimerEnvioRepartoPropio = reparto ? albaran : null,
+                RepartidorRepartoPropio = reparto ? repartidor : null
             };
 
         private static FuentesKpiFalsas ConPedidos(params HechosPedidoPerfecto[] hechos) => ConPedidos(hechos.Select(h => (h, new EvaluacionPedidoPerfecto())).ToArray());
@@ -281,7 +282,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
-        public void BultosDeMenosReparto_SoloLosDeNuestroRepartoDesdeAlgete_PorAlmacenYEmpresa()
+        public void BultosDeMenosReparto_SoloLosDeNuestroRepartoDesdeAlgete_PorRepartidorYEmpresa()
         {
             var evaluado = new EvaluacionPedidoPerfecto();
             var sinRastro = new EvaluacionPedidoPerfecto();
@@ -301,14 +302,76 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual("Entregas del reparto con bultos de menos", kpi.Nombre);
             Assert.AreEqual(3, kpi.DiasMaduracion);
             Assert.AreEqual(SentidoKpi.MenosEsMejor, kpi.Sentido);
+            CollectionAssert.AreEqual(new[] { TipoDuenoKpi.Repartidor, TipoDuenoKpi.Empresa }, kpi.TiposDueno.ToList());
             Assert.AreEqual(2, valores.Count);
-            ValorKpi alg = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Almacen);
-            Assert.AreEqual("ALG", alg.Dueno);
-            Assert.AreEqual(1m, alg.Numerador);
-            Assert.AreEqual(3m, alg.Denominador);
-            Assert.AreEqual(33.3m, alg.Valor);
-            StringAssert.Contains(alg.Detalle, "Otros 1 sin rastro");
-            Assert.AreEqual(33.3m, valores.Single(v => v.TipoDueno == TipoDuenoKpi.Empresa && v.Dueno == "1").Valor);
+            Assert.IsFalse(valores.Any(v => v.TipoDueno == TipoDuenoKpi.Almacen), "Carlos 04/12/26: el reparto no cuelga de Algete");
+            ValorKpi andre = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Repartidor);
+            Assert.AreEqual("ANDRE", andre.Dueno);
+            Assert.AreEqual(1m, andre.Numerador);
+            Assert.AreEqual(3m, andre.Denominador);
+            Assert.AreEqual(33.3m, andre.Valor);
+            StringAssert.Contains(andre.Detalle, "Otros 1 sin rastro");
+            ValorKpi empresa = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Empresa && v.Dueno == "1");
+            Assert.AreEqual(33.3m, empresa.Valor);
+            Assert.IsFalse(empresa.Detalle.Contains("Sin repartidor"), "Todos tienen repartidor: no se dice nada");
+        }
+
+        [TestMethod]
+        public void BultosDeMenosReparto_DosRepartidores_CadaUnoLoSuyoOrdenadosPorNombre()
+        {
+            // Carlos 04/12/26: «Deben colgar del repartidor, para poder comparar unos con otros.»
+            FuentesKpiFalsas fuentes = ConPedidos(
+                Servido(1, LUNES, LUNES.AddDays(1), "ALG", reparto: true, bultosDeMenos: true, repartidor: "MIGUEL"),
+                Servido(2, LUNES, LUNES.AddDays(1), "ALG", reparto: true, repartidor: "MIGUEL"),
+                Servido(3, LUNES, LUNES.AddDays(1), "ALG", reparto: true, repartidor: "ANDRE"),
+                Servido(4, LUNES, LUNES.AddDays(2), "ALG", reparto: true, repartidor: "ANDRE"));
+
+            List<ValorKpi> valores = new KpiBultosDeMenosReparto().Calcular(SEMANA, fuentes);
+
+            CollectionAssert.AreEqual(new[] { "1", "ANDRE", "MIGUEL" }, valores.Select(v => v.Dueno).ToList());
+            ValorKpi miguel = valores.Single(v => v.Dueno == "MIGUEL");
+            Assert.AreEqual(TipoDuenoKpi.Repartidor, miguel.TipoDueno);
+            Assert.AreEqual(50m, miguel.Valor);
+            Assert.AreEqual(1m, miguel.Numerador);
+            Assert.AreEqual(2m, miguel.Denominador);
+            Assert.AreEqual(0m, valores.Single(v => v.Dueno == "ANDRE").Valor);
+            Assert.AreEqual(25m, valores.Single(v => v.TipoDueno == TipoDuenoKpi.Empresa).Valor);
+        }
+
+        [TestMethod]
+        public void BultosDeMenosReparto_PedidoSinRepartidor_SoloCuentaParaLaEmpresa_yElDetalleLoDice()
+        {
+            FuentesKpiFalsas fuentes = ConPedidos(
+                Servido(1, LUNES, LUNES.AddDays(1), "ALG", reparto: true, bultosDeMenos: true, repartidor: null), // sin prueba de entrega
+                Servido(2, LUNES, LUNES.AddDays(1), "ALG", reparto: true, repartidor: "ANDRE"));
+
+            List<ValorKpi> valores = new KpiBultosDeMenosReparto().Calcular(SEMANA, fuentes);
+
+            ValorKpi empresa = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Empresa);
+            Assert.AreEqual(1m, empresa.Numerador);
+            Assert.AreEqual(2m, empresa.Denominador);
+            StringAssert.Contains(empresa.Detalle, "Sin repartidor conocido (sin prueba de entrega): 1 de 2");
+            ValorKpi andre = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Repartidor);
+            Assert.AreEqual("ANDRE", andre.Dueno);
+            Assert.AreEqual(0m, andre.Numerador);
+            Assert.AreEqual(1m, andre.Denominador);
+            Assert.AreEqual(2, valores.Count);
+        }
+
+        [TestMethod]
+        public void BultosDeMenosReparto_ElMismoRepartidorConYSinDominio_EsUnaSolaFila()
+        {
+            // Lo normal es que ya venga normalizado del lector; aun así, el KPI agrupa con la misma forma que DuenoKpi.
+            FuentesKpiFalsas fuentes = ConPedidos(
+                Servido(1, LUNES, LUNES.AddDays(1), "ALG", reparto: true, repartidor: "NUEVAVISION\\Andre"),
+                Servido(2, LUNES, LUNES.AddDays(1), "ALG", reparto: true, bultosDeMenos: true, repartidor: "Andre"));
+
+            List<ValorKpi> valores = new KpiBultosDeMenosReparto().Calcular(SEMANA, fuentes);
+
+            ValorKpi andre = valores.Single(v => v.TipoDueno == TipoDuenoKpi.Repartidor);
+            Assert.AreEqual("ANDRE", andre.Dueno);
+            Assert.AreEqual(2m, andre.Denominador);
+            Assert.IsTrue(new DuenoKpi(TipoDuenoKpi.Repartidor, "andre").Es(andre.TipoDueno, andre.Dueno));
         }
 
         [TestMethod]
@@ -335,11 +398,11 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             HechosPedidoPerfecto bien = Servido(3, lunes, lunes.AddDays(4), "ALG", reparto: true);
             FuentesKpiFalsas fuentes = ConPedidos(new[] { antes, despues, bien }.Select(h => (h, ReglaPedidoPerfecto.Evaluar(h, contexto))).ToArray());
 
-            ValorKpi alg = new KpiBultosDeMenosReparto().Calcular(new PeriodoKpi(lunes), fuentes).Single(v => v.TipoDueno == TipoDuenoKpi.Almacen);
+            ValorKpi andre = new KpiBultosDeMenosReparto().Calcular(new PeriodoKpi(lunes), fuentes).Single(v => v.TipoDueno == TipoDuenoKpi.Repartidor);
 
-            Assert.AreEqual(1m, alg.Numerador);
-            Assert.AreEqual(2m, alg.Denominador);
-            Assert.AreEqual(50m, alg.Valor);
+            Assert.AreEqual(1m, andre.Numerador);
+            Assert.AreEqual(2m, andre.Denominador);
+            Assert.AreEqual(50m, andre.Valor);
         }
 
         [TestMethod]

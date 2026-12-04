@@ -352,7 +352,10 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
     /// (<see cref="ServidosDesdeAlgete"/>) y fueron por NUESTRO reparto (algún envío de la agencia 14: <see cref="HechosPedidoPerfecto.PrimerEnvioRepartoPropio"/>),
     /// cuántos tienen <see cref="HechosPedidoPerfecto.EntregaIncompleta"/> (#880: DetalleEstado «Entregado (reparto propio): …» o bultos
     /// pendientes). Solo cuentan los pedidos para los que la regla del pedido perfecto PUDO mirarlo (EntregaIncompletaDelReparto evaluado: hay
-    /// rastro desde el 19/11/26); si en la semana no hay ninguno, sin valor (no se inventan ceros). Dueño: Almacén (solo ALG) y la empresa.
+    /// rastro desde el 19/11/26); si en la semana no hay ninguno, sin valor (no se inventan ceros). Dueño: el REPARTIDOR que lo entregó
+    /// (<see cref="HechosPedidoPerfecto.RepartidorRepartoPropio"/>) y la empresa. Carlos 04/12/26: «Los KPI de reparto no deben ser de Algete, todo el
+    /// reparto es Algete, no habrá nunca nada con qué compararlo. Deben colgar del repartidor, para poder comparar unos con otros.» Los pedidos
+    /// sin repartidor conocido (sin prueba de entrega) solo cuentan para la empresa.
     /// </summary>
     public class KpiBultosDeMenosReparto : IKpiTablero
     {
@@ -362,8 +365,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string Clave => CLAVE;
         public string Nombre => "Entregas del reparto con bultos de menos";
         public string Descripcion => "De los pedidos servidos esta semana desde Algete que fueron por nuestro reparto, cuántos se entregaron con " +
-            "bultos de menos (el repartidor llegó sin alguno).";
-        public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Almacen, TipoDuenoKpi.Empresa };
+            "bultos de menos (se llegó al cliente sin alguno), por el repartidor que los entregó.";
+        public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Repartidor, TipoDuenoKpi.Empresa };
         public UnidadKpi Unidad => UnidadKpi.Porcentaje;
         public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;
         public int DiasMaduracion => DIAS_MADURACION;
@@ -376,11 +379,20 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             List<KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>> porReparto = ServidosDesdeAlgete.De(periodo, fuentes)
                 .Where(p => p.Key.PrimerEnvioRepartoPropio.HasValue)
                 .ToList();
-            return new List<ValorKpi>
+            ValorKpi empresa = Valor(TipoDuenoKpi.Empresa, Constantes.Empresas.EMPRESA_POR_DEFECTO, porReparto);
+            int sinRepartidor = porReparto.Count(p => string.IsNullOrWhiteSpace(p.Key.RepartidorRepartoPropio));
+            if (sinRepartidor > 0)
             {
-                Valor(TipoDuenoKpi.Almacen, Constantes.Almacenes.ALGETE, porReparto),
-                Valor(TipoDuenoKpi.Empresa, Constantes.Empresas.EMPRESA_POR_DEFECTO, porReparto)
-            };
+                empresa.Detalle = SemanaKpi.Recortar(empresa.Detalle +
+                    $" Sin repartidor conocido (sin prueba de entrega): {sinRepartidor} de {porReparto.Count}; solo cuentan para la empresa.");
+            }
+            var valores = new List<ValorKpi> { empresa };
+            valores.AddRange(porReparto
+                .Where(p => !string.IsNullOrWhiteSpace(p.Key.RepartidorRepartoPropio))
+                .GroupBy(p => ReglaRepartidorReparto.Normalizar(p.Key.RepartidorRepartoPropio))
+                .OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => Valor(TipoDuenoKpi.Repartidor, g.Key, g.ToList())));
+            return valores;
         }
 
         /// <summary>¿La regla pudo mirar los bultos de menos de este pedido? (Sin rastro de esa época, no.)</summary>

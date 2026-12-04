@@ -273,6 +273,30 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
+        public void Tablero_BultosDeMenosPorRepartidor_ConSuNombreYSinLaFilaViejaDeAlgete()
+        {
+            // Carlos 04/12/26: los KPI de reparto cuelgan del repartidor. A 30/11 la última cerrada (3 días) es la del 16/11.
+            var semanas = SemanasPerdidaAlc();
+            DateTime semana16 = new DateTime(2026, 11, 16);
+            semanas.Add(Fila(KpiBultosDeMenosReparto.CLAVE, TipoDuenoKpi.Almacen, "ALG", semana16, 9m));   // fila vieja: ya no sale
+            semanas.Add(Fila(KpiBultosDeMenosReparto.CLAVE, TipoDuenoKpi.Empresa, "1", semana16, 5m));
+            semanas.Add(Fila(KpiBultosDeMenosReparto.CLAVE, TipoDuenoKpi.Repartidor, "ANDRE", semana16, 20m));
+            for (int i = 1; i <= 4; i++)
+            {
+                semanas.Add(Fila(KpiBultosDeMenosReparto.CLAVE, TipoDuenoKpi.Repartidor, "ANDRE", semana16.AddDays(-7 * i), 5m));
+            }
+
+            CorreoResumenSemanal correo = ReglaCorreoResumenSemanal.Componer(Datos(semanas));
+
+            KpiCorreo bultos = correo.Tablero.Kpis.Single(k => k.Clave == KpiBultosDeMenosReparto.CLAVE);
+            CollectionAssert.AreEqual(new[] { "Toda la empresa", "Andre" }, bultos.Filas.Select(f => f.Dueno).ToList());
+            Assert.IsTrue(correo.Cambios.Any(c => c.StartsWith("Entregas del reparto con bultos de menos del repartidor Andre: 20,0 %")), string.Join(" | ", correo.Cambios));
+            Assert.IsTrue(correo.Pendientes.Any(p => p.StartsWith("Entregas del reparto con bultos de menos (por repartidor, de la empresa)")), string.Join(" | ", correo.Pendientes));
+            Assert.AreEqual("Andre", ReglaCorreoResumenSemanal.NombreDueno(TipoDuenoKpi.Repartidor, "ANDRE"));
+            Assert.AreEqual("del repartidor Miguel", ReglaCorreoResumenSemanal.EnDueno(TipoDuenoKpi.Repartidor, "MIGUEL"));
+        }
+
+        [TestMethod]
         public void Tablero_SinFuente_TodaviaNoDisponible_YSinCalcular_LoDice()
         {
             CorreoResumenSemanal correo = ReglaCorreoResumenSemanal.Componer(Datos());

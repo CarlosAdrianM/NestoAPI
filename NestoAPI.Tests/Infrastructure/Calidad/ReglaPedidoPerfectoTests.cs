@@ -544,6 +544,80 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
                 "Entregado (reparto propio)", null, null, false);
 
             Assert.IsFalse(h.EntregaIncompleta);
+            Assert.IsNull(h.RepartidorRepartoPropio, "Sin prueba de entrega no se sabe quién lo entregó");
+        }
+
+        // Repartidor del pedido (Carlos 04/12/26: los KPI de reparto cuelgan del repartidor)
+        [TestMethod]
+        public void Repartidor_SeNormalizaSinDominioTrimYMayusculas()
+        {
+            Assert.AreEqual("ANDRE", ReglaRepartidorReparto.Normalizar("NUEVAVISION\\Andre"));
+            Assert.AreEqual("ANDRE", ReglaRepartidorReparto.Normalizar(" Andre "));
+            Assert.AreEqual("MIGUEL", ReglaRepartidorReparto.Normalizar("Miguel"));
+            Assert.IsNull(ReglaRepartidorReparto.Normalizar("  "));
+            Assert.IsNull(ReglaRepartidorReparto.Normalizar(null));
+            Assert.AreEqual(new NestoAPI.Infraestructure.Calidad.Tablero.DuenoKpi(NestoAPI.Infraestructure.Calidad.Tablero.TipoDuenoKpi.Repartidor, "Andre").Dueno,
+                ReglaRepartidorReparto.Normalizar("NUEVAVISION\\Andre"), "La misma forma que DuenoKpi");
+        }
+
+        [TestMethod]
+        public void Repartidor_ElDeLaEntregaIncompletaMandaSobreElPrimero()
+        {
+            var entregas = new[]
+            {
+                new EntregaRepartoPropioPedido { Fecha = new DateTime(2026, 12, 1), Repartidor = "MIGUEL" },
+                new EntregaRepartoPropioPedido { Fecha = new DateTime(2026, 12, 2), Repartidor = "NUEVAVISION\\Andre", Incompleta = true }
+            };
+
+            Assert.AreEqual("ANDRE", ReglaRepartidorReparto.DelPedido(entregas));
+        }
+
+        [TestMethod]
+        public void Repartidor_SinIncompletaConRepartidor_ElDelPrimerEnvioConRepartidor()
+        {
+            var entregas = new[]
+            {
+                new EntregaRepartoPropioPedido { Fecha = new DateTime(2026, 12, 3), Repartidor = "MIGUEL" },
+                new EntregaRepartoPropioPedido { Fecha = new DateTime(2026, 12, 1), Repartidor = null },                   // sin prueba: no cuenta
+                new EntregaRepartoPropioPedido { Fecha = new DateTime(2026, 12, 2), Repartidor = "Andre" },
+                new EntregaRepartoPropioPedido { Fecha = new DateTime(2026, 12, 4), Repartidor = null, Incompleta = true } // incompleta sin repartidor
+            };
+
+            Assert.AreEqual("ANDRE", ReglaRepartidorReparto.DelPedido(entregas));
+            Assert.IsNull(ReglaRepartidorReparto.DelPedido(new[] { new EntregaRepartoPropioPedido { Fecha = new DateTime(2026, 12, 1) } }));
+            Assert.IsNull(ReglaRepartidorReparto.DelPedido(null));
+        }
+
+        [TestMethod]
+        public void LecturaDeEnvios_RepartidorDelEnvioDeLa14_yNoDeOtraAgencia()
+        {
+            var h = Perfecto(x => x.EnviosSalidos = 0);
+            LectorPedidoPerfectoSql.AnadirEnvio(h, 1, Constantes.Agencias.ESTADO_ENTREGADO, new DateTime(2026, 12, 1), "", null, null, null, "Otro");
+            Assert.IsNull(h.RepartidorRepartoPropio, "Otra agencia no tiene repartidor nuestro");
+
+            LectorPedidoPerfectoSql.AnadirEnvio(h, Constantes.Agencias.AGENCIA_REPARTO_PROPIO, Constantes.Agencias.ESTADO_ENTREGADO, new DateTime(2026, 12, 2),
+                "Entregado (reparto propio)", null, null, false, "Miguel");
+            Assert.AreEqual("MIGUEL", h.RepartidorRepartoPropio);
+
+            LectorPedidoPerfectoSql.AnadirEnvio(h, Constantes.Agencias.AGENCIA_REPARTO_PROPIO, Constantes.Agencias.ESTADO_ENTREGADO, new DateTime(2026, 12, 3),
+                "Entregado (reparto propio): 1 de 2 bultos. Falta RP1-2", null, null, null, "NUEVAVISION\\Andre");
+            Assert.AreEqual("ANDRE", h.RepartidorRepartoPropio, "El de la entrega incompleta manda");
+            Assert.AreEqual(2, h.EntregasRepartoPropio.Count);
+        }
+
+        [TestMethod]
+        public void Lote_RepartidorSoloConLaTablaDePruebas_yComoUnaColumnaMasDeLosEnvios()
+        {
+            string con = LectorPedidoPerfectoSql.Lote(false, false, false, false, false, true);
+            string sin = LectorPedidoPerfectoSql.Lote(false, false, false, false, false, false);
+
+            StringAssert.Contains(con, "dbo.EnviosAgenciaPruebasEntrega pe WITH (NOLOCK)");
+            StringAssert.Contains(con, "pe.Tipo = 'Entrega'");
+            StringAssert.Contains(con, "e.Agencia = " + Constantes.Agencias.AGENCIA_REPARTO_PROPIO);
+            StringAssert.Contains(con, "AS Repartidor");
+            Assert.IsFalse(sin.Contains("EnviosAgenciaPruebasEntrega"));
+            StringAssert.Contains(sin, "CAST(NULL AS varchar(50)) AS Repartidor");
+            StringAssert.Contains(LectorPedidoPerfectoSql.SQL_TABLAS, "OBJECT_ID('dbo.EnviosAgenciaPruebasEntrega', 'U')");
         }
 
         // 9. Tocado tras el picking
@@ -741,10 +815,10 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         [TestMethod]
         public void Lote_SinTablasOpcionales_NoLasNombra()
         {
-            string sin = LectorPedidoPerfectoSql.Lote(false, false, false, false, false);
-            string con = LectorPedidoPerfectoSql.Lote(true, true, true, true, true);
+            string sin = LectorPedidoPerfectoSql.Lote(false, false, false, false, false, false);
+            string con = LectorPedidoPerfectoSql.Lote(true, true, true, true, true, true);
 
-            foreach (string tabla in new[] { "EnviosAgenciaReenvios", "EnviosAgenciaHaVuelto", "RepartoBultosPendientes", "FechasEntregaFotos", "PedidosModoServicioOrigen" })
+            foreach (string tabla in new[] { "EnviosAgenciaReenvios", "EnviosAgenciaHaVuelto", "RepartoBultosPendientes", "FechasEntregaFotos", "PedidosModoServicioOrigen", "EnviosAgenciaPruebasEntrega" })
             {
                 Assert.IsFalse(sin.Contains(tabla), tabla);
                 Assert.IsTrue(con.Contains(tabla), tabla);

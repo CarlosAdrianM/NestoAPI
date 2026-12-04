@@ -594,6 +594,45 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             TableroKpiJobsService.OlvidarAvisoSinTablas();
         }
 
+        // ---------------------------------------------------------------- Sin Scripts/Issue914u (CHECK viejo del tipo de dueño)
+
+        [TestMethod]
+        public void TiposDuenoGuardables_ConElCheckViejo_SoloSeQuedaFueraElRepartidor()
+        {
+            var valores = new List<ValorKpi>
+            {
+                new ValorKpi { TipoDueno = TipoDuenoKpi.Empresa, Dueno = "1", Valor = 5 },
+                new ValorKpi { TipoDueno = TipoDuenoKpi.Repartidor, Dueno = "ANDRE", Valor = 10 },
+                new ValorKpi { TipoDueno = TipoDuenoKpi.Repartidor, Dueno = "MIGUEL", Valor = 0 },
+                new ValorKpi { TipoDueno = TipoDuenoKpi.Vendedor, Dueno = "JE", Valor = 1 }
+            };
+
+            List<ValorKpi> guardables = ReglaTiposDuenoGuardables.ConCheckViejo(valores, out int fuera);
+
+            Assert.AreEqual(2, fuera);
+            CollectionAssert.AreEqual(new[] { "1", "JE" }, guardables.Select(v => v.Dueno).ToList());
+            Assert.IsTrue(ReglaTiposDuenoGuardables.NecesitaScript(TipoDuenoKpi.Repartidor));
+            Assert.IsFalse(new[] { TipoDuenoKpi.Empresa, TipoDuenoKpi.Almacen, TipoDuenoKpi.Vendedor, TipoDuenoKpi.Preparador }.Any(ReglaTiposDuenoGuardables.NecesitaScript),
+                "Los cuatro de Issue914t ya los admite el CHECK viejo");
+            Assert.IsTrue(Enum.GetNames(typeof(TipoDuenoKpi)).All(n => n.Length <= 12), "TipoDueno es varchar(12)");
+        }
+
+        [TestMethod]
+        public void TiposDuenoGuardables_SoloElErrorDelCheckDelTipoDeDueno()
+        {
+            const string mensaje = "The INSERT statement conflicted with the CHECK constraint \"CK_CalidadKpiSemanas_TipoDueno\". The conflict occurred in database \"NV\".";
+
+            Assert.IsTrue(ReglaTiposDuenoGuardables.EsCheckTipoDueno(547, mensaje, ReglaTiposDuenoGuardables.CHECK_SEMANAS));
+            Assert.IsFalse(ReglaTiposDuenoGuardables.EsCheckTipoDueno(547, mensaje, ReglaTiposDuenoGuardables.CHECK_UMBRALES));
+            Assert.IsFalse(ReglaTiposDuenoGuardables.EsCheckTipoDueno(547, "conflicted with the CHECK constraint \"CK_CalidadKpiSemanas_Semana\"", ReglaTiposDuenoGuardables.CHECK_SEMANAS),
+                "Otro CHECK (el del lunes) no se trata como falta de script");
+            Assert.IsFalse(ReglaTiposDuenoGuardables.EsCheckTipoDueno(2627, mensaje, ReglaTiposDuenoGuardables.CHECK_SEMANAS));
+            Assert.IsFalse(ReglaTiposDuenoGuardables.EsCheckTipoDueno(547, null, ReglaTiposDuenoGuardables.CHECK_SEMANAS));
+            StringAssert.Contains(ReglaTiposDuenoGuardables.MensajeFilasFuera("BultosDeMenosReparto", new DateTime(2026, 11, 16), 2),
+                "Scripts/Issue914u_CalidadTablero_TipoDuenoRepartidor.sql");
+            StringAssert.Contains(ReglaTiposDuenoGuardables.MensajeUmbrales(TipoDuenoKpi.Repartidor), "Avise a Informática");
+        }
+
         // ---------------------------------------------------------------- Quién soy
 
         private static IPrincipal Usuario(string nombre, params string[] roles) =>
@@ -608,8 +647,26 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual("ALG", id.Almacen);
             Assert.AreEqual("Andre", id.Preparador);
             Assert.IsFalse(id.EsDireccion);
-            Assert.AreEqual(2, id.Duenos(new KpiBultosDeMenosReparto()).Count + id.Duenos(new KpiReenviadoSinCoste()).Count);
+            Assert.AreEqual("Andre", id.Repartidor);
+            DuenoKpi reparto = id.Duenos(new KpiBultosDeMenosReparto()).Single();
+            Assert.AreEqual(TipoDuenoKpi.Repartidor, reparto.Tipo, "Carlos 04/12/26: el reparto cuelga del repartidor, no de Algete");
+            Assert.AreEqual("ANDRE", reparto.Dueno);
+            Assert.IsTrue(id.EsSuyo(new KpiBultosDeMenosReparto(), TipoDuenoKpi.Repartidor, "ANDRE"));
+            Assert.IsFalse(id.EsSuyo(new KpiBultosDeMenosReparto(), TipoDuenoKpi.Repartidor, "MIGUEL"), "Solo ve el suyo");
+            Assert.AreEqual(1, id.Duenos(new KpiReenviadoSinCoste()).Count);
             Assert.AreEqual(0, id.Duenos(new KpiEntregasIncompletas()).Count, "Las entregas incompletas ya no son del almacén (Carlos 30/11/26)");
+        }
+
+        [TestMethod]
+        public async Task Identidad_TiendasYVendedores_NoSonRepartidores()
+        {
+            IdentidadTablero tienda = await ResolutorIdentidadTablero.Resolver(Usuario("Paloma", "Tiendas"), u => Task.FromResult(new List<string>()), n => "REI");
+            IdentidadTablero vendedor = await ResolutorIdentidadTablero.Resolver(Usuario(@"NUEVAVISION\Ines", "Vendedores"),
+                u => Task.FromResult(new List<string> { "IA" }), n => null);
+
+            Assert.IsNull(tienda.Repartidor);
+            Assert.IsNull(vendedor.Repartidor);
+            Assert.AreEqual(0, vendedor.Duenos(new KpiBultosDeMenosReparto()).Count);
         }
 
         [TestMethod]

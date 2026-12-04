@@ -5,8 +5,8 @@
       las 4:20 y POST api/Calidad/Tablero/Recalcular): cada semana de un KPI se sustituye entera (DELETE + INSERT en una transacción).
       Kpi          clave estable del catálogo (PerdidaDesconocida, DiferenciasReposicion, DiferenciasInventario, EntregasIncompletas,
                    PedidoPerfecto, ReenviadoSinCoste).
-      TipoDueno    Empresa | Almacen | Vendedor | Preparador.
-      Dueno        el código: «1» (empresa), ALG/REI/ALC, el vendedor, el usuario de Ariadna.
+      TipoDueno    Empresa | Almacen | Vendedor | Preparador | Repartidor (04/12/26; en una tabla ya creada, Scripts/Issue914u).
+      Dueno        el código: «1» (empresa), ALG/REI/ALC, el vendedor, el usuario de Ariadna (preparador o repartidor).
       Valor        el valor del KPI (porcentaje, euros o unidades según el KPI); NULL si no hay base (p. ej. ningún pedido).
       Numerador, Denominador   de dónde sale (unidades o pedidos; Denominador NULL si el KPI no es un porcentaje).
       Detalle      explicación corta de usted (el motivo que más resta, lo que queda sin imputar…).
@@ -43,7 +43,7 @@ BEGIN
         CalculadoEl datetime NOT NULL CONSTRAINT DF_CalidadKpiSemanas_CalculadoEl DEFAULT (GETDATE()),
         CONSTRAINT PK_CalidadKpiSemanas PRIMARY KEY CLUSTERED (Id),
         CONSTRAINT UQ_CalidadKpiSemanas UNIQUE (Kpi, TipoDueno, Dueno, Semana),
-        CONSTRAINT CK_CalidadKpiSemanas_TipoDueno CHECK (TipoDueno IN ('Empresa', 'Almacen', 'Vendedor', 'Preparador')),
+        CONSTRAINT CK_CalidadKpiSemanas_TipoDueno CHECK (TipoDueno IN ('Empresa', 'Almacen', 'Vendedor', 'Preparador', 'Repartidor')),
         CONSTRAINT CK_CalidadKpiSemanas_Lunes CHECK (DATEDIFF(day, '20000103', Semana) % 7 = 0)
     );
     PRINT 'CalidadKpiSemanas: creada.';
@@ -70,7 +70,7 @@ BEGIN
         FechaModificacion datetime NOT NULL CONSTRAINT DF_CalidadKpiUmbrales_FechaModificacion DEFAULT (GETDATE()),
         CONSTRAINT PK_CalidadKpiUmbrales PRIMARY KEY CLUSTERED (Id),
         CONSTRAINT UQ_CalidadKpiUmbrales UNIQUE (Kpi, TipoDueno, VigenteDesde),
-        CONSTRAINT CK_CalidadKpiUmbrales_TipoDueno CHECK (TipoDueno IN ('Empresa', 'Almacen', 'Vendedor', 'Preparador'))
+        CONSTRAINT CK_CalidadKpiUmbrales_TipoDueno CHECK (TipoDueno IN ('Empresa', 'Almacen', 'Vendedor', 'Preparador', 'Repartidor'))
     );
     PRINT 'CalidadKpiUmbrales: creada.';
 END

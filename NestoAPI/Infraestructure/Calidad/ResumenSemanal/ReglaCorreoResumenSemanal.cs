@@ -568,8 +568,16 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 case TipoDuenoKpi.Almacen: return NombreAlmacen(dueno);
                 case TipoDuenoKpi.Empresa: return "Toda la empresa";
                 case TipoDuenoKpi.Vendedor: return "Vendedor " + dueno?.Trim();
+                case TipoDuenoKpi.Repartidor: return NombrePersona(dueno);
                 default: return dueno?.Trim();
             }
+        }
+
+        /// <summary>«ANDRE» → «Andre»: el usuario se guarda en mayúsculas, pero en el correo se lee mejor como un nombre.</summary>
+        internal static string NombrePersona(string dueno)
+        {
+            string limpio = dueno?.Trim();
+            return string.IsNullOrEmpty(limpio) ? limpio : CultureInfo.GetCultureInfo("es-ES").TextInfo.ToTitleCase(limpio.ToLowerInvariant());
         }
 
         /// <summary>«en Alcobendas», «en toda la empresa», «del vendedor JE», «de Alfredo».</summary>
@@ -580,6 +588,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 case TipoDuenoKpi.Almacen: return "en " + NombreAlmacen(dueno);
                 case TipoDuenoKpi.Empresa: return "en toda la empresa";
                 case TipoDuenoKpi.Vendedor: return "del vendedor " + dueno?.Trim();
+                case TipoDuenoKpi.Repartidor: return "del repartidor " + NombrePersona(dueno);
                 default: return "de " + dueno?.Trim();
             }
         }
@@ -591,6 +600,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 case TipoDuenoKpi.Almacen: return "por almacén";
                 case TipoDuenoKpi.Empresa: return "de la empresa";
                 case TipoDuenoKpi.Vendedor: return "por vendedor";
+                case TipoDuenoKpi.Repartidor: return "por repartidor";
                 default: return "por preparador";
             }
         }
