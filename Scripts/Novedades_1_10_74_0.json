@@ -1,0 +1,41 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-04",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Nota de entrega: botón «Entregar ahora» cuando se da en mano",
+      "Descripcion": "En el detalle de una nota de entrega pendiente hay un botón nuevo, «Entregar ahora», junto a «Ver nota» e «Imprimir nota». Con una sola confirmación cierra la nota con la fecha de hoy, da de baja el producto en el stock e imprime la nota para que la firme el cliente. Ya no hace falta marcar casillas ni usar «Crear Albarán». Sale solo si la nota no tiene picking.",
+      "SugerenciaId": 1608
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Lista de pedidos: casilla «Solo mi cartera»",
+      "Descripcion": "Desde el 2 de diciembre la lista de pedidos enseña también los pedidos que ha metido usted aunque el cliente sea de otro vendedor. Con la casilla nueva «Solo mi cartera» marcada, la lista vuelve a enseñar solo los de sus clientes. Sin marcar, sigue como ahora.",
+      "SugerenciaId": 1606
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Detalle del pedido: la fecha de cobro de cada prepago, a la vista",
+      "Descripcion": "En la pestaña de pago del pedido, cada prepago enseña ahora su fecha de cobro. En los prepagos metidos a mano que aún no se han facturado (por ejemplo, una transferencia) la fecha se puede cambiar para poner exactamente la del banco, y así cuadra al conciliar. No admite fechas futuras. En los cobros automáticos (enlace de pago, Amazon) y en los ya facturados no se puede cambiar.",
+      "Perfiles": [ "Administración", "Vendedores", "Tiendas" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "«Fulano ha modificado este pedido» ya no nombra a quien no ha sido",
+      "Descripcion": "El aviso amarillo del detalle del pedido ponía a veces el nombre de la última persona que lo guardó, aunque el cambio lo hubiera hecho otra cosa (por ejemplo, sacar el picking). Ahora solo dice un nombre cuando consta que esa persona lo ha cambiado después de que usted lo abriera; si no, dice que el pedido ha cambiado, sin nombre."
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Agencias: un envío con reembolso ya no se puede pasar a tramitado a mano",
+      "Descripcion": "Si un envío lleva reembolso, hay que tramitarlo con su botón para que el reembolso quede contabilizado. Al intentar cambiarle el estado a mano, Nesto avisa y no lo guarda. Además, cambiar el reembolso de un envío que aún no se ha tramitado ya no genera ningún apunte.",
+      "Perfiles": [ "Almacén", "Administración", "Tiendas" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Bancos: el fichero de tarjetas no se carga dos veces",
+      "Descripcion": "Si se carga otra vez un fichero de tarjetas que ya estaba cargado, Nesto avisa de que ya está y no lo guarda ni lo contabiliza de nuevo.",
+      "Perfiles": [ "Administración" ]
+    }
+  ]
+}
