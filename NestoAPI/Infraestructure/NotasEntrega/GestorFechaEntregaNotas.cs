@@ -72,14 +72,23 @@ namespace NestoAPI.Infraestructure.NotasEntrega
                 return $"La nota {nota} ya tiene picking: la fecha de entrega se cambia desde el pedido.";
             }
 
-            foreach (LinPedidoVta linea in lineas)
+            AplicarFecha(cabecera, lineas, fechaEntrega, usuario);
+            _ = await db.SaveChangesAsync().ConfigureAwait(false);
+            return null;
+        }
+
+        /// <summary>
+        /// El núcleo de poner la fecha a una nota, sin guardar: la fecha a esas líneas y fuera el aviso de «sin fecha». Lo usan
+        /// <see cref="PonerFecha"/> y «Entregar ahora» (sugerencia 1608), que lo guarda junto con el proceso de la nota.
+        /// </summary>
+        internal static void AplicarFecha(CabPedidoVta cabecera, IEnumerable<LinPedidoVta> lineas, DateTime fechaEntrega, string usuario)
+        {
+            foreach (LinPedidoVta linea in lineas ?? Enumerable.Empty<LinPedidoVta>())
             {
                 linea.Fecha_Entrega = fechaEntrega.Date;
                 linea.Usuario = usuario;
             }
             cabecera.Comentarios = QuitarAviso(cabecera.Comentarios);
-            _ = await db.SaveChangesAsync().ConfigureAwait(false);
-            return null;
         }
 
         /// <summary>NestoAPI#688: la casilla de la nota (columna fuera del EDMX). Sustituible en tests.</summary>

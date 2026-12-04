@@ -1585,6 +1585,7 @@
     <Compile Include="Infraestructure\NotasEntrega\RepositorioParadasNotaEntrega.cs" />
     <Compile Include="Infraestructure\NotasEntrega\ServicioParadasNotaEntrega.cs" />
     <Compile Include="Infraestructure\NotasEntrega\GuardiaNotaSinPacking.cs" />
+    <Compile Include="Infraestructure\NotasEntrega\ReglaEntregarNotaAhora.cs" />
     <Compile Include="Infraestructure\NotasEntrega\NotasCobro.cs" />
     <Compile Include="Infraestructure\NotasEntrega\RecogidasSolicitadas.cs" />
     <Compile Include="Infraestructure\NotasEntrega\RepositorioRecogidasSolicitadas.cs" />

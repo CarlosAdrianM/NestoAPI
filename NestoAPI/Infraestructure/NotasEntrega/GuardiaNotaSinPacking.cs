@@ -20,6 +20,8 @@ namespace NestoAPI.Infraestructure.NotasEntrega
         public bool TienePicking { get; set; }
         /// <summary>Algún envío del pedido grabado (EnviosAgencia.Estado &gt;= 0: en curso, tramitado, entregado...).</summary>
         public bool TieneEnvio { get; set; }
+        /// <summary>Sugerencia 1608: alguna línea en curso (Estado 1), con o sin picking.</summary>
+        public bool TieneLineasEnCurso { get; set; }
     }
 
     public interface IRepositorioEstadoNotaPacking
@@ -36,7 +38,10 @@ SELECT CAST(c.NotaEntrega AS bit) AS NotaEntrega, RTRIM(c.Ruta) AS Ruta, RTRIM(n
                               WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número] AND l.Estado = 1 AND l.Picking > 0)
                  THEN 1 ELSE 0 END AS bit) AS TienePicking,
        CAST(CASE WHEN EXISTS (SELECT 1 FROM EnviosAgencia e WHERE e.Pedido = c.[Número] AND e.Estado >= 0)
-                 THEN 1 ELSE 0 END AS bit) AS TieneEnvio
+                 THEN 1 ELSE 0 END AS bit) AS TieneEnvio,
+       CAST(CASE WHEN EXISTS (SELECT 1 FROM LinPedidoVta l
+                              WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número] AND l.Estado = 1)
+                 THEN 1 ELSE 0 END AS bit) AS TieneLineasEnCurso
 FROM CabPedidoVta c
      LEFT JOIN NotasEntregaCabecera n ON n.Empresa = c.Empresa AND n.Pedido = c.[Número]
 WHERE c.Empresa = @p0 AND c.[Número] = @p1";
@@ -66,6 +71,9 @@ WHERE c.Empresa = @p0 AND c.[Número] = @p1";
 
         /// <summary>¿Es una nota (de entrega o de recogida) de una ruta de reparto propio? Esas las procesa Facturar rutas.</summary>
         Task<bool> EsNotaDeRepartoPropio(string empresa, int pedido);
+
+        /// <summary>Sugerencia 1608: por qué no se puede «Entregar ahora» la nota (<see cref="ReglaEntregarNotaAhora"/>), o null si se puede.</summary>
+        Task<string> MotivoNoEntregarAhora(string empresa, int nota);
     }
 
     /// <summary>
@@ -92,6 +100,9 @@ WHERE c.Empresa = @p0 AND c.[Número] = @p1";
 
         public async Task<bool> EsNotaDeRepartoPropio(string empresa, int pedido)
             => EsNotaDeRepartoPropio(await repositorio.Leer(empresa, pedido).ConfigureAwait(false));
+
+        public async Task<string> MotivoNoEntregarAhora(string empresa, int nota)
+            => ReglaEntregarNotaAhora.Motivo(await repositorio.Leer(empresa, nota).ConfigureAwait(false), nota);
 
         internal static string MotivoSinPacking(EstadoNotaPacking estado, int pedido)
         {

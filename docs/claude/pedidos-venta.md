@@ -713,3 +713,33 @@ CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02
   `ValidadorMaterialPromocional`, no las del validador duro.
 - Tests: `RegaloPrimerPedidoTests` (5 % justo con el planning, segundo pedido, dos unidades, apagado, ficha no cosmética, equivalentes,
   nulo, sin disponible → 204 y con disponible → 200, «1 en stock y 1 pendiente → no se propone», su propia línea al modificar, ficticio, 400).
+
+## «Entregar ahora» una nota de entrega que se da en mano (sugerencia 1608 de Paloma, incidencia 1607, 04/12/26)
+
+Caso real: la nota NE931675, que creó sola `CreadorNotaEntregaPendiente` (#542) con lo pendiente ya facturado del pedido 931633 (almacén ALC,
+línea en curso, `YaFacturado`, sin picking, fecha de entrega 31/12/2099). Paloma entrega el producto en mano en la tienda y no podía cerrar
+la nota: «Crear albarán» de una nota va a `FacturarPedido` con `SaltarPacking`, y `ObtenerNotaEntregaSinPicking` exige fecha de entrega
+hasta hoy («Sin líneas para facturar…», ese mensaje NO cambia); y guardar la nota con otra fecha da «No se puede ampliar una nota de entrega».
+Decisión de Carlos 04/12/26: «Sí, con impresión».
+
+- **API**: `POST api/PedidosVenta/{empresa}/{nota}/EntregarAhora` (vive en `FacturacionRutasController.EntregarNotaAhora`, con ruta `~/`,
+  para no engordar `PedidosVentaController` y usar su gestor y sus permisos). Mismos permisos que `FacturarPedido`
+  (`TienePermisosFacturarPedido`: Almacén, Dirección, Tiendas y Administración). En un paso: la fecha de hoy a las líneas EN CURSO de la nota
+  (núcleo `GestorFechaEntregaNotas.AplicarFecha`, el mismo de `PonerFecha`: fecha, usuario y fuera el aviso de «sin fecha») y el proceso de
+  siempre de la nota (`GestorFacturacionRutas.FacturarRutas` → `ServicioNotasEntrega`: estado −2 y baja de stock de lo `YaFacturado`). La
+  fecha NO se guarda aparte: va en el mismo `SaveChanges` que el proceso de la nota; si el proceso no llega a guardar, la nota se queda como
+  estaba (no se usa una transacción de fuera porque las paradas del reparto abren la suya y EF no deja anidarlas). 200 con la respuesta de
+  `FacturarPedido`; 400 de usted con el motivo si no se puede o si el proceso falla («No se ha podido dar por entregada la nota N. …»).
+  No imprime: el servidor solo imprime para usuarios sin dominio (Ariadna) y Nesto imprime después.
+- **Regla** `ReglaEntregarNotaAhora` (pura, con `EstadoNotaPacking`, que ahora también lee `TieneLineasEnCurso`): se puede solo si es una
+  nota de ENTREGA (sin fila = Entrega; recogida y cobro no), con líneas en curso, ninguna con picking (esas van por el picking y el packing),
+  sin envío grabado (`EnviosAgencia.Estado >= 0`: ya va con un envío de agencia o del reparto propio, también si está en una furgoneta) y que
+  no sea de una ruta del reparto propio (al procesarla, `AsegurarParada` le crearía la parada al repartidor: esa la entrega él y se procesa
+  en Facturar rutas). `IGuardiaNotaSinPacking.MotivoNoEntregarAhora` la lee de la BD.
+- **Nesto**: botón «Entregar ahora» en el panel de la nota del detalle (junto a «Ver nota» / «Imprimir nota»), visible solo en una nota de
+  entrega grabada con líneas en curso, ninguna con picking, y para los grupos que facturan. Una confirmación («Se va a dar por entregada la
+  nota N: se da de baja del stock lo que ya estaba facturado. ¿Continuar?»), la llamada, la impresión de la nota (lo mismo que «Imprimir
+  nota», 2 copias, sin volver a preguntar) y la recarga del pedido. Si la impresión falla, la nota queda entregada y se dice.
+- Tests: `ReglaEntregarNotaAhoraTests`, `FacturacionRutasControllerEntregarAhoraTests` (hoy solo a lo en curso, fuera el aviso, permisos,
+  400 sin tocar nada, proceso que falla, y regresión del mensaje «Sin líneas para facturar» del camino viejo); en Nesto,
+  `DetallePedidoViewModelEntregarNotaAhoraTests`.

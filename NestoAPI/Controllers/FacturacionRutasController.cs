@@ -507,6 +507,62 @@ namespace NestoAPI.Controllers
             }
         }
 
+        /// <summary>
+        /// Sugerencia 1608 (incidencia 1607, Carlos 04/12/26): «Entregar ahora» una nota de ENTREGA que se da en mano (la tienda), sin
+        /// picking ni packing. En un paso: la fecha de entrega de hoy a sus líneas en curso (el núcleo de
+        /// <see cref="GestorFechaEntregaNotas.PonerFecha"/>) y el proceso de la nota de siempre (<see cref="FacturarPedido"/> con la nota
+        /// sin packing: estado −2 y baja del stock de lo ya facturado). La fecha no se guarda aparte: va en el mismo SaveChanges que
+        /// el proceso de la nota (<see cref="ServicioNotasEntrega"/>), así que si no se procesa, la nota se queda como estaba.
+        /// </summary>
+        /// <remarks>Mismos permisos que FacturarPedido. 400 de usted con el motivo si no se puede (<see cref="ReglaEntregarNotaAhora"/>)
+        /// o si el proceso falla; 200 con la respuesta de FacturarPedido. No imprime: Nesto imprime la nota después.</remarks>
+        [HttpPost]
+        [Route("~/api/PedidosVenta/{empresa}/{nota:int}/EntregarAhora")]
+        public async Task<IHttpActionResult> EntregarNotaAhora(string empresa, int nota)
+        {
+            if (nota <= 0)
+                return BadRequest("Hay que indicar la nota de entrega.");
+
+            if (!TienePermisosFacturarPedido())
+                return StatusCode(HttpStatusCode.Forbidden);
+
+            string usuario = ObtenerUsuarioActual();
+            if (string.IsNullOrEmpty(usuario))
+                return Unauthorized();
+
+            string empresaNota = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+            try
+            {
+                string motivo = await GuardiaNotas.MotivoNoEntregarAhora(empresaNota, nota);
+                if (!string.IsNullOrWhiteSpace(motivo))
+                    return BadRequest(motivo);
+
+                // La misma búsqueda que FacturarPedido con la nota sin packing, con cualquier fecha (la nota nace a 31/12/2099).
+                CabPedidoVta pedido = await servicioPedidos.ObtenerNotaEntregaSinPicking(empresaNota, nota, CreadorNotaEntregaPendiente.FECHA_ENTREGA_SIN_DETERMINAR);
+                if (pedido == null)
+                    return BadRequest($"La nota {nota} no tiene nada en curso que entregar.");
+
+                DateTime hoy = Hoy();
+                GestorFechaEntregaNotas.AplicarFecha(pedido,
+                    (pedido.LinPedidoVtas ?? new List<LinPedidoVta>()).Where(l => l.Estado == Constantes.EstadosLineaVenta.EN_CURSO).ToList(),
+                    hoy, usuario);
+
+                FacturarRutasResponseDTO response = await CrearGestor().FacturarRutas(new List<CabPedidoVta> { pedido }, usuario, hoy);
+                if (response?.NotasEntrega?.Any(n => n.NumeroPedido == nota && n.NumeroLineas > 0) != true)
+                {
+                    string errores = string.Join(" ", (response?.PedidosConErrores ?? new List<PedidoConErrorDTO>())
+                        .Select(e => e.MensajeError).Where(m => !string.IsNullOrWhiteSpace(m)));
+                    return BadRequest($"No se ha podido dar por entregada la nota {nota}." + (string.IsNullOrWhiteSpace(errores) ? string.Empty : " " + errores));
+                }
+                return Ok(response);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(ex);
+                return InternalServerError(ex);
+            }
+        }
+
         /// <summary>NestoAPI#828: los pasos del papel del packing (usuario, saltar el packing). Se sustituyen en los tests.</summary>
         internal Func<System.Security.Principal.IPrincipal, bool, IPasosDocumentosEnPapel> CrearPasosPapel { get; set; }
             = (usuario, saltarPacking) => new PasosDocumentosEnPapelApi(usuario, saltarPacking);

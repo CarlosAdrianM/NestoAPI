@@ -313,6 +313,7 @@
     <Compile Include="Controllers\FacturacionRutasControllerAgruparPorPOTests.cs" />
     <Compile Include="Controllers\FacturacionRutasControllerPapelPackingTests.cs" />
     <Compile Include="Controllers\FacturacionRutasControllerTests.cs" />
+    <Compile Include="Controllers\FacturacionRutasControllerEntregarAhoraTests.cs" />
     <Compile Include="Controllers\ErroresControllerTests.cs" />
     <Compile Include="Controllers\EmpresaJsonContratoTests.cs" />
     <Compile Include="Infraestructure\Clientes\PoliticaEmpleadosClienteTests.cs" />
@@ -512,6 +513,7 @@
     <Compile Include="Infrastructure\NotasEntrega\NotasCobroTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\RecogidasSolicitadasTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\GuardiaNotaSinPackingTests.cs" />
+    <Compile Include="Infrastructure\NotasEntrega\ReglaEntregarNotaAhoraTests.cs" />
     <Compile Include="Infrastructure\CreadorNotaEntregaPendienteTests.cs" />
     <Compile Include="Infrastructure\FechaEntregaNotasTests.cs" />
     <Compile Include="Infrastructure\PendientesEntregarTests.cs" />
