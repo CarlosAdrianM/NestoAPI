@@ -22,6 +22,12 @@ namespace NestoAPI.Models
         /// </summary>
         [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public int? PedidoNuevo { get; set; }
+        /// <summary>
+        /// Carlos 04/12/26 (aditivo): como <see cref="NestoAPI.Models.PedidosVenta.PedidoVentaDTO.UltimaModificacion"/>, la del pedido tal como ha
+        /// quedado (la de este guardado, si puso quién y cuándo), para que el cliente la devuelva en el siguiente PUT. No viaja si es null.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTime? UltimaModificacion { get; set; }
     }
 
     public class AvisoPedidoDTO

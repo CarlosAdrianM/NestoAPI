@@ -666,12 +666,15 @@ namespace NestoAPI.Controllers
         {
             // NestoAPI#873: la versión se lee ANTES que el pedido: si alguien guarda entre medias, la versión es la de antes y el
             // siguiente PUT da 409 (de más, nunca de menos: con la versión de después, un PUT con los datos de antes pasaría).
-            string version = VersionPedidoVenta.Calcular(LeerDatosVersionSinFallar(empresa, numero));
+            DatosVersionPedido datosVersion = LeerDatosVersionSinFallar(empresa, numero);
+            string version = VersionPedidoVenta.Calcular(datosVersion);
             PedidoVentaDTO pedido = await GestorPedidosVenta.LeerPedido(empresa, numero).ConfigureAwait(false);
             if (pedido == null)
             {
                 return NotFound();
             }
+            // Carlos 04/12/26: el último cambio con nombre que ya incluye esta versión (para no atribuir luego lo que no tiene autor)
+            pedido.UltimaModificacion = VersionPedidoVenta.UltimaModificacion(datosVersion)?.Fecha;
             // NestoAPI#190 (01/12/26): un cliente de la tienda solo ve SUS pedidos. 404 y no 403: no se le dice ni que existe.
             if (!Infraestructure.Seguridad.ValidadorAccesoCliente.PuedeVerPedidoDe(User, pedido.cliente))
             {
@@ -1149,7 +1152,8 @@ namespace NestoAPI.Controllers
                 Func<string, int, Task<PedidoVentaDTO>> leer = LeerPedidoGuardado ?? GestorPedidosVenta.LeerPedido;
                 for (int intento = 0; intento < 3; intento++)
                 {
-                    string antes = VersionPedidoVenta.Calcular(LeerDatosVersionSinFallar(empresa, numero));
+                    DatosVersionPedido datosAntes = LeerDatosVersionSinFallar(empresa, numero);
+                    string antes = VersionPedidoVenta.Calcular(datosAntes);
                     PedidoVentaDTO leido = await leer(empresa, numero).ConfigureAwait(true);
                     string despues = VersionPedidoVenta.Calcular(LeerDatosVersionSinFallar(empresa, numero));
                     if (leido == null || antes == null)
@@ -1159,6 +1163,7 @@ namespace NestoAPI.Controllers
                     if (string.Equals(antes, despues, StringComparison.Ordinal))
                     {
                         leido.Version = antes;
+                        leido.UltimaModificacion = VersionPedidoVenta.UltimaModificacion(datosAntes)?.Fecha; // Carlos 04/12/26
                         return leido;
                     }
                 }
@@ -1269,7 +1274,8 @@ namespace NestoAPI.Controllers
         /// <summary>NestoAPI#873: el 409 PEDIDO_CAMBIADO, con el formato de GlobalExceptionFilter ({ error: { code, message, details } }) y Message.</summary>
         private IHttpActionResult RespuestaPedidoCambiado(PedidoVentaDTO pedido, DatosVersionPedido datosVersion, string versionActual)
         {
-            UltimaModificacionPedido ultima = VersionPedidoVenta.UltimaModificacion(datosVersion);
+            // Carlos 04/12/26: solo con nombre si ese cambio es posterior a lo que cargó el cliente (si no, no se sabe quién ha sido)
+            UltimaModificacionPedido ultima = VersionPedidoVenta.SoloSiEsPosterior(VersionPedidoVenta.UltimaModificacion(datosVersion), pedido.UltimaModificacion);
             string mensaje = VersionPedidoVenta.MensajeConflicto(pedido.numero, ultima, pedido.Usuario, DateTime.Today);
             object cuerpo = new
             {
@@ -3467,7 +3473,11 @@ namespace NestoAPI.Controllers
 
             if (avisos.Count > 0 || tieneFechasFuturas.HasValue || versionNueva != null)
             {
-                return Ok(new RespuestaModificacionPedidoDTO { Avisos = avisos, tieneFechasFuturas = tieneFechasFuturas, Version = versionNueva, Pedido = pedidoGuardado });
+                return Ok(new RespuestaModificacionPedidoDTO
+                {
+                    Avisos = avisos, tieneFechasFuturas = tieneFechasFuturas, Version = versionNueva, Pedido = pedidoGuardado,
+                    UltimaModificacion = pedidoGuardado != null ? pedidoGuardado.UltimaModificacion : VersionPedidoVenta.UltimaModificacion(datosNuevos)?.Fecha
+                });
             }
             return StatusCode(HttpStatusCode.NoContent);
         }
@@ -4508,6 +4518,7 @@ namespace NestoAPI.Controllers
             // «pedidoCambiado» (en segundo plano; nunca lanza).
             DatosVersionPedido datosNuevos = LeerDatosVersionSinFallar(pedido.empresa, pedido.numero);
             pedido.Version = VersionPedidoVenta.Calcular(datosNuevos);
+            pedido.UltimaModificacion = VersionPedidoVenta.UltimaModificacion(datosNuevos)?.Fecha; // Carlos 04/12/26
             // Ampliación: con ?devolverPedido=true, además el pedido tal como ha quedado (con los Nº de orden de sus líneas) y su
             // versión, en «PedidoGuardado» (el cuerpo de siempre no cambia: los clientes viejos leen numero y tieneFechasFuturas).
             if (QuiereElPedidoGuardado())

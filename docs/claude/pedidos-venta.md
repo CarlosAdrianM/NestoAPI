@@ -128,6 +128,25 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   tiene el pedido abierto (sin leer nada si no), en segundo plano, nunca lanza. Nesto: si llega una Version nueva y `HuellaContenido` es la que
   tenía, no es una modificación: con `Motivo` «PickingSacado», «{Usuario} ha sacado el picking {Pickings nuevos} de este pedido. Recárguelo antes
   de guardar.» («PickingQuitado»: «… ha quitado el picking …»); sin `Motivo` (p. ej. lo vio por GET Version), comparar `Pickings` con los que tenía.
+- **Solo se nombra a alguien si su cambio es posterior a lo que cargó la pantalla (Carlos 04/12/26)**: «cuando he salido de la reunión ponía
+  "Carlos ha modificado este pedido"… yo no he modificado nada». La Version cambia con cualquier escritura; Usuario y Fecha solo con las que los
+  ponen, así que la API daba el último cambio CON NOMBRE aunque ya estuviera en lo que tenía la pantalla. Lo de Nesto#658 lo comparaba con el
+  reloj del PC (30 s). Ahora, aditivo: `PedidoVentaDTO.UltimaModificacion` (la Fecha de `VersionPedidoVenta.UltimaModificacion` de los MISMOS datos
+  que la Version, hora del servidor) en el GET del pedido, en el pedido devuelto por `LeerPedidoConVersionCoherente`, en el cuerpo del POST y en
+  `RespuestaModificacionPedidoDTO.UltimaModificacion` del PUT. El cliente la devuelve en el PUT y el 409 pasa por
+  `VersionPedidoVenta.SoloSiEsPosterior` (margen `SEGUNDOS_MARGEN_AUTORIA` = 1 s): si el último con nombre no es posterior, Usuario y Fecha van
+  null y el mensaje es el «sin saber quién» («El pedido N ha cambiado desde que usted lo abrió…»). Sin `UltimaModificacion` (cliente viejo), como
+  antes. `GET …/Version` NO cambia (Usuario/Fecha en bruto): Nesto compara él (`AutoriaYaEnLaVersion` con `pedido.Model.UltimaModificacion`, antes
+  que el reloj del PC, que queda de respaldo), la pone al día al adoptar una Version (`ConVersionAlDiaAsync`) y tras el PUT/POST. La banda «sin
+  autor» ya no lleva el nombre del último con nombre (se leía como «ha sido él»). Al propio usuario nunca «Carlos ha modificado»: si el cambio
+  con nombre posterior es suyo, «Usted mismo ha modificado este pedido a las HH:mm desde otra ventana o con otra acción. Recárguelo antes de
+  guardar.». Los avisos por SignalR (`AvisoPedidoCambiado.EnSegundoPlano`, `PorPicking`) siguen con su nombre: lo saben de verdad.
+  Escrituras que cambian la Version SIN poner Usuario/Fecha (vistas en el código, sin mirar la BD): `PersistenciaMovimientoLineasSql` (Agrupada y
+  el traslado de líneas), `RepositorioFechaEntregaAgencia`, `RepositorioServirPendienteAlHaberStock` (job), `RepositorioPedidosRetenidos`
+  (modo de servicio), `PrepagosSiguenLineas`, `ServicioTraspasoEmpresa`, `SqlEscrituraPreciosMedios` (job), el recálculo/visto bueno de
+  `ServicioFacturas` antes de una factura que falla (Nesto#658), los procedimientos de albarán, factura y picking y los disparadores de la BD
+  que tocan la cabecera o las líneas. Tests: `VersionPedidoVentaTests` (SoloSiEsPosterior_*, PutPedidoVenta_LaVersionCambiaSinCambiarQuienNiCuando_*,
+  _OtroGuardaDespuesDeCargar_*), Nesto `PedidoCambiadoAutoriaServidorTests`.
 
 ### Ampliar un pedido en preparación (caso 931007, 18/11/26)
 - Añadir líneas de PRODUCTO (id 0, cantidad > 0, sin evento, cheque ni cupón) a un pedido EN PREPARACIÓN que sale hoy ya no pasa en silencio.

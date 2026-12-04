@@ -134,6 +134,14 @@ namespace NestoAPI.Models.PedidosVenta
         /// </summary>
         public string Version { get; set; }
         /// <summary>
+        /// Carlos 04/12/26 (aditivo): la fecha del último cambio CON NOMBRE del pedido (lo más reciente de cabecera, líneas, prepagos y
+        /// efectos, <see cref="Infraestructure.PedidosVenta.VersionPedidoVenta.UltimaModificacion"/>) cuando se leyó con esta Version, en la
+        /// hora del servidor. La rellenan el GET y el pedido guardado del PUT/POST («?devolverPedido=true»). El cliente la devuelve en el PUT:
+        /// si da 409, solo se dice quién lo ha cambiado si ese cambio es posterior a esta fecha (si no, el cambio no tiene autor conocido:
+        /// picking, procedimientos, jobs…). Null = como antes.
+        /// </summary>
+        public DateTime? UltimaModificacion { get; set; }
+        /// <summary>
         /// Permisos de los pedidos (Carlos 02/12/26): si el usuario del token puede modificar (o borrar) este pedido. Solo de SALIDA, en el
         /// GET de un pedido: también en sombra (para que las pantallas lo vayan pintando aunque aún no se bloquee). Null = no calculado
         /// (interruptor apagado, cliente de la tienda, fallo al calcularlo o cualquier otra respuesta): tratarlo como «sí».

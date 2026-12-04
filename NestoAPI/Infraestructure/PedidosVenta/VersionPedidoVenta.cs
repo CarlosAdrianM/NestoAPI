@@ -171,6 +171,28 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             return ultima == null ? null : new UltimaModificacionPedido { Usuario = SinDominio(ultima.Usuario), Fecha = ultima.Fecha };
         }
 
+        /// <summary>Margen al comparar la fecha de la última modificación con la que se conocía (redondeos de la fecha al viajar en JSON).</summary>
+        public const int SEGUNDOS_MARGEN_AUTORIA = 1;
+
+        /// <summary>
+        /// Carlos 04/12/26 («Carlos ha modificado este pedido» sin haberlo modificado): la Version cambia con CUALQUIER escritura (picking,
+        /// procedimientos, jobs, agrupar, retener…), pero quién y cuándo solo con las que los ponen. Si el último cambio con nombre ya estaba
+        /// en lo que el cliente cargó (<paramref name="conocidaAlCargar"/>, la <see cref="UltimaModificacion(DatosVersionPedido)"/> que le dio
+        /// el GET: la misma hora del servidor, sin relojes de por medio), lo que ha cambiado después no tiene autor conocido: se devuelve sin
+        /// usuario (y sin fecha: esa hora tampoco es la del cambio). Sin <paramref name="conocidaAlCargar"/> (NestoApp, TNV, Nesto antiguo),
+        /// como antes.
+        /// </summary>
+        public static UltimaModificacionPedido SoloSiEsPosterior(UltimaModificacionPedido ultima, DateTime? conocidaAlCargar)
+        {
+            if (ultima == null || !conocidaAlCargar.HasValue || !ultima.Fecha.HasValue)
+            {
+                return ultima;
+            }
+            return ultima.Fecha.Value > conocidaAlCargar.Value.AddSeconds(SEGUNDOS_MARGEN_AUTORIA)
+                ? ultima
+                : new UltimaModificacionPedido { Usuario = null, Fecha = null };
+        }
+
         /// <summary>
         /// El 409, de usted: «El pedido 929555 lo ha modificado Aida a las 15:14 desde que usted lo abrió. Recárguelo y vuelva a
         /// hacer los cambios.» Si no fue hoy, con el día; si fue quien guarda, lo dice; sin quién, sin nombre.

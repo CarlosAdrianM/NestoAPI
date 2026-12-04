@@ -216,6 +216,98 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             return (controller, db, lector);
         }
 
+        // ===== Carlos 04/12/26: «Carlos ha modificado este pedido» sin haberlo modificado =====
+
+        [TestMethod]
+        public void SoloSiEsPosterior_ElMismoCambioQueYaTenia_SinNombreNiHora()
+        {
+            var ultima = new UltimaModificacionPedido { Usuario = "Carlos", Fecha = new DateTime(2026, 12, 4, 9, 50, 0, 123) };
+
+            UltimaModificacionPedido resultado = VersionPedidoVenta.SoloSiEsPosterior(ultima, new DateTime(2026, 12, 4, 9, 50, 0, 120));
+
+            Assert.IsNull(resultado.Usuario);
+            Assert.IsNull(resultado.Fecha);
+        }
+
+        [TestMethod]
+        public void SoloSiEsPosterior_UnCambioDespues_ConSuNombre()
+        {
+            var ultima = new UltimaModificacionPedido { Usuario = "Aida", Fecha = new DateTime(2026, 12, 4, 10, 30, 0) };
+
+            Assert.AreSame(ultima, VersionPedidoVenta.SoloSiEsPosterior(ultima, new DateTime(2026, 12, 4, 9, 50, 0)));
+        }
+
+        [TestMethod]
+        public void SoloSiEsPosterior_SinLoQueCargo_ComoAntes()
+        {
+            var ultima = new UltimaModificacionPedido { Usuario = "Aida", Fecha = new DateTime(2026, 12, 4, 9, 0, 0) };
+
+            Assert.AreSame(ultima, VersionPedidoVenta.SoloSiEsPosterior(ultima, null));
+            Assert.IsNull(VersionPedidoVenta.SoloSiEsPosterior(null, DateTime.Now));
+        }
+
+        [TestMethod]
+        public async Task PutPedidoVenta_LaVersionCambiaSinCambiarQuienNiCuando_409SinNombre()
+        {
+            // Regresión: Carlos abrió el pedido (último cambio con nombre, el suyo a las 9:00); en la reunión algo sin autor (picking, un
+            // procedimiento, un job) cambió la versión. Antes: «lo ha modificado usted mismo a las 09:00…». Ahora, sin nombre.
+            DatosVersionPedido alCargar = Datos();
+            alCargar.UsuarioCabecera = alCargar.UsuarioLinea = "NUEVAVISION\\Carlos";
+            DatosVersionPedido ahora = Datos();
+            ahora.UsuarioCabecera = ahora.UsuarioLinea = "NUEVAVISION\\Carlos";
+            ahora.RowVersionLineas = new byte[] { 0, 0, 0, 0, 0, 1, 3, 0 };
+            var (controller, _, _) = ControllerConPedido929555(ahora);
+            var pedido = new PedidoVentaDTO
+            {
+                empresa = "1", numero = 929555, cliente = "15191", contacto = "0", Usuario = "NUEVAVISION\\Carlos",
+                Version = VersionPedidoVenta.Calcular(alCargar), UltimaModificacion = VersionPedidoVenta.UltimaModificacion(alCargar).Fecha
+            };
+
+            var conflicto = await controller.PutPedidoVenta(pedido) as NegotiatedContentResult<object>;
+
+            Assert.IsNotNull(conflicto);
+            JObject cuerpo = JObject.FromObject(conflicto.Content);
+            Assert.AreEqual("El pedido 929555 ha cambiado desde que usted lo abrió. Recárguelo y vuelva a hacer los cambios.", (string)cuerpo["Message"]);
+            Assert.AreEqual(JTokenType.Null, cuerpo["error"]["details"]["Usuario"].Type);
+        }
+
+        [TestMethod]
+        public async Task PutPedidoVenta_OtroGuardaDespuesDeCargar_409ConSuNombre()
+        {
+            DatosVersionPedido alCargar = Datos();
+            DatosVersionPedido ahora = Datos();
+            ahora.UsuarioLinea = "NUEVAVISION\\Aida";
+            ahora.FechaLinea = DateTime.Today.AddHours(15).AddMinutes(14);
+            ahora.RowVersionLineas = new byte[] { 0, 0, 0, 0, 0, 1, 3, 0 };
+            var (controller, _, _) = ControllerConPedido929555(ahora);
+            var pedido = new PedidoVentaDTO
+            {
+                empresa = "1", numero = 929555, cliente = "15191", contacto = "0", Usuario = "NUEVAVISION\\Carlos",
+                Version = VersionPedidoVenta.Calcular(alCargar), UltimaModificacion = VersionPedidoVenta.UltimaModificacion(alCargar).Fecha
+            };
+
+            var conflicto = await controller.PutPedidoVenta(pedido) as NegotiatedContentResult<object>;
+
+            Assert.AreEqual("El pedido 929555 lo ha modificado Aida a las 15:14 desde que usted lo abrió. Recárguelo y vuelva a hacer los cambios.",
+                (string)JObject.FromObject(conflicto.Content)["Message"]);
+        }
+
+        [TestMethod]
+        public async Task PedidoGuardado_TraeLaUltimaModificacionDeSuVersion()
+        {
+            ILectorVersionPedido lector = A.Fake<ILectorVersionPedido>();
+            A.CallTo(() => lector.Leer("1", 929555)).Returns(Datos());
+            var controller = new PedidosVentaController(A.Fake<NVEntities>())
+            {
+                LectorVersionPedido = lector,
+                LeerPedidoGuardado = (e, n) => Task.FromResult(PedidoConLineasNuevasGuardadas())
+            };
+
+            PedidoVentaDTO guardado = await controller.LeerPedidoConVersionCoherente("1", 929555);
+
+            Assert.AreEqual(new DateTime(2026, 11, 16, 9, 0, 0), guardado.UltimaModificacion);
+        }
+
         [TestMethod]
         public async Task PutPedidoVenta_ConUnaVersionVieja_409ConElMensajeYSinTocarNada()
         {
