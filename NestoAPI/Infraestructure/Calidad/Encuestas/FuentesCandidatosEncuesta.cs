@@ -30,6 +30,13 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         /// </summary>
         Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta, int retrasoDias);
         string Sql { get; }
+        /// <summary>
+        /// Tabla fuera del EDMX que la fuente usa SI EXISTE (null si ninguna). Sin ella, el lector lanza <see cref="SqlSinTablaOpcional"/> en vez
+        /// de <see cref="Sql"/> (la fuente se lee igual, con su respaldo).
+        /// </summary>
+        string TablaOpcional { get; }
+        /// <summary>El SQL sin la <see cref="TablaOpcional"/> (si no tiene, el mismo <see cref="Sql"/>).</summary>
+        string SqlSinTablaOpcional { get; }
         /// <summary>Parámetros de más que necesite el SQL (además de @empresa, @desde y @hasta).</summary>
         IDictionary<string, object> ParametrosExtra { get; }
         List<CandidataEncuesta> Construir(IDataReader filas, string empresa, int retrasoDias);
@@ -50,6 +57,8 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         public virtual Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta, int retrasoDias) =>
             LectorEncuestasSql.VentanaEvento(desde, hasta, retrasoDias);
         public abstract string Sql { get; }
+        public virtual string TablaOpcional => null;
+        public virtual string SqlSinTablaOpcional => Sql;
         public virtual IDictionary<string, object> ParametrosExtra => new Dictionary<string, object>();
 
         public List<CandidataEncuesta> Construir(IDataReader filas, string empresa, int retrasoDias)
@@ -336,18 +345,67 @@ WHERE c.Empresa = @empresa AND c.Fecha >= @desde AND c.Fecha < @hasta
     }
 
     /// <summary>
+    /// NestoAPI#914 (04/12/26): un pedido solo es CONTACTO del vendedor nuevo si lo metió ÉL. Carlos: «los contactos los contamos como dices, por
+    /// rapports y por pedidos del vendedor»; un pedido que el cliente hace solo (tienda online, app TNV) o que mete otra persona NO cuenta.
+    /// Trozos de SQL (dentro de la subconsulta de pedidos, alias <c>o</c> = CabPedidoVta):
+    /// <list type="bullet">
+    /// <item>Quién lo creó: LA REGLA de <see cref="PedidosVenta.Permisos.ReglaCreadorPedido"/> en SQL: la fila de dbo.PedidosVentaCreadores (por
+    /// número, prefiriendo la misma empresa) y, si no hay, el Usuario de la línea más antigua; sin dominio y sin espacios. Sin la tabla (script
+    /// no lanzado), solo la primera línea. NO se usa CabPedidoVta.Usuario: viene del cuerpo y se pisa en cada PUT.</item>
+    /// <item>Qué usuario es de un vendedor: el parámetro de usuario «Vendedor» (ParametrosUsuario, el que usan Nesto y NestoApp) o la tabla
+    /// UsuarioVendedor (de donde sale el claim «Vendedor» de NestoApp), como <see cref="Vendedores.ServicioVendedoresVisibles"/>; los dos
+    /// comparados sin dominio y sin espacios.</item>
+    /// </list>
+    /// Los pedidos de la app (Usuario «APP\cliente», creador = el usuario del token del cliente) y los de un usuario que no es de ningún
+    /// vendedor no cuentan. Sin creador conocido, tampoco.
+    /// </summary>
+    public static class SqlPedidoDelVendedor
+    {
+        public const string TABLA_CREADORES = "dbo." + PedidosVenta.Permisos.RegistroCreadorPedido.TABLA;
+
+        internal const string CREADOR_PRIMERA_LINEA =
+            "(SELECT TOP 1 NULLIF(RTRIM(SUBSTRING(l.Usuario, CHARINDEX('\\', l.Usuario) + 1, 128)), '') FROM LinPedidoVta l WITH (NOLOCK) " +
+            "WHERE l.Empresa = o.Empresa AND l.[Número] = o.[Número] " +
+            "ORDER BY CASE WHEN l.FechaCreacion IS NULL THEN 1 ELSE 0 END, l.FechaCreacion, l.[Nº Orden])";
+
+        internal const string CREADOR_TABLA =
+            "(SELECT TOP 1 NULLIF(RTRIM(SUBSTRING(pc.Usuario, CHARINDEX('\\', pc.Usuario) + 1, 128)), '') FROM " + TABLA_CREADORES + " pc WITH (NOLOCK) " +
+            "WHERE pc.Numero = o.[Número] ORDER BY CASE WHEN pc.Empresa = o.Empresa THEN 0 ELSE 1 END)";
+
+        /// <summary>La expresión del creador del pedido <c>o</c> (con o sin dbo.PedidosVentaCreadores).</summary>
+        public static string Creador(bool conTablaCreadores) =>
+            conTablaCreadores ? "COALESCE(" + CREADOR_TABLA + ", " + CREADOR_PRIMERA_LINEA + ")" : CREADOR_PRIMERA_LINEA;
+
+        /// <summary>
+        /// « AND EXISTS (…)»: el creador del pedido <c>o</c> es un usuario del vendedor <paramref name="vendedor"/> (una expresión SQL:
+        /// «t.VendedorClave», «v.Vendedor»).
+        /// </summary>
+        public static string CondicionCreadoPorElVendedor(string vendedor, bool conTablaCreadores) => @"
+              AND EXISTS (SELECT 1 FROM (SELECT " + Creador(conTablaCreadores) + @" AS Creador) cr
+                          WHERE EXISTS (SELECT 1 FROM ParametrosUsuario pu WITH (NOLOCK)
+                                        WHERE pu.Empresa = @empresa AND pu.Clave = 'Vendedor' AND RTRIM(pu.Valor) = RTRIM(" + vendedor + @")
+                                          AND RTRIM(SUBSTRING(pu.Usuario, CHARINDEX('\', pu.Usuario) + 1, 128)) = cr.Creador)
+                             OR EXISTS (SELECT 1 FROM UsuarioVendedor uv WITH (NOLOCK)
+                                        WHERE RTRIM(uv.Vendedor) = RTRIM(" + vendedor + @")
+                                          AND RTRIM(SUBSTRING(uv.Usuario, CHARINDEX('\', uv.Usuario) + 1, 128)) = cr.Creador))";
+    }
+
+    /// <summary>
     /// Vendedor, cambio en la ficha (estética): Clientes.Vendedor cambiado (trgClientesUpd lo apunta en LogModificaciones: Tabla «Clientes»,
     /// Columna «Vendedor», Numero = cliente, ValorAntiguo = el de antes, Fecha). El nuevo = el que tiene HOY la ficha (el rastro no guarda el
     /// nuevo) y solo de los contactos tocados desde entonces (su [Fecha Modificación]; el rastro no dice el contacto). El cambio que cuenta
     /// es el ÚLTIMO (se leen los apuntes desde el inicio de la ventana HASTA HOY y luego se exige que el último caiga en la ventana: así un
     /// cambio anterior no se toma por el del vendedor de hoy). Su día, por <see cref="ReglaDiaCambioVendedor"/>: un mes después y con contacto
     /// del nuevo (PrimerContacto = el primer rapport hablado —Estado 0, Tipo T/V/W, de ese vendedor— o el primer pedido con él en la
-    /// cabecera, desde el día del cambio). Un cliente con varios contactos cambiados da una candidata por vendedor.
+    /// cabecera QUE HAYA METIDO ÉL (<see cref="SqlPedidoDelVendedor"/>), desde el día del cambio). Un cliente con varios contactos cambiados da una candidata por vendedor.
     /// </summary>
     public class FuenteVendedorCambioFicha : FuenteCandidatosEncuestaBase
     {
         public const int RETRASO = ReglaDiaCambioVendedor.DIAS_TRAS_CAMBIO;
-        internal const string SQL = CABECERA_SQL + @"
+        internal static readonly string SQL = ConstruirSql(true);
+        internal static readonly string SQL_SIN_TABLA_CREADORES = ConstruirSql(false);
+
+        internal static string ConstruirSql(bool conTablaCreadores) => CABECERA_SQL + @"
 SELECT t.Cliente, t.Contacto, t.Fecha, t.Vendedor, t.VendedorAnterior, t.NombreVendedor, t.EstadoVendedor,
        (SELECT MIN(x.Dia) FROM (
             SELECT MIN(s.Fecha) AS Dia
@@ -359,7 +417,8 @@ SELECT t.Cliente, t.Contacto, t.Fecha, t.Vendedor, t.VendedorAnterior, t.NombreV
             FROM CabPedidoVta o WITH (NOLOCK)
             WHERE o.Empresa = @empresa AND o.[Nº Cliente] = t.ClienteClave AND o.Vendedor = t.VendedorClave
               AND o.Fecha >= CAST(CAST(t.Fecha AS date) AS datetime)
-              AND o.NotaEntrega = 0 AND NULLIF(RTRIM(o.TipoRectificativa), '') IS NULL) x) AS PrimerContacto
+              AND o.NotaEntrega = 0 AND NULLIF(RTRIM(o.TipoRectificativa), '') IS NULL" +
+            SqlPedidoDelVendedor.CondicionCreadoPorElVendedor("t.VendedorClave", conTablaCreadores) + @") x) AS PrimerContacto
 FROM (SELECT MIN(c.[Nº Cliente]) AS ClienteClave, c.Vendedor AS VendedorClave,
              RTRIM(l.Numero) AS Cliente, MIN(RTRIM(c.Contacto)) AS Contacto, MAX(l.Fecha) AS Fecha, RTRIM(c.Vendedor) AS Vendedor,
              MAX(RTRIM(ISNULL(l.ValorAntiguo, ''))) AS VendedorAnterior, MAX(RTRIM(v.[Descripción])) AS NombreVendedor, MAX(v.Estado) AS EstadoVendedor
@@ -376,6 +435,8 @@ FROM (SELECT MIN(c.[Nº Cliente]) AS ClienteClave, c.Vendedor AS VendedorClave,
         public override int RetrasoDias(ParametrosFuentesEncuesta parametros) => RETRASO;
         public override Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta, int retrasoDias) => ReglaDiaCambioVendedor.Ventana(desde, hasta);
         public override string Sql => SQL;
+        public override string TablaOpcional => SqlPedidoDelVendedor.TABLA_CREADORES;
+        public override string SqlSinTablaOpcional => SQL_SIN_TABLA_CREADORES;
 
         protected override IEnumerable<CandidataEncuesta> DeFila(IDataRecord r)
         {
@@ -394,12 +455,15 @@ FROM (SELECT MIN(c.[Nº Cliente]) AS ClienteClave, c.Vendedor AS VendedorClave,
     /// esa fecha (VendedoresPedidoGrupoProducto PEL). Sin pedido de peluquería anterior no se sabe si es un cambio: no sale. Su día, por
     /// <see cref="ReglaDiaCambioVendedor"/>: un mes después y con contacto del nuevo (PrimerContacto = el primer rapport hablado de ese
     /// vendedor o el primer pedido con él como vendedor de peluquería —VendedoresPedidoGrupoProducto PEL, la regla de
-    /// <see cref="FuenteVendedorPrimerPedido"/>— desde el día del cambio). Como solo existe la fila de hoy, el cambio es siempre el último.
+    /// <see cref="FuenteVendedorPrimerPedido"/>— que haya metido él (<see cref="SqlPedidoDelVendedor"/>), desde el día del cambio). Como solo existe la fila de hoy, el cambio es siempre el último.
     /// </summary>
     public class FuenteVendedorPeluqueriaCambioFicha : FuenteCandidatosEncuestaBase
     {
         public const int RETRASO = ReglaDiaCambioVendedor.DIAS_TRAS_CAMBIO;
-        internal const string SQL = CABECERA_SQL + @"
+        internal static readonly string SQL = ConstruirSql(true);
+        internal static readonly string SQL_SIN_TABLA_CREADORES = ConstruirSql(false);
+
+        internal static string ConstruirSql(bool conTablaCreadores) => CABECERA_SQL + @"
 SELECT RTRIM(v.Cliente) AS Cliente, RTRIM(v.Contacto) AS Contacto, v.FechaModificacion AS Fecha, RTRIM(v.Vendedor) AS Vendedor,
        RTRIM(ant.Vendedor) AS VendedorAnterior, RTRIM(ve.[Descripción]) AS NombreVendedor, ve.Estado AS EstadoVendedor,
        (SELECT MIN(x.Dia) FROM (
@@ -413,7 +477,8 @@ SELECT RTRIM(v.Cliente) AS Cliente, RTRIM(v.Contacto) AS Contacto, v.FechaModifi
             INNER JOIN VendedoresPedidoGrupoProducto vo WITH (NOLOCK) ON vo.Empresa = o.Empresa AND vo.Pedido = o.[Número] AND vo.GrupoProducto = 'PEL'
             WHERE o.Empresa = v.Empresa AND o.[Nº Cliente] = v.Cliente AND vo.Vendedor = v.Vendedor
               AND o.Fecha >= CAST(CAST(v.FechaModificacion AS date) AS datetime)
-              AND o.NotaEntrega = 0 AND NULLIF(RTRIM(o.TipoRectificativa), '') IS NULL) x) AS PrimerContacto
+              AND o.NotaEntrega = 0 AND NULLIF(RTRIM(o.TipoRectificativa), '') IS NULL" +
+            SqlPedidoDelVendedor.CondicionCreadoPorElVendedor("v.Vendedor", conTablaCreadores) + @") x) AS PrimerContacto
 FROM VendedoresClienteGrupoProducto v WITH (NOLOCK)
 CROSS APPLY (SELECT TOP 1 vo.Vendedor
              FROM CabPedidoVta o WITH (NOLOCK)
@@ -428,6 +493,8 @@ WHERE v.Empresa = @empresa AND v.GrupoProducto = 'PEL' AND v.FechaModificacion >
         public override int RetrasoDias(ParametrosFuentesEncuesta parametros) => RETRASO;
         public override Tuple<DateTime, DateTime> Ventana(DateTime desde, DateTime hasta, int retrasoDias) => ReglaDiaCambioVendedor.Ventana(desde, hasta);
         public override string Sql => SQL;
+        public override string TablaOpcional => SqlPedidoDelVendedor.TABLA_CREADORES;
+        public override string SqlSinTablaOpcional => SQL_SIN_TABLA_CREADORES;
 
         protected override IEnumerable<CandidataEncuesta> DeFila(IDataRecord r)
         {

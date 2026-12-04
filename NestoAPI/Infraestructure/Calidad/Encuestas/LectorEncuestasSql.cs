@@ -199,7 +199,9 @@ ORDER BY Fecha;";
                     }
                     int retraso = fuente.RetrasoDias(parametros);
                     Tuple<DateTime, DateTime> ventana = fuente.Ventana(desde, hasta, retraso);
-                    using (SqlCommand comando = Comando(conexion, fuente.Sql))
+                    string sql = string.IsNullOrWhiteSpace(fuente.TablaOpcional) || ExisteTabla(conexion, fuente.TablaOpcional)
+                        ? fuente.Sql : fuente.SqlSinTablaOpcional;
+                    using (SqlCommand comando = Comando(conexion, sql))
                     {
                         comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = empresa;
                         comando.Parameters.Add("@desde", SqlDbType.DateTime).Value = ventana.Item1;

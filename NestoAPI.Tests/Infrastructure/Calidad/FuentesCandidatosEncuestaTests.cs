@@ -222,6 +222,46 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
                 "Las demás fuentes, como siempre");
         }
 
+        [TestMethod]
+        public void CambioFicha_ElPedidoSoloCuentaSiLoMetioElVendedor()
+        {
+            var estetica = new FuenteVendedorCambioFicha();
+            var peluqueria = new FuenteVendedorPeluqueriaCambioFicha();
+
+            foreach (IFuenteCandidatosEncuesta fuente in new IFuenteCandidatosEncuesta[] { estetica, peluqueria })
+            {
+                Assert.AreEqual("dbo.PedidosVentaCreadores", fuente.TablaOpcional, fuente.Nombre);
+                // Con la tabla: la fila del creador y, si no hay, la primera línea.
+                StringAssert.Contains(fuente.Sql, "COALESCE((SELECT TOP 1 NULLIF(RTRIM(SUBSTRING(pc.Usuario", fuente.Nombre);
+                StringAssert.Contains(fuente.Sql, "FROM LinPedidoVta l WITH (NOLOCK)", fuente.Nombre);
+                // Sin la tabla: solo la primera línea, y la tabla ni se nombra (no fallaría al compilar la consulta).
+                Assert.IsFalse(fuente.SqlSinTablaOpcional.Contains("PedidosVentaCreadores"), fuente.Nombre);
+                StringAssert.Contains(fuente.SqlSinTablaOpcional, "FROM LinPedidoVta l WITH (NOLOCK)", fuente.Nombre);
+                foreach (string sql in new[] { fuente.Sql, fuente.SqlSinTablaOpcional })
+                {
+                    // El usuario del vendedor: parámetro «Vendedor» o UsuarioVendedor, sin dominio.
+                    StringAssert.Contains(sql, "pu.Clave = 'Vendedor'", fuente.Nombre);
+                    StringAssert.Contains(sql, "FROM UsuarioVendedor uv WITH (NOLOCK)", fuente.Nombre);
+                    StringAssert.Contains(sql, "CHARINDEX('\\', uv.Usuario)", fuente.Nombre);
+                    // Nunca el Usuario de la cabecera (se pisa en cada PUT).
+                    Assert.IsFalse(sql.Contains("o.Usuario"), fuente.Nombre);
+                    Assert.IsTrue(sql.Contains("READ UNCOMMITTED") && sql.Contains("NOLOCK"), fuente.Nombre);
+                }
+            }
+            StringAssert.Contains(estetica.Sql, "RTRIM(pu.Valor) = RTRIM(t.VendedorClave)");
+            StringAssert.Contains(peluqueria.Sql, "RTRIM(pu.Valor) = RTRIM(v.Vendedor)");
+            Assert.IsNull(new FuenteEntregaPedido().TablaOpcional, "Las demás fuentes no tienen tabla opcional");
+        }
+
+        [TestMethod]
+        public void SqlPedidoDelVendedor_ElCreador()
+        {
+            StringAssert.StartsWith(SqlPedidoDelVendedor.Creador(true), "COALESCE(");
+            StringAssert.Contains(SqlPedidoDelVendedor.Creador(true), "ORDER BY CASE WHEN pc.Empresa = o.Empresa THEN 0 ELSE 1 END");
+            Assert.AreEqual(SqlPedidoDelVendedor.CREADOR_PRIMERA_LINEA, SqlPedidoDelVendedor.Creador(false));
+            StringAssert.Contains(SqlPedidoDelVendedor.CREADOR_PRIMERA_LINEA, "ORDER BY CASE WHEN l.FechaCreacion IS NULL THEN 1 ELSE 0 END, l.FechaCreacion, l.[Nº Orden]");
+        }
+
         // ------------------------------------------------------------ qué día sale un cambio de vendedor (regla pura)
 
         private static readonly DateTime CAMBIO = new DateTime(2026, 6, 1, 17, 45, 0);

@@ -208,12 +208,22 @@ evento, producto, vendedor + nombre + ámbito, profesora).
   contacto + 3); sin contacto, no sale TODAVÍA (no se descarta: sale cuando lo haya); pasados 180 días desde el cambio, ya no sale. Contacto = el
   PRIMERO desde el DÍA del cambio de: un rapport hablado del vendedor nuevo (`SeguimientoCliente` Empresa + Número = cliente, `Vendedor` = el nuevo,
   `Estado` 0, `Tipo` T/V/W, como la cartera de rapports) o un pedido del cliente con él (estética: `CabPedidoVta.Vendedor`; peluquería:
-  `VendedoresPedidoGrupoProducto` PEL, la regla de `VendedorPrimerPedido`; sin notas de entrega ni rectificativas). Las dos fuentes leen los cambios
+  `VendedoresPedidoGrupoProducto` PEL, la regla de `VendedorPrimerPedido`; sin notas de entrega ni rectificativas) QUE HAYA METIDO ÉL (Carlos
+  04/12/26: «los contactos los contamos como dices, por rapports y por pedidos del vendedor»; un pedido que el cliente hace solo —tienda online,
+  app TNV— o que mete otra persona NO cuenta). `SqlPedidoDelVendedor`: el creador es LA REGLA de `ReglaCreadorPedido` en SQL
+  (`dbo.PedidosVentaCreadores` por número, prefiriendo la misma empresa; si no hay fila, el `Usuario` de la línea más antigua de `LinPedidoVta`;
+  sin dominio y sin espacios). Nunca `CabPedidoVta.Usuario` (viene del cuerpo y se pisa en cada PUT). Sin la tabla (script no lanzado) la fuente
+  usa `SqlSinTablaOpcional` (solo la primera línea): `IFuenteCandidatosEncuesta.TablaOpcional`, que el lector mira con `OBJECT_ID`. El usuario
+  es del vendedor si tiene el parámetro «Vendedor» (`ParametrosUsuario` de la empresa) con ese código o una fila en `UsuarioVendedor` (de donde
+  sale el claim de NestoApp), como `ServicioVendedoresVisibles`; los dos comparados sin dominio («NUEVAVISION\x» = «x») y sin espacios. Los
+  pedidos de TNV llevan en las líneas «APP\cliente» y su creador es el usuario del token del cliente: no son de ningún vendedor, fuera. Pedidos
+  antiguos sin fila en la tabla: cuenta quien metió la primera línea; sin usuario en ninguna, no cuentan. Las dos fuentes leen los cambios
   de [días − 180, días − 30) (`Ventana`) y el contacto en la MISMA consulta (subconsulta por cliente con NOLOCK: busca por Empresa + cliente en
   `SeguimientoCliente` y `CabPedidoVta`, nunca pedidos por fecha a pelo). No sale dos días distintos: con el mismo primer contacto el día es
   siempre el mismo y el job procesa cada día una sola vez; si un rapport se apunta con fecha atrasada, el día nuevo ya está procesado y no se
-  repite (como mucho se pierde); y el tema repetido «Vendedor|código» (12 meses) lo frenaría igual. Duda abierta: un pedido que el cliente hace
-  solo (tienda online, app) lleva el vendedor de la ficha y cuenta como contacto aunque el vendedor no haya hablado con él.
+  repite (como mucho se pierde); y el tema repetido «Vendedor|código» (12 meses) lo frenaría igual. Dudas abiertas: un pedido que un vendedor
+  mete en nombre de otro (centralita, compañero) no cuenta para el de la ficha, aunque haya hablado con él (eso lo cubre el rapport); si alguien
+  que tramita los pedidos de la tienda online tiene el parámetro «Vendedor» igual al nuevo, sus pedidos contarían.
   Decisiones del AGENTE (no de Carlos): los 3 días tras el contacto, el límite de 180 días y contar el pedido desde el DÍA del cambio (no la hora).
 - **Qué se pregunta (para E2, 04/12/26)**: una NOTA obligatoria y un COMENTARIO opcional. Lo que se procesa (KPI, avisos de E3) es la NOTA; el
   comentario se guarda (`Texto`) para leerlo. Nada programado todavía.
