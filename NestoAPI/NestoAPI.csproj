@@ -1111,6 +1111,7 @@
     <Compile Include="Models\Cobros\AvisoFacturaVencidaDTO.cs" />
     <Compile Include="Models\Cobros\AvisoFacturaVencidaRegistrado.cs" />
     <Compile Include="Infraestructure\Contabilidad\RepositorioTerminalesTPV.cs" />
+    <Compile Include="Infraestructure\Contabilidad\FicheroTarjetasRepetido.cs" />
     <Compile Include="Infraestructure\Contabilidad\GestorContabilidad.cs" />
     <Compile Include="Infraestructure\Contabilidad\GestorCuaderno43.cs" />
     <Compile Include="Infraestructure\Contabilidad\IContabilidadService.cs" />

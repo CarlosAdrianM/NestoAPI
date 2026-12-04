@@ -416,6 +416,24 @@ namespace NestoAPI.Infraestructure.Contabilidad
             return await _servicio.PersistirMovimientosTPV(movimientosTPV);
         }
 
+        /// <summary>
+        /// POST api/Bancos/CargarFicheroTarjetas, dentro de su TransactionScope: si el fichero ya está cargado
+        /// (ReglaFicheroTarjetasRepetido: fecha de captura + terminal) da un error de negocio (400) y no guarda ni
+        /// contabiliza nada; si no, guarda los movimientos y contabiliza sus comisiones (04/12/26).
+        /// </summary>
+        internal async Task CargarMovimientosTPV(List<MovimientoTPVDTO> movimientosTPV)
+        {
+            List<DateTime> fechas = ReglaFicheroTarjetasRepetido.FechasCaptura(movimientosTPV);
+            List<MovimientoTPVDTO> yaCargados = await _servicio.BloquearYLeerMovimientosTPVCargados(fechas).ConfigureAwait(false);
+            List<DateTime> repetidas = ReglaFicheroTarjetasRepetido.FechasYaCargadas(movimientosTPV, yaCargados);
+            if (repetidas.Any())
+            {
+                throw new Exceptions.NestoBusinessException(ReglaFicheroTarjetasRepetido.Mensaje(repetidas.First()));
+            }
+            _ = await _servicio.PersistirMovimientosTPV(movimientosTPV).ConfigureAwait(false);
+            await _servicio.ContabilizarComisionesTarjetas(movimientosTPV).ConfigureAwait(false);
+        }
+
         internal async Task ContabilizarComisionesTarjetas(List<MovimientoTPVDTO> movimientosTPV)
         {
             await _servicio.ContabilizarComisionesTarjetas(movimientosTPV);

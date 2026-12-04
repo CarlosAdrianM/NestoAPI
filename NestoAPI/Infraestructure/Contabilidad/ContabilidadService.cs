@@ -613,14 +613,10 @@ namespace NestoAPI.Infraestructure.Contabilidad
 
         public async Task<bool> PersistirMovimientosTPV(List<MovimientoTPVDTO> movimientosTPV)
         {
+            // El control de fichero repetido está en GestorContabilidad.CargarMovimientosTPV (ReglaFicheroTarjetasRepetido,
+            // 04/12/26): el de aquí comparaba FechaOperacion (con hora) con FechaCaptura y no saltaba nunca.
             using (NVEntities db = new NVEntities())
             {
-                DateTime fechaFichero = movimientosTPV.First().FechaOperacion;
-                if (db.MovimientosTPV.Any(c => c.FechaCaptura == fechaFichero))
-                {
-                    throw new Exception($"Ya se ha contabilizado el fichero de tarjetas del día {fechaFichero.ToShortDateString()}");
-                }
-
                 try
                 {
                     foreach (MovimientoTPVDTO movimiento in movimientosTPV)
@@ -650,6 +646,39 @@ namespace NestoAPI.Infraestructure.Contabilidad
                     throw new Exception("No se ha podido persistir el fichero de tarjetas", ex);
                 }
 
+            }
+        }
+
+        internal const string RECURSO_BLOQUEO_FICHERO_TARJETAS = "FicheroTarjetas";
+
+        public async Task<List<MovimientoTPVDTO>> BloquearYLeerMovimientosTPVCargados(List<DateTime> fechasCaptura)
+        {
+            List<DateTime> fechas = (fechasCaptura ?? new List<DateTime>()).Select(f => f.Date).Distinct().ToList();
+            using (NVEntities db = new NVEntities())
+            {
+                // Dentro del TransactionScope del controller: el cerrojo es de la transacción y se suelta al confirmar o
+                // deshacer, así que un doble clic espera a que la primera carga termine y entonces ya la ve guardada.
+                if (System.Transactions.Transaction.Current != null)
+                {
+                    _ = await db.Database.ExecuteSqlCommandAsync(TransactionalBehavior.DoNotEnsureTransaction,
+                        @"DECLARE @r int;
+EXEC @r = sp_getapplock @Resource = @p0, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000;
+IF @r < 0 RAISERROR('Se está cargando otro fichero de tarjetas; reinténtelo en unos segundos.', 16, 1);",
+                        RECURSO_BLOQUEO_FICHERO_TARJETAS).ConfigureAwait(false);
+                }
+                if (!fechas.Any())
+                {
+                    return new List<MovimientoTPVDTO>();
+                }
+                var cargados = await db.MovimientosTPV
+                    .Where(m => fechas.Contains(m.FechaCaptura))
+                    .Select(m => new { m.FechaCaptura, m.Terminal })
+                    .Distinct()
+                    .ToListAsync()
+                    .ConfigureAwait(false);
+                return cargados
+                    .Select(m => new MovimientoTPVDTO { FechaCaptura = m.FechaCaptura, Terminal = m.Terminal })
+                    .ToList();
             }
         }
 

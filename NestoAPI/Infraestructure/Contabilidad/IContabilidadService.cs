@@ -25,6 +25,10 @@ namespace NestoAPI.Infraestructure.Contabilidad
         Task<ExtractoProveedorDTO> PagoPendienteUnico(string proveedor, decimal importe);
         Task<bool> PersistirCuaderno43(ContenidoCuaderno43 contenido);
         Task<bool> PersistirMovimientosTPV(List<MovimientoTPVDTO> movimientosTPV);
+        // Fichero de tarjetas repetido (04/12/26): con la transacción ambiente, toma el sp_getapplock «FicheroTarjetas» (dos
+        // cargas a la vez van una detrás de otra) y devuelve los MovimientoTPV ya guardados con esas fechas de captura
+        // (solo FechaCaptura y Terminal).
+        Task<List<MovimientoTPVDTO>> BloquearYLeerMovimientosTPVCargados(List<DateTime> fechasCaptura);
         Task<bool> PuntearPorImporte(string empresa, string cuenta, decimal importe);
         Task<int> NumeroRecibosRemesa(int remesa);
         Task<decimal> SaldoFinal(string entidad, string oficina, string cuenta, DateTime fecha);

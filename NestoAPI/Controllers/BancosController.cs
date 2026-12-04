@@ -235,8 +235,8 @@ namespace NestoAPI.Controllers
                 {
                     ContabilidadService servicio = new ContabilidadService();
                     GestorContabilidad gestorContabilidad = new GestorContabilidad(servicio);
-                    _ = await gestorContabilidad.PersistirMovimientosTPV(movimientosTPV);
-                    await gestorContabilidad.ContabilizarComisionesTarjetas(movimientosTPV);
+                    // Fichero repetido (04/12/26): NestoBusinessException → 400 con su mensaje, sin guardar ni contabilizar.
+                    await gestorContabilidad.CargarMovimientosTPV(movimientosTPV);
                     scope.Complete();
                 }
             }

@@ -346,6 +346,19 @@ Related files:
   Medición nocturna: consulta «l» de `CatalogoMedicionConsultas` (con el último expediente cobrado en la 47080001). Sin script. Tests:
   `SubvencionesCursoTests` (los datos reales).
 
+### Fichero de tarjetas cargado dos veces (POST api/Bancos/CargarFicheroTarjetas, Carlos 04/12/26)
+
+- Caso: el mismo fichero de Caixa (8 movimientos, FechaCaptura 03/12/26) se cargó tres veces en 46 s → 24 filas en `MovimientoTPV` y tres
+  asientos de comisiones iguales. El control antiguo comparaba la `FechaOperacion` del primer movimiento (con HORA, y a veces del día
+  anterior) con `FechaCaptura` (sin hora): no saltaba nunca. Este cambio no limpia las filas ni los asientos repetidos de ese día.
+- LA REGLA (pura) `ReglaFicheroTarjetasRepetido` (`Infraestructure/Contabilidad/FicheroTarjetasRepetido.cs`): «ya cargado» = algún
+  movimiento del fichero con la misma **fecha de captura (sin hora) + terminal** que uno guardado. No solo la fecha: el fichero trae todos los
+  terminales (web, Paygold, Bizum, datáfonos) y, si el banco mandara otro comercio aparte el mismo día, no se bloquea.
+- `GestorContabilidad.CargarMovimientosTPV`, dentro del `TransactionScope` del controller: `IContabilidadService.BloquearYLeerMovimientosTPVCargados`
+  toma el `sp_getapplock` «FicheroTarjetas» (dueño la transacción, 30 s: un doble clic espera y luego ve la primera carga) y lee lo guardado
+  de esas fechas; si está repetido → `NestoBusinessException` (400) «El fichero de tarjetas del día dd/MM/yy ya está cargado: no se vuelve a
+  cargar ni a contabilizar.», sin guardar ni contabilizar. Nesto lo enseña con `ErroresApiCajas.Mensaje`. Tests: `FicheroTarjetasRepetidoTests`.
+
 ### Auditoría de seguridad: efectos del extracto (Nesto#644, hallazgos 8 y 2, 17/11/26)
 - `PUT api/ExtractosCliente` (solo lo llama Nesto, ficha de cliente, con el token de Windows): `[Authorize]` + Administración/Dirección/Informática
   (`ExtractosClienteController.PuedeModificarEfecto`; 403 de usted). Escribe solo lo que cambia (textos sin relleno ni mayúsculas, null = vacío;
