@@ -314,6 +314,7 @@
     <Compile Include="Controllers\FacturacionRutasControllerPapelPackingTests.cs" />
     <Compile Include="Controllers\FacturacionRutasControllerTests.cs" />
     <Compile Include="Controllers\FacturacionRutasControllerEntregarAhoraTests.cs" />
+    <Compile Include="Controllers\PedidosVentaControllerSoloCarteraTests.cs" />
     <Compile Include="Controllers\ErroresControllerTests.cs" />
     <Compile Include="Controllers\EmpresaJsonContratoTests.cs" />
     <Compile Include="Infraestructure\Clientes\PoliticaEmpleadosClienteTests.cs" />

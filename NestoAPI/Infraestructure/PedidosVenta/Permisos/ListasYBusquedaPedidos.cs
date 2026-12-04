@@ -17,6 +17,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Permisos
     /// </summary>
     public static class FiltroPedidosDelUsuario
     {
+        /// <summary>
+        /// Sugerencia 1606 (Paloma, Carlos 04/12/26): «Solo mi cartera». Con la casilla marcada no se añaden los pedidos creados (ni se
+        /// lee la tabla: null = la condición de siempre, la de su equipo); sin ella, los que devuelva <paramref name="leerCreados"/>.
+        /// </summary>
+        public static List<int> CreadosSegunCartera(bool soloCartera, Func<List<int>> leerCreados)
+            => soloCartera || leerCreados == null ? null : leerCreados();
+
         public static IQueryable<CabPedidoVta> Aplicar(IQueryable<CabPedidoVta> cabeceras, IQueryable<VendedorPedidoGrupoProducto> grupos,
             List<string> vendedores, List<int> numerosCreados)
         {

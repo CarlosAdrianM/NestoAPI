@@ -337,6 +337,16 @@ namespace NestoAPI.Controllers
 
         public async Task<List<ResumenPedidoVentaDTO>> GetPedidosVenta(string vendedor)
         {
+            return await GetPedidosVenta(vendedor, soloCartera: false).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Sugerencia 1606 (Paloma, Carlos 04/12/26): «Solo mi cartera» en la lista de pedidos de Nesto. Con <paramref name="soloCartera"/>
+        /// = true, la lista sin los pedidos que solo salen por haberlos CREADO quien pide (los de su equipo, como antes del 02/12/26).
+        /// Sin el parámetro (NestoApp, TNV y Nesto con la casilla desmarcada), la de siempre. No cambia permisos ni la búsqueda.
+        /// </summary>
+        public async Task<List<ResumenPedidoVentaDTO>> GetPedidosVenta(string vendedor, bool soloCartera)
+        {
             List<string> vendedoresLista;
             if (string.IsNullOrWhiteSpace(vendedor))
             {
@@ -350,8 +360,10 @@ namespace NestoAPI.Controllers
             }
 
             // Permisos de los pedidos (02/12/26): «los suyos» incluyen los que CREÓ quien pide (token), aunque el vendedor sea otro
+            // Sugerencia 1606: con «Solo mi cartera», ni se preguntan
             List<int> creados = vendedoresLista.Count == 0 ? null
-                : Infraestructure.PedidosVenta.Permisos.PedidosCreadosPorUsuario.Pendientes(db, UsuarioDelTokenSinDominio());
+                : Infraestructure.PedidosVenta.Permisos.FiltroPedidosDelUsuario.CreadosSegunCartera(soloCartera,
+                    () => Infraestructure.PedidosVenta.Permisos.PedidosCreadosPorUsuario.Pendientes(db, UsuarioDelTokenSinDominio()));
             return ResumirPedidos(vendedoresLista, cliente: null, soloLineasPendientes: true, maximo: null, numerosCreados: creados);
         }
 
@@ -573,11 +585,19 @@ namespace NestoAPI.Controllers
 
         public IQueryable<ResumenPedidoVentaDTO> GetPedidosVenta(string vendedor, int estado)
         {
+            return GetPedidosVenta(vendedor, estado, soloCartera: false);
+        }
+
+        /// <summary>Sugerencia 1606: la lista de un estado (presupuestos) con «Solo mi cartera» (ver <see cref="GetPedidosVenta(string, bool)"/>).</summary>
+        public IQueryable<ResumenPedidoVentaDTO> GetPedidosVenta(string vendedor, int estado, bool soloCartera)
+        {
             IServicioVendedores servicioVendedores = new ServicioVendedores();
             var vendedoresEquipo = servicioVendedores.VendedoresEquipoString(Constantes.Empresas.EMPRESA_POR_DEFECTO, vendedor).ConfigureAwait(false).GetAwaiter().GetResult();
             // Permisos de los pedidos (02/12/26): con vendedor, también los de ese estado que CREÓ quien pide. Sin ninguno, la consulta de siempre.
+            // Sugerencia 1606: con «Solo mi cartera», ninguno.
             List<int> creados = string.IsNullOrEmpty(vendedor) ? new List<int>()
-                : Infraestructure.PedidosVenta.Permisos.PedidosCreadosPorUsuario.EnEstado(db, UsuarioDelTokenSinDominio(), estado);
+                : Infraestructure.PedidosVenta.Permisos.FiltroPedidosDelUsuario.CreadosSegunCartera(soloCartera,
+                    () => Infraestructure.PedidosVenta.Permisos.PedidosCreadosPorUsuario.EnEstado(db, UsuarioDelTokenSinDominio(), estado)) ?? new List<int>();
 
             IQueryable<CabPedidoVta> pedidosVendedor = from c in db.CabPedidoVtas
                                                        join v in db.VendedoresPedidosGruposProductos

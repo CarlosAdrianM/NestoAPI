@@ -743,3 +743,19 @@ Decisión de Carlos 04/12/26: «Sí, con impresión».
 - Tests: `ReglaEntregarNotaAhoraTests`, `FacturacionRutasControllerEntregarAhoraTests` (hoy solo a lo en curso, fuera el aviso, permisos,
   400 sin tocar nada, proceso que falla, y regresión del mensaje «Sin líneas para facturar» del camino viejo); en Nesto,
   `DetallePedidoViewModelEntregarNotaAhoraTests`.
+
+## «Solo mi cartera» en la lista de pedidos de Nesto (sugerencia 1606 de Paloma, 04/12/26)
+
+Desde el 02/12/26 («Quién puede ver, buscar y modificar un pedido», corte 3) la lista de cada uno trae también los pedidos que CREÓ aunque
+el vendedor sea otro. Paloma (tienda) quiere poder ver solo los de su cartera. Decisión de Carlos 04/12/26: una casilla, desmarcada por
+defecto; no cambia permisos ni la búsqueda («Buscar en todos los pedidos» sigue igual).
+
+- **API**: parámetro nuevo `soloCartera` en `GET api/PedidosVenta?vendedor=…&soloCartera=true` y `?vendedor=…&estado=-3&soloCartera=true`
+  (sobrecargas nuevas `GetPedidosVenta(vendedor, soloCartera)` y `GetPedidosVenta(vendedor, estado, soloCartera)`; las de siempre las llaman
+  con false). Con él, no se añaden los creados (`FiltroPedidosDelUsuario.CreadosSegunCartera`: ni se lee `PedidosVentaCreadores`, la
+  consulta es la de antes del 02/12/26: vendedor del equipo o de sus grupos de productos). Sin él, NestoApp, TNV y Nesto no notan nada:
+  test de enrutado con el selector real de Web API (`PedidosVentaControllerSoloCarteraTests`, cada consulta a su acción). Se eligió el
+  parámetro y no un campo en el resumen porque «es de su cartera» incluye los grupos de productos del equipo, que Nesto no tiene.
+- **Nesto**: casilla «Solo mi cartera» bajo «Mostrar Sólo Retenidos» (`ListaPedidosVentaViewModel.mostrarSoloMiCartera`). Al cambiarla se
+  vuelve a pedir la lista (como «Mostrar Presupuestos») y se quitan las casillas que filtran en memoria; vale también con presupuestos. No se
+  guarda por usuario: ninguna de las otras casillas se guarda. URL en `PedidoVentaService.UrlListaPedidos` (sin marcar, la de siempre).
