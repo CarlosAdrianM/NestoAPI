@@ -559,83 +559,9 @@ namespace NestoAPI.Controllers
             }
         }
 
-        private async Task<CrearFacturaCmpResponse> CrearAlbaranYFacturaUnaVez(CrearFacturaCmpRequest request, FechasFacturaCompra fechas)
-        {
-            using (var db = new NVEntities())
-            {
-                // NestoAPI#384: guarda de idempotencia — si la factura del proveedor ya está
-                // contabilizada (el reintento del usuario tras un error a mitad de lote), se
-                // devuelve la existente y NO se crea nada. Así "volver a dar al botón" solo
-                // crea las facturas que falten (caso real: 88130 duplicada como 88131).
-                CrearFacturaCmpResponse existente = await _servicio.BuscarFacturaExistente(
-                    request.Pedido?.Proveedor, request.Pedido?.FacturaProveedor, db);
-                if (existente != null)
-                {
-                    return existente;
-                }
-
-                // NestoAPI#668: antes de crear nada, ¿están abiertas las compras en la fecha de la factura?
-                // Si no, y hay una primera fecha permitida, 409 para que el cliente la ofrezca. Sin
-                // propuesta posible se sigue como siempre y el SP da su «Fecha no permitida».
-                if (request.Pedido != null)
-                {
-                    ComprobacionFechaCompra comprobacion = await _comprobadorFechas.Comprobar(
-                        Constantes.Empresas.EMPRESA_POR_DEFECTO, fechas.FechaFactura, request.Pedido.Usuario, db);
-                    if (!comprobacion.EsValida && comprobacion.FechaPropuesta.HasValue)
-                    {
-                        throw new FechaCompraNoPermitidaException(fechas.FechaFactura, comprobacion.FechaPropuesta.Value);
-                    }
-                    fechas.AplicarAlPedido(request.Pedido);
-                }
-
-                using (var transaction = db.Database.BeginTransaction())
-                {
-                    try
-                    {
-                        CabPedidoCmp pedido = await _servicio.CrearPedido(request.Pedido, db);
-                        var fechaFactura = (DateTime)pedido.Fecha;
-                        CrearFacturaCmpResponse respuesta = await _servicio.CrearAlbaranYFactura(pedido.Número, fechaFactura, db, pedido.Usuario, fechas.FechaAlbaran);
-                        if (request.CrearPago)
-                        {
-                            respuesta.Exito = false;
-                            respuesta.AsientoPago = await _servicio.CrearPagoFactura(request, respuesta, db, fechas.FechaPago);
-                            if (respuesta.AsientoPago > 0)
-                            {
-                                respuesta.Exito = true;
-                            };
-                        }
-
-                        if (respuesta.Exito)
-                        {
-                            transaction.Commit();
-                            // NestoAPI#547 (corte c): con la factura ya confirmada, se encola el recálculo del precio
-                            // medio de sus productos (no se calcula aquí: no alarga la contabilización). No hace nada con
-                            // PreciosMedios:EscribirIncremental apagado, y nunca lanza.
-                            Infraestructure.PreciosMedios.PreciosMediosIncrementalJobsService.EncolarTrasFacturarCompra(
-                                pedido.Empresa, pedido.Número);
-                        }
-                        else
-                        {
-                            // #291: si el SP ya abortó por dentro, la transacción está zombi y
-                            // el Rollback normal lanzaría, pisando la respuesta de negocio.
-                            transaction.RollbackSeguro();
-                        }
-
-                        return respuesta;
-                    }
-                    catch (Exception ex)
-                    {
-                        // #291: rollback seguro para que viaje SIEMPRE la excepción original
-                        // (el incidente de la #287 salió como 'failed on Rollback/connection
-                        // null' y ocultó el 'Invalid object name' real).
-                        transaction.RollbackSeguro();
-                        // #384: los deadlock viajan tal cual para que ReintentarSiDeadlock los
-                        // reconozca (1205 en la cadena de InnerException) y reintente.
-                        throw new Exception("No se ha podido crear la factura de compra", ex);
-                    }
-                }
-            }
-        }
+        // El camino de siempre, en CreadorFacturaCompra (también lo usa el registro de las facturas de Meta, Carlos 09/12/26).
+        private Task<CrearFacturaCmpResponse> CrearAlbaranYFacturaUnaVez(CrearFacturaCmpRequest request, FechasFacturaCompra fechas)
+            => new CreadorFacturaCompra(_servicio, _comprobadorFechas).CrearUnaVez(request, fechas);
 
         /*
         // DELETE: api/PedidosCompra/5

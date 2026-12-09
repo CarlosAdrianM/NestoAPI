@@ -325,6 +325,32 @@ namespace NestoAPI.Controllers
             return Ok(resultado);
         }
 
+        /// <summary>Carlos 09/12/26: sustituible en tests.</summary>
+        internal Func<Infraestructure.PedidosCompra.FacturasMeta.ServicioPagoMetaPendiente> CrearServicioPagoMeta { get; set; } =
+            () => new Infraestructure.PedidosCompra.FacturasMeta.ServicioPagoMetaPendiente(
+                new Infraestructure.PedidosCompra.FacturasMeta.LectorPagoMetaPendienteSql(), FacturasProveedorController.LeerParametros);
+
+        /// <summary>
+        /// Carlos 09/12/26: los datos para que la regla del cuadre de banco de Nesto pague una factura de Meta registrada desde su PDF
+        /// (POST api/FacturasProveedor/Meta): dado el importe y la fecha de un cargo de PayPal, la cartera PENDIENTE del proveedor de Meta
+        /// (Compras.FacturasMeta.Proveedor, 1252) de ese importe exacto (con cualquier signo) y con fecha a ±5 días; la más cercana, o todas
+        /// y «Dudoso» si hay varias igual de cercanas, con su nº de orden del extracto del proveedor. Solo lectura, una consulta.
+        /// GET api/Bancos/PagoMetaPendiente?importe=-50.27&amp;fecha=2026-11-26
+        /// </summary>
+        [HttpGet]
+        [Authorize]
+        [CerradoAClientesTienda]
+        [Route("api/Bancos/PagoMetaPendiente")]
+        [ResponseType(typeof(Infraestructure.PedidosCompra.FacturasMeta.PagoMetaPendienteDTO))]
+        public async Task<IHttpActionResult> GetPagoMetaPendiente(decimal importe, DateTime fecha, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (importe == 0)
+            {
+                return BadRequest("El importe del cargo no puede ser cero.");
+            }
+            return Ok(await CrearServicioPagoMeta().Buscar(empresa, importe, fecha).ConfigureAwait(false));
+        }
+
         [HttpPost]
         [Route("api/Bancos/PuntearApuntes")]
         [ResponseType(typeof(ContenidoCuaderno43))]

@@ -1371,6 +1371,14 @@
     <Compile Include="Infraestructure\Kits\ProductoService.cs" />
     <Compile Include="Infraestructure\Kits\UbicacionService.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FechasFacturaCompra.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\AdjuntosPedidosCompra.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\CreadorFacturaCompra.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasMeta\ExtractorFacturaMeta.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasMeta\PagoMetaPendiente.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasMeta\RepositorioFacturasMetaSql.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasMeta\ServicioFacturasMeta.cs" />
+    <Compile Include="Controllers\FacturasProveedorController.cs" />
+    <Compile Include="Controllers\PedidosCompraAdjuntosController.cs" />
     <Compile Include="Infraestructure\PedidosCompra\GeneradorExcelPedidoCompra.cs" />
     <Compile Include="Infraestructure\PedidosCompra\GeneradorPdfPedidoCompra.cs" />
     <Compile Include="Infraestructure\PedidosCompra\ResumenImportesPedidoCompra.cs" />

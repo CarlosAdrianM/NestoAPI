@@ -812,6 +812,32 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // u. Facturas de Meta a partir de su PDF (Carlos 09/12/26): «sin repetir» (adjuntos, facturas y pedidos del 1252) y el pago
+            // pendiente para el cuadre de banco. Solo lectura; con un número que no existe y un importe cualquiera.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "u. Facturas de Meta: ¿ya registrada? (adjuntos, CabFacturaCmp y CabPedidoCmp del proveedor)",
+                Camino = "RepositorioFacturasMetaSql.BuscarRegistrada (POST api/FacturasProveedor/Meta)",
+                Ejecutar = async () =>
+                {
+                    var repo = new PedidosCompra.FacturasMeta.RepositorioFacturasMetaSql();
+                    PedidosCompra.FacturasMeta.FacturaMetaYaRegistrada ya = await repo.BuscarRegistrada(Constantes.Empresas.EMPRESA_POR_DEFECTO, "1252",
+                        "FBADS-000-000000000", "FBADS-000-000000000", new string('0', 64)).ConfigureAwait(false);
+                    return new MedidaConsulta { Filas = ya == null ? 0 : 1, Detalle = repo.ExisteTablaAdjuntos() ? "Con dbo.PedidosCompraAdjuntos." : "Sin dbo.PedidosCompraAdjuntos (solo facturas y pedidos)." };
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "u1. Facturas de Meta: cartera pendiente del 1252 por importe y ±5 días",
+                Camino = "LectorPagoMetaPendienteSql.Leer (GET api/Bancos/PagoMetaPendiente)",
+                Ejecutar = async () =>
+                {
+                    List<PedidosCompra.FacturasMeta.FacturaMetaPendienteDTO> filas = await new PedidosCompra.FacturasMeta.LectorPagoMetaPendienteSql()
+                        .Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO, "1252", 50.27m, hoy.AddDays(-5), hoy.AddDays(5)).ConfigureAwait(false);
+                    return new MedidaConsulta { Filas = filas.Count };
+                }
+            });
+
             return lista;
         }
 

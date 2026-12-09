@@ -542,3 +542,46 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (`AnadirCompras`), próxima entrada (#869) y la lista de Compras del correo de vencidas (#865), cuyo texto dice ahora «… ponga la fecha de
   recepción a mano en el pedido de compra (o asígnele el correo de seguimiento del proveedor o de la agencia) …». El 213727 (sin correo ni fecha
   a mano) sigue fuera. Tests: `PedidoCompraViejoTests` (los dos caminos, correo de hace más de 6 meses, otra empresa, el 213727, `AnadirCompras`).
+
+## Facturas de Meta Ads a partir de su PDF y adjuntos de los pedidos de compra (Carlos 09/12/26)
+
+**Qué hace.** `POST api/FacturasProveedor/Meta` (multipart, uno o varios PDF en el campo «fichero», como mucho 20, 10 MB cada uno; solo
+PDF) lee cada factura de Meta Ads (proveedor **1252**, empresa 1) y crea el pedido de compra como lo hace Administración a mano: UNA línea de
+cuenta contable (TipoLinea 2) a la **62700003**, IVA de la línea **EX**, IVA de la cabecera el del proveedor (G21), **TAR / CONTADO**,
+**ALG / ADM / CA**, texto «Publicidad Meta » + la campaña principal (la línea de detalle de más importe que no es comisión) cortado a 50,
+fecha = la de la factura (también FechaRecepcion y PrimerVencimiento). El número FBADS-… va a NºDocumentoProv (char 20: si no cabe, sus
+últimos 20 caracteres) y entero en Comentarios (con el id de la transacción y la cuenta publicitaria) y en el adjunto. Lo factura y lo
+deja **pendiente de pago** (CrearPago = false): lo paga después el cuadre de banco con el cargo de PayPal.
+
+- **Ensayo por defecto** (`?ensayo=` o campo «Ensayo» del formulario; sin valor o null = true): devuelve lo leído, lo encontrado, la
+  decisión y el plan del pedido, sin tocar nada.
+- **De verdad** solo con el interruptor `Compras.FacturasMeta` = «1» en ParametrosUsuario «(defecto)» de la empresa 1 (sin fila: 409
+  REGISTRO_APAGADO) y con la tabla (sin ella: 503 SIN_TABLA). Datos por dato, con los de código si no hay fila:
+  `Compras.FacturasMeta.Proveedor` (1252), `.Cuenta` (62700003), `.Delegacion` (ALG), `.FormaVenta` (ADM), `.CentroCoste` (CA).
+- **Permisos**: Administración, Dirección e Informática (403 a los demás).
+- **Por el camino de siempre**: `CreadorFacturaCompra.CrearUnaVez`, el cuerpo de `api/PedidosCompra/CrearAlbaranYFactura` sacado del
+  controlador (mismo prdCrearAlbaránCmp / prdCrearFacturaCmp, mismo ComprobadorFechaFacturaCompra, mismo reintento por deadlock),
+  con dos ganchos dentro de la transacción: al empezar, `sp_getapplock` «FacturaMeta:{número}» y otra vez «sin repetir»; antes de
+  confirmar, el PDF en `dbo.PedidosCompraAdjuntos` y el rastro en Modificaciones (Tabla «FacturaMeta»). Todo o nada.
+- **Sin repetir**: por el número entero o la huella SHA-256 del PDF en los adjuntos, y por proveedor + NºDocumentoProv en CabFacturaCmp y
+  CabPedidoCmp (además de la guarda YaExistia de CrearAlbaranYFactura). El mismo PDF dos veces en la petición cuenta una. Resultado
+  FACTURA_YA_REGISTRADA con el pedido donde está; si TODAS lo están, 409 con el pedido.
+- **Fecha cerrada**: FECHA_NO_PERMITIDA en esa factura con la fecha propuesta; NO se mueve sola (decisión pendiente de Carlos).
+
+**Cuándo se registra sola** (`ReglaFacturaMeta`, pura): número FBADS, fecha, importe > 0, EUR, emisor Meta Platforms Ireland con IVA
+IE9692928F, cliente A78368255 (con o sin ES), sin IVA repercutido, con la mención de inversión del sujeto pasivo (art. 196 de la Directiva
+2006/112/CE) y, si hay detalle, que sume el total. Si no: «No se registra sola, revísela Administración: …» con los motivos. El lector
+(`ExtractorFacturaMeta`, puro, sobre el texto de PdfPig) se construyó con los datos de la factura FBADS-588-106997973, NO con el texto
+literal de un PDF de Meta: el primer ensayo con PDF reales es la prueba de verdad.
+
+**Adjuntos de los pedidos de compra** (cualquier proveedor; tabla `dbo.PedidosCompraAdjuntos` fuera del EDMX,
+`Scripts/PedidosCompraAdjuntos_FacturasMeta.sql`, sin lanzar; sin ella, 503 SIN_TABLA): `GET api/PedidosCompra/{empresa}/{pedido}/Adjuntos`
+(sin contenido), `GET …/Adjuntos/{id}` (descarga), `POST …/Adjuntos` (PDF o imagen, 10 MB, las reglas de los adjuntos de novedades; 404
+si el pedido no existe), `DELETE …/Adjuntos/{id}` (Administración, Compras, Dirección e Informática; rastro en Modificaciones, Tabla
+«PedidoCompraAdjunto»). Todos con [Authorize] y cerrados a los clientes de la tienda.
+
+**El pago, para el cuadre de banco**: `GET api/Bancos/PagoMetaPendiente?importe=&fecha=` (solo lectura, una consulta): la cartera
+pendiente (ExtractoProveedor TipoApunte 2) del 1252 con ese importe exacto (con cualquier signo) y fecha a ±5 días; la más cercana, o
+todas en Candidatas con `Dudoso` si hay varias igual de cercanas; con su NºOrden. Lado de Nesto: sin hacer.
+
+Medición nocturna «u» y «u1».
