@@ -1064,12 +1064,31 @@ namespace NestoAPI.Controllers
         [HttpGet]
         [Route("api/Clientes/GetClientePorEmailNif")]
         // GET: api/Clientes/5
-        [ResponseType(typeof(ClienteDTO))]
+        [ResponseType(typeof(Infraestructure.Club.ClienteLoginDTO))]
         public async Task<IHttpActionResult> GetClientePorEmailNif(string email, string nif)
         {
             ClienteDTO respuesta = await _gestorClientes.BuscarClientePorEmailNif(email, nif);
 
-            return Ok(respuesta);
+            // NestoAPI#918: aditivo, el nivel del club SIEMPRE presente ("" y false sin nivel). Nunca hace fallar ni esperar al login:
+            // con error o sin contestar a tiempo, sin nivel.
+            Infraestructure.Club.ClienteLoginDTO conClub = Infraestructure.Club.ClienteLoginDTO.Desde(respuesta);
+            if (conClub != null && !string.IsNullOrWhiteSpace(conClub.cliente))
+            {
+                Infraestructure.Club.NivelVigenteClub nivel = await Infraestructure.Club.NivelClubLogin
+                    .Leer(ServicioClubLogin, Constantes.Empresas.EMPRESA_POR_DEFECTO, conClub.cliente).ConfigureAwait(false);
+                Infraestructure.Club.ReglaNivelClubTienda.Aplicar(conClub, nivel);
+            }
+
+            return Ok(conClub);
+        }
+
+        private Infraestructure.Club.IServicioClub _servicioClubLogin;
+
+        /// <summary>NestoAPI#918: el nivel del club para el login de la tienda (sustituible en los tests).</summary>
+        internal Infraestructure.Club.IServicioClub ServicioClubLogin
+        {
+            get => _servicioClubLogin ?? (_servicioClubLogin = new Infraestructure.Club.ServicioClub());
+            set => _servicioClubLogin = value;
         }
 
         /// <summary>

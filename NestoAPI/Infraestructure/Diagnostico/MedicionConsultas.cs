@@ -792,6 +792,26 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // t. Club Oro y Platino, la tienda (NestoAPI#918, 09/12/26): los NIF de las fichas de los miembros para GET api/Club/Tienda/Miembros
+            // (un trozo de 500 fichas, el peor caso de una llamada). Solo lectura; sin miembros, con unas fichas cualesquiera.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "t. Club Oro y Platino: NIF de las fichas para la carga inicial de la tienda",
+                Camino = "LectorNifsClubSql.LeerNifs (GET api/Club/Tienda/Miembros)",
+                Ejecutar = () =>
+                {
+                    Club.ListadoMiembrosClubDTO listado = new Club.ServicioClub().Miembros(Constantes.Empresas.EMPRESA_POR_DEFECTO, null, null);
+                    List<string> fichas = listado.Miembros.SelectMany(m => new[] { m.Cliente }.Concat(m.Fichas ?? new List<string>()))
+                        .Where(f => !string.IsNullOrWhiteSpace(f)).Distinct().Take(Club.LectorNifsClubSql.TROZO).ToList();
+                    if (fichas.Count == 0)
+                    {
+                        fichas = Enumerable.Range(15000, Club.LectorNifsClubSql.TROZO).Select(n => n.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+                    }
+                    Dictionary<string, List<string>> nifs = Club.LectorNifsClubSql.DesdeConfiguracion().LeerNifs(Constantes.Empresas.EMPRESA_POR_DEFECTO, fichas);
+                    return Task.FromResult(new MedidaConsulta { Filas = nifs.Count, Detalle = $"{fichas.Count} fichas pedidas, {nifs.Count} con NIF." });
+                }
+            });
+
             return lista;
         }
 

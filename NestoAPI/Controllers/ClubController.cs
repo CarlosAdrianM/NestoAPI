@@ -51,6 +51,7 @@ namespace NestoAPI.Controllers
         private readonly Func<DateTime> ahoraMadrid;
         private readonly Func<ServicioAvisosClub> avisos;
         private readonly NVEntities db;
+        private readonly Func<ILectorNifsClub> lectorNifs;
 
         public ClubController()
         {
@@ -63,12 +64,15 @@ namespace NestoAPI.Controllers
             programador = new ProgramadorClubHangfire();
             ahoraMadrid = ServicioClub.AhoraMadrid;
             avisos = () => AvisosClubJobsService.DeProduccion(db);
+            lectorNifs = () => LectorNifsClubSql.DesdeConfiguracion();
         }
 
         internal ClubController(ServicioClub servicio, IServicioVendedoresVisibles visibles, IServicioVendedores vendedores,
-            IProgramadorClub programador = null, Func<DateTime> ahoraMadrid = null, Func<ServicioAvisosClub> avisos = null)
+            IProgramadorClub programador = null, Func<DateTime> ahoraMadrid = null, Func<ServicioAvisosClub> avisos = null,
+            Func<ILectorNifsClub> lectorNifs = null)
         {
             this.avisos = avisos;
+            this.lectorNifs = lectorNifs;
             this.servicio = servicio;
             this.visibles = visibles;
             this.vendedores = vendedores;
@@ -217,6 +221,45 @@ namespace NestoAPI.Controllers
                 return BadRequest("Indique el cliente.");
             }
             return Ok(servicio.NivelCliente(Empresa(empresa), cliente.Trim()));
+        }
+
+        // GET api/Club/Tienda/Miembros?empresa=1
+        /// <summary>
+        /// NestoAPI#918: la carga inicial de la tienda, de solo lectura: una fila por ficha (la titular y sus equivalentes de la foto) y NIF
+        /// normalizado como en el login, con su nivel y si está suspendida (según la foto de la noche). Vigente = false con el club apagado o
+        /// antes de la entrada en vigor: la tienda no debe aplicar nada todavía. Solo Dirección e Informática. Una consulta (los NIF, por
+        /// trozos de 500 fichas).
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/Tienda/Miembros")]
+        [ResponseType(typeof(CargaInicialTiendaClubDTO))]
+        public IHttpActionResult GetMiembrosTienda(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            empresa = Empresa(empresa);
+            if (ClienteDelToken != null)
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
+            }
+            if (!ReglaPermisosClub.EsGestor(User))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
+            }
+            ListadoMiembrosClubDTO listado = servicio.Miembros(empresa, null, null);
+            List<string> fichas = listado.Miembros.SelectMany(m => new[] { m.Cliente }.Concat(m.Fichas ?? new List<string>()))
+                .Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            Dictionary<string, List<string>> nifs;
+            try
+            {
+                nifs = fichas.Count == 0 || lectorNifs == null
+                    ? new Dictionary<string, List<string>>()
+                    : lectorNifs().LeerNifs(empresa, fichas);
+            }
+            catch (Exception ex)
+            {
+                Infraestructure.ElmahHelper.Log(new Exception("[Club Oro y Platino] No se han podido leer los NIF de la carga inicial de la tienda: " + ex.Message, ex));
+                return Content(HttpStatusCode.ServiceUnavailable, "No se han podido leer los NIF de las clientas del club. Inténtelo de nuevo en unos minutos.");
+            }
+            return Ok(ReglaCargaInicialTiendaClub.Construir(listado, nifs, servicio.Parametros(empresa).FechaVigor));
         }
 
         // GET api/Club/Vendedores/JGP?empresa=1

@@ -149,6 +149,29 @@ sale vacía. Clientes de la tienda (TNV, claim «cliente»): solo `GET api/Club/
 - `GET api/Club/Avisos?empresa=1` (Dirección/Informática): lo que mandaría hoy, sin mandar ni apuntar nada.
 - Pendiente (no hecho): correo (solo campana y push), y el lado de Nesto/NestoApp que abra la vista `ClubOroPlatino`.
 
+## La tienda online: nivel en el login y carga inicial (NestoAPI#918, 09/12/26)
+- `GET api/Clientes/GetClientePorEmailNif?email=&nif=` (anónimo; lo leen nestologin de PrestaShop en camelCase y `IniciarSesionService` de TNV,
+  que deserializa sin distinguir mayúsculas e ignora lo que no conoce) devuelve ahora `ClienteLoginDTO`: el `ClienteDTO` de siempre copiado
+  propiedad a propiedad (un campo nuevo viaja solo) MÁS `nivelClub` (`""` | `"Oro"` | `"Platino"`) y `clubSuspendido` (bool). ADITIVO y
+  SIEMPRE presentes: `""` y `false` sin nivel, cliente no encontrado, club apagado, sin tablas o antes de `Club.FechaVigor` (01/01/2027).
+  `clubSuspendido` solo puede ser true con nivel. Ejemplo (miembro Oro con un impagado de más de 30 días):
+  `{"$id":"1","cliente":"15191","contacto":"0","nombre":"PELUQUERÍA ANA","cifNif":"B12345678","estado":5,…,"nivelClub":"Oro","clubSuspendido":true}`
+  (el orden de las propiedades no es contrato).
+- Se lee de `IServicioClub.NivelVigente` (EL punto de consulta; caché de 5 min el club y 10 min el impagado), por `NivelClubLogin.Leer`: si
+  falla o no contesta en 1,5 s (`TIEMPO_MAXIMO`, la primera consulta tras caducar la caché), el login sigue SIN nivel y la consulta termina por
+  su cuenta llenando la caché. Solo se pregunta si se ha encontrado el cliente. Regla pura `ReglaNivelClubTienda` (Texto/Aplicar).
+- Solo cambia este endpoint: request-code, validate-code, token, prestashop-login y el refresco del token siguen con `BuscarClientePorEmailNif`
+  sin nivel (no lo necesitan). Nesto y NestoApp no lo llaman.
+- `GET api/Club/Tienda/Miembros?empresa=1` (Dirección e Informática; TNV 403): la carga inicial de la tienda, de solo lectura. Una fila por
+  ficha y NIF: `Cliente` (la ficha, titular o equivalente de la foto, las mismas que reconoce `NivelVigente`), `Titular`, `Nif` (normalizado
+  con `ServicioGestorClientes.NormalizarNif`, como el login; de los contactos vivos, Estado ≥ 0; si una ficha tiene varios NIF distintos, una
+  fila por NIF), `NivelClub` y `Suspendido` (según la FOTO de la noche: el login lo da al momento). Arriba `Vigente`, `MotivoNoVigente` y
+  `VigenteDesde`: con `Vigente = false` la tienda no debe aplicar nada todavía (el login da `""`). `FichasSinNif`: fichas sin NIF o anuladas,
+  que la tienda no podría casar. Los NIF en una consulta por trozos de 500 fichas (`LectorNifsClubSql`, medición nocturna «t»); si falla, 503.
+  `GET api/Club/Miembros` sigue igual (no lleva NIF).
+- Tests en `ClubTests` (regla, copia del DTO, JSON con los dos campos siempre, login con miembro, sin cliente, club que falla o tarda, club
+  apagado de verdad, carga inicial con equivalentes y NIF repetidos, SQL, permisos y 503).
+
 ## Pendiente (otros cortes)
 2 portes (línea de condonación en `ReglaBasePortes` con `NivelVigente(...).ConBeneficios`), 3 Nesto (ficha y pantalla de aprobación), 5
 eventos, 6 cursos, 7 TNV, 8 indicadores, 9 febrero. Todos deben preguntar SOLO a `IServicioClub.NivelVigente`.

@@ -829,5 +829,254 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Assert.AreEqual(0, apagado.Avisos.Count);
             Assert.AreEqual(0, repo.Apuntes.Count);
         }
+
+        // ------------------------------------------------------------------ la tienda: nivel en el login y carga inicial
+
+        private sealed class ServicioClubFijo : IServicioClub
+        {
+            public Func<NivelVigenteClub> Respuesta = () => NivelVigenteClub.Sin("No es miembro");
+            public int Llamadas;
+            public string UltimoCliente;
+
+            public NivelVigenteClub NivelVigente(string empresa, string cliente)
+            {
+                Llamadas++;
+                UltimoCliente = cliente;
+                return Respuesta();
+            }
+        }
+
+        private static ClientesController ControladorLogin(NestoAPI.Infraestructure.IGestorClientes gestor, IServicioClub club) =>
+            new ClientesController(gestor, A.Fake<IServicioVendedores>(), A.Fake<NestoAPI.Infraestructure.IGestorSincronizacion>())
+            {
+                Request = new HttpRequestMessage(),
+                Configuration = new HttpConfiguration(),
+                ServicioClubLogin = club
+            };
+
+        [TestMethod]
+        public void NivelClubTienda_Texto_YAplicar()
+        {
+            Assert.AreEqual("", ReglaNivelClubTienda.Texto(NivelClub.Ninguno));
+            Assert.AreEqual("Oro", ReglaNivelClubTienda.Texto(NivelClub.Oro));
+            Assert.AreEqual("Platino", ReglaNivelClubTienda.Texto(NivelClub.Platino));
+
+            var dto = new ClienteLoginDTO();
+            ReglaNivelClubTienda.Aplicar(dto, new NivelVigenteClub { Nivel = NivelClub.Platino, Suspendido = true });
+            Assert.AreEqual("Platino", dto.nivelClub);
+            Assert.IsTrue(dto.clubSuspendido);
+
+            ReglaNivelClubTienda.Aplicar(dto, null);
+            Assert.AreEqual("", dto.nivelClub);
+            Assert.IsFalse(dto.clubSuspendido);
+
+            ReglaNivelClubTienda.Aplicar(dto, new NivelVigenteClub { Nivel = NivelClub.Ninguno, Suspendido = true });
+            Assert.IsFalse(dto.clubSuspendido, "sin nivel nunca sale suspendido");
+        }
+
+        [TestMethod]
+        public void ClienteLoginDTO_CopiaTodoElDtoDeSiempre_YNaceSinNivel()
+        {
+            var origen = new ClienteDTO
+            {
+                cliente = "15191",
+                contacto = "0",
+                nombre = "Peluquería Ana",
+                cifNif = "B12345678",
+                estado = 5,
+                direccionCompleta = "Calle Mayor, 1",
+                PersonasContacto = new List<PersonaContactoDTO> { new PersonaContactoDTO { CorreoElectronico = "ana@peluqueria.es", FacturacionElectronica = true } }
+            };
+
+            ClienteLoginDTO copia = ClienteLoginDTO.Desde(origen);
+
+            foreach (System.Reflection.PropertyInfo p in typeof(ClienteDTO).GetProperties().Where(x => x.CanRead && x.CanWrite))
+            {
+                Assert.AreEqual(p.GetValue(origen), p.GetValue(copia), p.Name);
+            }
+            Assert.AreEqual("", copia.nivelClub);
+            Assert.IsFalse(copia.clubSuspendido);
+            Assert.IsNull(ClienteLoginDTO.Desde(null));
+        }
+
+        [TestMethod]
+        public void ClienteLoginDTO_SeSerializaConLosDosCamposSiempre_EnCamelCase()
+        {
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(new ClienteLoginDTO(),
+                new Newtonsoft.Json.JsonSerializerSettings { NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore });
+
+            StringAssert.Contains(json, "\"nivelClub\":\"\"");
+            StringAssert.Contains(json, "\"clubSuspendido\":false");
+        }
+
+        [TestMethod]
+        public async Task GetClientePorEmailNif_Miembro_TraeNivelYSuspension()
+        {
+            NestoAPI.Infraestructure.IGestorClientes gestor = A.Fake<NestoAPI.Infraestructure.IGestorClientes>();
+            A.CallTo(() => gestor.BuscarClientePorEmailNif("ana@peluqueria.es", "B12345678"))
+                .Returns(new ClienteDTO { cliente = "15191", nombre = "Peluquería Ana", estado = 5, cifNif = "B12345678" });
+            var club = new ServicioClubFijo { Respuesta = () => new NivelVigenteClub { Nivel = NivelClub.Oro, Suspendido = true } };
+
+            var r = await ControladorLogin(gestor, club).GetClientePorEmailNif("ana@peluqueria.es", "B12345678") as OkNegotiatedContentResult<ClienteLoginDTO>;
+
+            Assert.AreEqual("15191", r.Content.cliente);
+            Assert.AreEqual("Peluquería Ana", r.Content.nombre);
+            Assert.AreEqual("Oro", r.Content.nivelClub);
+            Assert.IsTrue(r.Content.clubSuspendido);
+            Assert.AreEqual("15191", club.UltimoCliente);
+        }
+
+        [TestMethod]
+        public async Task GetClientePorEmailNif_NoEncontrado_SinNivelYSinPreguntarAlClub()
+        {
+            NestoAPI.Infraestructure.IGestorClientes gestor = A.Fake<NestoAPI.Infraestructure.IGestorClientes>();
+            A.CallTo(() => gestor.BuscarClientePorEmailNif(A<string>._, A<string>._)).Returns(new ClienteDTO());
+            var club = new ServicioClubFijo();
+
+            var r = await ControladorLogin(gestor, club).GetClientePorEmailNif("x@y.es", "1") as OkNegotiatedContentResult<ClienteLoginDTO>;
+
+            Assert.AreEqual("", r.Content.nivelClub);
+            Assert.IsFalse(r.Content.clubSuspendido);
+            Assert.AreEqual(0, club.Llamadas);
+        }
+
+        [TestMethod]
+        public async Task GetClientePorEmailNif_ElClubFallaOTarda_ElLoginSigueSinNivel()
+        {
+            NestoAPI.Infraestructure.IGestorClientes gestor = A.Fake<NestoAPI.Infraestructure.IGestorClientes>();
+            A.CallTo(() => gestor.BuscarClientePorEmailNif(A<string>._, A<string>._)).Returns(new ClienteDTO { cliente = "15191" });
+
+            var falla = new ServicioClubFijo { Respuesta = () => throw new InvalidOperationException("sin BD") };
+            var r = await ControladorLogin(gestor, falla).GetClientePorEmailNif("a@b.es", "B1") as OkNegotiatedContentResult<ClienteLoginDTO>;
+            Assert.AreEqual("15191", r.Content.cliente);
+            Assert.AreEqual("", r.Content.nivelClub);
+
+            var lento = new ServicioClubFijo { Respuesta = () => { System.Threading.Thread.Sleep(3000); return new NivelVigenteClub { Nivel = NivelClub.Platino }; } };
+            var reloj = System.Diagnostics.Stopwatch.StartNew();
+            NivelVigenteClub nivel = await NivelClubLogin.Leer(lento, "1", "15191", TimeSpan.FromMilliseconds(100));
+            reloj.Stop();
+            Assert.IsNull(nivel, "sin contestar a tiempo, sin nivel");
+            Assert.IsTrue(reloj.ElapsedMilliseconds < 2000, "no espera al club");
+        }
+
+        [TestMethod]
+        public async Task GetClientePorEmailNif_ClubApagadoDeVerdad_SinNivel()
+        {
+            var repo = new RepoFalso { Miembros = { Miembro("15191", NivelClub.Platino) } };
+            repo.Parametros["Club.Activo"] = "0";
+            ServicioClub.Invalidar();
+            NestoAPI.Infraestructure.IGestorClientes gestor = A.Fake<NestoAPI.Infraestructure.IGestorClientes>();
+            A.CallTo(() => gestor.BuscarClientePorEmailNif(A<string>._, A<string>._)).Returns(new ClienteDTO { cliente = "15191" });
+
+            var r = await ControladorLogin(gestor, Servicio(repo)).GetClientePorEmailNif("a@b.es", "B1") as OkNegotiatedContentResult<ClienteLoginDTO>;
+            ServicioClub.Invalidar();
+
+            Assert.AreEqual("", r.Content.nivelClub);
+            Assert.IsFalse(r.Content.clubSuspendido);
+        }
+
+        [TestMethod]
+        public void CargaInicialTienda_UnaFilaPorFichaYNif_ConEquivalentesYSinNifAparte()
+        {
+            var listado = new ListadoMiembrosClubDTO
+            {
+                Empresa = "1",
+                Vigente = true,
+                Miembros =
+                {
+                    new MiembroClubDTO { Cliente = "37283", Fichas = new List<string> { "37283", "42178" }, Nivel = "Platino", Suspendido = true },
+                    new MiembroClubDTO { Cliente = "500", Fichas = new List<string> { "500" }, Nivel = "Oro" },
+                    new MiembroClubDTO { Cliente = "600", Nivel = "Ninguno" }
+                }
+            };
+            var nifs = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["37283"] = new List<string> { "12.345.678-z", "12345678Z" },
+                ["42178"] = new List<string> { "B/87654321" }
+            };
+
+            CargaInicialTiendaClubDTO carga = ReglaCargaInicialTiendaClub.Construir(listado, nifs, new DateTime(2027, 1, 1));
+
+            Assert.AreEqual(2, carga.Miembros);
+            Assert.AreEqual(3, carga.Fichas);
+            Assert.AreEqual(2, carga.Filas.Count, "los dos NIF de la 37283 son el mismo normalizado");
+            MiembroTiendaClubDTO equivalente = carga.Filas.Single(f => f.Cliente == "42178");
+            Assert.AreEqual("37283", equivalente.Titular);
+            Assert.AreEqual("B87654321", equivalente.Nif);
+            Assert.AreEqual("Platino", equivalente.NivelClub);
+            Assert.IsTrue(equivalente.Suspendido);
+            Assert.AreEqual("12345678Z", carga.Filas.Single(f => f.Cliente == "37283").Nif);
+            CollectionAssert.AreEqual(new[] { "500" }, carga.FichasSinNif);
+            Assert.IsTrue(carga.Vigente);
+            Assert.AreEqual(new DateTime(2027, 1, 1), carga.VigenteDesde);
+        }
+
+        [TestMethod]
+        public void CargaInicialTienda_SqlUnParametroPorFicha()
+        {
+            string sql = LectorNifsClubSql.Sql(3);
+            StringAssert.EndsWith(sql, "IN (@c0, @c1, @c2)");
+            StringAssert.Contains(sql, "Estado >= 0");
+            Assert.AreEqual(500, LectorNifsClubSql.TROZO);
+        }
+
+        [TestMethod]
+        public void GetMiembrosTienda_SoloDireccionEInformatica_YClienteDeLaTienda403()
+        {
+            var (vendedor, _, _) = Controlador(Usuario("Javier"));
+            Assert.AreEqual(HttpStatusCode.Forbidden, ((NegotiatedContentResult<string>)vendedor.GetMiembrosTienda()).StatusCode);
+
+            var (tienda, _, _) = Controlador(ClienteTienda("42178"));
+            Assert.AreEqual(HttpStatusCode.Forbidden, ((NegotiatedContentResult<string>)tienda.GetMiembrosTienda()).StatusCode);
+        }
+
+        [TestMethod]
+        public void GetMiembrosTienda_Direccion_LeeLosNifDeTitularesYEquivalentesDeUnaVez()
+        {
+            ServicioClub.Invalidar();
+            var repo = new RepoFalso
+            {
+                Miembros = { Miembro("37283", NivelClub.Oro) },
+                Foto = Foto(HOY.Date, new FotoClientaClub { Cliente = "37283", Fichas = new List<string> { "37283", "42178" } })
+            };
+            ILectorNifsClub lector = A.Fake<ILectorNifsClub>();
+            IReadOnlyCollection<string> pedidas = null;
+            A.CallTo(() => lector.LeerNifs("1", A<IReadOnlyCollection<string>>._))
+                .Invokes((string e, IReadOnlyCollection<string> f) => pedidas = f)
+                .Returns(new Dictionary<string, List<string>> { ["37283"] = new List<string> { "B12345678" }, ["42178"] = new List<string> { "B87654321" } });
+            var controlador = new ClubController(Servicio(repo), A.Fake<IServicioVendedoresVisibles>(), A.Fake<IServicioVendedores>(), lectorNifs: () => lector)
+            {
+                Request = new HttpRequestMessage(),
+                Configuration = new HttpConfiguration(),
+                User = Usuario("Carlos", Constantes.GruposSeguridad.DIRECCION)
+            };
+
+            var r = controlador.GetMiembrosTienda() as OkNegotiatedContentResult<CargaInicialTiendaClubDTO>;
+            ServicioClub.Invalidar();
+
+            CollectionAssert.AreEquivalent(new[] { "37283", "42178" }, pedidas.ToList());
+            A.CallTo(() => lector.LeerNifs(A<string>._, A<IReadOnlyCollection<string>>._)).MustHaveHappenedOnceExactly();
+            Assert.AreEqual(2, r.Content.Filas.Count);
+            Assert.IsTrue(r.Content.Filas.All(f => f.NivelClub == "Oro" && f.Titular == "37283"));
+        }
+
+        [TestMethod]
+        public void GetMiembrosTienda_FallaLaLecturaDeNifs_503()
+        {
+            ServicioClub.Invalidar();
+            var repo = new RepoFalso { Miembros = { Miembro("37283", NivelClub.Oro) } };
+            var controlador = new ClubController(Servicio(repo), A.Fake<IServicioVendedoresVisibles>(), A.Fake<IServicioVendedores>(),
+                lectorNifs: () => throw new InvalidOperationException("sin BD"))
+            {
+                Request = new HttpRequestMessage(),
+                Configuration = new HttpConfiguration(),
+                User = Usuario("Carlos", Constantes.GruposSeguridad.INFORMATICA)
+            };
+
+            var r = controlador.GetMiembrosTienda() as NegotiatedContentResult<string>;
+            ServicioClub.Invalidar();
+
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, r.StatusCode);
+        }
     }
 }
