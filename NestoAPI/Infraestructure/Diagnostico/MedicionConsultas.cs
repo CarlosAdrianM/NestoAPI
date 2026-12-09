@@ -666,6 +666,42 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // p. Club Oro y Platino (NestoAPI#918, 09/12/26): la consulta de la foto nocturna (12 meses de facturación sin aparatos y
+            // 24 de impagados, empresa y espejo) y la del nivel vigente «al momento» (impagado sin liquidar de una clienta). Solo lectura.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "p. Club: compras de 12 meses sin aparatos e impagados de 24 por ficha (la foto nocturna)",
+                Camino = "RepositorioClubSql.LeerCifras (SQL_CIFRAS)",
+                Ejecutar = () =>
+                {
+                    List<Club.CifraFichaClub> cifras = Club.RepositorioClubSql.DesdeConfiguracion()
+                        .LeerCifras(Constantes.Empresas.EMPRESA_POR_DEFECTO, hoy.AddMonths(-12), hoy.AddMonths(-24), hoy);
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = cifras.Count,
+                        Detalle = $"{cifras.Count(c => c.Compras >= 2500m)} fichas desde 2.500 €, {cifras.Count(c => c.Impagados > 0)} con impagados."
+                    });
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "p1. Club: impagado sin liquidar de una clienta (nivel vigente al momento)",
+                Camino = "RepositorioClubSql.LeerImpagadoSinLiquidar (SQL_IMPAGADO_SIN_LIQUIDAR)",
+                Ejecutar = () =>
+                {
+                    Club.RepositorioClubSql repo = Club.RepositorioClubSql.DesdeConfiguracion();
+                    Club.FotoClub foto = repo.ExistenTablas() ? repo.LeerUltimaFoto(Constantes.Empresas.EMPRESA_POR_DEFECTO) : null;
+                    List<string> fichas = foto?.Filas.OrderByDescending(f => f.Fichas.Count).Select(f => f.Fichas).FirstOrDefault()
+                        ?? new List<string> { Constantes.ClientesEspeciales.EL_EDEN };
+                    DateTime? masAntiguo = repo.LeerImpagadoSinLiquidar(Constantes.Empresas.EMPRESA_POR_DEFECTO, fichas, new DateTime(2000, 1, 1));
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = masAntiguo.HasValue ? 1 : 0,
+                        Detalle = $"Fichas {string.Join(", ", fichas)}{(foto == null ? " (sin foto del club: El Edén de prueba)" : string.Empty)}."
+                    });
+                }
+            });
+
             return lista;
         }
 

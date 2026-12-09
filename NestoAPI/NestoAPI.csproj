@@ -509,6 +509,7 @@
     <Compile Include="Controllers\CalidadAlmacenController.cs" />
     <Compile Include="Controllers\DiagnosticoController.cs" />
     <Compile Include="Controllers\CalidadEncuestasController.cs" />
+    <Compile Include="Controllers\ClubController.cs" />
     <Compile Include="Controllers\EncuestaPublicaController.cs" />
     <Compile Include="Controllers\CalidadPedidoPerfectoController.cs" />
     <Compile Include="Infraestructure\Calidad\Almacen\FaltaQueSiEstaba.cs" />
@@ -526,6 +527,12 @@
     <Compile Include="Infraestructure\Calidad\Encuestas\RepositorioEnvioEncuestasSql.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\ServicioEncuestas.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\ServicioEnvioEncuestas.cs" />
+    <Compile Include="Infraestructure\Club\ClubDTOs.cs" />
+    <Compile Include="Infraestructure\Club\ModeloClub.cs" />
+    <Compile Include="Infraestructure\Club\ReglasClub.cs" />
+    <Compile Include="Infraestructure\Club\RepositorioClubSql.cs" />
+    <Compile Include="Infraestructure\Club\ServicioClub.cs" />
+    <Compile Include="Infraestructure\Club\AvisosClub.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\LectorPedidoPerfectoSql.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\ReglaPedidoPerfecto.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\ServicioPedidoPerfecto.cs" />

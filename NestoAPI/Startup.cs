@@ -2068,6 +2068,32 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'calidad-encuestas-envio' configurado (laborables a las 10:15; solo con Calidad.EncuestasEnvio = 1 y las tablas)");
 
+            // NestoAPI#918 (club Oro y Platino, corte 1): la foto nocturna (compras de 12 meses sin aparatos e impagados de 24) y, la primera
+            // noche de enero, abril, julio y octubre con el club en vigor, la revisión (solo PROPONE). APAGADO: sin Club.Activo = 1 no hace nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Club.ClubJobsService.ID_JOB,
+                () => Infraestructure.Club.ClubJobsService.Calcular(),
+                Infraestructure.Club.ClubJobsService.CRON, // Cron: todas las noches a las 3:35
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'club-calculo' configurado (diario a las 3:35; solo con Club.Activo = 1)");
+
+            // NestoAPI#918 corte 4: los avisos del club (vendedores: zona de aviso e impagado antes de suspender; quien aprueba: propuestas
+            // nuevas y «cerca de Oro»). Laborables a las 9:10. APAGADO con el club.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Club.AvisosClubJobsService.ID_JOB,
+                () => Infraestructure.Club.AvisosClubJobsService.Avisar(),
+                Infraestructure.Club.AvisosClubJobsService.CRON, // Cron: laborables a las 9:10
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'club-avisos' configurado (laborables a las 9:10; solo con Club.Activo = 1)");
+
             // NestoAPI#917 (stock de Amazon al momento, corte 2): EN SOMBRA Y DE SOLO LECTURA. Todos los días a las 6:40 de Madrid pide el
             // informe de listados de Amazon, calcula la cantidad que mandaría a cada SKU de envío propio y deja el resumen de diferencias
             // en ELMAH («[Stock Amazon en sombra]»); la lista entera, en GET api/CanalesExternos/Amazon/Stock/Sombra. No escribe nada.
