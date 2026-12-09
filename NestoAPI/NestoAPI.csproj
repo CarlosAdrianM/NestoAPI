@@ -744,6 +744,7 @@
     <Compile Include="Models\PreparacionAlmacen\SalidasDTO.cs" />
     <Compile Include="Controllers\OfertasEscalonadasController.cs" />
     <Compile Include="Controllers\OfertasPermitidasProductoController.cs" />
+    <Compile Include="Controllers\OfertasTiendaController.cs" />
     <Compile Include="Controllers\OfertasPermitidasFamiliaController.cs" />
     <Compile Include="Controllers\DeepLinkController.cs" />
     <Compile Include="Controllers\HomeController.cs" />
@@ -1921,6 +1922,10 @@
     <Compile Include="Models\Picking\GestorRutaInternaPicking.cs" />
     <Compile Include="Infraestructure\Sincronizacion\PuertaPublicacionTienda.cs" />
     <Compile Include="Infraestructure\Sincronizacion\CursosTienda.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\OfertasTienda\FuenteOfertasTiendaSql.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\OfertasTienda\ReglaOfertaTienda.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\OfertasTienda\RepositorioAudienciaOferta.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\OfertasTienda\ServicioOfertasTienda.cs" />
     <Compile Include="Infraestructure\Sincronizacion\PublicacionTienda.cs" />
     <Compile Include="Infraestructure\Sincronizacion\ISyncTableHandler.cs" />
     <Compile Include="Infraestructure\Sincronizacion\SincronizacionEventWrapper.cs" />
@@ -2793,6 +2798,7 @@
     <Compile Include="Models\Sincronizacion\ClienteSyncMessage.cs" />
     <Compile Include="Models\Sincronizacion\PrestashopProductoSyncMessage.cs" />
     <Compile Include="Models\Sincronizacion\ProductoSyncMessage.cs" />
+    <Compile Include="Models\Sincronizacion\OfertaSyncMessage.cs" />
     <Compile Include="Models\SubGruposProducto.cs">
       <DependentUpon>NestoEntities.tt</DependentUpon>
     </Compile>

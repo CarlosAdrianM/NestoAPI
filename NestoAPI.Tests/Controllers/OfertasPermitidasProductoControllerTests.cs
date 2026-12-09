@@ -2,6 +2,8 @@ using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Controllers;
 using NestoAPI.Infraestructure;
+using NestoAPI.Infraestructure.Sincronizacion.OfertasTienda;
+using NestoAPI.Tests.Infrastructure.Sincronizacion;
 using NestoAPI.Infraestructure.ValidadoresPedido;
 using NestoAPI.Models;
 using NestoAPI.Models.OfertasCombinadas;
@@ -31,6 +33,8 @@ namespace NestoAPI.Tests.Controllers
         private DbSet<Producto> fakeProductos;
         private OfertasPermitidasProductoController controller;
         private RepositorioAcumulaPrecioEspecialFalso acumulables;
+        private RepositorioAudienciaOfertaFalso audiencias;
+        private ProgramadorOfertasTiendaFalso programador;
         private Func<HashSet<int>> lectorAnterior;
         private Func<DateTime> ahoraAnterior;
 
@@ -50,7 +54,10 @@ namespace NestoAPI.Tests.Controllers
             }.AsQueryable());
 
             acumulables = new RepositorioAcumulaPrecioEspecialFalso();
-            controller = new OfertasPermitidasProductoController(db, acumulables);
+            // NestoAPI#877: la audiencia y la publicación en la tienda, sin base de datos ni Hangfire.
+            audiencias = new RepositorioAudienciaOfertaFalso();
+            programador = new ProgramadorOfertasTiendaFalso();
+            controller = new OfertasPermitidasProductoController(db, acumulables, audiencias, programador);
             // Por defecto, alguien de Compras: los tests de la casilla de antes del 02/12/26 siguen siendo de quien puede.
             controller.User = Usuario(Constantes.GruposSeguridad.COMPRAS);
             lectorAnterior = OfertasQueAcumulanPrecioEspecial.Lector;
@@ -561,6 +568,119 @@ namespace NestoAPI.Tests.Controllers
             Assert.IsTrue(Puede(Constantes.GruposSeguridad.INFORMATICA));
             Assert.IsFalse(Puede("Vendedores"));
             Assert.IsFalse(Puede(null));
+        }
+
+        // ------------------------------------------------------------------
+        // NestoAPI#877: la audiencia (a quién se publica en la tienda) y la publicación
+        // ------------------------------------------------------------------
+
+        [TestMethod]
+        public async Task GetOfertas_TraeLaAudiencia_ConUnaSolaLectura()
+        {
+            Configurar(Oferta(792, "44724"), Oferta(793, "44724", filtro: "SERUM"));
+            audiencias.Audiencias[792] = 2;
+
+            List<OfertaPermitidaProductoDTO> ofertas = Listado(await controller.GetOfertasPermitidasProducto());
+
+            Assert.AreEqual(2, ofertas.Single(o => o.NOrden == 792).Audiencia);
+            Assert.AreEqual(0, ofertas.Single(o => o.NOrden == 793).Audiencia);
+            Assert.AreEqual(1, audiencias.LecturasTodas, "Una lectura para todas las filas, sin N+1");
+        }
+
+        [TestMethod]
+        public async Task Post_ConAudiencia_LaGuardaYProgramaLaPublicacion()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Audiencia = 1;
+
+            OfertaPermitidaProductoDTO creada = Creada(await controller.PostOfertaPermitidaProducto(dto));
+
+            Assert.AreEqual(1, creada.Audiencia);
+            Assert.IsTrue(audiencias.GuardoLaOferta);
+            Assert.AreEqual(1, programador.Programadas.Count);
+            Assert.AreEqual(0, programador.Programadas.Single().Item3, "Nueva: no tenía audiencia antes");
+            A.CallTo(() => db.SaveChangesAsync()).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Post_SinAudiencia_QuedaEnCeroYNoSeProgramaNada()
+        {
+            OfertaPermitidaProductoDTO creada = Creada(await controller.PostOfertaPermitidaProducto(Nueva()));
+
+            Assert.AreEqual((byte?)0, audiencias.UltimoValor, "En el POST, null = 0");
+            Assert.AreEqual(0, creada.Audiencia);
+            Assert.AreEqual(0, programador.Programadas.Count, "Una oferta que nunca va a la web no programa nada");
+        }
+
+        [TestMethod]
+        public async Task Post_AudienciaNoValida_Rechaza()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Audiencia = 3;
+
+            Assert.AreEqual(AudienciasOferta.MENSAJE_NO_VALIDA, MensajeDe(await controller.PostOfertaPermitidaProducto(dto)));
+            Assert.IsFalse(audiencias.GuardoLaOferta);
+        }
+
+        [TestMethod]
+        public async Task Post_DenegadaConAudiencia_Rechaza()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Denegar = true;
+            dto.Audiencia = 1;
+
+            Assert.AreEqual(AudienciasOferta.MENSAJE_DENEGADA, MensajeDe(await controller.PostOfertaPermitidaProducto(dto)));
+            Assert.AreEqual(0, programador.Programadas.Count);
+        }
+
+        [TestMethod]
+        public async Task Put_QuitarLaAudiencia_ProgramaLaRetiradaConLaDeAntes()
+        {
+            Configurar(Oferta(792, "44724"));
+            audiencias.Audiencias[792] = 1;
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Audiencia = 0;
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, dto));
+
+            Assert.AreEqual(0, guardada.Audiencia);
+            Assert.AreEqual(792, programador.Programadas.Single().Item2);
+            Assert.AreEqual(1, programador.Programadas.Single().Item3, "El job sabe que estuvo publicada y la retira");
+        }
+
+        /// <summary>Un Nesto que no manda el campo no puede quitar de la web una oferta publicada.</summary>
+        [TestMethod]
+        public async Task Put_SinElCampo_NoTocaLaAudiencia()
+        {
+            Configurar(Oferta(792, "44724"));
+            audiencias.Audiencias[792] = 2;
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, Nueva()));
+
+            Assert.IsNull(audiencias.UltimoValor, "null = no tocar");
+            Assert.AreEqual(2, guardada.Audiencia);
+            Assert.AreEqual(1, programador.Programadas.Count, "Cambiar una oferta publicada la vuelve a publicar");
+        }
+
+        [TestMethod]
+        public async Task Delete_ConAudiencia_ProgramaLaRetirada()
+        {
+            Configurar(Oferta(792, "44724"));
+            audiencias.Audiencias[792] = 1;
+
+            _ = await controller.DeleteOfertaPermitidaProducto(792);
+
+            Assert.AreEqual(1, programador.Programadas.Single().Item3);
+        }
+
+        [TestMethod]
+        public async Task Delete_SinAudiencia_NoProgramaNada()
+        {
+            Configurar(Oferta(792, "44724"));
+
+            _ = await controller.DeleteOfertaPermitidaProducto(792);
+
+            Assert.AreEqual(0, programador.Programadas.Count);
         }
 
         private static OfertaPermitidaProductoDTO Creada(System.Web.Http.IHttpActionResult r) =>

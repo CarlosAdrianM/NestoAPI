@@ -6,6 +6,7 @@ using NestoAPI.Infraestructure.Informes;
 using NestoAPI.Infraestructure.Pagos;
 using NestoAPI.Infraestructure.PedidosVenta.Autorizaciones;
 using NestoAPI.Infraestructure.PedidosVenta.Permisos;
+using NestoAPI.Infraestructure.Sincronizacion.OfertasTienda;
 using NestoAPI.Models;
 using NestoAPI.Models.Informes;
 using Newtonsoft.Json;
@@ -699,6 +700,33 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                         Filas = masAntiguo.HasValue ? 1 : 0,
                         Detalle = $"Fichas {string.Join(", ", fichas)}{(foto == null ? " (sin foto del club: El Edén de prueba)" : string.Empty)}."
                     });
+                }
+            });
+
+            // q. Ofertas N+M en la tienda (NestoAPI#877, 09/12/26): la vista previa del reenvío completo, que lee las ofertas generales
+            // y, en UNA consulta, los datos de la puerta de publicación de los productos de las que pueden ir activas (familias enteras).
+            // Para medirla aunque nadie haya puesto todavía audiencia, se lee también con TODAS las vigentes como si la tuvieran.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "q. Ofertas en la tienda: productos de las ofertas N+M vigentes (vista previa del reenvío)",
+                Camino = "FuenteOfertasTiendaSql.LeerOfertas + LeerProductos (ConstructorOfertasTienda.VistaPrevia)",
+                Ejecutar = async () =>
+                {
+                    using (NVEntities db = Contexto())
+                    {
+                        db.Configuration.LazyLoadingEnabled = false;
+                        FuenteOfertasTiendaSql fuente = new FuenteOfertasTiendaSql(db);
+                        List<FilaOfertaTienda> filas = await fuente.LeerOfertas(Constantes.Empresas.EMPRESA_POR_DEFECTO).ConfigureAwait(false);
+                        List<FilaOfertaTienda> vigentes = filas.Where(f => !f.Denegar && !ReglaOfertaTienda.EstaCaducada(f, hoy)).ToList();
+                        List<ProductoOfertaTienda> productos = await fuente.LeerProductos(Constantes.Empresas.EMPRESA_POR_DEFECTO,
+                            vigentes.Where(f => f.EsDeFamilia).Select(f => f.Familia).ToList(),
+                            vigentes.Where(f => !f.EsDeFamilia).Select(f => f.Numero).ToList()).ConfigureAwait(false);
+                        return new MedidaConsulta
+                        {
+                            Filas = productos.Count,
+                            Detalle = $"{filas.Count} ofertas generales, {vigentes.Count} sin caducar ni denegar, {filas.Count(f => f.Audiencia > 0)} con audiencia."
+                        };
+                    }
                 }
             });
 

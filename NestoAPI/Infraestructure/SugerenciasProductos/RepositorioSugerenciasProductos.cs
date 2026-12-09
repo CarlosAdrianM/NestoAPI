@@ -504,7 +504,8 @@ WHERE p.Decision = 'Potenciar' AND p.PotenciarHasta >= @p0";
             {
                 Producto = o.Número.Trim(),
                 Tipo = CandidatoPotenciar.TIPO_OFERTA,
-                Detalle = $"{o.CantidadConPrecio}+{o.CantidadRegalo}"
+                // NestoAPI#877: la MISMA etiqueta que viaja a la tienda en el mensaje «Ofertas» (Nombre).
+                Detalle = Sincronizacion.OfertasTienda.ReglaOfertaTienda.Etiqueta(o.CantidadConPrecio, o.CantidadRegalo)
             }));
 
             // Ofertas combinadas de campaña (con fecha de fin): las que no la tienen son configuración permanente.

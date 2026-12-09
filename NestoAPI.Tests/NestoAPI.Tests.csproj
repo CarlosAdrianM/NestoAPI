@@ -343,6 +343,7 @@
     <Compile Include="Helpers\TestDbAsyncQueryProvider.cs" />
     <Compile Include="Controllers\ComisionAnualDetallesControllerTests.cs" />
     <Compile Include="Controllers\OfertasPermitidasProductoControllerTests.cs" />
+    <Compile Include="Controllers\OfertasTiendaControllerTests.cs" />
     <Compile Include="Controllers\CampanasControllerTests.cs" />
     <Compile Include="Controllers\OfertasParaTiControllersTests.cs" />
     <Compile Include="Infrastructure\Campanas\ReglaCampanaBloqueTests.cs" />
@@ -1234,6 +1235,8 @@
     <Compile Include="Controllers\PickingControllerRutasPropiasTests.cs" />
     <Compile Include="Infrastructure\Sincronizacion\PuertaPublicacionTiendaTests.cs" />
     <Compile Include="Infrastructure\Sincronizacion\CursosTiendaTests.cs" />
+    <Compile Include="Infrastructure\Sincronizacion\OfertasTiendaFalsos.cs" />
+    <Compile Include="Infrastructure\Sincronizacion\OfertasTiendaTests.cs" />
     <Compile Include="Infrastructure\Sincronizacion\SincronizacionJobsServiceTests.cs" />
     <Compile Include="Infrastructure\EsperaConTimeoutTests.cs" />
     <Compile Include="Infrastructure\VigilanciaHangfire\VigilanteHangfireTests.cs" />

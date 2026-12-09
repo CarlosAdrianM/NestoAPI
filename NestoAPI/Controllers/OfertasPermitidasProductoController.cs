@@ -1,4 +1,5 @@
 using NestoAPI.Infraestructure;
+using NestoAPI.Infraestructure.Sincronizacion.OfertasTienda;
 using NestoAPI.Infraestructure.ValidadoresPedido;
 using NestoAPI.Infrastructure;
 using NestoAPI.Models;
@@ -31,6 +32,9 @@ namespace NestoAPI.Controllers
     /// La vigencia la respeta <see cref="ServicioPrecios.BuscarOfertasPermitidas"/>, que es el
     /// único punto de lectura de la tabla: una oferta con la fecha pasada deja de autorizar el
     /// pedido. No hace falta republicar nada — esta tabla no viaja a la tienda, autoriza pedidos.
+    /// NestoAPI#877 (09/12/26): SALVO las ofertas con Audiencia 1 o 2, que viajan a la tienda como mensaje «Ofertas»
+    /// (Infraestructure/Sincronizacion/OfertasTienda, interruptor Tienda.PublicarOfertas). Al guardar o borrar una que tenía o tiene
+    /// audiencia se programa su publicación (activa o retirada); la fecha de fin viaja en el mensaje y la tienda la respeta.
     /// </summary>
     [Authorize]
     public class OfertasPermitidasProductoController : ApiController
@@ -40,6 +44,8 @@ namespace NestoAPI.Controllers
 
         private readonly NVEntities db;
         private readonly IRepositorioAcumulaPrecioEspecial acumulables;
+        private readonly IRepositorioAudienciaOferta audiencias;
+        private readonly IProgramadorOfertasTienda programador;
 
         public OfertasPermitidasProductoController()
             : this(new NVEntities())
@@ -53,9 +59,19 @@ namespace NestoAPI.Controllers
 
         /// <param name="acumulables">NestoAPI#589 corte 2: la casilla «Acumulable con precio especial», fuera del EDMX.</param>
         public OfertasPermitidasProductoController(NVEntities context, IRepositorioAcumulaPrecioEspecial acumulables)
+            : this(context, acumulables, null, null)
+        {
+        }
+
+        /// <param name="audiencias">NestoAPI#877: OfertasPermitidas.Audiencia (a quién se publica en la tienda), fuera del EDMX.</param>
+        /// <param name="programador">NestoAPI#877: la publicación de la oferta en la tienda tras guardarla (Hangfire, con su interruptor).</param>
+        public OfertasPermitidasProductoController(NVEntities context, IRepositorioAcumulaPrecioEspecial acumulables,
+            IRepositorioAudienciaOferta audiencias, IProgramadorOfertasTienda programador)
         {
             db = context;
             this.acumulables = acumulables ?? new RepositorioAcumulaPrecioEspecial();
+            this.audiencias = audiencias ?? new RepositorioAudienciaOferta();
+            this.programador = programador ?? new ProgramadorOfertasTiendaHangfire();
         }
 
         /// <param name="incluirCaducadas">Las que ya pasaron su FechaHasta. Por defecto no salen.</param>
@@ -76,7 +92,10 @@ namespace NestoAPI.Controllers
             Dictionary<string, string> nombres = await NombresDe(ofertas).ConfigureAwait(false);
             // Una sola lectura para todas las filas (sin la columna, vacía: todas en false).
             HashSet<int> marcadas = await acumulables.MarcadasAsync(db).ConfigureAwait(false);
-            return Ok(ofertas.Select(o => ADto(o, nombres, hoy, marcadas.Contains(o.NºOrden))).ToList());
+            // NestoAPI#877: también una sola lectura de las audiencias (sin la columna, todas 0).
+            Dictionary<int, byte> conAudiencia = await audiencias.LeerTodasAsync(db).ConfigureAwait(false);
+            return Ok(ofertas.Select(o => ADto(o, nombres, hoy, marcadas.Contains(o.NºOrden),
+                conAudiencia.TryGetValue(o.NºOrden, out byte a) ? a : AudienciasOferta.NINGUNA)).ToList());
         }
 
         /// <summary>
@@ -142,11 +161,16 @@ namespace NestoAPI.Controllers
             };
 
             _ = db.OfertasPermitidas.Add(oferta);
-            bool acumula = await acumulables.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
-                dto.AcumulaPrecioEspecial ?? false).ConfigureAwait(false);
+            bool acumula = false;
+            // NestoAPI#877: la audiencia va en la MISMA transacción que la oferta y su casilla (la de fuera abre la transacción).
+            byte audiencia = await audiencias.GuardarAsync(db,
+                async () => acumula = await acumulables.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
+                    dto.AcumulaPrecioEspecial ?? false).ConfigureAwait(false),
+                () => oferta.NºOrden, dto.Audiencia ?? AudienciasOferta.NINGUNA).ConfigureAwait(false);
             OfertasQueAcumulanPrecioEspecial.Invalidar();
+            AvisarTienda(oferta.Empresa, oferta.NºOrden, AudienciasOferta.NINGUNA, audiencia);
 
-            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula));
+            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula, audiencia));
         }
 
         [HttpPut]
@@ -192,12 +216,19 @@ namespace NestoAPI.Controllers
             oferta.Usuario = UsuarioAuditoriaHelper.Resolver(User, null);
             oferta.FechaModificación = DateTime.Now;
 
-            // null = cliente que no manda el campo: la marca se queda como esté.
-            bool acumula = await acumulables.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
-                dto.AcumulaPrecioEspecial).ConfigureAwait(false);
-            OfertasQueAcumulanPrecioEspecial.Invalidar();
+            // NestoAPI#877: la audiencia de antes, para retirar de la tienda la que deja de publicarse.
+            byte audienciaAnterior = await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false);
 
-            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula));
+            // null = cliente que no manda el campo: la marca (y la audiencia) se quedan como estén.
+            bool acumula = false;
+            byte audiencia = await audiencias.GuardarAsync(db,
+                async () => acumula = await acumulables.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
+                    dto.AcumulaPrecioEspecial).ConfigureAwait(false),
+                () => oferta.NºOrden, dto.Audiencia).ConfigureAwait(false);
+            OfertasQueAcumulanPrecioEspecial.Invalidar();
+            AvisarTienda(oferta.Empresa, oferta.NºOrden, audienciaAnterior, audiencia);
+
+            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula, audiencia));
         }
 
         [HttpDelete]
@@ -216,11 +247,28 @@ namespace NestoAPI.Controllers
                 return NotFound();
             }
 
+            // NestoAPI#877: si estaba en la web, la tienda la retira.
+            byte audienciaAnterior = await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false);
+            string empresa = oferta.Empresa;
             _ = db.OfertasPermitidas.Remove(oferta);
             _ = await db.SaveChangesAsync().ConfigureAwait(false);
             OfertasQueAcumulanPrecioEspecial.Invalidar();
+            AvisarTienda(empresa, nOrden, audienciaAnterior, AudienciasOferta.NINGUNA);
 
             return Ok();
+        }
+
+        /// <summary>
+        /// NestoAPI#877: programa la publicación en la tienda si la oferta tenía o tiene audiencia (el job decide activa o retirada con
+        /// el estado de ese momento). Con el interruptor Tienda.PublicarOfertas apagado no programa nada. Nunca lanza.
+        /// </summary>
+        private void AvisarTienda(string empresa, int nOrden, byte audienciaAnterior, byte audienciaActual)
+        {
+            if (ReglaOfertaTienda.HayQueAvisar(audienciaAnterior, audienciaActual))
+            {
+                programador.Programar(empresa?.Trim() ?? Constantes.Empresas.EMPRESA_POR_DEFECTO, nOrden, audienciaAnterior,
+                    UsuarioAuditoriaHelper.Resolver(User, null));
+            }
         }
 
         // -----------------------------------------------------------------------------------
@@ -288,6 +336,15 @@ namespace NestoAPI.Controllers
                 // Nesto#506: una oferta denegada no autoriza nada, así que no puede acumular el precio especial.
                 return "Una oferta denegada no puede ser acumulable con precio especial";
             }
+            if (!AudienciasOferta.EsValida(dto.Audiencia))
+            {
+                return AudienciasOferta.MENSAJE_NO_VALIDA;
+            }
+            if (dto.Denegar && dto.Audiencia > AudienciasOferta.NINGUNA)
+            {
+                // NestoAPI#877: una denegación no autoriza nada, así que no hay nada que publicar en la web.
+                return AudienciasOferta.MENSAJE_DENEGADA;
+            }
             string errorFechas = Vigencia.ErrorDeRango(dto.FechaDesde, dto.FechaHasta);
             if (errorFechas != null)
             {
@@ -342,7 +399,8 @@ namespace NestoAPI.Controllers
             return Vigencia.SeSolapan(desdeA, hastaA, desdeB, hastaB);
         }
 
-        private static OfertaPermitidaProductoDTO ADto(OfertaPermitida oferta, Dictionary<string, string> nombres, DateTime hoy, bool acumulaPrecioEspecial)
+        private static OfertaPermitidaProductoDTO ADto(OfertaPermitida oferta, Dictionary<string, string> nombres, DateTime hoy, bool acumulaPrecioEspecial,
+            byte audiencia)
         {
             string producto = oferta.Número?.Trim();
             return new OfertaPermitidaProductoDTO
@@ -356,6 +414,7 @@ namespace NestoAPI.Controllers
                 Denegar = oferta.Denegar,
                 FiltroProducto = oferta.FiltroProducto?.Trim(),
                 AcumulaPrecioEspecial = acumulaPrecioEspecial,
+                Audiencia = audiencia,
                 FechaDesde = oferta.FechaDesde,
                 FechaHasta = oferta.FechaHasta,
                 Vigente = Vigencia.EsVigente(oferta, hoy),

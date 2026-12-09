@@ -4,6 +4,7 @@ using NestoAPI.Controllers;
 using NestoAPI.Models;
 using NestoAPI.Models.OfertasCombinadas;
 using NestoAPI.Tests.Helpers;
+using NestoAPI.Tests.Infrastructure.Sincronizacion;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
@@ -24,6 +25,8 @@ namespace NestoAPI.Tests.Controllers
         private DbSet<OfertaPermitida> fakeOfertasPermitidas;
         private DbSet<Familia> fakeFamilias;
         private DbSet<SubGruposProducto> fakeSubGrupos;
+        private RepositorioAudienciaOfertaFalso audiencias;
+        private ProgramadorOfertasTiendaFalso programador;
 
         [TestInitialize]
         public void Setup()
@@ -46,7 +49,10 @@ namespace NestoAPI.Tests.Controllers
                 new SubGruposProducto { Empresa = "1  ", Grupo = "PEL", Número = "DES", Descripción = "Desechables" }
             }.AsQueryable());
 
-            controller = new OfertasPermitidasFamiliaController(db);
+            // NestoAPI#877: la audiencia y la publicación en la tienda, sin base de datos ni Hangfire.
+            audiencias = new RepositorioAudienciaOfertaFalso();
+            programador = new ProgramadorOfertasTiendaFalso();
+            controller = new OfertasPermitidasFamiliaController(db, audiencias, programador);
             // Carlos 02/12/26: guardar ofertas solo Compras y Dirección (PermisoOfertas). Por defecto, alguien de Compras
             // SIN autenticar: el usuario de auditoría sigue cayendo en el parámetro como antes.
             controller.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, "NUEVAVISION\\Compras") }));
@@ -885,6 +891,91 @@ namespace NestoAPI.Tests.Controllers
 
             // Assert
             Assert.IsInstanceOfType(resultado, typeof(NotFoundResult));
+        }
+
+        #endregion
+
+        #region NestoAPI#877: audiencia (a quién se publica en la tienda)
+
+        private void ConfigurarFamiliaYOferta(OfertaPermitida existente = null)
+        {
+            ConfigurarFakeDbSet(fakeFamilias, new List<Familia>
+            {
+                new Familia { Empresa = "1  ", Número = "DeMarca   ", Descripción = "De Marca" }
+            }.AsQueryable());
+            ConfigurarFakeDbSet(fakeOfertasPermitidas, (existente == null ? new List<OfertaPermitida>() : new List<OfertaPermitida> { existente }).AsQueryable());
+            A.CallTo(() => fakeOfertasPermitidas.Add(A<OfertaPermitida>.Ignored)).ReturnsLazily((OfertaPermitida o) => o);
+            A.CallTo(() => db.SaveChangesAsync()).Returns(Task.FromResult(1));
+        }
+
+        private static OfertaPermitidaFamiliaCreateDTO NuevaDeFamilia(byte? audiencia, bool? denegar = null) => new OfertaPermitidaFamiliaCreateDTO
+        {
+            Empresa = "1", Familia = "DeMarca", CantidadConPrecio = 3, CantidadRegalo = 1, Audiencia = audiencia, Denegar = denegar
+        };
+
+        [TestMethod]
+        public async Task PostOfertaPermitidaFamilia_ConAudiencia_LaGuardaYProgramaLaPublicacion()
+        {
+            ConfigurarFamiliaYOferta();
+
+            var resultado = await controller.PostOfertaPermitidaFamilia(NuevaDeFamilia(2), "testuser");
+
+            Assert.AreEqual(2, ((OkNegotiatedContentResult<OfertaPermitidaFamiliaDTO>)resultado).Content.Audiencia);
+            Assert.AreEqual(1, programador.Programadas.Count);
+        }
+
+        [TestMethod]
+        public async Task PostOfertaPermitidaFamilia_SinAudiencia_NoProgramaNada()
+        {
+            ConfigurarFamiliaYOferta();
+
+            _ = await controller.PostOfertaPermitidaFamilia(NuevaDeFamilia(null), "testuser");
+
+            Assert.AreEqual((byte?)0, audiencias.UltimoValor);
+            Assert.AreEqual(0, programador.Programadas.Count);
+        }
+
+        [TestMethod]
+        public async Task PostOfertaPermitidaFamilia_DenegadaConAudiencia_400()
+        {
+            ConfigurarFamiliaYOferta();
+
+            var resultado = await controller.PostOfertaPermitidaFamilia(NuevaDeFamilia(1, denegar: true), "testuser");
+
+            Assert.AreEqual(NestoAPI.Infraestructure.Sincronizacion.OfertasTienda.AudienciasOferta.MENSAJE_DENEGADA,
+                ((BadRequestErrorMessageResult)resultado).Message);
+            Assert.IsFalse(audiencias.GuardoLaOferta);
+        }
+
+        [TestMethod]
+        public async Task PutOfertaPermitidaFamilia_SinElCampo_NoTocaLaAudienciaYLaRepublica()
+        {
+            ConfigurarFamiliaYOferta(new OfertaPermitida
+            {
+                NºOrden = 41, Empresa = "1  ", Familia = "DeMarca   ", CantidadConPrecio = 3, CantidadRegalo = 1, Usuario = "admin"
+            });
+            audiencias.Audiencias[41] = 1;
+
+            var resultado = await controller.PutOfertaPermitidaFamilia(41, NuevaDeFamilia(null), "testuser");
+
+            Assert.IsNull(audiencias.UltimoValor, "null = no tocar");
+            Assert.AreEqual(1, ((OkNegotiatedContentResult<OfertaPermitidaFamiliaDTO>)resultado).Content.Audiencia);
+            Assert.AreEqual(1, programador.Programadas.Single().Item3);
+        }
+
+        [TestMethod]
+        public async Task DeleteOfertaPermitidaFamilia_ConAudiencia_ProgramaLaRetirada()
+        {
+            ConfigurarFamiliaYOferta(new OfertaPermitida
+            {
+                NºOrden = 41, Empresa = "1  ", Familia = "DeMarca   ", CantidadConPrecio = 3, CantidadRegalo = 1, Usuario = "admin"
+            });
+            audiencias.Audiencias[41] = 2;
+
+            _ = await controller.DeleteOfertaPermitidaFamilia(41);
+
+            Assert.AreEqual(41, programador.Programadas.Single().Item2);
+            Assert.AreEqual(2, programador.Programadas.Single().Item3);
         }
 
         #endregion

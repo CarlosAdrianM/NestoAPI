@@ -1,5 +1,6 @@
 ﻿using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.OfertasAutorizadas;
+using NestoAPI.Infraestructure.Sincronizacion.OfertasTienda;
 using NestoAPI.Models;
 using NestoAPI.Models.OfertasCombinadas;
 using System;
@@ -15,15 +16,26 @@ namespace NestoAPI.Controllers
     public class OfertasPermitidasFamiliaController : ApiController
     {
         private NVEntities db;
+        private readonly IRepositorioAudienciaOferta audiencias;
+        private readonly IProgramadorOfertasTienda programador;
 
         public OfertasPermitidasFamiliaController()
+            : this(new NVEntities())
         {
-            db = new NVEntities();
         }
 
         public OfertasPermitidasFamiliaController(NVEntities context)
+            : this(context, null, null)
+        {
+        }
+
+        /// <param name="audiencias">NestoAPI#877: OfertasPermitidas.Audiencia (a quién se publica en la tienda), fuera del EDMX.</param>
+        /// <param name="programador">NestoAPI#877: la publicación de la oferta en la tienda tras guardarla (Hangfire, con su interruptor).</param>
+        public OfertasPermitidasFamiliaController(NVEntities context, IRepositorioAudienciaOferta audiencias, IProgramadorOfertasTienda programador)
         {
             db = context;
+            this.audiencias = audiencias ?? new RepositorioAudienciaOferta();
+            this.programador = programador ?? new ProgramadorOfertasTiendaHangfire();
         }
 
         [HttpGet]
@@ -48,7 +60,9 @@ namespace NestoAPI.Controllers
                 .ToDictionaryAsync(f => f.Número, f => f.Descripción)
                 .ConfigureAwait(false);
 
-            var dtos = ofertas.Select(o => MapToDTO(o, familias)).ToList();
+            // NestoAPI#877: una sola lectura de las audiencias (sin la columna, todas 0).
+            Dictionary<int, byte> conAudiencia = await audiencias.LeerTodasAsync(db).ConfigureAwait(false);
+            var dtos = ofertas.Select(o => MapToDTO(o, familias, conAudiencia.TryGetValue(o.NºOrden, out byte a) ? a : AudienciasOferta.NINGUNA)).ToList();
             return Ok(dtos);
         }
 
@@ -74,7 +88,7 @@ namespace NestoAPI.Controllers
                 .ToDictionaryAsync(f => f.Número, f => f.Descripción)
                 .ConfigureAwait(false);
 
-            return Ok(MapToDTO(oferta, familias));
+            return Ok(MapToDTO(oferta, familias, await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false)));
         }
 
         [HttpPost]
@@ -152,14 +166,17 @@ namespace NestoAPI.Controllers
             };
 
             db.OfertasPermitidas.Add(oferta);
-            await db.SaveChangesAsync().ConfigureAwait(false);
+            // NestoAPI#877: la audiencia, en la misma transacción que la oferta.
+            byte audiencia = await audiencias.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
+                dto.Audiencia ?? AudienciasOferta.NINGUNA).ConfigureAwait(false);
+            AvisarTienda(oferta.Empresa, oferta.NºOrden, AudienciasOferta.NINGUNA, audiencia, usuario);
 
             var familias = await db.Familias
                 .Where(f => f.Empresa == empresaPadded && f.Número == familia)
                 .ToDictionaryAsync(f => f.Número, f => f.Descripción)
                 .ConfigureAwait(false);
 
-            return Ok(MapToDTO(oferta, familias));
+            return Ok(MapToDTO(oferta, familias, audiencia));
         }
 
         [HttpPut]
@@ -249,14 +266,17 @@ namespace NestoAPI.Controllers
             oferta.Usuario = UsuarioAuditoriaHelper.Resolver(User, usuario);
             oferta.FechaModificación = DateTime.Now;
 
-            await db.SaveChangesAsync().ConfigureAwait(false);
+            // NestoAPI#877: null = Nesto que no manda el campo, la audiencia se queda como esté.
+            byte audienciaAnterior = await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false);
+            byte audiencia = await audiencias.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden, dto.Audiencia).ConfigureAwait(false);
+            AvisarTienda(oferta.Empresa, oferta.NºOrden, audienciaAnterior, audiencia, usuario);
 
             var familias = await db.Familias
                 .Where(f => f.Empresa == empresaPadded && f.Número == familia)
                 .ToDictionaryAsync(f => f.Número, f => f.Descripción)
                 .ConfigureAwait(false);
 
-            return Ok(MapToDTO(oferta, familias));
+            return Ok(MapToDTO(oferta, familias, audiencia));
         }
 
         [HttpDelete]
@@ -283,11 +303,27 @@ namespace NestoAPI.Controllers
                 return NotFound();
             }
 
-            var dto = MapToDTO(oferta, new Dictionary<string, string>());
+            // NestoAPI#877: si estaba en la web, la tienda la retira.
+            byte audienciaAnterior = await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false);
+            var dto = MapToDTO(oferta, new Dictionary<string, string>(), audienciaAnterior);
             db.OfertasPermitidas.Remove(oferta);
             await db.SaveChangesAsync().ConfigureAwait(false);
+            AvisarTienda(oferta.Empresa, nOrden, audienciaAnterior, AudienciasOferta.NINGUNA, null);
 
             return Ok(dto);
+        }
+
+        /// <summary>
+        /// NestoAPI#877: programa la publicación en la tienda si la oferta tenía o tiene audiencia (el job decide activa o retirada con
+        /// el estado de ese momento). Con el interruptor Tienda.PublicarOfertas apagado no programa nada. Nunca lanza.
+        /// </summary>
+        private void AvisarTienda(string empresa, int nOrden, byte audienciaAnterior, byte audienciaActual, string usuario)
+        {
+            if (ReglaOfertaTienda.HayQueAvisar(audienciaAnterior, audienciaActual))
+            {
+                programador.Programar(empresa?.Trim() ?? Constantes.Empresas.EMPRESA_POR_DEFECTO, nOrden, audienciaAnterior,
+                    UsuarioAuditoriaHelper.Resolver(User, usuario));
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -314,6 +350,17 @@ namespace NestoAPI.Controllers
             if (dto.CantidadRegalo < 1)
             {
                 return "La cantidad de regalo debe ser al menos 1";
+            }
+
+            if (!AudienciasOferta.EsValida(dto.Audiencia))
+            {
+                return AudienciasOferta.MENSAJE_NO_VALIDA;
+            }
+
+            if (dto.Denegar == true && dto.Audiencia > AudienciasOferta.NINGUNA)
+            {
+                // NestoAPI#877: una denegación no autoriza nada, así que no hay nada que publicar en la web.
+                return AudienciasOferta.MENSAJE_DENEGADA;
             }
 
             if (dto.SubGrupo != null && dto.SubGrupo.Trim().Length > 3)
@@ -379,6 +426,11 @@ namespace NestoAPI.Controllers
             return $"Ya existe una {tipo} para la familia '{familia}' con el mismo filtro y subgrupo";
         }
 
-        private static OfertaPermitidaFamiliaDTO MapToDTO(OfertaPermitida oferta, Dictionary<string, string> familias) => MapeadorOfertas.Familia(oferta, familias);
+        private static OfertaPermitidaFamiliaDTO MapToDTO(OfertaPermitida oferta, Dictionary<string, string> familias, byte audiencia)
+        {
+            OfertaPermitidaFamiliaDTO dto = MapeadorOfertas.Familia(oferta, familias);
+            dto.Audiencia = audiencia;
+            return dto;
+        }
     }
 }

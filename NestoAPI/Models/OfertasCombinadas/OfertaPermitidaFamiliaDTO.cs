@@ -21,6 +21,11 @@ namespace NestoAPI.Models.OfertasCombinadas
         public DateTime? FechaHasta { get; set; }
         /// <summary>Calculado por el servidor: si la oferta está en vigor hoy.</summary>
         public bool Vigente { get; set; }
+        /// <summary>
+        /// NestoAPI#877 (09/12/26): a quién se publica en la tienda online (OfertasPermitidas.Audiencia, fuera del EDMX): 0 = no se
+        /// publica en la web, 1 = solo profesionales, 2 = todos. 0 si la columna no existe.
+        /// </summary>
+        public byte Audiencia { get; set; }
         public string Usuario { get; set; }
         public DateTime FechaModificacion { get; set; }
     }
@@ -52,5 +57,8 @@ namespace NestoAPI.Models.OfertasCombinadas
         /// En el POST da igual: las fechas que lleguen (o null) son las de la oferta nueva.
         /// </summary>
         public bool ActualizarFechas { get; set; }
+
+        /// <summary>NestoAPI#877: 0, 1 o 2. null (Nesto que no manda el campo) = en el PUT no se toca y en el POST queda en 0.</summary>
+        public byte? Audiencia { get; set; }
     }
 }

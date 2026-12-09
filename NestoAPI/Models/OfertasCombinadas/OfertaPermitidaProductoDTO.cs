@@ -42,6 +42,12 @@ namespace NestoAPI.Models.OfertasCombinadas
         /// </summary>
         public bool AcumulaPrecioEspecial { get; set; }
 
+        /// <summary>
+        /// NestoAPI#877 (09/12/26): a quién se publica en la tienda online (OfertasPermitidas.Audiencia, fuera del EDMX): 0 = no se
+        /// publica en la web, 1 = solo profesionales, 2 = todos. 0 si la columna no existe.
+        /// </summary>
+        public byte Audiencia { get; set; }
+
         /// <summary>Nulas = sin límite por ese lado. Inclusivas: hasta el 30/09 vale todo el día 30.</summary>
         public DateTime? FechaDesde { get; set; }
         public DateTime? FechaHasta { get; set; }
@@ -69,5 +75,11 @@ namespace NestoAPI.Models.OfertasCombinadas
         /// queda en false. No puede ir a true con Denegar.
         /// </summary>
         public bool? AcumulaPrecioEspecial { get; set; }
+
+        /// <summary>
+        /// NestoAPI#877: 0, 1 o 2 (ver <see cref="OfertaPermitidaProductoDTO.Audiencia"/>). null (cliente que no manda el campo) = en el PUT
+        /// no se toca y en el POST queda en 0. Una oferta denegada no puede llevar audiencia.
+        /// </summary>
+        public byte? Audiencia { get; set; }
     }
 }

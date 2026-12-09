@@ -46,3 +46,51 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   de la tienda esté listo, y después hay que volver a guardar la ficha de tienda (o api/Productos/Publicar/90079).
 - Tests: `CursosTiendaTests` (lista, puerta con los casos y la regresión del resto de ficticios, precio, `Aplicar`, el JSON del 90079 y el
   aviso).
+
+## Ofertas N+M en el carrito de la tienda (NestoAPI#877, sugerencia 1618, Carlos 09/12/26)
+- Qué: las ofertas N+M de `OfertasPermitidas` (generales, sin cliente) que Manuel marque para la web viajan a la tienda como mensaje
+  `Tabla` «Ofertas» por el MISMO bus que los productos (Pub/Sub, topic `sincronizacion-tablas`, `GooglePubSubEventPublisher`, System.Text.Json
+  sin opciones), con `Source` «Nesto» (el propio API lo ignora como eco, #490). Solo el lado de NestoAPI; el módulo de la tienda lo hace otro equipo.
+  Todo en `Infraestructure/Sincronizacion/OfertasTienda/` y el mensaje en `Models/Sincronizacion/OfertaSyncMessage.cs`.
+- La marca: columna `OfertasPermitidas.Audiencia` (tinyint, 0 = no se publica en la web, por defecto; 1 = solo profesionales; 2 = todos), fuera
+  del EDMX como `AcumulaPrecioEspecial` (#589): `RepositorioAudienciaOferta` (ColumnasOpcionales: sin la columna se lee 0 y no se escribe nada),
+  script `Scripts/Issue877_OfertasPermitidas_Audiencia.sql` (SIN LANZAR; columna en su lote con EXEC, CHECK 0/1/2, fila del interruptor a «0»,
+  sin GRANT porque la API ya escribe en la tabla). Se lee y cambia por `api/OfertasPermitidasProducto` y `api/OfertasPermitidasFamilia`
+  (campo `Audiencia`: `byte` en el GET, `byte?` en POST/PUT; null = en el POST 0 y en el PUT no se toca; 3 o más → 400; Denegar con audiencia > 0
+  → 400 «Una oferta denegada no se puede publicar en la web»). Quién: los mismos que guardan ofertas (`PermisoOfertas`, Compras y Dirección).
+  Se guarda en la MISMA transacción que la oferta (y su casilla Acumulable).
+- LA REGLA (pura) `ReglaOfertaTienda`: activa si tiene audiencia, no es denegación, N y M ≥ 1, no ha caducado (lo que aún no ha empezado SÍ va
+  activa: viaja con su FechaDesde) y tiene al menos un producto. Productos: de producto, el suyo; de familia, los de la familia con el subgrupo de la
+  regla (#564) y, en los dos, el filtro de nombre de siempre (`ReglasOfertasPermitidas.CumpleFiltro`); fuera los nulos (Estado < 0, como
+  `EsProductoNulo`), los que la tienda no publica (`PuertaPublicacionTienda.Evaluar`, y sin PVP o sin Estado) y los que tienen ese N+M denegado por
+  otra fila general vigente hoy (`MismaProporcion`, #564). Ordenados. `Mezclable` = oferta de familia (#904: se mezclan referencias y se regala la de
+  MENOR precio). `Nombre` = `ReglaOfertaTienda.Etiqueta` «6+1», el MISMO texto que la plantilla de venta enseña para un N+M («Puede ofrecer»:
+  «En oferta (6+1)», `CandidatoPotenciar.Detalle`, que ahora sale de esa misma función).
+- Retirada: audiencia 0, caducada, borrada, denegada o sin productos → `Estado` «retirada» con `Productos` vacío (borrada: solo la clave y la
+  fecha). Una oferta que nunca tuvo audiencia no se manda (`Decidir` con la audiencia de ANTES del cambio; el reenvío y la vista previa, sin «antes»,
+  solo mandan retiradas las que tienen audiencia).
+- Cuándo: al crear, modificar o borrar una oferta (producto o familia) que tenía o tiene audiencia (`HayQueAvisar`), y en la carga en bloque, el
+  controlador llama a `IProgramadorOfertasTienda` → Hangfire `OfertasTiendaJobs.Publicar(empresa, nOrden, audienciaAnterior, usuario)`, que lee
+  el estado de ESE momento (3 reintentos). Interruptor `Tienda.PublicarOfertas` (ParametrosUsuario empresa 1 «(defecto)», SOLO «1» enciende, sin
+  fila apagado, caché 2 min, `InterruptorPublicarOfertasTienda`): apagado no se programa ni se publica nada (el job vuelve a mirarlo).
+- Endpoints nuevos (`OfertasTiendaController`): `GET api/OfertasTienda/VistaPrevia` (`[Authorize]`, solo lectura, también apagado: Mensajes con
+  Motivo y ProductosFuera, NoSeMandan con su motivo, Activas, Retiradas, PublicacionEncendida, HayColumnaAudiencia); `POST
+  api/OfertasTienda/Reenviar?ensayo=true&tamanoTrozo=50` (Dirección e Informática, 403; lo mismo que la vista previa en trozos, un job
+  `OfertasTiendaJobs.ReenviarTrozo` por trozo; de verdad con el interruptor apagado, 409); `POST api/OfertasTienda/Audiencia/Bloque?ensayo=true`
+  {FechaHasta, Audiencia (1 por defecto)} (PermisoOfertas; la carga inicial autorizada por Manuel: generales no denegadas vigentes hoy que acaban
+  justo ese día, productos y familias; ensayo dice cuántas y cuáles; de verdad UNA sentencia con Usuario y FechaModificación y la publicación de
+  las que cambian; sin la columna, 503). Elegido endpoint con ensayo y no bloque en el script: así lo hace el repo (campañas en bloque, descuentos
+  pactados) y Manuel ve la lista antes.
+- Lecturas: las ofertas (unas 120 filas) y, en UNA consulta EF, los datos de la puerta de los productos de las que pueden ir activas
+  (`FuenteOfertasTiendaSql.LeerProductos`). Medición nocturna «q».
+- Lo que NO hace (corte 1): no republica una oferta de familia cuando cambia un producto (alta, baja, nulo) ni cuando cambia una denegación, ni
+  lo que se toca desde Nesto viejo: para eso, el reenvío completo. La caducidad no se publica sola: la tienda tiene FechaHasta.
+  ⚠️ Odoo lee el mismo topic y su `nesto_sync` lanza ValueError con una `Tabla` desconocida (reintentos y DLQ): antes de encender el interruptor,
+  añadir «Ofertas» a `tablas_ignoradas` en `controllers.py` de odoo-custom-addons.
+- Pedidos web (pendiente, en Nesto: `CanalesExternos/CanalExternoPedidosPrestashop.AnadirLineasAsync`): hoy todo `total_discounts` que no es cheque
+  regalo ni cupón de Nesto se reparte como descuento de la tienda y solo valen 5/10/15 % exactos. Con el N+M la tienda mandará N+M unidades a precio
+  normal y una `order_cart_rule` por unidad regalada con código `NM-{Id}-…`: hay que sacarlas de `total_discounts` como los cheques y cupones y
+  partir la línea del producto (en una de familia, el de menor precio) en N cobradas y M de regalo al 100 %, que es lo que reconoce
+  `ValidadorOfertasPermitidas`.
+- Tests: `OfertasTiendaTests` (regla, mensaje y JSON, constructor, interruptor), `OfertasTiendaControllerTests` y los de audiencia en
+  `OfertasPermitidasProductoControllerTests` y `OfertasPermitidasFamiliaControllerTests`.
