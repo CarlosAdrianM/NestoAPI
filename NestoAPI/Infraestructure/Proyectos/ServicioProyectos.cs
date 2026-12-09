@@ -108,6 +108,7 @@ namespace NestoAPI.Infraestructure.Proyectos
                 ProyectoDTO dto = CalculoCuentaExplotacionProyecto.Dto(f);
                 CalculoCuentaExplotacionProyecto.PonerTotales(dto, porProyecto[f.Id]);
                 ReglaEjecucionProyecto.PonerEjecucion(dto, f, ejecucionesPorProyecto[f.Id]);
+                ReglaCosteProfesora.PonerProfesora(dto, f);
                 FilaConcesion concesion = concesiones.Item1.FirstOrDefault(c => c.ProyectoId == f.Id);
                 ReglaConcesionProyecto.PonerConcesion(dto, concesion, concesiones.Item2);
                 return dto;
@@ -139,6 +140,9 @@ namespace NestoAPI.Infraestructure.Proyectos
             {
                 return ResultadoProyectos<ProyectoDTO>.Mal(SinTabla());
             }
+            // Corte 2c: al crear, «quitar» (cadena vacía) es no ponerla.
+            limpio.Profesora = string.IsNullOrEmpty(limpio.Profesora) ? null : limpio.Profesora;
+            limpio.DelegacionProfesora = string.IsNullOrEmpty(limpio.DelegacionProfesora) ? null : limpio.DelegacionProfesora;
             ResultadoCrearProyecto resultado = await repositorio.Crear(limpio, usuario).ConfigureAwait(false);
             if (resultado.CodigoRepetido)
             {
@@ -147,6 +151,7 @@ namespace NestoAPI.Infraestructure.Proyectos
             ProyectoDTO dto = CalculoCuentaExplotacionProyecto.Dto(resultado.Proyecto);
             CalculoCuentaExplotacionProyecto.PonerTotales(dto, null);
             ReglaEjecucionProyecto.PonerEjecucion(dto, resultado.Proyecto, null);
+            ReglaCosteProfesora.PonerProfesora(dto, resultado.Proyecto);
             return ResultadoProyectos<ProyectoDTO>.Bien(dto);
         }
 

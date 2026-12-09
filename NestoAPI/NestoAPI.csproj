@@ -646,6 +646,9 @@
     <Compile Include="Infraestructure\Proyectos\ReglaConcesionProyecto.cs" />
     <Compile Include="Infraestructure\Proyectos\RepositorioProyectosConcesion.cs" />
     <Compile Include="Infraestructure\Proyectos\ServicioProyectosConcesion.cs" />
+    <Compile Include="Infraestructure\Proyectos\ReglaCosteProfesora.cs" />
+    <Compile Include="Infraestructure\Proyectos\RepositorioProyectosCostesProfesora.cs" />
+    <Compile Include="Infraestructure\Proyectos\ServicioProyectosCostesProfesora.cs" />
     <Compile Include="Infraestructure\Proyectos\GeneradorExcelCuentaExplotacionProyecto.cs" />
     <Compile Include="Models\Proyectos\ProyectosDTO.cs" />
     <Compile Include="Controllers\FacturasController.cs" />

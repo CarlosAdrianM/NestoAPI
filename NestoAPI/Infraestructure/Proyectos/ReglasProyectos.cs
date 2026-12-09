@@ -58,6 +58,10 @@ namespace NestoAPI.Infraestructure.Proyectos
         public int? SesionesTotales { get; set; }
         /// <summary>Delegación de los asientos del proyecto (null = <see cref="ReglaEjecucionProyecto.DELEGACION_POR_DEFECTO"/>).</summary>
         public string Delegacion { get; set; }
+        /// <summary>Corte 2c (Scripts/Issue901d): la profesora del curso (la de la nómina). Null sin el script o sin poner.</summary>
+        public string Profesora { get; set; }
+        /// <summary>Corte 2c: la delegación de la nómina de la profesora (null = la del proyecto).</summary>
+        public string DelegacionProfesora { get; set; }
 
         public FilaProyecto Copia() => (FilaProyecto)MemberwiseClone();
 
@@ -85,6 +89,8 @@ namespace NestoAPI.Infraestructure.Proyectos
         public string NombreTercero { get; set; }
         /// <summary>Solo en la lista de apuntes por imputar: lo imputado ya a proyectos (suma de importes positivos).</summary>
         public decimal Imputado { get; set; }
+        /// <summary>Corte 2c: solo en los apuntes de nómina que lee el coste de la profesora (Contabilidad.[Delegación]).</summary>
+        public string Delegacion { get; set; }
     }
 
     /// <summary>NestoAPI#901: una fila de dbo.ProyectosImputaciones (con la foto del apunte).</summary>
@@ -154,6 +160,11 @@ namespace NestoAPI.Infraestructure.Proyectos
         /// POST …/Concesion/Adoptar), para que el cliente no lo saque del texto. Null en los demás errores.
         /// </summary>
         public int? NumeroOrdenApunte { get; set; }
+        /// <summary>
+        /// Corte 2c (09/12/26): con 409 APUNTES_NOMINA_DUDOSOS, los apuntes de nómina entre los que elegir (el número de orden de cada
+        /// uno se manda después en NumeroOrdenSueldo, NumeroOrdenProrrata o NumeroOrdenSS). Null en los demás errores.
+        /// </summary>
+        public List<Models.Proyectos.ApunteNominaDTO> Candidatos { get; set; }
 
         public static ErrorProyecto Invalido(string mensaje, string codigo = "DATOS_NO_VALIDOS") =>
             new ErrorProyecto { Tipo = TipoErrorProyecto.Invalido, Codigo = codigo, Mensaje = mensaje };
@@ -211,6 +222,10 @@ namespace NestoAPI.Infraestructure.Proyectos
         public decimal? HorasTotales { get; set; }
         public int? SesionesTotales { get; set; }
         public string Delegacion { get; set; }
+        /// <summary>Corte 2c. En el PUT, null = no tocar y cadena vacía = quitarla.</summary>
+        public string Profesora { get; set; }
+        /// <summary>Corte 2c. En el PUT, null = no tocar y cadena vacía = quitarla.</summary>
+        public string DelegacionProfesora { get; set; }
     }
 
     /// <summary>NestoAPI#901: LAS REGLAS de los proyectos (puras).</summary>
@@ -225,6 +240,7 @@ namespace NestoAPI.Infraestructure.Proyectos
         public const int LONGITUD_COMENTARIOS = 1000;
         public const int LONGITUD_COMENTARIO_IMPUTACION = 200;
         public const int LONGITUD_DELEGACION = 3;
+        public const int LONGITUD_PROFESORA = 50;
         public const decimal HORAS_MAXIMAS = 9999999.99M;
         /// <summary>La suma de lo imputado puede pasar del apunte como mucho 1 céntimo (redondeos de un reparto a partes iguales).</summary>
         public const decimal TOLERANCIA = 0.01M;
@@ -391,6 +407,26 @@ namespace NestoAPI.Infraestructure.Proyectos
                 faltas.Add($"La delegación tiene como mucho {LONGITUD_DELEGACION} caracteres (ALG, REI, ALC).");
             }
             limpio.Delegacion = string.IsNullOrEmpty(delegacion) ? null : delegacion.ToUpperInvariant();
+
+            // Corte 2c: profesora y delegación de su nómina (opcionales). Null = no viene (en el PUT, no tocar); "" = quitarla.
+            if (datos.Profesora != null)
+            {
+                string profesora = ReglaCosteProfesora.NormalizarProfesora(datos.Profesora) ?? string.Empty;
+                if (profesora.Length > LONGITUD_PROFESORA)
+                {
+                    faltas.Add($"El nombre de la profesora tiene como mucho {LONGITUD_PROFESORA} caracteres.");
+                }
+                limpio.Profesora = profesora;
+            }
+            if (datos.DelegacionProfesora != null)
+            {
+                string delegacionProfesora = datos.DelegacionProfesora.Trim().ToUpperInvariant();
+                if (delegacionProfesora.Length > LONGITUD_DELEGACION)
+                {
+                    faltas.Add($"La delegación de la profesora tiene como mucho {LONGITUD_DELEGACION} caracteres (ALG, REI, ALC).");
+                }
+                limpio.DelegacionProfesora = delegacionProfesora;
+            }
             limpio.Estado = ESTADO_ABIERTO;
             return faltas;
         }
@@ -424,6 +460,10 @@ namespace NestoAPI.Infraestructure.Proyectos
             nuevo.HorasTotales = pedido.HorasTotales ?? actual.HorasTotales;
             nuevo.SesionesTotales = pedido.SesionesTotales ?? actual.SesionesTotales;
             nuevo.Delegacion = pedido.Delegacion ?? actual.Delegacion;
+            // Corte 2c: null = no tocar; "" = quitarla.
+            nuevo.Profesora = pedido.Profesora == null ? actual.Profesora : (pedido.Profesora.Length == 0 ? null : pedido.Profesora);
+            nuevo.DelegacionProfesora = pedido.DelegacionProfesora == null ? actual.DelegacionProfesora
+                : (pedido.DelegacionProfesora.Length == 0 ? null : pedido.DelegacionProfesora);
             return new DecisionCambioProyecto { Nuevo = nuevo, SinCambios = MismosDatos(actual, nuevo) };
         }
 
@@ -477,7 +517,8 @@ namespace NestoAPI.Infraestructure.Proyectos
             a.Codigo == b.Codigo && a.Nombre == b.Nombre && a.Tipo == b.Tipo && a.FechaDesde == b.FechaDesde && a.FechaHasta == b.FechaHasta
             && a.Producto == b.Producto && a.EventoId == b.EventoId && a.PresupuestoIngresos == b.PresupuestoIngresos
             && a.PresupuestoGastos == b.PresupuestoGastos && a.Comentarios == b.Comentarios
-            && a.HorasTotales == b.HorasTotales && a.SesionesTotales == b.SesionesTotales && a.Delegacion == b.Delegacion;
+            && a.HorasTotales == b.HorasTotales && a.SesionesTotales == b.SesionesTotales && a.Delegacion == b.Delegacion
+            && a.Profesora == b.Profesora && a.DelegacionProfesora == b.DelegacionProfesora;
 
         // ---------------------------------------------------------------- Signos
 

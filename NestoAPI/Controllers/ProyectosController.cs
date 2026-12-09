@@ -75,7 +75,13 @@ namespace NestoAPI.Controllers
                 case TipoErrorProyecto.SinTabla: estado = HttpStatusCode.ServiceUnavailable; break;
                 default: estado = HttpStatusCode.BadRequest; break;
             }
-            return Content(estado, new RespuestaErrorProyectoDTO { Message = error.Mensaje, Codigo = error.Codigo, NumeroOrdenApunte = error.NumeroOrdenApunte });
+            return Content(estado, new RespuestaErrorProyectoDTO
+            {
+                Message = error.Mensaje,
+                Codigo = error.Codigo,
+                NumeroOrdenApunte = error.NumeroOrdenApunte,
+                Candidatos = error.Candidatos
+            });
         }
 
         private static DatosProyecto Datos(ProyectoDTO p) => p == null ? null : new DatosProyecto
@@ -93,7 +99,9 @@ namespace NestoAPI.Controllers
             Comentarios = p.Comentarios,
             HorasTotales = p.HorasTotales,
             SesionesTotales = p.SesionesTotales,
-            Delegacion = p.Delegacion
+            Delegacion = p.Delegacion,
+            Profesora = p.Profesora,
+            DelegacionProfesora = p.DelegacionProfesora
         };
 
         // GET api/Proyectos?empresa=1&soloAbiertos=true&tipo=&filtro=
@@ -362,6 +370,48 @@ namespace NestoAPI.Controllers
             }
             return Respuesta(await servicio.AdoptarConcesion(id, peticion, Usuario).ConfigureAwait(false));
         }
+
+        // ------------------------------------------------------------------ Corte 2c: el coste de la profesora en nómina
+
+        // GET api/Proyectos/5/CostesProfesora
+        [HttpGet]
+        [Route("api/Proyectos/{id:int}/CostesProfesora")]
+        [ResponseType(typeof(CostesProfesoraProyectoDTO))]
+        public async Task<IHttpActionResult> GetCostesProfesora(int id)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.CostesProfesora(id).ConfigureAwait(false));
+        }
+
+        // POST api/Proyectos/CostesProfesora  { "Mes": "2026-10-01", "Profesora": "Eva", "CosteCargoEmpresa": 2153.51, "CosteSSEmpresa": 587.41,
+        //   "Prorrata": 261.02, "HorasTrabajadas": 143, "Proyectos": [{ "ProyectoId": 1, "HorasCurso": 20 }], "Ensayo": true }  (Ensayo por defecto true)
+        [HttpPost]
+        [Route("api/Proyectos/CostesProfesora")]
+        [ResponseType(typeof(ResultadoCosteProfesoraDTO))]
+        public async Task<IHttpActionResult> PostCostesProfesora([FromBody] PeticionCosteProfesoraDTO peticion)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.ImputarCosteProfesora(peticion, Usuario).ConfigureAwait(false));
+        }
+
+        // POST api/Proyectos/5/CostesProfesora  (lo mismo; con la lista de cursos vacía, ese curso con las horas de sus ejecuciones del mes)
+        [HttpPost]
+        [Route("api/Proyectos/{id:int}/CostesProfesora")]
+        [ResponseType(typeof(ResultadoCosteProfesoraDTO))]
+        public async Task<IHttpActionResult> PostCostesProfesoraProyecto(int id, [FromBody] PeticionCosteProfesoraDTO peticion)
+        {
+            if (!TienePermiso(User))
+            {
+                return Prohibido();
+            }
+            return Respuesta(await servicio.ImputarCosteProfesora(peticion, Usuario, id).ConfigureAwait(false));
+        }
     }
 
     /// <summary>NestoAPI#901: cuerpo de los errores de api/Proyectos.</summary>
@@ -375,5 +425,11 @@ namespace NestoAPI.Controllers
         /// </summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public int? NumeroOrdenApunte { get; set; }
+        /// <summary>
+        /// 409 APUNTES_NOMINA_DUDOSOS (corte 2c, 09/12/26): los apuntes de nómina entre los que elegir, con su parte (Sueldo, Prorrata o SS);
+        /// el elegido se manda en NumeroOrdenSueldo, NumeroOrdenProrrata o NumeroOrdenSS. No sale en los demás errores.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<ApunteNominaDTO> Candidatos { get; set; }
     }
 }

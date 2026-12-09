@@ -64,6 +64,168 @@ namespace NestoAPI.Models.Proyectos
         public decimal? Cobrado { get; set; }
         /// <summary>Concedido − cobrado (lo que queda en la 47080001 de este curso).</summary>
         public decimal? PendienteCobrar { get; set; }
+
+        // Corte 2c (Carlos 09/12/26): el coste de la profesora en nómina. Sin Scripts/Issue901d, null.
+        /// <summary>La profesora del curso (como se escribe en el resumen de nómina). En el PUT, null = no tocar y "" = quitarla.</summary>
+        public string Profesora { get; set; }
+        /// <summary>La delegación de la nómina de la profesora (null = la del proyecto). En el PUT, null = no tocar y "" = quitarla.</summary>
+        public string DelegacionProfesora { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2c: un curso y sus horas en POST api/Proyectos/CostesProfesora.</summary>
+    public class ProyectoCosteProfesoraPedidoDTO
+    {
+        public int ProyectoId { get; set; }
+        /// <summary>Horas de curso del mes. Null = las de las ejecuciones registradas de ese mes.</summary>
+        public decimal? HorasCurso { get; set; }
+    }
+
+    /// <summary>
+    /// NestoAPI#901 corte 2c: cuerpo de POST api/Proyectos/CostesProfesora (y de POST api/Proyectos/{id}/CostesProfesora, que pone ese
+    /// proyecto si la lista viene vacía). Las cifras, del «Resumen Nómina» del mes.
+    /// </summary>
+    public class PeticionCosteProfesoraDTO
+    {
+        /// <summary>Por defecto, la 1.</summary>
+        public string Empresa { get; set; }
+        /// <summary>Cualquier día del mes de la nómina (se toma el mes).</summary>
+        public DateTime? Mes { get; set; }
+        /// <summary>Null = la del proyecto.</summary>
+        public string Profesora { get; set; }
+        /// <summary>Null = la de la profesora del proyecto o, si no, la del proyecto (ALC si no hay).</summary>
+        public string DelegacionProfesora { get; set; }
+        /// <summary>«Coste Cargo E»: sueldo + Seguridad Social de la empresa.</summary>
+        public decimal CosteCargoEmpresa { get; set; }
+        /// <summary>«Coste SS Emp».</summary>
+        public decimal CosteSSEmpresa { get; set; }
+        /// <summary>«Prorrata Mes» (0 si cobra por horas y no la tiene).</summary>
+        public decimal Prorrata { get; set; }
+        /// <summary>«Hor. Trabajada»: horas del mes en esa nómina.</summary>
+        public decimal HorasTrabajadas { get; set; }
+        public List<ProyectoCosteProfesoraPedidoDTO> Proyectos { get; set; } = new List<ProyectoCosteProfesoraPedidoDTO>();
+        /// <summary>El apunte de sueldo elegido a mano (Contabilidad.[Nº Orden]); null = el que encuentre la API.</summary>
+        public int? NumeroOrdenSueldo { get; set; }
+        public int? NumeroOrdenProrrata { get; set; }
+        public int? NumeroOrdenSS { get; set; }
+        /// <summary>Si ese curso ya tiene el coste de esa profesora ese mes, reemplazarlo (si no, 409 COSTE_YA_IMPUTADO).</summary>
+        public bool? Sustituir { get; set; }
+        /// <summary>Imputar aunque el apunte ya tenga algo imputado a ese curso que no viene de aquí (409 APUNTE_YA_IMPUTADO_AL_PROYECTO).</summary>
+        public bool? Confirmar { get; set; }
+        /// <summary>Por defecto (y con null) TRUE: devuelve el reparto sin escribir nada.</summary>
+        public bool? Ensayo { get; set; } = true;
+    }
+
+    /// <summary>NestoAPI#901 corte 2c: un apunte de nómina (el elegido, o un candidato en el 409 APUNTES_NOMINA_DUDOSOS).</summary>
+    public class ApunteNominaDTO
+    {
+        /// <summary>«Sueldo», «Prorrata» o «SS».</summary>
+        public string Parte { get; set; }
+        public int NumeroOrden { get; set; }
+        public string Cuenta { get; set; }
+        public string Concepto { get; set; }
+        public DateTime Fecha { get; set; }
+        public string Documento { get; set; }
+        public string Delegacion { get; set; }
+        public int? Asiento { get; set; }
+        /// <summary>|Debe − Haber|.</summary>
+        public decimal ImporteApunte { get; set; }
+        /// <summary>Lo imputado antes de esta operación (a cualquier proyecto).</summary>
+        public decimal ImputadoAntes { get; set; }
+        /// <summary>Lo que va a los cursos pedidos desde este apunte en esta operación.</summary>
+        public decimal Importe { get; set; }
+        /// <summary>Lo que quedará sin imputar en el apunte.</summary>
+        public decimal PendienteDespues { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2c: lo que va a un curso.</summary>
+    public class RepartoCosteProfesoraDTO
+    {
+        public int ProyectoId { get; set; }
+        public string Codigo { get; set; }
+        public decimal HorasCurso { get; set; }
+        /// <summary>Las horas de las ejecuciones registradas ese mes (lo que se propone).</summary>
+        public decimal HorasEjecuciones { get; set; }
+        /// <summary>Coste hora × horas de curso.</summary>
+        public decimal Importe { get; set; }
+        public decimal ImporteSueldo { get; set; }
+        public decimal ImporteProrrata { get; set; }
+        public decimal ImporteSS { get; set; }
+        /// <summary>Reemplaza un coste de esa profesora y mes ya registrado.</summary>
+        public bool Sustituye { get; set; }
+        public string Comentario { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2c: respuesta de POST api/Proyectos/CostesProfesora.</summary>
+    public class ResultadoCosteProfesoraDTO
+    {
+        public bool Ensayo { get; set; }
+        public string Empresa { get; set; }
+        /// <summary>El día 1 del mes.</summary>
+        public DateTime Mes { get; set; }
+        public string Profesora { get; set; }
+        public string DelegacionProfesora { get; set; }
+        public decimal CosteCargoEmpresa { get; set; }
+        public decimal CosteSSEmpresa { get; set; }
+        public decimal Prorrata { get; set; }
+        public decimal HorasTrabajadas { get; set; }
+        /// <summary>Coste Cargo E + prorrata.</summary>
+        public decimal CosteMes { get; set; }
+        /// <summary>Coste Cargo E − SS.</summary>
+        public decimal Sueldo { get; set; }
+        /// <summary>Coste del mes / horas trabajadas, con 4 decimales (el cálculo usa la división sin redondear).</summary>
+        public decimal CosteHora { get; set; }
+        public List<ApunteNominaDTO> Apuntes { get; set; } = new List<ApunteNominaDTO>();
+        public List<RepartoCosteProfesoraDTO> Proyectos { get; set; } = new List<RepartoCosteProfesoraDTO>();
+        public decimal Total { get; set; }
+        public List<string> Avisos { get; set; } = new List<string>();
+        public string Mensaje { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2c: un coste de profesora registrado (dbo.ProyectosCostesProfesora).</summary>
+    public class CosteProfesoraDTO
+    {
+        public int Id { get; set; }
+        public int ProyectoId { get; set; }
+        public DateTime Mes { get; set; }
+        public string Profesora { get; set; }
+        public string DelegacionProfesora { get; set; }
+        public decimal CosteCargoEmpresa { get; set; }
+        public decimal CosteSSEmpresa { get; set; }
+        public decimal Prorrata { get; set; }
+        public decimal HorasTrabajadas { get; set; }
+        public decimal HorasCurso { get; set; }
+        public decimal CosteHora { get; set; }
+        public decimal Importe { get; set; }
+        public decimal ImporteSueldo { get; set; }
+        public decimal ImporteProrrata { get; set; }
+        public decimal ImporteSS { get; set; }
+        public int? NumeroOrdenSueldo { get; set; }
+        public int? NumeroOrdenProrrata { get; set; }
+        public int? NumeroOrdenSS { get; set; }
+        public string Usuario { get; set; }
+        public DateTime? FechaAlta { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2c: horas de las ejecuciones de un mes.</summary>
+    public class HorasMesProyectoDTO
+    {
+        public DateTime Mes { get; set; }
+        public decimal Horas { get; set; }
+    }
+
+    /// <summary>NestoAPI#901 corte 2c: GET api/Proyectos/{id}/CostesProfesora.</summary>
+    public class CostesProfesoraProyectoDTO
+    {
+        public int ProyectoId { get; set; }
+        public string Codigo { get; set; }
+        public string Profesora { get; set; }
+        /// <summary>La que se usaría por defecto (la de la profesora, la del proyecto o ALC).</summary>
+        public string DelegacionProfesora { get; set; }
+        public decimal? HorasTotales { get; set; }
+        public List<CosteProfesoraDTO> Costes { get; set; } = new List<CosteProfesoraDTO>();
+        /// <summary>Horas de las ejecuciones registradas, por mes (para proponer las horas de curso).</summary>
+        public List<HorasMesProyectoDTO> HorasPorMes { get; set; } = new List<HorasMesProyectoDTO>();
+        public decimal TotalImputado { get; set; }
     }
 
     /// <summary>NestoAPI#901 corte 2b: cuerpo de POST api/Proyectos/{id}/Concesion.</summary>

@@ -257,6 +257,55 @@ Related files:
   expediente). Abierto (preguntas a Carlos): si todas llevan «Compromiso contratación»; si alguna concesión se parte en anualidades o va a otra
   cuenta del grupo 4 (hoy, una sola 47080001); si la delegación de la concesión es la del curso (ALC).
 
+### Proyectos: el coste de la profesora en nómina (corte 2c, Carlos 09/12/26)
+
+Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su profesora por las horas de curso. Se escriben las cifras del
+«Resumen Nómina» de la profesora y la API reparte; no se contabiliza nada (los apuntes de nómina ya están), solo se imputan.
+
+- Cálculo (regla pura `ReglaCosteProfesora`): coste del mes = Coste Cargo E + Prorrata Mes; coste hora = coste del mes / Hor. Trabajada; al curso =
+  coste hora × horas de curso. Se parte en tres: sueldo (CCE − SS) a la 64000000 «Haberes del Personal (…)», prorrata a la 64000000 «Prorrata Mes s
+  (…)» y SS a la 64200000 «Coste SS empresa (…)». Cada parte con 2 decimales AwayFromZero y el céntimo que falte o sobre va al sueldo para que sumen
+  el total redondeado. Casos de los tests: octubre (2153,51 / 587,41 / 261,02, 143 h, 20 h) = 219,03 + 36,51 + 82,16 = 337,70; noviembre (132 h, 60 h)
+  = 711,86 + 118,65 + 267,00 = 1.097,51; por horas sin prorrata (2200,28 / 550,28 / 0, 55 h de 55) = 1.650,00 + 0 + 550,28.
+- Los apuntes: los de la empresa con documento «NOMINA» del mes, de la cuenta y la delegación de la profesora, con Debe > Haber; la prorrata es la
+  de la 64000000 cuyo concepto empieza por «Prorrata». Tiene que haber exactamente UNO de cada parte necesaria (sin prorrata no se busca la suya):
+  si no, nunca se adivina, 409 APUNTES_NOMINA_DUDOSOS con `Candidatos` en el cuerpo (los de esa delegación o, si no hay ninguno, los de las otras).
+  Se pueden dar a mano (NumeroOrdenSueldo/Prorrata/SS): 404 si no existe, 400 APUNTE_NO_ES_DE_NOMINA si no es de la cuenta, aviso si es de otro
+  mes, delegación o documento.
+- Delegación de la profesora: la de la petición, la de la ficha (`DelegacionProfesora`) o la del proyecto (ALC si no hay). Profesora: la de la
+  petición o la de la ficha (400 FALTA_PROFESORA; aviso si son distintas).
+- Horas de curso: por defecto, las de `ProyectosEjecuciones` del curso en ese mes; se pueden cambiar (aviso si no coinciden; sin ninguna, aviso en
+  el ensayo y 400 SIN_HORAS_CURSO de verdad). Varios cursos de la misma profesora en una petición; 409 HORAS_DE_MAS si las horas de curso (con las
+  de sus otros cursos ya registrados ese mes) pasan de las trabajadas.
+- Imputación: por el mismo camino que el reparto a mano (`ReglasProyectos.DecidirReparto` y el `AplicarReparto` común con `SustituirImputaciones`):
+  se suma la parte de este curso y lo de los demás proyectos se queda igual; 409 PASA_DEL_PENDIENTE si no cabe en el apunte. Comentario «Eva,
+  octubre 2026: 20 h de 143 (coste del mes 2.414,53 €)» (si el curso ya tenía comentario en ese apunte, se encadena con « | »).
+- Sin repetir: `dbo.ProyectosCostesProfesora` (índice único proyecto + mes + profesora) guarda las cifras escritas, las horas, las tres partes y sus
+  nº de orden. Repetido → 409 COSTE_YA_IMPUTADO salvo `Sustituir` (resta lo anterior por los nº de orden guardados y pone lo nuevo). Si el apunte
+  ya tiene algo imputado a ese curso que no sale de esta tabla (una imputación a mano, como la de octubre del proyecto 1 en 7154634/7154646/7154636,
+  «Eva, octubre: 20 h de 143…»), 409 APUNTE_YA_IMPUTADO_AL_PROYECTO también en el ensayo: o se quita a mano antes, o `Confirmar` (se suma). La
+  imputación a mano de octubre NO se adopta.
+- Endpoints (permisos de `ProyectosController`): `GET api/Proyectos/{id}/CostesProfesora` → `CostesProfesoraProyectoDTO` (Profesora,
+  DelegacionProfesora por defecto, Costes registrados, HorasPorMes de las ejecuciones, TotalImputado). `POST api/Proyectos/CostesProfesora` y
+  `POST api/Proyectos/{id}/CostesProfesora` (este pone el curso si la lista viene vacía; 400 si la lista trae otros) con `PeticionCosteProfesoraDTO`
+  { Empresa, Mes, Profesora?, DelegacionProfesora?, CosteCargoEmpresa, CosteSSEmpresa, Prorrata, HorasTrabajadas, Proyectos [{ProyectoId,
+  HorasCurso?}], NumeroOrdenSueldo?, NumeroOrdenProrrata?, NumeroOrdenSS?, Sustituir?, Confirmar?, Ensayo (por defecto y con null, TRUE) } →
+  `ResultadoCosteProfesoraDTO` (CosteMes, Sueldo, CosteHora con 4 decimales, Apuntes con ImputadoAntes/Importe/PendienteDespues, Proyectos con
+  ImporteSueldo/Prorrata/SS, Total, Avisos, Mensaje). `RespuestaErrorProyectoDTO.Candidatos` (aditivo, solo en APUNTES_NOMINA_DUDOSOS).
+  `ProyectoDTO` lleva `Profesora` y `DelegacionProfesora` (aditivos; en el PUT null = no tocar, "" = quitarla).
+- De verdad, en una transacción sin TransactionScope: `sp_getapplock` «ProyectoCosteProfesora:{empresa}:{yyyyMM}» y, en orden, el de cada apunte
+  «ProyectoImputacionApunte:{empresa}:{orden}» (el mismo del reparto a mano), relectura con UPDLOCK, decidir y aplicar; 409 COSTE_OCUPADO /
+  APUNTE_OCUPADO si otra persona está a la vez. Rastro en Modificaciones: «ProyectoImputacion» por apunte y «ProyectoCosteProfesora» (nuevo /
+  sustituido).
+- `Scripts/Issue901d_ProyectosCostesProfesora.sql` (idempotente, SIN lanzar): columnas `Proyectos.Profesora` nvarchar(50) y `DelegacionProfesora`
+  nvarchar(3) y la tabla. Sin él: los endpoints nuevos dan 503 SIN_TABLA y lo demás sigue igual (las columnas se miran con COL_LENGTH).
+- Una consulta por operación (apuntes NOMINA del mes de las dos cuentas, imputaciones, proyectos, ejecuciones y costes de la empresa y mes, en
+  una ida); medición nocturna «r» de `CatalogoMedicionConsultas` (el mes anterior).
+- Nesto: botón «Imputar el coste de la profesora…» en Proyectos (solo cursos del SEPE abiertos), diálogo `CosteProfesoraProyectoDialog` con «Ver el
+  reparto» (ensayo) e «Imputar»; Profesora y su delegación en la ficha.
+- Abierto (preguntas a Carlos): si el documento es siempre exactamente «NOMINA»; si alguna nómina sale al Haber (hoy no se busca); con varias
+  profesoras en el mismo apunte, el comentario se encadena y al sustituir no se reescribe la parte de texto de la anterior.
+
 ### Cuenta de explotación por sedes: una sola consulta (Carlos 01/12/26)
 - `NestoAPI/Infraestructure/Informes/CuentaExplotacionSedes.sql` (antes `Scripts/Consulta_CuentaExplotacionSedes.sql`, que queda como nota; solo
   lectura, tablas temporales; Carlos la lanza en SSMS y pega la rejilla 1 en su Excel). Sustituye a las

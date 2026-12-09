@@ -1339,6 +1339,8 @@
     <Compile Include="Infrastructure\Proyectos\ServicioProyectosEjecucionesTests.cs" />
     <Compile Include="Infrastructure\Proyectos\ReglaConcesionProyectoTests.cs" />
     <Compile Include="Infrastructure\Proyectos\ServicioProyectosConcesionTests.cs" />
+    <Compile Include="Infrastructure\Proyectos\ReglaCosteProfesoraTests.cs" />
+    <Compile Include="Infrastructure\Proyectos\ServicioProyectosCostesProfesoraTests.cs" />
     <Compile Include="Controllers\FestivosControllerTests.cs" />
     <Compile Include="Infrastructure\Facturas\FacturaeTests.cs" />
     <Compile Include="Infrastructure\AvisoFestivosSinCargarJobsServiceTests.cs" />

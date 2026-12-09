@@ -730,8 +730,33 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // r. Coste de la profesora (NestoAPI#901 corte 2c, 09/12/26): el contexto del ensayo, en UNA ida (apuntes de la 64000000 y la
+            // 64200000 con documento NOMINA del mes anterior, sus imputaciones, proyectos, ejecuciones y costes registrados). Solo lectura.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = $"r. Coste de la profesora: apuntes de nóminas de {ReglaCosteProfesoraMes(hoy):MM/yyyy} con sus imputaciones y lo registrado",
+                Camino = "RepositorioProyectos.LeerContextoCosteProfesora (SqlContextoCosteProfesora, el de POST api/Proyectos/CostesProfesora)",
+                Ejecutar = async () =>
+                {
+                    Proyectos.RepositorioProyectos repositorio = Proyectos.RepositorioProyectos.DesdeConfiguracion();
+                    if (!await repositorio.CostesProfesoraExisten().ConfigureAwait(false))
+                    {
+                        return new MedidaConsulta { Filas = 0, Detalle = "Sin Scripts/Issue901d_ProyectosCostesProfesora.sql: no se lee nada." };
+                    }
+                    Proyectos.ContextoCosteProfesora contexto = await repositorio.LeerContextoCosteProfesora(Constantes.Empresas.EMPRESA_POR_DEFECTO,
+                        ReglaCosteProfesoraMes(hoy), new List<int>(), new List<int>()).ConfigureAwait(false);
+                    return new MedidaConsulta
+                    {
+                        Filas = contexto.Apuntes.Count,
+                        Detalle = $"{contexto.Apuntes.Count} apunte(s) de nóminas, {contexto.Imputaciones.Count} imputación(es), {contexto.Costes.Count} coste(s) registrado(s)."
+                    };
+                }
+            });
+
             return lista;
         }
+
+        private static DateTime ReglaCosteProfesoraMes(DateTime hoy) => new DateTime(hoy.Year, hoy.Month, 1).AddMonths(-1);
 
         private static void AgregarCircuitoDevoluciones(List<ConsultaAMedir> lista)
         {

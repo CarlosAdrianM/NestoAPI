@@ -370,5 +370,101 @@ namespace NestoAPI.Tests.Infrastructure.Proyectos
             fila.NumeroOrdenApunteDeuda = apunte?.NumeroOrden;
             return Task.FromResult(fila.NumeroOrdenApunteDeuda);
         }
+
+        // ---- Corte 2c: coste de la profesora
+
+        public bool HayCostesProfesora { get; set; } = true;
+        public bool CosteOcupado { get; set; }
+        public List<FilaCosteProfesora> CostesProfesora { get; } = new List<FilaCosteProfesora>();
+        public int LecturasContextoCoste { get; private set; }
+        private int siguienteCoste = 1;
+
+        /// <summary>Un apunte de nóminas (documento NOMINA) con su delegación, al Debe.</summary>
+        public FilaApunteContable ApunteNomina(int orden, string cuenta, decimal debe, string concepto, string delegacion = "ALC", DateTime? fecha = null, string documento = "NOMINA")
+        {
+            FilaApunteContable a = Apunte(orden, cuenta, debe, 0, "1", fecha ?? new DateTime(2026, 10, 26));
+            a.Concepto = concepto;
+            a.Documento = documento;
+            a.Delegacion = delegacion;
+            a.Tercero = null;
+            a.TipoTercero = null;
+            a.NombreTercero = null;
+            return a;
+        }
+
+        public Task<bool> CostesProfesoraExisten() => Task.FromResult(HayTablas && HayEjecuciones && HayCostesProfesora);
+
+        public Task<List<FilaCosteProfesora>> LeerCostesProfesora(IList<int> ids) =>
+            Task.FromResult(HayCostesProfesora ? CostesProfesora.Where(c => ids.Contains(c.ProyectoId)).Select(c => c.Copia()).ToList() : new List<FilaCosteProfesora>());
+
+        private ContextoCosteProfesora ContextoCoste(string empresa, DateTime mes, IList<int> proyectos, IList<int> ordenesAMano)
+        {
+            LecturasContextoCoste++;
+            DateTime desde = ReglaCosteProfesora.PrimerDiaMes(mes);
+            var contexto = new ContextoCosteProfesora();
+            contexto.Apuntes = Apuntes.Where(a => a.Empresa == empresa && (
+                (a.Fecha >= desde && a.Fecha < desde.AddMonths(1) && (a.Cuenta == ReglaCosteProfesora.CUENTA_SUELDOS || a.Cuenta == ReglaCosteProfesora.CUENTA_SEGURIDAD_SOCIAL)
+                    && a.Documento == ReglaCosteProfesora.DOCUMENTO_NOMINA)
+                || ordenesAMano.Contains(a.NumeroOrden))).OrderBy(a => a.NumeroOrden).ToList();
+            contexto.Imputaciones = Imputaciones.Where(i => i.Empresa == empresa && contexto.Apuntes.Any(a => a.NumeroOrden == i.NumeroOrdenApunte)).ToList();
+            foreach (int id in proyectos.Concat(contexto.Imputaciones.Select(i => i.ProyectoId)).Distinct())
+            {
+                FilaProyecto p = Proyectos.FirstOrDefault(x => x.Id == id);
+                if (p != null)
+                {
+                    contexto.Proyectos[id] = p.Copia();
+                }
+            }
+            contexto.Ejecuciones = Ejecuciones.Where(e => proyectos.Contains(e.ProyectoId)).ToList();
+            contexto.Costes = CostesProfesora.Where(c => c.Empresa == empresa && c.Mes == desde).ToList();
+            foreach (FilaCosteProfesora c in contexto.Costes)
+            {
+                c.CodigoProyecto = Proyectos.FirstOrDefault(p => p.Id == c.ProyectoId)?.Codigo;
+            }
+            return contexto;
+        }
+
+        public Task<ContextoCosteProfesora> LeerContextoCosteProfesora(string empresa, DateTime mes, IList<int> proyectos, IList<int> ordenesAMano) =>
+            Task.FromResult(ContextoCoste(empresa, mes, proyectos, ordenesAMano));
+
+        public Task<DecisionCosteProfesora> ImputarCostesProfesora(string empresa, DateTime mes, IList<int> proyectos, IList<int> ordenesAMano,
+            Func<ContextoCosteProfesora, DecisionCosteProfesora> decidir, string usuario)
+        {
+            if (CosteOcupado)
+            {
+                throw new CosteProfesoraOcupadoException(mes);
+            }
+            ContextoCosteProfesora contexto = ContextoCoste(empresa, mes, proyectos, ordenesAMano);
+            DecisionCosteProfesora decision = decidir(contexto);
+            if (decision.Error != null)
+            {
+                return Task.FromResult(decision);
+            }
+            foreach (KeyValuePair<int, DecisionImputaciones> reparto in decision.Repartos)
+            {
+                List<FilaImputacion> actuales = contexto.Imputaciones.Where(i => i.NumeroOrdenApunte == reparto.Key).ToList();
+                Imputaciones.RemoveAll(i => reparto.Value.IdsABorrar.Contains(i.Id));
+                foreach (FilaImputacion f in reparto.Value.Insertar)
+                {
+                    f.Id = siguienteImputacion++;
+                    Imputaciones.Add(f);
+                }
+                Rastro.Add(Tuple.Create(RepositorioProyectos.TABLA_RASTRO_IMPUTACION,
+                    RepositorioProyectos.TextoRastroReparto(empresa, reparto.Key, actuales),
+                    RepositorioProyectos.TextoRastroReparto(empresa, reparto.Key, reparto.Value.Resultado)));
+            }
+            foreach (FilaCosteProfesora viejo in decision.Sustituidos)
+            {
+                CostesProfesora.RemoveAll(c => c.Id == viejo.Id);
+                Rastro.Add(Tuple.Create(ReglaCosteProfesora.TABLA_RASTRO, viejo.Id.ToString(), "(sustituido)"));
+            }
+            foreach (FilaCosteProfesora nuevo in decision.Nuevos)
+            {
+                nuevo.Id = siguienteCoste++;
+                CostesProfesora.Add(nuevo.Copia());
+                Rastro.Add(Tuple.Create(ReglaCosteProfesora.TABLA_RASTRO, "(nuevo)", nuevo.Id.ToString()));
+            }
+            return Task.FromResult(decision);
+        }
     }
 }

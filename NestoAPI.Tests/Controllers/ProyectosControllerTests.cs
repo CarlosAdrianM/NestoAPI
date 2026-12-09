@@ -303,6 +303,109 @@ namespace NestoAPI.Tests.Controllers
             Assert.IsFalse(Newtonsoft.Json.JsonConvert.SerializeObject(otro).Contains("NumeroOrdenApunte"), "en los demás errores ni aparece");
         }
 
+        // ---------------------------------------------------------------- Corte 2c: coste de la profesora
+
+        private FilaProyecto CursoConNomina()
+        {
+            FilaProyecto p = repositorio.Proyecto("IMPP0108-9545", producto: "IMPP0108", desde: new DateTime(2026, 9, 1));
+            p.Profesora = "Eva";
+            repositorio.Ejecuciones.Add(new FilaEjecucion { Id = 1, ProyectoId = p.Id, Empresa = "1", Fecha = new DateTime(2026, 10, 31), Horas = 20, Importe = 2553M });
+            repositorio.ApunteNomina(7154634, "64000000", 6074.82M, "Haberes del Personal (Alcobendas)");
+            repositorio.ApunteNomina(7154646, "64000000", 1082.01M, "Prorrata Mes s (Alcobendas)");
+            repositorio.ApunteNomina(7154636, "64200000", 761.30M, "Coste SS empresa (Alcobendas)");
+            return p;
+        }
+
+        private static PeticionCosteProfesoraDTO NominaOctubre() => new PeticionCosteProfesoraDTO
+        {
+            Mes = new DateTime(2026, 10, 1),
+            CosteCargoEmpresa = 2153.51M,
+            CosteSSEmpresa = 587.41M,
+            Prorrata = 261.02M,
+            HorasTrabajadas = 143
+        };
+
+        [TestMethod]
+        public async Task CostesProfesora_Permisos403_ClienteTienda403_SinScript503()
+        {
+            FilaProyecto p = CursoConNomina();
+            ProyectosController almacen = Controlador("Almacén");
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.GetCostesProfesora(p.Id)));
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.PostCostesProfesora(NominaOctubre())));
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await almacen.PostCostesProfesoraProyecto(p.Id, NominaOctubre())));
+            var identidad = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "cliente@x.es"), new Claim("cliente", "15191"), new Claim(ClaimTypes.Role, "Dirección") }, "Bearer");
+            Assert.AreEqual(HttpStatusCode.Forbidden, Estado(await Controlador(new ClaimsPrincipal(identidad)).PostCostesProfesoraProyecto(p.Id, NominaOctubre())));
+
+            repositorio.HayCostesProfesora = false;
+            IHttpActionResult sin = await Controlador("Administración").PostCostesProfesoraProyecto(p.Id, NominaOctubre());
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, Estado(sin));
+            StringAssert.Contains(Cuerpo<RespuestaErrorProyectoDTO>(sin).Message, "Issue901d_ProyectosCostesProfesora.sql");
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, Estado(await Controlador("Administración").GetCostesProfesora(p.Id)));
+            Assert.AreEqual(HttpStatusCode.OK, Estado(await Controlador("Administración").GetProyecto(p.Id)), "Lo demás, igual");
+        }
+
+        [TestMethod]
+        public async Task CostesProfesora_Ensayo200_Get200_404_Repetido409()
+        {
+            FilaProyecto p = CursoConNomina();
+            ProyectosController c = Controlador("Dirección");
+
+            IHttpActionResult ensayo = await c.PostCostesProfesoraProyecto(p.Id, NominaOctubre());
+            Assert.AreEqual(HttpStatusCode.OK, Estado(ensayo));
+            ResultadoCosteProfesoraDTO r = Cuerpo<ResultadoCosteProfesoraDTO>(ensayo);
+            Assert.IsTrue(r.Ensayo);
+            Assert.AreEqual(337.70M, r.Total);
+            Assert.AreEqual(0, repositorio.Imputaciones.Count);
+
+            PeticionCosteProfesoraDTO deVerdad = NominaOctubre();
+            deVerdad.Ensayo = false;
+            deVerdad.Proyectos.Add(new ProyectoCosteProfesoraPedidoDTO { ProyectoId = p.Id, HorasCurso = 20 });
+            Assert.AreEqual(HttpStatusCode.OK, Estado(await c.PostCostesProfesora(deVerdad)));
+            IHttpActionResult repetido = await c.PostCostesProfesora(deVerdad);
+            Assert.AreEqual(HttpStatusCode.Conflict, Estado(repetido));
+            Assert.AreEqual("COSTE_YA_IMPUTADO", Cuerpo<RespuestaErrorProyectoDTO>(repetido).Codigo);
+
+            Assert.AreEqual(HttpStatusCode.OK, Estado(await c.GetCostesProfesora(p.Id)));
+            Assert.AreEqual(HttpStatusCode.NotFound, Estado(await c.GetCostesProfesora(99)));
+            Assert.AreEqual(HttpStatusCode.NotFound, Estado(await c.PostCostesProfesoraProyecto(99, NominaOctubre())));
+        }
+
+        [TestMethod]
+        public async Task CostesProfesora_Dudosos409_LlevaLosCandidatosComoDato_YLosDemasErroresNo()
+        {
+            FilaProyecto p = CursoConNomina();
+            repositorio.ApunteNomina(7154650, "64000000", 300M, "Haberes del Personal (Alcobendas)");
+            ProyectosController c = Controlador("Administración");
+
+            IHttpActionResult dudoso = await c.PostCostesProfesoraProyecto(p.Id, NominaOctubre());
+
+            Assert.AreEqual(HttpStatusCode.Conflict, Estado(dudoso));
+            RespuestaErrorProyectoDTO cuerpo = Cuerpo<RespuestaErrorProyectoDTO>(dudoso);
+            Assert.AreEqual("APUNTES_NOMINA_DUDOSOS", cuerpo.Codigo);
+            CollectionAssert.AreEquivalent(new[] { 7154634, 7154650 }, cuerpo.Candidatos.Select(x => x.NumeroOrden).ToList());
+
+            PeticionCosteProfesoraDTO mal = NominaOctubre();
+            mal.HorasTrabajadas = 0;
+            RespuestaErrorProyectoDTO otro = Cuerpo<RespuestaErrorProyectoDTO>(await c.PostCostesProfesoraProyecto(p.Id, mal));
+            Assert.IsNull(otro.Candidatos);
+            Assert.IsFalse(Newtonsoft.Json.JsonConvert.SerializeObject(otro).Contains("Candidatos"));
+        }
+
+        [TestMethod]
+        public async Task PutProyecto_SinProfesora_NoLaBorra()
+        {
+            FilaProyecto p = CursoConNomina();
+            ProyectosController c = Controlador("Administración");
+            var dto = new ProyectoDTO { Codigo = p.Codigo, Nombre = "Otro nombre", Tipo = "CursoSEPE", FechaDesde = p.FechaDesde };
+
+            IHttpActionResult r = await c.PutProyecto(p.Id, dto);
+
+            Assert.AreEqual(HttpStatusCode.OK, Estado(r));
+            Assert.AreEqual("Eva", Cuerpo<ProyectoDTO>(r).Profesora);
+            dto.Profesora = "Lucía";
+            Assert.AreEqual("Lucía", Cuerpo<ProyectoDTO>(await c.PutProyecto(p.Id, dto)).Profesora);
+        }
+
         [TestMethod]
         public async Task Comparativa_SinNada400()
         {
