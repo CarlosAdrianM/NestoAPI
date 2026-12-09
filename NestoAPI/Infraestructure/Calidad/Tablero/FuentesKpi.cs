@@ -103,10 +103,28 @@ GROUP BY x.DiferenciaId, i.AlmacenImputado";
         /// Los códigos añadidos desde Ariadna en el periodo (una consulta; sin índice por Fecha, la tabla es pequeña). Usuario y Fecha son los del
         /// alta: desde el 09/12/26 la baja ya no los pisa (ReglaCodigosBarrasKpi.CORTE_BAJAS_CON_AUTOR).
         /// </summary>
+        /// <remarks>
+        /// «Lectura de producto equivocado» (Carlos 09/12/26): por cada código, cuántas lecturas no casadas de Ariadna (#43,
+        /// dbo.LecturasNoCasadasAlmacen, opcional) lo leyeron como ESE producto cuando tocaba otro (ProductoLeido = Producto, mismo Codigo,
+        /// ProductoEsperado con valor y distinto) desde que se añadió. Por IX_LecturasNoCasadasAlmacen_Codigo (Empresa, Codigo), en el mismo
+        /// lote. Sin la tabla, 0 (resolución diferida: el ELSE no se compila contra una tabla que no existe).
+        /// </remarks>
         internal const string SQL_CODIGOS_BARRAS_ANADIDOS = @"
-SELECT c.Id, RTRIM(c.Producto) AS Producto, RTRIM(c.Codigo) AS Codigo, RTRIM(c.Usuario) AS Usuario, c.Fecha, c.Activo
-FROM dbo.ProductosCodigosBarras c WITH (NOLOCK)
-WHERE c.Empresa = @empresa AND c.Origen = 'Almacen' AND c.Fecha >= @desde AND c.Fecha < @hasta";
+IF OBJECT_ID('dbo.LecturasNoCasadasAlmacen') IS NULL
+    SELECT c.Id, RTRIM(c.Producto) AS Producto, RTRIM(c.Codigo) AS Codigo, RTRIM(c.Usuario) AS Usuario, c.Fecha, c.Activo,
+           0 AS LecturasEnOtroProducto
+    FROM dbo.ProductosCodigosBarras c WITH (NOLOCK)
+    WHERE c.Empresa = @empresa AND c.Origen = 'Almacen' AND c.Fecha >= @desde AND c.Fecha < @hasta
+ELSE
+    SELECT c.Id, RTRIM(c.Producto) AS Producto, RTRIM(c.Codigo) AS Codigo, RTRIM(c.Usuario) AS Usuario, c.Fecha, c.Activo,
+           ISNULL(l.Lecturas, 0) AS LecturasEnOtroProducto
+    FROM dbo.ProductosCodigosBarras c WITH (NOLOCK)
+    OUTER APPLY (SELECT COUNT(*) AS Lecturas
+                 FROM dbo.LecturasNoCasadasAlmacen n WITH (NOLOCK)
+                 WHERE n.Empresa = c.Empresa AND n.Codigo = RTRIM(c.Codigo) AND n.ProductoLeido = c.Producto
+                   AND n.ProductoEsperado IS NOT NULL AND RTRIM(n.ProductoEsperado) <> '' AND n.ProductoEsperado <> n.ProductoLeido
+                   AND n.FechaLectura >= c.Fecha) l
+    WHERE c.Empresa = @empresa AND c.Origen = 'Almacen' AND c.Fecha >= @desde AND c.Fecha < @hasta";
 
         private readonly string cadenaConexion;
         private readonly Func<string, DateTime, DateTime, CalculoPedidoPerfecto> calcularPedidos;
@@ -245,7 +263,9 @@ WHERE c.Empresa = @empresa AND c.Origen = 'Almacen' AND c.Fecha >= @desde AND c.
                     Codigo = Texto(r, "Codigo"),
                     Usuario = Texto(r, "Usuario"),
                     Fecha = Convert.ToDateTime(r["Fecha"]),
-                    Activo = Convert.ToBoolean(r["Activo"])
+                    Activo = Convert.ToBoolean(r["Activo"]),
+                    LecturasEnOtroProducto = TieneColumna(r, "LecturasEnOtroProducto") && !(r["LecturasEnOtroProducto"] is DBNull)
+                        ? Convert.ToInt32(r["LecturasEnOtroProducto"]) : 0
                 });
             }
             return filas;
@@ -323,6 +343,18 @@ WHERE c.Empresa = @empresa AND c.Origen = 'Almacen' AND c.Fecha >= @desde AND c.
                 });
             }
             return filas;
+        }
+
+        private static bool TieneColumna(IDataRecord r, string columna)
+        {
+            for (int i = 0; i < r.FieldCount; i++)
+            {
+                if (string.Equals(r.GetName(i), columna, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static string Texto(IDataRecord r, string columna)

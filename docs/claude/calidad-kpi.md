@@ -640,7 +640,21 @@ con todos los textos; el pintor puro `PintorCorreoResumenSemanal.Pintar`; `Servi
     conserva el alta y la baja va a `dbo.Modificaciones` (Tabla `CodigoBarrasBaja`: Anterior = el alta, Nuevo = `DadoDeBajaPor` y Fecha, mismo
     SaveChanges; `IRepositorioCodigosBarras.ApuntarBaja`). Por eso las filas de baja con Fecha anterior al 09/12/26 (`CORTE_BAJAS_CON_AUTOR`) no
     cuentan para nadie (no se sabe quién las añadió). Volver a activar un código sí lo pone a nombre de quien lo reactiva (es un alta).
-- **Propuesta para «lectura de producto equivocado»** (elegida por Carlos, SIN implementar): la API ya se entera. Desde Ariadna#43, cuando lo leído
+- **«Lectura de producto equivocado», HECHA (Carlos 09/12/26, tercera causa de `CodigosBarrasProblemas`, no un KPI nuevo)**. La misma consulta
+  `FuentesKpiSql.SQL_CODIGOS_BARRAS_ANADIDOS` lleva, por código, `LecturasEnOtroProducto`: filas de `dbo.LecturasNoCasadasAlmacen` (OUTER APPLY con
+  NOLOCK por `IX_LecturasNoCasadasAlmacen_Codigo`) con el mismo Empresa y Codigo, `ProductoLeido` = el producto del código, `ProductoEsperado` con
+  valor y distinto, y `FechaLectura` ≥ el alta. Tabla opcional (`IF OBJECT_ID … IS NULL` en el mismo lote: sin ella, 0 y todo como antes).
+  - **Qué es «confirmada»**: al mirar el código, la única confirmación que deja rastro es que ese código se DIO DE BAJA o se cambió (Activo = 0). El
+    «aviso de Compras» de la propuesta (el del código parecido, sugerencia 822) es una campana sin rastro consultable y acaba igual en una baja; y
+    «se añadió después al producto esperado» es exactamente cómo se crea un código COMPARTIDO legítimo, que Carlos dejó fuera. Por prudencia:
+    confirmada = lectura en otro producto + baja. Estado nuevo `EstadoCodigoBarrasKpi.LeidoEnOtroProducto` (baja con lecturas, alta ≥ 09/12/26),
+    que tiene prioridad sobre `DadoDeBaja`: un código es UN problema como mucho (`ReglaCodigosBarrasKpi.EsProblema`). Consecuencia: el PORCENTAJE no
+    cambia respecto a contar las bajas; lo que cambia es que el Detalle dice POR QUÉ («N leídos como el producto que no era y quitados, …»).
+  - Leído en otro producto y TODAVÍA activo (`LeidoEnOtroProductoSinConfirmar`): NO cuenta (lo normal es que el mozo cogiera el producto que no
+    era: entonces el código está bien). Sale en el Detalle («Otros N se han leído como el producto que no era pero siguen activos: no cuentan
+    mientras no se confirme»), para que Compras o Almacén lo miren. Si algún día se quiere contar sin baja, haría falta la señal explícita de abajo.
+  - Mismos dueños (Preparador = quien AÑADIÓ el código, y Empresa), misma maduración (28 días), sin umbrales.
+- **Propuesta original (09/12/26, ya implementada arriba con la confirmación por baja)**: la API ya se entera. Desde Ariadna#43, cuando lo leído
   casa con otro producto de la lista («No coincide: ha leído X y toca Y») o con ninguno, Ariadna llama en segundo plano a
   `POST api/Almacen/Lecturas/NoCasadas` (`LecturasAlmacenController`, `LecturasAlmacen.cs`) → `dbo.LecturasNoCasadasAlmacen` con Codigo leído,
   ProductoEsperado, ProductoLeido, Pantalla, origen, Usuario y fecha (recorrido, packing, enviar reposición, recibir, ubicar); ya se usa como

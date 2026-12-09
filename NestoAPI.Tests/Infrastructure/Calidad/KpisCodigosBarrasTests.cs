@@ -144,6 +144,71 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
+        public void Problemas_LecturaDeProductoEquivocado_SoloConfirmadaYUnaVez()
+        {
+            var fuentes = new FuentesKpiFalsas
+            {
+                Codigos = new List<CodigoBarrasAnadidoKpi>
+                {
+                    // Leído como el producto que no era y quitado: un problema (no dos)
+                    new CodigoBarrasAnadidoKpi { Producto = "17404", Codigo = Ean("843701750333"), Usuario = "NUEVAVISION\\Andre", Fecha = LUNES.AddDays(1), Activo = false, LecturasEnOtroProducto = 3 },
+                    // Leído como el producto que no era pero sigue activo: el mozo cogió otro producto; no cuenta
+                    new CodigoBarrasAnadidoKpi { Producto = "17405", Codigo = Ean("843701750334"), Usuario = "NUEVAVISION\\Andre", Fecha = LUNES.AddDays(1), Activo = true, LecturasEnOtroProducto = 1 },
+                    Codigo("NUEVAVISION\\Andre", Ean("843701750335"), activo: false),
+                    Codigo("NUEVAVISION\\Andre", Ean("843701750336"))
+                }
+            };
+
+            ValorKpi andre = De(new KpiCodigosBarrasProblemas().Calcular(SEMANA, fuentes), TipoDuenoKpi.Preparador, "ANDRE");
+
+            Assert.AreEqual(2m, andre.Numerador, "La confirmada y la baja; la activa leída en otro producto no");
+            Assert.AreEqual(4m, andre.Denominador);
+            Assert.AreEqual(50m, andre.Valor);
+            Assert.AreEqual("2 de 4 códigos añadidos con problemas: 1 leídos como el producto que no era y quitados, 1 dados de baja o cambiados " +
+                "después y 0 no válidos. Otros 1 se han leído como el producto que no era pero siguen activos: no cuentan mientras no se confirme.",
+                andre.Detalle);
+        }
+
+        [TestMethod]
+        public void Estado_LeidoEnOtroProducto_SoloConBajaYConAutor()
+        {
+            var baja = new CodigoBarrasAnadidoKpi { Codigo = Ean("843701750333"), Usuario = "A", Fecha = LUNES, Activo = false, LecturasEnOtroProducto = 1 };
+            var activo = new CodigoBarrasAnadidoKpi { Codigo = Ean("843701750333"), Usuario = "A", Fecha = LUNES, Activo = true, LecturasEnOtroProducto = 1 };
+            var vieja = new CodigoBarrasAnadidoKpi { Codigo = Ean("843701750333"), Usuario = "A", Fecha = new DateTime(2026, 12, 1), Activo = false, LecturasEnOtroProducto = 1 };
+
+            Assert.AreEqual(EstadoCodigoBarrasKpi.LeidoEnOtroProducto, ReglaCodigosBarrasKpi.Estado(baja));
+            Assert.AreEqual(EstadoCodigoBarrasKpi.Bueno, ReglaCodigosBarrasKpi.Estado(activo), "Sin confirmar sigue siendo bueno");
+            Assert.IsTrue(ReglaCodigosBarrasKpi.LeidoEnOtroProductoSinConfirmar(activo));
+            Assert.IsFalse(ReglaCodigosBarrasKpi.LeidoEnOtroProductoSinConfirmar(baja));
+            Assert.AreEqual(EstadoCodigoBarrasKpi.SinSaberQuien, ReglaCodigosBarrasKpi.Estado(vieja), "Antes del corte no se sabe quién lo añadió");
+            Assert.IsTrue(ReglaCodigosBarrasKpi.EsProblema(EstadoCodigoBarrasKpi.LeidoEnOtroProducto));
+            Assert.IsFalse(ReglaCodigosBarrasKpi.EsProblema(EstadoCodigoBarrasKpi.SinSaberQuien));
+        }
+
+        [TestMethod]
+        public void Lector_LecturasEnOtroProductoYSinLaColumna()
+        {
+            var tabla = new DataTable();
+            tabla.Columns.Add("Id", typeof(int));
+            tabla.Columns.Add("Producto", typeof(string));
+            tabla.Columns.Add("Codigo", typeof(string));
+            tabla.Columns.Add("Usuario", typeof(string));
+            tabla.Columns.Add("Fecha", typeof(DateTime));
+            tabla.Columns.Add("Activo", typeof(bool));
+            tabla.Columns.Add("LecturasEnOtroProducto", typeof(int));
+            _ = tabla.Rows.Add(7, "17404 ", "2900000174047", "NUEVAVISION\\Andre", LUNES, false, 2);
+
+            Assert.AreEqual(2, FuentesKpiSql.LeerCodigosBarras(tabla.CreateDataReader())[0].LecturasEnOtroProducto);
+            tabla.Columns.Remove("LecturasEnOtroProducto");
+            Assert.AreEqual(0, FuentesKpiSql.LeerCodigosBarras(tabla.CreateDataReader())[0].LecturasEnOtroProducto);
+            string sql = FuentesKpiSql.SQL_CODIGOS_BARRAS_ANADIDOS;
+            StringAssert.Contains(sql, "IF OBJECT_ID('dbo.LecturasNoCasadasAlmacen') IS NULL", "Tabla opcional");
+            StringAssert.Contains(sql, "dbo.LecturasNoCasadasAlmacen n WITH (NOLOCK)");
+            StringAssert.Contains(sql, "n.ProductoLeido = c.Producto");
+            StringAssert.Contains(sql, "n.ProductoEsperado <> n.ProductoLeido");
+        }
+
+        [TestMethod]
         public void Catalogo_LosTresDeCodigosConSusTiposYSinNota()
         {
             IKpiTablero fabricante = CatalogoKpiTablero.Buscar("CodigosBarrasFabricante");

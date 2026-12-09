@@ -21,6 +21,11 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// <summary>Cuándo se añadió (o se volvió a activar: entonces cuenta como añadido por quien lo reactivó).</summary>
         public DateTime Fecha { get; set; }
         public bool Activo { get; set; }
+        /// <summary>
+        /// «Lectura de producto equivocado» (09/12/26): lecturas no casadas de Ariadna (dbo.LecturasNoCasadasAlmacen) que leyeron ESTE código como
+        /// este producto cuando tocaba otro, desde que se añadió. 0 sin la tabla.
+        /// </summary>
+        public int LecturasEnOtroProducto { get; set; }
     }
 
     /// <summary>Cómo queda un código añadido para los KPI.</summary>
@@ -30,6 +35,11 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         Bueno,
         /// <summary>Dado de baja o cambiado después (Activo = 0).</summary>
         DadoDeBaja,
+        /// <summary>
+        /// Lectura de producto equivocado CONFIRMADA (Carlos 09/12/26): Ariadna lo leyó como este producto cuando tocaba otro y después se dio de
+        /// baja o se cambió. Es un problema (uno solo, aunque tenga las dos señales); se distingue de <see cref="DadoDeBaja"/> para el Detalle.
+        /// </summary>
+        LeidoEnOtroProducto,
         /// <summary>No es un código de barras válido (dígito de control, longitud, letras: <see cref="ValidadorGtin.MotivoNoValido"/>).</summary>
         NoValido,
         /// <summary>De baja ANTES del 09/12/26: la baja pisaba el usuario, así que no se sabe quién lo añadió. No cuenta para nadie.</summary>
@@ -71,11 +81,26 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// <summary>Uno de los nuestros (EAN-13 del 29, lo genera el sistema al imprimir la etiqueta); el resto, de fabricante.</summary>
         public static bool EsInterno(CodigoBarrasAnadidoKpi c) => CodigoBarrasInterno.EsInterno(c?.Codigo);
 
+        /// <summary>Cuenta como problema: dado de baja (con o sin lectura en otro producto) o no válido. Un código es UN problema como mucho.</summary>
+        public static bool EsProblema(EstadoCodigoBarrasKpi estado) =>
+            estado == EstadoCodigoBarrasKpi.DadoDeBaja || estado == EstadoCodigoBarrasKpi.LeidoEnOtroProducto || estado == EstadoCodigoBarrasKpi.NoValido;
+
+        /// <summary>
+        /// Leído como este producto cuando tocaba otro, pero SIN confirmar: sigue activo. No cuenta (lo normal es que el mozo cogiera el producto
+        /// que no era, y entonces el código está bien); solo sale en el Detalle para que se vea.
+        /// </summary>
+        public static bool LeidoEnOtroProductoSinConfirmar(CodigoBarrasAnadidoKpi c) =>
+            c.LecturasEnOtroProducto > 0 && Estado(c) == EstadoCodigoBarrasKpi.Bueno;
+
         public static EstadoCodigoBarrasKpi Estado(CodigoBarrasAnadidoKpi c)
         {
             if (!c.Activo)
             {
-                return c.Fecha < CORTE_BAJAS_CON_AUTOR ? EstadoCodigoBarrasKpi.SinSaberQuien : EstadoCodigoBarrasKpi.DadoDeBaja;
+                if (c.Fecha < CORTE_BAJAS_CON_AUTOR)
+                {
+                    return EstadoCodigoBarrasKpi.SinSaberQuien;
+                }
+                return c.LecturasEnOtroProducto > 0 ? EstadoCodigoBarrasKpi.LeidoEnOtroProducto : EstadoCodigoBarrasKpi.DadoDeBaja;
             }
             return ValidadorGtin.EsCodigoValido(c.Codigo) ? EstadoCodigoBarrasKpi.Bueno : EstadoCodigoBarrasKpi.NoValido;
         }
@@ -186,7 +211,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string Clave => CLAVE;
         public string Nombre => "Códigos de barras con problemas";
         public string Descripcion => "De los códigos de barras añadidos esta semana desde Ariadna, cuántos se han tenido que dar de baja o cambiar " +
-            "después, o no son un código válido (dígito de control o número de cifras). Los compartidos con otro producto no cuentan.";
+            "después (también los que se leyeron como el producto que no era y por eso se quitaron), o no son un código válido (dígito de " +
+            "control o número de cifras). Los compartidos con otro producto no cuentan.";
         public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Preparador, TipoDuenoKpi.Empresa };
         public UnidadKpi Unidad => UnidadKpi.Porcentaje;
         public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;
@@ -206,12 +232,19 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
 
         private static ValorKpi Valor(TipoDuenoKpi tipo, string dueno, List<CodigoBarrasAnadidoKpi> suyos)
         {
+            int leidos = suyos.Count(c => ReglaCodigosBarrasKpi.Estado(c) == EstadoCodigoBarrasKpi.LeidoEnOtroProducto);
             int deBaja = suyos.Count(c => ReglaCodigosBarrasKpi.Estado(c) == EstadoCodigoBarrasKpi.DadoDeBaja);
             int noValidos = suyos.Count(c => ReglaCodigosBarrasKpi.Estado(c) == EstadoCodigoBarrasKpi.NoValido);
-            int problemas = deBaja + noValidos;
+            int problemas = suyos.Count(c => ReglaCodigosBarrasKpi.EsProblema(ReglaCodigosBarrasKpi.Estado(c)));
+            int sinConfirmar = suyos.Count(ReglaCodigosBarrasKpi.LeidoEnOtroProductoSinConfirmar);
             string detalle = suyos.Count == 0
                 ? "Ningún código añadido esta semana."
-                : $"{problemas} de {suyos.Count} códigos añadidos con problemas: {deBaja} dados de baja o cambiados después y {noValidos} no válidos.";
+                : $"{problemas} de {suyos.Count} códigos añadidos con problemas: " +
+                  (leidos > 0 ? $"{leidos} leídos como el producto que no era y quitados, " : string.Empty) +
+                  $"{deBaja} dados de baja o cambiados después y {noValidos} no válidos." +
+                  (sinConfirmar > 0
+                      ? $" Otros {sinConfirmar} se han leído como el producto que no era pero siguen activos: no cuentan mientras no se confirme."
+                      : string.Empty);
             return new ValorKpi
             {
                 TipoDueno = tipo,
