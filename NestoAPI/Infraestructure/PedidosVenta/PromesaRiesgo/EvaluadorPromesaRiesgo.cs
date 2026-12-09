@@ -78,6 +78,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public const string RESUELTO_FIN_ESPERA_REPOSICION = "Fin de la espera a la reposición: no basta con ella";
         /// <summary>Carlos (01/12/26): esperaba una reposición, llegó y lo tiene todo en Algete (sigue tarde): pasa a la observación de siempre.</summary>
         public const string RESUELTO_LLEGO_REPOSICION = "Llegó la reposición que se esperaba";
+        /// <summary>Novedad 1616 (09/12/26): todo lo pendiente ya está en un picking; no hay nada que hacer.</summary>
+        public const string RESUELTO_EN_PREPARACION = "En preparación: ya está todo en el picking";
 
         /// <summary>
         /// Carlos (18/11/26): en riesgo Y con algo que contar al vendedor en el acto: algún culpable (lo que no está listo en Algete y sale
@@ -157,6 +159,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 {
                     return Resolver(RESUELTO_CUMPLE);
                 }
+                if ((registrado.EnObservacion || registrado.TodoListoDesde.HasValue) && ReglaPedidoEnPreparacion.EstaEnPreparacion(calculo))
+                {
+                    // Novedad 1616: en observación o el aviso de «sigue sin salir», y ya está todo en el picking: se resuelve sin ruido (ni
+                    // campana ni correo; sale del listado). El riesgo normal que se avisó sigue por su camino (la buena noticia de YaLlego).
+                    return Resolver(RESUELTO_EN_PREPARACION);
+                }
                 bool merece = MereceAviso(prometida.Value, calculo);
                 if (EsperaReposicion(registrado))
                 {
@@ -194,7 +202,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     {
                         Accion = AccionPromesaRiesgo.YaLlego,
                         MotivoResolucion = RESUELTO_LLEGO,
-                        AccionTrasRenegociar = AccionPromesaRiesgo.Observar
+                        // Novedad 1616: si ya está en el picking, no hay nada que observar
+                        AccionTrasRenegociar = ReglaPedidoEnPreparacion.EstaEnPreparacion(calculo) ? AccionPromesaRiesgo.Nada : AccionPromesaRiesgo.Observar
                     };
                 }
                 if (!merece)
@@ -254,6 +263,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             {
                 return AccionPromesaRiesgo.Nada;
             }
+            if (ReglaPedidoEnPreparacion.EstaEnPreparacion(calculo))
+            {
+                return AccionPromesaRiesgo.Nada; // novedad 1616: ya está en el picking, sale con él
+            }
             if (!MereceAviso(prometida, calculo))
             {
                 return AccionPromesaRiesgo.Observar;
@@ -263,6 +276,23 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         private static DecisionPromesaRiesgo Resolver(string motivo) =>
             new DecisionPromesaRiesgo { Accion = AccionPromesaRiesgo.Resolver, MotivoResolucion = motivo };
+    }
+
+    /// <summary>
+    /// Novedad 1616 (pedido 932460, María José, Carlos 09/12/26): el pedido de prepago, pagado el viernes, se registró el sábado como «sigue
+    /// sin salir» y el miércoles a las 10:00, con TODAS sus líneas pendientes ya en el picking de esa mañana, el correo resumen le pidió a la
+    /// vendedora que revisara el pedido. Un pedido en preparación no tiene nada que hacer: no se avisa. Puro y sin consulta: lo dice el mismo
+    /// cálculo del motor #606 que ya se hace para avisar (las líneas con Picking salen con <see cref="PartidaFechaEntregaAgenciaDTO.ORIGEN_PICKING"/>).
+    /// </summary>
+    public static class ReglaPedidoEnPreparacion
+    {
+        /// <summary>
+        /// True si le queda algo pendiente y TODO está ya en un picking (cada partida del desglose es «Picking»). Si queda algo sin picking
+        /// (una falta del picking, un retenido por falta #858 con su falta pendiente, lo que va aparte…), no: ahí puede haber algo que hacer.
+        /// </summary>
+        public static bool EstaEnPreparacion(FechaEntregaAgenciaDTO calculo) =>
+            calculo?.Desglose != null && calculo.Desglose.Any()
+            && calculo.Desglose.All(p => p != null && p.Origen == PartidaFechaEntregaAgenciaDTO.ORIGEN_PICKING);
     }
 
     /// <summary>

@@ -255,9 +255,26 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             public bool Prepago { get; set; }
             /// <summary>Fila «Pendiente» en PedidosRetenidosPorFalta (#858): espera la decisión del vendedor.</summary>
             public bool RetenidoPorFalta { get; set; }
+            /// <summary>Novedad 1616 (09/12/26): suma de los prepagos sin facturar del pedido.</summary>
+            public decimal ImportePrepagos { get; set; }
+            /// <summary>Novedad 1616: suma del Total de las líneas pendientes (Estado −1 a 1) del pedido.</summary>
+            public decimal ImportePendiente { get; set; }
+            /// <summary>Novedad 1616: el cobro más reciente de esos prepagos (FechaCobro si existe la columna; si no, FechaModificacion).</summary>
+            public DateTime? PagadoEl { get; set; }
+
+            /// <summary>
+            /// Novedad 1616 (pedido 932460, María José, 09/12/26): de prepago y sus prepagos sin facturar cubren lo pendiente (con el mismo
+            /// descuadre que el picking, <see cref="DESCUADRE_PREPAGO"/>). Entonces no hay que pedir que compruebe el pago.
+            /// </summary>
+            public bool PrepagoCubierto => Prepago && ImportePrepagos > 0 && ImportePrepagos >= ImportePendiente - DESCUADRE_PREPAGO;
         }
 
+        /// <summary>El mismo margen que PedidoPicking para dar por cubierto un prepago.</summary>
+        public const decimal DESCUADRE_PREPAGO = .25M;
+
         public const string REVISE_GENERICO = "Revise el pedido (retenido, pendiente de prepago, fecha de entrega…).";
+        /// <summary>Novedad 1616: el paréntesis genérico cuando ya se sabe que está pagado (no se nombra el prepago).</summary>
+        public const string REVISE_GENERICO_PAGADO = "Revise el pedido (retenido, fecha de entrega…).";
 
         /// <summary>
         /// Carlos (18/11/26): el caso raro, todo en Algete desde hace al menos un día laborable completo y sin salir. Frase verdadera: desde
@@ -271,7 +288,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             {
                 conocidas.Add("Está retenido por una falta, esperando la decisión del vendedor");
             }
-            if (causas?.Prepago == true)
+            // Novedad 1616: «compruebe que está pagado» solo si sus prepagos no cubren lo pendiente; si lo cubren, se dice que está pagado
+            // (no es una causa) y el paréntesis genérico ya no nombra el prepago.
+            bool pagado = causas?.PrepagoCubierto == true;
+            if (causas?.Prepago == true && !pagado)
             {
                 conocidas.Add("Es de prepago: compruebe que está pagado");
             }
@@ -289,7 +309,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 conocidas.Add("Va por nuestra ruta y sale el día de reparto de su zona");
             }
             string inicio = $"Está todo en Algete desde {ElDia(desde, hoy)} y sigue sin salir.";
-            return conocidas.Any() ? $"{inicio} {string.Join(". ", conocidas)}. Revise el pedido." : $"{inicio} {REVISE_GENERICO}";
+            if (pagado)
+            {
+                inicio += causas.PagadoEl.HasValue ? $" Está pagado ({ElDia(causas.PagadoEl.Value, hoy)})." : " Está pagado.";
+            }
+            return conocidas.Any() ? $"{inicio} {string.Join(". ", conocidas)}. Revise el pedido."
+                : $"{inicio} {(pagado ? REVISE_GENERICO_PAGADO : REVISE_GENERICO)}";
         }
 
         // ------------------------------------------------------------------ piezas

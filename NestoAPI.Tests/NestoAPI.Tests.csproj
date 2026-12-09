@@ -1089,6 +1089,7 @@
     <Compile Include="Infrastructure\PedidosVenta\ReglaEstadoLineasCorreoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\CorreoFechaEntregaAgenciaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\PromesaRiesgoTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\PromesaRiesgoEnPreparacionTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\PromesaRiesgoEnCaminoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\PromesaRiesgoEsperarReposicionTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\PromesaRiesgoRetieneLaSalidaTests.cs" />

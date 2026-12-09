@@ -134,12 +134,25 @@ SELECT CAST(SCOPE_IDENTITY() AS int);";
   CausaOriginal = @causa, TodoListoDesde = @todoListoDesde, EnObservacion = @enObservacion
 WHERE Id = @id AND Resuelto IS NULL";
 
-        /// <summary>Prepago (PlazosPago PRE) y retenido por falta (#858, si existe la tabla), del pedido.</summary>
+        /// <summary>
+        /// Prepago (PlazosPago PRE) y retenido por falta (#858, si existe la tabla), del pedido. Novedad 1616 (09/12/26): en la misma
+        /// consulta, lo que suman sus prepagos sin facturar, lo que suman sus líneas pendientes y cuándo se cobró (FechaCobro, #860, si
+        /// existe la columna; si no, FechaModificacion).
+        /// </summary>
         internal const string SQL_CAUSAS_SIN_SALIR = @"DECLARE @retenido bit = 0;
 IF OBJECT_ID('dbo.PedidosRetenidosPorFalta', 'U') IS NOT NULL
     EXEC sp_executesql N'SELECT @r = CASE WHEN EXISTS (SELECT 1 FROM dbo.PedidosRetenidosPorFalta WITH (NOLOCK) WHERE Empresa = @e AND Pedido = @p AND Estado = ''Pendiente'') THEN 1 ELSE 0 END',
         N'@e varchar(3), @p int, @r bit OUTPUT', @e = @empresa, @p = @pedido, @r = @retenido OUTPUT;
-SELECT CAST(CASE WHEN RTRIM(c.PlazosPago) = 'PRE' THEN 1 ELSE 0 END AS bit) AS Prepago, @retenido AS RetenidoPorFalta
+DECLARE @pagadoEl datetime = NULL;
+IF COL_LENGTH('dbo.Prepagos', 'FechaCobro') IS NOT NULL
+    EXEC sp_executesql N'SELECT @f = MAX(ISNULL(FechaCobro, FechaModificacion)) FROM dbo.Prepagos WITH (NOLOCK) WHERE Empresa = @e AND Pedido = @p AND Factura IS NULL AND Importe <> 0',
+        N'@e varchar(3), @p int, @f datetime OUTPUT', @e = @empresa, @p = @pedido, @f = @pagadoEl OUTPUT;
+ELSE
+    SELECT @pagadoEl = MAX(FechaModificacion) FROM dbo.Prepagos WITH (NOLOCK) WHERE Empresa = @empresa AND Pedido = @pedido AND Factura IS NULL AND Importe <> 0;
+SELECT CAST(CASE WHEN RTRIM(c.PlazosPago) = 'PRE' THEN 1 ELSE 0 END AS bit) AS Prepago, @retenido AS RetenidoPorFalta,
+  CAST(ISNULL((SELECT SUM(p.Importe) FROM dbo.Prepagos p WITH (NOLOCK) WHERE p.Empresa = c.Empresa AND p.Pedido = c.Número AND p.Factura IS NULL), 0) AS decimal(18, 2)) AS ImportePrepagos,
+  CAST(ISNULL((SELECT SUM(l.Total) FROM dbo.LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa = c.Empresa AND l.Número = c.Número AND l.Estado >= -1 AND l.Estado <= 1), 0) AS decimal(18, 2)) AS ImportePendiente,
+  @pagadoEl AS PagadoEl
 FROM dbo.CabPedidoVta c WITH (NOLOCK) WHERE c.Empresa = @empresa AND c.Número = @pedido";
 
         private static string Columnas(bool nuevas) => nuevas ? COLUMNAS_NUEVAS : string.Empty;

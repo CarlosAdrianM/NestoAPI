@@ -231,6 +231,30 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `Alcance` (el que no viene no se toca; Nesto hoy solo manda `Valor` y sigue igual). Pendiente: la casilla en la ventana de pedidos en riesgo de
   Nesto (`ServicioPedidosPromesaRiesgo.LeerAvisos/GuardarAvisos`, `PedidosPromesaRiesgoViewModel`).
 
+### Promesa en riesgo: pagado y en preparación no piden nada a la vendedora (novedad 1616, María José, Carlos 09/12/26)
+- Caso: pedido 932460, de prepago (PRE), prometido el jueves 03/12 y pagado por enlace el viernes 04/12 a las 14:05 (prepago de 178,20 €,
+  Origen ENLACE_TPV). La pasada del sábado 05/12 lo pasó a «Está todo en Algete desde el jueves 03/12 y sigue sin salir. Es de prepago:
+  compruebe que está pagado. Revise el pedido.» y el miércoles 09/12 (primer laborable tras el puente), con todas sus líneas ya en el picking
+  de la mañana, el correo de las 10:00 se lo mandó. La fecha prometida (03/12) era buena: el pedido se creó ese día.
+- (a) `TextosPromesaRiesgo.CausasSinSalir` trae además `ImportePrepagos` (prepagos sin facturar), `ImportePendiente` (Total de las líneas
+  −1 a 1) y `PagadoEl` (MAX de FechaCobro si existe la columna #860, si no FechaModificacion), en la MISMA consulta `SQL_CAUSAS_SIN_SALIR`.
+  `PrepagoCubierto` (puro): PRE, prepagos > 0 y prepagos ≥ pendiente − 0,25 € (el descuadre del picking; el saldo a favor no se mira).
+  Cubierto → no se pide comprobar nada: «… y sigue sin salir. Está pagado (el viernes 04/12). Revise el pedido (retenido, fecha de entrega…).»
+  (el paréntesis genérico ya no nombra el prepago). Sin cubrir, como antes.
+- (b) `ReglaPedidoEnPreparacion.EstaEnPreparacion(calculo)` (pura, en `EvaluadorPromesaRiesgo.cs`): TODO el desglose del motor está en un
+  picking (`ORIGEN_PICKING`, las líneas con Picking ≠ 0). Sin consulta nueva: es el mismo cálculo que ya se hace en el evento, la pasada
+  nocturna y la revisión de antes del correo (campana y correo pasan por ahí). Decisión (`EvaluadorPromesaRiesgo.Decidir`):
+  - sin fila → Nada (no se observa un pedido que está en el picking);
+  - fila en observación (de «todo en Algete» o esperando reposición) o aviso de «sigue sin salir» (`TodoListoDesde`) → se RESUELVE sin ruido
+    con «En preparación: ya está todo en el picking» (`RESUELTO_EN_PREPARACION`): sin campana, fuera del correo y del listado;
+  - riesgo normal (faltaba algo) que ya está en el picking → su buena noticia de siempre (`YaLlego`), pero sin quedarse en observación.
+  - Si queda algo sin picking (una falta del picking, la falta de un retenido #858, lo que va aparte) NO cuenta como en preparación: ahí puede
+    haber algo que hacer. Si se quita el picking, el pedido vuelve a ser candidato y empieza su observación desde ese momento.
+- Por qué resolver y no conservar con otro texto: la vendedora no tiene nada que hacer y la regla de siempre es «si sale, se resuelve sin
+  ruido»; un aviso que diga «ya está en preparación» seguiría siendo un aviso.
+- Tests: `PromesaRiesgoEnPreparacionTests` (el 932460 de punta a punta: observación del jueves, pasada del sábado con el texto de pagado y el
+  correo del miércoles sin él; cubierto o no con el descuadre; retenido por falta; picking a medias; buena noticia sin observar).
+
 ### No fiarse de los pedidos de compra de más de 6 meses (pedido 931890, Carlos 03/12/26)
 - Caso: pedido 931890 (cliente 36925, todo de Cazcarra, proveedor 1154). El correo decía «42506, 43418, 43883: aún no hay pedido al proveedor que
   lo cubra; estimamos que podría salir sobre el lunes 14/12/2026» y «42890: el pedido a proveedor 213727 está previsto para el jueves 07/01/2027;
