@@ -99,11 +99,24 @@ FROM ExtractoCliente e WITH (NOLOCK)
 WHERE e.Empresa = @empresa AND e.TipoApunte = '4' AND e.Importe > 0 AND e.ImportePdte <> 0 AND ISNULL(e.Concepto, '') NOT LIKE 'Gastos Impagado%'
 GROUP BY e.[Número];";
 
+        /// <summary>
+        /// E2 (09/12/26): «contestada» = RespondidaEl o una respuesta NO dudosa de un envío de verdad de esa encuesta (dbo.CalidadEncuestasRespuestas,
+        /// Scripts/Issue914v); sin esas tablas, solo RespondidaEl, como en E1.
+        /// </summary>
         internal const string SQL_HISTORIAL = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-SELECT RTRIM(Cliente) AS Cliente, CAST(Fecha AS datetime) AS Dia, RTRIM(Tema) AS Tema, RTRIM(ClaveTema) AS ClaveTema, EnviadaEl, RespondidaEl
-FROM dbo.CalidadEncuestas WITH (NOLOCK)
-WHERE Empresa = @empresa AND Fecha >= @desde;";
+IF OBJECT_ID('dbo.CalidadEncuestasEnvios', 'U') IS NULL OR OBJECT_ID('dbo.CalidadEncuestasRespuestas', 'U') IS NULL
+    SELECT RTRIM(Cliente) AS Cliente, CAST(Fecha AS datetime) AS Dia, RTRIM(Tema) AS Tema, RTRIM(ClaveTema) AS ClaveTema, EnviadaEl, RespondidaEl
+    FROM dbo.CalidadEncuestas WITH (NOLOCK)
+    WHERE Empresa = @empresa AND Fecha >= @desde;
+ELSE
+    EXEC sp_executesql N'
+    SELECT RTRIM(e.Cliente) AS Cliente, CAST(e.Fecha AS datetime) AS Dia, RTRIM(e.Tema) AS Tema, RTRIM(e.ClaveTema) AS ClaveTema, e.EnviadaEl,
+           COALESCE(e.RespondidaEl, (SELECT MIN(r.RespondidaEl) FROM dbo.CalidadEncuestasEnvios v WITH (NOLOCK)
+                                     INNER JOIN dbo.CalidadEncuestasRespuestas r WITH (NOLOCK) ON r.EnvioId = v.Id
+                                     WHERE v.EncuestaId = e.Id AND v.Ensayo = 0 AND r.Dudosa = 0)) AS RespondidaEl
+    FROM dbo.CalidadEncuestas e WITH (NOLOCK)
+    WHERE e.Empresa = @empresa AND e.Fecha >= @desde;', N'@empresa char(3), @desde date', @empresa = @empresa, @desde = @desde;";
 
         internal const string SQL_DIA_PROCESADO = "SELECT COUNT(*) FROM dbo.CalidadEncuestasDias WITH (NOLOCK) WHERE Empresa = @empresa AND Fecha = @dia";
 
@@ -634,7 +647,9 @@ ORDER BY Fecha;";
                 return new SituacionClienteEncuesta();
             }
             string limpio = cliente.Trim();
-            bool deBaja = ClientesDeBaja(ctx).Contains(limpio);
+            // E2 (09/12/26): también la baja de las encuestas que se da desde su página (Tipo EncuestasCalidad, por el cliente)
+            bool deBaja = ClientesDeBaja(ctx).Contains(limpio)
+                || (ctx.Bajas != null && ctx.Bajas.IncluyeSoloTipo(limpio, null, ParametrosEnvioEncuestas.TIPO_BAJA));
             bool impago = ctx.ImpagoPendienteDesde.TryGetValue(limpio, out DateTime desde) && desde.Date <= dia.Date;
             return new SituacionClienteEncuesta { DeBaja = deBaja, ImpagoEnGestion = impago };
         }

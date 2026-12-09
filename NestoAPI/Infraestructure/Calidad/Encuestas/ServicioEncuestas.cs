@@ -556,7 +556,8 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         {
             try
             {
-                if (!SombraEncendida())
+                // E2 (09/12/26): con el envío encendido también hay que decidir (el job de envío manda lo decidido aquí)
+                if (!SombraEncendida() && !ParametrosEncuestas.Encendido(Parametro(ParametrosEnvioEncuestas.ENVIO)))
                 {
                     return null;
                 }

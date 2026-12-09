@@ -275,6 +275,63 @@ evento, producto, vendedor + nombre + ámbito, profesora).
 - `GET api/Calidad/Encuestas/Sombra?dias=30` (1-365): lo guardado por el job en [hoy − dias, hoy), con el mismo `SimulacionEncuestasDTO`
   (`DiasEntre` = el del último día procesado; `DiasEntreSinRespuesta` y `TopeDiario`, los de HOY en los parámetros: no se guardan por día;
   `FueraPorTopeDiario`, de los descartes guardados). 503 sin el script.
+### Encuestas a clientes, corte E2: envío, enlace firmado, página y resultados (#914, 09/12/26)
+Todo lo necesario para ENVIAR, sin enviar a ningún cliente: el job de envío nace APAGADO. Código en `Infraestructure/Calidad/Encuestas/`
+(`EnvioEncuestasModelo.cs`, `PlantillasEncuesta.cs`, `RepositorioEnvioEncuestasSql.cs`, `ServicioEnvioEncuestas.cs`), `Controllers/EncuestaPublicaController.cs`
+y `Infraestructure/Seguridad/EnlaceFirmado.cs`.
+- **Interruptores** (ParametrosUsuario «(defecto)», solo «1» enciende, sin fila = apagado; ningún script los crea):
+  - `Calidad.EncuestasEnvio`: el job `calidad-encuestas-envio` (laborables 10:15, cola «indicadores») MANDA. Apagado no lee nada. Encendido, el job de
+    las 4:45 decide aunque `Calidad.EncuestasSombra` esté apagado (lo decidido es lo que se manda).
+  - `Calidad.EncuestasEnvioPush`: la push. TiendasNuevaVision todavía NO abre una push `tipo` = «Encuesta» con `url` (antes de encenderla, issue
+    gemela en TNV). Apagado, a quien tiene la app se le manda por CORREO si tiene (`ReglaCanalEnvioEncuesta`).
+- **Enlace firmado** (`EnlaceEncuesta`, sobre el núcleo `EnlaceFirmado`, el MISMO del pase de acceso a la app, que ahora delega en él: no hay un
+  tercer mecanismo): 12 bytes aleatorios + 12 de HMAC-SHA256, base64url de 32 caracteres, sin nada del cliente ni la caducidad dentro. En la BD solo
+  la HUELLA (SHA-256 del identificador): con la tabla no se fabrica un enlace. La firma se comprueba en tiempo constante (`ComparacionSegura`) ANTES
+  de ir a la BD (un enlace inventado no toca la BD). Secreto propio `Calidad:SecretoEncuestas` (opcional) o, sin él, HMAC(as:AudienceSecret,
+  «NestoAPI enlace de encuesta a clientes v1»): un pase de la app no vale como encuesta ni al revés. Caduca a los 30 días (`EnlaceEncuesta.DIAS_VALIDEZ`,
+  del agente: el plazo del pase). URL `https://api.nuevavision.es/encuesta/{enlace}` (la pregunta) y `/encuesta/{enlace}/{1-4}` (cada botón).
+- **Plantillas** (puras): correo como el de bienvenida (#911): tablas con estilos en línea, claro y oscuro, de usted, sin precios; remitente la
+  dirección de la tienda con «El equipo de Nueva Visión». Asunto «Una pregunta sobre …», el `Motivo` de E1, UNA pregunta y cuatro botones Mal /
+  Regular / Bien / Excelente (los textos del tablero, `ReglaNotaKpi`). La pregunta depende del evento (`ReglaPreguntaEncuesta`: entrega del pedido N,
+  atención de «Nombre», cómo lo resolvimos, facturas y recibos, el curso / la formación / el aparato). Push equivalente (`PlantillaPushEncuesta`) con
+  Datos {tipo: Encuesta, url}. Pie: cómo darse de baja (desde la página) y que los avisos de pedidos y facturas siguen.
+- **Página pública** (`EncuestaPublicaController`, anónima como /d/{token}; no-store, noindex, no-referrer; claro/oscuro con el envoltorio del
+  seguimiento del reparto): `GET encuesta/{enlace}` enseña la pregunta (no apunta: es lo que abre la push); `GET encuesta/{enlace}/{nota}` apunta o
+  cambia la nota y da «Gracias» con el cuadro de comentario; `POST encuesta/{enlace}/comentario` (formulario; 1000 caracteres; sin nota, vuelve a la
+  pregunta); `POST encuesta/{enlace}/baja` (CorreosPostCompraBajas con Tipo «EncuestasCalidad», el de las preferencias de la app sin tocar su lista
+  de tipos; en los ensayos no escribe; vale aunque haya caducado). Enlace mal formado o que no está → 404 amable; caducado → 410 amable; demasiadas
+  peticiones (60 por IP y hora, `LimitadorPeticiones` del acceso a la app) → 429 amable; la BD falla → 503 amable (ELMAH). Nunca un error técnico.
+- **Qué es «contestada»** (`ReglaRespuestaEncuesta`; lo mismo para el gobernador y los resultados): hay respuesta y NO es dudosa. El GET de un botón
+  es idempotente: la misma nota otra vez no escribe nada (una respuesta por envío, UNIQUE EnvioId y MERGE con HOLDLOCK); otra nota la cambia
+  (`CambiosNota`) hasta que caduca. DUDOSA = cambió de nota menos de 30 s después de la anterior (los antivirus del correo abren todos los botones);
+  un cambio posterior a esos 30 s la vuelve buena. Los navegadores automáticos (sin agente, bot, crawler, preview, Safe Links, Barracuda, Proofpoint,
+  Mimecast, Outlook al previsualizar…: `ReglaAgenteAutomatico`) ven la pregunta pero NO apuntan. Decisiones del agente: los 30 s y la lista de agentes.
+- **Gobernador**: `SQL_HISTORIAL` lee contestada = `RespondidaEl` O una respuesta no dudosa de un envío que no es ensayo (sin las tablas de E2, como
+  en E1). Enviada = `EnviadaEl`, que pone el envío. La baja de «EncuestasCalidad» cuenta como baja (`ReglaCanalEncuesta.Situacion`).
+- **Job de envío** (`ServicioEnvioEncuestas.EnviarPendientes`): las decididas de los últimos 4 días (`DIAS_PENDIENTE`: lo del fin de semana sale el
+  lunes) sin `EnviadaEl` y sin envío, de la más reciente a la más antigua, hasta el tope diario menos lo ya mandado hoy (sin ensayos ni fallidas). Vuelve
+  a mirar HOY bajas (de todo; y de «EncuestasCalidad» por cliente o por la dirección del correo, como el post-compra), impago en gestión y canal; si
+  no puede leer las bajas, no manda NINGUNA. Por cada una: apunta el envío y marca la encuesta (`EnviadaEl`, `CanalEnvio`, `Sombra` = 0) en una
+  transacción y DESPUÉS manda; si falla, `Error` en el envío y la encuesta vuelve a no enviada, sin reintento (decisión del agente: mejor una
+  encuesta de menos que dos). Vendedor de los resultados: el de la pregunta en el tema Vendedor; si no, el de la ficha al mandarla
+  (`ReglaVendedorResultadoEncuesta`); se guardan los dos.
+- **Endpoints autenticados** (Dirección e Informática, `CalidadPedidoPerfectoController.PuedeVer`, 403 de usted):
+  `GET api/Calidad/Encuestas/Correo?origen=EntregaPedido` (el HTML de muestra; sus botones llevan un enlace que no vale);
+  `POST api/Calidad/Encuestas/Ensayo {Para, Origen}` → UNA muestra solo a @nuevavision.es (`ReglaDestinoEnsayoBienvenida`, la de #911; 400 si no),
+  con un enlace que FUNCIONA si están las tablas (envío con `Ensayo` = 1, que no cuenta en nada) y la push equivalente en la respuesta (no se manda);
+  `GET api/Calidad/Encuestas/Resultados?desde=&hasta=` (hasta sin incluir; 90 días por defecto, como mucho 365): Total, PorVendedor y PorOrigen
+  {Enviadas, Contestadas, PorcentajeRespuesta, Notas {Mal, Regular, Bien, Excelente}, PorcentajeBienOExcelente, Comentarios}, Fallidas, Dudosas
+  y ComentariosRecibidos; sin ensayos.
+- **Tablas** (`Scripts/Issue914v_CalidadEncuestasEnvios.sql`, sin lanzar; fuera del EDMX; como sa; después de Issue914e): `dbo.CalidadEncuestasEnvios`
+  (EncuestaId, cliente, contacto, Tema, Origen, Pedido, Vendedor, VendedorFicha, Canal, Destino, Pregunta, Huella UNIQUE, EnviadaEl, Caduca, Ensayo,
+  Usuario, Error) y `dbo.CalidadEncuestasRespuestas` (EnvioId UNIQUE, Nota 1-4, Comentario, RespondidaEl, ModificadaEl, ComentadaEl, CambiosNota,
+  Dudosa). GRANT SELECT, INSERT, UPDATE. Las columnas `Nota` (1-3) y `Texto` de `CalidadEncuestas` se quedan vacías: la nota vive en las respuestas.
+- **Medición nocturna**: «o» (historial con las respuestas), «o1» (pendientes de mandar), «o2» (resultados de 90 días).
+- **Cómo entraría un KPI** (no hecho): «% Bien + Excelente» de las contestadas por vendedor (dueño Vendedor del tablero) y por preparador/repartidor
+  del pedido en el tema PreparacionEntrega, con la semana del ENVÍO y madurando a los 30 días (cuando caduca el enlace: hasta entonces la nota puede
+  cambiar), con un mínimo de contestadas por dueño para dar nota. Saldría de `LeerResultados` sin consulta nueva.
+- Antes de encender: lanzar Issue914v, un ensayo, mirar la página en el móvil (claro y oscuro) y decidir el remitente si no es el de la tienda.
+
 ### Almacén: preparación de pedidos, corte 2 (NestoAPI#914, 27/11/26)
 - Solo lectura y en sombra, mismos permisos que el pedido perfecto (Dirección e Informática; 403 de usted). Aquí SÍ van nombres (es por preparador):
   antes de enseñárselo a nadie más, informar a los trabajadores (principio de la issue).

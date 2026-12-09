@@ -618,6 +618,54 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // o. Encuestas a clientes, corte E2 (NestoAPI#914, 09/12/26): las tres consultas nuevas, de solo lectura.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = $"o. Encuestas: historial del gobernador con las respuestas de E2 ({Calidad.Encuestas.ServicioEncuestas.DIAS_HISTORIAL} días)",
+                Camino = "LectorEncuestasSql.LeerHistorial (SQL_HISTORIAL con CalidadEncuestasEnvios y CalidadEncuestasRespuestas)",
+                Ejecutar = () =>
+                {
+                    List<Calidad.Encuestas.EncuestaHistorial> historial = Calidad.Encuestas.LectorEncuestasSql.DesdeConfiguracion()
+                        .LeerHistorial(Constantes.Empresas.EMPRESA_POR_DEFECTO, hoy.AddDays(-Calidad.Encuestas.ServicioEncuestas.DIAS_HISTORIAL));
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = historial.Count,
+                        Detalle = $"{historial.Count(h => h.Enviada)} enviadas, {historial.Count(h => h.Contestada)} contestadas."
+                    });
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "o1. Encuestas: las decididas sin mandar de los últimos días (lo que leería el job de envío)",
+                Camino = "RepositorioEnvioEncuestasSql.LeerPendientes (SQL_PENDIENTES)",
+                Ejecutar = () =>
+                {
+                    Calidad.Encuestas.RepositorioEnvioEncuestasSql repo = Calidad.Encuestas.RepositorioEnvioEncuestasSql.DesdeConfiguracion();
+                    if (!repo.ExistenTablas())
+                    {
+                        return Task.FromResult(new MedidaConsulta { Filas = 0, Detalle = "Sin las tablas de Scripts/Issue914v: no se lee nada." });
+                    }
+                    int filas = repo.LeerPendientes(Constantes.Empresas.EMPRESA_POR_DEFECTO,
+                        hoy.AddDays(-Calidad.Encuestas.ParametrosEnvioEncuestas.DIAS_PENDIENTE), hoy, Calidad.Encuestas.ParametrosEncuestas.TOPE_DIARIO_POR_DEFECTO).Count;
+                    return Task.FromResult(new MedidaConsulta { Filas = filas });
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "o2. Encuestas: resultados de los últimos 90 días",
+                Camino = "RepositorioEnvioEncuestasSql.LeerResultados (SQL_RESULTADOS)",
+                Ejecutar = () =>
+                {
+                    Calidad.Encuestas.RepositorioEnvioEncuestasSql repo = Calidad.Encuestas.RepositorioEnvioEncuestasSql.DesdeConfiguracion();
+                    if (!repo.ExistenTablas())
+                    {
+                        return Task.FromResult(new MedidaConsulta { Filas = 0, Detalle = "Sin las tablas de Scripts/Issue914v: no se lee nada." });
+                    }
+                    int filas = repo.LeerResultados(Constantes.Empresas.EMPRESA_POR_DEFECTO, hoy.AddDays(-90), hoy.AddDays(1)).Count;
+                    return Task.FromResult(new MedidaConsulta { Filas = filas });
+                }
+            });
+
             return lista;
         }
 

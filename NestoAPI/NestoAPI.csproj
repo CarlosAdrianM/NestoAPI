@@ -509,6 +509,7 @@
     <Compile Include="Controllers\CalidadAlmacenController.cs" />
     <Compile Include="Controllers\DiagnosticoController.cs" />
     <Compile Include="Controllers\CalidadEncuestasController.cs" />
+    <Compile Include="Controllers\EncuestaPublicaController.cs" />
     <Compile Include="Controllers\CalidadPedidoPerfectoController.cs" />
     <Compile Include="Infraestructure\Calidad\Almacen\FaltaQueSiEstaba.cs" />
     <Compile Include="Infraestructure\Calidad\Almacen\LectorCalidadAlmacenSql.cs" />
@@ -517,10 +518,14 @@
     <Compile Include="Infraestructure\Calidad\Almacen\MedicionLecturasDeMas.cs" />
     <Compile Include="Infraestructure\Calidad\Almacen\MedicionLecturasDeMasSql.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\FuentesCandidatosEncuesta.cs" />
+    <Compile Include="Infraestructure\Calidad\Encuestas\EnvioEncuestasModelo.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\GobernadorEncuestas.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\LectorEncuestasSql.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\ModeloEncuestas.cs" />
+    <Compile Include="Infraestructure\Calidad\Encuestas\PlantillasEncuesta.cs" />
+    <Compile Include="Infraestructure\Calidad\Encuestas\RepositorioEnvioEncuestasSql.cs" />
     <Compile Include="Infraestructure\Calidad\Encuestas\ServicioEncuestas.cs" />
+    <Compile Include="Infraestructure\Calidad\Encuestas\ServicioEnvioEncuestas.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\LectorPedidoPerfectoSql.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\ReglaPedidoPerfecto.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\ServicioPedidoPerfecto.cs" />
@@ -1550,6 +1555,7 @@
     <Compile Include="Infraestructure\Seguridad\CerradoAClientesTiendaAttribute.cs" />
     <Compile Include="Infraestructure\Seguridad\AutorizadoOApiKeyAttribute.cs" />
     <Compile Include="Infraestructure\Seguridad\ComparacionSegura.cs" />
+    <Compile Include="Infraestructure\Seguridad\EnlaceFirmado.cs" />
     <Compile Include="Infraestructure\Seguridad\ValidadorApiKey.cs" />
     <Compile Include="Infraestructure\Seguridad\PoliticaRefrescoToken.cs" />
     <Compile Include="Infraestructure\Seguridad\ValidadorJwt.cs" />

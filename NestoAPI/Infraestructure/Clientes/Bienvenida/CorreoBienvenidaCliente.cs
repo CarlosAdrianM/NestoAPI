@@ -216,7 +216,10 @@ namespace NestoAPI.Infraestructure.Clientes.Bienvenida
         public const string MENSAJE_DESTINO_EXTERNO = "El ensayo del correo de bienvenida solo se manda a direcciones @nuevavision.es: nunca a un cliente.";
 
         /// <summary>Null si vale; si no, el motivo (de usted).</summary>
-        public static string Motivo(string para)
+        public static string Motivo(string para) => Motivo(para, MENSAJE_DESTINO_EXTERNO);
+
+        /// <summary>La misma regla para otros ensayos (las encuestas de #914 E2), con su texto cuando la dirección no es de la casa.</summary>
+        public static string Motivo(string para, string mensajeExterno)
         {
             string limpio = para?.Trim();
             if (string.IsNullOrEmpty(limpio))
@@ -234,7 +237,7 @@ namespace NestoAPI.Infraestructure.Clientes.Bienvenida
             }
             return direccion.Address.EndsWith(DOMINIO, StringComparison.OrdinalIgnoreCase) && direccion.Address.IndexOf(',') < 0
                 ? null
-                : MENSAJE_DESTINO_EXTERNO;
+                : mensajeExterno;
         }
     }
 
