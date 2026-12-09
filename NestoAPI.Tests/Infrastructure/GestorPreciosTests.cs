@@ -4732,7 +4732,7 @@ namespace NestoAPI.Tests.Infrastructure
         [TestMethod]
         public void GestorPrecios_ValidadorDescuentoTiendaOnline_DescuentoMenorACincoEnPedidoTodoWeb_NoLoAcepta()
         {
-            // Solo el 5% y el 15% EXACTOS están autorizados: un 3% (u otro valor intermedio
+            // Solo el 5%, el 10% y el 15% EXACTOS están autorizados: un 3% (u otro valor intermedio
             // por debajo del 5%) debe pasar por revisión manual.
             PedidoVentaDTO pedido = A.Fake<PedidoVentaDTO>();
             pedido.empresa = "1";
@@ -4757,9 +4757,9 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
-        public void GestorPrecios_ValidadorDescuentoTiendaOnline_DescuentoEntreCincoYQuinceEnPedidoTodoWeb_NoLoAcepta()
+        public void GestorPrecios_ValidadorDescuentoTiendaOnline_DescuentoDiezPorCientoEnPedidoTodoWeb_LoAcepta()
         {
-            // No es un tramo: un 10% (entre el 5% y el 15%) debe ir a revisión manual.
+            // 09/12/26 (Carlos): el 10% del cupón «Cumpleaños» de la tienda (pedido web 21545) se acepta como el 5% y el 15%.
             PedidoVentaDTO pedido = A.Fake<PedidoVentaDTO>();
             pedido.empresa = "1";
             pedido.cliente = "5";
@@ -4778,8 +4778,34 @@ namespace NestoAPI.Tests.Infrastructure
 
             RespuestaValidacion respuesta = GestorPrecios.ComprobarValidadoresDeAceptacion(pedido, "AA11");
 
+            Assert.IsTrue(respuesta.ValidacionSuperada,
+                "Un descuento del 10% en un pedido WEB (cupón «Cumpleaños» de Prestashop) debe estar autorizado. Motivo recibido: " + respuesta.Motivo);
+        }
+
+        [TestMethod]
+        public void GestorPrecios_ValidadorDescuentoTiendaOnline_DescuentoEntreCincoYQuinceEnPedidoTodoWeb_NoLoAcepta()
+        {
+            // No es un tramo: un 12% (entre el 10% y el 15%) debe ir a revisión manual.
+            PedidoVentaDTO pedido = A.Fake<PedidoVentaDTO>();
+            pedido.empresa = "1";
+            pedido.cliente = "5";
+            pedido.contacto = "0";
+            LineaPedidoVentaDTO linea = new LineaPedidoVentaDTO
+            {
+                Producto = "AA11",
+                AplicarDescuento = true,
+                Cantidad = 1,
+                PrecioUnitario = 10M,
+                DescuentoLinea = 0.12M,
+                tipoLinea = Constantes.TiposLineaVenta.PRODUCTO,
+                formaVenta = Constantes.FormasVenta.TIENDA_ONLINE
+            };
+            pedido.Lineas.Add(linea);
+
+            RespuestaValidacion respuesta = GestorPrecios.ComprobarValidadoresDeAceptacion(pedido, "AA11");
+
             Assert.IsFalse(respuesta.ValidacionSuperada,
-                "Un 10% no es 5% ni 15%: no debe autorizarse automáticamente.");
+                "Un 12% no es 5%, 10% ni 15%: no debe autorizarse automáticamente.");
         }
 
         [TestMethod]

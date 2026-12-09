@@ -12,12 +12,14 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
     // valores autorizados. Cualquier otro descuento debe pasar por revisión manual (puede
     // ser un error o un caso fuera de política).
     //
-    // Autorizados: SOLO el 5% y el 15% EXACTOS (los vouchers concretos de Prestashop). No
-    // es un tramo: un 3%, un 4%, un 10% o un 12% van a revisión manual.
+    // Autorizados: SOLO el 5%, el 10% y el 15% EXACTOS (los vouchers concretos de Prestashop). No
+    // es un tramo: un 3%, un 4% o un 12% van a revisión manual.
+    // 09/12/26 (Carlos): se añade el 10% del cupón «Cumpleaños» (pedido web 21545 de la tienda,
+    // parado al importarlo). Pendiente con #877: autorizar por el código del cupón y no por el porcentaje.
     public class ValidadorDescuentoTiendaOnline : IValidadorAceptacion
     {
         // Descuentos exactos de los vouchers de Prestashop que se autorizan automáticamente.
-        public static readonly decimal[] DESCUENTOS_VOUCHER_AUTORIZADOS = { 0.05m, 0.15m };
+        public static readonly decimal[] DESCUENTOS_VOUCHER_AUTORIZADOS = { 0.05m, 0.10m, 0.15m };
 
         public RespuestaValidacion EsPedidoValido(PedidoVentaDTO pedido, string numeroProducto, IServicioPrecios servicio)
         {

@@ -128,7 +128,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   «10,18 %», y la fila de campaña del 10 % no lo autorizaba; 145 de las 5.151 filas del Black Friday estaban igual). Salió al encender los criterios
   estrictos: antes lo tapaba una fila amplia. Ahora `PrecioDescuentoProducto.precioSinRedondear` / `descuentoRealSinRedondear` y
   `ValidadorDescuentosPermitidos` da por bueno el MENOR de los dos descuentos (redondeado como siempre o exacto): nunca más estricto que antes.
-  El voucher de la tienda (`ValidadorDescuentoTiendaOnline`, 5 % y 15 % exactos) y el precio autorizado no cambian.
+  El voucher de la tienda (`ValidadorDescuentoTiendaOnline`, 5 %, 10 % y 15 % exactos; el 10 % es el cupón «Cumpleaños», 09/12/26) y el precio autorizado no cambian.
 - **Solo en stock (NestoAPI#889, Manuel 23/11/26; aviso NO estricto, como el del contado)**: `CondicionStock` en la petición (y `bool?` en regla y
   excepción) → una fila por producto en `dbo.CampanasCondicionStock` (Campana, Empresa, Producto, FechaDesde, FechaHasta; `Scripts/BlackFriday2026_CampanasCondicionStock.sql`;
   sin ella, ni aviso y el alta con la marca da 503), en la misma transacción; relanzar el alta con la marca sobre una campaña ya creada solo
