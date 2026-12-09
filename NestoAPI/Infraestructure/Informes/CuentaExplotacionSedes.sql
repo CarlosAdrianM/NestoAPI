@@ -21,7 +21,7 @@ DECLARE @FechaDesde datetime, @FechaHasta datetime, @SepararCursos bit, @CuentaS
 
 SET @FechaDesde = '01/1/26'
 SET @FechaHasta = '31/10/26'
-SET @SepararCursos = 1      -- 1 = los cursos subvencionados van en su bloque, tras el margen neto · 0 = como antes (la subvención en Gastos diversos)
+SET @SepararCursos = 1      -- 1 = los cursos subvencionados van en su bloque, fuera de la explotación (tras su resultado) · 0 = como antes (la subvención en Gastos diversos)
 SET @CuentaSubvencionCursos = '74000005'   -- Subvenciones Comunidad de Madrid: el ingreso de los cursos subvencionados
 -- </parametros-manuales>
 
@@ -428,20 +428,6 @@ INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe, Porcentaje)
              / NULLIF((SELECT SUM(Importe) FROM #CResultadosSede WHERE Sede = s.SedeId AND Concepto = 'VENTA NETA AJUSTADA'), 0), 0), 1
     FROM @Sedes s
 
--- ---- Cursos subvencionados (solo con @SepararCursos = 1)
-IF @SepararCursos = 1
-BEGIN
-    INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
-        SELECT 10, 'Ingresos cursos subvencionados', SedeId, ISNULL((SELECT -SUM(Saldo) FROM #Curso WHERE Sede = s.SedeId AND Cuenta LIKE '7%'), 0) FROM @Sedes s
-    INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
-        SELECT 10, 'Gastos cursos subvencionados', SedeId, ISNULL((SELECT -SUM(Saldo) FROM #Curso WHERE Sede = s.SedeId AND Cuenta LIKE '6%'), 0) FROM @Sedes s
-    INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
-        SELECT 11, 'RESULTADO CURSOS SUBVENCIONADOS', SedeId, (SELECT SUM(Importe) FROM #CResultadosSede WHERE Sede = s.SedeId AND Tipo = 10) FROM @Sedes s
-    INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
-        SELECT 11, 'MARGEN DE CONTRIBUCION', SedeId,
-            (SELECT SUM(Importe) FROM #CResultadosSede WHERE Sede = s.SedeId AND Concepto IN ('MARGEN NETO', 'RESULTADO CURSOS SUBVENCIONADOS')) FROM @Sedes s
-END
-
 -- ---- Gastos fijos
 INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
     SELECT Tipo, Concepto, Sede, -SUM(Saldo) FROM #Clasif WHERE Tipo = 3 GROUP BY Tipo, Concepto, Sede
@@ -449,19 +435,31 @@ INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
 INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
     SELECT 0, 'GASTOS FIJOS', SedeId, ISNULL((SELECT SUM(Importe) FROM #CResultadosSede WHERE Tipo = 3 AND Sede = s.SedeId), 0) FROM @Sedes s
 
--- Umbral = lo que hay que vender para cubrir los gastos fijos (menos lo que dejan los cursos subvencionados, si van aparte)
+-- Umbral = lo que hay que vender para cubrir los gastos fijos. Los cursos subvencionados NO cuentan (Ignacio y Carlos, 04/12/26:
+-- se alejan de la actividad comercial; van en su bloque, después del resultado de explotación).
 INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
 SELECT 0, 'Umbral de rentabilidad (Ventas)', s.SedeId,
-    CASE WHEN gf.Importe <> 0 AND pm.Importe <> 0 THEN -(gf.Importe + ISNULL(rc.Importe, 0)) / pm.Importe ELSE 0 END
+    CASE WHEN gf.Importe <> 0 AND pm.Importe <> 0 THEN -gf.Importe / pm.Importe ELSE 0 END
 FROM @Sedes s
 CROSS APPLY (SELECT SUM(Importe) AS Importe FROM #CResultadosSede WHERE Concepto = 'GASTOS FIJOS' AND Sede = s.SedeId) gf
 CROSS APPLY (SELECT SUM(Importe) AS Importe FROM #CResultadosSede WHERE Concepto = '% margen neto s/ ventas netas ajustadas' AND Sede = s.SedeId) pm
-CROSS APPLY (SELECT SUM(Importe) AS Importe FROM #CResultadosSede WHERE Concepto = 'RESULTADO CURSOS SUBVENCIONADOS' AND Sede = s.SedeId) rc
 
 INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
     SELECT 4, 'BENEFICIO(PERDIDA) EXPLOTACION', SedeId,
-        (SELECT SUM(Importe) FROM #CResultadosSede WHERE Sede = s.SedeId AND Concepto IN ('MARGEN NETO', 'RESULTADO CURSOS SUBVENCIONADOS', 'GASTOS FIJOS'))
+        (SELECT SUM(Importe) FROM #CResultadosSede WHERE Sede = s.SedeId AND Concepto IN ('MARGEN NETO', 'GASTOS FIJOS'))
     FROM @Sedes s
+
+-- ---- Cursos subvencionados (solo con @SepararCursos = 1): fuera de la explotación y del umbral de rentabilidad; entran en el
+--      resultado antes de impuestos. Títulos de Ignacio (04/12/26).
+IF @SepararCursos = 1
+BEGIN
+    INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
+        SELECT 10, 'Subvenciones por cursos', SedeId, ISNULL((SELECT -SUM(Saldo) FROM #Curso WHERE Sede = s.SedeId AND Cuenta LIKE '7%'), 0) FROM @Sedes s
+    INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
+        SELECT 10, 'Gastos de la actividad', SedeId, ISNULL((SELECT -SUM(Saldo) FROM #Curso WHERE Sede = s.SedeId AND Cuenta LIKE '6%'), 0) FROM @Sedes s
+    INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
+        SELECT 11, 'RESULTADO CURSOS SUBVENCIONADOS', SedeId, (SELECT SUM(Importe) FROM #CResultadosSede WHERE Sede = s.SedeId AND Tipo = 10) FROM @Sedes s
+END
 
 -- ---- Financiero
 INSERT INTO #CResultadosSede (Tipo, Concepto, Sede, Importe)
@@ -566,10 +564,9 @@ INSERT INTO #ConceptosTemplate (Ord, Concepto, Porcentaje) VALUES
 
 IF @SepararCursos = 1
     INSERT INTO #ConceptosTemplate (Ord, Concepto, Porcentaje) VALUES
-    (192, 'Ingresos cursos subvencionados', 0),
-    (194, 'Gastos cursos subvencionados', 0),
-    (196, 'RESULTADO CURSOS SUBVENCIONADOS', 0),
-    (198, 'MARGEN DE CONTRIBUCION', 0)
+    (442, 'Subvenciones por cursos', 0),
+    (444, 'Gastos de la actividad', 0),
+    (446, 'RESULTADO CURSOS SUBVENCIONADOS', 0)
 
 
 -- =====================================================================================================

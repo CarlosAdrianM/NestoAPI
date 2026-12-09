@@ -266,6 +266,10 @@ Related files:
   Partida, Patron, Excluir). CUENTA NUEVA = una línea en `#Regla`. Rejilla 2: cuadre con la contabilidad; 3: cuentas con saldo sin clasificar; 4: cuentas en
   más de un concepto.
 - Se conserva A PROPÓSITO una rareza: «% s/ ventas netas ajustadas» de Algete se calcula antes de sumarle los almacenes que no son sede (AMZ, SDC).
+- **Cursos fuera de la explotación (Ignacio y Carlos, 04/12/26; hecho el 09/12/26)**: el bloque ya NO va tras el margen neto ni existe «MARGEN DE CONTRIBUCION». Va después de
+  «BENEFICIO(PERDIDA) EXPLOTACION» (Ord 442-446) con los títulos «Subvenciones por cursos», «Gastos de la actividad» y «RESULTADO CURSOS SUBVENCIONADOS».
+  El umbral de rentabilidad y el resultado de explotación NO cuentan los cursos (se alejan de la actividad comercial); sí entran en el resultado antes de
+  impuestos. Lo de abajo sobre el margen de contribución y el umbral queda sustituido por esto.
 - `@SepararCursos = 1` (por defecto; con 0 sale como antes): bloque de cursos subvencionados tras el margen neto. Decidido por Carlos el 01/12/26: el INGRESO
   es la cuenta 74000005 entera (`@CuentaSubvencionCursos`, Subvenciones Comunidad de Madrid; antes iba en «Gastos diversos»), los GASTOS son lo imputado a
   proyectos de tipo `CursoSEPE`; el margen se llama «MARGEN DE CONTRIBUCION» y el umbral de rentabilidad descuenta el resultado de los cursos (van aparte de

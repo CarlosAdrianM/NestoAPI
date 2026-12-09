@@ -17,7 +17,6 @@ namespace NestoAPI.Tests.Infraestructure.Informes
 
         [DataTestMethod]
         [DataRow("VENTA BRUTA", true)]
-        [DataRow("MARGEN DE CONTRIBUCION", true)]
         [DataRow("RESULTADO CURSOS SUBVENCIONADOS", true)]
         [DataRow("BENEFICIO(PERDIDA) EXPLOTACION", true)]
         [DataRow("BENEFICIO/(PERDIDA) a/i", true)]
