@@ -80,6 +80,12 @@ namespace NestoAPI.Tests.Infrastructure.Productos
             Filas.Add(fila);
         }
 
+        /// <summary>NestoAPI#914: los rastros de baja apuntados (Anterior, Nuevo).</summary>
+        public List<KeyValuePair<string, string>> Bajas { get; } = new List<KeyValuePair<string, string>>();
+
+        public void ApuntarBaja(ProductoCodigoBarras fila, string quien, DateTime cuando) =>
+            Bajas.Add(new KeyValuePair<string, string>(RastroBajaCodigoBarras.Anterior(fila), RastroBajaCodigoBarras.Nuevo(fila, quien, cuando)));
+
         public Task GuardarCambios()
         {
             Guardados++;
@@ -379,6 +385,36 @@ namespace NestoAPI.Tests.Infrastructure.Productos
             Assert.AreEqual(EstadoOperacionCodigoBarras.Ok, resultado.Estado);
             Assert.IsFalse(alternativo.Activo);
             Assert.IsTrue(repositorio.Filas.Contains(alternativo));
+        }
+
+        [TestMethod]
+        public async Task DarDeBaja_ConservaQuienLoAnadioYApuntaQuienLoDaDeBaja()
+        {
+            // NestoAPI#914 (09/12/26): el KPI de códigos con problemas se lo imputa a quien lo añadió
+            ProductoCodigoBarras alternativo = repositorio.Fila("32565", "8437017503330");
+            alternativo.Origen = "Almacen";
+            alternativo.Usuario = "NUEVAVISION\\Andre";
+
+            _ = await servicio.DarDeBaja("1", "32565", alternativo.Id, "NUEVAVISION\\Compras1");
+
+            Assert.AreEqual("NUEVAVISION\\Andre", alternativo.Usuario);
+            Assert.AreEqual(new DateTime(2026, 10, 7), alternativo.Fecha);
+            Assert.AreEqual(1, repositorio.Bajas.Count);
+            StringAssert.Contains(repositorio.Bajas[0].Key, "Andre");
+            StringAssert.Contains(repositorio.Bajas[0].Value, "\"DadoDeBajaPor\"");
+            StringAssert.Contains(repositorio.Bajas[0].Value, "Compras1");
+            Assert.AreEqual(1, repositorio.Guardados, "El rastro y la baja, en el mismo guardado");
+        }
+
+        [TestMethod]
+        public async Task DarDeBaja_YaEstabaDeBaja_SinRastro()
+        {
+            ProductoCodigoBarras alternativo = repositorio.Fila("32565", "8437017503330", activo: false);
+
+            _ = await servicio.DarDeBaja("1", "32565", alternativo.Id, "Compras1");
+
+            Assert.AreEqual(0, repositorio.Bajas.Count);
+            Assert.AreEqual(0, repositorio.Guardados);
         }
 
         [TestMethod]

@@ -123,6 +123,11 @@ namespace NestoAPI.Infraestructure.Productos
         /// <summary>Los códigos activos de cada producto (el principal, el primero; también el de la ficha).</summary>
         Task<Dictionary<string, List<string>>> CodigosActivos(string empresa, IReadOnlyCollection<string> productos);
         void Anadir(ProductoCodigoBarras fila);
+        /// <summary>
+        /// NestoAPI#914 (09/12/26): apunta en dbo.Modificaciones (Tabla <see cref="ServicioCodigosBarras.TABLA_RASTRO_BAJA"/>) quién da de baja
+        /// el código y cuándo, con el alta que tenía; se graba con el próximo <see cref="GuardarCambios"/>.
+        /// </summary>
+        void ApuntarBaja(ProductoCodigoBarras fila, string quien, DateTime cuando);
         Task GuardarCambios();
         /// <summary>
         /// NestoAPI#762: da al producto su código interno, en exclusiva (un bloqueo de aplicación en una transacción: dos
@@ -166,6 +171,8 @@ namespace NestoAPI.Infraestructure.Productos
         public const string ORIGEN_FICHA = "Ficha";
         public const string ORIGEN_ALMACEN = "Almacen";
         public const string ORIGEN_PROVEEDOR = "Proveedor";
+        /// <summary>NestoAPI#914 (09/12/26): la Tabla del rastro de «Dar de baja» en dbo.Modificaciones.</summary>
+        public const string TABLA_RASTRO_BAJA = "CodigoBarrasBaja";
         public const int LONGITUD_MAXIMA = 20;
         /// <summary>Productos.CodBarras es char(13): un principal más largo no cabe en la ficha.</summary>
         public const int LONGITUD_MAXIMA_FICHA = 13;
@@ -559,9 +566,10 @@ namespace NestoAPI.Infraestructure.Productos
             }
             if (fila.Activo)
             {
+                // NestoAPI#914 (09/12/26): Usuario y Fecha se quedan como están (quién lo añadió y cuándo: el KPI de códigos con problemas se lo
+                // imputa a quien lo añadió); quién lo da de baja y cuándo va al rastro, en el mismo guardado.
                 fila.Activo = false;
-                fila.Usuario = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
-                fila.Fecha = DateTime.Now;
+                repositorio.ApuntarBaja(fila, UsuarioAuditoriaHelper.ParaAuditoria(usuario), DateTime.Now);
                 await repositorio.GuardarCambios().ConfigureAwait(false);
             }
             return new ResultadoCodigoBarras { Estado = EstadoOperacionCodigoBarras.Ok, Codigo = ADto(fila) };
@@ -648,6 +656,30 @@ namespace NestoAPI.Infraestructure.Productos
 
         private static ResultadoCodigoBarras NoEncontrado(string producto, int id)
             => new ResultadoCodigoBarras { Estado = EstadoOperacionCodigoBarras.NoEncontrado, Mensaje = $"El producto {producto} no tiene el código {id}." };
+    }
+
+    /// <summary>NestoAPI#914 (09/12/26): los JSON del rastro de una baja (puros): el alta que tenía y quién la dio de baja.</summary>
+    public static class RastroBajaCodigoBarras
+    {
+        public static string Anterior(ProductoCodigoBarras f) => Newtonsoft.Json.JsonConvert.SerializeObject(new
+        {
+            f.Id,
+            Empresa = f.Empresa?.Trim(),
+            Producto = f.Producto?.Trim(),
+            Codigo = f.Codigo?.Trim(),
+            Origen = f.Origen?.Trim(),
+            Usuario = f.Usuario?.Trim(),
+            f.Fecha,
+            Activo = true
+        });
+
+        public static string Nuevo(ProductoCodigoBarras f, string quien, DateTime cuando) => Newtonsoft.Json.JsonConvert.SerializeObject(new
+        {
+            f.Id,
+            Activo = false,
+            DadoDeBajaPor = quien,
+            Fecha = cuando
+        });
     }
 
     /// <summary>NestoAPI#605: la tabla ProductosCodigosBarras (EF para escribir; SQL para buscar, sin el relleno de los char).</summary>
@@ -749,6 +781,16 @@ WHERE p.Empresa = @p0 AND p.[Número] IN ({0}) AND RTRIM(ISNULL(p.CodBarras, '')
         }
 
         public void Anadir(ProductoCodigoBarras fila) => db.ProductosCodigosBarras.Add(fila);
+
+        public void ApuntarBaja(ProductoCodigoBarras fila, string quien, DateTime cuando) =>
+            _ = db.Modificaciones.Add(new Modificacion
+            {
+                Tabla = ServicioCodigosBarras.TABLA_RASTRO_BAJA,
+                Anterior = RastroBajaCodigoBarras.Anterior(fila),
+                Nuevo = RastroBajaCodigoBarras.Nuevo(fila, quien, cuando),
+                // Usuario y Fecha son Computed en el EDMX (los pone la BD): quién y cuándo van en Nuevo.
+                Fecha = cuando
+            });
 
         /// <summary>NestoAPI#762: el recurso del bloqueo de aplicación con el que se dan los códigos internos de uno en uno.</summary>
         internal const string RECURSO_BLOQUEO_INTERNO = "NestoAPI#762 codigo interno";
