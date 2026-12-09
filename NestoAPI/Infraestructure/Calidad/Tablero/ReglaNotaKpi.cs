@@ -4,6 +4,11 @@ using System.Linq;
 
 namespace NestoAPI.Infraestructure.Calidad.Tablero
 {
+    /// <summary>
+    /// La nota semanal. Los valores (POOR…FANTASTIC) son la CLAVE interna: viajan en Nota/NotaProvisional y Nesto elige el color con ellos, así
+    /// que no se cambian. Lo que se enseña es su texto en español (Carlos 09/12/26): <see cref="ReglaNotaKpi.Texto"/> («Mal», «Regular», «Bien»,
+    /// «Excelente»), que va en NotaTexto/NotaProvisionalTexto.
+    /// </summary>
     public enum NotaKpi
     {
         POOR,
@@ -57,6 +62,32 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public const int MINIMO_PARA_PROPONER = 8;
         /// <summary>«Desde siempre»: el primer umbral aprobado de un KPI vale también para su histórico.</summary>
         public static readonly DateTime DESDE_SIEMPRE = new DateTime(2000, 1, 3);
+
+        public const string TEXTO_MAL = "Mal";
+        public const string TEXTO_REGULAR = "Regular";
+        public const string TEXTO_BIEN = "Bien";
+        public const string TEXTO_EXCELENTE = "Excelente";
+
+        /// <summary>Lo que se enseña de una nota (Carlos 09/12/26): Mal, Regular, Bien o Excelente. Null sin nota.</summary>
+        public static string Texto(NotaKpi? nota)
+        {
+            switch (nota)
+            {
+                case NotaKpi.POOR: return TEXTO_MAL;
+                case NotaKpi.FAIR: return TEXTO_REGULAR;
+                case NotaKpi.GOOD: return TEXTO_BIEN;
+                case NotaKpi.FANTASTIC: return TEXTO_EXCELENTE;
+                default: return null;
+            }
+        }
+
+        /// <summary>El texto de una nota que llega como clave («POOR» → «Mal»). Null si no es una nota.</summary>
+        public static string Texto(string clave)
+        {
+            string limpia = clave?.Trim();
+            // Solo el nombre: Enum.TryParse también aceptaría «2» (el número de la nota), que no es una clave.
+            return !string.IsNullOrEmpty(limpia) && !char.IsDigit(limpia[0]) && Enum.TryParse(limpia, true, out NotaKpi nota) ? Texto(nota) : null;
+        }
 
         public static NotaKpi? Nota(decimal? valor, UmbralesKpi umbrales, SentidoKpi sentido)
         {
@@ -193,10 +224,10 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             if (sentido == SentidoKpi.MasEsMejor)
             {
                 return poorFair <= fairGood && fairGood <= goodFantastic ? null
-                    : "En este indicador más es mejor: los cortes tienen que ir de menor a mayor (POOR/FAIR ≤ FAIR/GOOD ≤ GOOD/FANTASTIC).";
+                    : "En este indicador más es mejor: los cortes tienen que ir de menor a mayor (Mal/Regular ≤ Regular/Bien ≤ Bien/Excelente).";
             }
             return poorFair >= fairGood && fairGood >= goodFantastic ? null
-                : "En este indicador menos es mejor: los cortes tienen que ir de mayor a menor (POOR/FAIR ≥ FAIR/GOOD ≥ GOOD/FANTASTIC).";
+                : "En este indicador menos es mejor: los cortes tienen que ir de mayor a menor (Mal/Regular ≥ Regular/Bien ≥ Bien/Excelente).";
         }
     }
 }

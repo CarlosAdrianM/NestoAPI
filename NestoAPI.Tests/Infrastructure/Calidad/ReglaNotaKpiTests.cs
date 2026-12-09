@@ -44,6 +44,47 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual(nota, ReglaNotaKpi.Nota((decimal)valor, Cortes(500, 200, 50), SentidoKpi.MenosEsMejor).ToString());
         }
 
+        [DataTestMethod]
+        [DataRow("POOR", "Mal")]
+        [DataRow("FAIR", "Regular")]
+        [DataRow("GOOD", "Bien")]
+        [DataRow("FANTASTIC", "Excelente")]
+        [DataRow(" good ", "Bien")]
+        [DataRow(null, null)]
+        [DataRow("", null)]
+        [DataRow("OTRA", null)]
+        [DataRow("2", null)]
+        public void Texto_LasNotasEnEspanol(string clave, string texto)
+        {
+            // Carlos 09/12/26: la clave sigue siendo POOR…FANTASTIC (Nesto colorea con ella); lo que se enseña, en español
+            Assert.AreEqual(texto, ReglaNotaKpi.Texto(clave));
+        }
+
+        [TestMethod]
+        public void Dtos_LlevanElTextoAdemasDeLaClave()
+        {
+            Assert.AreEqual("Excelente", new SemanaKpiDTO { Nota = "FANTASTIC" }.NotaTexto);
+            Assert.AreEqual("Mal", new NotaSemanaDTO { Nota = "POOR" }.NotaTexto);
+            Assert.AreEqual("Regular", new SemanaProvisionalDTO { NotaProvisional = "FAIR" }.NotaProvisionalTexto);
+            Assert.AreEqual("Bien", new ValorEnCursoDTO { NotaProvisional = "GOOD" }.NotaProvisionalTexto);
+            var v = new ValorTableroDTO { Nota = "GOOD", NotaProvisional = null };
+            Assert.AreEqual("Bien", v.NotaTexto);
+            Assert.IsNull(v.NotaProvisionalTexto);
+            var d = new DistribucionNotasDTO { POOR = 1, FAIR = 2, GOOD = 3, FANTASTIC = 4 };
+            Assert.AreEqual("1 2 3 4", $"{d.Mal} {d.Regular} {d.Bien} {d.Excelente}");
+            // Viaja en el JSON (es aditivo: Nota sigue igual)
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(new SemanaKpiDTO { Nota = "POOR" });
+            StringAssert.Contains(json, "\"Nota\":\"POOR\"");
+            StringAssert.Contains(json, "\"NotaTexto\":\"Mal\"");
+        }
+
+        [TestMethod]
+        public void ValidarCortes_ElMensajeHablaDeLasNotasEnEspanol()
+        {
+            StringAssert.Contains(ReglaNotaKpi.ValidarCortes(90, 75, 60, SentidoKpi.MasEsMejor), "Mal/Regular ≤ Regular/Bien ≤ Bien/Excelente");
+            StringAssert.Contains(ReglaNotaKpi.ValidarCortes(50, 200, 500, SentidoKpi.MenosEsMejor), "Mal/Regular ≥ Regular/Bien ≥ Bien/Excelente");
+        }
+
         [TestMethod]
         public void Nota_SinUmbralesOSinValor_SinNota()
         {

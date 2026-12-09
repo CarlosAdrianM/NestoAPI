@@ -47,9 +47,9 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
     {
         public string Dueno { get; set; }
         public string Valor { get; set; }
-        /// <summary>POOR…FANTASTIC, «sin umbral» o «sin nota».</summary>
+        /// <summary>Mal, Regular, Bien o Excelente (Carlos 09/12/26), «sin umbral» o «sin nota».</summary>
         public string Nota { get; set; }
-        /// <summary>Las últimas 8 semanas (de la más antigua a la más nueva): P, F, G, ★, «·» (valor sin nota) o «–» (sin dato).</summary>
+        /// <summary>Las últimas 8 semanas (de la más antigua a la más nueva): M, R, B, ★, «·» (valor sin nota) o «–» (sin dato).</summary>
         public List<string> Tira { get; set; } = new List<string>();
     }
 
@@ -128,6 +128,11 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
         public const string PARAMETRO_DESTINATARIO = "Calidad.CorreoResumenSemanal";
         public const string TIRA_SIN_NOTA = "·";
         public const string TIRA_SIN_DATO = "–";
+        // La tira con las iniciales en español (Carlos 09/12/26): Mal, Regular, Bien y la estrella para Excelente.
+        public const string LETRA_MAL = "M";
+        public const string LETRA_REGULAR = "R";
+        public const string LETRA_BIEN = "B";
+        public const string LETRA_EXCELENTE = "★";
         internal static readonly CultureInfo Es = CultureInfo.GetCultureInfo("es-ES");
 
         /// <summary>La semana que toca el lunes <paramref name="hoy"/>: la última cerrada (lunes a domingo anterior).</summary>
@@ -265,7 +270,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                     {
                         Dueno = NombreDueno(fila.TipoDueno, fila.Dueno),
                         Valor = Valor(fila.Valor, kpi.Unidad),
-                        Nota = umbral == null ? "sin umbral" : nota?.ToString() ?? "sin nota",
+                        Nota = umbral == null ? "sin umbral" : ReglaNotaKpi.Texto(nota) ?? "sin nota",
                         Tira = Tira(kpi, suyas, mostrada, datos.Tablero.Umbrales)
                     });
                     Cambio cambio = CambioDe(kpi, fila, suyas, nota, ++orden);
@@ -329,10 +334,10 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
         {
             switch (nota)
             {
-                case NotaKpi.POOR: return "P";
-                case NotaKpi.FAIR: return "F";
-                case NotaKpi.GOOD: return "G";
-                case NotaKpi.FANTASTIC: return "★";
+                case NotaKpi.POOR: return LETRA_MAL;
+                case NotaKpi.FAIR: return LETRA_REGULAR;
+                case NotaKpi.GOOD: return LETRA_BIEN;
+                case NotaKpi.FANTASTIC: return LETRA_EXCELENTE;
                 default: return TIRA_SIN_NOTA;
             }
         }
@@ -350,7 +355,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             decimal diferencia = Math.Abs(fila.Valor.Value - media);
             bool? mejora = ReglaNotaKpi.Mejora(tendencia, kpi.Sentido);
             string anteriores = previas.Count == 1 ? "la semana anterior" : $"las {previas.Count} semanas anteriores";
-            string notaTexto = nota.HasValue ? $" ({nota})" : string.Empty;
+            string notaTexto = nota.HasValue ? $" ({ReglaNotaKpi.Texto(nota)})" : string.Empty;
             string verbo = tendencia == TendenciaKpi.Sube ? "sube" : "baja";
             string sentido = mejora == true ? "a mejor" : "a peor";
             return new Cambio

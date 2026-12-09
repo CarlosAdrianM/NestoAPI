@@ -40,7 +40,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             }
             if (correo.Tablero.NoDisponible == null)
             {
-                Parrafo(sb, $"Tira de las últimas 8 notas, de la más antigua a la más nueva: P = POOR, F = FAIR, G = GOOD, ★ = FANTASTIC, " +
+                Parrafo(sb, $"Tira de las últimas 8 notas, de la más antigua a la más nueva: M = Mal, R = Regular, B = Bien, ★ = Excelente, " +
                     $"{ReglaCorreoResumenSemanal.TIRA_SIN_NOTA} = con valor pero sin nota, {ReglaCorreoResumenSemanal.TIRA_SIN_DATO} = sin dato.", true);
             }
 
@@ -135,10 +135,10 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             string color = "#ffffff";
             switch (letra)
             {
-                case "P": fondo = "#c62828"; break;
-                case "F": fondo = "#ef6c00"; break;
-                case "G": fondo = "#2e7d32"; break;
-                case "★": fondo = "#1565c0"; break;
+                case ReglaCorreoResumenSemanal.LETRA_MAL: fondo = "#c62828"; break;
+                case ReglaCorreoResumenSemanal.LETRA_REGULAR: fondo = "#ef6c00"; break;
+                case ReglaCorreoResumenSemanal.LETRA_BIEN: fondo = "#2e7d32"; break;
+                case ReglaCorreoResumenSemanal.LETRA_EXCELENTE: fondo = "#1565c0"; break;
                 default: fondo = "#eeeeee"; color = "#616161"; break;
             }
             return $"<span style=\"display: inline-block; min-width: 14px; margin-right: 2px; padding: 0 2px; text-align: center; background: {fondo}; " +

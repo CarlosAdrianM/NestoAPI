@@ -132,7 +132,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
 
             Assert.AreEqual("Calidad: semana del 23 al 29/11/2026", correo.Asunto);
             Assert.AreEqual(1, correo.Cambios.Count);
-            Assert.AreEqual("Pérdida desconocida en Alcobendas: 312 € (FAIR), sube respecto a las 4 semanas anteriores (180 €), a peor.", correo.Cambios[0]);
+            Assert.AreEqual("Pérdida desconocida en Alcobendas: 312 € (Regular), sube respecto a las 4 semanas anteriores (180 €), a peor.", correo.Cambios[0]);
         }
 
         [TestMethod]
@@ -183,9 +183,9 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             FilaKpiCorreo fila = perdida.Filas.Single();
             Assert.AreEqual("Alcobendas", fila.Dueno);
             Assert.AreEqual("312 €", fila.Valor);
-            Assert.AreEqual("FAIR", fila.Nota);
+            Assert.AreEqual("Regular", fila.Nota);
             // 210, 190, 170, 150 → GOOD (≤ 300 y > 100); las 3 más antiguas, sin dato.
-            CollectionAssert.AreEqual(new[] { "–", "–", "–", "G", "G", "G", "G", "F" }, fila.Tira);
+            CollectionAssert.AreEqual(new[] { "–", "–", "–", "B", "B", "B", "B", "R" }, fila.Tira);
         }
 
         [TestMethod]
@@ -244,13 +244,13 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Assert.AreEqual(ultimaCerrada, pp.SemanaMostrada);
             FilaKpiCorreo fila = pp.Filas.Single();
             Assert.AreEqual("60,0 %", fila.Valor);
-            Assert.AreEqual("FAIR", fila.Nota);
-            CollectionAssert.AreEqual(new[] { "–", "–", "–", "F", "F", "F", "F", "F" }, fila.Tira);
+            Assert.AreEqual("Regular", fila.Nota);
+            CollectionAssert.AreEqual(new[] { "–", "–", "–", "R", "R", "R", "R", "R" }, fila.Tira);
             Assert.AreEqual(2, pp.Provisionales.Count);
             Assert.AreEqual("Semana del 09/11, provisional (puede cambiar hasta el 07/12): Toda la empresa 10,0 % · Vendedor JE 20,0 %. " +
                 new KpiPedidoPerfecto().AvisoProvisional, pp.Provisionales[0]);
             StringAssert.StartsWith(pp.Provisionales[1], "Semana del 23/11, provisional (puede cambiar hasta el 21/12): Toda la empresa 12,5 %.");
-            Assert.IsFalse(pp.Provisionales.Any(p => p.Contains("POOR") || p.Contains("FAIR")), "Un provisional no lleva nota");
+            Assert.IsFalse(pp.Provisionales.Any(p => p.Contains("Mal") || p.Contains("Regular")), "Un provisional no lleva nota");
             Assert.IsFalse(correo.Cambios.Any(c => c.StartsWith("Pedido perfecto")), string.Join(" | ", correo.Cambios));
 
             string html = PintorCorreoResumenSemanal.Pintar(correo);
@@ -447,8 +447,15 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             StringAssert.Contains(html, "Lo que m&#225;s ha cambiado");
             StringAssert.Contains(html, "Pendiente de usted");
             StringAssert.Contains(html, "Encuestas en sombra");
-            StringAssert.Contains(html, ">F</span>");
-            StringAssert.Contains(html, ">G</span>");
+            StringAssert.Contains(html, ">R</span>");
+            StringAssert.Contains(html, ">B</span>");
+            // La leyenda de la tira, en español (Carlos 09/12/26)
+            StringAssert.Contains(html, "M = Mal, R = Regular, B = Bien, ");
+            StringAssert.Contains(html, " = Excelente, ");
+            Assert.IsFalse(html.Contains("POOR") || html.Contains("FANTASTIC"), "Ninguna nota en inglés en el correo");
+            // El color sigue a la letra: Regular, naranja; Bien, verde
+            StringAssert.Contains(html, "background: #ef6c00; color: #ffffff; border-radius: 2px;\">R</span>");
+            StringAssert.Contains(html, "background: #2e7d32; color: #ffffff; border-radius: 2px;\">B</span>");
             StringAssert.Contains(html, "&lt;b&gt;Andrey&lt;/b&gt;");
             Assert.IsFalse(html.Contains("<b>Andrey"));
             Assert.IsFalse(html.Contains("<script"));

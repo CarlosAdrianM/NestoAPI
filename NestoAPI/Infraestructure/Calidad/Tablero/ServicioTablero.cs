@@ -10,8 +10,10 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
     {
         public DateTime Semana { get; set; }
         public decimal? Valor { get; set; }
-        /// <summary>POOR, FAIR, GOOD, FANTASTIC o null (sin umbrales aprobados: «sin nota»).</summary>
+        /// <summary>POOR, FAIR, GOOD, FANTASTIC o null (sin umbrales aprobados: «sin nota»). Es la clave; lo que se enseña, <see cref="NotaTexto"/>.</summary>
         public string Nota { get; set; }
+        /// <summary>Lo que se enseña (Carlos 09/12/26): Mal, Regular, Bien o Excelente; null sin nota.</summary>
+        public string NotaTexto => ReglaNotaKpi.Texto(Nota);
     }
 
     public class SemanaKpiDTO
@@ -23,6 +25,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public decimal? Denominador { get; set; }
         public string Detalle { get; set; }
         public string Nota { get; set; }
+        /// <summary>Lo que se enseña (Carlos 09/12/26): Mal, Regular, Bien o Excelente; null sin nota.</summary>
+        public string NotaTexto => ReglaNotaKpi.Texto(Nota);
         public DateTime CalculadoEl { get; set; }
         /// <summary>Solo en {kpi}/Semanas (03/12/26): mediana del Valor de los DEMÁS dueños del mismo tipo esa semana (<see cref="ReglaMedianaResto"/>); null con menos de 2.</summary>
         public decimal? MedianaResto { get; set; }
@@ -45,6 +49,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string Detalle { get; set; }
         /// <summary>La nota que tendría con lo que hay ahora (no es definitiva).</summary>
         public string NotaProvisional { get; set; }
+        /// <summary>Lo que se enseña de <see cref="NotaProvisional"/> (Carlos 09/12/26): Mal, Regular, Bien o Excelente; null sin nota.</summary>
+        public string NotaProvisionalTexto => ReglaNotaKpi.Texto(NotaProvisional);
         /// <summary>Cuándo se cierra (y su valor pasa a definitivo).</summary>
         public DateTime CerradaEl { get; set; }
         public DateTime CalculadoEl { get; set; }
@@ -67,6 +73,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string Detalle { get; set; }
         /// <summary>La nota que tendría con lo que va de semana (no es definitiva).</summary>
         public string NotaProvisional { get; set; }
+        /// <summary>Lo que se enseña de <see cref="NotaProvisional"/> (Carlos 09/12/26): Mal, Regular, Bien o Excelente; null sin nota.</summary>
+        public string NotaProvisionalTexto => ReglaNotaKpi.Texto(NotaProvisional);
         public DateTime CalculadoEl { get; set; }
     }
 
@@ -150,6 +158,9 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// <summary>Semana cerrada: su nota. En curso: null (ver <see cref="NotaProvisional"/>).</summary>
         public string Nota { get; set; }
         public string NotaProvisional { get; set; }
+        /// <summary>Lo que se enseña (Carlos 09/12/26): Mal, Regular, Bien o Excelente; null sin nota.</summary>
+        public string NotaTexto => ReglaNotaKpi.Texto(Nota);
+        public string NotaProvisionalTexto => ReglaNotaKpi.Texto(NotaProvisional);
     }
 
     public class KpiTableroDTO
@@ -181,6 +192,11 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public int FAIR { get; set; }
         public int GOOD { get; set; }
         public int FANTASTIC { get; set; }
+        // Los mismos recuentos con el nombre que se enseña (Carlos 09/12/26).
+        public int Mal => POOR;
+        public int Regular => FAIR;
+        public int Bien => GOOD;
+        public int Excelente => FANTASTIC;
     }
 
     public class PropuestaTipoDTO
@@ -711,7 +727,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             }
             if (!peticion.CortePoorFair.HasValue || !peticion.CorteFairGood.HasValue || !peticion.CorteGoodFantastic.HasValue)
             {
-                throw new ErrorTableroException("Faltan cortes: hay que mandar los tres (CortePoorFair, CorteFairGood y CorteGoodFantastic).");
+                throw new ErrorTableroException("Faltan cortes: hay que mandar los tres (CortePoorFair = Mal/Regular, CorteFairGood = Regular/Bien " +
+                    "y CorteGoodFantastic = Bien/Excelente).");
             }
             string error = ReglaNotaKpi.ValidarCortes(peticion.CortePoorFair.Value, peticion.CorteFairGood.Value, peticion.CorteGoodFantastic.Value, kpi.Sentido);
             if (error != null)
