@@ -160,3 +160,10 @@ Related files:
   un endpoint de PedidosVenta distinto de CalcularPortes, ahora recibe 403 (buscar 403 de clientes en los registros de IIS). `PlantillaVentasController`
   sigue SIN `[Authorize]`: sin token se lee todo (no se ha tocado: cerrarlo afecta a NestoApp y Nesto y es otra decisión). Si una cuenta de Identity de un empleado tuviera un
   claim «cliente» en AspNetUserClaims, se la trataría como cliente de la tienda (mismo criterio que el resto de `EsClienteTienda`).
+
+## Bloque único de la app en los correos a clientes (09/12/26)
+
+Un solo bloque para todos los correos que invitan a la app de clientes (`Infraestructure/Clientes/AccesoApp/BloqueAppCorreo.cs`; detalle en
+`docs/claude/clientes.md`, «Más clientes dentro de la app»). Quien monte un correo nuevo a clientes con la app llama a
+`BloqueAppCorreo.Html(CorreoConBloqueApp.X, empresa, cliente, para)` y lo pone tras el contenido y antes de la firma; para un tipo nuevo, su
+valor del enum con su utm_source y su ventaja en `PlantillaBloqueApp`. No se duplica el HTML del bloque en ningún correo.

@@ -91,13 +91,26 @@ namespace NestoAPI.Infraestructure
         /// El enlace a la app en Google Play con el referrer de instalación (utm_source=&lt;correo&gt;, utm_medium=email),
         /// que es lo que Google Play Console atribuye.
         /// </summary>
-        public static string GooglePlay(string source)
+        public static string GooglePlay(string source) => GooglePlay(source, null);
+
+        /// <summary>
+        /// App de clientes (09/12/26): el mismo enlace con el pase de acceso al final del referrer
+        /// (…&amp;referrer=utm_source%3D&lt;origen&gt;%26utm_medium%3Demail%26nv_pase%3D&lt;pase&gt;). La app lo lee del referrer de
+        /// instalación y entra sin pedir el correo (POST api/auth/pase). Sin pase (o con uno que no sea base64url), igual que antes.
+        /// </summary>
+        public const string PARAMETRO_PASE = "nv_pase";
+
+        public static string GooglePlay(string source, string pase)
         {
             if (string.IsNullOrWhiteSpace(source))
             {
                 return URL_GOOGLE_PLAY;
             }
             string referrer = "utm_source=" + source.Trim() + "&utm_medium=" + MEDIUM_EMAIL;
+            if (!string.IsNullOrWhiteSpace(pase) && pase.Trim().All(c => (c < 128 && char.IsLetterOrDigit(c)) || c == '-' || c == '_'))
+            {
+                referrer += "&" + PARAMETRO_PASE + "=" + pase.Trim();
+            }
             return URL_GOOGLE_PLAY + "&referrer=" + Uri.EscapeDataString(referrer);
         }
 

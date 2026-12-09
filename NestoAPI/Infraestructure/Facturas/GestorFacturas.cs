@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure.Exceptions;
+using NestoAPI.Infraestructure.Clientes.AccesoApp;
 using NestoAPI.Models;
 using NestoAPI.Models.Clientes;
 using NestoAPI.Models.Facturas;
@@ -1386,7 +1387,8 @@ namespace NestoAPI.Infraestructure.Facturas
             }
 
             string paraCorreo = string.Join(",", destinatarios);
-            List<FacturaCorreo> lista = numeros.Select(n => new FacturaCorreo { Empresa = empresaLimpia, Factura = n, Correo = paraCorreo }).ToList();
+            string clienteFacturas = clientes.SingleOrDefault();
+            List<FacturaCorreo> lista = numeros.Select(n => new FacturaCorreo { Empresa = empresaLimpia, Factura = n, Correo = paraCorreo, Cliente = clienteFacturas }).ToList();
             var provisionalesPorCorreo = new Dictionary<MailMessage, List<FacturaCorreo>>();
             List<MailMessage> mensajes = await ConstruirCorreosFacturasDia(lista, provisionalesPorCorreo, envioAMano: true,
                 remitenteAMano: LeerRemitenteAMano(usuario));
@@ -1788,7 +1790,7 @@ namespace NestoAPI.Infraestructure.Facturas
                         }
 
                         mail.From = new MailAddress(serieFactura.CorreoDesdeFactura.Address);
-                        mail.Body = GenerarCorreoTrimestreHTML(serieFactura);
+                        mail.Body = GenerarCorreoTrimestreHTML(serieFactura, cliente);
                         mail.IsBodyHtml = true;
                         foreach (Attachment adjunta in facturasAdjuntas)
                         {
@@ -1862,8 +1864,9 @@ namespace NestoAPI.Infraestructure.Facturas
             _ = s.AppendLine("<br/>");
             _ = s.AppendLine("<p style=\"color: green;\">Nuestro compromiso con la protección del medio ambiente es firme, por lo que agradecemos que nos ayude a conseguirlo con la eliminación de las facturas en papel.</p>");
             _ = s.AppendLine("<br/>");
-            // Sección para la descarga de la app
-            _ = s.AppendLine(GenerarSeccionDescargaApp());
+            // App de clientes (09/12/26): el bloque único de la app (solo si aún no la tiene; con pase si va a una sola dirección de su
+            // ficha; nunca en la que manda una persona a mano, que puede ir a la gestoría)
+            _ = s.AppendLine(GenerarSeccionDescargaApp(CorreoConBloqueApp.Factura, fra.Empresa, fra.Cliente, fra.Correo, permitirPase: !envioAMano));
             _ = s.AppendLine(GenerarMensajeModelo347());
             _ = s.AppendLine("<br/>");
             _ = s.AppendLine(firma ?? serieFactura.FirmaCorreo);
@@ -1871,7 +1874,7 @@ namespace NestoAPI.Infraestructure.Facturas
             return s;
         }
 
-        private string GenerarCorreoTrimestreHTML(ISerieFactura serieFactura)
+        private string GenerarCorreoTrimestreHTML(ISerieFactura serieFactura, ClienteCorreoFactura cliente = null)
         {
             StringBuilder s = new StringBuilder();
 
@@ -1886,8 +1889,9 @@ namespace NestoAPI.Infraestructure.Facturas
             _ = s.AppendLine("<br/>");
             _ = s.AppendLine("<p style=\"color: green;\">Nuestro compromiso con la protección del medio ambiente es firme, por lo que agradecemos que nos ayude a conseguirlo con la eliminación de las facturas en papel.</p>");
             _ = s.AppendLine("<br/>");
-            // Sección para la descarga de la app
-            _ = s.AppendLine(GenerarSeccionDescargaApp());
+            // App de clientes (09/12/26): el bloque único de la app
+            _ = s.AppendLine(GenerarSeccionDescargaApp(CorreoConBloqueApp.FacturasTrimestre, Constantes.Empresas.EMPRESA_POR_DEFECTO, cliente?.Cliente,
+                cliente?.Correo));
             _ = s.AppendLine(GenerarMensajeModelo347());
             _ = s.AppendLine("<br/>");
             _ = s.AppendLine(serieFactura.FirmaCorreo);
@@ -1907,18 +1911,11 @@ namespace NestoAPI.Infraestructure.Facturas
         /// Incluye imagen del badge de Google Play + enlace de texto como fallback
         /// (algunos clientes de correo como Outlook bloquean imágenes externas por defecto).
         /// </summary>
-        internal static string GenerarSeccionDescargaApp()
-        {
-            var s = new StringBuilder();
-            _ = s.AppendLine("<p><strong>Ahora también puede descargar sus facturas desde nuestra aplicación en su móvil.</strong></p>");
-            _ = s.AppendLine("<p>Descárguela ahora desde Google Play:</p>");
-            _ = s.AppendLine($"<a href=\"{URL_GOOGLE_PLAY}\" target=\"_blank\">");
-            _ = s.AppendLine("<img src=\"https://upload.wikimedia.org/wikipedia/commons/7/78/Google_Play_Store_badge_EN.svg\" alt=\"Disponible en Google Play\" style=\"width: 150px; height: auto;\" />");
-            _ = s.AppendLine("</a>");
-            // Enlace de texto como fallback para clientes de correo que bloquean imágenes (ej: Outlook)
-            _ = s.AppendLine($"<p style=\"font-size: 12px; color: #666;\">Si no ve la imagen, haga clic aquí: <a href=\"{URL_GOOGLE_PLAY}\" target=\"_blank\">{URL_GOOGLE_PLAY}</a></p>");
-            return s.ToString();
-        }
+        internal static string GenerarSeccionDescargaApp() => BloqueAppCorreo.SinCliente(CorreoConBloqueApp.Factura);
+
+        /// <summary>App de clientes (09/12/26): el bloque ÚNICO de la app (<see cref="BloqueAppCorreo"/>).</summary>
+        internal static string GenerarSeccionDescargaApp(CorreoConBloqueApp correo, string empresa, string cliente, string para, bool permitirPase = true)
+            => BloqueAppCorreo.Html(correo, empresa, cliente, para, permitirPase: permitirPase);
 
         /// <summary>
         /// Genera el mensaje promocional del certificado del Modelo 347.

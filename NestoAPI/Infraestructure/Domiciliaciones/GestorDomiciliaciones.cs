@@ -1,4 +1,5 @@
 ﻿using Elmah;
+using NestoAPI.Infraestructure.Clientes.AccesoApp;
 using NestoAPI.Infraestructure.Facturas;
 using NestoAPI.Models;
 using NestoAPI.Models.Domiciliaciones;
@@ -130,16 +131,10 @@ namespace NestoAPI.Infraestructure.Domiciliaciones
             _ = s.AppendLine("<p>El tiempo que tarde el banco en cargar los recibos en su cuenta no depende de nosotros, por lo que si precisa información más exacta al respecto, le sugerimos se ponga en contacto con su oficina bancaria.</p>");
             _ = s.AppendLine("<p>Si algo de lo aquí expresado no es de su conformidad o necesita cualquier otra aclaración adicional, puede contactarnos respondiendo a este mismo correo.</p>");
 
-            // Sección para la descarga de la app
-            // NestoAPI#706: con el referrer de instalación para saber que viene de este correo
-            string urlGooglePlay = EnlacesTienda.GooglePlay(UTM_SOURCE_CORREO_DOMICILIACION);
-            _ = s.AppendLine("<p><strong>Si necesita alguna factura de las mencionadas arriba, puede conseguirlas cómodamente desde nuestra aplicación en su móvil.</strong></p>");
-            _ = s.AppendLine("<p>Descárguela ahora desde Google Play:</p>");
-            _ = s.AppendLine($"<a href=\"{urlGooglePlay}\" target=\"_blank\">");
-            _ = s.AppendLine("<img src=\"https://upload.wikimedia.org/wikipedia/commons/7/78/Google_Play_Store_badge_EN.svg\" alt=\"Disponible en Google Play\" style=\"width: 150px; height: auto;\" />");
-            _ = s.AppendLine("</a>");
-            // Enlace de texto como fallback para clientes de correo que bloquean imágenes (ej: Outlook)
-            _ = s.AppendLine($"<p style=\"font-size: 12px; color: #666;\">Si no ve la imagen, haga clic aquí: <a href=\"{urlGooglePlay}\" target=\"_blank\">{urlGooglePlay}</a></p>");
+            // App de clientes (09/12/26): el bloque único de la app (solo si aún no la tiene; con pase si va a una dirección de su ficha).
+            // NestoAPI#706: mismo referrer de siempre (correo_domiciliacion).
+            EfectoDomiciliado primero = cliente.ListaEfectos?.FirstOrDefault();
+            _ = s.AppendLine(BloqueAppCorreo.Html(CorreoConBloqueApp.Domiciliacion, primero?.Empresa, primero?.Cliente, cliente.Correo));
             _ = s.AppendLine("<br/>");
 
             //<!-- Footer -->

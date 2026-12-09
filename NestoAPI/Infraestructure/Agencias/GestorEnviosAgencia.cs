@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure.Facturas;
+using NestoAPI.Infraestructure.Clientes.AccesoApp;
 using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Infraestructure.Videos;
 using NestoAPI.Models;
@@ -185,8 +186,9 @@ namespace NestoAPI.Infraestructure.Agencias
         {
             ServicioEnviosAgencia servicio = new ServicioEnviosAgencia();
             AgenciaTransporte agencia = servicio.LeerAgencia(envio.Agencia);
-            // Pie promocional de la app con videoprotocolo
-            string piePromoApp = await GenerarPiePromocionAppAsync(envio.Cliente);
+            // App de clientes (09/12/26): el bloque único de la app (con el último protocolo), solo si el cliente aún no la tiene y con
+            // pase si el correo va a una dirección de su ficha
+            string piePromoApp = await GenerarPiePromocionAppAsync(envio.Cliente, envio.Empresa, envio.Email);
             return CuerpoCorreoEntrega(envio, agencia, esRecogida, llevaEtiqueta, piePromoApp);
         }
 
@@ -230,10 +232,10 @@ namespace NestoAPI.Infraestructure.Agencias
             s.AppendLine("pronto como tengamos stock y <span style=\"color: green;\">en verde las que enviamos en esta expedición</span>.</p>");
             s.AppendLine("<p><strong>El archivo adjunto NO es una factura electrónica.</strong> Las facturas electrónicas se envían a partir de las 21h del día en que se emiten.</p>");
             s.AppendLine("<p></p>");
-            s.AppendLine("<p></p>");
+            // App de clientes (09/12/26): el bloque de la app va tras el contenido y ANTES de la firma (antes, al final del todo)
+            s.AppendLine(piePromoApp);
             s.AppendLine("<p></p>");
             s.AppendLine(FirmaCorreoEnvio());
-            s.AppendLine(piePromoApp);
 
             return s;
         }
@@ -253,47 +255,32 @@ namespace NestoAPI.Infraestructure.Agencias
         }
 
         /// <summary>
-        /// Genera el pie promocional para la descarga de la app, mostrando el último videoprotocolo.
-        /// Diseñado con tablas HTML y estilos inline para máxima compatibilidad con clientes de correo.
+        /// El bloque de la app del correo de envío, con el último videoprotocolo. App de clientes (09/12/26): es el bloque ÚNICO
+        /// (<see cref="BloqueAppCorreo"/>); no sale si el cliente ya tiene la app y lleva pase si el correo va a una dirección de su ficha.
         /// </summary>
-        /// <param name="cliente">Cliente para futura personalización del videoprotocolo mostrado</param>
-        internal async Task<string> GenerarPiePromocionAppAsync(string cliente = null)
+        internal async Task<string> GenerarPiePromocionAppAsync(string cliente, string empresa, string para)
         {
-            IServicioVideos servicioVideos = new ServicioVideos();
-            var videoprotocolo = await servicioVideos.ObtenerVideoprotocoloParaCorreo(cliente);
-
-            return GenerarPiePromocionApp(videoprotocolo);
+            VideoLookupModel videoprotocolo = null;
+            try
+            {
+                IServicioVideos servicioVideos = new ServicioVideos();
+                videoprotocolo = await servicioVideos.ObtenerVideoprotocoloParaCorreo(cliente);
+            }
+            catch (Exception)
+            {
+                // sin protocolo, el bloque sale igual
+            }
+            return BloqueAppCorreo.Html(CorreoConBloqueApp.EntregaAgencia, empresa, cliente, para, SeccionVideoprotocolo(videoprotocolo));
         }
 
-        /// <summary>
-        /// Genera el HTML del pie promocional. Método separado para facilitar testing.
-        /// </summary>
+        /// <summary>El bloque sin mirar al cliente ni poner pase (lo que fijan los tests de las UTM).</summary>
         internal static string GenerarPiePromocionApp(VideoLookupModel videoprotocolo)
+            => BloqueAppCorreo.SinCliente(CorreoConBloqueApp.EntregaAgencia, SeccionVideoprotocolo(videoprotocolo));
+
+        /// <summary>El último videoprotocolo (miniatura y título) que va dentro del bloque de la app; vacío si no hay.</summary>
+        internal static string SeccionVideoprotocolo(VideoLookupModel videoprotocolo)
         {
-            // NestoAPI#706: con el referrer de instalación para saber que viene de este correo
-            string urlGooglePlay = EnlacesTienda.GooglePlay(UTM_SOURCE_CORREO_ENVIO);
-
             var s = new StringBuilder();
-
-            // Separador
-            s.AppendLine("<br/>");
-            s.AppendLine("<hr style=\"border: none; border-top: 1px solid #ddd; margin: 20px 0;\" />");
-
-            // Contenedor principal - tabla para compatibilidad con email
-            s.AppendLine("<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" width=\"100%\" style=\"max-width: 600px;\">");
-            s.AppendLine("<tr><td style=\"padding: 20px; background-color: #f8f9fa; border-radius: 8px;\">");
-
-            // Título principal
-            s.AppendLine("<p style=\"font-size: 18px; color: #333; margin: 0 0 15px 0; font-family: Arial, sans-serif;\">");
-            s.AppendLine("<strong>🎬 Descubre nuestros videoprotocolos exclusivos</strong>");
-            s.AppendLine("</p>");
-
-            // Subtítulo
-            s.AppendLine("<p style=\"font-size: 14px; color: #666; margin: 0 0 15px 0; font-family: Arial, sans-serif;\">");
-            s.AppendLine("Tutoriales paso a paso de tratamientos en cabina, fichas técnicas de productos y mucho más. ");
-            s.AppendLine("<strong>¡Todo gratis en nuestra app!</strong>");
-            s.AppendLine("</p>");
-
             // Si hay un videoprotocolo, mostrarlo
             if (videoprotocolo != null && !string.IsNullOrEmpty(videoprotocolo.VideoId))
             {
@@ -314,7 +301,7 @@ namespace NestoAPI.Infraestructure.Agencias
                 s.AppendLine("<p style=\"font-size: 13px; color: #007bff; margin: 0 0 5px 0; font-family: Arial, sans-serif;\">");
                 s.AppendLine("<strong>ÚLTIMO PROTOCOLO</strong>");
                 s.AppendLine("</p>");
-                s.AppendLine($"<p style=\"font-size: 14px; color: #333; margin: 0 0 8px 0; font-family: Arial, sans-serif;\">");
+                s.AppendLine($"<p style=\"font-size: 14px; margin: 0 0 8px 0; font-family: Arial, sans-serif;\">");
                 s.AppendLine($"<strong>{EscapeHtml(TruncateText(videoprotocolo.Titulo, 60))}</strong>");
                 s.AppendLine("</p>");
 
@@ -330,37 +317,6 @@ namespace NestoAPI.Infraestructure.Agencias
                 s.AppendLine("</tr>");
                 s.AppendLine("</table>");
             }
-
-            // Sección de descarga de la app
-            s.AppendLine("<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" width=\"100%\" style=\"margin-top: 15px;\">");
-            s.AppendLine("<tr>");
-
-            // Botón/Badge de Google Play
-            s.AppendLine("<td style=\"vertical-align: middle;\">");
-            s.AppendLine($"<a href=\"{urlGooglePlay}\" target=\"_blank\" style=\"text-decoration: none;\">");
-            s.AppendLine("<img src=\"https://upload.wikimedia.org/wikipedia/commons/7/78/Google_Play_Store_badge_EN.svg\" ");
-            s.AppendLine("alt=\"Descargar en Google Play\" style=\"width: 135px; height: auto; display: inline-block;\" />");
-            s.AppendLine("</a>");
-            s.AppendLine("</td>");
-
-            // Texto junto al botón
-            s.AppendLine("<td style=\"vertical-align: middle; padding-left: 15px;\">");
-            s.AppendLine("<p style=\"font-size: 13px; color: #333; margin: 0; font-family: Arial, sans-serif;\">");
-            s.AppendLine("<strong>Descarga la app</strong> y accede a todos los contenidos.");
-            s.AppendLine("</p>");
-            s.AppendLine("</td>");
-
-            s.AppendLine("</tr>");
-            s.AppendLine("</table>");
-
-            // Enlace de texto como fallback (Outlook bloquea imágenes)
-            s.AppendLine($"<p style=\"font-size: 11px; color: #999; margin: 15px 0 0 0; font-family: Arial, sans-serif;\">");
-            s.AppendLine($"¿No ve la imagen? Descargue la app aquí: <a href=\"{urlGooglePlay}\" style=\"color: #007bff;\">{urlGooglePlay}</a>");
-            s.AppendLine("</p>");
-
-            // Cerrar contenedor principal
-            s.AppendLine("</td></tr>");
-            s.AppendLine("</table>");
 
             return s.ToString();
         }

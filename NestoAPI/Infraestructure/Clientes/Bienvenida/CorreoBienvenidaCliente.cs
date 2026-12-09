@@ -18,6 +18,11 @@ namespace NestoAPI.Infraestructure.Clientes.Bienvenida
     {
         /// <summary>El correo con el que entrará en la app (el de la persona de contacto de su ficha).</summary>
         public string Email { get; set; }
+        /// <summary>
+        /// App de clientes (09/12/26): el pase de acceso del enlace (el mismo de los demás correos, <see cref="AccesoApp.BloqueAppCorreo"/>).
+        /// Con él, «Cómo entrar» dice que el enlace le deja dentro sin contraseña; sin él, que entra con su correo.
+        /// </summary>
+        public string Pase { get; set; }
     }
 
     /// <summary>NestoAPI#911: la ficha del cliente para el correo (lo que lee el repositorio).</summary>
@@ -79,7 +84,8 @@ namespace NestoAPI.Infraestructure.Clientes.Bienvenida
         public static string Generar(DatosCorreoBienvenida datos)
         {
             string email = WebUtility.HtmlEncode(datos?.Email?.Trim() ?? string.Empty);
-            string urlApp = WebUtility.HtmlEncode(EnlacesTienda.GooglePlay(UTM_SOURCE));
+            bool conPase = !string.IsNullOrWhiteSpace(datos?.Pase);
+            string urlApp = WebUtility.HtmlEncode(EnlacesTienda.GooglePlay(UTM_SOURCE, conPase ? datos.Pase : null));
             string conCorreo = string.IsNullOrEmpty(email)
                 ? "su correo electrónico (el que nos dio al darse de alta)"
                 : $"su correo electrónico, <strong>{email}</strong>,";
@@ -109,7 +115,9 @@ namespace NestoAPI.Infraestructure.Clientes.Bienvenida
             s.Append("<body class=\"nv-fondo\" style=\"margin:0;padding:0;background-color:#f4f4f6;\">");
             // Preencabezado (lo que se ve en la lista de correos)
             s.Append("<div style=\"display:none;max-height:0;overflow:hidden;mso-hide:all;\">")
-                .Append("Entre en la app con su correo y su NIF: sin contraseñas, con un código que le llega al correo.</div>");
+                .Append(conPase
+                    ? "Con el enlace de este correo entra en la app directamente, sin contraseña.</div>"
+                    : "Entre en la app con su correo: sin contraseñas, con un código que le llega al correo.</div>");
             s.Append("<table role=\"presentation\" class=\"nv-fondo\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" bgcolor=\"#f4f4f6\" style=\"background-color:#f4f4f6;\"><tr><td align=\"center\" style=\"padding:24px 12px;\">");
             s.Append("<table role=\"presentation\" class=\"nv-tarjeta\" width=\"600\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" bgcolor=\"#ffffff\" style=\"width:100%;max-width:600px;background-color:#ffffff;border-radius:8px;\">");
 
@@ -138,9 +146,22 @@ namespace NestoAPI.Infraestructure.Clientes.Bienvenida
             s.Append("<tr><td style=\"padding:22px 32px 0 32px;\">");
             s.Append("<table role=\"presentation\" class=\"nv-caja\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" bgcolor=\"#f6f1f3\" style=\"background-color:#f6f1f3;border-radius:6px;\"><tr><td style=\"padding:18px 20px;\">");
             s.Append(P("<strong>Cómo entrar (sin contraseña)</strong>", "margin:0 0 8px 0;"));
-            s.Append(P("1. Descargue la app desde Google Play con el botón de abajo.", "margin:0 0 6px 0;"));
-            s.Append(P($"2. Pulse «Identificarse» y escriba {conCorreo} y su NIF o CIF (el que figura en sus facturas).", "margin:0 0 6px 0;"));
-            s.Append(P("3. Le enviaremos a ese correo un código de 6 cifras. Escríbalo en la app y ya estará dentro.", "margin:0;"));
+            if (conPase)
+            {
+                // App de clientes (09/12/26): el enlace lleva el pase de acceso
+                s.Append(P("1. Descargue la app desde Google Play con el botón de abajo.", "margin:0 0 6px 0;"));
+                s.Append(P("2. Ábrala: con este enlace entra directamente, sin contraseña. El enlace es personal, sirve una sola vez y caduca en 30 días.",
+                    "margin:0 0 6px 0;"));
+                s.Append(P($"3. Si ya tenía la app o el enlace ha caducado, pulse «Identificarse» y escriba {conCorreo}: le enviaremos un código de 6 cifras. " +
+                    "Si ese correo está en más de una ficha, le pediremos también su NIF o CIF.", "margin:0;"));
+            }
+            else
+            {
+                s.Append(P("1. Descargue la app desde Google Play con el botón de abajo.", "margin:0 0 6px 0;"));
+                s.Append(P($"2. Pulse «Identificarse» y escriba {conCorreo}. Si ese correo está en más de una ficha, le pediremos también su NIF o CIF " +
+                    "(el que figura en sus facturas).", "margin:0 0 6px 0;"));
+                s.Append(P("3. Le enviaremos a ese correo un código de 6 cifras. Escríbalo en la app y ya estará dentro.", "margin:0;"));
+            }
             s.Append("</td></tr></table>");
             s.Append("</td></tr>");
 
@@ -312,6 +333,13 @@ ORDER BY Número";
             this.correo = correo;
         }
 
+        /// <summary>
+        /// App de clientes (09/12/26): el pase que llevan la vista previa y el ensayo (los ve gente de la casa: nunca uno de verdad). Tiene la
+        /// forma de un pase para que el enlace se vea como el real, pero no tiene firma: POST api/auth/pase contesta PASE_NO_VALIDO.
+        /// </summary>
+        internal const string PASE_DE_MUESTRA = "MUESTRA_SIN_VALOR_NO_DEJA_ENTRAR";
+        internal const string AVISO_PASE_DE_MUESTRA = "El enlace de la app lleva un pase de muestra que no deja entrar; el correo de verdad llevará uno personal.";
+
         /// <summary>El correo que se pinta para el cliente: la primera persona de contacto con correo.</summary>
         internal static PersonaCorreoBienvenida PersonaDestino(FichaCorreoBienvenida ficha)
             => ficha?.Personas?.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p?.Email));
@@ -320,7 +348,7 @@ ORDER BY Número";
         public async Task<string> Html(string empresa, string cliente, string contacto)
         {
             FichaCorreoBienvenida ficha = await repositorio.LeerFicha(Empresa(empresa), cliente, contacto).ConfigureAwait(false);
-            return ficha == null ? null : PlantillaCorreoBienvenida.Generar(new DatosCorreoBienvenida { Email = PersonaDestino(ficha)?.Email });
+            return ficha == null ? null : PlantillaCorreoBienvenida.Generar(new DatosCorreoBienvenida { Email = PersonaDestino(ficha)?.Email, Pase = PASE_DE_MUESTRA });
         }
 
         /// <summary>
@@ -348,7 +376,10 @@ ORDER BY Número";
             };
             await Comprobar(emp, ficha, persona, respuesta).ConfigureAwait(false);
 
-            string html = PlantillaCorreoBienvenida.Generar(new DatosCorreoBienvenida { Email = persona?.Email });
+            // App de clientes (09/12/26): el ensayo va a la casa, así que lleva un pase de MUESTRA (no deja entrar); el envío de verdad llevará
+            // uno personal, creado con BloqueAppCorreo.Servicio.CrearPase para la persona de contacto.
+            string html = PlantillaCorreoBienvenida.Generar(new DatosCorreoBienvenida { Email = persona?.Email, Pase = PASE_DE_MUESTRA });
+            respuesta.Avisos.Add(AVISO_PASE_DE_MUESTRA);
             using (var mail = new MailMessage())
             {
                 mail.From = new MailAddress(Constantes.Correos.TIENDA_ONLINE, "El equipo de Nueva Visión");

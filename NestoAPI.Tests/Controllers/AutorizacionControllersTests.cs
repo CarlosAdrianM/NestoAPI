@@ -113,7 +113,9 @@ namespace NestoAPI.Tests.Controllers
                 ["RefreshToken"] = "La app llama con el token CADUCADO; se valida su firma (#430), se revalida al cliente y hay caducidad absoluta (#427).",
                 ["RefreshOAuthToken"] = "Igual, para los tokens de NestoApp antigua; firma (#430), ventana de 30 días y caducidad absoluta (#427).",
                 ["GetWindowsToken"] = "Nesto escritorio, autenticado por Windows contra el AD.",
-                ["PrestashopLogin"] = "El módulo de PrestaShop; protegido con [ApiKey], no con JWT."
+                ["PrestashopLogin"] = "El módulo de PrestaShop; protegido con [ApiKey], no con JWT.",
+                ["CanjearPaseAsync"] = "App de clientes (09/12/26): el pase del enlace de un correo; firmado (HMAC, tiempo constante), de un solo uso, 30 días, ficha viva, aviso al cliente y tope por IP.",
+                ["AyudaAccesoAsync"] = "App de clientes (09/12/26): «No consigo entrar»; siempre 200, no revela nada, tope por IP y el mismo aviso no se repite."
             };
 
             List<string> acciones = typeof(AuthController)

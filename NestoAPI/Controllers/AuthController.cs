@@ -1,5 +1,6 @@
 ﻿// Usings necesarios
 using NestoAPI.Infraestructure.Clientes;
+using NestoAPI.Infraestructure.Clientes.AccesoApp;
 using Microsoft.AspNet.Identity.Owin;
 using Microsoft.Owin.Security;
 using NestoAPI.Infraestructure;
@@ -59,19 +60,63 @@ public class AuthController : ApiController
     /// <summary>Reloj inyectable para los tests de la caducidad absoluta (#427).</summary>
     internal Func<DateTime> AhoraUtc = () => DateTime.UtcNow;
 
+    private IServicioAccesoApp _servicioAccesoApp;
+
+    /// <summary>
+    /// App de clientes (09/12/26): el correo solo, el pase de acceso y la ayuda para entrar. Propiedad y no parámetro del constructor para no
+    /// tocar la inyección (un segundo constructor confunde a la DI); sustituible en los tests.
+    /// </summary>
+    internal IServicioAccesoApp ServicioAccesoApp
+    {
+        get => _servicioAccesoApp ?? (_servicioAccesoApp = new ServicioAccesoApp(new RepositorioAccesoApp(), _gestorClientes, _servicioCorreo));
+        set => _servicioAccesoApp = value;
+    }
+
+    /// <summary>La IP de quien llama (sustituible en los tests).</summary>
+    internal Func<string> IpCliente;
+
+    private string Ip() => IpCliente != null ? IpCliente() : LimitesAccesoApp.Ip(Request);
+
+    private IHttpActionResult DemasiadasPeticiones()
+        => Content((HttpStatusCode)429, new { Codigo = LimitesAccesoApp.CODIGO_DEMASIADAS, Message = LimitesAccesoApp.MENSAJE_DEMASIADAS });
+
+    /// <summary>
+    /// Pide el código de 6 cifras. App de clientes (09/12/26): el NIF pasa a ser OPCIONAL. Con el correo solo: si sus fichas vivas llevan a
+    /// un único NIF, se manda el código (200 {tokenForValidation}); si llevan a varios, 409 {Codigo: "NIF_NECESARIO"}; si a ninguno, 401.
+    /// Con tope: 5 por correo y hora y 30 por IP y hora (429 {Codigo: "DEMASIADAS_PETICIONES"}).
+    /// </summary>
     [HttpPost]
     [Route("api/auth/request-code")]
     public async Task<IHttpActionResult> RequestCodeAsync(ClientValidationRequest request)
     {
-        string email = request.Email;
-        string nif = request.NIF;
+        string email = request?.Email?.Trim();
+        string nif = request?.NIF?.Trim();
 
-        if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(nif))
+        if (string.IsNullOrEmpty(email))
         {
-            return BadRequest("Email y NIF requeridos.");
+            return BadRequest("Escriba su correo electrónico.");
         }
 
-        // Validar si existe el cliente en la BBDD
+        if (!LimitesAccesoApp.CodigoPorIp.Permitir(Ip() ?? "(sin IP)") || !LimitesAccesoApp.CodigoPorEmail.Permitir(email))
+        {
+            return DemasiadasPeticiones();
+        }
+
+        if (string.IsNullOrEmpty(nif))
+        {
+            ResolucionNifPorEmail resolucion = await ServicioAccesoApp.ResolverNifPorEmail(email);
+            if (resolucion.Estado == EstadoNifPorEmail.Varios)
+            {
+                return Content(HttpStatusCode.Conflict, new { Codigo = ReglaNifPorEmail.CODIGO_NIF_NECESARIO, Message = ReglaNifPorEmail.MENSAJE_NIF_NECESARIO });
+            }
+            if (resolucion.Estado != EstadoNifPorEmail.Unico)
+            {
+                return Unauthorized();
+            }
+            nif = resolucion.Nif;
+        }
+
+        // Validar si existe el cliente en la BBDD (con el NIF escrito o con el de su ficha: la misma búsqueda del inicio de sesión)
         string cliente = await BuscarCliente(email, nif);
         if (string.IsNullOrEmpty(cliente))
         {
@@ -101,23 +146,14 @@ public class AuthController : ApiController
         cache.Set(tokenForValidation, datos, DateTimeOffset.UtcNow.AddMinutes(10));
 
 
-        string mensajeHtml = $@"
-                    <html>
-                        <body>
-                            <h2>Tu código de verificación</h2>
-                            <p>Usa el siguiente código para acceder a tu cuenta:</p>
-                            <h1>{codigo}</h1>
-                            <p>Si no solicitaste este código, ignora este mensaje.</p>
-                        </body>
-                    </html>
-                ";
-
-        // Enviar correo
+        // Enviar correo (app de clientes, 09/12/26: de usted y con el código en el asunto, que se ve sin abrirlo)
         MailMessage mail = new MailMessage(Constantes.Correos.TIENDA_ONLINE, email)
         {
-            Subject = "Tu código de validación",
-            Body = mensajeHtml,
-            IsBodyHtml = true
+            Subject = AsuntoCorreoCodigo(codigo),
+            Body = CuerpoCorreoCodigo(codigo),
+            IsBodyHtml = true,
+            BodyEncoding = Encoding.UTF8,
+            SubjectEncoding = Encoding.UTF8
         };
 
         bool enviado = _servicioCorreo.EnviarCorreoSMTP(mail);
@@ -133,6 +169,19 @@ public class AuthController : ApiController
         });
     }
 
+    internal static string AsuntoCorreoCodigo(string codigo) => $"{codigo} es su código de Nueva Visión";
+
+    internal static string CuerpoCorreoCodigo(string codigo) => $@"<html>
+<body style=""font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:22px;"">
+<p>Estimado cliente:</p>
+<p>Este es su código para entrar en la app de Nueva Visión:</p>
+<p style=""font-size:28px;line-height:36px;font-weight:bold;letter-spacing:4px;margin:16px 0;"">{codigo}</p>
+<p>Escríbalo en la app. Caduca en {ExpirationMinutes} minutos.</p>
+<p>Si no lo ha pedido usted, no tiene que hacer nada: sin el código nadie puede entrar.</p>
+<p>Un saludo,<br>Nueva Visión</p>
+</body>
+</html>";
+
     [HttpPost]
     [Route("api/auth/validate-code")]
     public async Task<IHttpActionResult> ValidateCodeAsync([FromBody] CodigoValidacionModel model)
@@ -142,6 +191,11 @@ public class AuthController : ApiController
             string.IsNullOrWhiteSpace(model.Codigo))
         {
             return BadRequest("Faltan datos obligatorios.");
+        }
+
+        if (!LimitesAccesoApp.ValidarPorIp.Permitir(Ip() ?? "(sin IP)"))
+        {
+            return DemasiadasPeticiones();
         }
 
         // Buscamos por clave el token recibido
@@ -154,9 +208,15 @@ public class AuthController : ApiController
         // NestoAPI#428 (punto 5): el codigo se compara en TIEMPO CONSTANTE. Con Equals, el tiempo
         // de respuesta delata cuantos digitos se han acertado, y adivinarlo pasa de 900.000
         // intentos a unas decenas. El email no es un secreto y se compara normal.
-        if (!entry.Email.Equals(model.Email, StringComparison.OrdinalIgnoreCase) ||
-            !ComparacionSegura.SonIguales(entry.Codigo, model.Codigo))
+        if (!entry.Email.Equals(model.Email?.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            !ComparacionSegura.SonIguales(entry.Codigo, model.Codigo?.Trim()))
         {
+            // App de clientes (09/12/26): a los 5 fallos el código cae (hay que pedir otro): con el correo solo, probar códigos a ciegas
+            // sería más fácil
+            if (System.Threading.Interlocked.Increment(ref entry.Fallos) >= LimitesAccesoApp.FALLOS_POR_CODIGO)
+            {
+                _ = cache.Remove(model.Token);
+            }
             return Unauthorized(); // Datos incorrectos
         }
 
@@ -172,13 +232,64 @@ public class AuthController : ApiController
         }
 
         // Crear claims del usuario (login nuevo: aquí empieza a contar la caducidad absoluta, #427)
-        string tokenJwt = await CrearJWTAsync(model.Email, nif, cliente, AhoraUtc());
+        string tokenJwt = await CrearJWTAsync(entry.Email, nif, cliente, AhoraUtc());
 
+        // App de clientes (09/12/26): «nif» aditivo; con el correo solo es el de la ficha resuelta al pedir el código
         return Ok(new
         {
-            token = tokenJwt
+            token = tokenJwt,
+            nif
         });
     }
+
+    /// <summary>
+    /// App de clientes (09/12/26): entrar con el PASE de un enlace de correo (el referrer de Google Play, nv_pase). Anónimo. 200 {token, email,
+    /// nif} con el MISMO JWT que validate-code; 401 {Codigo: PASE_NO_VALIDO | PASE_CADUCADO | PASE_USADO}. Un solo uso; la ficha tiene que
+    /// seguir viva con ese correo y ese NIF; al cliente le llega un aviso de que se ha entrado con su enlace. Tope de 10 por IP y hora (429).
+    /// Con el interruptor Clientes.PasesAccesoApp a «0» o sin la tabla, siempre PASE_NO_VALIDO.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost]
+    [Route("api/auth/pase")]
+    public async Task<IHttpActionResult> CanjearPaseAsync([FromBody] PaseAccesoRequest request)
+    {
+        string ip = Ip();
+        if (!LimitesAccesoApp.PasePorIp.Permitir(ip ?? "(sin IP)"))
+        {
+            return DemasiadasPeticiones();
+        }
+        ResultadoCanjePase canje = await ServicioAccesoApp.CanjearPase(request?.Pase, ip);
+        if (canje.Estado != EstadoPase.Valido)
+        {
+            return Content(HttpStatusCode.Unauthorized, new { Codigo = ReglaPaseAccesoApp.Codigo(canje.Estado), Message = ReglaPaseAccesoApp.Mensaje(canje.Estado) });
+        }
+        string token = await CrearJWTAsync(canje.Email, canje.Nif, canje.Cliente, AhoraUtc());
+        return Ok(new
+        {
+            token,
+            email = canje.Email,
+            nif = canje.Nif
+        });
+    }
+
+    /// <summary>
+    /// App de clientes (09/12/26): «No consigo entrar». Anónimo y SIEMPRE 200 (no dice si el correo o el NIF existen). Si lo escrito lleva a una
+    /// ficha, avisa a su vendedor de qué dato no coincide; si no, a la dirección de ParametrosUsuario «(defecto)» Clientes.AyudaAccesoAppCorreo
+    /// (vacía = no se manda). El mismo aviso no se repite nunca (dbo.Modificaciones, Tabla AyudaAccesoApp). Tope de 5 por IP y hora.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost]
+    [Route("api/auth/ayuda-acceso")]
+    public async Task<IHttpActionResult> AyudaAccesoAsync([FromBody] SolicitudAyudaAccesoApp request)
+    {
+        if (LimitesAccesoApp.AyudaPorIp.Permitir(Ip() ?? "(sin IP)"))
+        {
+            await ServicioAccesoApp.AyudaAcceso(request);
+        }
+        return Ok(new { Message = MENSAJE_AYUDA_RECIBIDA });
+    }
+
+    internal const string MENSAJE_AYUDA_RECIBIDA = "Gracias. Hemos recibido su consulta y le ayudaremos a entrar lo antes posible.";
 
 
     [HttpPost]
@@ -677,6 +788,8 @@ public class AuthController : ApiController
 
     private class CodigoValidacionTemporal
     {
+        /// <summary>Intentos fallidos con este token (campo para Interlocked).</summary>
+        public int Fallos;
         public string Codigo { get; set; }
         public DateTime Expira { get; set; }
         public string Email { get; set; }
@@ -704,6 +817,12 @@ public class CodigoValidacionModel
     public string Email { get; set; }
     public string Token { get; set; }
     public string Codigo { get; set; }
+}
+
+/// <summary>App de clientes (09/12/26): POST api/auth/pase.</summary>
+public class PaseAccesoRequest
+{
+    public string Pase { get; set; }
 }
 
 public class PrestashopLoginRequest

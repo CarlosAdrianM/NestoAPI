@@ -381,3 +381,57 @@ a ningún cliente: no hay job, ni disparador, ni interruptor.
   (correo + NIF + código: se ha seguido la issue y la app); el enlace de iOS cuando TNV esté en la App Store; si se marca como tipo propio en
   las preferencias (#845); avisar a quien dio de alta si no puede entrar; texto y diseño con Marketing; cómo medirlo.
 - Tests: `CorreoBienvenidaClienteTests` (16).
+
+## Más clientes dentro de la app: el correo solo, el pase de acceso, la ayuda para entrar y el bloque único de los correos (09/12/26)
+
+Carlos lo aprobó el 09/12/26; la app (TNV) cambia contra este contrato en otra sesión. Código en `Infraestructure/Clientes/AccesoApp/`
+(`PaseAccesoApp`, `RepositorioAccesoApp`, `ServicioAccesoApp`, `BloqueAppCorreo`) y en `AuthController`. Tests: `AccesoAppTests.cs`.
+
+- **`POST api/auth/request-code` {Email, NIF}: el NIF es OPCIONAL.** Con el correo solo, `ReglaNifPorEmail` mira las fichas vivas (Estado >= 0)
+  con ese correo en una persona de contacto (SQL a mano, una consulta): un único NIF (normalizado como el inicio de sesión; las fichas sin NIF
+  no cuentan) → se manda el código y 200 {tokenForValidation}; varios → 409 {Codigo: "NIF_NECESARIO", Message}; ninguno → 401. Luego la MISMA
+  búsqueda de siempre (`BuscarClientePorEmailNif`) con el NIF de la ficha. Con NIF, como antes.
+- **Topes (antes no había ninguno; issue #50 de la app)**: `LimitesAccesoApp`, en memoria y por proceso, ventana deslizante de 1 hora:
+  request-code 5 por correo y 30 por IP; validate-code 60 por IP; pase 10 por IP; ayuda-acceso 5 por IP. Pasado el tope, 429 {Codigo:
+  "DEMASIADAS_PETICIONES"} (ayuda-acceso siempre 200). Además, cada código cae a los **5 fallos** (con el correo solo, probar códigos a ciegas
+  sería más fácil). La IP es la de `X-Forwarded-For` si viene (como `RastroLlamadasSinToken`): falsificable, por eso el tope que manda es el del correo.
+- **`POST api/auth/validate-code`** → {token, **nif**} (aditivo). Con el correo solo, el NIF es el de la ficha resuelta al pedir el código.
+- **Correo del código**: asunto «NNNNNN es su código de Nueva Visión», de usted, caduca en 10 minutos, «si no lo ha pedido usted, no tiene que
+  hacer nada»; remitente el de siempre (`Constantes.Correos.TIENDA_ONLINE`).
+- **Pase de acceso** (`PaseAccesoApp`): 32 caracteres base64url = 12 bytes aleatorios + los 12 primeros de HMAC-SHA256(secreto, aleatorios).
+  No lleva NADA del cliente. El secreto: `Auth:SecretoPaseApp` en secretos.config si está; si no, derivado de `as:AudienceSecret`
+  (HMAC con una etiqueta: otra clave, un pase nunca firma un JWT). Sin secreto, no hay pases. La firma se comprueba en tiempo constante
+  (`ComparacionSegura`) ANTES de tocar la BD. En `dbo.PasesAccesoApp` va la HUELLA (SHA-256 del aleatorio), nunca el pase, con cliente,
+  contacto, correo, NIF, origen (utm_source), creado, caduca (30 días), usado e IP. Un solo uso con `UPDATE … WHERE Usado IS NULL AND Caduca >= @ahora`
+  (de dos canjes a la vez gana uno).
+  - **`POST api/auth/pase` {Pase}**, anónimo: 200 {token, email, nif} con el mismo JWT que validate-code; 401 {Codigo: PASE_NO_VALIDO |
+    PASE_CADUCADO | PASE_USADO}. Antes de canjearlo, `BuscarClientePorEmailNif(correo, NIF)` tiene que dar EL MISMO cliente: la ficha sigue viva,
+    el correo sigue siendo de una persona de contacto suya y el NIF no ha cambiado. Al canjearlo, correo sobrio al cliente «Se ha iniciado
+    sesión en la app de Nueva Visión con su enlace… si no ha sido usted, avísenos» (los correos se reenvían, p. ej. a la gestoría).
+  - **Enlace**: `EnlacesTienda.GooglePlay(origen, pase)` → `…&referrer=utm_source%3D<origen>%26utm_medium%3Demail%26nv_pase%3D<pase>`; sin pase,
+    idéntico a antes (tests de #706 intactos). Solo funciona al INSTALAR desde Google Play (es el referrer de instalación).
+  - **Cuándo lleva pase un correo** (`ReglaBloqueApp.PuedeLlevarPase`): no es el del pedido (interno), los pases están encendidos, el «Para» es
+    UNA sola dirección y esa dirección es de una persona de contacto de una ficha viva del cliente. Los que manda una persona a mano (facturas
+    a mano desde la ficha, que pueden ir a la gestoría) van sin pase. Las copias internas (BCC de facturas a Carlos y Laura, CC de Administración
+    en el pago denegado) SÍ ven el pase: decisión a revisar si molesta (un pase gastado por error solo obliga al cliente a entrar con su correo).
+  - Interruptor `Clientes.PasesAccesoApp` (ParametrosUsuario «(defecto)», empresa 1): sin fila = encendido, «0» = los enlaces salen sin pase y
+    no se canjea ninguno (caché de 5 min). Sin la tabla (`Scripts/AppClientes_PasesAccesoApp.sql`), todo como antes: enlaces sin pase y PASE_NO_VALIDO.
+- **`POST api/auth/ayuda-acceso` {Email, NIF, Telefono, Nombre}**, anónimo y SIEMPRE 200. `ReglaAyudaAccesoApp.Diagnosticar`: si el correo o el
+  NIF llevan a una ficha viva, aviso en texto plano a su vendedor (`Vendedores.Mail`) con lo que escribió y QUÉ dato no coincide (el NIF no es
+  el de la ficha, el correo no está en sus personas de contacto —con los que sí están—, o todo casa y será el código); si no, a la dirección de
+  `Clientes.AyudaAccesoAppCorreo` («(defecto)», vacía = no se manda; el script la crea vacía). Responder-a, el cliente. El mismo aviso
+  (cliente + correo + NIF + teléfono) no se repite NUNCA: `dbo.Modificaciones`, Tabla `AyudaAccesoApp`, se apunta solo si el correo sale.
+- **Bloque único de la app en los correos** (`BloqueAppCorreo.Html(correo, empresa, cliente, para)`, plantilla pura `PlantillaBloqueApp`):
+  sale solo si el cliente NO tiene la app (DispositivosNotificaciones activo de NestoTiendas, como `RepositorioPagoAPlazos`; misma consulta
+  que lee la ficha del correo de destino), va tras el contenido y ANTES de la firma, dice una ventaja concreta de ese correo, una línea de cómo
+  se entra («con este enlace entra directamente, sin contraseña…» con pase, «con su correo» sin él), Google Play con el pase y la UTM de
+  siempre, «Disponible para móviles Android» y el enlace en texto por si Outlook bloquea la imagen. Nunca lanza: si falla la BD, el bloque de
+  siempre sin pase. Sustituye a los sueltos de: entrega a la agencia (con el último videoprotocolo dentro; ahora antes de la firma), vídeos
+  post-compra, facturas del día y del trimestre (`FacturaCorreo.Cliente` nuevo), domiciliación, enlace de pago y pago denegado (fila antes del
+  pie; se quita el distintivo del pie). Se AÑADE al correo del pedido (`GestorPresupuestos.GenerarTablaHTML`, UTM `correo_pedido`): es interno
+  (vendedor y copias), así que nunca lleva pase y la ventaja habla «del cliente», para reenviárselo.
+- **Correo de bienvenida (#911)**: `DatosCorreoBienvenida.Pase`; con pase, «Cómo entrar» dice que el enlace le deja dentro sin contraseña (y
+  el código por correo si ya tenía la app o caducó); sin pase, entra con su correo y el NIF solo si su correo está en varias fichas. La vista
+  previa y el ensayo (los ve la casa) llevan un pase de MUESTRA que no deja entrar (`PASE_DE_MUESTRA`, aviso en el ensayo); el envío de verdad,
+  cuando exista, creará uno con `BloqueAppCorreo.Servicio.CrearPase`.
+- WhatsApp de documentos y PDF del 347: sin tocar.

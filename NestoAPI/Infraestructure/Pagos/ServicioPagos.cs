@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure.Contabilidad;
+using NestoAPI.Infraestructure.Clientes.AccesoApp;
 using NestoAPI.Infraestructure.Notificaciones;
 using NestoAPI.Models;
 using NestoAPI.Models.Pagos;
@@ -2320,9 +2321,16 @@ namespace NestoAPI.Infraestructure.Pagos
         // NestoAPI#706: Google Play con el referrer de instalación de cada correo
         internal const string UTM_SOURCE_CORREO_PRECOBRO = "correo_precobro";
         internal const string UTM_SOURCE_CORREO_PAGO_DENEGADO = "correo_pago_denegado";
-        private static readonly string URL_GOOGLE_PLAY_PRECOBRO = EnlacesTienda.GooglePlay(UTM_SOURCE_CORREO_PRECOBRO);
-        private static readonly string URL_GOOGLE_PLAY_PAGO_DENEGADO = EnlacesTienda.GooglePlay(UTM_SOURCE_CORREO_PAGO_DENEGADO);
-        private const string URL_BADGE_GOOGLE_PLAY = "https://upload.wikimedia.org/wikipedia/commons/7/78/Google_Play_Store_badge_EN.svg";
+
+        /// <summary>
+        /// App de clientes (09/12/26): el bloque único de la app (<see cref="BloqueAppCorreo"/>) como fila de la tarjeta del correo, tras el
+        /// contenido y antes del pie (antes, el distintivo suelto en el pie). Vacía si el cliente ya tiene la app.
+        /// </summary>
+        internal static string FilaBloqueApp(CorreoConBloqueApp correo, PagoTPV pago)
+        {
+            string bloque = BloqueAppCorreo.Html(correo, pago?.Empresa, pago?.Cliente, pago?.Correo);
+            return string.IsNullOrEmpty(bloque) ? string.Empty : "<tr><td style='padding:0 35px 10px 35px'>" + bloque + "</td></tr>";
+        }
 
         /// <summary>
         /// Envía correo al cliente con el enlace de pago generado.
@@ -2366,6 +2374,7 @@ namespace NestoAPI.Infraestructure.Pagos
                     </table>"
                     : $"<p style='font-size:24px;font-weight:bold;color:#6b3a5d;text-align:center;margin:20px 0'>{pago.Importe:N2} &euro;</p>";
 
+                string filaApp = FilaBloqueApp(CorreoConBloqueApp.EnlacePago, pago);
                 string html = $@"<!DOCTYPE html>
 <html>
 <head><meta charset='utf-8'></head>
@@ -2404,17 +2413,11 @@ namespace NestoAPI.Infraestructure.Pagos
                         </p>
                     </td>
                 </tr>
+                <!-- App de clientes (09/12/26): el bloque único de la app, tras el contenido y antes del pie -->
+                {filaApp}
                 <!-- Pie -->
                 <tr>
                     <td style='background:#f8f4f6;padding:20px 35px;border-top:1px solid #f0e8ec'>
-                        <p style='color:#888;font-size:12px;margin:0 0 8px 0;text-align:center'>
-                            &iquest;Lo sab&iacute;a? Puede pagar todas sus facturas de forma r&aacute;pida y c&oacute;moda desde nuestra app.
-                        </p>
-                        <p style='text-align:center;margin:0 0 16px 0'>
-                            <a href='{URL_GOOGLE_PLAY_PRECOBRO}' target='_blank' style='text-decoration:none'>
-                                <img src='{URL_BADGE_GOOGLE_PLAY}' alt='Disponible en Google Play' style='width:130px;height:auto;display:inline-block;border:0' />
-                            </a>
-                        </p>
                         <p style='color:#999;font-size:12px;margin:0;text-align:center'>
                             &iquest;Tiene alguna duda? Contacte con nosotros en
                             <a href='mailto:administracion@nuevavision.es' style='color:#8b5a6b'>administracion@nuevavision.es</a>
@@ -2992,6 +2995,7 @@ namespace NestoAPI.Infraestructure.Pagos
                     </table>"
                     : $"<p style='font-size:24px;font-weight:bold;color:#8b3a3a;text-align:center;margin:20px 0'>{pagoDenegado.Importe:N2} &euro;</p>";
 
+                string filaApp = FilaBloqueApp(CorreoConBloqueApp.PagoDenegado, pagoDenegado);
                 string html = $@"<!DOCTYPE html>
 <html>
 <head><meta charset='utf-8'></head>
@@ -3033,17 +3037,11 @@ namespace NestoAPI.Infraestructure.Pagos
                         </p>
                     </td>
                 </tr>
+                <!-- App de clientes (09/12/26): el bloque único de la app, tras el contenido y antes del pie -->
+                {filaApp}
                 <!-- Pie -->
                 <tr>
                     <td style='background:#fef5f5;padding:20px 35px;border-top:1px solid #f0e0e0'>
-                        <p style='color:#888;font-size:12px;margin:0 0 8px 0;text-align:center'>
-                            &iquest;Lo sab&iacute;a? Puede pagar todas sus facturas de forma r&aacute;pida y c&oacute;moda desde nuestra app.
-                        </p>
-                        <p style='text-align:center;margin:0 0 16px 0'>
-                            <a href='{URL_GOOGLE_PLAY_PAGO_DENEGADO}' target='_blank' style='text-decoration:none'>
-                                <img src='{URL_BADGE_GOOGLE_PLAY}' alt='Disponible en Google Play' style='width:130px;height:auto;display:inline-block;border:0' />
-                            </a>
-                        </p>
                         <p style='color:#999;font-size:12px;margin:0;text-align:center'>
                             &iquest;Tiene alguna duda? Contacte con nosotros en
                             <a href='mailto:administracion@nuevavision.es' style='color:#8b5a6b'>administracion@nuevavision.es</a>

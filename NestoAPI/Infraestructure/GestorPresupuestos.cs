@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure.Vendedores;
+using NestoAPI.Infraestructure.Clientes.AccesoApp;
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosVenta;
 using System;
@@ -1156,6 +1157,10 @@ namespace NestoAPI.Infraestructure
                 _ = s.AppendLine("</tbody>");
                 _ = s.AppendLine("</table>");
             }
+
+            // App de clientes (09/12/26): el bloque único de la app, si el cliente aún no la tiene, para que el vendedor se lo pueda
+            // reenviar. El correo es INTERNO: nunca lleva pase (ni se mira a quién va).
+            _ = s.AppendLine(BloqueAppCorreo.Html(CorreoConBloqueApp.Pedido, pedido.empresa, pedido.cliente, null, permitirPase: false));
 
             return (s, faltaFoto);
         }
