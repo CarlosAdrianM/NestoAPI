@@ -607,3 +607,47 @@ con todos los textos; el pintor puro `PintorCorreoResumenSemanal.Pintar`; `Servi
   Destinatario, YaEnviadoEl, Asunto, Html, Mensaje} (dice a quién saldría y si ya se mandó). `ensayo=false` lo manda SOLO al configurado (la petición no
   admite otro): 200 Enviado; 409 si ya se mandó esa semana o no hay destinatario; 503 si no se puede comprobar o el SMTP no lo acepta. Es el mismo camino
   que el job (sin el aplazamiento).
+
+## Notas en español y KPI de códigos de barras (09/12/26)
+- **Notas en español** (Carlos 09/12/26): de cara al usuario las notas son **Mal, Regular, Bien, Excelente**. Los valores internos NO cambian:
+  `NotaKpi` (POOR…FANTASTIC), las columnas `CortePoorFair`/`CorteFairGood`/`CorteGoodFantastic` y el cuerpo del PUT de umbrales siguen igual, y
+  `Nota`/`NotaProvisional` siguen viajando con la clave (Nesto elige el color con ella). Contrato ADITIVO: `NotaTexto` en `NotaSemanaDTO`,
+  `SemanaKpiDTO` y `ValorTableroDTO`; `NotaProvisionalTexto` en `SemanaProvisionalDTO`, `ValorEnCursoDTO` y `ValorTableroDTO`; `Mal`/`Regular`/
+  `Bien`/`Excelente` en `DistribucionNotasDTO` (además de POOR…). Todo sale de `ReglaNotaKpi.Texto`. Los 400 de los cortes: «Mal/Regular ≤
+  Regular/Bien ≤ Bien/Excelente» (≥ con «menos es mejor»). Correo semanal: la nota en español y la tira **«M R B ★»** con su leyenda (mismos colores).
+  Nesto traduce la clave en local (`ReglasTableroKpi.TextoDeNota`): funciona con cualquier versión de la API.
+- **Umbrales aprobados por Carlos el 09/12/26** (se guardan por `PUT api/Calidad/Tablero/Umbrales` tras publicar; cortes Mal/Regular, Regular/Bien,
+  Bien/Excelente): Pedido perfecto 75 / 85 / 95 (Empresa y Vendedor); Entregas incompletas 3 / 2 / 0,5 (Empresa y Vendedor); Pérdida desconocida
+  300 / 100 / 30; Diferencias de inventario 500 / 150 / 50; Diferencias de reposición 100 / 10 / 0 (Almacén). Sin nota a propósito: Bultos de menos
+  del reparto, Reenviado sin coste y los tres de códigos de barras.
+- **KPI de códigos de barras** (Carlos 09/12/26: «motivar a quien usa Ariadna a poner los códigos que faltan —unos 2.400 productos sin código— sin que
+  los metan sin control»). `Tablero/KpisCodigosBarras.cs`; fuente `FuentesKpiSql.CodigosBarrasAnadidos` (una consulta con NOLOCK a
+  `dbo.ProductosCodigosBarras`, `Origen = 'Almacen'`, Fecha en la semana). Dueños: **Preparador** (el usuario de Ariadna, sin dominio y en mayúsculas,
+  `ReglaCodigosBarrasKpi.Persona`; lo ve en «Mios» quien es de Almacén o Tiendas) y **Empresa**. Sin script: Preparador ya estaba en los CHECK.
+  Se excluyen los usuarios del sistema (`USUARIOS_SISTEMA`: NestoAPI#605, sa, RDS2016$, Sync stocks nocturno…; y cualquier cuenta de máquina `…$`,
+  con `#` o «Sync …»). Interno = `CodigoBarrasInterno.EsInterno` (EAN-13 del 29); el resto, de fabricante.
+  - `CodigosBarrasFabricante` y `CodigosBarrasInternos` (Unidades, más es mejor, sin maduración: valor en curso): añadidos esa semana que SIGUEN
+    ACTIVOS y son válidos. Dos KPI y no uno con desglose porque el tablero guarda UN valor por KPI y dueño, y cada cifra necesita su tendencia, su
+    mediana del resto y sus umbrales; el Detalle de cada uno dice cuántos hubo del otro y cuántos ya no cuentan. El job recalcula las 8 últimas
+    semanas: un código que se da de baja después deja de contar.
+  - `CodigosBarrasProblemas` (Porcentaje, menos es mejor, **madura 28 días**: un código mal puesto se descubre al leerlo en pickings y
+    recepciones): de lo añadido esa semana, cuántos están de baja o cambiados (Activo = 0: «Dar de baja» o el cambio del código de la ficha, que da
+    de baja el anterior por el trigger) o no son válidos (`ValidadorGtin.MotivoNoValido`, la regla del informe semanal «informe-codigos-barras»:
+    dígito de control, longitud, letras). Los **compartidos** con otro producto NO cuentan. Como el pedido perfecto, una baja después de cerrar
+    puede mover una semana mientras esté entre las 8 que recalcula el job. Lo que borra la limpieza de #776 (`Issue776_LimpiarCodigosBarras.ps1`)
+    desaparece y no cuenta.
+  - **«Dar de baja» ya no pisa Usuario y Fecha** (09/12/26): antes ponía a quien daba de baja, y el problema se le imputaba a él. Ahora la fila
+    conserva el alta y la baja va a `dbo.Modificaciones` (Tabla `CodigoBarrasBaja`: Anterior = el alta, Nuevo = `DadoDeBajaPor` y Fecha, mismo
+    SaveChanges; `IRepositorioCodigosBarras.ApuntarBaja`). Por eso las filas de baja con Fecha anterior al 09/12/26 (`CORTE_BAJAS_CON_AUTOR`) no
+    cuentan para nadie (no se sabe quién las añadió). Volver a activar un código sí lo pone a nombre de quien lo reactiva (es un alta).
+- **Propuesta para «lectura de producto equivocado»** (elegida por Carlos, SIN implementar): la API ya se entera. Desde Ariadna#43, cuando lo leído
+  casa con otro producto de la lista («No coincide: ha leído X y toca Y») o con ninguno, Ariadna llama en segundo plano a
+  `POST api/Almacen/Lecturas/NoCasadas` (`LecturasAlmacenController`, `LecturasAlmacen.cs`) → `dbo.LecturasNoCasadasAlmacen` con Codigo leído,
+  ProductoEsperado, ProductoLeido, Pantalla, origen, Usuario y fecha (recorrido, packing, enviar reposición, recibir, ubicar); ya se usa como
+  indicador `LecturaNoCasada` de Almacén por preparador. Lo que falta es imputárselo a QUIEN AÑADIÓ el código: con `ProductoLeido` + `Codigo`
+  se busca la fila de `ProductosCodigosBarras` (Producto = ProductoLeido, Codigo) y su Usuario (desde el 09/12/26, también si se dio de baja).
+  Propuesta: un cuarto KPI `CodigosBarrasLeidosEquivocados` (o sumarlo como tercera causa de `CodigosBarrasProblemas`) que cuente los códigos
+  añadidos que tienen alguna lectura no casada en la que ProductoLeido ≠ ProductoEsperado y que después se confirma como error (el mismo código
+  dado de baja o con aviso de Compras), para no castigar el caso normal de un mozo que coge el producto que no era (ahí el código está bien). Sin
+  cambiar Ariadna; si se quiere más precisión, que Ariadna mande el Id de la fila casada o que la pantalla pregunte «¿el código está mal?» y lo
+  mande como señal nueva (`TiposEventoCalidad.CodigoBarrasEquivocado`). Límite: el apunte de Ariadna no tiene cola (sin red, se pierde).
