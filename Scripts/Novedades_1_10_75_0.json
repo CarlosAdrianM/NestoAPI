@@ -1,0 +1,41 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-09",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Eventos: pestañas «En curso» y «Pasados»",
+      "Descripcion": "La pantalla de eventos separa ahora los eventos en dos pestañas: «En curso», con los que están por celebrarse o abiertos, y «Pasados», con los que ya han terminado. Así la lista de trabajo queda corta y los antiguos siguen a mano para consultarlos.",
+      "SugerenciaId": 1617
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Proyectos: imputar el coste de la profesora en nómina a un curso subvencionado",
+      "Descripcion": "En la pestaña «Proyectos», los cursos subvencionados abiertos tienen un botón nuevo, «Imputar el coste de la profesora…». Con la profesora, el mes y las horas de curso, Nesto calcula el coste por hora con los datos de la nómina de ese mes y lo reparte en los apuntes de sueldo, prorrata y Seguridad Social. Primero enseña lo que haría y no imputa nada hasta que se confirma.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Tablero de KPI: las notas, en español",
+      "Descripcion": "Las notas del tablero salen ahora como Mal, Regular, Bien y Excelente en la tabla, en la evolución y en el gráfico. Además hay tres indicadores nuevos de códigos de barras por usuario de Ariadna: los añadidos del fabricante, los internos y los que han dado problemas."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Promesa en riesgo: un pedido pagado y en preparación ya no pide nada",
+      "Descripcion": "El aviso «Es de prepago: compruebe que está pagado» sale solo si lo cobrado no cubre lo pendiente del pedido; si ya está pagado, lo dice con su fecha. Y un pedido que ya está entero en el picking deja de avisarse.",
+      "Perfiles": [ "Vendedores", "Tiendas" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Diferencias de reposición: mensaje claro cuando el origen no tiene stock",
+      "Descripcion": "Al resolver una diferencia como «Comprobada, cuadra», si en el almacén de origen no hay stock del producto para descontarlo, Nesto lo explica y propone qué hacer: si la unidad no salió de allí, elegir «Sobraba (alta por inventario)». Antes salía un error de stock negativo que no decía nada.",
+      "Perfiles": [ "Almacén", "Tiendas" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Pedidos de la tienda online: el 10 % del cupón de cumpleaños se acepta solo",
+      "Descripcion": "Los pedidos de la web con el cupón «Cumpleaños» (10 %) ya no se quedan pendientes de autorización por el descuento, igual que pasaba ya con el 5 % y el 15 %.",
+      "Perfiles": [ "Vendedores", "Administración" ]
+    }
+  ]
+}
