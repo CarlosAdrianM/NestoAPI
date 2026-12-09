@@ -1,0 +1,154 @@
+# Club de clientas Oro y Platino (épica NestoAPI#918)
+
+Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.md`). Decisiones de Carlos del 09/12/26 (reunión con Ignacio y
+Eloísa del 30/11 y wizard del 09/12). Documento de referencia para el equipo: https://claude.ai/artifact/GdxzwdNdqswNJh7eMDgrnC. En vigor el
+01/01/2027. Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
+
+## Reglas (decididas; no se cambian sin Carlos)
+- Niveles Platino y Oro. Mínimos 5.000 € y 2.500 € de COMPRAS (base imponible) en los ÚLTIMOS 12 MESES. Cuenta todo lo facturado menos los
+  aparatos, restando abonos y rectificativas; todos los canales (vendedor, tienda online, tiendas, cursos).
+- Suma TODA la clienta: todos los contactos del cliente y sus fichas equivalentes (#876). El nivel vale para todos sus contactos y fichas.
+- NINGÚN cambio de nivel es automático: el sistema PROPONE; entrar, subir, bajar y salir necesitan el visto bueno EXPRESO de Alberto (clientas
+  de vendedores de calle) o de Manuel (clientas de vendedor telefónico, «estado 9»).
+- Se sube cada trimestre (revisión la primera noche de enero, abril, julio y octubre); se baja solo al cierre del año (la de enero). Salida
+  propuesta por debajo del 85 % del mínimo (4.250 / 2.125 €); entre el 85 % y el mínimo, «zona de aviso», no se propone bajar. Una Platino por
+  debajo de 4.250 se propone a Oro; si tampoco llega a 2.125, salida.
+- Excepciones (clienta que no llega): las aprueba quien aprueba su grupo, con motivo escrito obligatorio y tope del 10 % de los miembros de
+  cada nivel. Queda quién, cuándo y por qué.
+- Impagos: uno sin liquidar más de 30 días = beneficios SUSPENDIDOS hasta que pague, sin perder el nivel (estado del momento, no un cambio
+  de nivel); 6 o más en 24 meses = se propone la salida. Un impagado suelto liquidado no cuenta.
+- «Cerca de Oro»: no miembro desde 2.000 € sin llegar a 2.500.
+- Niveles públicos sin difusión: solo por el vendedor o la app.
+
+## Corte 1: la base (NestoAPI#918, 09/12/26) — apagado y sin efectos
+Código en `Infraestructure/Club/` y `Controllers/ClubController.cs`; tests en `NestoAPI.Tests/Infrastructure/Club/ClubTests.cs`.
+
+### Interruptor, fecha y parámetros (ParametrosUsuario «(defecto)», empresa 1; sin fila = valor por defecto)
+| Clave | Por defecto | Qué |
+|---|---|---|
+| `Club.Activo` | apagado (solo «1» enciende) | El club entero: nivel vigente, job nocturno y avisos. |
+| `Club.FechaVigor` | 2027-01-01 (`yyyy-MM-dd` o `dd/MM/yyyy`) | Antes, nadie es miembro para el resto del código. |
+| `Club.MinimoPlatino` / `Club.MinimoOro` | 5000 / 2500 | Suben cada año con el IPC (Oro ≥ Platino → los dos por defecto). |
+| `Club.PorcentajeSalida` | 15 | Umbral de salida = mínimo × (100 − 15) %. |
+| `Club.CercaDeOro` | 2000 | |
+| `Club.TopeExcepciones` | 10 | % de los miembros de cada nivel, contando a la nueva. |
+| `Club.ImpagadosSalida` / `Club.MesesImpagados` | 6 / 24 | |
+| `Club.DiasSuspension` | 30 | Más de N días sin liquidar = suspendida. |
+| `Club.DiasAvisoImpagado` | 20 | Aviso al vendedor desde N días (siempre antes de la suspensión). |
+| `Club.AprobadoresCalle` / `Club.AprobadoresTelefono` | vacías = NADIE puede aprobar | Usuarios sin dominio, separados por comas (Alberto / Manuel). |
+Los lee `ParametrosClub.Desde` (una consulta `Clave LIKE 'Club.%'`; lo que no se entienda, por defecto).
+
+### Definiciones (de un solo sitio)
+- **Compras**: `SUM(LinPedidoVta.[Base Imponible])` de líneas de PRODUCTO (`TipoLinea = 1`) facturadas (`Estado >= 4`, por `[Fecha Factura]`
+  en [hoy − 12 meses, hoy)) en la empresa 1 y la espejo (3), sin el grupo de aparatos `Constantes.Productos.GRUPO_APARATOS` («APA», el mismo
+  que usan muestras, ruta propia y las encuestas). Abonos y rectificativas son líneas facturadas en negativo: restan solas. Las líneas de
+  portes y demás cuentas (TipoLinea 2) NO cuentan (decisión prudente: no son compras).
+- **Impagado**: apunte de `ExtractoCliente` TipoApunte 4, Importe > 0, concepto que no empieza por «Gastos Impagado» (el criterio del modelo
+  de impagados de remesas #896); en la empresa y la espejo. **Sin liquidar** = `ImportePdte <> 0`.
+- **Clientes fuera**: los ficticios de factura simplificada (`Constantes.ClientesEspeciales.EsClienteFacturaSimplificada`: tienda online, Amazon,
+  público final, materiales de cursos, pedido tienda) y El Edén (`ReglaExclusionClub`).
+- **La clienta y su titular** (`ReglaAgrupacionClub`, `ReglaTitularClub`): cada ficha (número de cliente, con todos sus contactos) se junta con
+  su grupo de equivalentes (`ReglaClientesEquivalentes.Grupo`, en los dos sentidos). Titular ESTABLE = la ficha del grupo que ya es miembro;
+  si ninguna, la de número más bajo (la más antigua: las fichas nuevas de un cambio fiscal o un duplicado nacen con número mayor). Nombre,
+  vendedor y aprobador salen de la ficha «representante»: la viva (contacto principal con estado ≥ 0) donde más compra.
+- **«Estado 9»** = `Vendedores.Estado = 9` (`Constantes.Vendedores.ESTADO_VENDEDOR_TELEFONICO`, la venta por teléfono; NO el estado 9 del
+  contacto, «En vías de recuperación»). Aprobador (`ReglaAprobadorClub`): vendedor de la ficha representante con estado 9 → `Telefono`
+  (Manuel); cualquier otro → `Calle` (Alberto). Quiénes son, por dato (`Club.Aprobadores…`).
+- **Jefe de ventas**: como en los avisos de promesa en riesgo: `IServicioVendedoresVisibles` (Dirección todo; el resto, el suyo y su equipo de
+  `EquiposVenta`) y `VendedoresEquipoString` cuando se pide un vendedor concreto.
+
+### Tablas (fuera del EDMX; `Scripts/Issue918_ClubOroPlatino.sql`, idempotente, como sa; sin lanzar)
+`dbo.ClubMiembros` (PK Empresa+Cliente titular; Nivel, Desde, AprobadoPor, Excepcion + MotivoExcepcion, PropuestaId), `dbo.ClubHistorial`
+(cada cambio: antes, después, tipo Alta/Subida/Bajada/Salida/Excepcion/Mantenida, quién, cuándo, motivo, compras), `dbo.ClubPropuestas`
+(Tipo, Causa Compras/Impagados, niveles, revisión y periodo, cifras, vendedor, Aprobador, Estado Pendiente/Aprobada/Rechazada/Caducada,
+quién y cuándo la resolvió, motivo), `dbo.ClubFotos` + `dbo.ClubFotosClientas` (una foto por cálculo con las cifras de cada clienta; se
+guardan las 14 últimas). Cada cambio del registro deja además una fila en `dbo.Modificaciones` (Tabla `ClubMiembros`) y cada revisión otra
+(Tabla `ClubRevision`, Anterior «Revisión yyyy-MM»: así el job no la repite). Sin las tablas: nadie es miembro, los listados lo avisan, el
+visto bueno da 503 y el job no hace nada.
+
+### EL punto de consulta para los demás cortes
+`IServicioClub.NivelVigente(empresa, cliente)` (`ServicioClub`) → `NivelVigenteClub` {Nivel (Ninguno/Oro/Platino), Suspendido, Motivo de
+usted, Titular, ConBeneficios}. Cualquier ficha equivalente o contacto vale. Club apagado o antes de `Club.FechaVigor`: siempre Ninguno.
+Caché de 5 min (parámetros, miembros y el mapa ficha → titular de la última foto) y 10 min la suspensión, que se lee AL MOMENTO
+(`SQL_IMPAGADO_SIN_LIQUIDAR`: el impagado sin liquidar más antiguo de TODAS sus fichas, por el índice de cliente del extracto, sin límite de
+antigüedad). NUNCA lanza: si algo falla, «no es miembro» y ELMAH como mucho cada 10 min. `ServicioClub.Invalidar()` tras cada cambio.
+Una ficha enlazada como equivalente después de la última foto entra en el mapa con la foto de la noche siguiente.
+
+### Cálculo nocturno y revisión
+- Job `club-calculo` (todas las noches a las 3:35, cola «indicadores»): con `Club.Activo` distinto de «1» NO hace nada (ni la consulta).
+  Encendido: la foto y, la primera noche de enero (cierre del año), abril, julio y octubre con el club en vigor y sin rastro de esa revisión,
+  la revisión.
+- LA CONSULTA PESADA (`RepositorioClubSql.SQL_CIFRAS`, un lote, READ UNCOMMITTED + NOLOCK, timeout 15 min): tablas temporales con las
+  compras por ficha (LinPedidoVta por `[Fecha Factura]`), los impagados por ficha (ExtractoCliente por TipoApunte y Fecha) y las titulares del
+  club; después la ficha principal y su vendedor. Solo de noche o a petición fuera de horario. Medida en la medición nocturna («p» y «p1»).
+- LA REGLA (pura) `ReglaPropuestasClub.Proponer` y `Planificar`: 6+ impagados → salida del miembro (cualquier revisión; al no miembro, nada);
+  no miembro que llega → alta; miembro que llega al nivel superior → subida (cualquier revisión); SOLO en el cierre del año y solo a quien era
+  miembro antes del 1 de enero del año de la revisión (su «desde» nunca antes de `Club.FechaVigor`: la lista inicial de diciembre de 2026 no
+  se revisa en enero de 2027) → bajada o salida por debajo del umbral. Una pendiente igual sigue (no se duplica); una distinta o que ya no se
+  propone caduca, salvo una bajada o salida por compras en una revisión trimestral (espera al visto bueno).
+
+### Visto bueno, rechazo y excepciones (`ReglaVistoBuenoClub`)
+- Solo quien está en la lista del grupo de la clienta (`Club.AprobadoresCalle` o `Club.AprobadoresTelefono`). Dirección e Informática ven y
+  lanzan, pero NO aprueban salvo que estén en la lista (decisión prudente: «visto bueno expreso de Alberto o de Manuel»).
+- Aprobar aplica el cambio de la propuesta. Rechazar exige motivo; rechazar un alta o una subida no cambia nada; rechazar una bajada o salida
+  de quien NO llega al mínimo de su nivel la MANTIENE como excepción (tipo Mantenida, con el motivo y dentro del tope); si llega (salida por
+  impagos), solo se rechaza.
+- Excepción directa: cliente (cualquier ficha) con cifras en la última foto, nivel y motivo; 409 `NO_ES_EXCEPCION` si llega al mínimo (entrará
+  por la revisión), 409 `YA_ES` si ya lo es.
+- Todo en UNA transacción ADO (`RepositorioClubSql.AplicarCambio`) con `sp_getapplock` «ClubMiembros:{empresa}»: la propuesta tiene que seguir
+  pendiente (409 `YA_RESUELTA`), el registro como se propuso (409 `REGISTRO_CAMBIADO`) y el tope de excepciones se cuenta DENTRO (409
+  `TOPE_EXCEPCIONES` con «No se puede: el nivel Oro tendría 3 excepciones entre 21 miembros y el tope es el 10 % (2).»). El ensayo hace lo
+  mismo y deshace (rollback).
+
+### Endpoints (`ClubController`, `[Authorize]`)
+Quién ve: Dirección, Informática y quienes aprueban, todo (filtro `aprobador=Calle|Telefono`); un vendedor, sus clientas; un jefe de ventas,
+las de su equipo; con `vendedor=`, ese y su equipo (403 si no puede verlo). Antes de la vigencia, a los vendedores la lista de miembros les
+sale vacía. Clientes de la tienda (TNV, claim «cliente»): solo `GET api/Club/Clientes/{el suyo}`; lo demás, 403.
+- `GET api/Club/Miembros?empresa=1&aprobador=&vendedor=` → `ListadoMiembrosClubDTO` {FotoFecha, Vigente, MotivoNoVigente, mínimos, cuántos y
+  cuántas excepciones por nivel, Miembros [{Cliente, Fichas, Nombre, Vendedor, Aprobador, Nivel, Desde, AprobadoPor, Excepcion, Motivo,
+  Compras12Meses, Minimo, Porcentaje, Falta, PorcentajeFalta, UmbralSalida, ZonaAviso, BajoUmbralSalida, Impagados, ImpagadosSinLiquidar,
+  DiasImpagado, Suspendido, SiguienteNivel, FaltaParaSubir, SinFoto}], Aviso}.
+- `GET api/Club/Propuestas?empresa=1&aprobador=&vendedor=` → {Pendientes [PropuestaClubDTO con Texto de usted], Candidatas (no miembros que
+  ya llegan), CercaDeOro, Aviso}.
+- `POST api/Club/Propuestas/{id}/Aprobar?ensayo=false` y `POST api/Club/Propuestas/{id}/Rechazar?ensayo=false` {Motivo} →
+  `ResultadoCambioClubDTO` {Ensayo, Hecho, Codigo, Mensaje, Cliente, NivelAnterior, NivelNuevo, Excepcion}; 403 si no aprueba ese grupo,
+  404, 400 sin motivo, 409 (arriba), 503 sin tablas.
+- `POST api/Club/Excepciones?ensayo=true` {Empresa, Cliente, Nivel, Motivo} (ensayo por defecto).
+- `GET api/Club/Clientes/{cliente}?empresa=1` → `NivelClienteClubDTO` {Vigente, Nivel, Suspendido, Motivo, Titular, FotoFecha,
+  Compras12Meses, Minimo, FaltaParaMantener, PorcentajeFalta, ZonaAviso, SiguienteNivel, FaltaParaSubir, CercaDeOro, FaltaParaOro, Impagados,
+  ImpagadosSinLiquidar}. Antes de la vigencia o apagado: solo Vigente = false y el motivo (ni cifras ni «cerca de Oro»).
+- `GET api/Club/Vendedores/{vendedor}?empresa=1` → sus miembros con lo que le falta a cada uno (de lo que más a lo que menos); vacío sin vigencia.
+- `POST api/Club/Foto/Calcular?ahora=false` (Dirección/Informática; 202): por Hangfire (`ClubJobsService.CalcularFoto`); L-V de 8 a 20, a las
+  21:00 salvo `ahora=true`. Funciona con el club apagado (para preparar la lista inicial).
+- `POST api/Club/Revision?tipo=Trimestral|CierreAnio&ensayo=true` (Dirección/Informática): propuestas desde la última foto (409 si no hay o
+  tiene más de 3 días). Con `ensayo=false` guarda y deja el rastro «Revisión yyyy-MM».
+
+### Lista inicial (antes del 23/12/26)
+1. Carlos lanza `Scripts/Issue918_ClubOroPlatino.sql` y pone `Club.AprobadoresCalle` (Alberto) y `Club.AprobadoresTelefono` (Manuel).
+2. `POST api/Club/Foto/Calcular` (se hace a las 21:00) y, al día siguiente, `POST api/Club/Revision?tipo=Trimestral&ensayo=true` para ver la
+   lista; luego `ensayo=false`.
+3. Alberto y Manuel dan el visto bueno (corte 3: pantalla de Nesto; mientras, por la API). `Club.Activo = 1` cuando Carlos lo decida: nada se
+   ve antes del 01/01/2027.
+
+## Corte 4: avisos, parte de la API (NestoAPI#918, 09/12/26)
+- `Infraestructure/Club/AvisosClub.cs`. LA REGLA `ReglaAvisosClub` (pura) y `ServicioAvisosClub` (Calcular sin escribir / Enviar). Job
+  `club-avisos` laborables a las 9:10 (no en festivos de Algete). Todo APAGADO con `Club.Activo`; los de vendedores, además, solo con el club
+  en vigor.
+- Al vendedor (campana de Nesto de sus usuarios, `LectorComercialesPedido.LeerDeVendedor(...).UsuariosBuzon()`, y la push de NestoApp,
+  `EnviarAVendedor`):
+  - La lista de sus miembros por debajo del mínimo de su nivel, de lo que más le falta a lo que menos, con euros y % que le faltan (y si ya
+    está bajo el umbral de salida): el primer lunes de cada mes; todos los lunes en marzo, junio y septiembre; lunes y jueves en diciembre.
+    Rastro «Zona {vendedor} {día}».
+  - Impagado de un miembro sin liquidar desde hace `Club.DiasAvisoImpagado` días o más y aún sin suspender: una vez por impagado
+    («Impagado {cliente} {fecha}»).
+- A quien aprueba (campana de Nesto, usuarios de `Club.Aprobadores…`): las propuestas pendientes nuevas («Propuesta {id}») y las clientas que
+  han llegado a «cerca de Oro» (una vez por trimestre cada una, «CercaDeOro {cliente} {año}-T{n}»). Sin aprobador configurado: ELMAH y no se
+  apunta (se intenta otro día).
+- Sin repetir: claves en `dbo.Modificaciones` (Tabla `ClubAviso`), como el recordatorio de autorizaciones (Nesto#657). Un aviso que no llega
+  a nadie no se apunta.
+- `GET api/Club/Avisos?empresa=1` (Dirección/Informática): lo que mandaría hoy, sin mandar ni apuntar nada.
+- Pendiente (no hecho): correo (solo campana y push), y el lado de Nesto/NestoApp que abra la vista `ClubOroPlatino`.
+
+## Pendiente (otros cortes)
+2 portes (línea de condonación en `ReglaBasePortes` con `NivelVigente(...).ConBeneficios`), 3 Nesto (ficha y pantalla de aprobación), 5
+eventos, 6 cursos, 7 TNV, 8 indicadores, 9 febrero. Todos deben preguntar SOLO a `IServicioClub.NivelVigente`.
