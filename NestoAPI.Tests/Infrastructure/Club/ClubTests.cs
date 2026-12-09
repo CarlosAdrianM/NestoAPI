@@ -862,16 +862,52 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Assert.AreEqual("Platino", ReglaNivelClubTienda.Texto(NivelClub.Platino));
 
             var dto = new ClienteLoginDTO();
-            ReglaNivelClubTienda.Aplicar(dto, new NivelVigenteClub { Nivel = NivelClub.Platino, Suspendido = true });
+            ReglaNivelClubTienda.Aplicar(dto, new NivelVigenteClub { Nivel = NivelClub.Platino, Suspendido = true, Sabido = true });
             Assert.AreEqual("Platino", dto.nivelClub);
             Assert.IsTrue(dto.clubSuspendido);
 
             ReglaNivelClubTienda.Aplicar(dto, null);
-            Assert.AreEqual("", dto.nivelClub);
+            Assert.IsNull(dto.nivelClub, "null = no se sabe: la tienda no toca nada");
             Assert.IsFalse(dto.clubSuspendido);
 
-            ReglaNivelClubTienda.Aplicar(dto, new NivelVigenteClub { Nivel = NivelClub.Ninguno, Suspendido = true });
+            ReglaNivelClubTienda.Aplicar(dto, new NivelVigenteClub { Nivel = NivelClub.Ninguno, Suspendido = true, Sabido = true });
+            Assert.AreEqual("", dto.nivelClub, "\"\" solo cuando se sabe que no tiene nivel");
             Assert.IsFalse(dto.clubSuspendido, "sin nivel nunca sale suspendido");
+
+            ReglaNivelClubTienda.Aplicar(dto, NivelVigenteClub.Sin("apagado"));
+            Assert.IsNull(dto.nivelClub, "Ninguno sin saberlo = null");
+            Assert.IsFalse(dto.clubSuspendido);
+        }
+
+        [TestMethod]
+        public void NivelVigente_Sabido_SoloEnVigorConTablasYSinFallos()
+        {
+            var repo = new RepoFalso { Miembros = { Miembro("37283", NivelClub.Oro) } };
+            ServicioClub.Invalidar();
+            Assert.IsTrue(Servicio(repo).NivelVigente("1", "37283").Sabido, "miembro");
+            NivelVigenteClub noMiembro = Servicio(repo).NivelVigente("1", "15191");
+            Assert.AreEqual(NivelClub.Ninguno, noMiembro.Nivel);
+            Assert.IsTrue(noMiembro.Sabido, "no es miembro de verdad");
+
+            ServicioClub.Invalidar();
+            repo.Tablas = false;
+            NivelVigenteClub sinTablas = Servicio(repo).NivelVigente("1", "15191");
+            Assert.AreEqual(NivelClub.Ninguno, sinTablas.Nivel, "los demás consumidores, igual que siempre");
+            Assert.IsFalse(sinTablas.Sabido, "sin tablas");
+
+            ServicioClub.Invalidar();
+            repo.Tablas = true;
+            repo.Parametros["Club.Activo"] = "0";
+            Assert.IsFalse(Servicio(repo).NivelVigente("1", "37283").Sabido, "apagado");
+
+            ServicioClub.Invalidar();
+            repo.Parametros["Club.Activo"] = "1";
+            Assert.IsFalse(Servicio(repo, new DateTime(2026, 12, 31)).NivelVigente("1", "37283").Sabido, "antes de la entrada en vigor");
+
+            ServicioClub.Invalidar();
+            repo.LanzarAlLeerMiembros = true;
+            Assert.IsFalse(Servicio(repo).NivelVigente("1", "37283").Sabido, "la BD falla");
+            ServicioClub.Invalidar();
         }
 
         [TestMethod]
@@ -894,19 +930,25 @@ namespace NestoAPI.Tests.Infrastructure.Club
             {
                 Assert.AreEqual(p.GetValue(origen), p.GetValue(copia), p.Name);
             }
-            Assert.AreEqual("", copia.nivelClub);
+            Assert.IsNull(copia.nivelClub, "nace sin saberse");
             Assert.IsFalse(copia.clubSuspendido);
             Assert.IsNull(ClienteLoginDTO.Desde(null));
         }
 
         [TestMethod]
-        public void ClienteLoginDTO_SeSerializaConLosDosCamposSiempre_EnCamelCase()
+        public void ClienteLoginDTO_SeSerializaConLosDosCamposSiempre_EnCamelCase_NullExplicito()
         {
-            string json = Newtonsoft.Json.JsonConvert.SerializeObject(new ClienteLoginDTO(),
-                new Newtonsoft.Json.JsonSerializerSettings { NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore });
-
-            StringAssert.Contains(json, "\"nivelClub\":\"\"");
+            var ignorarNulos = new Newtonsoft.Json.JsonSerializerSettings { NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore };
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(new ClienteLoginDTO(), ignorarNulos);
+            StringAssert.Contains(json, "\"nivelClub\":null", "aunque el serializador omita los nulos");
             StringAssert.Contains(json, "\"clubSuspendido\":false");
+
+            string sinNivel = Newtonsoft.Json.JsonConvert.SerializeObject(new ClienteLoginDTO { nivelClub = "" }, ignorarNulos);
+            StringAssert.Contains(sinNivel, "\"nivelClub\":\"\"");
+
+            // El formateador JSON de Web API (WebApiConfig no toca NullValueHandling)
+            string api = Newtonsoft.Json.JsonConvert.SerializeObject(new ClienteLoginDTO(), new HttpConfiguration().Formatters.JsonFormatter.SerializerSettings);
+            StringAssert.Contains(api, "\"nivelClub\":null");
         }
 
         [TestMethod]
@@ -915,7 +957,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
             NestoAPI.Infraestructure.IGestorClientes gestor = A.Fake<NestoAPI.Infraestructure.IGestorClientes>();
             A.CallTo(() => gestor.BuscarClientePorEmailNif("ana@peluqueria.es", "B12345678"))
                 .Returns(new ClienteDTO { cliente = "15191", nombre = "Peluquería Ana", estado = 5, cifNif = "B12345678" });
-            var club = new ServicioClubFijo { Respuesta = () => new NivelVigenteClub { Nivel = NivelClub.Oro, Suspendido = true } };
+            var club = new ServicioClubFijo { Respuesta = () => new NivelVigenteClub { Nivel = NivelClub.Oro, Suspendido = true, Sabido = true } };
 
             var r = await ControladorLogin(gestor, club).GetClientePorEmailNif("ana@peluqueria.es", "B12345678") as OkNegotiatedContentResult<ClienteLoginDTO>;
 
@@ -935,9 +977,43 @@ namespace NestoAPI.Tests.Infrastructure.Club
 
             var r = await ControladorLogin(gestor, club).GetClientePorEmailNif("x@y.es", "1") as OkNegotiatedContentResult<ClienteLoginDTO>;
 
-            Assert.AreEqual("", r.Content.nivelClub);
+            Assert.IsNull(r.Content.nivelClub, "sin cliente no se sabe");
             Assert.IsFalse(r.Content.clubSuspendido);
             Assert.AreEqual(0, club.Llamadas);
+        }
+
+        [TestMethod]
+        public async Task GetClientePorEmailNif_EnVigorYSinNivelDeVerdad_CadenaVacia()
+        {
+            var repo = new RepoFalso { Miembros = { Miembro("37283", NivelClub.Platino) } };
+            ServicioClub.Invalidar();
+            NestoAPI.Infraestructure.IGestorClientes gestor = A.Fake<NestoAPI.Infraestructure.IGestorClientes>();
+            A.CallTo(() => gestor.BuscarClientePorEmailNif(A<string>._, A<string>._)).Returns(new ClienteDTO { cliente = "15191" });
+
+            var r = await ControladorLogin(gestor, Servicio(repo)).GetClientePorEmailNif("a@b.es", "B1") as OkNegotiatedContentResult<ClienteLoginDTO>;
+            ServicioClub.Invalidar();
+
+            Assert.AreEqual("", r.Content.nivelClub);
+            Assert.IsFalse(r.Content.clubSuspendido);
+        }
+
+        [TestMethod]
+        public async Task GetClientePorEmailNif_SinTablasOAntesDeLaFecha_Null()
+        {
+            NestoAPI.Infraestructure.IGestorClientes gestor = A.Fake<NestoAPI.Infraestructure.IGestorClientes>();
+            A.CallTo(() => gestor.BuscarClientePorEmailNif(A<string>._, A<string>._)).Returns(new ClienteDTO { cliente = "15191" });
+
+            var sinTablas = new RepoFalso { Tablas = false };
+            ServicioClub.Invalidar();
+            var r = await ControladorLogin(gestor, Servicio(sinTablas)).GetClientePorEmailNif("a@b.es", "B1") as OkNegotiatedContentResult<ClienteLoginDTO>;
+            Assert.IsNull(r.Content.nivelClub, "sin tablas");
+
+            var antes = new RepoFalso { Miembros = { Miembro("15191", NivelClub.Oro) } };
+            ServicioClub.Invalidar();
+            r = await ControladorLogin(gestor, Servicio(antes, new DateTime(2026, 12, 31))).GetClientePorEmailNif("a@b.es", "B1") as OkNegotiatedContentResult<ClienteLoginDTO>;
+            ServicioClub.Invalidar();
+            Assert.IsNull(r.Content.nivelClub, "antes de Club.FechaVigor");
+            Assert.IsFalse(r.Content.clubSuspendido);
         }
 
         [TestMethod]
@@ -949,7 +1025,8 @@ namespace NestoAPI.Tests.Infrastructure.Club
             var falla = new ServicioClubFijo { Respuesta = () => throw new InvalidOperationException("sin BD") };
             var r = await ControladorLogin(gestor, falla).GetClientePorEmailNif("a@b.es", "B1") as OkNegotiatedContentResult<ClienteLoginDTO>;
             Assert.AreEqual("15191", r.Content.cliente);
-            Assert.AreEqual("", r.Content.nivelClub);
+            Assert.IsNull(r.Content.nivelClub, "si falla, no se sabe");
+            Assert.IsFalse(r.Content.clubSuspendido);
 
             var lento = new ServicioClubFijo { Respuesta = () => { System.Threading.Thread.Sleep(3000); return new NivelVigenteClub { Nivel = NivelClub.Platino }; } };
             var reloj = System.Diagnostics.Stopwatch.StartNew();
@@ -957,6 +1034,9 @@ namespace NestoAPI.Tests.Infrastructure.Club
             reloj.Stop();
             Assert.IsNull(nivel, "sin contestar a tiempo, sin nivel");
             Assert.IsTrue(reloj.ElapsedMilliseconds < 2000, "no espera al club");
+            var dto = new ClienteLoginDTO { nivelClub = "" };
+            ReglaNivelClubTienda.Aplicar(dto, nivel);
+            Assert.IsNull(dto.nivelClub, "tarde = no se sabe");
         }
 
         [TestMethod]
@@ -971,7 +1051,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
             var r = await ControladorLogin(gestor, Servicio(repo)).GetClientePorEmailNif("a@b.es", "B1") as OkNegotiatedContentResult<ClienteLoginDTO>;
             ServicioClub.Invalidar();
 
-            Assert.AreEqual("", r.Content.nivelClub);
+            Assert.IsNull(r.Content.nivelClub, "apagado = no se sabe");
             Assert.IsFalse(r.Content.clubSuspendido);
         }
 

@@ -12,13 +12,17 @@ namespace NestoAPI.Infraestructure.Club
 {
     /// <summary>
     /// NestoAPI#918: lo que devuelve GET api/Clientes/GetClientePorEmailNif (el login de la tienda: nestologin y la app TNV). Es el
-    /// <see cref="ClienteDTO"/> de siempre, campo a campo, más el nivel del club. ADITIVO y SIEMPRE presente: "" y false sin nivel, con el
-    /// club apagado, sin tablas o antes de la entrada en vigor (nunca null ni omitido). En camelCase como el resto del DTO.
+    /// <see cref="ClienteDTO"/> de siempre, campo a campo, más el nivel del club. ADITIVO y SIEMPRE presente en el JSON (null explícito,
+    /// nunca omitido). En camelCase como el resto del DTO.
+    /// <para>Contrato (Carlos 09/12/26, la tienda QUITA el grupo con "" y no toca nada con null): null = NO SE SABE (club apagado, antes de
+    /// Club.FechaVigor, sin tablas, la consulta falla o tarda más de 1,5 s, o no hay cliente); "" = el club está en vigor, la consulta ha ido
+    /// bien y la ficha no tiene nivel; "Oro" / "Platino".</para>
     /// </summary>
     public class ClienteLoginDTO : ClienteDTO
     {
-        /// <summary>"" | "Oro" | "Platino".</summary>
-        public string nivelClub { get; set; } = string.Empty;
+        /// <summary>null (no se sabe) | "" (sin nivel, sabido) | "Oro" | "Platino".</summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Include)]
+        public string nivelClub { get; set; }
         /// <summary>Miembro con los beneficios suspendidos por un impagado sin liquidar (no pierde el nivel). False si no es miembro.</summary>
         public bool clubSuspendido { get; set; }
 
@@ -51,14 +55,23 @@ namespace NestoAPI.Infraestructure.Club
         public static string Texto(NivelClub nivel) =>
             nivel == NivelClub.Platino ? PLATINO : nivel == NivelClub.Oro ? ORO : string.Empty;
 
-        /// <summary>Pone nivelClub y clubSuspendido a partir del nivel vigente; sin nivel (o null), "" y false.</summary>
+        /// <summary>
+        /// Pone nivelClub y clubSuspendido a partir del nivel vigente: null y false si no se sabe (nivel null o no <see cref="NivelVigenteClub.Sabido"/>);
+        /// "" y false si se sabe que no tiene nivel; "Oro"/"Platino" con su suspensión.
+        /// </summary>
         public static void Aplicar(ClienteLoginDTO dto, NivelVigenteClub nivel)
         {
             if (dto == null)
             {
                 return;
             }
-            string texto = Texto(nivel?.Nivel ?? NivelClub.Ninguno);
+            if (nivel == null || !nivel.Sabido)
+            {
+                dto.nivelClub = null;
+                dto.clubSuspendido = false;
+                return;
+            }
+            string texto = Texto(nivel.Nivel);
             dto.nivelClub = texto;
             dto.clubSuspendido = texto.Length > 0 && nivel.Suspendido;
         }
@@ -116,7 +129,7 @@ namespace NestoAPI.Infraestructure.Club
     public class CargaInicialTiendaClubDTO
     {
         public string Empresa { get; set; }
-        /// <summary>False con el club apagado o antes de la entrada en vigor: la tienda no debe aplicar nada todavía (el login da "").</summary>
+        /// <summary>False con el club apagado o antes de la entrada en vigor: la tienda no debe aplicar nada todavía (el login da null).</summary>
         public bool Vigente { get; set; }
         public string MotivoNoVigente { get; set; }
         public DateTime VigenteDesde { get; set; }

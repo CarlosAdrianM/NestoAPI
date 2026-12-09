@@ -203,7 +203,10 @@ namespace NestoAPI.Infraestructure.Club
                 string titular = Titular(e, cliente);
                 if (titular == null || !e.Miembros.TryGetValue(titular, out MiembroClub miembro))
                 {
-                    return NivelVigenteClub.Sin("No es miembro del club Oro y Platino.");
+                    NivelVigenteClub sin = NivelVigenteClub.Sin("No es miembro del club Oro y Platino.");
+                    // Sin tablas no hay miembros: no es «no es miembro de verdad», es «no se sabe»
+                    sin.Sabido = e.HayTablas && titular != null;
+                    return sin;
                 }
                 DateTime? masAntiguo = ImpagadoSinLiquidar(emp, titular, e, cliente);
                 bool suspendido = ReglaNivelClub.Suspendido(masAntiguo, hoy, e.Parametros);
@@ -212,6 +215,7 @@ namespace NestoAPI.Infraestructure.Club
                     Nivel = miembro.Nivel,
                     Suspendido = suspendido,
                     Titular = titular,
+                    Sabido = true,
                     Motivo = suspendido
                         ? $"Miembro {miembro.Nivel} con los beneficios suspendidos: tiene un impagado sin liquidar desde el {masAntiguo.Value:dd/MM/yyyy} (más de {e.Parametros.DiasSuspension} días)."
                         : $"Miembro {miembro.Nivel}."

@@ -315,6 +315,13 @@ namespace NestoAPI.Infraestructure.Club
         public string Motivo { get; set; }
         /// <summary>El número con que la clienta está en el club (puede ser otra ficha equivalente).</summary>
         public string Titular { get; set; }
+        /// <summary>
+        /// True solo si el nivel se SABE: el club está en vigor, hay tablas y la consulta ha ido bien (miembro o «no es miembro» de verdad).
+        /// False con el club apagado, antes de la entrada en vigor, sin tablas o si ha fallado: entonces <see cref="Nivel"/> es Ninguno
+        /// igual que siempre (los demás cortes no cambian), pero quien distinga «no tiene nivel» de «no se sabe» (el login de la tienda)
+        /// no debe actuar.
+        /// </summary>
+        public bool Sabido { get; set; }
 
         /// <summary>True si tiene que recibir los beneficios: es miembro y no está suspendido.</summary>
         public bool ConBeneficios => Nivel != NivelClub.Ninguno && !Suspendido;

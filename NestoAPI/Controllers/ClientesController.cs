@@ -1069,8 +1069,8 @@ namespace NestoAPI.Controllers
         {
             ClienteDTO respuesta = await _gestorClientes.BuscarClientePorEmailNif(email, nif);
 
-            // NestoAPI#918: aditivo, el nivel del club SIEMPRE presente ("" y false sin nivel). Nunca hace fallar ni esperar al login:
-            // con error o sin contestar a tiempo, sin nivel.
+            // NestoAPI#918: aditivo, el nivel del club SIEMPRE presente: null = no se sabe (apagado, antes de la entrada en vigor, sin
+            // tablas, error o sin contestar a tiempo, sin cliente), "" = sabido y sin nivel. Nunca hace fallar ni esperar al login.
             Infraestructure.Club.ClienteLoginDTO conClub = Infraestructure.Club.ClienteLoginDTO.Desde(respuesta);
             if (conClub != null && !string.IsNullOrWhiteSpace(conClub.cliente))
             {
