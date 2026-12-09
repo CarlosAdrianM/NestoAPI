@@ -14,10 +14,14 @@ namespace NestoAPI.Infraestructure.Club
     {
         public static string SinDominio(string usuario) => usuario?.Substring(usuario.IndexOf('\\') + 1).Trim();
 
-        /// <summary>Dirección e Informática: ven todo, calculan la foto y lanzan la revisión. NO dan el visto bueno (salvo que estén en la lista).</summary>
+        /// <summary>Dirección e Informática: ven todo, calculan la foto y lanzan la revisión. Informática NO da el visto bueno (salvo que esté en la lista); Dirección sí (EsDireccion).</summary>
         public static bool EsGestor(IPrincipal usuario) =>
             usuario != null && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
                 || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
+
+        /// <summary>Dirección también da el visto bueno, a cualquier clienta, aunque no esté en las listas (Carlos, 09/12/26). Informática no.</summary>
+        public static bool EsDireccion(IPrincipal usuario) =>
+            usuario != null && usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION);
 
         /// <summary>El usuario está en la lista de quienes aprueban a las clientas de ese grupo (Calle o Telefono).</summary>
         public static bool EsAprobador(string usuario, string grupo, ParametrosClub p)

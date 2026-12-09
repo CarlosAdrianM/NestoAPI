@@ -89,7 +89,8 @@ Una ficha enlazada como equivalente después de la última foto entra en el mapa
 
 ### Visto bueno, rechazo y excepciones (`ReglaVistoBuenoClub`)
 - Solo quien está en la lista del grupo de la clienta (`Club.AprobadoresCalle` o `Club.AprobadoresTelefono`). Dirección e Informática ven y
-  lanzan, pero NO aprueban salvo que estén en la lista (decisión prudente: «visto bueno expreso de Alberto o de Manuel»).
+  lanzan. **Dirección también aprueba, rechaza y hace excepciones de cualquier clienta aunque no esté en la lista** (Carlos, 09/12/26;
+  `ReglaPermisosClub.EsDireccion`); Informática no, salvo que esté en la lista.
 - Aprobar aplica el cambio de la propuesta. Rechazar exige motivo; rechazar un alta o una subida no cambia nada; rechazar una bajada o salida
   de quien NO llega al mínimo de su nivel la MANTIENE como excepción (tipo Mantenida, con el motivo y dentro del tope); si llega (salida por
   impagos), solo se rechaza.

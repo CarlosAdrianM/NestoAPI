@@ -172,7 +172,7 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
             }
-            ResultadoCambioClubDTO r = servicio.Aprobar(id, Usuario, ensayo);
+            ResultadoCambioClubDTO r = servicio.Aprobar(id, Usuario, ensayo, ReglaPermisosClub.EsDireccion(User));
             return Content((HttpStatusCode)r.Http, r);
         }
 
@@ -186,7 +186,7 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
             }
-            ResultadoCambioClubDTO r = servicio.Rechazar(id, Usuario, peticion?.Motivo, ensayo);
+            ResultadoCambioClubDTO r = servicio.Rechazar(id, Usuario, peticion?.Motivo, ensayo, ReglaPermisosClub.EsDireccion(User));
             return Content((HttpStatusCode)r.Http, r);
         }
 
@@ -200,7 +200,7 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
             }
-            ResultadoCambioClubDTO r = servicio.Excepcion(peticion, Usuario, ensayo);
+            ResultadoCambioClubDTO r = servicio.Excepcion(peticion, Usuario, ensayo, ReglaPermisosClub.EsDireccion(User));
             return Content((HttpStatusCode)r.Http, r);
         }
 

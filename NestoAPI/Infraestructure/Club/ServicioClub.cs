@@ -627,11 +627,11 @@ namespace NestoAPI.Infraestructure.Club
 
         // ------------------------------------------------------------------------------------------------ VISTO BUENO Y EXCEPCIONES
 
-        public ResultadoCambioClubDTO Aprobar(int id, string usuario, bool ensayo) => Resolver(id, usuario, null, aprobar: true, ensayo: ensayo);
+        public ResultadoCambioClubDTO Aprobar(int id, string usuario, bool ensayo, bool esDireccion = false) => Resolver(id, usuario, null, aprobar: true, ensayo: ensayo, esDireccion: esDireccion);
 
-        public ResultadoCambioClubDTO Rechazar(int id, string usuario, string motivo, bool ensayo) => Resolver(id, usuario, motivo, aprobar: false, ensayo: ensayo);
+        public ResultadoCambioClubDTO Rechazar(int id, string usuario, string motivo, bool ensayo, bool esDireccion = false) => Resolver(id, usuario, motivo, aprobar: false, ensayo: ensayo, esDireccion: esDireccion);
 
-        private ResultadoCambioClubDTO Resolver(int id, string usuario, string motivo, bool aprobar, bool ensayo)
+        private ResultadoCambioClubDTO Resolver(int id, string usuario, string motivo, bool aprobar, bool ensayo, bool esDireccion = false)
         {
             IRepositorioClub repo = repositorio();
             if (!repo.ExistenTablas())
@@ -644,7 +644,7 @@ namespace NestoAPI.Infraestructure.Club
                 return ResultadoCambioClubDTO.Error(404, ResultadoCambioClubDTO.NO_EXISTE, $"No existe la propuesta {id}.");
             }
             ParametrosClub parametros = ParametrosClub.Desde(repo.LeerParametros(p.Empresa));
-            if (!ReglaPermisosClub.EsAprobador(usuario, p.Aprobador, parametros))
+            if (!esDireccion && !ReglaPermisosClub.EsAprobador(usuario, p.Aprobador, parametros))
             {
                 return ResultadoCambioClubDTO.Error(403, ResultadoCambioClubDTO.SIN_PERMISO, ReglaPermisosClub.MensajeSinAprobador(p.Aprobador, parametros));
             }
@@ -658,7 +658,7 @@ namespace NestoAPI.Infraestructure.Club
             return Aplicar(repo, cambio, p.Cliente, ensayo);
         }
 
-        public ResultadoCambioClubDTO Excepcion(PeticionExcepcionClubDTO peticion, string usuario, bool ensayo)
+        public ResultadoCambioClubDTO Excepcion(PeticionExcepcionClubDTO peticion, string usuario, bool ensayo, bool esDireccion = false)
         {
             string emp = Empresa(peticion?.Empresa);
             NivelClub nivel = ReglaNivelClub.Leer(peticion?.Nivel);
@@ -685,7 +685,7 @@ namespace NestoAPI.Infraestructure.Club
                 return ResultadoCambioClubDTO.Error(409, ResultadoCambioClubDTO.SIN_FOTO, foto == null ? MENSAJE_SIN_FOTO
                     : $"El cliente {ficha} no tiene compras ni impagados en el último cálculo del club ({foto.Fecha:dd/MM/yyyy}): no se puede hacer una excepción sin cifras.");
             }
-            if (!ReglaPermisosClub.EsAprobador(usuario, clienta.Aprobador, parametros))
+            if (!esDireccion && !ReglaPermisosClub.EsAprobador(usuario, clienta.Aprobador, parametros))
             {
                 return ResultadoCambioClubDTO.Error(403, ResultadoCambioClubDTO.SIN_PERMISO, ReglaPermisosClub.MensajeSinAprobador(clienta.Aprobador, parametros));
             }

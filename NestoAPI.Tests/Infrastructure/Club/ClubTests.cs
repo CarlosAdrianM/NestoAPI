@@ -545,6 +545,8 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Assert.AreEqual(403, servicio.Aprobar(5, "NUEVAVISION\\Alberto", false).Http);
             Assert.AreEqual(404, servicio.Aprobar(99, "NUEVAVISION\\Alberto", false).Http);
             Assert.IsNull(repo.UltimoCambio);
+            // Carlos, 09/12/26: Dirección aprueba aunque no esté en la lista del grupo (en ensayo, para no cambiar nada)
+            Assert.AreNotEqual(403, servicio.Aprobar(5, "NUEVAVISION\\Alberto", true, esDireccion: true).Http);
 
             ResultadoCambioClubDTO r = servicio.Aprobar(6, "NUEVAVISION\\Alberto", false);
             Assert.AreEqual(200, r.Http);
