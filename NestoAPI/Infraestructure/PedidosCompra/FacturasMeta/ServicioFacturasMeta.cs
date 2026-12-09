@@ -26,6 +26,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
         public const string CLAVE_DELEGACION = "Compras.FacturasMeta.Delegacion";
         public const string CLAVE_FORMA_VENTA = "Compras.FacturasMeta.FormaVenta";
         public const string CLAVE_CENTRO_COSTE = "Compras.FacturasMeta.CentroCoste";
+        public const string CLAVE_DEPARTAMENTO = "Compras.FacturasMeta.Departamento";
         internal const string USUARIO_DEFECTO = "(defecto)";
 
         /// <summary>«1» = se puede registrar de verdad. Sin fila (o cualquier otro valor): solo ensayo.</summary>
@@ -33,7 +34,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
         public string Proveedor { get; set; } = "1252";
         public string Cuenta { get; set; } = "62700003";
         public string Delegacion { get; set; } = "ALG";
-        public string FormaVenta { get; set; } = "ADM";
+        /// <summary>Como las registra Administración (10 de 10 desde 08/2025, mirado el 09/12/26): forma de venta VAR y departamento ADM.</summary>
+        public string FormaVenta { get; set; } = "VAR";
+        public string Departamento { get; set; } = "ADM";
         public string CentroCoste { get; set; } = "CA";
         /// <summary>Los de Administración, fijos: IVA de la línea EX, tarjeta, contado.</summary>
         public string IvaLinea { get; set; } = "EX";
@@ -56,6 +59,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
                 p.Delegacion = Valor(leer(CLAVE_DELEGACION), p.Delegacion);
                 p.FormaVenta = Valor(leer(CLAVE_FORMA_VENTA), p.FormaVenta);
                 p.CentroCoste = Valor(leer(CLAVE_CENTRO_COSTE), p.CentroCoste);
+                p.Departamento = Valor(leer(CLAVE_DEPARTAMENTO), p.Departamento);
             }
             catch (Exception)
             {
@@ -103,6 +107,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
         public string Delegacion { get; set; }
         public string FormaVenta { get; set; }
         public string CentroCoste { get; set; }
+        public string Departamento { get; set; }
         /// <summary>Lo que va a CabPedidoCmp.NºDocumentoProv (char 20): el número entero si cabe, si no sus últimos caracteres.</summary>
         public string NumeroFacturaProveedor { get; set; }
         /// <summary>El número de la factura entero (FBADS-…).</summary>
@@ -200,6 +205,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
                 Delegacion = p.Delegacion,
                 FormaVenta = p.FormaVenta,
                 CentroCoste = p.CentroCoste,
+                Departamento = p.Departamento,
                 NumeroFacturaProveedor = enCampo,
                 NumeroFacturaCompleto = numero,
                 Comentarios = string.Join(" · ", comentario) + "."
@@ -238,6 +244,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
                 Delegacion = plan.Delegacion,
                 FormaVenta = plan.FormaVenta,
                 CentroCoste = plan.CentroCoste,
+                Departamento = plan.Departamento,
                 Texto = plan.Texto,
                 Estado = ESTADO_LINEA_SIN_FACTURAR,
                 Enviado = true

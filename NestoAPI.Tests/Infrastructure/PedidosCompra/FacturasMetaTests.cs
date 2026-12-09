@@ -256,7 +256,8 @@ El cliente tiene que liquidar el IVA en virtud del artículo 196 de la Directiva
             Assert.AreEqual(50.27m, linea.BaseImponible);
             Assert.AreEqual(50.27m, pedido.Total);
             Assert.AreEqual("ALG", linea.Delegacion);
-            Assert.AreEqual("ADM", linea.FormaVenta);
+            Assert.AreEqual("VAR", linea.FormaVenta);
+            Assert.AreEqual("ADM", linea.Departamento);
             Assert.AreEqual("CA", linea.CentroCoste);
             Assert.AreEqual("Publicidad Meta NV | HARMONIA | LEADS | NOV26", linea.Texto);
         }

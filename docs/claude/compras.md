@@ -548,7 +548,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 **Qué hace.** `POST api/FacturasProveedor/Meta` (multipart, uno o varios PDF en el campo «fichero», como mucho 20, 10 MB cada uno; solo
 PDF) lee cada factura de Meta Ads (proveedor **1252**, empresa 1) y crea el pedido de compra como lo hace Administración a mano: UNA línea de
 cuenta contable (TipoLinea 2) a la **62700003**, IVA de la línea **EX**, IVA de la cabecera el del proveedor (G21), **TAR / CONTADO**,
-**ALG / ADM / CA**, texto «Publicidad Meta » + la campaña principal (la línea de detalle de más importe que no es comisión) cortado a 50,
+**ALG / VAR / CA, departamento ADM** (como las 10 que registró Administración desde 08/2025; corregido el 09/12/26), texto «Publicidad Meta » + la campaña principal (la línea de detalle de más importe que no es comisión) cortado a 50,
 fecha = la de la factura (también FechaRecepcion y PrimerVencimiento). El número FBADS-… va a NºDocumentoProv (char 20: si no cabe, sus
 últimos 20 caracteres) y entero en Comentarios (con el id de la transacción y la cuenta publicitaria) y en el adjunto. Lo factura y lo
 deja **pendiente de pago** (CrearPago = false): lo paga después el cuadre de banco con el cargo de PayPal.
@@ -557,7 +557,7 @@ deja **pendiente de pago** (CrearPago = false): lo paga después el cuadre de ba
   decisión y el plan del pedido, sin tocar nada.
 - **De verdad** solo con el interruptor `Compras.FacturasMeta` = «1» en ParametrosUsuario «(defecto)» de la empresa 1 (sin fila: 409
   REGISTRO_APAGADO) y con la tabla (sin ella: 503 SIN_TABLA). Datos por dato, con los de código si no hay fila:
-  `Compras.FacturasMeta.Proveedor` (1252), `.Cuenta` (62700003), `.Delegacion` (ALG), `.FormaVenta` (ADM), `.CentroCoste` (CA).
+  `Compras.FacturasMeta.Proveedor` (1252), `.Cuenta` (62700003), `.Delegacion` (ALG), `.FormaVenta` (VAR), `.CentroCoste` (CA), `.Departamento` (ADM).
 - **Permisos**: Administración, Dirección e Informática (403 a los demás).
 - **Por el camino de siempre**: `CreadorFacturaCompra.CrearUnaVez`, el cuerpo de `api/PedidosCompra/CrearAlbaranYFactura` sacado del
   controlador (mismo prdCrearAlbaránCmp / prdCrearFacturaCmp, mismo ComprobadorFechaFacturaCompra, mismo reintento por deadlock),
