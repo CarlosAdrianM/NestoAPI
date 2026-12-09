@@ -85,6 +85,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (`FuenteOfertasTiendaSql.LeerProductos`). Medición nocturna «q».
 - Lo que NO hace (corte 1): no republica una oferta de familia cuando cambia un producto (alta, baja, nulo) ni cuando cambia una denegación, ni
   lo que se toca desde Nesto viejo: para eso, el reenvío completo. La caducidad no se publica sola: la tienda tiene FechaHasta.
+  Desde el 09/12/26 lo recoge el REPASO NOCTURNO (sección «Sincronización sin repetidos», abajo): manda lo que difiere de lo último enviado,
+  también lo caducado y lo borrado fuera de la API.
   ⚠️ Odoo lee el mismo topic y su `nesto_sync` lanza ValueError con una `Tabla` desconocida (reintentos y DLQ): antes de encender el interruptor,
   añadir «Ofertas» a `tablas_ignoradas` en `controllers.py` de odoo-custom-addons.
 - Pedidos web (pendiente, en Nesto: `CanalesExternos/CanalExternoPedidosPrestashop.AnadirLineasAsync`): hoy todo `total_discounts` que no es cheque
@@ -94,3 +96,72 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `ValidadorOfertasPermitidas`.
 - Tests: `OfertasTiendaTests` (regla, mensaje y JSON, constructor, interruptor), `OfertasTiendaControllerTests` y los de audiencia en
   `OfertasPermitidasProductoControllerTests` y `OfertasPermitidasFamiliaControllerTests`.
+
+## Sincronización sin repetidos: no mandar a la tienda ni a Odoo lo que no ha cambiado (aprobado por Carlos el 09/12/26)
+- Por qué: medido por los receptores (2-8/12/26), ~13.350 mensajes de Productos de ~5.400 productos; en la tienda el 85 % no cambiaba nada (2,2 s
+  cada uno) y en Odoo solo 18 eran cambios reales. Encolan de más el nocturno de stocks (48 h), los disparadores de extracto y de líneas de pedido
+  (con sus kits), la vigencia de campañas, el sentinel de precio, el outlet y varios endpoints; la cola agrupa por producto dentro de una pasada
+  pero no recordaba lo último enviado. La tienda vio que entre dos mensajes «sin cambios» casi siempre difiere el `Usuario`.
+- EL PUNTO ÚNICO de los mensajes de producto: `PublicadorProductosTienda` (`Infraestructure/Sincronizacion/ProductosPublicados/`), que implementa
+  `IGestorProductos` (sin forzar) e `IPublicadorProductos.Publicar(dto, source, usuario, forzar)`. Construye el mensaje
+  (`GestorProductos.ConstruirMensaje`), calcula la huella, decide y publica por el `GestorProductos` de siempre. Pasan por él: la cola
+  (job `sincronizar-productos`), GET api/Productos/Sync, la ficha de la tienda (PUT/POST api/PrestashopProductos, en línea, y sus reintentos de
+  Hangfire `ReintentoPublicacionTiendaJobsService`), GET api/Productos/Publicar/{id} y POST api/Productos/PublicarTodos. No queda ningún otro
+  sitio que publique «Productos» (comprobado: solo `GestorProductos` construye ese mensaje y solo estos cuatro lo crean).
+- LA HUELLA (`ReglaEnvioProducto.Huella`, núcleo común `HuellaMensajeSync`, como `CachePorHuellaPedido`): SHA-256 en hexadecimal (char(64)) del
+  mensaje serializado con System.Text.Json (el mismo serializador del bus), SIN `Tabla`, `Source` ni `Usuario`. El mensaje no lleva fechas de
+  modificación. Entra TODO lo demás, también el detalle de `Stocks` por almacén (stock, pendientes, disponible, montable y fecha estimada de
+  recepción): la tienda usa el stock y Odoo puede usar el resto; solo se quita lo que es ruido. Un campo nuevo del mensaje entra solo (si se
+  quedara fuera, un cambio real no llegaría). Listas: `Stocks` por almacén, `ProductosKit` y `ComponentesKit` por referencia, ordinal;
+  `CategoriasSecundarias` NO se ordena (su orden es el de la pantalla, contrato #414).
+- LA REGLA (pura) `ReglaEnvioProducto.Decidir`: forzado o marcado por Republicar → se manda (Forzado); sin huella → Nuevo; huella distinta →
+  Cambio; idéntica pero con N días desde el último envío → RedSeguridad; si no → Identico (no se manda con la huella encendida). RED DE
+  SEGURIDAD obligatoria (la piden la tienda y Odoo, que se autocorrigen con el repetido): 7 días; 3 si el producto está dado de baja (Estado < 0)
+  o tiene stock (algún almacén con stock, disponible o montable, o disponible total): la tienda descuenta sola al vender y solo se corrige con
+  nuestro mensaje, y un nulo con existencias solo se desactiva al llegarle el SIGUIENTE mensaje.
+- INTERRUPTOR (ParametrosUsuario empresa 1 «(defecto)», caché 2 min, `InterruptorHuellaProductos`): `Tienda.HuellaProductos` = `Apagado`
+  (como antes, sin calcular nada) | `Sombra` (SIN FILA: se manda TODO como antes, se apunta la huella y se cuenta lo que se habría ahorrado) |
+  `Encendido` (lo idéntico no se manda); lo que no se entienda, Sombra. `Tienda.HuellaProductos.DiasRed` (7) y
+  `Tienda.HuellaProductos.DiasRedBajaOStock` (3), enteros ≥ 1.
+- En sombra un idéntico sale y se apunta, pero NO reinicia la red de seguridad (`FechaEnvio` solo cambia si la regla lo mandaba): así la
+  sombra cuenta lo mismo que contaría encendida. Encendido, un idéntico no se manda NI se escribe nada (solo el contador en memoria).
+- La huella SOLO se guarda si la publicación fue bien (si Pub/Sub falla, lanza como siempre: la pasada lo deja pendiente o el reintento de la
+  ficha lo vuelve a intentar). Si la BD de la huella falla al leer, se manda sin mirarla (nunca se pierde un mensaje por la huella); si falla al
+  guardar, ELMAH (con freno de 10 min) y sigue.
+- A DEMANDA = FORZADO (se manda sí o sí y actualiza la huella): Publicar/{id}, PublicarTodos, la ficha de la tienda (PrestashopProductos: guardar
+  es «mándalo»; y el aviso de «vuelva a guardar la ficha» tras agotar los reintentos sigue valiendo) y sus reintentos. POST api/Productos/Republicar
+  (el que usa Odoo para vaciar su DLQ, odoo-custom-addons#23) marca `ForzarEnvio = 1` en la fila de cada producto ANTES de encolar; la pasada
+  lo manda aunque sea idéntico y quita la marca. La cola normal (triggers, nocturnos, campañas…) no fuerza.
+- PrestashopProductos sigue publicando EN LÍNEA (no por la cola): pasar por la cola con una pasada inmediata habría cambiado su comportamiento
+  ante fallos de Pub/Sub (hoy: 200 con aviso «La tienda se actualizará en unos minutos» y reintentos 2-4-8-16 min con correo a Tienda online)
+  y la pasada tiene candado (si el job está en marcha no se puede lanzar otra). Pasa por el punto único con la huella, forzado.
+- GET api/Productos/Sync usa ahora el MISMO candado que el job (`SincronizacionJobsService.IntentarConCandadoDeProductos`, «sincronizar-productos»):
+  si el job está en marcha, 409 «La pasada de sincronización de productos ya está en marcha…» y no procesa nada (antes podía publicar dos veces
+  las mismas filas). No lo llama nadie de Nesto, NestoApp ni Odoo.
+- Contador barato por día: en memoria (`ContadorEnviosProductos`, por fecha + Source + motivo, enviados y omitidos) y volcado a
+  `dbo.ProductosPublicadosResumen` cada 200 mensajes, cada 10 minutos y al final de cada pasada de la cola (si el proceso se recicla se pierde lo
+  no volcado: unos minutos). Nada de una fila por producto en ELMAH ni en Modificaciones. Ojo: la cola publica siempre con Source «Nesto viejo»,
+  así que el desglose por Source separa cola / ficha («Nesto») / «Test manual» / «PublicarTodos», no qué encoló cada producto.
+- `GET api/ProductosPublicados/Resumen?desde=&hasta=` (Dirección e Informática, 403; sin fechas los últimos 14 días, como mucho 120): Modo, días de
+  la red, HayTablas, y por día Mensajes, Enviados, Omitidos, Identicos (lo que la huella ahorra o, en sombra, habría ahorrado), RedSeguridad,
+  Forzados, Cambios, Nuevos, PorcentajeIdenticos y PorSource; suma lo aún no volcado (SinVolcar).
+- Tablas (fuera del EDMX; `Scripts/Sync_ProductosPublicados.sql`, idempotente, como sa, SIN LANZAR; crea la fila del interruptor con `Sombra`):
+  `dbo.ProductosPublicados` (PK Empresa + Producto; Huella, FechaEnvio, FechaUltimoCambio, FechaUltimoMensaje, Mensajes, ForzarEnvio, UltimoMotivo,
+  UltimoSource), `dbo.ProductosPublicadosResumen` (PK Fecha + Source + Motivo; Enviados, Omitidos) y `dbo.OfertasTiendaEnviadas`. Sin ellas todo
+  funciona como antes (se mira cada 5 minutos si ya existen). Escrituras con UPDLOCK + HOLDLOCK en una transacción (sin carreras), fechas por
+  parámetro.
+- No cambia: el contrato de los mensajes, los disparadores de la BD ni las ventanas de los jobs nocturnos (con la huella dejan de hacer ruido).
+- OFERTAS (#877), el mismo patrón: `EnviadorOfertasTienda` (`OfertasTienda/OfertasTiendaEnviadas.cs`) es el punto único de los mensajes
+  «Ofertas»: publica y, si fue bien, apunta en `dbo.OfertasTiendaEnviadas` (Empresa, Tipo, Id, Estado, Huella, FechaEnvio). Huella sin `Tabla`,
+  `Source`, `Usuario` ni `FechaModificacion` (en una borrada vale «ahora»), con `Productos` ordenados. La publicación tras guardar y el reenvío
+  completo (a demanda) mandan siempre y apuntan. Job `ofertas-tienda-repaso` (todas las noches a la 1:15, tras `vigencia-campanas`): APAGADO
+  mientras `Tienda.PublicarOfertas` lo esté y sin la tabla no hace nada; calcula la vista previa y manda SOLO lo que difiere de lo último
+  enviado (o no se ha enviado nunca) y «retirada» a toda oferta que conste activa en la tabla y ya no salga (borrada o con audiencia 0 fuera de
+  la API: el reenvío completo no sabía retirarlas). LA REGLA (pura) `ReglaRepasoOfertasTienda.QueMandar`. No hay reenvío completo cada noche
+  (decisión de Carlos): el manual se queda para la carga inicial. `GET api/OfertasTienda/Repaso` ([Authorize], solo lectura, también apagado): lo
+  que mandaría hoy el repaso, con su motivo.
+- Medición nocturna «s» (huella de un producto y resumen de 30 días) y «s1» (ofertas enviadas).
+- Tests: `ProductosPublicadosTests` (huella, regla, configuración, punto único en los tres modos, forzado, fallos, volcado, resumen y su GET,
+  Republicar y el candado de Sync) y `OfertasTiendaEnviadasTests` (huella, repaso, enviador y GET de repaso).
+- Para encender: lanzar el script, dejar unos días en sombra mirando el Resumen (Identicos / PorcentajeIdenticos) y `UPDATE ... Valor = 'Encendido'`
+  (sección 5 del script). Antes de encender las ofertas, sigue haciendo falta que Odoo ignore la tabla «Ofertas».

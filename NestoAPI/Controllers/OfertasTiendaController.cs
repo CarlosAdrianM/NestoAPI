@@ -29,6 +29,17 @@ namespace NestoAPI.Controllers
         public string Mensaje { get; set; }
     }
 
+    /// <summary>GET api/OfertasTienda/Repaso: lo que mandaría hoy el repaso nocturno.</summary>
+    public class RepasoOfertasTiendaDTO
+    {
+        public bool PublicacionEncendida { get; set; }
+        public bool HayTabla { get; set; }
+        /// <summary>Ofertas apuntadas como enviadas en dbo.OfertasTiendaEnviadas.</summary>
+        public int Apuntadas { get; set; }
+        public List<MensajeRepasoOfertaTienda> Mensajes { get; set; } = new List<MensajeRepasoOfertaTienda>();
+        public string Aviso { get; set; }
+    }
+
     /// <summary>Petición de la carga inicial de audiencias (Manuel, 09/12/26): las vigentes que acaban el día <see cref="FechaHasta"/>.</summary>
     public class PeticionAudienciaBloqueDTO
     {
@@ -96,11 +107,21 @@ namespace NestoAPI.Controllers
             programador = new ProgramadorOfertasTiendaHangfire();
             encolarTrozo = (empresa, ids, usuario) => BackgroundJob.Enqueue(() => OfertasTiendaJobs.ReenviarTrozo(empresa, ids, usuario));
             publicacionEncendida = InterruptorPublicarOfertasTienda.Encendido;
+            try
+            {
+                enviadas = RepositorioOfertasTiendaEnviadasSql.DesdeConfiguracion();
+            }
+            catch (Exception)
+            {
+                enviadas = null;
+            }
         }
 
         /// <param name="encolarTrozo">(empresa, ids, usuario) → id del job de Hangfire de ese trozo.</param>
+        /// <param name="enviadas">Lo último enviado de cada oferta (repaso nocturno); null = sin tabla.</param>
         internal OfertasTiendaController(NVEntities db, IFuenteOfertasTienda fuente, IRepositorioAudienciaOferta audiencias,
-            IProgramadorOfertasTienda programador, Func<string, List<int>, string, string> encolarTrozo, Func<bool> publicacionEncendida)
+            IProgramadorOfertasTienda programador, Func<string, List<int>, string, string> encolarTrozo, Func<bool> publicacionEncendida,
+            IRepositorioOfertasTiendaEnviadas enviadas = null)
         {
             this.db = db;
             this.fuente = fuente;
@@ -108,7 +129,40 @@ namespace NestoAPI.Controllers
             this.programador = programador;
             this.encolarTrozo = encolarTrozo ?? ((e, i, u) => "0");
             this.publicacionEncendida = publicacionEncendida ?? (() => false);
+            this.enviadas = enviadas;
         }
+
+        private readonly IRepositorioOfertasTiendaEnviadas enviadas;
+
+        // GET api/OfertasTienda/Repaso
+        /// <summary>
+        /// Sincronización sin repetidos (Carlos 09/12/26): lo que mandaría HOY el repaso nocturno (job «ofertas-tienda-repaso», 1:15): solo lo
+        /// que difiere de lo último enviado y la retirada de lo que consta activo y ya no sale. Solo lectura (no manda ni apunta nada), también
+        /// con la publicación apagada. Sin la tabla dbo.OfertasTiendaEnviadas, vacío con el aviso.
+        /// </summary>
+        [HttpGet]
+        [Route("api/OfertasTienda/Repaso")]
+        [ResponseType(typeof(RepasoOfertasTiendaDTO))]
+        public async Task<IHttpActionResult> GetRepaso()
+        {
+            RepasoOfertasTiendaDTO respuesta = new RepasoOfertasTiendaDTO
+            {
+                PublicacionEncendida = publicacionEncendida(),
+                HayTabla = enviadas != null && enviadas.HayTabla()
+            };
+            if (!respuesta.HayTabla)
+            {
+                respuesta.Aviso = MENSAJE_SIN_TABLA_ENVIADAS;
+                return Ok(respuesta);
+            }
+            List<OfertaTiendaEnviada> lista = await enviadas.LeerTodas(Constantes.Empresas.EMPRESA_POR_DEFECTO).ConfigureAwait(false);
+            respuesta.Apuntadas = lista.Count;
+            respuesta.Mensajes = await new ConstructorOfertasTienda(fuente)
+                .Repaso(Constantes.Empresas.EMPRESA_POR_DEFECTO, Hoy(), Usuario(), lista).ConfigureAwait(false);
+            return Ok(respuesta);
+        }
+
+        public const string MENSAJE_SIN_TABLA_ENVIADAS = "Falta lanzar Scripts/Sync_ProductosPublicados.sql: sin dbo.OfertasTiendaEnviadas el repaso nocturno no hace nada.";
 
         /// <summary>Hoy (sustituible en las pruebas).</summary>
         internal Func<DateTime> Hoy { get; set; } = () => DateTime.Today;

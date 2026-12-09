@@ -81,13 +81,25 @@ namespace NestoAPI.Infraestructure
                 : MINUTOS_CANDADO_POR_DEFECTO;
         }
 
-        private static async Task EjecutarSinSolapar(string job, Func<Task> trabajo)
+        private static Task EjecutarSinSolapar(string job, Func<Task> trabajo) => IntentarSinSolapar(job, trabajo);
+
+        /// <summary>Nombre del candado de la pasada de productos (el job y GET api/Productos/Sync comparten el mismo).</summary>
+        internal const string JOB_PRODUCTOS = "sincronizar-productos";
+
+        /// <summary>
+        /// Sincronización sin repetidos (09/12/26): GET api/Productos/Sync llamaba a la misma pasada SIN el candado del job, así que podía
+        /// coger a la vez las mismas filas que el job y publicarlas dos veces. Ahora pasa por el mismo candado. False si había otra en marcha.
+        /// </summary>
+        internal static Task<bool> IntentarConCandadoDeProductos(Func<Task> trabajo) => IntentarSinSolapar(JOB_PRODUCTOS, trabajo);
+
+        /// <returns>False si la pasada anterior sigue en marcha (esta no hace nada).</returns>
+        private static async Task<bool> IntentarSinSolapar(string job, Func<Task> trabajo)
         {
             DateTime empezo = DateTime.UtcNow;
             if (!IntentarEmpezar(job, empezo, TimeSpan.FromMinutes(MinutosCandado()), out TimeSpan? caducado))
             {
                 Console.WriteLine($"⏭️ [Hangfire] {job}: sigue en marcha la pasada anterior; esta no hace nada.");
-                return;
+                return false;
             }
             if (caducado.HasValue)
             {
@@ -108,6 +120,7 @@ namespace NestoAPI.Infraestructure
             {
                 _ = Terminar(job, empezo);
             }
+            return true;
         }
 
         internal const string USUARIO_SISTEMA = "Sistema (sincronización)";
@@ -123,7 +136,7 @@ namespace NestoAPI.Infraestructure
         internal static readonly TimeSpan TIEMPO_MAXIMO_PASADA_PRODUCTOS = TimeSpan.FromMinutes(4);
 
         [Queue(COLA)]
-        public static Task SincronizarProductos() => EjecutarSinSolapar("sincronizar-productos", SincronizarProductosSinCandado);
+        public static Task SincronizarProductos() => EjecutarSinSolapar(JOB_PRODUCTOS, SincronizarProductosSinCandado);
 
         [Queue(COLA)]
         public static Task SincronizarClientes() => EjecutarSinSolapar("sincronizar-clientes", SincronizarClientesSinCandado);
@@ -144,7 +157,8 @@ namespace NestoAPI.Infraestructure
 
                     var gestorSincronizacion = new GestorSincronizacion(db);
                     var sincronizacionEventWrapper = new SincronizacionEventWrapper(new GooglePubSubEventPublisher());
-                    var gestorProductos = new GestorProductos(sincronizacionEventWrapper);
+                    // Sincronización sin repetidos (09/12/26): por el punto único, que mira la huella de lo último enviado.
+                    var gestorProductos = Sincronizacion.ProductosPublicados.PublicadorProductosTienda.Produccion(new GestorProductos(sincronizacionEventWrapper));
                     var productoService = new ProductoService();
 
                     bool resultado = await gestorSincronizacion.ProcesarTabla(
@@ -184,6 +198,7 @@ namespace NestoAPI.Infraestructure
                         },
                         tiempoMaximo: TIEMPO_MAXIMO_PASADA_PRODUCTOS
                     );
+                    await gestorProductos.Volcar().ConfigureAwait(false);
 
                     if (resultado)
                     {

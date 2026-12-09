@@ -63,6 +63,24 @@ namespace NestoAPI.Infraestructure.Sincronizacion.OfertasTienda
         public async Task<VistaPreviaOfertasTiendaDTO> VistaPrevia(string empresa, DateTime hoy, string usuario, IEnumerable<int> soloIds = null)
         {
             List<FilaOfertaTienda> filas = await fuente.LeerOfertas(empresa).ConfigureAwait(false);
+            return await VistaPreviaDe(filas, empresa, hoy, usuario, soloIds).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Sincronización sin repetidos (Carlos 09/12/26): lo que manda el repaso nocturno, con UNA lectura de las ofertas. De la vista previa,
+        /// solo lo que difiere de lo último enviado; y la retirada de lo que consta activo y ya no sale (<see cref="ReglaRepasoOfertasTienda"/>).
+        /// </summary>
+        public async Task<List<MensajeRepasoOfertaTienda>> Repaso(string empresa, DateTime hoy, string usuario, IEnumerable<OfertaTiendaEnviada> enviadas)
+        {
+            List<FilaOfertaTienda> filas = await fuente.LeerOfertas(empresa).ConfigureAwait(false);
+            VistaPreviaOfertasTiendaDTO vista = await VistaPreviaDe(filas, empresa, hoy, usuario, null).ConfigureAwait(false);
+            Dictionary<int, FilaOfertaTienda> porId = filas.GroupBy(f => f.NOrden).ToDictionary(g => g.Key, g => g.First());
+            return ReglaRepasoOfertasTienda.QueMandar(vista.Mensajes.Select(m => m.Mensaje), enviadas,
+                id => porId.TryGetValue(id, out FilaOfertaTienda f) ? f : null, empresa, usuario, DateTime.Now);
+        }
+
+        private async Task<VistaPreviaOfertasTiendaDTO> VistaPreviaDe(List<FilaOfertaTienda> filas, string empresa, DateTime hoy, string usuario, IEnumerable<int> soloIds)
+        {
             HashSet<int> ids = soloIds == null ? null : new HashSet<int>(soloIds);
             List<FilaOfertaTienda> elegidas = filas.Where(f => ids == null || ids.Contains(f.NOrden)).OrderBy(f => f.NOrden).ToList();
             List<ProductoOfertaTienda> productos = await ProductosDe(empresa, elegidas, hoy).ConfigureAwait(false);
@@ -274,7 +292,8 @@ namespace NestoAPI.Infraestructure.Sincronizacion.OfertasTienda
                     Console.WriteLine($"ℹ️ [Hangfire] Oferta {nOrden}: nunca ha ido a la web, no se manda nada");
                     return;
                 }
-                await PublicadorOfertasTienda.Produccion().Publicar(mensaje).ConfigureAwait(false);
+                // A demanda (tras guardar): se manda siempre y se apunta lo enviado.
+                await EnviadorOfertasTienda.Produccion().Enviar(mensaje).ConfigureAwait(false);
                 Console.WriteLine($"📤 [Hangfire] Oferta {nOrden} publicada en la tienda: {mensaje.Estado}, {mensaje.Productos.Count} productos");
             }
         }
@@ -293,12 +312,53 @@ namespace NestoAPI.Infraestructure.Sincronizacion.OfertasTienda
                 db.Configuration.LazyLoadingEnabled = false;
                 VistaPreviaOfertasTiendaDTO vista = await new ConstructorOfertasTienda(new FuenteOfertasTiendaSql(db))
                     .VistaPrevia(empresa, DateTime.Today, usuario, ids).ConfigureAwait(false);
-                PublicadorOfertasTienda publicador = PublicadorOfertasTienda.Produccion();
+                // El reenvío completo (carga inicial) manda todo y apunta lo enviado.
+                EnviadorOfertasTienda enviador = EnviadorOfertasTienda.Produccion();
                 foreach (OfertaTiendaPreviaDTO previa in vista.Mensajes)
                 {
-                    await publicador.Publicar(previa.Mensaje).ConfigureAwait(false);
+                    await enviador.Enviar(previa.Mensaje).ConfigureAwait(false);
                 }
                 Console.WriteLine($"📤 [Hangfire] Reenvío de ofertas: {vista.Activas} activas y {vista.Retiradas} retiradas publicadas ({ids?.Count ?? 0} pedidas)");
+            }
+        }
+
+        public const string ID_JOB_REPASO = "ofertas-tienda-repaso";
+        /// <summary>Todas las noches a la 1:15 (tras «vigencia-campanas» de la 1:00: lo caducado ayer sale hoy como retirada).</summary>
+        public const string CRON_REPASO = "15 1 * * *";
+        public const string USUARIO_REPASO = "Repaso nocturno de ofertas";
+
+        /// <summary>
+        /// Sincronización sin repetidos (Carlos 09/12/26): el repaso nocturno. Apagado mientras <see cref="InterruptorPublicarOfertasTienda"/>
+        /// lo esté, y sin la tabla <c>dbo.OfertasTiendaEnviadas</c> no hace nada (sin ella no sabe qué se mandó). Manda SOLO lo que difiere
+        /// de lo último enviado y la retirada de lo que consta activo y ya no sale. NO es un reenvío completo (ese, a mano, para la carga
+        /// inicial).
+        /// </summary>
+        [AutomaticRetry(Attempts = 2)]
+        public static async Task Repaso()
+        {
+            if (!InterruptorPublicarOfertasTienda.Encendido())
+            {
+                Console.WriteLine($"⏸️ [Hangfire] Repaso de ofertas: {InterruptorPublicarOfertasTienda.CLAVE} apagado, no se hace nada");
+                return;
+            }
+            EnviadorOfertasTienda enviador = EnviadorOfertasTienda.Produccion();
+            if (!enviador.HayTabla())
+            {
+                Console.WriteLine("⏸️ [Hangfire] Repaso de ofertas: falta dbo.OfertasTiendaEnviadas (Scripts/Sync_ProductosPublicados.sql), no se hace nada");
+                return;
+            }
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO;
+            using (NVEntities db = new NVEntities())
+            {
+                db.Configuration.LazyLoadingEnabled = false;
+                List<OfertaTiendaEnviada> enviadas = await enviador.LeerEnviadas(empresa).ConfigureAwait(false);
+                List<MensajeRepasoOfertaTienda> mandar = await new ConstructorOfertasTienda(new FuenteOfertasTiendaSql(db))
+                    .Repaso(empresa, DateTime.Today, USUARIO_REPASO, enviadas).ConfigureAwait(false);
+                foreach (MensajeRepasoOfertaTienda m in mandar)
+                {
+                    await enviador.Enviar(m.Mensaje).ConfigureAwait(false);
+                }
+                Console.WriteLine($"📤 [Hangfire] Repaso de ofertas: {mandar.Count} mensajes ({enviadas.Count} ofertas apuntadas como enviadas)");
             }
         }
     }

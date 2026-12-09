@@ -24,7 +24,8 @@ namespace NestoAPI.Controllers
         {
             db = new NVEntities();
             db.Configuration.LazyLoadingEnabled = false;
-            _gestorProductos = new GestorProductos(new SincronizacionEventWrapper(new GooglePubSubEventPublisher()));
+            // Sincronización sin repetidos (09/12/26): por el punto único de los mensajes de producto (la ficha de la tienda publica forzado).
+            _gestorProductos = Infraestructure.Sincronizacion.ProductosPublicados.PublicadorProductosTienda.Produccion(new GestorProductos(new SincronizacionEventWrapper(new GooglePubSubEventPublisher())));
             _productoService = new ProductoService();
             _publicacionTienda = new PublicacionTienda(_gestorProductos);
         }

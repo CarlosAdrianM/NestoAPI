@@ -1,5 +1,6 @@
 using Hangfire;
 using NestoAPI.Infraestructure.Kits;
+using NestoAPI.Infraestructure.Sincronizacion.ProductosPublicados;
 using NestoAPI.Models;
 using NestoAPI.Models.Sincronizacion;
 using System;
@@ -75,7 +76,7 @@ namespace NestoAPI.Infraestructure.Sincronizacion
             }
             try
             {
-                await gestor.PublicarProductoSincronizar(dto, source, usuario).ConfigureAwait(false);
+                await gestor.PublicarForzado(dto, source, usuario).ConfigureAwait(false);
                 return ResultadoPublicacionTienda.Hecha();
             }
             catch (Exception ex)
@@ -123,7 +124,7 @@ namespace NestoAPI.Infraestructure.Sincronizacion
                     // El estado actual manda: si ahora no debe estar en la tienda, no se publica ni se insiste.
                     return ResultadoPublicacionTienda.NadaQuePublicar($"el producto {productoId} ya no es publicable: {puerta.Motivo}");
                 }
-                await gestor.PublicarProductoSincronizar(puerta.Dto, source, usuario).ConfigureAwait(false);
+                await gestor.PublicarForzado(puerta.Dto, source, usuario).ConfigureAwait(false);
                 Console.WriteLine($"✅ Reintento {intento}/{MAXIMO_INTENTOS}: producto {productoId} publicado en la tienda");
                 return ResultadoPublicacionTienda.Hecha();
             }
@@ -233,7 +234,7 @@ namespace NestoAPI.Infraestructure.Sincronizacion
                 db.Configuration.LazyLoadingEnabled = false;
                 IProductoService productoService = new ProductoService();
                 PublicacionTienda publicacion = new PublicacionTienda(
-                    new GestorProductos(new SincronizacionEventWrapper(new GooglePubSubEventPublisher())),
+                    PublicadorProductosTienda.Produccion(),
                     id => PublicacionTienda.ConstruirPorLaPuerta(id, db, productoService));
                 ResultadoPublicacionTienda resultado = await publicacion.Reintentar(productoId, source, usuario, intento).ConfigureAwait(false);
                 if (resultado.Motivo != null)

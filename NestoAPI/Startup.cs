@@ -718,6 +718,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'vigencia-campanas' configurado (diario a la 1:00)");
 
+            // Sincronización sin repetidos (Carlos 09/12/26): repaso nocturno de las ofertas N+M de la tienda (#877). Solo manda lo que
+            // difiere de lo último enviado (dbo.OfertasTiendaEnviadas) y la retirada de lo que consta activo y ya no sale. No hace nada con
+            // Tienda.PublicarOfertas apagado ni sin la tabla. No es un reenvío completo (ese, a mano: POST api/OfertasTienda/Reenviar).
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Sincronizacion.OfertasTienda.OfertasTiendaJobs.ID_JOB_REPASO,
+                () => Infraestructure.Sincronizacion.OfertasTienda.OfertasTiendaJobs.Repaso(),
+                Infraestructure.Sincronizacion.OfertasTienda.OfertasTiendaJobs.CRON_REPASO, // Cron: todos los días a la 1:15
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'ofertas-tienda-repaso' configurado (diario a la 1:15)");
+
             // Job de correos post-compra: se ejecuta los jueves a las 05:00 (hasta el 17/09/26 iba los
             // miércoles a las 20:30; la consulta de albaranes tarda ~50 s y a esa hora aún hay gente
             // trabajando). La ventana de albaranes (jueves a miércoles) y el envío (sábado 10:00) no

@@ -753,6 +753,45 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // s. Sincronización sin repetidos (Carlos 09/12/26): la huella de un producto (la lectura que hace cada mensaje de producto en
+            // sombra o encendido, por la clave primaria), el resumen de 30 días del GET api/ProductosPublicados/Resumen y lo enviado de las
+            // ofertas (repaso nocturno). Solo lectura; sin Scripts/Sync_ProductosPublicados.sql no se lee nada.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "s. Productos publicados: huella de un producto y resumen de envíos de 30 días",
+                Camino = "RepositorioProductosPublicadosSql.Leer + LeerResumen (PublicadorProductosTienda, GET api/ProductosPublicados/Resumen)",
+                Ejecutar = async () =>
+                {
+                    Sincronizacion.ProductosPublicados.RepositorioProductosPublicadosSql repo = Sincronizacion.ProductosPublicados.RepositorioProductosPublicadosSql.DesdeConfiguracion();
+                    if (!repo.HayTablas())
+                    {
+                        return new MedidaConsulta { Filas = 0, Detalle = "Sin Scripts/Sync_ProductosPublicados.sql: no se lee nada." };
+                    }
+                    Sincronizacion.ProductosPublicados.ProductoPublicadoRegistrado uno = await repo.Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO, "17404").ConfigureAwait(false);
+                    List<Sincronizacion.ProductosPublicados.FilaResumenEnviosProductos> resumen = await repo.LeerResumen(hoy.AddDays(-30), hoy).ConfigureAwait(false);
+                    return new MedidaConsulta
+                    {
+                        Filas = resumen.Count,
+                        Detalle = $"Huella del 17404: {(uno == null ? "sin fila" : "con fila")}; {resumen.Sum(f => f.Enviados)} enviados y {resumen.Sum(f => f.Omitidos)} omitidos en 30 días."
+                    };
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "s1. Ofertas enviadas a la tienda (repaso nocturno)",
+                Camino = "RepositorioOfertasTiendaEnviadasSql.LeerTodas (OfertasTiendaJobs.Repaso, GET api/OfertasTienda/Repaso)",
+                Ejecutar = async () =>
+                {
+                    RepositorioOfertasTiendaEnviadasSql repo = RepositorioOfertasTiendaEnviadasSql.DesdeConfiguracion();
+                    if (!repo.HayTabla())
+                    {
+                        return new MedidaConsulta { Filas = 0, Detalle = "Sin dbo.OfertasTiendaEnviadas: no se lee nada." };
+                    }
+                    List<OfertaTiendaEnviada> enviadas = await repo.LeerTodas(Constantes.Empresas.EMPRESA_POR_DEFECTO).ConfigureAwait(false);
+                    return new MedidaConsulta { Filas = enviadas.Count };
+                }
+            });
+
             return lista;
         }
 

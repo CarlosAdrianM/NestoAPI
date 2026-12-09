@@ -5,6 +5,7 @@ using NestoAPI.Infraestructure.Kits;
 using NestoAPI.Infraestructure.Productos;
 using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Infraestructure.Sincronizacion;
+using NestoAPI.Infraestructure.Sincronizacion.ProductosPublicados;
 using NestoAPI.Infraestructure.Vendedores;
 using NestoAPI.Models;
 using NestoAPI.Models.Productos;
@@ -32,16 +33,34 @@ namespace NestoAPI.Controllers
         {
             db = new NVEntities();
             _gestorSincronizacion = new GestorSincronizacion(db);
-            _gestorProductos = new GestorProductos(new SincronizacionEventWrapper(new GooglePubSubEventPublisher()));
+            // Sincronización sin repetidos (09/12/26): por el punto único de los mensajes de producto (lo pedido a demanda, forzado).
+            _gestorProductos = PublicadorProductosTienda.Produccion(new GestorProductos(new SincronizacionEventWrapper(new GooglePubSubEventPublisher())));
+            _productosPublicados = CrearRepositorioPublicados();
         }
 
+        /// <param name="productosPublicados">Sincronización sin repetidos: donde Republicar marca «forzar». null = no se marca nada.</param>
         public ProductosController(NVEntities db, IGestorSincronizacion gestorSincronizacion = null, IGestorProductos gestorProductos = null,
-            IServicioEstadoProductos servicioEstado = null)
+            IServicioEstadoProductos servicioEstado = null, IRepositorioProductosPublicados productosPublicados = null)
         {
             this.db = db;
             _gestorSincronizacion = gestorSincronizacion ?? new GestorSincronizacion(db);
             _gestorProductos = gestorProductos;
             _servicioEstado = servicioEstado;
+            _productosPublicados = productosPublicados;
+        }
+
+        private readonly IRepositorioProductosPublicados _productosPublicados;
+
+        private static IRepositorioProductosPublicados CrearRepositorioPublicados()
+        {
+            try
+            {
+                return RepositorioProductosPublicadosSql.DesdeConfiguracion();
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private IServicioEstadoProductos _servicioEstado;
@@ -883,6 +902,10 @@ namespace NestoAPI.Controllers
                 return BadRequest("Como mucho 2.000 productos por llamada.");
             }
             string usuario = $"Republicar ({User?.Identity?.Name ?? "API"})";
+            // Sincronización sin repetidos (09/12/26): Republicar FUERZA el envío (lo usa Odoo para vaciar su cola de fallidos): se marca
+            // ANTES de encolar, para que la pasada que lo coja ya lo vea. Si no se puede marcar, se encola igual (con la huella en sombra
+            // sale igual; encendida, sale si ha cambiado o por la red de seguridad).
+            await MarcarForzar(limpios).ConfigureAwait(false);
             int encolados = await db.EncolarProductosSync(limpios, usuario).ConfigureAwait(false);
             return Ok(encolados);
         }
@@ -969,6 +992,42 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(bool))]
         public async Task<IHttpActionResult> GetProductosSync()
         {
+            // Sincronización sin repetidos (09/12/26): el mismo candado que el job «sincronizar-productos»; si está en marcha, 409 y nada.
+            bool resultado = false;
+            bool corrio = await SincronizacionJobsService.IntentarConCandadoDeProductos(async () =>
+            {
+                resultado = await PasadaSync().ConfigureAwait(false);
+            }).ConfigureAwait(false);
+            if (!corrio)
+            {
+                return Content(HttpStatusCode.Conflict, MENSAJE_SYNC_EN_MARCHA);
+            }
+            return Ok(resultado);
+        }
+
+        internal const string MENSAJE_SYNC_EN_MARCHA = "La pasada de sincronización de productos ya está en marcha (job sincronizar-productos): los pendientes los publica ella.";
+
+        private async Task MarcarForzar(List<string> productos)
+        {
+            if (_productosPublicados == null)
+            {
+                return;
+            }
+            try
+            {
+                if (_productosPublicados.HayTablas())
+                {
+                    _ = await _productosPublicados.MarcarForzar(Constantes.Empresas.EMPRESA_POR_DEFECTO, productos).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                PublicadorProductosTienda.LogConFreno(new Exception($"[Huella de productos] Republicar: no se han podido marcar para forzar {productos.Count} productos: {ex.Message}", ex));
+            }
+        }
+
+        private async Task<bool> PasadaSync()
+        {
             bool resultado = await _gestorSincronizacion.ProcesarTabla(
                 tabla: "Productos",
                 obtenerEntidades: async (registro) =>
@@ -1003,7 +1062,11 @@ namespace NestoAPI.Controllers
                 }
             );
 
-            return Ok(resultado);
+            if (_gestorProductos is PublicadorProductosTienda publicador)
+            {
+                await publicador.Volcar().ConfigureAwait(false);
+            }
+            return resultado;
         }
 
         /// <summary>
@@ -1039,7 +1102,8 @@ namespace NestoAPI.Controllers
                 }
 
                 // Publicar en Google Pub/Sub
-                await _gestorProductos.PublicarProductoSincronizar(resultado.Dto, "Test manual", "PRUEBA");
+                // A demanda: se manda sí o sí (y se actualiza la huella).
+                await _gestorProductos.PublicarForzado(resultado.Dto, "Test manual", "PRUEBA");
 
                 return Ok(resultado.Dto);
             }
@@ -1106,7 +1170,8 @@ namespace NestoAPI.Controllers
                             continue;
                         }
 
-                        await _gestorProductos.PublicarProductoSincronizar(resultado.Dto, "PublicarTodos", usuario);
+                        // Carga masiva a demanda: forzada (y actualiza la huella).
+                        await _gestorProductos.PublicarForzado(resultado.Dto, "PublicarTodos", usuario);
                     }
                     catch
                     {

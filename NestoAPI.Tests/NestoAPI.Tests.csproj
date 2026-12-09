@@ -1237,6 +1237,8 @@
     <Compile Include="Infrastructure\Sincronizacion\CursosTiendaTests.cs" />
     <Compile Include="Infrastructure\Sincronizacion\OfertasTiendaFalsos.cs" />
     <Compile Include="Infrastructure\Sincronizacion\OfertasTiendaTests.cs" />
+    <Compile Include="Infrastructure\Sincronizacion\OfertasTiendaEnviadasTests.cs" />
+    <Compile Include="Infrastructure\Sincronizacion\ProductosPublicadosTests.cs" />
     <Compile Include="Infrastructure\Sincronizacion\SincronizacionJobsServiceTests.cs" />
     <Compile Include="Infrastructure\EsperaConTimeoutTests.cs" />
     <Compile Include="Infrastructure\VigilanciaHangfire\VigilanteHangfireTests.cs" />

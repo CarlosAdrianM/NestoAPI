@@ -748,6 +748,7 @@
     <Compile Include="Controllers\OfertasEscalonadasController.cs" />
     <Compile Include="Controllers\OfertasPermitidasProductoController.cs" />
     <Compile Include="Controllers\OfertasTiendaController.cs" />
+    <Compile Include="Controllers\ProductosPublicadosController.cs" />
     <Compile Include="Controllers\OfertasPermitidasFamiliaController.cs" />
     <Compile Include="Controllers\DeepLinkController.cs" />
     <Compile Include="Controllers\HomeController.cs" />
@@ -1929,6 +1930,12 @@
     <Compile Include="Infraestructure\Sincronizacion\OfertasTienda\ReglaOfertaTienda.cs" />
     <Compile Include="Infraestructure\Sincronizacion\OfertasTienda\RepositorioAudienciaOferta.cs" />
     <Compile Include="Infraestructure\Sincronizacion\OfertasTienda\ServicioOfertasTienda.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\OfertasTienda\OfertasTiendaEnviadas.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\ProductosPublicados\HuellaMensajeSync.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\ProductosPublicados\PublicadorProductosTienda.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\ProductosPublicados\ReglaEnvioProducto.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\ProductosPublicados\RepositorioProductosPublicadosSql.cs" />
+    <Compile Include="Infraestructure\Sincronizacion\ProductosPublicados\ResumenEnviosProductos.cs" />
     <Compile Include="Infraestructure\Sincronizacion\PublicacionTienda.cs" />
     <Compile Include="Infraestructure\Sincronizacion\ISyncTableHandler.cs" />
     <Compile Include="Infraestructure\Sincronizacion\SincronizacionEventWrapper.cs" />
