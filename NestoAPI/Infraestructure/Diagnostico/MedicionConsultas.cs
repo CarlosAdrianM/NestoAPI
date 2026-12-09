@@ -600,6 +600,24 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // n. KPI de códigos de barras con las lecturas en otro producto (NestoAPI#914, 09/12/26): las últimas 8 semanas, como el job.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "n. Códigos de barras añadidos desde Ariadna con sus lecturas en otro producto (8 semanas)",
+                Camino = "FuentesKpiSql.CodigosBarrasAnadidos (SQL_CODIGOS_BARRAS_ANADIDOS con LecturasNoCasadasAlmacen)",
+                Ejecutar = () =>
+                {
+                    List<Calidad.Tablero.CodigoBarrasAnadidoKpi> codigos = Calidad.Tablero.FuentesKpiSql.DesdeConfiguracion()
+                        .CodigosBarrasAnadidos(hoy.AddDays(-56), hoy.AddDays(1));
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = codigos.Count,
+                        Detalle = $"{codigos.Count(c => c.LecturasEnOtroProducto > 0)} con lecturas en otro producto " +
+                            $"({codigos.Count(c => c.LecturasEnOtroProducto > 0 && !c.Activo)} ya de baja)."
+                    });
+                }
+            });
+
             return lista;
         }
 
