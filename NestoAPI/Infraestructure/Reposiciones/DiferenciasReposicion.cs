@@ -155,6 +155,11 @@ namespace NestoAPI.Infraestructure.Reposiciones
         Task<DiferenciaReposicionDTO> Leer(string empresa, int id);
         /// <summary>prdExtrProducto (diario «_ErrRepo») y, si el almacén lleva control de ubicaciones, la puerta de Ubicaciones.</summary>
         Task<ResultadoMovimientoStock> Mover(MovimientoStockDiferencia movimiento);
+        /// <summary>
+        /// Novedad 1619: el stock del producto en el almacén (bloqueado hasta el apunte), para avisar con claridad antes de una salida
+        /// que lo dejaría en negativo. Null si el almacén admite negativos (Almacenes.PermitirNegativo) o no se sabe: entonces no se avisa.
+        /// </summary>
+        Task<int?> LeerStockSiNoAdmiteNegativo(string empresa, string almacen, string producto);
         Task GuardarAjuste(int id, string ajuste, int? numeroOrden, string mensaje);
         Task GuardarResolucion(int id, string resolucion, string usuario, string comentario, int? numeroOrdenOrigen, int? numeroOrdenDestino);
     }
@@ -423,9 +428,26 @@ namespace NestoAPI.Infraestructure.Reposiciones
                 else
                 {
                     var avisos = new List<string>();
+                    if (plan.Origen < 0)
+                    {
+                        // Novedad 1619: antes de que prdExtrProducto falle con «se quedaría un stock negativo», decirlo claro
+                        int? stockOrigen = await t.LeerStockSiNoAdmiteNegativo(empresa, fila.Origen, fila.Producto).ConfigureAwait(false);
+                        if (stockOrigen.HasValue && stockOrigen.Value + plan.Origen < 0)
+                        {
+                            throw new NestoBusinessException(MensajeSinStockEnOrigen(fila, resolucion, stockOrigen.Value, -plan.Origen));
+                        }
+                    }
                     if (plan.Origen != 0)
                     {
-                        ResultadoMovimientoStock movimiento = await t.Mover(Movimiento(empresa, fila, fila.Origen, plan.Origen, resolucion, quien)).ConfigureAwait(false);
+                        ResultadoMovimientoStock movimiento;
+                        try
+                        {
+                            movimiento = await t.Mover(Movimiento(empresa, fila, fila.Origen, plan.Origen, resolucion, quien)).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (plan.Origen < 0 && EsErrorStockNegativo(ex))
+                        {
+                            throw new NestoBusinessException(MensajeSinStockEnOrigen(fila, resolucion, null, -plan.Origen), ex);
+                        }
                         numeroOrigen = movimiento?.NumeroOrdenExtracto;
                         avisos.Add(SinHueco(movimiento, fila.Origen));
                         // «Confirmada» de una falta que no se ajustó al recibir: lo que no llegó vuelve ahora a contar en el origen
@@ -615,6 +637,39 @@ namespace NestoAPI.Infraestructure.Reposiciones
                 Origen = objetivoOrigen - yaAjustado,
                 Destino = resolucion == ResolucionesDiferenciaReposicion.ERROR_RECEPCION ? -fila.Diferencia : 0
             };
+        }
+
+        /// <summary>
+        /// Novedad 1619: el origen no tiene stock para la salida que pide la resolución (típico: «Confirmada» de una sobra cuyo ajuste
+        /// al recibir no se hizo porque ya entonces se habría quedado en negativo). Qué pasa y qué hacer. Puro.
+        /// </summary>
+        /// <param name="stock">El stock del origen, o null si no se sabe (el error lo ha dado prdExtrProducto).</param>
+        internal static string MensajeSinStockEnOrigen(DiferenciaReposicionDTO fila, string resolucion, int? stock, int unidades)
+        {
+            string origen = NombreAlmacen(fila.Origen) ?? "el almacén de origen";
+            string descripcion = string.IsNullOrWhiteSpace(fila.Descripcion) ? null : fila.Descripcion.Trim();
+            string producto = descripcion == null ? fila.Producto?.Trim() : $"{descripcion} ({fila.Producto?.Trim()})";
+            string ud = unidades == 1 ? "1 ud." : $"{unidades} ud.";
+            string queHay = stock.HasValue && stock.Value > 0
+                ? $"En {origen} solo hay {stock.Value} ud. de {producto} y habría que descontar {ud}: no se puede descontar de allí."
+                : $"En {origen} no hay stock de {producto}: no se puede descontar de allí.";
+            string queHacer = resolucion == ResolucionesDiferenciaReposicion.CONFIRMADA && fila.Diferencia > 0
+                ? $" Si la unidad no salió de {origen}, elija «Sobraba (alta por inventario)»."
+                : $" Revise el stock de {origen} antes de resolverla.";
+            return queHay + queHacer;
+        }
+
+        /// <summary>El RAISERROR de prdComprobarStockNegativo («Se quedaría un stock negativo»).</summary>
+        internal static bool EsErrorStockNegativo(Exception ex)
+        {
+            for (Exception e = ex; e != null; e = e.InnerException)
+            {
+                if (e.Message != null && e.Message.IndexOf("negativ", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static MovimientoStockDiferencia Movimiento(string empresa, DiferenciaReposicionDTO fila, string almacen, int cantidad,

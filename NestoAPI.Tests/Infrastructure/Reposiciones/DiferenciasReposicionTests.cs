@@ -70,6 +70,7 @@ namespace NestoAPI.Tests.Infrastructure.Reposiciones
             interruptor = true;
             almacenes = new Dictionary<string, string> { ["Paloma"] = "ALC", ["Reina"] = "REI" };
             A.CallTo(() => transaccion.Mover(A<MovimientoStockDiferencia>._)).Returns(new ResultadoMovimientoStock { NumeroOrdenExtracto = 4700001 });
+            A.CallTo(() => transaccion.LeerStockSiNoAdmiteNegativo(A<string>._, A<string>._, A<string>._)).Returns((int?)null);
             avisadorDevolucion = A.Fake<IAvisadorDevolucionStockOrigen>();
         }
 
@@ -295,6 +296,93 @@ namespace NestoAPI.Tests.Infrastructure.Reposiciones
 
             Assert.AreEqual(HttpStatusCode.BadRequest, ex.StatusCode);
             A.CallTo(() => transaccion.GuardarResolucion(A<int>._, A<string>._, A<string>._, A<string>._, A<int?>._, A<int?>._)).MustNotHaveHappened();
+        }
+
+        // ---------------------------------------------------------------- novedad 1619: sin stock en el origen
+
+        /// <summary>Una sobra sin ajustar (al recibir ya habría dejado el origen en negativo): «Confirmada» descuenta del origen.</summary>
+        private static DiferenciaReposicionDTO SobraSinAjustar()
+        {
+            DiferenciaReposicionDTO fila = Caso80906(AjustesDiferenciaReposicion.FALLIDO);
+            fila.Descripcion = "Champú reparador";
+            return fila;
+        }
+
+        [TestMethod]
+        public async Task Resolver_Novedad1619_ConfirmadaSinStockEnElOrigen_400ClaroYNoMueveNada()
+        {
+            LaTransaccionLee(SobraSinAjustar());
+            A.CallTo(() => transaccion.LeerStockSiNoAdmiteNegativo("1", "ALC", "39631")).Returns(0);
+
+            NestoBusinessException ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => Servicio().Resolver("1", 2,
+                new ResolverDiferenciaReposicionDTO { Resolucion = "Confirmada" }, Usuario("Carlos", "Dirección")));
+
+            Assert.AreEqual(HttpStatusCode.BadRequest, ex.StatusCode);
+            Assert.AreEqual("En Alcobendas no hay stock de Champú reparador (39631): no se puede descontar de allí. " +
+                "Si la unidad no salió de Alcobendas, elija «Sobraba (alta por inventario)».", ex.Message);
+            A.CallTo(() => transaccion.Mover(A<MovimientoStockDiferencia>._)).MustNotHaveHappened();
+            A.CallTo(() => transaccion.GuardarResolucion(A<int>._, A<string>._, A<string>._, A<string>._, A<int?>._, A<int?>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Resolver_Novedad1619_ConStockSuficiente_DescuentaComoSiempre()
+        {
+            LaTransaccionLee(SobraSinAjustar());
+            A.CallTo(() => transaccion.LeerStockSiNoAdmiteNegativo("1", "ALC", "39631")).Returns(3);
+
+            ResultadoResolverDiferenciaReposicionDTO resultado = await Servicio().Resolver("1", 2,
+                new ResolverDiferenciaReposicionDTO { Resolucion = "Confirmada" }, Usuario("Carlos", "Dirección"));
+
+            A.CallTo(() => transaccion.Mover(A<MovimientoStockDiferencia>.That.Matches(m => m.Almacen == "ALC" && m.Cantidad == -1))).MustHaveHappenedOnceExactly();
+            StringAssert.Contains(resultado.Mensaje, "Stock corregido");
+        }
+
+        [TestMethod]
+        public async Task Resolver_Novedad1619_AlmacenQueAdmiteNegativos_NoSeAvisaYSeDescuenta()
+        {
+            LaTransaccionLee(SobraSinAjustar()); // null = admite negativos (o no se sabe)
+
+            _ = await Servicio().Resolver("1", 2, new ResolverDiferenciaReposicionDTO { Resolucion = "Confirmada" }, Usuario("Carlos", "Dirección"));
+
+            A.CallTo(() => transaccion.Mover(A<MovimientoStockDiferencia>._)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Resolver_Novedad1619_SiPrdExtrProductoDiceStockNegativo_SeTraduceAlMensajeClaro()
+        {
+            LaTransaccionLee(SobraSinAjustar());
+            A.CallTo(() => transaccion.Mover(A<MovimientoStockDiferencia>._))
+                .Throws(new Exception("No se puede realizar la acción. Se quedaría un stock negativo."));
+
+            NestoBusinessException ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => Servicio().Resolver("1", 2,
+                new ResolverDiferenciaReposicionDTO { Resolucion = "Confirmada" }, Usuario("Carlos", "Dirección")));
+
+            StringAssert.StartsWith(ex.Message, "En Alcobendas no hay stock de Champú reparador (39631)");
+            StringAssert.Contains(ex.Message, "«Sobraba (alta por inventario)»");
+        }
+
+        [TestMethod]
+        public async Task Resolver_Novedad1619_NoEstabaSinStock_MensajeSinProponerSobraba()
+        {
+            DiferenciaReposicionDTO fila = Caso80915(AjustesDiferenciaReposicion.HECHO);
+            LaTransaccionLee(fila);
+            A.CallTo(() => transaccion.LeerStockSiNoAdmiteNegativo("1", "ALG", "38631")).Returns(0);
+
+            NestoBusinessException ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => Servicio().Resolver("1", 1,
+                new ResolverDiferenciaReposicionDTO { Resolucion = "NoEstaba" }, Usuario("Santiago", "Almacén")));
+
+            Assert.AreEqual("En Algete no hay stock de 38631: no se puede descontar de allí. Revise el stock de Algete antes de resolverla.", ex.Message);
+        }
+
+        [TestMethod]
+        public void MensajeSinStockEnOrigen_ConAlgoDeStock_DiceCuantoHay()
+        {
+            DiferenciaReposicionDTO fila = SobraSinAjustar();
+            fila.Diferencia = 3;
+
+            string mensaje = ServicioDiferenciasReposicion.MensajeSinStockEnOrigen(fila, "Confirmada", 1, 3);
+
+            StringAssert.StartsWith(mensaje, "En Alcobendas solo hay 1 ud. de Champú reparador (39631) y habría que descontar 3 ud.");
         }
 
         [TestMethod]

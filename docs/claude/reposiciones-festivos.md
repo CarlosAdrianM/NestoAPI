@@ -3,6 +3,18 @@
 Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.md`). Diferencias de reposición, excepciones del calendario, festivos y días sin reparto.
 Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
 
+### Resolver una diferencia cuando el origen no tiene stock: mensaje claro (novedad 1619, 09/12/26)
+- Caso: «Confirmada / comprobada, cuadra» de una SOBRA cuyo ajuste al recibir no se hizo (Ajuste «Fallido» porque ya entonces el origen se
+  habría quedado en negativo, o «Apagado»): `Planificar` pide sacar la diferencia del origen y prdExtrProducto fallaba con el RAISERROR de
+  prdComprobarStockNegativo («Se quedaría un stock negativo»), que no dice qué hacer. Lo mismo puede pasar con «NoEstaba» de una falta ajustada.
+- No cambia qué opciones hay ni cuándo se mueve stock. Antes de una SALIDA en el origen (`plan.Origen < 0`, interruptor encendido),
+  `ITransaccionDiferenciasReposicion.LeerStockSiNoAdmiteNegativo` lee el stock del producto en el origen dentro de la transacción (UPDLOCK,
+  la misma consulta que StockACeroNoEsta; null si `Almacenes.PermitirNegativo`, y entonces no se comprueba). Si no llega: 400 (NestoBusinessException,
+  el patrón del endpoint) con `MensajeSinStockEnOrigen`: «En Alcobendas no hay stock de Champú reparador (39631): no se puede descontar de allí.
+  Si la unidad no salió de Alcobendas, elija «Sobraba (alta por inventario)».» (con algo de stock: «solo hay N ud. … y habría que descontar M»;
+  en «NoEstaba» u otra, «Revise el stock de {origen} antes de resolverla.»). Red de seguridad: si aun así prdExtrProducto da un error con
+  «negativ», se traduce al mismo mensaje. No se guarda la resolución ni se mueve nada.
+
 ### La hora de llegada del calendario ya no es la que usa el motor de fechas (Carlos 03/12/26)
 - `ReposicionesCalendario.HoraLlegadaHabitual` sigue siendo la del calendario (la que se edita en PUT api/Reposiciones/Calendario, el valor
   inicial y el respaldo), pero el motor de fechas de entrega (#606) usa la aprendida de las lecturas reales de cada ruta

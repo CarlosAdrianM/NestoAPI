@@ -319,6 +319,20 @@ SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM Almacenes a INNER JOIN Productos pr 
             return respuesta;
         }
 
+        // Novedad 1619: null si el almacén admite negativos; si no, su stock (índice extractoproducto11), bloqueado hasta el apunte
+        internal const string SQL_STOCK_SI_NO_ADMITE_NEGATIVO = @"
+SELECT CASE WHEN EXISTS (SELECT 1 FROM Almacenes WHERE Empresa = @p0 AND [Número] = @p1 AND ISNULL(PermitirNegativo, 0) <> 0)
+            THEN CAST(NULL AS int)
+            ELSE (SELECT CAST(ISNULL(SUM(Cantidad), 0) AS int) FROM ExtractoProducto WITH (UPDLOCK, HOLDLOCK)
+                  WHERE Empresa = @p0 AND [Número] = @p2 AND [Almacén] = @p1) END";
+
+        public Task<int?> LeerStockSiNoAdmiteNegativo(string empresa, string almacen, string producto)
+        {
+            return db.Database.SqlQuery<int?>(SQL_STOCK_SI_NO_ADMITE_NEGATIVO,
+                DiferenciasReposicionSql.Char("@p0", empresa, 3), DiferenciasReposicionSql.Char("@p1", almacen?.Trim(), 3),
+                DiferenciasReposicionSql.Char("@p2", producto?.Trim(), 15)).FirstOrDefaultAsync();
+        }
+
         public Task GuardarAjuste(int id, string ajuste, int? numeroOrden, string mensaje)
         {
             return db.Database.ExecuteSqlCommandAsync(DiferenciasReposicionSql.SQL_GUARDAR_AJUSTE,
