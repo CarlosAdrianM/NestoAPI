@@ -158,7 +158,10 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             new KpiEntregasIncompletas(),
             new KpiBultosDeMenosReparto(),
             new KpiPedidoPerfecto(),
-            new KpiReenviadoSinCoste()
+            new KpiReenviadoSinCoste(),
+            new KpiCodigosBarrasFabricante(),
+            new KpiCodigosBarrasInternos(),
+            new KpiCodigosBarrasProblemas()
         };
 
         public static IKpiTablero Buscar(string clave) =>

@@ -35,6 +35,14 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Llamadas.Add($"pedidos {desde:dd/MM}-{hasta:dd/MM}");
             return Pedidos.Where(p => p.Key.Fecha >= desde && p.Key.Fecha < hasta).ToList();
         }
+
+        public List<CodigoBarrasAnadidoKpi> Codigos { get; set; } = new List<CodigoBarrasAnadidoKpi>();
+
+        public List<CodigoBarrasAnadidoKpi> CodigosBarrasAnadidos(DateTime desde, DateTime hasta)
+        {
+            Llamadas.Add($"codigos {desde:dd/MM}-{hasta:dd/MM}");
+            return Codigos.Where(c => c.Fecha >= desde && c.Fecha < hasta).ToList();
+        }
     }
 
     /// <summary>NestoAPI#914, tablero: cada KPI con sus fuentes simuladas y LA REGLA de quién pierde en las reposiciones.</summary>

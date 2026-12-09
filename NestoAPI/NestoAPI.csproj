@@ -535,6 +535,7 @@
     <Compile Include="Controllers\CalidadTableroController.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\FuentesKpi.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\IdentidadTablero.cs" />
+    <Compile Include="Infraestructure\Calidad\Tablero\KpisCodigosBarras.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpisTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpiTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\ReglaMedianaResto.cs" />

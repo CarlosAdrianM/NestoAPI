@@ -58,6 +58,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
 
         /// <summary>Pedidos del universo del pedido perfecto con Fecha en [desde, hasta), ya evaluados con LA REGLA.</summary>
         List<KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>> PedidosPerfecto(DateTime desde, DateTime hasta);
+
+        /// <summary>
+        /// Los códigos de dbo.ProductosCodigosBarras con Origen «Almacen» (los de Ariadna) y Fecha en [desde, hasta), activos o no, para los KPI
+        /// de códigos de barras (09/12/26).
+        /// </summary>
+        List<CodigoBarrasAnadidoKpi> CodigosBarrasAnadidos(DateTime desde, DateTime hasta);
     }
 
     /// <summary>
@@ -92,6 +98,15 @@ INNER JOIN dbo.DiferenciasReposicionDiscusiones x WITH (NOLOCK) ON x.DiferenciaI
 INNER JOIN dbo.DiferenciasReposicionImputaciones i WITH (NOLOCK) ON i.DiscusionId = x.Id
 WHERE d.Empresa = @empresa AND d.FechaRecepcion >= @desde AND d.FechaRecepcion < @hasta AND i.AlmacenImputado IS NOT NULL
 GROUP BY x.DiferenciaId, i.AlmacenImputado";
+
+        /// <summary>
+        /// Los códigos añadidos desde Ariadna en el periodo (una consulta; sin índice por Fecha, la tabla es pequeña). Usuario y Fecha son los del
+        /// alta: desde el 09/12/26 la baja ya no los pisa (ReglaCodigosBarrasKpi.CORTE_BAJAS_CON_AUTOR).
+        /// </summary>
+        internal const string SQL_CODIGOS_BARRAS_ANADIDOS = @"
+SELECT c.Id, RTRIM(c.Producto) AS Producto, RTRIM(c.Codigo) AS Codigo, RTRIM(c.Usuario) AS Usuario, c.Fecha, c.Activo
+FROM dbo.ProductosCodigosBarras c WITH (NOLOCK)
+WHERE c.Empresa = @empresa AND c.Origen = 'Almacen' AND c.Fecha >= @desde AND c.Fecha < @hasta";
 
         private readonly string cadenaConexion;
         private readonly Func<string, DateTime, DateTime, CalculoPedidoPerfecto> calcularPedidos;
@@ -201,6 +216,39 @@ GROUP BY x.DiferenciaId, i.AlmacenImputado";
                 resultado.AddRange(calculo.Pedidos.Where(p => p.Key.Fecha >= desde.Date && p.Key.Fecha < hasta.Date));
             }
             return resultado;
+        }
+
+        public List<CodigoBarrasAnadidoKpi> CodigosBarrasAnadidos(DateTime desde, DateTime hasta) =>
+            Recordar($"codigos|{desde:yyyyMMdd}|{hasta:yyyyMMdd}", () =>
+            {
+                using (var conexion = new SqlConnection(cadenaConexion))
+                using (var comando = new SqlCommand(SQL_CODIGOS_BARRAS_ANADIDOS, conexion) { CommandTimeout = TIMEOUT_SEGUNDOS })
+                {
+                    AnadirPeriodo(comando, desde, hasta);
+                    conexion.Open();
+                    using (SqlDataReader r = comando.ExecuteReader())
+                    {
+                        return LeerCodigosBarras(r);
+                    }
+                }
+            });
+
+        internal static List<CodigoBarrasAnadidoKpi> LeerCodigosBarras(IDataReader r)
+        {
+            var filas = new List<CodigoBarrasAnadidoKpi>();
+            while (r.Read())
+            {
+                filas.Add(new CodigoBarrasAnadidoKpi
+                {
+                    Id = Convert.ToInt32(r["Id"]),
+                    Producto = Texto(r, "Producto"),
+                    Codigo = Texto(r, "Codigo"),
+                    Usuario = Texto(r, "Usuario"),
+                    Fecha = Convert.ToDateTime(r["Fecha"]),
+                    Activo = Convert.ToBoolean(r["Activo"])
+                });
+            }
+            return filas;
         }
 
         /// <summary>Los meses naturales (día 1) que tocan [desde, hasta).</summary>

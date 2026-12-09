@@ -574,6 +574,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 case TipoDuenoKpi.Empresa: return "Toda la empresa";
                 case TipoDuenoKpi.Vendedor: return "Vendedor " + dueno?.Trim();
                 case TipoDuenoKpi.Repartidor: return NombrePersona(dueno);
+                case TipoDuenoKpi.Preparador: return NombrePersona(dueno);
                 default: return dueno?.Trim();
             }
         }
@@ -594,6 +595,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 case TipoDuenoKpi.Empresa: return "en toda la empresa";
                 case TipoDuenoKpi.Vendedor: return "del vendedor " + dueno?.Trim();
                 case TipoDuenoKpi.Repartidor: return "del repartidor " + NombrePersona(dueno);
+                case TipoDuenoKpi.Preparador: return "de " + NombrePersona(dueno);
                 default: return "de " + dueno?.Trim();
             }
         }

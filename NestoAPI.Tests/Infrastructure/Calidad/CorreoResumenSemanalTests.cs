@@ -428,7 +428,10 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         {
             DateTime desde = ReglaCorreoResumenSemanal.DesdeLectura(CatalogoKpiTablero.Todos, LUNES, HOY);
 
-            Assert.AreEqual(SemanaKpi.UltimaCerrada(21, HOY).AddDays(-7 * 11), desde);
+            // El que más madura es CodigosBarrasProblemas (28 días, 09/12/26); antes, PedidoPerfecto (21)
+            int masMadura = CatalogoKpiTablero.Todos.Where(k => k.TieneFuente).Max(k => k.DiasMaduracion);
+            Assert.AreEqual(28, masMadura);
+            Assert.AreEqual(SemanaKpi.UltimaCerrada(masMadura, HOY).AddDays(-7 * 11), desde);
         }
 
         // ---------------------------------------------------------------- El pintor
