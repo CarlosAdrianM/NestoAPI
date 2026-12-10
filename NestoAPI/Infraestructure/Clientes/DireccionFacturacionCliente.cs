@@ -77,6 +77,12 @@ namespace NestoAPI.Infraestructure.Clientes
         public string ContactoEntrega { get; set; }
         /// <summary>Si no es null, se escribe en el ContactoDefecto de la elegida para que la entrega por defecto no cambie.</summary>
         public string ContactoDefectoACopiar { get; set; }
+        /// <summary>
+        /// Carlos 10/12/26: si hay contactos sin NIF y todos los que lo tienen llevan el mismo, ese NIF (tal como está escrito en la ficha)
+        /// se copia a <see cref="ContactosSinNif"/>. Null si no hay nada que propagar.
+        /// </summary>
+        public string NifAPropagar { get; set; }
+        public List<string> ContactosSinNif { get; set; } = new List<string>();
         public List<string> Avisos { get; set; } = new List<string>();
     }
 
@@ -154,11 +160,26 @@ namespace NestoAPI.Infraestructure.Clientes
             }
             string nifNuevo = NifNormalizado(ficha.Nif);
             string nifHoy = NifNormalizado(principalHoy?.Nif);
-            if (nifNuevo == null)
+            // Carlos 10/12/26: todos los contactos de un cliente llevan el mismo NIF. Si los que lo tienen coinciden, se copia a los que no.
+            List<string> distintos = lista.Select(f => NifNormalizado(f.Nif)).Where(n => n != null).Distinct().ToList();
+            List<FichaDireccionFacturacion> sinNif = lista.Where(f => NifNormalizado(f.Nif) == null).ToList();
+            if (distintos.Count == 1 && sinNif.Any())
             {
-                decision.Avisos.Add($"El contacto {elegido} no tiene NIF: las facturas saldrían sin él. Revise la ficha antes de facturar.");
+                decision.NifAPropagar = lista.First(f => NifNormalizado(f.Nif) != null).Nif.Trim();
+                decision.ContactosSinNif = sinNif.Select(f => f.Contacto?.Trim()).OrderBy(c => c, StringComparer.Ordinal).ToList();
+                decision.Avisos.Add($"Se copiará el NIF {decision.NifAPropagar} a {(sinNif.Count == 1 ? "el contacto" : "los contactos")} " +
+                    $"{string.Join(", ", decision.ContactosSinNif)}, que no lo {(sinNif.Count == 1 ? "tiene" : "tienen")}.");
             }
-            else if (nifHoy != null && nifHoy != nifNuevo)
+            else if (nifNuevo == null && distintos.Count > 1)
+            {
+                return Error(400, $"El contacto {elegido} no tiene NIF y los demás contactos del cliente {numero} no llevan todos el mismo " +
+                    $"({string.Join(", ", distintos)}). Todos los contactos de un cliente deben tener el mismo NIF: corrija la ficha antes.");
+            }
+            else if (nifNuevo == null)
+            {
+                decision.Avisos.Add($"El contacto {elegido} no tiene NIF, ni ningún otro contacto del cliente: las facturas saldrían sin él. Revise la ficha antes de facturar.");
+            }
+            if (nifNuevo != null && nifHoy != null && nifHoy != nifNuevo)
             {
                 // Carlos 10/12/26: todos los contactos de un cliente llevan el mismo NIF; si no, es un dato roto y no se cambia
                 return Error(400, $"El NIF del contacto {elegido} ({nifNuevo}) no es el de la dirección de facturación de hoy ({nifHoy}). " +
@@ -236,9 +257,15 @@ namespace NestoAPI.Infraestructure.Clientes
         /// </summary>
         Task Guardar(string empresa, string cliente, IEnumerable<string> quitar, string poner, string contactoDefecto, string usuario,
             string rastroAnterior, string rastroNuevo);
+
+        /// <summary>
+        /// Carlos 10/12/26: copia el NIF que comparten los demás contactos a los que no lo tienen (solo si siguen sin él) y deja rastro en
+        /// Modificaciones. Va antes de <see cref="Guardar"/>: completar un NIF que faltaba es correcto aunque luego el cambio no se haga.
+        /// </summary>
+        Task PropagarNif(string empresa, string cliente, IEnumerable<string> contactos, string nif, string usuario);
     }
 
-    public class RepositorioDireccionFacturacion : IRepositorioDireccionFacturacion
+    public partial class RepositorioDireccionFacturacion : IRepositorioDireccionFacturacion
     {
         // Primero se quitan y luego se pone: nunca hay dos principales a la vez dentro de la transacción. Una fila cada vez (trgClientesUpd).
         internal const string SQL_QUITAR = @"
@@ -252,6 +279,13 @@ namespace NestoAPI.Infraestructure.Clientes
         internal const string SQL_PONER_CON_ENTREGA = @"
             UPDATE dbo.Clientes SET ClientePrincipal = 1, Usuario = @p3, ContactoDefecto = @p4
             WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND Contacto = @p2";
+
+        // Solo si sigue sin NIF: nunca pisa uno que alguien haya escrito entre la lectura y la escritura.
+        internal const string SQL_PONER_NIF = @"
+            UPDATE dbo.Clientes SET [CIF/NIF] = @p3, Usuario = @p4
+            WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND Contacto = @p2 AND NULLIF(LTRIM(RTRIM([CIF/NIF])), '') IS NULL";
+
+        public const string TABLA_MODIFICACIONES_NIF = "ClienteNifPropagado";
 
         internal const string SQL_RASTRO = @"
             INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @p2, @p3)";
@@ -301,6 +335,31 @@ namespace NestoAPI.Infraestructure.Clientes
                 }
                 _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, ReglaDireccionFacturacion.TABLA_MODIFICACIONES, rastroAnterior, rastroNuevo, quien)
                     .ConfigureAwait(false);
+                transaccion.Commit();
+            }
+        }
+    }
+
+    public partial class RepositorioDireccionFacturacion
+    {
+        public async Task PropagarNif(string empresa, string cliente, IEnumerable<string> contactos, string nif, string usuario)
+        {
+            List<string> lista = (contactos ?? Enumerable.Empty<string>()).Where(c => c != null).ToList();
+            if (!lista.Any() || string.IsNullOrWhiteSpace(nif))
+            {
+                return;
+            }
+            string quien = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
+            using (var db = new NVEntities())
+            using (var transaccion = db.Database.BeginTransaction())
+            {
+                foreach (string contacto in lista)
+                {
+                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_PONER_NIF, empresa, cliente, contacto, nif.Trim(), quien).ConfigureAwait(false);
+                }
+                _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, TABLA_MODIFICACIONES_NIF,
+                    $"Empresa {empresa} · cliente {cliente} · sin NIF: contactos {string.Join(", ", lista)}",
+                    $"Empresa {empresa} · cliente {cliente} · NIF copiado de los demás contactos", quien).ConfigureAwait(false);
                 transaccion.Commit();
             }
         }
@@ -367,6 +426,10 @@ namespace NestoAPI.Infraestructure.Clientes
             string quien = UsuarioAuditoriaHelper.Resolver(usuario, UsuarioAuditoriaHelper.DESCONOCIDO);
             try
             {
+                if (d.NifAPropagar != null)
+                {
+                    await repositorio.PropagarNif(emp, cli, d.ContactosSinNif, d.NifAPropagar, quien).ConfigureAwait(false);
+                }
                 await repositorio.Guardar(emp, cli, respuesta.ContactosAnteriores, respuesta.Contacto, d.ContactoDefectoACopiar, quien,
                     ReglaDireccionFacturacion.TextoRastro(emp, cli, respuesta.ContactosAnteriores),
                     ReglaDireccionFacturacion.TextoRastro(emp, cli, new[] { respuesta.Contacto })).ConfigureAwait(false);

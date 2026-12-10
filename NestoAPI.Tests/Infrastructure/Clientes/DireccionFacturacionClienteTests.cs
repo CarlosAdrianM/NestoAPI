@@ -170,8 +170,21 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             StringAssert.Contains(d.Motivo, "B87654321");
             StringAssert.Contains(d.Motivo, "mismo NIF");
 
-            var vacio = new List<FichaDireccionFacturacion> { Ficha("0", principal: true), Ficha("1", nif: " ") };
-            StringAssert.Contains(ReglaDireccionFacturacion.Decidir(vacio, "99001", "1").Avisos.Single(), "no tiene NIF");
+            // Carlos 10/12/26: sin NIF y los demás con el mismo → se copia a los que no lo tienen
+            var vacio = new List<FichaDireccionFacturacion> { Ficha("0", principal: true), Ficha("1", nif: " "), Ficha("2", nif: null), Ficha("3", nif: "b-12345678") };
+            DecisionDireccionFacturacion copia = ReglaDireccionFacturacion.Decidir(vacio, "99001", "1");
+            Assert.AreEqual(200, copia.Estado);
+            Assert.AreEqual("B12345678", copia.NifAPropagar);
+            CollectionAssert.AreEqual(new[] { "1", "2" }, copia.ContactosSinNif);
+            StringAssert.Contains(copia.Avisos.Single(), "Se copiará el NIF B12345678");
+
+            var nadie = new List<FichaDireccionFacturacion> { Ficha("0", principal: true, nif: null), Ficha("1", nif: " ") };
+            DecisionDireccionFacturacion sinNif = ReglaDireccionFacturacion.Decidir(nadie, "99001", "1");
+            Assert.IsNull(sinNif.NifAPropagar);
+            StringAssert.Contains(sinNif.Avisos.Single(), "no tiene NIF");
+
+            var revuelto = new List<FichaDireccionFacturacion> { Ficha("0", principal: true, nif: "B12345678"), Ficha("1", nif: null), Ficha("2", nif: "B87654321") };
+            Assert.AreEqual(400, ReglaDireccionFacturacion.Decidir(revuelto, "99001", "1").Estado, "Sin NIF y los demás distintos: no se sabe cuál copiar");
 
             var igual = new List<FichaDireccionFacturacion> { Ficha("0", principal: true, nif: "B12345678"), Ficha("1", nif: "b 12345678") };
             Assert.AreEqual(0, ReglaDireccionFacturacion.Decidir(igual, "99001", "1").Avisos.Count);
@@ -257,6 +270,34 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
                     "Empresa 1 · cliente 99001 · facturación: contacto 0", "Empresa 1 · cliente 99001 · facturación: contacto 1"))
                 .MustHaveHappenedOnceExactly();
             CollectionAssert.AreEqual(new[] { "1/99001" }, publicados);
+        }
+
+        [TestMethod]
+        public async Task Servicio_SinNifPropagar_NoLlamaAPropagarNif()
+        {
+            var r = await Servicio().Cambiar("1", "99001", Contacto("1"), ensayo: false, ADMINISTRACION, Publicar);
+
+            Assert.AreEqual(200, r.Estado, r.Motivo);
+            A.CallTo(() => repo.PropagarNif(A<string>._, A<string>._, A<IEnumerable<string>>._, A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Servicio_ContactoSinNif_CopiaElDeLosDemasAntesDeCambiar()
+        {
+            // Carlos 10/12/26: el NIF que comparten los demás contactos se copia a los que no lo tienen
+            A.CallTo(() => repo.LeerFichas("1", "99001")).Returns(new List<FichaDireccionFacturacion>
+            {
+                Ficha("0", principal: true, nif: "B12345678"), Ficha("1", nif: null)
+            });
+
+            var ensayo = await Servicio().Cambiar("1", "99001", Contacto("1"), ensayo: true, ADMINISTRACION, Publicar);
+            StringAssert.Contains(ensayo.Datos.Avisos.Single(), "Se copiará el NIF");
+            A.CallTo(() => repo.PropagarNif(A<string>._, A<string>._, A<IEnumerable<string>>._, A<string>._, A<string>._)).MustNotHaveHappened();
+
+            var r = await Servicio().Cambiar("1", "99001", Contacto("1"), ensayo: false, ADMINISTRACION, Publicar);
+            Assert.AreEqual(200, r.Estado, r.Motivo);
+            A.CallTo(() => repo.PropagarNif("1", "99001", A<IEnumerable<string>>.That.IsSameSequenceAs(new[] { "1" }), "B12345678", "NUEVAVISION\\Carlos"))
+                .MustHaveHappenedOnceExactly();
         }
 
         [TestMethod]
