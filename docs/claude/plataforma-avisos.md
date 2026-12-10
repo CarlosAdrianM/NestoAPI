@@ -216,6 +216,60 @@ transversal. Esta capa **SOLO REGISTRA**: no cambia ninguna respuesta ni ningún
   (sigue devolviendo 0). `GestorFacturacionRutas` (catch de nota de entrega, albarán y traspaso por pedido) NO se ha tocado: la nota ya olvida lo suyo
   desde b0fa3bee, y en albarán/traspaso `LimpiarContextoDespuesDeError` tiraría el ExtractoRuta del albarán ya creado (al reintentar se reutiliza el
   albarán y no se vuelve a insertar). Lo apuntará el detector si pasa.
-- **Pendiente (aprobado por Carlos)**: capa 2, núcleo `UnidadDeTrabajo` «todo o nada» con test de trinquete; capa 3, vigilante nocturno de invariantes.
+- **Capas siguientes (aprobadas por Carlos)**: capa 3, vigilante nocturno de invariantes (sección siguiente); capa 2, núcleo «todo o nada».
 - Tests: `EscriturasAMediasTests` (clasificador con SQL real de EF, ciclo de transacciones, interceptor con fakes, regla, texto, interruptor, nunca
   lanza, extremo a extremo por el handler y Hangfire) y `EscriturasAMediasLocalDbTests`.
+
+## Red de seguridad contra datos a medias, capa 3: vigilante nocturno de invariantes (incidencia 1629, 10/12/26)
+
+La capa 1 ve la petición que falla a medias; esta ve el DATO que se quedó mal, venga de donde venga (la API, Nesto viejo, un script, un
+job que se tragó su error). Cada noche se comprueban reglas que SIEMPRE deben cumplirse («invariantes»); EN SOMBRA: una semana mirando ELMAH
+antes de pasar a Avisos.
+
+- **Catálogo** (`Infraestructure/Diagnostico/Invariantes/CatalogoInvariantes.cs`, puro): cada invariante = clave, nombre, área (Stock, Pedidos,
+  Facturas, Contabilidad, Cobros), fecha de arranque (`Desde`: lo anterior se ignora para no avisar del histórico), una consulta de SOLO LECTURA
+  que debe devolver 0 filas (`SELECT TOP (@Tope) COUNT(*) OVER () AS Total, Referencia, Detalle …`, `WITH (NOLOCK)` en CADA tabla, parámetros
+  @Desde/@Ahora/@Tope) y «qué hacer». `Referencia` identifica la fila (huella «clave|referencia» para no avisar dos veces). Tope de 20 ejemplos.
+  Un test por texto exige NOLOCK en cada FROM/JOIN y ninguna palabra de escritura (INSERT/UPDATE/DELETE/MERGE/EXEC…).
+
+| Clave | Área | Desde | Regla (resumen del SQL) |
+|---|---|---|---|
+| `preextr-pendiente` | Stock | 01/12/26 | PreExtrProducto de un diario que la API contabiliza en el acto (LISTA BLANCA `DIARIOS_PRODUCTO_AL_MOMENTO`: `_EntregFac`, `_MontarKit`, `_Ficticio`, `_SacaPieza`, `_BajaIncom`, `_ErrRepo`) con `[Fecha Modificación]` de hace más de 15 min. General, PendRepo, PendRepo2, RepoAlgAlc, plantillas y `_RegInvent` no cuentan |
+| `nota-facturada-sin-extracto` | Stock | 01/12/26 | LinPedidoVta Estado −2, YaFacturado, TipoLinea 1, Cantidad ≠ 0, sin ExtractoProducto (Empresa, `[Número]` = Producto, LinPedido = `[Nº Orden]`, Diario `_EntregFac`). El caso de la 1629 |
+| `nota-sin-notasentrega` | Pedidos | 01/12/26 | LinPedidoVta Estado −2 sin fila en NotasEntrega (`NºOrden`) |
+| `linea-facturada-sin-factura` | Facturas | 01/12/26 | Estado 4 sin `[Nº Factura]` o con una que no está en CabFacturaVta |
+| `linea-albaran-sin-albaran` | Pedidos | 01/12/26 | Estado 2 o 4, TipoLinea 1 (producto), sin `[Nº Albarán]` o con uno que no está en CabAlbaránVta (cuenta contable/portes sin albarán: fuera) |
+| `recoger-fuera-de-rango` | Pedidos | 10/12/26 | TipoLinea 1, Cantidad > 0 y Recoger < 0 o > Cantidad (los abonos no se miran) |
+| `asiento-descuadrado` | Contabilidad | 10/12/26 | Asientos con algún apunte de los últimos 7 días y ABS(ΣDebe − ΣHaber) ≥ 0,005 por Empresa y Asiento (suma de los apuntes de hasta 60 días antes) |
+| `rectificativa-sin-vinculacion` | Facturas | 10/12/26 | CabFacturaVta serie RV o RC sin ninguna fila en LinFacturaVtaRectificacion (30 min de margen) |
+| `factura-sin-datos-fiscales` | Facturas | 10/12/26 | Factura de la empresa 1 sin NombreFiscal o CifNif (30 min de margen; `PersistirDatosFiscalesFactura`) |
+| `cobro-tpv-rendido` | Cobros | 10/12/26 | Rastro del reintento de cobro TPV con «Se rinde» en Modificaciones (Tabla PagosTPV) de los últimos 30 días. Sigue saliendo aunque alguien lo apunte a mano (no se puede saber sin repetir la regla de `ReglaReintentoCobroTPV.Resolver`) |
+| `pedido-sin-lineas` | Pedidos | 10/12/26 | CabPedidoVta sin LinPedidoVta ni Prepagos, tocada hace más de 2 h |
+| `prepagos-huerfanos` | Cobros | 01/11/26 | REUTILIZA `ConsultaPrepagosHuerfanos` (no SQL propio, no se duplica); el aviso sigue siendo el del job de las 7:20 |
+
+- **Fuera, por no poder calibrarlas sin datos**: albarán de ruta propia sin ExtractoRuta (depende del tipo de ruta, de si es FDM o NRM —el
+  ExtractoRuta va por albarán o por factura— y de si es agencia; sin ver datos daría falsos positivos). Candidatas para cuando se pueda mirar
+  la BD: esa, «_RegInvent» si se confirma que se contabiliza al momento y `pedido-sin-lineas` acotado por origen si da ruido al unir pedidos.
+- **Vigilante** (`VigilanteInvariantes.cs`): una consulta detrás de otra, cada una con su contexto a 120 s; el fallo de una se apunta como «NO
+  SE PUDO MEDIR» y las demás siguen. Nunca lanza. Resultado: UNA entrada en ELMAH «[Invariantes dd/MM/yy] N invariantes … modo Sombra: X con
+  filas …» con una línea por invariante (usuario «Sistema (invariantes)») y la pasada en `Modificaciones` (Tabla `Invariantes`, JSON en Nuevo),
+  la misma técnica que la medición nocturna.
+- **Interruptor** ParametrosUsuario empresa 1 «(defecto)» `Diagnostico.Invariantes`: `Apagado`/`0` (el job no hace nada), `Sombra` (SIN FILA o
+  cualquier otro valor) o `Avisos`/`2`. En Avisos, además, correo a `Diagnostico.Invariantes.Correo` (separados por «;»; vacío = no se envía)
+  con SOLO las filas nuevas: huella «clave|referencia» en Modificaciones (Tabla `InvariantesAvisados`, 180 días), se apunta después de mandar
+  (si el correo falla, se repite la noche siguiente). Si no se puede leer, Sombra. `Scripts/Incidencia1629_Invariantes_Parametros.sql` (SIN
+  LANZAR) crea las dos filas (Sombra y vacío).
+- **Job** `invariantes-vigilante`, todos los días a las **0:50** de Madrid (ningún otro job nocturno a esa hora), cola de la medición, sin
+  reintentos, sin concurrencia. Con Hangfire apagado en DEBUG no corre en local.
+- **Endpoints** (`DiagnosticoInvariantesController`, Dirección e Informática; 403 de usted): `GET api/Diagnostico/Invariantes` → {Modo,
+  UltimaPasada, Invariantes [{Clave, Nombre, Area, Desde, QueHacer, Cuando, Total, Ejemplos [{Referencia, Detalle}], Nuevos, Milisegundos,
+  Error}]}: por cada invariante del catálogo, su medida más reciente de las pasadas de 30 días (Total null = nunca medida o no se pudo; 503 si
+  no se puede leer). `POST api/Diagnostico/Invariantes/Medir?clave=&enHorario=false` → 202 {JobId, Clave, Invariantes, Mensaje}: encola YA en
+  Hangfire una (por clave, sin distinguir mayúsculas; 400 con la lista si no existe) o todas, SIEMPRE en sombra (nunca correo, aunque el
+  interruptor diga Avisos; también con Apagado). En horario (L-V 8-20) 400 salvo `enHorario=true`.
+- **Medición nocturna «z1»**: todas las consultas del catálogo, sin guardar ni avisar (para medir lo que tardan contra datos reales).
+- **Plan**: una semana en Sombra mirando «[Invariantes» en ELMAH y el GET; ajustar la fecha de arranque o la regla de las que den ruido; luego
+  poner el correo de Informática y `Avisos`. Para añadir una invariante: una entrada en `CatalogoInvariantes.Crear` (el test del catálogo la
+  revisa).
+- Tests: `InvariantesTests` (catálogo por texto, configuración, medidor con un ejecutor falso, sombra, apagado, avisos solo lo nuevo,
+  idempotencia, correo que falla, nunca lanza, estado del GET) y `DiagnosticoInvariantesControllerTests`.

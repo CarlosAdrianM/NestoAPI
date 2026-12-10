@@ -252,6 +252,8 @@
     <Compile Include="Controllers\CalidadAlmacenControllerTests.cs" />
     <Compile Include="Controllers\CalidadAlmacenLecturasDeMasControllerTests.cs" />
     <Compile Include="Controllers\DiagnosticoControllerTests.cs" />
+    <Compile Include="Controllers\DiagnosticoInvariantesControllerTests.cs" />
+    <Compile Include="Infraestructure\Diagnostico\InvariantesTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\MedicionConsultasTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMediasTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMediasLocalDbTests.cs" />

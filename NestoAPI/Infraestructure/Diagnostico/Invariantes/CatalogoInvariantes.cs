@@ -1,0 +1,338 @@
+using NestoAPI.Models;
+using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
+{
+    // Incidencia 1629, capa 3 de la red de seguridad contra datos a medias (Carlos 10/12/26): un vigilante nocturno, EN SOMBRA, de las
+    // reglas que SIEMPRE deben cumplirse en la BD («invariantes»). Cada una es una consulta de SOLO LECTURA (WITH (NOLOCK), acotada por su
+    // fecha de arranque, TOP de ejemplos) que debe devolver 0 filas. Ver docs/claude/plataforma-avisos.md.
+
+    public static class AreasInvariante
+    {
+        public const string STOCK = "Stock";
+        public const string PEDIDOS = "Pedidos";
+        public const string FACTURAS = "Facturas";
+        public const string CONTABILIDAD = "Contabilidad";
+        public const string COBROS = "Cobros";
+    }
+
+    /// <summary>Una fila que incumple la regla: <see cref="Referencia"/> la identifica (para no avisar dos veces) y <see cref="Detalle"/> la explica.</summary>
+    public class FilaInvariante
+    {
+        /// <summary>El recuento total (COUNT(*) OVER (), antes del TOP): igual en todas las filas.</summary>
+        public int Total { get; set; }
+        public string Referencia { get; set; }
+        public string Detalle { get; set; }
+    }
+
+    /// <summary>Una invariante del catálogo.</summary>
+    public class Invariante
+    {
+        public string Clave { get; set; }
+        public string Nombre { get; set; }
+        public string Area { get; set; }
+        /// <summary>Lo anterior a esta fecha se ignora (para no avisar del histórico).</summary>
+        public DateTime Desde { get; set; }
+        /// <summary>
+        /// La consulta: devuelve Total (COUNT(*) OVER ()), Referencia y Detalle de las filas que incumplen, con TOP (@Tope). Parámetros:
+        /// @Desde (la fecha de arranque), @Ahora (hora local del servidor) y @Tope. Null si la invariante se mide con <see cref="Medir"/>.
+        /// </summary>
+        public string Sql { get; set; }
+        /// <summary>Solo para las que reutilizan un vigilante que ya existe (no SQL propio). Recibe la hora y el tope.</summary>
+        [JsonIgnore]
+        public Func<DateTime, int, List<FilaInvariante>> Medir { get; set; }
+        public string QueHacer { get; set; }
+    }
+
+    /// <summary>
+    /// El catálogo de invariantes (puro: crearlo no toca la BD). Para añadir una: su clave (única, en minúsculas y con guiones), su área, su
+    /// fecha de arranque, la consulta con WITH (NOLOCK) en CADA tabla y sin ninguna palabra de escritura (lo comprueba un test) y qué hacer.
+    /// </summary>
+    public static class CatalogoInvariantes
+    {
+        /// <summary>Ejemplos por invariante (las filas que se guardan y que se pueden avisar).</summary>
+        public const int TOPE_EJEMPLOS = 20;
+
+        /// <summary>Arranque de las del caso de la incidencia 1629 (para ver también lo que dejó el fallo del 10/12).</summary>
+        public static readonly DateTime DESDE_INCIDENCIA_1629 = new DateTime(2026, 12, 1);
+        /// <summary>Arranque de las demás: desde que existe el vigilante.</summary>
+        public static readonly DateTime DESDE_VIGILANTE = new DateTime(2026, 12, 10);
+
+        /// <summary>
+        /// Diarios de producto que escribe la API y contabiliza EN EL ACTO con prdExtrProducto (lista BLANCA): una fila suya en
+        /// PreExtrProducto más de 15 minutos después es un dato a medias. Los que se dejan pendientes a propósito (General, PendRepo,
+        /// PendRepo2, RepoAlgAlc, plantillas antiguas, el inventario «_RegInvent») no están y no cuentan.
+        /// </summary>
+        public static readonly string[] DIARIOS_PRODUCTO_AL_MOMENTO =
+        {
+            Constantes.DiariosProducto.ENTREGA_FACTURADA,               // _EntregFac: notas de entrega de lo ya facturado (ServicioNotasEntrega)
+            Constantes.DiariosProducto.MONTAR_KIT,                      // _MontarKit: UbicacionService.PersistirMontarKit
+            AlmacenesFicticios.ReglasAlmacenesFicticios.DIARIO,         // _Ficticio: MovimientoTraspasoStockSql
+            ProductosIncompletos.ReglasProductosIncompletos.DIARIO,     // _SacaPieza
+            ProductosIncompletos.ReglasProductosIncompletos.DIARIO_BAJA,// _BajaIncom
+            Reposiciones.TransaccionDiferenciasReposicionSql.DIARIO     // _ErrRepo: diferencias de reposición
+        };
+
+        public const int MINUTOS_MARGEN_STOCK = 15;
+        public const int MINUTOS_MARGEN_FACTURA = 30;
+        public const int HORAS_MARGEN_PEDIDO_SIN_LINEAS = 2;
+        public const int DIAS_VENTANA_ASIENTOS = 7;
+        public const int DIAS_VENTANA_COBROS_TPV = 30;
+
+        internal static string ListaSql(IEnumerable<string> valores) => string.Join(", ", valores.Select(v => "'" + v.Replace("'", "''") + "'"));
+
+        public static List<Invariante> Crear()
+        {
+            return new List<Invariante>
+            {
+                new Invariante
+                {
+                    Clave = "preextr-pendiente",
+                    Nombre = "Movimientos de stock de la API sin contabilizar (PreExtrProducto de un diario automático de hace más de 15 minutos)",
+                    Area = AreasInvariante.STOCK,
+                    Desde = DESDE_INCIDENCIA_1629,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(p.Empresa) + '|' + RTRIM(p.Diario) + '|' + CAST(p.[Nº Orden] AS varchar(20)) AS Referencia,
+       'Diario ' + RTRIM(p.Diario) + ', producto ' + RTRIM(p.[Número]) + ' en ' + RTRIM(p.[Almacén]) + ', ' + CAST(p.Cantidad AS varchar(10)) +
+       ' u., estado ' + CAST(p.Estado AS varchar(6)) + ISNULL(', línea ' + CAST(p.LinPedido AS varchar(20)), '') +
+       ISNULL(', traspaso ' + CAST(p.[NºTraspaso] AS varchar(20)), '') + ', del ' + CONVERT(varchar(16), p.[Fecha Modificación], 120) +
+       ' (' + RTRIM(ISNULL(p.Usuario, '')) + ')' AS Detalle
+FROM dbo.PreExtrProducto p WITH (NOLOCK)
+WHERE p.Diario IN ({ListaSql(DIARIOS_PRODUCTO_AL_MOMENTO)})
+  AND p.Fecha >= @Desde
+  AND p.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_STOCK}, @Ahora)
+ORDER BY p.[Fecha Modificación]",
+                    QueHacer = "El stock no ha bajado (o subido) aunque el documento ya lo dé por hecho. Si es «_EntregFac», termine la nota con " +
+                        "POST api/PedidosVenta/{empresa}/{nota}/TerminarEntrega (primero en ensayo). En los demás diarios, mire en ELMAH qué falló a esa " +
+                        "hora y avise a Informática antes de contabilizar el diario a mano (podría llevarse movimientos de otros)."
+                },
+                new Invariante
+                {
+                    Clave = "nota-facturada-sin-extracto",
+                    Nombre = "Líneas de nota de entrega ya facturadas sin su baja de stock en ExtractoProducto (incidencia 1629)",
+                    Area = AreasInvariante.STOCK,
+                    Desde = DESDE_INCIDENCIA_1629,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(l.Empresa) + '|' + CAST(l.[Nº Orden] AS varchar(20)) AS Referencia,
+       'Nota ' + CAST(l.[Número] AS varchar(20)) + ', línea ' + CAST(l.[Nº Orden] AS varchar(20)) + ', producto ' + RTRIM(ISNULL(l.Producto, '')) +
+       ' en ' + RTRIM(ISNULL(l.[Almacén], '')) + ', ' + CAST(l.Cantidad AS varchar(10)) + ' u., modificada el ' +
+       CONVERT(varchar(16), l.[Fecha Modificación], 120) AS Detalle
+FROM dbo.LinPedidoVta l WITH (NOLOCK)
+WHERE l.Estado = {Constantes.EstadosLineaVenta.NOTA_ENTREGA} AND l.YaFacturado = 1 AND l.TipoLinea = 1 AND l.Cantidad <> 0
+  AND l.[Fecha Modificación] >= @Desde
+  AND l.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_STOCK}, @Ahora)
+  AND NOT EXISTS (SELECT 1 FROM dbo.ExtractoProducto x WITH (NOLOCK)
+                  WHERE x.Empresa = l.Empresa AND x.[Número] = l.Producto AND x.LinPedido = l.[Nº Orden]
+                    AND x.Diario = '{Constantes.DiariosProducto.ENTREGA_FACTURADA}')
+ORDER BY l.[Fecha Modificación]",
+                    QueHacer = "Es el caso de la incidencia 1629: la nota se dio por entregada pero el stock no bajó. Termínela con " +
+                        "POST api/PedidosVenta/{empresa}/{nota}/TerminarEntrega (primero en ensayo; si dice que no hay stock, reciba antes la reposición)."
+                },
+                new Invariante
+                {
+                    Clave = "nota-sin-notasentrega",
+                    Nombre = "Líneas en nota de entrega (estado −2) sin su fila en NotasEntrega",
+                    Area = AreasInvariante.PEDIDOS,
+                    Desde = DESDE_INCIDENCIA_1629,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(l.Empresa) + '|' + CAST(l.[Nº Orden] AS varchar(20)) AS Referencia,
+       'Pedido ' + CAST(l.[Número] AS varchar(20)) + ', línea ' + CAST(l.[Nº Orden] AS varchar(20)) + ', ' + RTRIM(ISNULL(l.Producto, '')) +
+       ', modificada el ' + CONVERT(varchar(16), l.[Fecha Modificación], 120) + ' (' + RTRIM(ISNULL(l.Usuario, '')) + ')' AS Detalle
+FROM dbo.LinPedidoVta l WITH (NOLOCK)
+WHERE l.Estado = {Constantes.EstadosLineaVenta.NOTA_ENTREGA}
+  AND l.[Fecha Modificación] >= @Desde
+  AND l.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_STOCK}, @Ahora)
+  AND NOT EXISTS (SELECT 1 FROM dbo.NotasEntrega n WITH (NOLOCK) WHERE n.[NºOrden] = l.[Nº Orden])
+ORDER BY l.[Fecha Modificación]",
+                    QueHacer = "La línea dice que salió en una nota de entrega, pero la nota no existe: no saldrá en «Notas de entrega sin fecha» ni se " +
+                        "podrá facturar bien. Mire en ELMAH qué falló a esa hora y avise a Informática."
+                },
+                new Invariante
+                {
+                    Clave = "linea-facturada-sin-factura",
+                    Nombre = "Líneas facturadas (estado 4) sin número de factura o con una que no existe en CabFacturaVta",
+                    Area = AreasInvariante.FACTURAS,
+                    Desde = DESDE_INCIDENCIA_1629,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(l.Empresa) + '|' + CAST(l.[Nº Orden] AS varchar(20)) AS Referencia,
+       'Pedido ' + CAST(l.[Número] AS varchar(20)) + ', línea ' + CAST(l.[Nº Orden] AS varchar(20)) + ', factura «' + RTRIM(ISNULL(l.[Nº Factura], '')) +
+       '», modificada el ' + CONVERT(varchar(16), l.[Fecha Modificación], 120) + ' (' + RTRIM(ISNULL(l.Usuario, '')) + ')' AS Detalle
+FROM dbo.LinPedidoVta l WITH (NOLOCK)
+WHERE l.Estado = {Constantes.EstadosLineaVenta.FACTURA}
+  AND l.[Fecha Modificación] >= @Desde
+  AND l.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_STOCK}, @Ahora)
+  AND (l.[Nº Factura] IS NULL OR RTRIM(l.[Nº Factura]) = ''
+       OR NOT EXISTS (SELECT 1 FROM dbo.CabFacturaVta f WITH (NOLOCK) WHERE f.Empresa = l.Empresa AND f.[Número] = l.[Nº Factura]))
+ORDER BY l.[Fecha Modificación]",
+                    QueHacer = "La línea está facturada pero su factura no existe: no está en ningún libro de IVA ni en Verifactu. Avise a Informática " +
+                        "con el pedido y la línea; no la toque a mano."
+                },
+                new Invariante
+                {
+                    Clave = "linea-albaran-sin-albaran",
+                    Nombre = "Líneas de producto en albarán o factura (estado 2 o 4) sin número de albarán o con uno que no existe en CabAlbaránVta",
+                    Area = AreasInvariante.PEDIDOS,
+                    Desde = DESDE_INCIDENCIA_1629,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(l.Empresa) + '|' + CAST(l.[Nº Orden] AS varchar(20)) AS Referencia,
+       'Pedido ' + CAST(l.[Número] AS varchar(20)) + ', línea ' + CAST(l.[Nº Orden] AS varchar(20)) + ', estado ' + CAST(l.Estado AS varchar(6)) +
+       ', albarán ' + ISNULL(CAST(l.[Nº Albarán] AS varchar(20)), '(ninguno)') + ', modificada el ' + CONVERT(varchar(16), l.[Fecha Modificación], 120) AS Detalle
+FROM dbo.LinPedidoVta l WITH (NOLOCK)
+WHERE l.Estado IN ({Constantes.EstadosLineaVenta.ALBARAN}, {Constantes.EstadosLineaVenta.FACTURA}) AND l.TipoLinea = 1
+  AND l.[Fecha Modificación] >= @Desde
+  AND l.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_STOCK}, @Ahora)
+  AND (l.[Nº Albarán] IS NULL
+       OR NOT EXISTS (SELECT 1 FROM dbo.CabAlbaránVta a WITH (NOLOCK) WHERE a.Empresa = l.Empresa AND a.[Número] = l.[Nº Albarán]))
+ORDER BY l.[Fecha Modificación]",
+                    QueHacer = "Un producto servido sin albarán: el stock y la trazabilidad no cuadran. Las líneas de cuenta contable o portes facturadas " +
+                        "sin albarán son legítimas y no salen aquí. Avise a Informática con el pedido y la línea."
+                },
+                new Invariante
+                {
+                    Clave = "recoger-fuera-de-rango",
+                    Nombre = "Líneas de producto con «Recoger» negativo o mayor que la cantidad",
+                    Area = AreasInvariante.PEDIDOS,
+                    Desde = DESDE_VIGILANTE,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(l.Empresa) + '|' + CAST(l.[Nº Orden] AS varchar(20)) AS Referencia,
+       'Pedido ' + CAST(l.[Número] AS varchar(20)) + ', línea ' + CAST(l.[Nº Orden] AS varchar(20)) + ', ' + RTRIM(ISNULL(l.Producto, '')) +
+       ': cantidad ' + CAST(l.Cantidad AS varchar(10)) + ', recoger ' + CAST(l.Recoger AS varchar(10)) + ', estado ' + CAST(l.Estado AS varchar(6)) AS Detalle
+FROM dbo.LinPedidoVta l WITH (NOLOCK)
+WHERE l.TipoLinea = 1 AND l.Cantidad > 0 AND (l.Recoger < 0 OR l.Recoger > l.Cantidad)
+  AND l.[Fecha Modificación] >= @Desde
+ORDER BY l.[Fecha Modificación]",
+                    QueHacer = "Lo que se sirve es Cantidad − Recoger: con Recoger fuera de 0..Cantidad se serviría una cantidad negativa o de más. " +
+                        "Corrija la línea en el pedido (o avise a Informática si tiene picking o albarán). Los abonos (cantidad negativa) no se miran."
+                },
+                new Invariante
+                {
+                    Clave = "asiento-descuadrado",
+                    Nombre = $"Asientos descuadrados (Debe ≠ Haber) de los últimos {DIAS_VENTANA_ASIENTOS} días",
+                    Area = AreasInvariante.CONTABILIDAD,
+                    Desde = DESDE_VIGILANTE,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(c.Empresa) + '|' + CAST(c.Asiento AS varchar(20)) + '|' + CONVERT(varchar(10), MIN(c.Fecha), 120) AS Referencia,
+       'Empresa ' + RTRIM(c.Empresa) + ', asiento ' + CAST(c.Asiento AS varchar(20)) + ' del ' + CONVERT(varchar(10), MIN(c.Fecha), 103) +
+       ': Debe ' + CONVERT(varchar(30), SUM(c.Debe)) + ', Haber ' + CONVERT(varchar(30), SUM(c.Haber)) +
+       ', diario ' + RTRIM(ISNULL(MAX(c.Diario), '')) + ' (' + RTRIM(ISNULL(MAX(c.Usuario), '')) + ')' AS Detalle
+FROM dbo.Contabilidad c WITH (NOLOCK)
+WHERE c.Asiento IS NOT NULL
+  AND c.Fecha >= DATEADD(day, -60, CASE WHEN @Desde > DATEADD(day, -{DIAS_VENTANA_ASIENTOS}, @Ahora) THEN @Desde ELSE DATEADD(day, -{DIAS_VENTANA_ASIENTOS}, @Ahora) END)
+  AND EXISTS (SELECT 1 FROM dbo.Contabilidad r WITH (NOLOCK)
+              WHERE r.Empresa = c.Empresa AND r.Asiento = c.Asiento
+                AND r.Fecha >= CASE WHEN @Desde > DATEADD(day, -{DIAS_VENTANA_ASIENTOS}, @Ahora) THEN @Desde ELSE DATEADD(day, -{DIAS_VENTANA_ASIENTOS}, @Ahora) END)
+GROUP BY c.Empresa, c.Asiento
+HAVING ABS(SUM(c.Debe) - SUM(c.Haber)) >= 0.005
+ORDER BY MIN(c.Fecha)",
+                    QueHacer = "Un asiento que no cuadra descuadra el balance. Mírelo en Nesto (extracto de la cuenta) y avise a Administración e Informática " +
+                        "antes del cierre del mes."
+                },
+                new Invariante
+                {
+                    Clave = "rectificativa-sin-vinculacion",
+                    Nombre = "Facturas rectificativas (series RV y RC) sin ninguna vinculación con la factura que rectifican",
+                    Area = AreasInvariante.FACTURAS,
+                    Desde = DESDE_VIGILANTE,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(f.Empresa) + '|' + RTRIM(f.[Número]) AS Referencia,
+       'Factura ' + RTRIM(f.[Número]) + ' (empresa ' + RTRIM(f.Empresa) + ') del ' + CONVERT(varchar(10), f.Fecha, 103) + ', cliente ' +
+       RTRIM(ISNULL(f.[Nº Cliente], '')) + ' (' + RTRIM(ISNULL(f.Usuario, '')) + ')' AS Detalle
+FROM dbo.CabFacturaVta f WITH (NOLOCK)
+WHERE RTRIM(f.Serie) IN ('RV', 'RC')
+  AND f.Fecha >= @Desde
+  AND f.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_FACTURA}, @Ahora)
+  AND NOT EXISTS (SELECT 1 FROM dbo.LinFacturaVtaRectificacion r WITH (NOLOCK)
+                  WHERE r.Empresa = f.Empresa AND r.NumeroFactura = RTRIM(f.[Número]))
+ORDER BY f.Fecha",
+                    QueHacer = "Verifactu necesita saber qué factura rectifica cada rectificativa. Si se hizo copiando la factura, falló el paso de las " +
+                        "vinculaciones (GestorCopiaPedidos); si se hizo a mano, la búsqueda automática no encontró la original. Avise a Informática."
+                },
+                new Invariante
+                {
+                    Clave = "factura-sin-datos-fiscales",
+                    Nombre = "Facturas de la empresa 1 sin los datos fiscales guardados (nombre o NIF)",
+                    Area = AreasInvariante.FACTURAS,
+                    Desde = DESDE_VIGILANTE,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(f.Empresa) + '|' + RTRIM(f.[Número]) AS Referencia,
+       'Factura ' + RTRIM(f.[Número]) + ' del ' + CONVERT(varchar(10), f.Fecha, 103) + ', cliente ' + RTRIM(ISNULL(f.[Nº Cliente], '')) +
+       ' (' + RTRIM(ISNULL(f.Usuario, '')) + ')' AS Detalle
+FROM dbo.CabFacturaVta f WITH (NOLOCK)
+WHERE f.Empresa = '{Constantes.Empresas.EMPRESA_POR_DEFECTO}'
+  AND f.Fecha >= @Desde
+  AND f.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_FACTURA}, @Ahora)
+  AND (f.NombreFiscal IS NULL OR RTRIM(f.NombreFiscal) = '' OR f.CifNif IS NULL OR RTRIM(f.CifNif) = '')
+ORDER BY f.Fecha",
+                    QueHacer = "La factura se creó pero no se guardaron los datos fiscales del cliente (ServicioFacturas.PersistirDatosFiscalesFactura): la " +
+                        "factura y Verifactu saldrían con los datos de hoy de la ficha, no con los del día de la factura. Avise a Informática."
+                },
+                new Invariante
+                {
+                    Clave = "cobro-tpv-rendido",
+                    Nombre = $"Cobros con tarjeta autorizados que no se pudieron contabilizar tras los reintentos (últimos {DIAS_VENTANA_COBROS_TPV} días)",
+                    Area = AreasInvariante.COBROS,
+                    Desde = DESDE_VIGILANTE,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       'PagosTPV|' + CAST(m.id AS varchar(20)) AS Referencia,
+       'Reintento rendido el ' + CONVERT(varchar(16), m.Fecha, 120) + ': ' + LEFT(ISNULL(m.Anterior, ''), 300) AS Detalle
+FROM dbo.Modificaciones m WITH (NOLOCK)
+WHERE m.Tabla = '{Pagos.ReintentoContabilizacionCobroTPV.TABLA_RASTRO}'
+  AND m.Fecha >= CASE WHEN @Desde > DATEADD(day, -{DIAS_VENTANA_COBROS_TPV}, @Ahora) THEN @Desde ELSE DATEADD(day, -{DIAS_VENTANA_COBROS_TPV}, @Ahora) END
+  AND m.Anterior LIKE '%{Pagos.ReintentoContabilizacionCobroTPV.PROCESO}%'
+  AND m.Nuevo LIKE '%""Resultado"":""Se rinde""%'
+ORDER BY m.Fecha",
+                    QueHacer = "El cliente ha pagado con tarjeta y el cobro no está apuntado (ni en su extracto ni como prepago): Administración ya recibió " +
+                        "un correo «NestoPago» de ese cobro. Compruebe que se ha apuntado a mano; si ya está, no haga nada (sigue saliendo hasta que pasen los días de la ventana)."
+                },
+                new Invariante
+                {
+                    Clave = "pedido-sin-lineas",
+                    Nombre = "Pedidos sin ninguna línea ni prepago de hace más de 2 horas",
+                    Area = AreasInvariante.PEDIDOS,
+                    Desde = DESDE_VIGILANTE,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(c.Empresa) + '|' + CAST(c.[Número] AS varchar(20)) AS Referencia,
+       'Pedido ' + CAST(c.[Número] AS varchar(20)) + ' (empresa ' + RTRIM(c.Empresa) + ') del cliente ' + RTRIM(ISNULL(c.[Nº Cliente], '')) +
+       ', modificado el ' + CONVERT(varchar(16), c.[Fecha Modificación], 120) + ' (' + RTRIM(ISNULL(c.Usuario, '')) + ')' AS Detalle
+FROM dbo.CabPedidoVta c WITH (NOLOCK)
+WHERE c.Fecha >= @Desde
+  AND c.[Fecha Modificación] < DATEADD(hour, -{HORAS_MARGEN_PEDIDO_SIN_LINEAS}, @Ahora)
+  AND NOT EXISTS (SELECT 1 FROM dbo.LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número])
+  AND NOT EXISTS (SELECT 1 FROM dbo.Prepagos p WITH (NOLOCK) WHERE p.Empresa = c.Empresa AND p.Pedido = c.[Número])
+ORDER BY c.[Fecha Modificación]",
+                    QueHacer = "Una cabecera sin líneas suele ser un pedido que se quedó a medias al guardar o que se vació al unir o pasar sus líneas. " +
+                        "Si nadie lo echa de menos, se puede borrar; si debía tener líneas, mire en ELMAH qué falló a esa hora. (Los que tienen prepago salen en «prepagos huérfanos».)"
+                },
+                new Invariante
+                {
+                    Clave = "prepagos-huerfanos",
+                    Nombre = "Prepagos sin facturar que se han quedado sin pedido donde aplicarse (el vigilante de las 7:20)",
+                    Area = AreasInvariante.COBROS,
+                    Desde = Pagos.ReglaPrepagosHuerfanos.DESDE,
+                    Medir = MedirPrepagosHuerfanos,
+                    QueHacer = "Los avisa a Administración el job «prepagos-huerfanos» (L-V 7:20), cada uno una sola vez; aquí solo se cuentan. " +
+                        "Qué hacer con cada caso, en el correo de ese aviso o en GET api/Prepagos/Huerfanos."
+                }
+            };
+        }
+
+        /// <summary>Reutiliza la consulta del vigilante que ya existe (no la duplica).</summary>
+        internal static List<FilaInvariante> MedirPrepagosHuerfanos(DateTime ahora, int tope)
+        {
+            using (var db = new NVEntities())
+            {
+                db.Database.CommandTimeout = EjecutorInvariantesSql.TIEMPO_ESPERA;
+                List<Pagos.PrepagoHuerfanoDTO> huerfanos = new Pagos.ConsultaPrepagosHuerfanos(new Pagos.LectorPrepagosHuerfanosSql(db)).Huerfanos(ahora);
+                return huerfanos.Take(tope).Select(h => new FilaInvariante
+                {
+                    Total = huerfanos.Count,
+                    Referencia = $"{h.Empresa}|{h.Id}",
+                    Detalle = $"{Pagos.ReglaPrepagosHuerfanos.NombreCaso(h.Caso)}: prepago {h.Id}, pedido {h.Pedido} ({h.Empresa}), cliente {h.Cliente}, {h.Importe:N2} €"
+                }).ToList();
+            }
+        }
+    }
+}

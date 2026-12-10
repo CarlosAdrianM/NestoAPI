@@ -508,6 +508,7 @@
   <ItemGroup>
     <Compile Include="Controllers\CalidadAlmacenController.cs" />
     <Compile Include="Controllers\DiagnosticoController.cs" />
+    <Compile Include="Controllers\DiagnosticoInvariantesController.cs" />
     <Compile Include="Controllers\CalidadEncuestasController.cs" />
     <Compile Include="Controllers\ClubController.cs" />
     <Compile Include="Controllers\EncuestaPublicaController.cs" />
@@ -1993,6 +1994,8 @@
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\DetectorEscriturasAMedias.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\EscrituraAMediasHandler.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\LectorEscriturasAMedias.cs" />
+    <Compile Include="Infraestructure\Diagnostico\Invariantes\CatalogoInvariantes.cs" />
+    <Compile Include="Infraestructure\Diagnostico\Invariantes\VigilanteInvariantes.cs" />
     <Compile Include="Infraestructure\CodigosPostales\GestorMantenimientoCodigosPostales.cs" />
     <Compile Include="Infraestructure\Direcciones\CodigoPostal.cs" />
     <Compile Include="Infraestructure\Direcciones\FuenteCodigoPostalCartoCiudad.cs" />

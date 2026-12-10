@@ -953,6 +953,24 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // z1. Incidencia 1629, capa 3 (Carlos 10/12/26): las consultas del vigilante de invariantes, una detrás de otra, SIN guardar
+            // la pasada ni avisar (solo lectura). Lo que tarda cada una, en el detalle.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "z1. Invariantes: todas las consultas del vigilante nocturno (sin guardar ni avisar)",
+                Camino = "MedidorInvariantes.Medir con EjecutorInvariantesSql (CatalogoInvariantes, el job invariantes-vigilante)",
+                Ejecutar = () =>
+                {
+                    List<Invariantes.ResultadoInvarianteDTO> resultados = Invariantes.MedidorInvariantes.Medir(Invariantes.CatalogoInvariantes.Crear(),
+                        new Invariantes.EjecutorInvariantesSql(), () => DateTime.Now, Invariantes.CatalogoInvariantes.TOPE_EJEMPLOS);
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = resultados.Sum(r => r.Total ?? 0),
+                        Detalle = string.Join("; ", resultados.Select(r => r.NoSePudoMedir ? $"{r.Clave} ERROR" : $"{r.Clave} {r.Total} en {r.Milisegundos} ms"))
+                    });
+                }
+            });
+
             return lista;
         }
 

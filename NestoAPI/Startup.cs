@@ -2125,6 +2125,21 @@ namespace NestoAPI
                 }
             );
             Console.WriteLine("✅ Job recurrente 'amazon-stock-sombra' configurado (diario a las 6:40 de Madrid; solo lectura)");
+
+            // Incidencia 1629, capa 3 (Carlos 10/12/26): vigilante nocturno de invariantes (datos a medias), de SOLO LECTURA, a las 0:50 de
+            // Madrid (ningún otro job nocturno a esa hora). Interruptor ParametrosUsuario «(defecto)» Diagnostico.Invariantes: Apagado /
+            // Sombra (sin fila: solo ELMAH «[Invariantes dd/MM/yy]» y la pasada guardada) / Avisos (además, correo con lo nuevo a
+            // Diagnostico.Invariantes.Correo). GET api/Diagnostico/Invariantes.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Diagnostico.Invariantes.InvariantesJobsService.JOB_ID,
+                () => Infraestructure.Diagnostico.Invariantes.InvariantesJobsService.Vigilar(),
+                Infraestructure.Diagnostico.Invariantes.InvariantesJobsService.CRON, // Cron: todos los días a las 0:50
+                new RecurringJobOptions
+                {
+                    TimeZone = ZonaHorariaPeninsular()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'invariantes-vigilante' configurado (diario a las 0:50 de Madrid; solo lectura, en sombra)");
         }
     }
 }
