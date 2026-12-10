@@ -493,6 +493,9 @@ namespace NestoAPI
                         DisableGlobalLocks = true
                     });
 
+                // Incidencia 1629: job que falla habiendo confirmado escrituras → ELMAH «[Escritura a medias] Hangfire …» (solo registra)
+                GlobalJobFilters.Filters.Add(new Infraestructure.Diagnostico.EscriturasAMedias.FiltroEscrituraAMediasHangfire());
+
                 // Configurar el dashboard de Hangfire en /hangfire
                 // NestoAPI#749: solo Dirección e Informática, con autenticación integrada de Windows (ver HangfireAuthorizationFilter)
                 app.UseHangfireDashboard("/hangfire", new DashboardOptions

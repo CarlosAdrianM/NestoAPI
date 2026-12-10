@@ -17,6 +17,10 @@ namespace NestoAPI
             // Esto es necesario para que ELMAH y otros componentes legacy vean el usuario
             config.MessageHandlers.Add(new UserSyncHandler());
 
+            // Incidencia 1629: escrituras a medias (petición que acaba en >= 400 habiendo guardado algo). Después de UserSyncHandler
+            // para ver el usuario. Solo registra en ELMAH; no cambia ninguna respuesta.
+            config.MessageHandlers.Add(new Infraestructure.Diagnostico.EscriturasAMedias.EscrituraAMediasHandler());
+
             // NestoAPI#657: versión mínima de Ariadna (X-Ariadna-Version frente a Ariadna:VersionMinima del Web.config).
             // En Sombra solo apunta en ELMAH; en Activo contesta 426. Sin cabecera (Nesto, NestoApp) no hace nada.
             config.MessageHandlers.Add(new VersionMinimaAriadnaHandler(PoliticaVersionMinimaAriadna.DesdeConfiguracion()));

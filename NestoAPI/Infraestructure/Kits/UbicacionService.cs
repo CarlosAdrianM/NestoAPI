@@ -163,7 +163,9 @@ namespace NestoAPI.Infraestructure.Kits
                         // Algo salió mal, realizar un rollback. #291: seguro, para que si la
                         // transacción está zombi no se pierda el return 0 de negocio.
                         transaction.RollbackSeguro();
-                        Console.WriteLine($"Error: {ex.Message}");
+                        // Incidencia 1629: el error ya no se pierde en la consola; el llamante sigue recibiendo 0
+                        ElmahHelper.Log(new Exception($"[Montar kit] No se ha podido montar el kit (traspaso {traspaso}); se ha deshecho todo: {ex.Message}", ex),
+                            "Sistema (montar kit)");
                         return 0;
                     }
                 }

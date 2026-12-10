@@ -167,3 +167,55 @@ Un solo bloque para todos los correos que invitan a la app de clientes (`Infraes
 `docs/claude/clientes.md`, «Más clientes dentro de la app»). Quien monte un correo nuevo a clientes con la app llama a
 `BloqueAppCorreo.Html(CorreoConBloqueApp.X, empresa, cliente, para)` y lo pone tras el contenido y antes de la firma; para un tipo nuevo, su
 valor del enum con su utm_source y su ventaja en `PlantillaBloqueApp`. No se duplica el HTML del bloque en ningún correo.
+
+## Red de seguridad contra datos a medias, capa 1: «[Escritura a medias]» (incidencia 1629, 10/12/26)
+
+El 10/12 una petición guardó (líneas de una nota como entregadas y filas en `PreExtrProducto`), después falló el procedimiento de stock, devolvió
+400 y NADA llegó a ELMAH: el dato se quedó a medias sin que nadie se enterase (detalle en `docs/claude/pedidos-venta.md`). Carlos quiere una red
+transversal. Esta capa **SOLO REGISTRA**: no cambia ninguna respuesta ni ningún job y nunca lanza (todo en try/catch; ante la duda, no hace nada).
+
+- **Qué registra**: petición que termina en **≥ 400 o con excepción** (o job de Hangfire que FALLA) habiendo dejado escrituras **CONFIRMADAS** que
+  cuentan → UNA entrada en ELMAH, Type `EscrituraAMedias`, mensaje «[Escritura a medias] POST api/PedidosVenta/1/931675/EntregarAhora → 400:
+  LinPedidoVta U×3, PreExtrProducto I×3, EXEC prdExtrProducto ✗» (ruta sin la query). En el detalle: plantilla de la ruta, usuario, lo guardado que
+  cuenta, lo que falló, lo guardado que no cuenta, lo deshecho, lo que quedó sin confirmar, el mensaje real del error SQL de cada comando fallido
+  (hasta 5, recortados), el cuerpo del error devuelto (el objeto del `ObjectContent` en JSON, 1000 caracteres) y la excepción. NUNCA valores de
+  parámetros. Topes: 60 tablas/procedimientos por petición, 2000 escrituras pendientes, 500 caracteres de mensaje y 8000 de detalle.
+- **Cómo** (`Infraestructure/Diagnostico/EscriturasAMedias/`): `EscrituraAMediasHandler` (DelegatingHandler, en `WebApiConfig` DESPUÉS de
+  `UserSyncHandler`) abre un `ContextoEscrituras` por petición en un `AsyncLocal` (`DetectorEscriturasAMedias.Actual`, el patrón de
+  `UsuarioAuditoriaHelper.FijarNombreDelToken`) y lo cierra al terminar. `InterceptorEscriturasAMedias` (`IDbCommandInterceptor` +
+  `IDbTransactionInterceptor`, en `Global.asax` junto al de CONTEXT_INFO) clasifica cada comando de EF con `ClasificadorComandosSql` (sin regex: el
+  SELECT de EF se descarta leyendo la primera palabra; INSERT/UPDATE/DELETE/MERGE/TRUNCATE/EXEC, también tras SET/DECLARE de una línea, con
+  `EXEC @r = prd…`, procedimientos de función importada, `sp_executesql N'…'` por dentro, alias de `UPDATE l … FROM Tabla l`; lo que empieza por IF/BEGIN
+  se recorre como mucho 8000 caracteres; tablas `#t`/`@t` no cuentan). Al EMPEZAR guarda el contexto, la transacción de EF y la ambiente; al TERMINAR:
+  fuera de transacción = confirmada; dentro, pendiente hasta el `Committed` de ESA transacción de EF y/o el `TransactionCompleted` de la ambiente
+  (por su LocalIdentifier); `RolledBack` o `Disposed` sin commit = descartada; el comando que falla guarda su mensaje. Sin contexto no hace nada.
+- **Comprobado contra SQL de verdad** (LocalDB, `EscriturasAMediasLocalDbTests`, EF en un AppDomain aparte): la transacción interna de
+  `SaveChanges`/`SaveChangesAsync` y de `ExecuteSqlCommand` pasa por `Committed`; `BeginTransaction` + Rollback, Dispose sin commit y `TransactionScope`
+  sin Complete descartan; el caso real (SaveChanges y después un procedimiento con RAISERROR 16) se registra con el mensaje del RAISERROR.
+- **Lo que NO cuenta** (`ExclusionesEscrituraAMedias.Nombres`, la lista en un solo sitio): rastro y contadores (`Modificaciones`, `ELMAH_Error`,
+  `PedidosVentaCreadores`, `ContadoresGlobales`, `Nesto_sync`), señales y mediciones (`CalidadEventos`, `CalidadLecturasDeMas`,
+  `RemesasModeloEntrenamientos`, `PlazosProveedoresModeloEntrenamientos`), sombra y lo enseñado (`ModoServicioSombra`, `PreciosMediosSombra`,
+  `SugerenciasProductosSombra`, `SugerenciasProductosMostradas`, `SugerenciasProductosSesiones`, `OfertasClienteMostradas`, `NestoViejoSombra`,
+  `GlobosVistos`, `NovedadesVideoReproducciones`) y procedimientos que no escriben datos (`sp_getapplock`, `sp_releaseapplock`,
+  `sp_set_session_context`, `prdFechaEsVálida`, `prdProductosAlquilerLista`, `prdUbicacionesParaInventario`). Para ampliarla, añadir el nombre.
+- **`[EscrituraParcialEsperada("motivo")]`** (filtro de acción): la acción cuyo 4xx deja rastro A PROPÓSITO fuera de esas tablas no se registra. Hoy
+  no lo lleva ninguna: el 409/201 del pedido duplicado y los topes del acceso a la app guardan en memoria, y el resto del rastro va a tablas excluidas.
+- **Jobs de Hangfire**: `FiltroEscrituraAMediasHangfire` (`IServerFilter` en `GlobalJobFilters`, en `Startup.ConfigureHangfire`): «[Escritura a
+  medias] Hangfire Clase.Metodo (job N) → falló: …», usuario «Sistema (Hangfire)». Los jobs que se tragan su error no se ven. Cada reintento que falle
+  con escrituras es una entrada.
+- **Interruptor**: ParametrosUsuario empresa 1 «(defecto)» `Diagnostico.EscrituraAMedias`: sin fila o cualquier valor = encendido (solo registra);
+  «0» = apagado. Caché de 5 minutos; si no se puede leer, encendido. `Scripts/Incidencia1629_EscrituraAMedias_Interruptor.sql` (SIN LANZAR) crea la fila
+  con «1» para poder apagarlo por `PUT api/ParametrosUsuario` sin script.
+- **Consulta**: `GET api/Diagnostico/EscriturasAMedias?dias=7` (1 a 31; Dirección e Informática; las 200 más recientes: ErrorId, FechaUtc, Usuario,
+  Mensaje; el detalle, en ELMAH por su ErrorId). Una consulta a `ELMAH_Error` por Application + TimeUtc + Type, NOLOCK y fuera de la transacción.
+  Medición nocturna «z». Los avisos, solo a Informática (por ELMAH); nada a los usuarios.
+- **Límites**: no ve lo que no pasa por EF (ADO.NET propio con `new SqlConnection`, `db.Database.Connection.CreateCommand()`, ELMAH, Hangfire);
+  una transacción `SqlTransaction` propia confirmada fuera de EF se queda «sin confirmar» (no cuenta: falso negativo, nunca falso positivo); lo que
+  haga una tarea suelta después de cerrarse la petición no cuenta; una acción que escribe y devuelve 4xx a propósito saldrá hasta que lleve el atributo.
+- **Arreglos puntuales del estudio**: `UbicacionService.PersistirMontarKit` ya no se traga el error en `Console.WriteLine`: ELMAH «[Montar kit] …»
+  (sigue devolviendo 0). `GestorFacturacionRutas` (catch de nota de entrega, albarán y traspaso por pedido) NO se ha tocado: la nota ya olvida lo suyo
+  desde b0fa3bee, y en albarán/traspaso `LimpiarContextoDespuesDeError` tiraría el ExtractoRuta del albarán ya creado (al reintentar se reutiliza el
+  albarán y no se vuelve a insertar). Lo apuntará el detector si pasa.
+- **Pendiente (aprobado por Carlos)**: capa 2, núcleo `UnidadDeTrabajo` «todo o nada» con test de trinquete; capa 3, vigilante nocturno de invariantes.
+- Tests: `EscriturasAMediasTests` (clasificador con SQL real de EF, ciclo de transacciones, interceptor con fakes, regla, texto, interruptor, nunca
+  lanza, extremo a extremo por el handler y Hangfire) y `EscriturasAMediasLocalDbTests`.

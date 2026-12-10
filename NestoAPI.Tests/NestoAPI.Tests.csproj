@@ -253,6 +253,8 @@
     <Compile Include="Controllers\CalidadAlmacenLecturasDeMasControllerTests.cs" />
     <Compile Include="Controllers\DiagnosticoControllerTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\MedicionConsultasTests.cs" />
+    <Compile Include="Infraestructure\Diagnostico\EscriturasAMediasTests.cs" />
+    <Compile Include="Infraestructure\Diagnostico\EscriturasAMediasLocalDbTests.cs" />
     <Compile Include="Controllers\CalidadEncuestasControllerTests.cs" />
     <Compile Include="Controllers\CalidadPedidoPerfectoControllerTests.cs" />
     <Compile Include="Controllers\CalidadTableroControllerTests.cs" />

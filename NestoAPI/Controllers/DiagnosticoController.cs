@@ -1,5 +1,6 @@
-using NestoAPI.Infraestructure;
+﻿using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Diagnostico;
+using NestoAPI.Infraestructure.Diagnostico.EscriturasAMedias;
 using NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento;
 using System;
 using System.Collections.Generic;
@@ -30,14 +31,22 @@ namespace NestoAPI.Controllers
         private readonly Func<DateTime> ahoraMadrid;
         private readonly Func<DateTime, List<ConsultaAMedir>> catalogo;
         private readonly Func<MedicionConsultasDTO> ultima;
+        private readonly ILectorEscriturasAMedias lectorEscrituras;
+
+        public const string MENSAJE_SIN_PERMISO_ESCRITURAS = "Solo Dirección o Informática pueden ver las escrituras a medias.";
+        public const string MENSAJE_NO_SE_PUEDEN_LEER_ESCRITURAS = "No se han podido leer las escrituras a medias ahora mismo. Inténtelo de nuevo en unos minutos y, si sigue, avise a Informática.";
+        public const int DIAS_MAXIMOS_ESCRITURAS = 31;
+        public const int MAXIMO_ESCRITURAS = 200;
 
         public DiagnosticoController() : this(null)
         {
         }
 
         internal DiagnosticoController(IProgramadorMedicionConsultas programador, Func<DateTime> ahoraMadrid = null,
-            Func<DateTime, List<ConsultaAMedir>> catalogo = null, Func<MedicionConsultasDTO> ultima = null)
+            Func<DateTime, List<ConsultaAMedir>> catalogo = null, Func<MedicionConsultasDTO> ultima = null,
+            ILectorEscriturasAMedias lectorEscrituras = null)
         {
+            this.lectorEscrituras = lectorEscrituras ?? new LectorEscriturasAMediasSql();
             this.programador = programador ?? new ProgramadorMedicionConsultasHangfire();
             this.ahoraMadrid = ahoraMadrid ?? MedicionConsultasJobsService.AhoraMadrid;
             this.catalogo = catalogo ?? CatalogoMedicionConsultas.Crear;
@@ -126,6 +135,35 @@ namespace NestoAPI.Controllers
             {
                 ElmahHelper.Log(new Exception($"{MedidorConsultas.PREFIJO} No se ha podido leer la última medición: {ex.Message}", ex));
                 return Content(HttpStatusCode.ServiceUnavailable, MENSAJE_NO_SE_PUEDE_LEER);
+            }
+        }
+
+        // GET api/Diagnostico/EscriturasAMedias?dias=7
+        /// <summary>
+        /// Incidencia 1629: las entradas «[Escritura a medias]» de ELMAH de los últimos <paramref name="dias"/> días (1 a 31; las 200 más
+        /// recientes), sin el detalle: se abre en ELMAH por su ErrorId. Dirección e Informática. Solo lectura.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Diagnostico/EscriturasAMedias")]
+        [ResponseType(typeof(List<EscrituraAMediasDTO>))]
+        public IHttpActionResult GetEscriturasAMedias(int dias = 7)
+        {
+            if (!CalidadPedidoPerfectoController.PuedeVer(User))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_ESCRITURAS);
+            }
+            if (dias < 1 || dias > DIAS_MAXIMOS_ESCRITURAS)
+            {
+                return BadRequest($"«dias» tiene que estar entre 1 y {DIAS_MAXIMOS_ESCRITURAS}.");
+            }
+            try
+            {
+                return Ok(lectorEscrituras.Leer(DateTime.UtcNow.AddDays(-dias), MAXIMO_ESCRITURAS));
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"{ReglaEscrituraAMedias.PREFIJO} No se han podido leer: {ex.Message}", ex));
+                return Content(HttpStatusCode.ServiceUnavailable, MENSAJE_NO_SE_PUEDEN_LEER_ESCRITURAS);
             }
         }
 

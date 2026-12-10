@@ -1987,6 +1987,12 @@
     <Compile Include="Controllers\DireccionesController.cs" />
     <Compile Include="Infraestructure\DiagnosticoBloqueos.cs" />
     <Compile Include="Infraestructure\Diagnostico\MedicionConsultas.cs" />
+    <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\ClasificadorComandosSql.cs" />
+    <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\ContextoEscrituras.cs" />
+    <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\InterceptorEscriturasAMedias.cs" />
+    <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\DetectorEscriturasAMedias.cs" />
+    <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\EscrituraAMediasHandler.cs" />
+    <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\LectorEscriturasAMedias.cs" />
     <Compile Include="Infraestructure\CodigosPostales\GestorMantenimientoCodigosPostales.cs" />
     <Compile Include="Infraestructure\Direcciones\CodigoPostal.cs" />
     <Compile Include="Infraestructure\Direcciones\FuenteCodigoPostalCartoCiudad.cs" />

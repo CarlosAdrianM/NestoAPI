@@ -941,6 +941,18 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // z. Incidencia 1629 (Carlos 10/12/26): las escrituras a medias apuntadas en ELMAH (Application + TimeUtc + Type). Solo lectura.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "z. Escrituras a medias: entradas de ELMAH de 31 días",
+                Camino = "LectorEscriturasAMediasSql.Leer (GET api/Diagnostico/EscriturasAMedias?dias=31)",
+                Ejecutar = () =>
+                {
+                    var filas = new EscriturasAMedias.LectorEscriturasAMediasSql().Leer(DateTime.UtcNow.AddDays(-31), 200);
+                    return Task.FromResult(new MedidaConsulta { Filas = filas.Count });
+                }
+            });
+
             return lista;
         }
 

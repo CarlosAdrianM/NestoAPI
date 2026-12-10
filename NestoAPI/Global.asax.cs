@@ -22,6 +22,8 @@ namespace NestoAPI
             BundleConfig.RegisterBundles(BundleTable.Bundles);
             // Issue #286: usuario real en CONTEXT_INFO en TODAS las conexiones de EF (punto único).
             DbInterception.Add(new UsuarioContextInfoInterceptor());
+            // Incidencia 1629: red de seguridad contra datos a medias, capa 1 (solo registra; ver docs/claude/plataforma-avisos.md).
+            DbInterception.Add(new Infraestructure.Diagnostico.EscriturasAMedias.InterceptorEscriturasAMedias());
         }
 
         protected void Application_BeginRequest(object sender, EventArgs e)
