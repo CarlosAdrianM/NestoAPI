@@ -285,7 +285,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
             return decimal.TryParse(limpio, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out importe);
         }
 
-        private static DateTime? Fecha(Match m)
+        /// <summary>La fecha de un acierto de <see cref="FECHA"/> (también la usa ReglaFacturaCorreo). Null si no es una fecha válida.</summary>
+        internal static DateTime? Fecha(Match m)
         {
             if (m == null || !m.Success)
             {

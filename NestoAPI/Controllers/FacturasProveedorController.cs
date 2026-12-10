@@ -2,6 +2,7 @@ using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Novedades;
 using NestoAPI.Infraestructure.PedidosCompra;
 using NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento;
+using NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo;
 using NestoAPI.Infraestructure.PedidosCompra.FacturasMeta;
 using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Models;
@@ -121,6 +122,78 @@ namespace NestoAPI.Controllers
             return Ok(respuesta);
         }
 
+        // ------------------------------------------------------------------ facturas del buzón de Compras en sombra (corte 2, 10/12/26)
+
+        public const int DIAS_SOMBRA_DEFECTO = 7;
+        public const int DIAS_SOMBRA_MAXIMO = 60;
+        public const int DIAS_LECTURA_MAXIMO = 30;
+
+        /// <summary>Sustituible en los tests.</summary>
+        internal Func<ServicioFacturasCorreoSombra> CrearServicioCorreo { get; set; } = FacturasCorreoSombraJobsService.Crear;
+
+        /// <summary>Encola la lectura en Hangfire y devuelve el id del job. Sustituible en los tests.</summary>
+        internal Func<int, string, string> EncolarLectura { get; set; } = (dias, usuario) =>
+            Hangfire.BackgroundJob.Enqueue(() => FacturasCorreoSombraJobsService.LeerAMano(dias, usuario));
+
+        private const string SIN_PERMISO_CORREO = "Lo reconocido del buzón de Compras lo ven Compras, Administración, Dirección e Informática.";
+
+        /// <summary>
+        /// GET api/FacturasProveedor/Correo/Sombra?dias=7&amp;certeza=Segura,Probable — lo reconocido EN SOMBRA en los adjuntos del buzón de
+        /// Compras (recibidos en los últimos 1-60 días; filtro opcional por certeza: Segura, Probable, Dudosa, NoEsFactura, YaEsta). Solo
+        /// lectura. Sin la tabla, 200 con Estado «SinTabla». Compras, Administración, Dirección e Informática.
+        /// </summary>
+        [HttpGet]
+        [Route("api/FacturasProveedor/Correo/Sombra")]
+        [ResponseType(typeof(RespuestaFacturasCorreoSombraDTO))]
+        public IHttpActionResult GetCorreoSombra(int dias = DIAS_SOMBRA_DEFECTO, string certeza = null)
+        {
+            if (!ServicioFacturasCorreoSombra.PuedeVer(User))
+            {
+                return Content(HttpStatusCode.Forbidden, new HttpError(SIN_PERMISO_CORREO));
+            }
+            if (dias < 1 || dias > DIAS_SOMBRA_MAXIMO)
+            {
+                return BadRequest($"Los días van de 1 a {DIAS_SOMBRA_MAXIMO}.");
+            }
+            var certezas = new List<CertezaFacturaCorreo>();
+            foreach (string valor in (certeza ?? string.Empty).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(v => v.Trim()))
+            {
+                if (!Enum.TryParse(valor, true, out CertezaFacturaCorreo c) || int.TryParse(valor, out _))
+                {
+                    return BadRequest($"Certeza «{valor}» desconocida: use Segura, Probable, Dudosa, NoEsFactura o YaEsta.");
+                }
+                certezas.Add(c);
+            }
+            return Ok(CrearServicioCorreo().Consultar(dias, certezas));
+        }
+
+        /// <summary>
+        /// POST api/FacturasProveedor/Correo/Sombra/Leer?dias=7 — encola en Hangfire UNA lectura del buzón de los últimos 1-30 días (aunque el
+        /// job esté apagado: solo apunta en la sombra, nunca adjunta). 202 con el id del job. Compras, Administración, Dirección e Informática.
+        /// </summary>
+        [HttpPost]
+        [Route("api/FacturasProveedor/Correo/Sombra/Leer")]
+        public IHttpActionResult PostCorreoSombraLeer(int dias = DIAS_SOMBRA_DEFECTO)
+        {
+            if (!ServicioFacturasCorreoSombra.PuedeVer(User))
+            {
+                return Content(HttpStatusCode.Forbidden, new HttpError(SIN_PERMISO_CORREO));
+            }
+            if (dias < 1 || dias > DIAS_LECTURA_MAXIMO)
+            {
+                return BadRequest($"Los días van de 1 a {DIAS_LECTURA_MAXIMO}.");
+            }
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, UsuarioAuditoriaHelper.DESCONOCIDO);
+            string job = EncolarLectura(dias, usuario);
+            return Content(HttpStatusCode.Accepted, new LecturaFacturasCorreoEncoladaDTO
+            {
+                JobId = job,
+                Dias = dias,
+                Mensaje = $"Lectura de los últimos {dias} día(s) encolada. El resultado aparecerá en GET api/FacturasProveedor/Correo/Sombra " +
+                    $"y, si hay algo nuevo, en ELMAH «{ServicioFacturasCorreoSombra.ETIQUETA}»."
+            });
+        }
+
         /// <summary>Ensayo salvo que digan «false» (en la consulta o en el formulario); sin valor o null, ensayo.</summary>
         internal static bool EsEnsayo(bool? consulta, string formulario)
         {
@@ -158,6 +231,14 @@ namespace NestoAPI.Controllers
             }
             return null;
         }
+    }
+
+    /// <summary>Cuerpo del 202 de POST api/FacturasProveedor/Correo/Sombra/Leer.</summary>
+    public class LecturaFacturasCorreoEncoladaDTO
+    {
+        public string JobId { get; set; }
+        public int Dias { get; set; }
+        public string Mensaje { get; set; }
     }
 
     /// <summary>Cuerpo de los 409/503 de api/FacturasProveedor/Meta.</summary>

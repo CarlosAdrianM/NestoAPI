@@ -1389,6 +1389,9 @@
     <Compile Include="Infraestructure\PedidosCompra\FacturasMeta\RepositorioFacturasMetaSql.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasMeta\ServicioFacturasMeta.cs" />
     <Compile Include="Controllers\FacturasProveedorController.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\ReglaFacturaCorreo.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\RepositorioFacturasCorreoSombra.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\ServicioFacturasCorreoSombra.cs" />
     <Compile Include="Controllers\PedidosCompraAdjuntosController.cs" />
     <Compile Include="Infraestructure\PedidosCompra\GeneradorExcelPedidoCompra.cs" />
     <Compile Include="Infraestructure\PedidosCompra\GeneradorPdfPedidoCompra.cs" />

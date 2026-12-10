@@ -918,6 +918,46 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // x2/x3. Documentos de proveedor, corte 2 (Carlos 10/12/26): la sombra de las facturas del buzón y los datos con que se
+            // reconoce un adjunto (proveedor por NIF y por remitente, facturas y pedidos con ese número, pendientes de facturar, huellas).
+            // Solo lectura, con valores que no existen.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "x2. Facturas del buzón en sombra: lo reconocido en 60 días",
+                Camino = "RepositorioFacturasCorreoSombraSql.Leer (GET api/FacturasProveedor/Correo/Sombra?dias=60)",
+                Ejecutar = () =>
+                {
+                    var repo = new PedidosCompra.FacturasCorreo.RepositorioFacturasCorreoSombraSql();
+                    if (!repo.ExisteTabla())
+                    {
+                        return Task.FromResult(new MedidaConsulta { Detalle = "Sin Scripts/DocumentosProveedor_FacturasCorreoSombra.sql (no consulta)." });
+                    }
+                    return Task.FromResult(new MedidaConsulta { Filas = repo.Leer(DateTime.Today.AddDays(-60), 1000).Count });
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "x3. Facturas del buzón en sombra: datos para reconocer un adjunto (NIF, remitente, número, pendientes, huella)",
+                Camino = "RepositorioFacturasCorreoSombraSql.LeerDatos (job compras-facturas-correo-sombra)",
+                Ejecutar = () =>
+                {
+                    PedidosCompra.FacturasCorreo.DatosFacturasCorreo datos = new PedidosCompra.FacturasCorreo.RepositorioFacturasCorreoSombraSql().LeerDatos(
+                        new PedidosCompra.FacturasCorreo.PeticionDatosFacturasCorreo
+                        {
+                            Nifs = new List<string> { "B00000000" },
+                            Direcciones = new List<string> { "no-existe@ejemplo.invalid" },
+                            Dominios = new List<string> { "ejemplo.invalid" },
+                            Numeros = new List<string> { "NO-EXISTE-0" },
+                            Huellas = new List<string> { new string('0', 64) }
+                        });
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = datos.Proveedores.Count + datos.Contactos.Count + datos.Registrados.Count + datos.PedidosPendientes.Count,
+                        Detalle = $"{datos.NifsPropios.Count} NIF propios."
+                    });
+                }
+            });
+
             // y. Sugerencia 1628 (Carlos 10/12/26): la búsqueda de rapports por una palabra solo en los clientes de un vendedor (EXISTS en
             // Clientes y en VendedoresClientesGruposProductos). Solo lectura.
             lista.Add(new ConsultaAMedir

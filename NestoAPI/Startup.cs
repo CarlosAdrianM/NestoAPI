@@ -1115,6 +1115,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'compras-consulta-entrega-agencias' configurado (L-V 7:30)");
 
+            // Documentos de proveedor, corte 2 (10/12/26), EN SOMBRA: reconoce las facturas que llegan como adjunto al buzón de Compras (el
+            // mismo lector de Graph que los correos de seguimiento, por fechas, sin tocar su delta) y lo apunta en dbo.ComprasFacturasCorreoSombra.
+            // Apagado salvo ParametrosUsuario «(defecto)» Compras.FacturasCorreoSombra = «1». Nunca adjunta ni escribe nada de negocio.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.PedidosCompra.FacturasCorreo.FacturasCorreoSombraJobsService.JOB_ID,
+                () => Infraestructure.PedidosCompra.FacturasCorreo.FacturasCorreoSombraJobsService.Pasada(),
+                Infraestructure.PedidosCompra.FacturasCorreo.FacturasCorreoSombraJobsService.CRON, // Cron: L-V a las 9:45 y a las 12:45
+                new RecurringJobOptions
+                {
+                    TimeZone = Infraestructure.Clientes.Embudo.EmbudoBloqueDiarioJobsService.ZonaMadrid()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'compras-facturas-correo-sombra' configurado (L-V 9:45 y 12:45)");
+
             // NestoAPI#853 (corte 2): lo que suele tardar cada proveedor (mediana y P80 de 24 meses de recepciones de producto, cadencia de
             // pedidos del último año) en dbo.ProveedoresPlazosEntrega. Sin Scripts/Issue853_PlazosProveedoresYEnvios.sql no hace nada.
             RecurringJob.AddOrUpdate(

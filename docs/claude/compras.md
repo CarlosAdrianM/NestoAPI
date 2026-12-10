@@ -670,3 +670,58 @@ y sube.
 
 Nesto: sección «Adjuntos» en el detalle del pedido de compra (ver el commit de Nesto del 10/12/26). Medición nocturna «x» y «x1».
 Tests: `DocumentosProveedorTests` y los de Meta en `FacturasMetaTests`.
+
+## Documentos de proveedor, corte 2: facturas del buzón en sombra (Carlos 10/12/26)
+
+**Qué hace.** Lee el buzón de Compras y reconoce, adjunto por adjunto, si parece una factura de proveedor y qué se propondría con ella.
+SOLO apunta en una tabla de sombra: no adjunta, no sube nada al blob, no toca `dbo.PedidosCompraAdjuntos` ni nada de negocio.
+
+- **Buzón y lector**: el MISMO de los correos de seguimiento (#857): `LectorBuzonComprasGraph` con las claves `ComprasBuzon*` de
+  secretos.config (sin ellas, no hace nada: estado `SinBuzon`). Como el buzón es el mismo, no hay parámetro de buzón propio. Lee POR
+  FECHAS (`LeerPagina`, como el histórico), nunca con el delta del job de seguimiento, para no cambiar ese camino: Graph se consulta dos
+  veces, pero solo se descargan los PDF de los adjuntos que aún no están en la sombra (`LeerAdjuntos` + `LeerPdfs`, 5 PDF de 5 MB por
+  correo, en memoria) y el texto lo saca el mismo `LectorTextoPdfPig` de Meta y de los avisos de salida.
+- **La regla** (`ReglaFacturaCorreo`, pura, `Infraestructure/PedidosCompra/FacturasCorreo/`): por adjunto, certeza `Segura` / `Probable` /
+  `Dudosa` / `NoEsFactura` / `YaEsta` con sus motivos legibles.
+  - *NoEsFactura*: imágenes (las incrustadas de la firma ni se apuntan: solo se cuentan), ficheros que no son PDF, boletines
+    (`BoletinComercial`), y lo que el nombre del fichero o el título del PDF (sus 800 primeros caracteres; manda la palabra que aparece
+    antes) dice que es albarán, pedido (confirmación de pedido, purchase order…), presupuesto o proforma (proforma siempre gana). Un PDF que
+    no dice «factura» en ningún sitio, salvo que tenga número, total y NIF (entonces Dudosa).
+  - *Dudosa*: XML (puede ser Facturae: este corte no lo lee), PDF sin texto, ilegible, grande o no descargado (con el proveedor del
+    remitente si lo hay), título que mezcla albarán y factura, sin proveedor, NIF y remitente de proveedores distintos, NIF de varios
+    proveedores, sin número o sin total, varios pedidos que cuadran.
+  - *YaEsta*: la huella SHA-256 del PDF ya está en `dbo.PedidosCompraAdjuntos`.
+  - Proveedor: por el NIF del PDF contra `Proveedores.[CIF/NIF]` (sin guiones, puntos ni «ES»; los NIF de `Empresas` nunca cuentan: son el
+    cliente de la factura), y si no, por el remitente: dirección exacta de un contacto (`PersonasContactoProveedor.CorreoElectrónico`) o su
+    dominio (contactos o `Proveedores.Web`; nunca gratuitos ni nuestros, `AsignadorPedidosCompra`). Un correo reenviado desde nuestro dominio
+    usa los «De:» del reenvío.
+  - Número («Nº factura», «Factura nº», «Invoice number», «Factura X»…; nunca una fecha, un NIF o un importe), fecha («Fecha de factura…»,
+    el lector de Meta), base, IVA y total solo si cada etiqueta da UN valor (con varios tipos de IVA, nada); base + IVA ≠ total = nunca Segura.
+  - Destino: la factura (`CabFacturaCmp`) o el pedido (`CabPedidoCmp`) del proveedor con ese `NºDocumentoProv` (entero o sus últimos 20); si
+    no, el ÚNICO pedido con líneas sin facturar (Estado -1, 1 o 2) cuyo total (suma de `LinPedidoCmp.Total`) cuadra a ±0,02 €.
+  - *Segura* = factura clara + proveedor por NIF sin contradicción + número + total + destino único + importes que cuadran. *Probable* =
+    lo mismo sin NIF o sin destino. Lo demás, Dudosa.
+- **Tabla de sombra** `dbo.ComprasFacturasCorreoSombra` (fuera del EDMX; `Scripts/DocumentosProveedor_FacturasCorreoSombra.sql`, SIN
+  LANZAR, idempotente, GRANT SELECT e INSERT): por adjunto, Message-ID, fecha, remitente, asunto recortado, nombre (el segundo con el mismo
+  nombre, «nombre (2)»), tipo, tamaño, huella, certeza, tipo de documento, proveedor y por qué, número, fecha, importes, pedido, factura
+  registrada, candidatos y motivos. Única por Message-ID + nombre del adjunto (idempotente). Sin la tabla, ni el job ni el POST leen nada
+  (estado `SinTabla`) y el GET contesta 200 con Estado «SinTabla».
+- **Job** `compras-facturas-correo-sombra` (`FacturasCorreoSombraJobsService`): L-V 9:45 y 12:45 Madrid (el de seguimiento va en :00 y :30),
+  los últimos 4 días, sin reintentos ni concurrencia. **APAGADO** salvo ParametrosUsuario empresa 1 «(defecto)»
+  **`Compras.FacturasCorreoSombra` = «1»** (sin fila = apagado). Un correo que falla (Graph no da adjuntos o PDF) no se apunta y se
+  reintenta en la siguiente pasada; los demás siguen. ELMAH «[Facturas de compras en sombra] N adjunto(s) nuevo(s)…: 1 Segura, 2 Dudosa…»
+  solo si hay algo nuevo, fallos o el buzón ha fallado.
+- **Endpoints** (`FacturasProveedorController`, `[Authorize]` y `[CerradoAClientesTienda]`; Compras, Administración, Dirección e Informática
+  = los que ven el ámbito «Compras» por las reglas fijas de `ReglaAmbitoDocumento`; los demás, 403):
+  - `GET api/FacturasProveedor/Correo/Sombra?dias=7&certeza=Segura,Probable` → `{ Estado, Mensaje, Encendido, Dias, Total, PorCerteza, Filas }`
+    (1-60 días; certeza desconocida, 400).
+  - `POST api/FacturasProveedor/Correo/Sombra/Leer?dias=7` → 202 `{ JobId, Dias, Mensaje }`: encola en Hangfire UNA lectura de 1-30 días,
+    AUNQUE el job esté apagado (es una petición explícita y solo apunta en la sombra).
+- Medición nocturna «x2» (la sombra de 60 días) y «x3» (los datos para reconocer un adjunto, con valores que no existen).
+
+**Qué NO hace (corte 3)**: adjuntar de verdad. Tras mirar una o dos semanas de sombra con Compras (GET con `certeza=Segura,Probable` y
+las `Dudosa` para ver qué falla), el corte 3 subirá el PDF al blob y lo apuntará en `dbo.PedidosCompraAdjuntos` (ámbito «Compras», tipo
+Factura, Proveedor + NumeroDocumentoProv, pedido o FacturaCmp) por `PreparadorContenidoDocumento`, solo las Seguras y con el interruptor
+`Compras.FacturasCorreoAdjuntar`. Tampoco lee XML (Facturae) ni PDF escaneados (sin OCR).
+
+Tests: `FacturasCorreoSombraTests`.
