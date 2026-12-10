@@ -1,0 +1,108 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-10",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedidos de tienda: «Pagar todo y servir lo que falta»",
+      "Descripcion": "En el detalle de un pedido de tienda, cuando la clienta paga todo y se lleva solo lo que hay, el botón «Pagar todo y servir lo que falta» calcula qué se lleva ahora y deja el resto para servirlo cuando haya, por ruta (sin portes) o para recoger en la tienda con la próxima reposición. Ya no hace falta escribir «recoger» a mano en Nesto viejo.",
+      "Perfiles": [
+        "Tiendas",
+        "Vendedores"
+      ],
+      "SugerenciaId": 1564
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Ficha del cliente: cambiar la dirección de facturación",
+      "Descripcion": "En la pestaña «Direcciones» de la ficha, «Usar como dirección de facturación» pasa la facturación a otro contacto del cliente. Antes de cambiar nada enseña lo que va a hacer. Solo Administración, Dirección e Informática.",
+      "Perfiles": [
+        "Administración"
+      ],
+      "SugerenciaId": 1518
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedido de compra: sección «Adjuntos» con los documentos del proveedor",
+      "Descripcion": "En el pedido de compra se pueden ver, subir y quitar (con motivo) las facturas y documentos del proveedor. Cada persona ve los de su ámbito: Compras los de compras; Administración, Dirección e Informática, todos.",
+      "Perfiles": [
+        "Compras",
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Rapports: al buscar una palabra salen solo los de sus clientes",
+      "Descripcion": "La búsqueda por texto en los rapports trae por defecto solo los de los clientes que son suyos (todos sus rapports, también los del vendedor anterior). Quien tiene permiso puede marcar «Ver rapports de todos los vendedores», y Nesto recuerda la elección.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas"
+      ],
+      "SugerenciaId": 1628
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pendientes de entregar: teléfono, fecha del pedido, nota de entrega y «Una fila por pedido»",
+      "Descripcion": "La pantalla «Pendientes de entregar» añade al final el teléfono del cliente, la fecha del pedido y la nota de entrega. Con la casilla «Una fila por pedido» se ve un pedido por fila en vez de una línea por producto; sin marcarla, sigue como siempre. Para ver lo pendiente de recoger en una tienda, basta filtrar por su almacén.",
+      "Perfiles": [
+        "Tiendas",
+        "Vendedores",
+        "Almacén"
+      ],
+      "SugerenciaId": 1627
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pedidos de compra: quién ve el botón",
+      "Descripcion": "El botón de pedidos de compra lo ven Compras, Administración, Dirección e Informática.",
+      "Perfiles": [
+        "Compras",
+        "Administración",
+        "Almacén"
+      ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Cuadre de banco: regla para los cargos de publicidad de Meta",
+      "Descripcion": "Los cargos de Meta Ads que llegan por PayPal se proponen contra su factura pendiente con la regla «Pago de publicidad de Meta».",
+      "Perfiles": [
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Nota de entrega: «Entregar ahora» ya no se queda a medias",
+      "Descripcion": "Al dar por entregada una nota de una tienda sin stock suficiente (por ejemplo, con la reposición sin recibir), la nota quedaba como entregada sin dar de baja el stock. Ahora o se hace todo o no se cambia nada, y Nesto lo explica: «Reciba antes la reposición».",
+      "Perfiles": [
+        "Tiendas",
+        "Almacén"
+      ],
+      "SugerenciaId": 1629
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Regalo de bienvenida del primer pedido: ya se propone bien",
+      "Descripcion": "En el primer pedido de un cliente nuevo, Nesto ya no dice por error que no hay stock del regalo de bienvenida, y la línea del regalo no se pisa al leer un código de barras.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas"
+      ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Informes: Nesto ya no se cierra al marcar «Incluir Global»",
+      "Descripcion": "En el panel lateral, «Opciones de los informes», marcar «Incluir Global» cerraba Nesto. Corregido.",
+      "Perfiles": [
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Pedidos de la tienda online: fecha de cobro del prepago",
+      "Descripcion": "El prepago de un pedido de la web lleva como fecha de cobro el día del pedido, y no el día en que se importa.",
+      "Perfiles": [
+        "Administración"
+      ]
+    }
+  ]
+}
