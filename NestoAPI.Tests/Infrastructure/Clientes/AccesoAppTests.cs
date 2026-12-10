@@ -1,4 +1,4 @@
-using FakeItEasy;
+﻿using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Agencias;
@@ -721,6 +721,97 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
 
             Assert.IsFalse(html.Contains("nv_pase"));
             StringAssert.Contains(html, "Si ese correo está en más de una ficha, le pediremos también su NIF o CIF");
+        }
+    }
+
+    /// <summary>Solicitud de alta desde la app de quien YA es cliente (Carlos 10/12/26): se dice a la tienda online y se le explica cómo entrar.</summary>
+    [TestClass]
+    public class SolicitudAltaYaEsClienteTests
+    {
+        private IServicioCorreoElectronico correo;
+        private IRepositorioAccesoApp repositorio;
+        private List<(string Para, string Asunto, string Cuerpo)> enviados;
+
+        [TestInitialize]
+        public void Preparar()
+        {
+            NestoAPI.Controllers.SolicitudAltaClienteController.AvisoYaEsCliente.Reiniciar();
+            enviados = new List<(string, string, string)>();
+            correo = A.Fake<IServicioCorreoElectronico>();
+            _ = A.CallTo(() => correo.EnviarCorreoSMTP(A<MailMessage>._)).ReturnsLazily((MailMessage m) =>
+            {
+                enviados.Add((m.To.ToString(), m.Subject, m.Body));
+                return true;
+            });
+            repositorio = A.Fake<IRepositorioAccesoApp>();
+        }
+
+        private Task<IHttpActionResult> Pedir(string email)
+            => new NestoAPI.Controllers.SolicitudAltaClienteController(correo, repositorio)
+                .Post(new NestoAPI.Models.Clientes.SolicitudAltaClienteDTO { Email = email });
+
+        private void Fichas(params string[] clientes)
+            => A.CallTo(() => repositorio.FichasPorEmail(A<string>._))
+                .Returns(clientes.Select(c => new FichaAccesoApp { Cliente = c, Contacto = "0", Nif = "B00000000" }).ToList());
+
+        [TestMethod]
+        public async Task NoEsCliente_SoloElCorreoALaTiendaYSinAviso()
+        {
+            Fichas();
+
+            IHttpActionResult respuesta = await Pedir("nueva@example.com");
+
+            Assert.IsInstanceOfType(respuesta, typeof(System.Web.Http.Results.OkResult));
+            Assert.AreEqual(1, enviados.Count);
+            Assert.IsFalse(enviados[0].Cuerpo.Contains("YA ES CLIENTE"));
+        }
+
+        [TestMethod]
+        public async Task YaEsCliente_LoDiceALaTiendaYLeExplicaComoEntrar()
+        {
+            Fichas("100 ", "100");
+
+            IHttpActionResult respuesta = await Pedir("clienta@example.com");
+
+            Assert.IsInstanceOfType(respuesta, typeof(System.Web.Http.Results.OkResult));
+            Assert.AreEqual(2, enviados.Count);
+            Assert.IsTrue(enviados[0].Cuerpo.StartsWith("YA ES CLIENTE (n.º 100)"));
+            Assert.AreEqual("clienta@example.com", enviados[1].Para);
+            Assert.AreEqual(NestoAPI.Controllers.SolicitudAltaClienteController.ASUNTO_YA_ES_CLIENTE, enviados[1].Asunto);
+            StringAssert.Contains(enviados[1].Cuerpo, "no necesita darse de alta");
+            Assert.IsFalse(enviados[1].Cuerpo.Contains("100"), "al cliente no se le manda ningún dato de la ficha");
+        }
+
+        [TestMethod]
+        public async Task YaEsCliente_VariasFichas_LasNombraALaTienda()
+        {
+            Fichas("100", "200");
+
+            _ = await Pedir("clienta@example.com");
+
+            StringAssert.Contains(enviados[0].Cuerpo, "varias fichas (n.º 100, 200)");
+        }
+
+        [TestMethod]
+        public async Task YaEsCliente_ElAvisoNoSeRepiteElMismoDia()
+        {
+            Fichas("100");
+
+            _ = await Pedir("clienta@example.com");
+            _ = await Pedir("clienta@example.com");
+
+            Assert.AreEqual(3, enviados.Count, "dos a la tienda y uno solo al cliente");
+        }
+
+        [TestMethod]
+        public async Task SiLaBusquedaFalla_LaSolicitudSaleComoSiempre()
+        {
+            _ = A.CallTo(() => repositorio.FichasPorEmail(A<string>._)).Throws(new InvalidOperationException("sin base de datos"));
+
+            IHttpActionResult respuesta = await Pedir("nueva@example.com");
+
+            Assert.IsInstanceOfType(respuesta, typeof(System.Web.Http.Results.OkResult));
+            Assert.AreEqual(1, enviados.Count);
         }
     }
 }

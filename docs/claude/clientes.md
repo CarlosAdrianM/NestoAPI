@@ -463,3 +463,17 @@ Carlos lo aprobó el 09/12/26; la app (TNV) cambia contra este contrato en otra 
   razón social), `DestinoAgrupacion` (fin de mes / P.O.), `ConsultasClientePrincipal` (plantilla, formas y plazos de pago, extracto),
   `GestorClientes` (EsContacto), el mensaje a Odoo (`ClienteSyncMessage`). Las facturas ya emitidas no cambian.
 - Nesto: pestaña «Direcciones» de la ficha, botón «Usar como dirección de facturación» (confirmación con el ensayo, luego de verdad y recarga).
+
+## Solicitud de alta desde la app de quien ya es cliente (10/12/26)
+
+Caso: una clienta con su correo en dos contactos de su ficha abrió la app y fue directa a «solicitar alta», sin probar a identificarse
+(en los registros de IIS no hay ningún `request-code` suyo). Tienda Online no sabía que ya era cliente.
+
+`POST api/SolicitudAltaCliente` (anónimo) busca el correo con la misma consulta que el acceso por correo (`IRepositorioAccesoApp.FichasPorEmail`,
+fichas vivas de cualquier contacto). Si está en alguna:
+
+- El correo a Tienda Online empieza por «YA ES CLIENTE (n.º X): puede entrar en la app con este mismo correo…» (o la lista de fichas si son varias).
+- A ese correo se le manda «Ya es cliente de Nueva Visión: cómo entrar en la app», de usted, sin ningún dato de la ficha. Como mucho uno cada
+  24 horas por dirección (`SolicitudAltaClienteController.AvisoYaEsCliente`, en memoria), porque el endpoint es anónimo.
+- La respuesta a la app es la misma en los dos casos (200): no dice si el correo es de un cliente.
+- Si la búsqueda falla, la solicitud sale como siempre (a ELMAH y sigue).
