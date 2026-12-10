@@ -273,3 +273,43 @@ antes de pasar a Avisos.
   revisa).
 - Tests: `InvariantesTests` (catálogo por texto, configuración, medidor con un ejecutor falso, sombra, apagado, avisos solo lo nuevo,
   idempotencia, correo que falla, nunca lanza, estado del GET) y `DiagnosticoInvariantesControllerTests`.
+
+## Red de seguridad contra datos a medias, capa 2: núcleo «todo o nada» y trinquete (incidencia 1629, 10/12/26)
+
+Hecho: el NÚCLEO y el TRINQUETE. PENDIENTE: migrar los caminos (ninguno lo usa todavía; no cambia el comportamiento de nada que exista).
+
+- **Núcleo** `UnidadDeTrabajo` (`Infraestructure/UnidadDeTrabajo.cs`): `await UnidadDeTrabajo.TodoONadaAsync(db, "Entregar la nota 931675", async u => { … },
+  postcondicion: async () => motivo o null)` (también con resultado `TodoONadaAsync<T>` y síncronas `TodoONada` / `TodoONada<T>`). Sobre cualquier
+  `DbContext` (NVEntities incluido).
+  - Si el contexto YA tiene transacción (`db.Database.CurrentTransaction != null`) o hay una ambiente (`TransactionScope`), se UNE y NO confirma
+    (confirma quien la abrió; `u.EsPropia` = false). Así es compatible con `AmbitoTransaccionDb` (TramitacionEnviosService), `IBdNotaEntrega` con
+    `AmbitoDelLlamante`/`AmbitoPropio` (b0fa3bee) y los ternarios `CurrentTransaction == null`: si los llama algo con su transacción, se une.
+  - Si no, abre una, ejecuta el cuerpo, evalúa la postcondición DENTRO (ve lo escrito; un motivo → `PostcondicionIncumplidaException`
+    «{operación}: {motivo} No se ha guardado nada.»), comprueba que la transacción sigue viva (conexión de la transacción y `SELECT @@TRANCOUNT` > 0;
+    si un procedimiento hizo ROLLBACK sin lanzar → `TransaccionPerdidaException`) y confirma.
+  - Ante cualquier excepción (siendo propia): `TransaccionesSeguras.RollbackSeguro`, Added/Modified/Deleted del contexto → Detached (un
+    SaveChanges posterior no lo graba), ELMAH «[Todo o nada] {operación} deshecho: {mensaje} (N cambios pendientes descartados del contexto)» y
+    RELANZA la excepción ORIGINAL. Unida a una de fuera: no deshace ni toca el contexto (es de quien la abrió); si la de fuera es otra «todo o
+    nada», registra ella (una sola entrada); si es de otro código, se registra «… ha fallado dentro de una transacción de fuera …».
+  - `u.AlConfirmar(Action)` / `u.AlConfirmar(Func<Task>)`: efectos que solo deben ocurrir tras el commit (SignalR, encolar en Hangfire, correos).
+    Se ejecutan DESPUÉS de confirmar, en orden, cada uno en su try/catch (su fallo va a ELMAH «… confirmado, pero ha fallado un efecto posterior»
+    y no deshace nada). Unida: a otra «todo o nada» del mismo contexto → se pasan a la de fuera; a una transacción de EF de otro código → cuando
+    EF avisa de su Committed (`EfectosTrasConfirmar`, un `IDbTransactionInterceptor` que se registra la primera vez que hace falta y solo mira las
+    transacciones con efectos apuntados); a una ambiente → en su `TransactionCompleted` con estado Committed. Si la de fuera se deshace o se libera
+    sin confirmar, se descartan. Límite: en esos dos últimos casos el efecto corre DENTRO del Commit del otro código (bloqueando, por `Task.Run`).
+- **Trinquete** (`ArquitecturaTransaccionesTests`, por texto del código, sin comentarios `//`, rutas relativas con «/»): dos listas CONGELADAS el
+  10/12/26 que solo pueden menguar: (1) 74 ficheros con `Database.BeginTransaction(` fuera del núcleo; (2) 33 ficheros con un `catch (… ex)` que
+  devuelve `BadRequest(ex.Message)` / `BadRequest(ex.InnerException….Message)` / `Content(HttpStatusCode.BadRequest, ex.Message)`. Un fichero NUEVO
+  → falla diciendo qué usar (`UnidadDeTrabajo.TodoONadaAsync`; un 400 de usted desde una regla o ELMAH + 500/503). Uno de la lista que ya no lo
+  haga → falla pidiendo quitarlo de la lista.
+- **Migración de caminos (PENDIENTE, priorizada por el estudio de Carlos)**: (1) notas de entrega — YA hecho a su manera en b0fa3bee
+  (`IBdNotaEntrega`); (2) Facturar rutas y su `ExtractoRuta` (`GestorFacturacionRutas`); (3) rectificativas y sus vinculaciones
+  (`GestorCopiaPedidos.GuardarVinculacionesRectificativa`, hoy un SaveChanges aparte tras facturar); (4) datos fiscales de la factura
+  (`ServicioFacturas.PersistirDatosFiscalesFactura`, otro SaveChanges tras `prdCrearFacturaVta`); (5) paradas del reparto que abren su propia
+  transacción (`Infraestructure/Agencias/RepartoPropio/`). **Decisión de Carlos**: la facturación que encadena varios procedimientos NO va en una
+  transacción única: va por PASOS REANUDABLES (cada paso idempotente y que se pueda retomar) + el vigilante de la capa 3, que avisa de lo que se
+  quede a medias. Al migrar un fichero: quitarlo de la lista del trinquete.
+- Tests: `UnidadDeTrabajoTests` (sin BD: argumentos, mensajes, efectos que fallan) y `UnidadDeTrabajoLocalDbTests` (LocalDB, el arnés de
+  `EscriturasAMediasLocalDbTests` en un AppDomain aparte: confirma y después los efectos; error a mitad → deshace, registra y relanza la original;
+  postcondición dentro; procedimiento que hace ROLLBACK; ROLLBACK sin lanzar en el lote → `TransaccionPerdidaException`; detach; unida a una de
+  fuera que confirma o se deshace; anidadas; ambiente con y sin Complete; síncrona).

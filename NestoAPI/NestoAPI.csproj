@@ -1844,6 +1844,7 @@
     <Compile Include="Infraestructure\Pagos\ReglasRevisionConcepto.cs" />
     <Compile Include="Infraestructure\Pagos\RevisorConcepto.cs" />
     <Compile Include="Infraestructure\TransaccionesSeguras.cs" />
+    <Compile Include="Infraestructure\UnidadDeTrabajo.cs" />
     <Compile Include="Infraestructure\Informes\GeneradorPdfControlPedidos.cs" />
     <Compile Include="Infraestructure\Informes\CorreoFacturacionTienda.cs" />
     <Compile Include="Infraestructure\Informes\AltasBajasTiendaJobsService.cs" />
