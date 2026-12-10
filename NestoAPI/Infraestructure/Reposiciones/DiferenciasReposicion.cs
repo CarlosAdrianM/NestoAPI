@@ -660,17 +660,7 @@ namespace NestoAPI.Infraestructure.Reposiciones
         }
 
         /// <summary>El RAISERROR de prdComprobarStockNegativo («Se quedaría un stock negativo»).</summary>
-        internal static bool EsErrorStockNegativo(Exception ex)
-        {
-            for (Exception e = ex; e != null; e = e.InnerException)
-            {
-                if (e.Message != null && e.Message.IndexOf("negativ", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
+        internal static bool EsErrorStockNegativo(Exception ex) => ExtractosProducto.ServicioExtractoProducto.EsErrorStockNegativo(ex);
 
         private static MovimientoStockDiferencia Movimiento(string empresa, DiferenciaReposicionDTO fila, string almacen, int cantidad,
             string resolucion, string usuario)

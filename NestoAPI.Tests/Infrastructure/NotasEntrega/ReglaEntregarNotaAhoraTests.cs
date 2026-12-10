@@ -87,5 +87,24 @@ namespace NestoAPI.Tests.Infrastructure.NotasEntrega
         {
             StringAssert.Contains(RepositorioEstadoNotaPacking.SQL_ESTADO, "AS TieneLineasEnCurso");
         }
+
+        [TestMethod]
+        public void Motivo_NotaQueSeQuedoAMedias_NoSeEntregaOtraVezYSeDiceQueAviseAInformatica()
+        {
+            // Incidencia 1629: la segunda llamada del caso respondió «no tiene nada en curso que entregar», que no explica nada
+            EstadoNotaPacking estado = Estado(enCurso: false);
+            estado.LineasAMedias = 3;
+
+            Assert.AreEqual("La nota 931999 ya consta como entregada, pero la baja de stock de 3 líneas se quedó a medias. " +
+                "No la vuelva a entregar: avise a Informática para terminarla.", ReglaEntregarNotaAhora.Motivo(estado, 931999));
+        }
+
+        [TestMethod]
+        public void SqlEstado_CuentaLasLineasAMedias()
+        {
+            StringAssert.Contains(RepositorioEstadoNotaPacking.SQL_ESTADO, "AS LineasAMedias");
+            StringAssert.Contains(RepositorioEstadoNotaPacking.SQL_ESTADO, "p.Diario = '_EntregFac'");
+            StringAssert.Contains(RepositorioEstadoNotaPacking.SQL_ESTADO, "l.Estado = -2");
+        }
     }
 }

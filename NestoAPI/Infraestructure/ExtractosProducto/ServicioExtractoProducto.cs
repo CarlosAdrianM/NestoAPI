@@ -27,6 +27,12 @@ namespace NestoAPI.Infraestructure.ExtractosProducto
         Task<int> CrearLineasYContabilizarDiario(List<PreExtrProducto> lineas);
         /// <summary>Dentro de la transacción del llamante: añade, guarda y contabiliza.</summary>
         Task<int> CrearLineasYContabilizarDiario(List<PreExtrProducto> lineas, NVEntities db);
+        /// <summary>
+        /// Incidencia 1629: prdExtrProducto SOLO con las líneas del diario de ese traspaso. El procedimiento contabiliza todo lo del
+        /// diario entero; las demás líneas (de otra nota que se quedó a medias, por ejemplo) se apartan al diario «RepoEscond» mientras
+        /// dura la llamada y se devuelven después (el apartado de NestoAPI#553), todo dentro de la transacción del llamante (obligatoria).
+        /// </summary>
+        Task<int> ContabilizarDiarioDelTraspaso(NVEntities db, string empresa, string diario, int numeroTraspaso, string usuario);
     }
 
     /// <summary>
@@ -174,6 +180,41 @@ namespace NestoAPI.Infraestructure.ExtractosProducto
             _ = await CrearLineas(db, lineas).ConfigureAwait(false);
             _ = await db.SaveChangesAsync().ConfigureAwait(false);
             return await ContabilizarDiario(db, lineas[0].Empresa, lineas[0].Diario, lineas[0].Usuario).ConfigureAwait(false);
+        }
+
+        public async Task<int> ContabilizarDiarioDelTraspaso(NVEntities db, string empresa, string diario, int numeroTraspaso, string usuario)
+        {
+            if (db == null)
+            {
+                throw new ArgumentNullException(nameof(db));
+            }
+            if (db.Database.CurrentTransaction == null)
+            {
+                // Sin transacción, si el procedimiento falla las otras líneas se quedarían en el diario apartado
+                throw new InvalidOperationException("ContabilizarDiarioDelTraspaso necesita la transacción del llamante.");
+            }
+            // El apartado de siempre (NestoAPI#553): lo que no es del traspaso va a «RepoEscond» y vuelve después, en la misma
+            // transacción; si el procedimiento falla, el ROLLBACK (el suyo o el del llamante) lo devuelve también.
+            List<int> apartadas = await PreparacionAlmacen.ApartadoTraspasosSql.Apartar(db, empresa, diario, numeroTraspaso).ConfigureAwait(false);
+            int resultado = await ContabilizarDiario(db, empresa, diario, usuario).ConfigureAwait(false);
+            await PreparacionAlmacen.ApartadoTraspasosSql.Devolver(db, empresa, diario, apartadas).ConfigureAwait(false);
+            return resultado;
+        }
+
+        /// <summary>
+        /// El RAISERROR de prdComprobarStockNegativo («No se puede realizar la acción. Se quedaría un stock negativo.»), en cualquier
+        /// punto de la cadena de excepciones.
+        /// </summary>
+        public static bool EsErrorStockNegativo(Exception ex)
+        {
+            for (Exception e = ex; e != null; e = e.InnerException)
+            {
+                if (e.Message != null && e.Message.IndexOf("negativ", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Lo que prdExtrProducto rechazaría antes de empezar, con un mensaje que dice qué falta. Null si nada.</summary>

@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure.Contadores;
+using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.ExtractosProducto;
 using NestoAPI.Models;
 using NestoAPI.Models.Facturas;
@@ -34,13 +35,17 @@ namespace NestoAPI.Infraestructure.NotasEntrega
         /// notas de entrega.
         /// </summary>
         internal ServicioNotasEntrega(NVEntities db, IServicioExtractoProducto extractos, INumeradorTraspasos numeradorTraspasos = null,
-            INumeradorNotasEntrega numeradorNotasEntrega = null)
+            INumeradorNotasEntrega numeradorNotasEntrega = null, IBdNotaEntrega bd = null)
         {
             this.db = db ?? throw new ArgumentNullException(nameof(db));
             this.extractos = extractos ?? new ServicioExtractoProducto();
             this.numeradorTraspasos = numeradorTraspasos ?? new NumeradorTraspasosSql();
             this.numeradorNotasEntrega = numeradorNotasEntrega ?? new NumeradorNotasEntregaSql();
+            this.bd = bd ?? new BdNotaEntregaSql();
         }
+
+        /// <summary>Incidencia 1629: la transacción de la nota y el stock antes de la baja (se sustituye en los tests).</summary>
+        private readonly IBdNotaEntrega bd;
 
         /// <summary>
         /// Procesa un pedido como nota de entrega.
@@ -125,7 +130,73 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             // 1. Detectar si hay líneas con YaFacturado=true
             bool hayLineasYaFacturadas = lineasAProcesar.Any(l => l.YaFacturado);
             resultado.TeniaLineasYaFacturadas = hayLineasYaFacturadas;
+            List<SalidaStockNota> salidas = hayLineasYaFacturadas ? ReglaBajaStockNota.Salidas(lineasAProcesar) : new List<SalidaStockNota>();
 
+            // Incidencia 1629 (10/12/26): TODO o nada, en una transacción (números, NotasEntrega, líneas a −2, ubicaciones,
+            // ExtractoRuta, PreExtrProducto y prdExtrProducto). Antes se guardaba y DESPUÉS se llamaba al procedimiento, fuera de la
+            // transacción: si fallaba (la tienda sin stock), la nota se quedaba con las líneas en −2 y la baja pendiente en
+            // PreExtrProducto. La parada del reparto (CompletarNotaEnReparto, con su propia transacción) va después, ya confirmada
+            // esta: no se anidan. Si el llamante ya tiene una transacción abierta (la recogida del vendedor), va en la suya.
+            using (IAmbitoTransaccionNota transaccion = bd.Abrir(db))
+            {
+                try
+                {
+                    // 0. Antes de tocar nada, ¿llega el stock? Como la novedad 1619 en las diferencias de reposición: un 400 claro
+                    // en vez del «Se quedaría un stock negativo» de prdComprobarStockNegativo. El stock queda bloqueado hasta el apunte.
+                    if (salidas.Any() && ReglaBajaStockNota.SeComprueba(pedido.Empresa))
+                    {
+                        _ = await ReglaBajaStockNota.LeerStock(bd, db, pedido.Empresa, salidas).ConfigureAwait(false);
+                        List<SalidaStockNota> sinStock = ReglaBajaStockNota.SinStock(salidas);
+                        if (sinStock.Any())
+                        {
+                            // Esperado, claro y sin tocar nada: aviso (no es un fallo para ELMAH)
+                            throw new NestoBusinessException(ReglaBajaStockNota.MensajeSinStock(pedido.Número, sinStock)) { IsWarning = true };
+                        }
+                    }
+
+                    await ProcesarYGuardar(pedido, usuario, conExtractoRuta, cliente, lineasAProcesar, hayLineasYaFacturadas, resultado,
+                        async numeroTraspaso =>
+                        {
+                            // 7. La baja de stock de lo ya facturado: SOLO las líneas de esta nota (su traspaso), dentro de la transacción
+                            int resultadoProcedimiento;
+                            try
+                            {
+                                resultadoProcedimiento = await extractos.ContabilizarDiarioDelTraspaso(db, pedido.Empresa,
+                                    Constantes.DiariosProducto.ENTREGA_FACTURADA, numeroTraspaso, null).ConfigureAwait(false);
+                            }
+                            catch (Exception ex)
+                            {
+                                throw new Exception(ReglaBajaStockNota.MensajeFalloBaja(pedido.Número, ex, salidas), ex);
+                            }
+                            if (resultadoProcedimiento <= 0)
+                            {
+                                throw new Exception(ReglaBajaStockNota.MensajeFalloBaja(pedido.Número, new Exception(
+                                    $"prdExtrProducto no ha contabilizado el diario {Constantes.DiariosProducto.ENTREGA_FACTURADA} (devuelve {resultadoProcedimiento})"), salidas));
+                            }
+                        }).ConfigureAwait(false);
+
+                    transaccion.Confirmar();
+                }
+                catch
+                {
+                    transaccion.Deshacer();
+                    if (transaccion.EsPropia)
+                    {
+                        // Lo que EF tiene en memoria (líneas en −2, NotasEntrega, PreExtrProducto…) ya no está en la BD: si se quedara,
+                        // el siguiente SaveChanges del mismo contexto (la siguiente nota de Facturar rutas) lo guardaría.
+                        bd.OlvidarCambiosSinGuardar(db, pedido);
+                    }
+                    throw;
+                }
+            }
+
+            return resultado;
+        }
+
+        /// <summary>Los pasos de siempre de la nota (2 a 6) y, si hay algo ya facturado, la baja de stock, dentro de la transacción.</summary>
+        private async Task ProcesarYGuardar(CabPedidoVta pedido, string usuario, bool conExtractoRuta, Cliente cliente,
+            List<LinPedidoVta> lineasAProcesar, bool hayLineasYaFacturadas, NotaEntregaCreadaDTO resultado, Func<int, Task> darDeBaja)
+        {
             // 2. Número de nota de entrega. NestoAPI#756: ContadoresGlobales.NotaEntrega guarda el ÚLTIMO usado (como en
             // Nesto viejo); antes se cogía tal cual y se guardaba +1 por EF, y cada nota detrás de una de Nesto viejo
             // repetía su número. Se reserva en BD con el numerador (UPDATE…OUTPUT); la entidad no se toca para que el
@@ -136,6 +207,7 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             // Número de traspaso para PreExtrProducto (si hay líneas ya facturadas). ContadoresGlobales.TraspasoAlmacén
             // guarda el ÚLTIMO usado: antes se cogía tal cual y la nota repetía el traspaso anterior (05/10/26). Se
             // reserva en BD con el numerador común (UPDATE…OUTPUT); la entidad no se toca para que el SaveChanges no lo pise.
+            // Incidencia 1629: es también lo que separa las líneas de esta nota en el diario _EntregFac.
             int numeroTraspaso = 0;
             if (hayLineasYaFacturadas)
             {
@@ -221,45 +293,15 @@ namespace NestoAPI.Infraestructure.NotasEntrega
                 System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] NO se inserta en ExtractoRuta (Ruta {pedido.Ruta} no lo requiere)");
             }
 
-            // 6. Guardar todos los cambios en una única transacción
+            // 6. Guardar todos los cambios (dentro de la transacción de la nota)
             System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] Guardando cambios en BD (SaveChangesAsync)...");
-            try
-            {
-                _ = await db.SaveChangesAsync();
-                System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] Cambios guardados correctamente. Nota de entrega completada.");
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] ERROR al guardar cambios: {ex.Message}");
-                if (ex.InnerException != null)
-                {
-                    System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] InnerException: {ex.InnerException.Message}");
-                    if (ex.InnerException.InnerException != null)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] InnerException2: {ex.InnerException.InnerException.Message}");
-                    }
-                }
-                throw; // Re-lanzar la excepción para que sea capturada por el gestor
-            }
+            _ = await db.SaveChangesAsync();
 
-            // 7. Si había líneas ya facturadas, ejecutar prdExtrProducto para reducir el stock
-            if (resultado.TeniaLineasYaFacturadas)
+            // 7. Si había líneas ya facturadas, prdExtrProducto para reducir el stock (también dentro de la transacción)
+            if (hayLineasYaFacturadas)
             {
-                System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] Ejecutando prdExtrProducto para reducir stock (diario={Constantes.DiariosProducto.ENTREGA_FACTURADA})");
-                try
-                {
-                    var resultadoProcedimiento = await extractos.ContabilizarDiario(db, pedido.Empresa, Constantes.DiariosProducto.ENTREGA_FACTURADA, null);
-
-                    System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] prdExtrProducto ejecutado correctamente. Filas afectadas: {resultadoProcedimiento}");
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"     [ServicioNotasEntrega] ERROR al ejecutar prdExtrProducto: {ex.Message}");
-                    throw new Exception($"Error al reducir el stock de productos ya facturados: {ex.Message}", ex);
-                }
+                await darDeBaja(numeroTraspaso).ConfigureAwait(false);
             }
-
-            return resultado;
         }
 
         /// <summary>

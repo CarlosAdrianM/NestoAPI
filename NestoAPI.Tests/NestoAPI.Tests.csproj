@@ -524,6 +524,8 @@
     <Compile Include="Infrastructure\NotasEntrega\RecogidasSolicitadasTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\GuardiaNotaSinPackingTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\ReglaEntregarNotaAhoraTests.cs" />
+    <Compile Include="Infrastructure\NotasEntrega\BajaStockNotaEntregaTests.cs" />
+    <Compile Include="Infrastructure\NotasEntrega\TerminarNotaEntregaTests.cs" />
     <Compile Include="Infrastructure\CreadorNotaEntregaPendienteTests.cs" />
     <Compile Include="Infrastructure\FechaEntregaNotasTests.cs" />
     <Compile Include="Infrastructure\PendientesEntregarTests.cs" />

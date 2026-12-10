@@ -36,7 +36,11 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             }
             if (!estado.TieneLineasEnCurso)
             {
-                return $"La nota {nota} no tiene nada en curso que entregar.";
+                // Incidencia 1629: la que se quedó a medias (líneas en −2 y la baja de stock pendiente) no se entrega otra vez
+                return estado.LineasAMedias > 0
+                    ? $"La nota {nota} ya consta como entregada, pero la baja de stock de {(estado.LineasAMedias == 1 ? "1 línea" : $"{estado.LineasAMedias} líneas")} " +
+                        "se quedó a medias. No la vuelva a entregar: avise a Informática para terminarla."
+                    : $"La nota {nota} no tiene nada en curso que entregar.";
             }
             if (estado.TienePicking)
             {

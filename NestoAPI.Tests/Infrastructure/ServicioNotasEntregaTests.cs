@@ -34,6 +34,11 @@ namespace NestoAPI.Tests.Infrastructure
         // último usado y devuelve el siguiente en cada llamada.
         private INumeradorNotasEntrega numeradorNotas;
         private int ultimaNotaEntrega;
+        // Incidencia 1629
+        private IServicioExtractoProducto extractos;
+        private List<int> traspasosContabilizados;
+        private IAmbitoTransaccionNota ambito;
+        private IBdNotaEntrega bd;
 
         [TestInitialize]
         public void Setup()
@@ -56,13 +61,29 @@ namespace NestoAPI.Tests.Infrastructure
                     llamadasPrdExtrProducto.Add((empresa, diario));
                     return Task.FromResult(1);
                 });
+            // Incidencia 1629: la baja de stock va SOLO con las líneas del traspaso de la nota (y también se registra)
+            A.CallTo(() => extractos.ContabilizarDiarioDelTraspaso(A<NVEntities>.Ignored, A<string>.Ignored, A<string>.Ignored, A<int>.Ignored, A<string>.Ignored))
+                .ReturnsLazily((NVEntities d, string empresa, string diario, int traspaso, string u) =>
+                {
+                    llamadasPrdExtrProducto.Add((empresa, diario));
+                    traspasosContabilizados.Add(traspaso);
+                    return Task.FromResult(1);
+                });
+            this.extractos = extractos;
+            traspasosContabilizados = new List<int>();
+            // Incidencia 1629: la transacción de la nota y el stock (sin BD); por defecto, transacción propia y almacén sin comprobar
+            ambito = A.Fake<IAmbitoTransaccionNota>();
+            A.CallTo(() => ambito.EsPropia).Returns(true);
+            bd = A.Fake<IBdNotaEntrega>();
+            A.CallTo(() => bd.Abrir(A<NVEntities>._)).Returns(ambito);
+            A.CallTo(() => bd.LeerStockSiNoAdmiteNegativo(A<NVEntities>._, A<string>._, A<string>._, A<string>._)).Returns(Task.FromResult<int?>(null));
             siguienteTraspaso = 5001;
             numerador = A.Fake<INumeradorTraspasos>();
             A.CallTo(() => numerador.Siguiente(A<NVEntities>.Ignored)).ReturnsLazily(() => Task.FromResult(siguienteTraspaso));
             ultimaNotaEntrega = 1000;
             numeradorNotas = A.Fake<INumeradorNotasEntrega>();
             A.CallTo(() => numeradorNotas.Siguiente(A<NVEntities>.Ignored)).ReturnsLazily(() => Task.FromResult(++ultimaNotaEntrega));
-            servicio = new ServicioNotasEntrega(db, extractos, numerador, numeradorNotas);
+            servicio = new ServicioNotasEntrega(db, extractos, numerador, numeradorNotas, bd);
         }
 
         private static DbSet<T> DbSetCon<T>(List<T> datos) where T : class
@@ -1150,6 +1171,157 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsNotNull(resultado);
             Assert.AreEqual(1, resultado.NumeroLineas);
             // No debe lanzar excepción aunque no haya ubicaciones
+        }
+
+        #endregion
+
+        #region Incidencia 1629 - Todo o nada: la nota no se queda a medias
+
+        // Caso real (10/12/26, datos inventados): nota de una tienda (ALC) con tres líneas ya facturadas, sin picking, que se da por
+        // entregada mientras la reposición con esos productos está entrando: el stock de ALC de los tres es 0.
+        private static CabPedidoVta NotaTiendaYaFacturada(string empresa = "1")
+        {
+            return new CabPedidoVta
+            {
+                Empresa = empresa,
+                Número = 931999,
+                Nº_Cliente = "15191",
+                Contacto = "0",
+                NotaEntrega = true,
+                Ruta = "FW",
+                LinPedidoVtas = new List<LinPedidoVta>
+                {
+                    new LinPedidoVta { Nº_Orden = 101, Estado = Constantes.EstadosLineaVenta.EN_CURSO, YaFacturado = true, Producto = "40001",
+                        Texto = "CHAMPU PRUEBA", Cantidad = 1, Almacén = Constantes.Almacenes.ALCOBENDAS, Grupo = "COS", Base_Imponible = 10m },
+                    new LinPedidoVta { Nº_Orden = 102, Estado = Constantes.EstadosLineaVenta.EN_CURSO, YaFacturado = true, Producto = "40002",
+                        Texto = "MASCARILLA PRUEBA", Cantidad = 2, Almacén = Constantes.Almacenes.ALCOBENDAS, Grupo = "COS", Base_Imponible = 20m },
+                    new LinPedidoVta { Nº_Orden = 103, Estado = Constantes.EstadosLineaVenta.EN_CURSO, YaFacturado = true, Producto = "40003",
+                        Texto = "SERUM PRUEBA", Cantidad = 1, Almacén = Constantes.Almacenes.ALCOBENDAS, Grupo = "COS", Base_Imponible = 30m }
+                }
+            };
+        }
+
+        private void PrepararNotaTienda()
+        {
+            A.CallTo(() => db.Clientes.Find(A<object[]>._)).Returns(new Cliente { Nombre = "Cliente Tienda" });
+            A.CallTo(() => db.PreExtrProductos).Returns(A.Fake<DbSet<PreExtrProducto>>());
+        }
+
+        [TestMethod]
+        public async Task Incidencia1629_SinStockEnLaTienda_400ClaroAntesDeTocarNada()
+        {
+            PrepararNotaTienda();
+            A.CallTo(() => bd.LeerStockSiNoAdmiteNegativo(A<NVEntities>._, "1", "ALC", A<string>._)).Returns(Task.FromResult<int?>(0));
+            CabPedidoVta nota = NotaTiendaYaFacturada();
+
+            var error = await Assert.ThrowsExceptionAsync<NestoAPI.Infraestructure.Exceptions.NestoBusinessException>(
+                () => servicio.ProcesarNotaEntrega(nota, "testuser"));
+
+            StringAssert.Contains(error.Message, "No se puede dar por entregada la nota 931999");
+            StringAssert.Contains(error.Message, "en Alcobendas no hay stock de CHAMPU PRUEBA (40001)");
+            StringAssert.Contains(error.Message, "hacen falta 2 unidades");
+            StringAssert.Contains(error.Message, "Reciba antes la reposición");
+            StringAssert.Contains(error.Message, "No se ha cambiado nada");
+            Assert.IsTrue(error.IsWarning, "Esperado y sin tocar nada: aviso, no error de ELMAH");
+            A.CallTo(() => numeradorNotas.Siguiente(A<NVEntities>._)).MustNotHaveHappened();
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+            Assert.AreEqual(0, llamadasPrdExtrProducto.Count);
+            A.CallTo(() => ambito.Deshacer()).MustHaveHappened();
+            A.CallTo(() => ambito.Confirmar()).MustNotHaveHappened();
+            A.CallTo(() => bd.OlvidarCambiosSinGuardar(db, nota)).MustHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Incidencia1629_ElProcedimientoFallaDespuesDeGuardar_SeDeshaceTodo_NoQuedaAMedias()
+        {
+            // Regresión: antes se guardaban las líneas en −2 y el PreExtrProducto y el procedimiento iba DESPUÉS, fuera de la
+            // transacción. Ahora el SaveChanges y prdExtrProducto van en la misma: si falla, se deshace y EF olvida lo guardado.
+            PrepararNotaTienda();
+            var pasos = new List<string>();
+            A.CallTo(() => db.SaveChangesAsync()).Invokes(() => pasos.Add("guardar")).Returns(Task.FromResult(4));
+            A.CallTo(() => extractos.ContabilizarDiarioDelTraspaso(A<NVEntities>._, A<string>._, A<string>._, A<int>._, A<string>._))
+                .Invokes(() => pasos.Add("prdExtrProducto"))
+                .Throws(new Exception("Error al contabilizar el diario: No se puede realizar la acción. Se quedaría un stock negativo."));
+            A.CallTo(() => ambito.Deshacer()).Invokes(() => pasos.Add("deshacer"));
+            A.CallTo(() => ambito.Confirmar()).Invokes(() => pasos.Add("confirmar"));
+            CabPedidoVta nota = NotaTiendaYaFacturada();
+
+            var error = await Assert.ThrowsExceptionAsync<Exception>(() => servicio.ProcesarNotaEntrega(nota, "testuser"));
+
+            CollectionAssert.AreEqual(new[] { "guardar", "prdExtrProducto", "deshacer" }, pasos, "Guardar y la baja en la misma transacción, y deshacerla");
+            StringAssert.Contains(error.Message, "No se puede dar por entregada la nota 931999: no hay stock suficiente para dar de baja");
+            StringAssert.Contains(error.Message, "No se ha cambiado nada");
+            Assert.IsNotNull(error.InnerException, "El error del procedimiento viaja dentro (para ELMAH)");
+            A.CallTo(() => bd.OlvidarCambiosSinGuardar(db, nota)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Incidencia1629_ConStock_GuardaYDaDeBajaSoloSuTraspasoYConfirma()
+        {
+            PrepararNotaTienda();
+            A.CallTo(() => bd.LeerStockSiNoAdmiteNegativo(A<NVEntities>._, "1", "ALC", A<string>._)).Returns(Task.FromResult<int?>(5));
+            siguienteTraspaso = 81234;
+
+            var resultado = await servicio.ProcesarNotaEntrega(NotaTiendaYaFacturada(), "testuser");
+
+            Assert.AreEqual(3, resultado.NumeroLineas);
+            CollectionAssert.AreEqual(new[] { 81234 }, traspasosContabilizados, "Solo las líneas del traspaso de esta nota");
+            A.CallTo(() => extractos.ContabilizarDiario(A<NVEntities>._, A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => ambito.Confirmar()).MustHaveHappenedOnceExactly();
+            A.CallTo(() => ambito.Deshacer()).MustNotHaveHappened();
+            A.CallTo(() => bd.LeerStockSiNoAdmiteNegativo(A<NVEntities>._, "1", "ALC", A<string>._)).MustHaveHappened(3, Times.Exactly);
+        }
+
+        [TestMethod]
+        public async Task Incidencia1629_ElProcedimientoNoContabiliza_SeDeshace()
+        {
+            PrepararNotaTienda();
+            A.CallTo(() => extractos.ContabilizarDiarioDelTraspaso(A<NVEntities>._, A<string>._, A<string>._, A<int>._, A<string>._))
+                .Returns(Task.FromResult(0));
+
+            var error = await Assert.ThrowsExceptionAsync<Exception>(() => servicio.ProcesarNotaEntrega(NotaTiendaYaFacturada(), "testuser"));
+
+            StringAssert.Contains(error.Message, "No se ha podido dar de baja el stock de la nota 931999");
+            StringAssert.Contains(error.Message, "puede volver a intentarlo");
+            A.CallTo(() => ambito.Confirmar()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Incidencia1629_EnLaTransaccionDelLlamante_NoConfirmaNiLimpiaElContexto()
+        {
+            // La recogida del vendedor (#855) ya abre la suya: la confirma o la deshace ella, y limpia su contexto
+            PrepararNotaTienda();
+            A.CallTo(() => ambito.EsPropia).Returns(false);
+            A.CallTo(() => extractos.ContabilizarDiarioDelTraspaso(A<NVEntities>._, A<string>._, A<string>._, A<int>._, A<string>._))
+                .Throws(new Exception("Fecha no permitida"));
+
+            _ = await Assert.ThrowsExceptionAsync<Exception>(() => servicio.ProcesarNotaEntrega(NotaTiendaYaFacturada(), "testuser"));
+
+            A.CallTo(() => bd.OlvidarCambiosSinGuardar(A<NVEntities>._, A<CabPedidoVta>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Incidencia1629_OtraEmpresa_NoSeCompruebaAntes()
+        {
+            // En la empresa 3 su stock en ExtractoProducto puede ser negativo aunque haya físico: decide el procedimiento
+            PrepararNotaTienda();
+
+            _ = await servicio.ProcesarNotaEntrega(NotaTiendaYaFacturada("3"), "testuser");
+
+            A.CallTo(() => bd.LeerStockSiNoAdmiteNegativo(A<NVEntities>._, A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+            Assert.AreEqual(1, llamadasPrdExtrProducto.Count);
+        }
+
+        [TestMethod]
+        public async Task Incidencia1629_SinLineasYaFacturadas_NiStockNiProcedimiento()
+        {
+            A.CallTo(() => db.Clientes.Find(A<object[]>._)).Returns(new Cliente { Nombre = "Cliente" });
+
+            _ = await servicio.ProcesarNotaEntrega(PedidoNotaNoFacturada(929800, 7), "testuser");
+
+            A.CallTo(() => bd.LeerStockSiNoAdmiteNegativo(A<NVEntities>._, A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+            Assert.AreEqual(0, llamadasPrdExtrProducto.Count);
+            A.CallTo(() => ambito.Confirmar()).MustHaveHappenedOnceExactly();
         }
 
         #endregion

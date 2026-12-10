@@ -550,9 +550,7 @@ namespace NestoAPI.Controllers
                 FacturarRutasResponseDTO response = await CrearGestor().FacturarRutas(new List<CabPedidoVta> { pedido }, usuario, hoy);
                 if (response?.NotasEntrega?.Any(n => n.NumeroPedido == nota && n.NumeroLineas > 0) != true)
                 {
-                    string errores = string.Join(" ", (response?.PedidosConErrores ?? new List<PedidoConErrorDTO>())
-                        .Select(e => e.MensajeError).Where(m => !string.IsNullOrWhiteSpace(m)));
-                    return BadRequest($"No se ha podido dar por entregada la nota {nota}." + (string.IsNullOrWhiteSpace(errores) ? string.Empty : " " + errores));
+                    return BadRequest(MensajeNoEntregada(nota, response));
                 }
                 return Ok(response);
             }
@@ -562,6 +560,73 @@ namespace NestoAPI.Controllers
                 return InternalServerError(ex);
             }
         }
+
+        /// <summary>
+        /// El 400 de «Entregar ahora» cuando la nota no se procesa. Incidencia 1629: si el mensaje ya es el de la nota (sin stock o la
+        /// baja que falla, de <see cref="ReglaBajaStockNota"/>), va tal cual y sin los « | Inner: …» técnicos (esos van a ELMAH).
+        /// </summary>
+        internal static string MensajeNoEntregada(int nota, FacturarRutasResponseDTO response)
+        {
+            List<string> errores = (response?.PedidosConErrores ?? new List<PedidoConErrorDTO>())
+                .Select(e => e.MensajeError).Where(m => !string.IsNullOrWhiteSpace(m)).ToList();
+            string deLaNota = errores.FirstOrDefault(m => m.StartsWith($"No se puede dar por entregada la nota {nota}", StringComparison.Ordinal)
+                || m.StartsWith($"No se ha podido dar de baja el stock de la nota {nota}", StringComparison.Ordinal));
+            if (deLaNota != null)
+            {
+                int inner = deLaNota.IndexOf(" | Inner:", StringComparison.Ordinal);
+                return inner > 0 ? deLaNota.Substring(0, inner) : deLaNota;
+            }
+            return $"No se ha podido dar por entregada la nota {nota}." + (errores.Any() ? " " + string.Join(" ", errores) : string.Empty);
+        }
+
+        /// <summary>
+        /// Incidencia 1629 (10/12/26): termina una nota de entrega que se quedó A MEDIAS (líneas ya en nota de entrega, −2, con su baja
+        /// de stock `_EntregFac` pendiente en PreExtrProducto y sin apunte en ExtractoProducto), como la de «Entregar ahora» del 10/12/26
+        /// cuando prdExtrProducto falló después de guardar. Por defecto ENSAYO (no cambia nada: dice qué daría de baja y el stock que hay).
+        /// Solo las bajas de ESA nota (su traspaso; lo demás del diario se aparta), stock comprobado antes y el único punto de llamada a
+        /// prdExtrProducto, en una transacción; nunca duplica: si una línea ya tiene su apunte en el extracto, 409 y no se toca nada.
+        /// Idempotente: la segunda llamada responde NadaPendiente. Rastro en Modificaciones («NotaEntregaTerminada»).
+        /// </summary>
+        /// <remarks>Mismos permisos que FacturarPedido y «Entregar ahora». 200 <see cref="TerminarNotaEntregaDTO"/>; 400 sin stock (de usted:
+        /// «reciba antes la reposición») o si el procedimiento falla (sin cambiar nada); 409 si la nota no está a medias de la forma esperada.</remarks>
+        [HttpPost]
+        [Route("~/api/PedidosVenta/{empresa}/{nota:int}/TerminarEntrega")]
+        public async Task<IHttpActionResult> TerminarEntregaNota(string empresa, int nota, bool ensayo = true)
+        {
+            if (nota <= 0)
+                return BadRequest("Hay que indicar la nota de entrega.");
+
+            if (!TienePermisosFacturarPedido())
+                return StatusCode(HttpStatusCode.Forbidden);
+
+            string usuario = ObtenerUsuarioActual();
+            if (string.IsNullOrEmpty(usuario))
+                return Unauthorized();
+
+            string empresaNota = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+            try
+            {
+                return Ok(await CrearTerminarNota().Terminar(empresaNota, nota, ensayo, usuario));
+            }
+            catch (Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                return Content(ex.StatusCode == 0 ? HttpStatusCode.BadRequest : ex.StatusCode, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"Incidencia 1629: no se ha podido terminar la nota {nota}: {ex.Message}", ex));
+                // El mensaje ya es de usted (ReglaBajaStockNota.MensajeFalloBaja) y nada ha cambiado
+                return BadRequest(ex.Message);
+            }
+        }
+
+        /// <summary>Incidencia 1629: el servicio que termina una nota a medias (se sustituye en los tests).</summary>
+        internal Func<IServicioTerminarNotaEntrega> CrearTerminarNota
+        {
+            get => crearTerminarNota ?? (() => new ServicioTerminarNotaEntrega(db));
+            set => crearTerminarNota = value;
+        }
+        private Func<IServicioTerminarNotaEntrega> crearTerminarNota;
 
         /// <summary>NestoAPI#828: los pasos del papel del packing (usuario, saltar el packing). Se sustituyen en los tests.</summary>
         internal Func<System.Security.Principal.IPrincipal, bool, IPasosDocumentosEnPapel> CrearPasosPapel { get; set; }

@@ -1311,27 +1311,52 @@ namespace NestoAPI.Infraestructure.Facturas
             var sqlEx = EncontrarSqlException(ex);
             if (sqlEx != null)
             {
-                foreach (System.Data.SqlClient.SqlError error in sqlEx.Errors)
-                {
-                    // State = 2 → Warning (convención personalizada)
-                    if (error.State == 2)
-                    {
-                        return NivelSeveridad.Warning;
-                    }
-                    // State = 3 → Info (convención personalizada)
-                    if (error.State == 3)
-                    {
-                        return NivelSeveridad.Info;
-                    }
-                    // Severity/Class < 11 → Warning (mensajes informativos de SQL Server)
-                    if (error.Class < 11)
-                    {
-                        return NivelSeveridad.Warning;
-                    }
-                }
+                return SeveridadSql(sqlEx.Errors.Cast<System.Data.SqlClient.SqlError>()
+                    .Select(e => new ErrorSqlSeveridad(e.Number, e.State, e.Class)));
             }
 
             // 3. Por defecto es Error
+            return NivelSeveridad.Error;
+        }
+
+        /// <summary>Número, estado y clase de un error de SQL (SqlError no tiene constructor público: así se prueba).</summary>
+        internal struct ErrorSqlSeveridad
+        {
+            public ErrorSqlSeveridad(int numero, byte estado, byte clase) { Numero = numero; Estado = estado; Clase = clase; }
+            public int Numero { get; }
+            public byte Estado { get; }
+            public byte Clase { get; }
+        }
+
+        /// <summary>
+        /// La severidad de los errores de una SqlException. Incidencia 1629: la colección trae TODO lo que mandó el servidor (los PRINT
+        /// y RAISERROR de clase &lt; 11 del procedimiento y el 266/3902/3903 de las transacciones, que es estado 2) junto al RAISERROR de
+        /// verdad. Antes bastaba uno de esos para que un error de verdad («Se quedaría un stock negativo», 16) pasara a Warning y no
+        /// llegara a ELMAH. Ahora: si NO hay ningún error de clase &gt;= 11, Warning (solo mensajes informativos, como siempre); si lo
+        /// hay, la convención de estado (2 = Warning, 3 = Info) solo cuenta en esos errores y nunca en el ruido de transacciones.
+        /// </summary>
+        internal static NivelSeveridad SeveridadSql(IEnumerable<ErrorSqlSeveridad> errores)
+        {
+            List<ErrorSqlSeveridad> lista = (errores ?? Enumerable.Empty<ErrorSqlSeveridad>()).ToList();
+            List<ErrorSqlSeveridad> deVerdad = lista.Where(e => e.Clase >= 11).ToList();
+            if (!deVerdad.Any())
+            {
+                // Severity/Class < 11 → Warning (mensajes informativos de SQL Server)
+                return NivelSeveridad.Warning;
+            }
+            foreach (ErrorSqlSeveridad error in deVerdad.Where(e => e.Numero != 266 && e.Numero != 3902 && e.Numero != 3903))
+            {
+                // State = 2 → Warning (convención personalizada)
+                if (error.Estado == 2)
+                {
+                    return NivelSeveridad.Warning;
+                }
+                // State = 3 → Info (convención personalizada)
+                if (error.Estado == 3)
+                {
+                    return NivelSeveridad.Info;
+                }
+            }
             return NivelSeveridad.Error;
         }
 

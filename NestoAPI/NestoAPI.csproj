@@ -1626,6 +1626,8 @@
     <Compile Include="Infraestructure\NotasEntrega\ServicioParadasNotaEntrega.cs" />
     <Compile Include="Infraestructure\NotasEntrega\GuardiaNotaSinPacking.cs" />
     <Compile Include="Infraestructure\NotasEntrega\ReglaEntregarNotaAhora.cs" />
+    <Compile Include="Infraestructure\NotasEntrega\BajaStockNotaEntrega.cs" />
+    <Compile Include="Infraestructure\NotasEntrega\TerminarNotaEntrega.cs" />
     <Compile Include="Infraestructure\NotasEntrega\NotasCobro.cs" />
     <Compile Include="Infraestructure\NotasEntrega\RecogidasSolicitadas.cs" />
     <Compile Include="Infraestructure\NotasEntrega\RepositorioRecogidasSolicitadas.cs" />
@@ -1994,6 +1996,7 @@
     <Compile Include="Models\Direcciones\DireccionesDTO.cs" />
     <Compile Include="Infraestructure\UsuarioAuditoriaHelper.cs" />
     <Compile Include="Infraestructure\ExtractosProducto\ServicioExtractoProducto.cs" />
+    <Compile Include="Infraestructure\ExtractosProducto\LectorStockAlmacen.cs" />
     <Compile Include="Infraestructure\ElmahHelper.cs" />
     <Compile Include="Infraestructure\ElmahSinCredenciales.cs" />
     <Compile Include="Infraestructure\JobsFestivos.cs" />

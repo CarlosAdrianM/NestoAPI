@@ -746,8 +746,9 @@ Decisión de Carlos 04/12/26: «Sí, con impresión».
   (`TienePermisosFacturarPedido`: Almacén, Dirección, Tiendas y Administración). En un paso: la fecha de hoy a las líneas EN CURSO de la nota
   (núcleo `GestorFechaEntregaNotas.AplicarFecha`, el mismo de `PonerFecha`: fecha, usuario y fuera el aviso de «sin fecha») y el proceso de
   siempre de la nota (`GestorFacturacionRutas.FacturarRutas` → `ServicioNotasEntrega`: estado −2 y baja de stock de lo `YaFacturado`). La
-  fecha NO se guarda aparte: va en el mismo `SaveChanges` que el proceso de la nota; si el proceso no llega a guardar, la nota se queda como
-  estaba (no se usa una transacción de fuera porque las paradas del reparto abren la suya y EF no deja anidarlas). 200 con la respuesta de
+  fecha NO se guarda aparte: va en el mismo `SaveChanges` que el proceso de la nota y, desde la incidencia 1629 (10/12/26), ese `SaveChanges`
+  y la baja de stock (`prdExtrProducto`) van en LA MISMA transacción de `ServicioNotasEntrega`: o se hace todo o no se cambia nada (antes el
+  procedimiento iba después y fuera, y una tienda sin stock dejaba la nota a medias; ver la sección de la incidencia 1629). 200 con la respuesta de
   `FacturarPedido`; 400 de usted con el motivo si no se puede o si el proceso falla («No se ha podido dar por entregada la nota N. …»).
   No imprime: el servidor solo imprime para usuarios sin dominio (Ariadna) y Nesto imprime después.
 - **Regla** `ReglaEntregarNotaAhora` (pura, con `EstadoNotaPacking`, que ahora también lee `TieneLineasEnCurso`): se puede solo si es una
@@ -762,6 +763,57 @@ Decisión de Carlos 04/12/26: «Sí, con impresión».
 - Tests: `ReglaEntregarNotaAhoraTests`, `FacturacionRutasControllerEntregarAhoraTests` (hoy solo a lo en curso, fuera el aviso, permisos,
   400 sin tocar nada, proceso que falla, y regresión del mensaje «Sin líneas para facturar» del camino viejo); en Nesto,
   `DetallePedidoViewModelEntregarNotaAhoraTests`.
+
+## Nota de entrega que se queda a medias: todo o nada y «Terminar entrega» (incidencia 1629, 10/12/26)
+
+Caso real (datos aparte, fuera del repo): «Entregar ahora» de una nota de una tienda (ALC, tres líneas `YaFacturado`, sin picking) respondió
+400 y dejó la nota A MEDIAS: las líneas en −2 con la fecha de hoy y tres filas en `PreExtrProducto` (diario `_EntregFac`, estado 0,
+`LinPedido` = la línea) sin apunte en `ExtractoProducto`, así que el stock no bajó. La segunda pulsación dijo «no tiene nada en curso que
+entregar». Nada en ELMAH.
+
+- **Causa** (por el código, sin mirar la BD): `ServicioNotasEntrega` guardaba (−2, ubicaciones, `PreExtrProducto`, ExtractoRuta) con
+  `SaveChanges` y DESPUÉS llamaba a `prdExtrProducto` fuera de toda transacción. El procedimiento comprueba el stock negativo
+  (`prdComprobarStockNegativo`, «Se quedaría un stock negativo», RAISERROR 16) ANTES de abrir la suya: la tienda no tenía stock de lo que
+  se estaba recibiendo y el fallo dejaba lo guardado. Afectaba a TODOS los caminos de `ServicioNotasEntrega` (Facturar rutas,
+  `FacturarPedido` / etiqueta / picking con nota, Entregar ahora); la recogida del vendedor (#855) ya iba dentro de una transacción suya.
+  Además el procedimiento contabiliza el diario ENTERO: las filas atascadas las barría la siguiente nota con algo ya facturado de cualquier
+  almacén (terminándolas sin rastro si ya había stock) o la hacían fallar a ella.
+- **Sin ELMAH**: `GestorFacturacionRutas.DetectarSeveridad` lo bajaba a Warning si CUALQUIER mensaje de la `SqlException` era de clase < 11
+  (los PRINT del procedimiento cuentan como errores de clase 0) o de estado 2/3 (también el 266 de la transacción). Ahora
+  `SeveridadSql`: solo mensajes informativos = Warning como siempre; si hay un error de clase ≥ 11, manda su estado (2 = Warning, 3 = Info,
+  la convención de los RAISERROR de negocio) sin contar 266/3902/3903; si no, Error → ELMAH.
+- **Todo o nada**: `ServicioNotasEntrega.Procesar` abre su transacción (`IBdNotaEntrega.Abrir`; si ya hay una de fuera, se usa esa y la
+  confirma quien la abrió), comprueba antes el stock (`ReglaBajaStockNota`, la lectura de la novedad 1619 movida a
+  `LectorStockAlmacenSql.LeerStockSiNoAdmiteNegativo`: null si el almacén admite negativo, con `UPDLOCK, HOLDLOCK`; solo empresa 1, porque
+  el stock de ALG es 1 + 3 y en la 3 sola puede salir negativo con físico) y, sin stock, 400 de usted SIN tocar nada: «No se puede dar por
+  entregada la nota N: en Alcobendas no hay stock de X (P) (hacen falta 1 unidad). Reciba antes la reposición (o el producto) en el almacén y
+  vuelva a intentarlo. No se ha cambiado nada.» (aviso, no ELMAH). Si aun así falla el procedimiento, se deshace todo, EF olvida lo que había
+  guardado en el contexto (`OlvidarCambiosSinGuardar`, para que el siguiente pedido del lote no lo vuelva a guardar) y el mensaje dice lo
+  mismo o «No se ha podido dar de baja el stock de la nota N: … No se ha cambiado nada: puede volver a intentarlo.» (con el error dentro para
+  ELMAH). El controlador de Entregar ahora devuelve ese texto tal cual, sin los «Inner».
+- **Solo su traspaso**: la baja va por `ServicioExtractoProducto.ContabilizarDiarioDelTraspaso` (exige transacción): aparta las demás filas
+  del diario con `ApartadoTraspasosSql` («RepoEscond», el de #553), llama al único punto de `prdExtrProducto` y las devuelve. Cambio de
+  comportamiento: una nota ya NO barre las bajas atascadas de otras; esas se terminan a mano (abajo).
+- **Terminar una nota a medias**: `POST api/PedidosVenta/{empresa}/{nota}/TerminarEntrega?ensayo=true` (ensayo por defecto; en
+  `FacturacionRutasController`, permisos de `FacturarPedido`). Se eligió un endpoint aparte y no «volver a pulsar Entregar ahora» porque se
+  puede ver antes qué hará, vale para las notas a medias de cualquier camino (no solo de Entregar ahora) y no cambia lo que hace Entregar
+  ahora; el botón de Nesto solo sale con líneas en curso. Lee (con bloqueo) las filas `_EntregFac` de las líneas de la nota
+  (`RepositorioNotasAMediasSql`), y `ReglaTerminarNotaAMedias` da 409 si una línea no está en −2, si alguna YA tiene apunte en el extracto
+  (otra baja la duplicaría), si está apartada (estado < 0), si no van todas en un único traspaso o si el traspaso tiene filas que no son de la
+  nota. Sin stock, el mismo 400 de antes. Sin filas pendientes: «no hay nada que terminar» (idempotente: el procedimiento borra lo que
+  contabiliza). De verdad: `ContabilizarDiarioDelTraspaso` de ese traspaso y rastro en `Modificaciones` (Tabla `NotaEntregaTerminada`).
+- **Entregar ahora sobre una nota a medias**: `EstadoNotaPacking.LineasAMedias` (líneas en −2 con fila en `_EntregFac`) y
+  `ReglaEntregarNotaAhora` dice «La nota N ya consta como entregada, pero la baja de stock de N líneas se quedó a medias. No la vuelva a
+  entregar: avise a Informática para terminarla.» en vez de «no tiene nada en curso».
+- **Buscar otras**: `Scripts/Consulta_NotasEntregaAMedias.sql` (solo lectura, sin lanzar): las líneas a medias con su diagnóstico, una fila
+  por nota y lo que quede en el diario sin línea de pedido. Mientras siga publicada la API de antes, otra nota con algo ya facturado se las
+  puede llevar (o fallar por ellas).
+- **Otros sitios con `PreExtrProducto` + `prdExtrProducto`** (revisados, sin cambiar): kits (`UbicacionService.PersistirMontarKit`),
+  `MovimientoTraspasoStockSql` (almacenes ficticios, productos incompletos, diferencias de reposición), `PreparacionReposicion`,
+  `CierreReposiciones`, `EscriturasSalida`: todos dentro de su transacción y los de almacén con el apartado; los kits contabilizan el diario
+  entero (sin apartado) pero en transacción, así que no se quedan a medias.
+- Tests: `BajaStockNotaEntregaTests` (regla, mensajes, severidad SQL con `SqlException` de verdad), `TerminarNotaEntregaTests`,
+  `ServicioNotasEntregaTests` (región «Incidencia 1629»), `ReglaEntregarNotaAhoraTests`, `FacturacionRutasControllerEntregarAhoraTests`.
 
 ## «Solo mi cartera» en la lista de pedidos de Nesto (sugerencia 1606 de Paloma, 04/12/26)
 

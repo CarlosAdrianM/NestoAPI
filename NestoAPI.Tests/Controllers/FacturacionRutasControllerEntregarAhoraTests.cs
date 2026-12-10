@@ -183,5 +183,80 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual("Sin líneas para facturar", resultado.Content.PedidosConErrores.Single().TipoError);
             StringAssert.Contains(resultado.Content.PedidosConErrores.Single().MensajeError, "no tiene líneas para facturar");
         }
+
+        // ----- Incidencia 1629 (10/12/26) -----
+
+        [TestMethod]
+        public async Task EntregarAhora_SinStockEnLaTienda_400ConElMensajeDeLaNotaSinTecnicismos()
+        {
+            CabPedidoVta nota = Nota931675();
+            A.CallTo(() => servicioPedidos.ObtenerNotaEntregaSinPicking(A<string>._, A<int>._, A<DateTime>._)).Returns(nota);
+            var respuesta = new FacturarRutasResponseDTO();
+            respuesta.PedidosConErrores.Add(new PedidoConErrorDTO
+            {
+                NumeroPedido = 931675,
+                MensajeError = "No se puede dar por entregada la nota 931675: no hay stock suficiente para dar de baja CHAMPU PRUEBA (40001) en " +
+                    "Alcobendas (1 unidad). Reciba antes la reposición (o el producto) en el almacén y vuelva a intentarlo. No se ha cambiado nada." +
+                    " | Inner: Error al contabilizar el diario: No se puede realizar la acción. Se quedaría un stock negativo."
+            });
+            A.CallTo(() => gestor.FacturarRutas(A<List<CabPedidoVta>>._, A<string>._, A<DateTime>._)).Returns(respuesta);
+
+            var resultado = await controller.EntregarNotaAhora("1", 931675) as BadRequestErrorMessageResult;
+
+            StringAssert.StartsWith(resultado.Message, "No se puede dar por entregada la nota 931675: no hay stock suficiente");
+            Assert.IsFalse(resultado.Message.Contains("Inner"), resultado.Message);
+            Assert.IsFalse(resultado.Message.Contains("No se ha podido dar por entregada"), "Sin repetir el principio");
+        }
+
+        [TestMethod]
+        public async Task TerminarEntrega_PorDefectoEsEnsayo()
+        {
+            var terminar = A.Fake<IServicioTerminarNotaEntrega>();
+            A.CallTo(() => terminar.Terminar(A<string>._, A<int>._, A<bool>._, A<string>._))
+                .Returns(Task.FromResult(new TerminarNotaEntregaDTO { Nota = 931999, Ensayo = true }));
+            controller.CrearTerminarNota = () => terminar;
+
+            var resultado = await controller.TerminarEntregaNota("1", 931999) as OkNegotiatedContentResult<TerminarNotaEntregaDTO>;
+
+            Assert.IsNotNull(resultado);
+            A.CallTo(() => terminar.Terminar("1", 931999, true, "NUEVAVISION\\Paloma")).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task TerminarEntrega_Conflicto_409ConElMotivo()
+        {
+            var terminar = A.Fake<IServicioTerminarNotaEntrega>();
+            A.CallTo(() => terminar.Terminar(A<string>._, A<int>._, A<bool>._, A<string>._))
+                .Throws(new NestoAPI.Infraestructure.Exceptions.NestoBusinessException("otra baja la duplicaría") { StatusCode = HttpStatusCode.Conflict });
+            controller.CrearTerminarNota = () => terminar;
+
+            var resultado = await controller.TerminarEntregaNota("1", 931999, false) as NegotiatedContentResult<string>;
+
+            Assert.AreEqual(HttpStatusCode.Conflict, resultado.StatusCode);
+            Assert.AreEqual("otra baja la duplicaría", resultado.Content);
+        }
+
+        [TestMethod]
+        public async Task TerminarEntrega_SinPermisos_Forbidden()
+        {
+            ConfigurarUsuario("Comerciales");
+            var terminar = A.Fake<IServicioTerminarNotaEntrega>();
+            controller.CrearTerminarNota = () => terminar;
+
+            var resultado = await controller.TerminarEntregaNota("1", 931999, false);
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, (resultado as StatusCodeResult)?.StatusCode);
+            A.CallTo(() => terminar.Terminar(A<string>._, A<int>._, A<bool>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void TerminarEntrega_RutaYVerbo()
+        {
+            var metodo = typeof(FacturacionRutasController).GetMethod(nameof(FacturacionRutasController.TerminarEntregaNota));
+            var ruta = (System.Web.Http.RouteAttribute)Attribute.GetCustomAttribute(metodo, typeof(System.Web.Http.RouteAttribute));
+            Assert.AreEqual("~/api/PedidosVenta/{empresa}/{nota:int}/TerminarEntrega", ruta.Template);
+            Assert.IsNotNull(Attribute.GetCustomAttribute(metodo, typeof(System.Web.Http.HttpPostAttribute)));
+            Assert.IsTrue((bool)metodo.GetParameters().Single(p => p.Name == "ensayo").DefaultValue, "Ensayo por defecto");
+        }
     }
 }

@@ -22,6 +22,11 @@ namespace NestoAPI.Infraestructure.NotasEntrega
         public bool TieneEnvio { get; set; }
         /// <summary>Sugerencia 1608: alguna línea en curso (Estado 1), con o sin picking.</summary>
         public bool TieneLineasEnCurso { get; set; }
+        /// <summary>
+        /// Incidencia 1629: líneas ya en nota de entrega (−2) con su baja de stock `_EntregFac` todavía en PreExtrProducto (la nota se
+        /// quedó a medias: se terminan con POST …/TerminarEntrega).
+        /// </summary>
+        public int LineasAMedias { get; set; }
     }
 
     public interface IRepositorioEstadoNotaPacking
@@ -41,7 +46,10 @@ SELECT CAST(c.NotaEntrega AS bit) AS NotaEntrega, RTRIM(c.Ruta) AS Ruta, RTRIM(n
                  THEN 1 ELSE 0 END AS bit) AS TieneEnvio,
        CAST(CASE WHEN EXISTS (SELECT 1 FROM LinPedidoVta l
                               WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número] AND l.Estado = 1)
-                 THEN 1 ELSE 0 END AS bit) AS TieneLineasEnCurso
+                 THEN 1 ELSE 0 END AS bit) AS TieneLineasEnCurso,
+       (SELECT COUNT(*) FROM LinPedidoVta l
+             INNER JOIN PreExtrProducto p ON p.Empresa = l.Empresa AND p.LinPedido = l.[Nº Orden] AND p.Diario = '_EntregFac'
+        WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número] AND l.Estado = -2) AS LineasAMedias
 FROM CabPedidoVta c
      LEFT JOIN NotasEntregaCabecera n ON n.Empresa = c.Empresa AND n.Pedido = c.[Número]
 WHERE c.Empresa = @p0 AND c.[Número] = @p1";
