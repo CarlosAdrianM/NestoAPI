@@ -275,27 +275,110 @@ namespace NestoAPI.Tests.Infrastructure.Club
             MiClubDTO dto = MiClubDe(Club(Repo(impagado: new DateTime(2027, 1, 18))), A.Fake<ILectorMiClub>()).Leer("1", "37283");
 
             Assert.IsFalse(dto.Suspendido);
-            Assert.AreEqual("Tiene un pago pendiente desde el 18/01/2027. Si el 18/02/2027 sigue sin resolverse, los beneficios del club " +
-                "quedarán en pausa hasta que se resuelva.", dto.AvisoImpagado);
+            Assert.AreEqual("Tiene un pago pendiente desde el 18/01/2027. Para continuar en el club es necesario resolverlo: si el 18/02/2027 " +
+                "sigue sin resolverse, los beneficios del club quedarán en pausa hasta que se resuelva.", dto.AvisoImpagado);
+        }
+
+        // ------------------------------------------------------------------ aviso de impagados (regla de Carlos 10/12/26)
+
+        private static ClientaMiClub ConImpagado(int diasSinLiquidar, int impagados, bool suspendido = false)
+        {
+            ClientaMiClub c = Socia();
+            c.ImpagadoSinLiquidarDesde = HOY.Date.AddDays(-diasSinLiquidar);
+            c.Impagados = impagados;
+            c.Suspendido = suspendido;
+            return c;
         }
 
         [TestMethod]
-        public void AvisoImpagado_ImpagadoRecienteNoAvisa_YLosQueAcercanLaRevisionSi()
+        public void AvisoImpagado_UnImpagadoVivo_DesdeElPrimerDia_AvisoGraveConElDiaDeLaPausa()
         {
-            ClientaMiClub reciente = Socia();
-            reciente.ImpagadoSinLiquidarDesde = HOY.Date.AddDays(-3);
-            Assert.IsNull(ReglaMiClub.AvisoImpagado(reciente), "antes de los días de aviso, como al vendedor");
+            Assert.AreEqual("Tiene un pago pendiente desde el 10/02/2027. Para continuar en el club es necesario resolverlo: si el 13/03/2027 " +
+                "sigue sin resolverse, los beneficios del club quedarán en pausa hasta que se resuelva.",
+                ReglaMiClub.AvisoImpagado(ConImpagado(0, 1)), "el mismo día del impagado, no a los 20 días");
+        }
+
+        [TestMethod]
+        public void AvisoImpagado_ImpagadoVivoDeHoyAunNoContadoEnLaFoto_CuentaComoUno()
+        {
+            string aviso = ReglaMiClub.AvisoImpagado(ConImpagado(0, 0));
+
+            StringAssert.StartsWith(aviso, "Tiene un pago pendiente desde el 10/02/2027.");
+            Assert.IsFalse(aviso.Contains("Ya lleva"));
+        }
+
+        [TestMethod]
+        public void AvisoImpagado_EnPausa_LoDiceYNombraAlVendedor()
+        {
+            Assert.AreEqual("Tiene un pago pendiente desde el 01/01/2027 y sus beneficios del club están en pausa. Para continuar en el club es " +
+                "necesario resolverlo; en cuanto quede resuelto, volverán a estar activos. Si tiene cualquier duda, póngase en contacto con su " +
+                "vendedor o con Administración.", ReglaMiClub.AvisoImpagado(ConImpagado(40, 1, suspendido: true)));
+        }
+
+        [TestMethod]
+        public void AvisoImpagado_VivoYMasDeUnoEnElPeriodo_CuantosYPermanenciaVinculada()
+        {
+            Assert.AreEqual("Tiene un pago pendiente desde el 31/01/2027. Para continuar en el club es necesario resolverlo: si el 03/03/2027 " +
+                "sigue sin resolverse, los beneficios del club quedarán en pausa hasta que se resuelva. Ya lleva 2 impagados en los últimos " +
+                "24 meses, y la permanencia en el club está vinculada a no tener impagados.", ReglaMiClub.AvisoImpagado(ConImpagado(10, 2)));
+
+            StringAssert.Contains(ReglaMiClub.AvisoImpagado(ConImpagado(10, 4)), "Ya lleva 4 impagados en los últimos 24 meses, y la permanencia");
+        }
+
+        [TestMethod]
+        public void AvisoImpagado_VivoYQuintoImpagado_AvisoSerio()
+        {
+            Assert.AreEqual("Tiene un pago pendiente desde el 31/01/2027. Para continuar en el club es necesario resolverlo: si el 03/03/2027 " +
+                "sigue sin resolverse, los beneficios del club quedarán en pausa hasta que se resuelva. Ya lleva 5 impagados en los últimos " +
+                "24 meses. La permanencia en el club está vinculada a no tener impagados: no puede haber ninguno más, o se revisará su " +
+                "permanencia conforme a las normas del club.", ReglaMiClub.AvisoImpagado(ConImpagado(10, 5)));
+
+            StringAssert.Contains(ReglaMiClub.AvisoImpagado(ConImpagado(10, 7)), "Ya lleva 7 impagados", "y más de 5, igual");
+        }
+
+        [TestMethod]
+        public void AvisoImpagado_EnPausaYQuintoImpagado_SerioYLuegoElContacto()
+        {
+            Assert.AreEqual("Tiene un pago pendiente desde el 01/01/2027 y sus beneficios del club están en pausa. Para continuar en el club es " +
+                "necesario resolverlo; en cuanto quede resuelto, volverán a estar activos. Ya lleva 5 impagados en los últimos 24 meses. " +
+                "La permanencia en el club está vinculada a no tener impagados: no puede haber ninguno más, o se revisará su permanencia " +
+                "conforme a las normas del club. Si tiene cualquier duda, póngase en contacto con su vendedor o con Administración.",
+                ReglaMiClub.AvisoImpagado(ConImpagado(40, 5, suspendido: true)));
+        }
+
+        [TestMethod]
+        public void AvisoImpagado_SinImpagadoVivo_SoloAvisaDesdeElQuinto()
+        {
+            ClientaMiClub cuatro = Socia();
+            cuatro.Impagados = 4;
+            Assert.IsNull(ReglaMiClub.AvisoImpagado(cuatro), "pagado: el aviso desaparece aunque haya tenido varios");
+
+            ClientaMiClub uno = Socia();
+            uno.Impagados = 1;
+            Assert.IsNull(ReglaMiClub.AvisoImpagado(uno));
 
             ClientaMiClub cinco = Socia();
             cinco.Impagados = 5;
-            Assert.AreEqual("En los últimos 24 meses ha tenido 5 impagados; a partir de 6, el club revisa la permanencia.", ReglaMiClub.AvisoImpagado(cinco));
+            Assert.AreEqual("En los últimos 24 meses ha tenido 5 impagados. La permanencia en el club está vinculada a no tener impagados: no " +
+                "puede haber ninguno más, o se revisará su permanencia conforme a las normas del club.", ReglaMiClub.AvisoImpagado(cinco));
 
-            ClientaMiClub cuatro = Socia();
-            cuatro.Impagados = 4;
-            Assert.IsNull(ReglaMiClub.AvisoImpagado(cuatro));
+            Assert.IsNull(ReglaMiClub.AvisoImpagado(Socia()));
+        }
 
-            ClientaMiClub sinNivel = Socia(NivelClub.Ninguno);
-            sinNivel.Suspendido = true;
+        [TestMethod]
+        public void AvisoImpagado_ElUmbralSerioSaleDelParametroDeSalida()
+        {
+            ClientaMiClub c = ConImpagado(3, 3);
+            c.Parametros = new ParametrosClub { ImpagadosSalida = 4, MesesImpagados = 12 };
+
+            StringAssert.Contains(ReglaMiClub.AvisoImpagado(c), "Ya lleva 3 impagados en los últimos 12 meses. La permanencia");
+        }
+
+        [TestMethod]
+        public void AvisoImpagado_SinNivel_Nunca()
+        {
+            ClientaMiClub sinNivel = ConImpagado(40, 6, suspendido: true);
+            sinNivel.Nivel = NivelClub.Ninguno;
             Assert.IsNull(ReglaMiClub.AvisoImpagado(sinNivel));
         }
 

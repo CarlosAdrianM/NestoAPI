@@ -176,8 +176,12 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.IsTrue(ReglaAmbitoDocumento.PuedeQuitar(U("d", DIR), "Compras", "otro", p));
             Assert.IsTrue(ReglaAmbitoDocumento.PuedeQuitar(U("i", INF), "Administracion", "otro", p));
             Assert.IsTrue(ReglaAmbitoDocumento.PuedeQuitar(U("compradora", COM), "Compras", "NUEVAVISION\\Compradora", p), "Compras, lo suyo");
-            Assert.IsFalse(ReglaAmbitoDocumento.PuedeQuitar(U("compradora", COM), "Compras", "otra", p), "Compras, lo de otro no");
+            Assert.IsTrue(ReglaAmbitoDocumento.PuedeQuitar(U("compradora", COM), "Compras", "otra", p), "Compras, lo que subió otro (Carlos 10/12/26)");
+            Assert.IsTrue(ReglaAmbitoDocumento.PuedeQuitar(U("compradora", COM), "compras", null, p), "Compras, lo que llegó por correo sin usuario");
             Assert.IsFalse(ReglaAmbitoDocumento.PuedeQuitar(U("compradora", COM), "Administracion", "compradora", p), "ni lo que no ve");
+            ParametrosAmbitosDocumentos comprasVeProfesores = P(("Profesores", "compradora"));
+            Assert.IsTrue(ReglaAmbitoDocumento.PuedeQuitar(U("compradora", COM), "Profesores", "compradora", comprasVeProfesores), "en otro ámbito que ve, lo suyo");
+            Assert.IsFalse(ReglaAmbitoDocumento.PuedeQuitar(U("compradora", COM), "Profesores", "otra", comprasVeProfesores), "en otro ámbito, lo de otro no");
             Assert.IsFalse(ReglaAmbitoDocumento.PuedeQuitar(U("lectora", TIE), "Profesores", "lectora", conProfesores), "quien solo ve por parámetro, no quita");
             Assert.IsFalse(ReglaAmbitoDocumento.PuedeQuitar(U("v", VEN), "Compras", "v", p));
         }
@@ -576,7 +580,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
 
             Assert.AreEqual(400, Servicio().Quitar(U("a", ADM), "a", "1", 221500, 5, " ").Http, "sin motivo");
             Assert.AreEqual(403, Servicio().Quitar(U("v", VEN), "v", "1", 221500, 5, "x").Http);
-            Assert.AreEqual(403, Servicio().Quitar(U("compradora", COM), "compradora", "1", 221500, 5, "x").Http, "Compras, lo de otra no");
+            Assert.AreEqual(400, Servicio().Quitar(U("compradora", COM), "compradora", "1", 221500, 5, "  ").Http, "Compras, sin motivo tampoco");
             Assert.AreEqual(404, Servicio().Quitar(U("a", ADM), "a", "1", 221999, 5, "x").Http, "de otro pedido");
             A.CallTo(() => repo.Quitar(A<int>._, A<string>._, A<string>._)).MustNotHaveHappened();
 
@@ -593,6 +597,31 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
 
             Assert.AreEqual(204, Servicio().Quitar(U("compradora", COM), "compradora", "1", 221500, 5, "repetido").Http);
             Assert.AreEqual(404, Servicio().Quitar(U("compradora", COM), "compradora", "1", 221500, 6, "repetido").Http);
+        }
+
+        [TestMethod]
+        public void Quitar_ComprasCualquieraDelAmbitoCompras_LoSubieraQuienLoSubiera_204ConMotivo()
+        {
+            // Carlos 10/12/26: cualquier miembro de Compras quita cualquier documento del ámbito Compras (de otra persona o llegado por correo).
+            A.CallTo(() => repo.Leer(5)).Returns(new AdjuntoPedidoCompraContenido { Id = 5, Empresa = "1", Pedido = 221500, Ambito = "Compras", Usuario = "NUEVAVISION\\otra" });
+            A.CallTo(() => repo.Leer(7)).Returns(new AdjuntoPedidoCompraContenido { Id = 7, Empresa = "1", Pedido = 221500, Ambito = "Compras", Usuario = null });
+            A.CallTo(() => repo.Quitar(5, A<string>._, A<string>._)).Returns(Fila(5, "Compras"));
+            A.CallTo(() => repo.Quitar(7, A<string>._, A<string>._)).Returns(Fila(7, "Compras"));
+
+            Assert.AreEqual(204, Servicio().Quitar(U("compradora", COM), "NUEVAVISION\\compradora", "1", 221500, 5, "repetido").Http);
+            Assert.AreEqual(204, Servicio().Quitar(U("compradora", COM), "NUEVAVISION\\compradora", "1", 221500, 7, "no es de este pedido").Http);
+            A.CallTo(() => repo.Quitar(5, "NUEVAVISION\\compradora", "repetido")).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repo.Quitar(7, "NUEVAVISION\\compradora", "no es de este pedido")).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void Quitar_ComprasEnOtroAmbitoQueVe_SoloLoSuyo()
+        {
+            parametros = P(("Profesores", "compradora"));
+            A.CallTo(() => repo.Leer(8)).Returns(new AdjuntoPedidoCompraContenido { Id = 8, Empresa = "1", Pedido = 221500, Ambito = "Profesores", Usuario = "NUEVAVISION\\otra" });
+
+            Assert.AreEqual(403, Servicio().Quitar(U("compradora", COM), "compradora", "1", 221500, 8, "x").Http);
+            A.CallTo(() => repo.Quitar(A<int>._, A<string>._, A<string>._)).MustNotHaveHappened();
         }
 
         [TestMethod]

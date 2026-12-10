@@ -248,7 +248,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         }
 
         /// <summary>
-        /// Quitar (borrado lógico): quien ve el ámbito y es Administración, Dirección o Informática; Compras, solo lo que subió él.
+        /// Quitar (borrado lógico, siempre con motivo y rastro en Modificaciones): quien ve el ámbito y es Administración, Dirección o
+        /// Informática, cualquiera; Compras (Carlos 10/12/26), CUALQUIER documento del ámbito «Compras», lo subiera quien lo subiera o llegara
+        /// por correo, y en otro ámbito que vea, solo lo que subió él.
         /// </summary>
         public static bool PuedeQuitar(UsuarioDocumentos u, string ambito, string subidoPor, ParametrosAmbitosDocumentos p)
         {
@@ -260,7 +262,15 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             {
                 return true;
             }
-            return u.EnGrupo(Constantes.GruposSeguridad.COMPRAS) && !string.IsNullOrEmpty(u.Login)
+            if (!u.EnGrupo(Constantes.GruposSeguridad.COMPRAS))
+            {
+                return false;
+            }
+            if (AmbitosDocumento.Iguales(ambito, AmbitosDocumento.COMPRAS))
+            {
+                return true;
+            }
+            return !string.IsNullOrEmpty(u.Login)
                 && string.Equals(UsuarioDocumentos.SinDominio(subidoPor), u.Login, StringComparison.OrdinalIgnoreCase);
         }
 

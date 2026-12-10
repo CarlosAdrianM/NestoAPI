@@ -294,8 +294,18 @@ namespace NestoAPI.Infraestructure.Club
         }
 
         /// <summary>
-        /// El aviso de usted (null sin aviso): beneficios en pausa; impagado sin liquidar desde los días de aviso (el mismo plazo que el aviso al
-        /// vendedor), con el día en que se pausarían; y, solo si no hay otro, los impagados que acercan la revisión de su permanencia.
+        /// El aviso de usted (null sin aviso). Regla de Carlos (10/12/26), con los datos que ya lee el club (impagado sin liquidar más antiguo y
+        /// los impagados del periodo de la foto, <see cref="ParametrosClub.MesesImpagados"/>):
+        /// <list type="bullet">
+        /// <item>UN impagado vivo (sin liquidar), desde el primer día: aviso GRAVE, hay que resolverlo para continuar en el club; en pausa lo
+        /// dice, si no, el día en que se pausarían los beneficios (el de la suspensión). Pagado, el aviso desaparece.</item>
+        /// <item>Además, más de uno en el periodo: cuántos lleva y que la permanencia está vinculada a no tener impagados.</item>
+        /// <item>Con el <see cref="ParametrosClub.ImpagadosSalida"/> − 1 (el 5.º) o más: aviso SERIO, no puede haber ninguno más o se revisará su
+        /// permanencia conforme a las normas del club. Sin impagado vivo también se dice (sin la parte del pago pendiente).</item>
+        /// <item>Sin impagado vivo y por debajo de ese número: sin aviso.</item>
+        /// </list>
+        /// La app pone el título por <see cref="MiClubDTO.Suspendido"/> y añade su frase de contacto si el texto no nombra al vendedor ni a
+        /// Administración: solo el de la pausa los nombra.
         /// </summary>
         public static string AvisoImpagado(ClientaMiClub c)
         {
@@ -305,24 +315,52 @@ namespace NestoAPI.Infraestructure.Club
             }
             ParametrosClub p = c.Parametros ?? new ParametrosClub();
             DateTime? desde = c.ImpagadoSinLiquidarDesde?.Date;
+            bool vivo = desde.HasValue || c.Suspendido;
+            // La foto es de la noche: un impagado vivo de hoy puede no estar contado todavía.
+            int impagados = Math.Max(c.Impagados, vivo ? 1 : 0);
+            int serio = Math.Max(1, p.ImpagadosSalida - 1);
+
+            string periodo = string.Empty;
+            if (impagados >= serio)
+            {
+                periodo = $"{(vivo ? "Ya lleva" : "En los últimos " + p.MesesImpagados + " meses ha tenido")} {impagados} " +
+                    $"{(impagados == 1 ? "impagado" : "impagados")}{(vivo ? $" en los últimos {p.MesesImpagados} meses" : string.Empty)}. " +
+                    "La permanencia en el club está vinculada a no tener impagados: no puede haber ninguno más, o se revisará su permanencia " +
+                    "conforme a las normas del club.";
+            }
+            else if (vivo && impagados > 1)
+            {
+                periodo = $"Ya lleva {impagados} impagados en los últimos {p.MesesImpagados} meses, y la permanencia en el club está vinculada " +
+                    "a no tener impagados.";
+            }
+
+            if (!vivo)
+            {
+                return periodo.Length == 0 ? null : periodo;
+            }
+
+            string cuando = desde.HasValue ? $" desde el {desde.Value.ToString("dd/MM/yyyy", ES)}" : string.Empty;
+            string aviso;
             if (c.Suspendido)
             {
-                string cuando = desde.HasValue ? $" desde el {desde.Value.ToString("dd/MM/yyyy", ES)}" : string.Empty;
-                return $"Sus beneficios del club están en pausa porque tiene un pago pendiente{cuando}. En cuanto quede resuelto, volverán a estar " +
-                    "activos. Si tiene cualquier duda, póngase en contacto con su vendedor o con Administración.";
+                aviso = $"Tiene un pago pendiente{cuando} y sus beneficios del club están en pausa. Para continuar en el club es necesario " +
+                    "resolverlo; en cuanto quede resuelto, volverán a estar activos.";
             }
-            if (desde.HasValue && ReglaNivelClub.AvisarImpagado(desde, c.Hoy, p))
+            else
             {
                 DateTime pausa = desde.Value.AddDays(p.DiasSuspension + 1);
-                return $"Tiene un pago pendiente desde el {desde.Value.ToString("dd/MM/yyyy", ES)}. Si el {pausa.ToString("dd/MM/yyyy", ES)} sigue " +
-                    "sin resolverse, los beneficios del club quedarán en pausa hasta que se resuelva.";
+                aviso = $"Tiene un pago pendiente{cuando}. Para continuar en el club es necesario resolverlo: si el " +
+                    $"{pausa.ToString("dd/MM/yyyy", ES)} sigue sin resolverse, los beneficios del club quedarán en pausa hasta que se resuelva.";
             }
-            if (c.Impagados > 0 && c.Impagados >= p.ImpagadosSalida - 1)
+            if (periodo.Length > 0)
             {
-                return $"En los últimos {p.MesesImpagados} meses ha tenido {c.Impagados} {(c.Impagados == 1 ? "impagado" : "impagados")}; " +
-                    $"a partir de {p.ImpagadosSalida}, el club revisa la permanencia.";
+                aviso += " " + periodo;
             }
-            return null;
+            if (c.Suspendido)
+            {
+                aviso += " Si tiene cualquier duda, póngase en contacto con su vendedor o con Administración.";
+            }
+            return aviso;
         }
 
         /// <summary>«yyyy-MM-dd», nunca antes de la fecha de vigor (la lista inicial se aprueba en diciembre).</summary>

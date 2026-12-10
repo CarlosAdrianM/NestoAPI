@@ -197,11 +197,24 @@ Código en `Infraestructure/Club/MiClub.cs`; tests en `NestoAPI.Tests/Infrastruc
 - De dónde sale: `ServicioClub.LeerClientaMiClub` (implementa `IFuenteMiClub`) = `NivelVigente` (EL punto de consulta) + la caché del club
   (titular, todas sus fichas de la foto, `Desde` del miembro, vendedor de la foto, «cerca de Oro» con `ReglaNivelClub.CercaDeOro`, impagados
   de 24 meses). Ninguna consulta nueva. `NivelVigenteClub.ImpagadoSinLiquidarDesde` (aditivo): la fecha que ya leía para la suspensión.
-- `AvisoImpagado` (`ReglaMiClub.AvisoImpagado`, solo socias): en pausa → «Sus beneficios del club están en pausa porque tiene un pago
-  pendiente desde el dd/MM/yyyy…» (nombra al vendedor y a Administración, así la app no repite su texto); impagado sin liquidar desde
-  `Club.DiasAvisoImpagado` días (el mismo plazo que el aviso al vendedor) → «Tiene un pago pendiente desde el … Si el {día de la pausa}
-  sigue sin resolverse, los beneficios del club quedarán en pausa…»; si no, con `Club.ImpagadosSalida` − 1 impagados o más en la foto →
-  «En los últimos 24 meses ha tenido 5 impagados; a partir de 6, el club revisa la permanencia.»
+- `AvisoImpagado` (`ReglaMiClub.AvisoImpagado`, pura, solo socias; regla de Carlos del 10/12/26, sin consultas nuevas: el impagado sin
+  liquidar más antiguo de `NivelVigente` y los impagados de `Club.MesesImpagados` de la foto; un impagado vivo de hoy que la foto de la
+  noche aún no cuenta, cuenta como uno):
+  - UN impagado vivo (sin liquidar), desde el PRIMER día (ya no a los `Club.DiasAvisoImpagado`, que sigue siendo el plazo del aviso al
+    vendedor): aviso grave. Sin pausa: «Tiene un pago pendiente desde el dd/MM/yyyy. Para continuar en el club es necesario resolverlo: si el
+    {día de la pausa = impagado + `Club.DiasSuspension` + 1} sigue sin resolverse, los beneficios del club quedarán en pausa hasta que se
+    resuelva.» En pausa: «Tiene un pago pendiente desde el … y sus beneficios del club están en pausa. Para continuar en el club es necesario
+    resolverlo; en cuanto quede resuelto, volverán a estar activos.» Pagado, el aviso desaparece.
+  - Además, más de uno en el periodo (y menos de `Club.ImpagadosSalida` − 1): «Ya lleva N impagados en los últimos 24 meses, y la
+    permanencia en el club está vinculada a no tener impagados.»
+  - Desde el 5.º (`Club.ImpagadosSalida` − 1) o más: «Ya lleva N impagados en los últimos 24 meses. La permanencia en el club está vinculada
+    a no tener impagados: no puede haber ninguno más, o se revisará su permanencia conforme a las normas del club.»
+  - Sin impagado vivo: nada por debajo del 5.º; desde el 5.º se mantiene el aviso serio sin la parte del pago: «En los últimos 24 meses ha
+    tenido N impagados. La permanencia…» (igual que arriba).
+  - Solo el de la pausa termina con «Si tiene cualquier duda, póngase en contacto con su vendedor o con Administración.»: la app
+    (`ReglasClub.TextoQueHacerImpagado`) añade su frase de contacto cuando el texto no nombra al vendedor ni a Administración, y el título
+    lo pone ella por `Suspendido` («Sus beneficios están en pausa» / «Un pago pendiente»; también en el aviso serio sin pago vivo, que la
+    app no distingue: el contrato no cambia).
 - Vendedor: nombre y correo de `Vendedores` (`Descripción`, `Mail`; sin nombre, el de la foto); `Telefono` siempre null (la tabla no lo
   guarda). Caché de 1 h.
 - Beneficios: núcleo `NucleoBeneficiosClub` + UNA estrategia por beneficio (`ICalculoBeneficioClub`, lista en `ServicioMiClub.Beneficios`).

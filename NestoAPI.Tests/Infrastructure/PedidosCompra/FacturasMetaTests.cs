@@ -554,7 +554,7 @@ El cliente tiene que liquidar el IVA en virtud del artículo 196 de la Directiva
         {
             A.CallTo(() => repositorio.MotivoSinAlmacenamiento()).Returns("Falta el contenedor.");
 
-            RespuestaFacturasMetaDTO r = await Servicio().Procesar(Pdfs(new byte[] { 1, 2, 3 }), ensayo: true, usuario: "Alfredo");
+            RespuestaFacturasMetaDTO r = await Servicio().Procesar(Pdfs(new byte[] { 1, 2, 3 }), ensayo: true, usuario: "usuario.prueba");
 
             StringAssert.Contains(r.Aviso, "Falta el contenedor.");
             A.CallTo(() => repositorio.Registrar(A<PedidoCompraDTO>._, A<PlanPedidoFacturaMetaDTO>._, A<string>._, A<byte[]>._, A<string>._)).MustNotHaveHappened();

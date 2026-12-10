@@ -334,7 +334,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             if (!ReglaAmbitoDocumento.PuedeQuitarAlguno(u, p) || ReglaAmbitoDocumento.Visibles(u, p).Count == 0)
             {
                 return ResultadoDocumentos<AdjuntoPedidoCompraDTO>.Error(403, CODIGO_SIN_PERMISO,
-                    "Los documentos de proveedor los quitan Administración, Dirección, Informática y Compras (solo los que subió).");
+                    "Los documentos de proveedor los quitan Administración, Dirección, Informática y Compras (los del ámbito Compras).");
             }
             if (string.IsNullOrWhiteSpace(motivo))
             {
@@ -357,7 +357,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             }
             if (!ReglaAmbitoDocumento.PuedeQuitar(u, AmbitoDe(fila), fila.Usuario, p))
             {
-                return ResultadoDocumentos<AdjuntoPedidoCompraDTO>.Error(403, CODIGO_SIN_PERMISO, "Usted solo puede quitar los documentos que subió.");
+                return ResultadoDocumentos<AdjuntoPedidoCompraDTO>.Error(403, CODIGO_SIN_PERMISO, "Usted puede quitar los documentos del ámbito Compras y, de los demás, solo los que subió.");
             }
             FilaDocumentoProveedor quitado = repositorio.Quitar(id, usuarioAuditoria, motivo.Trim());
             return quitado == null

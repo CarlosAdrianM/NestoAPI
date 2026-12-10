@@ -614,8 +614,9 @@ por la API con permisos: nunca un enlace firmado hacia fuera. La API nunca borra
   ve, al descargarlo o quitarlo: 404, como si no existiera.
 - **Quitar = borrado LÓGICO** (son facturas con obligación de conservación): `Borrado`, `BorradoPor`, `FechaBorrado`, `MotivoBorrado`
   (obligatorio) y rastro en Modificaciones (Tabla «PedidoCompraAdjunto»). Pueden quitar quien ve el ámbito y es Administración, Dirección o
-  Informática; Compras, solo lo que subió él (interpretación de «solo las suyas»: Usuario de la fila = su login). Quien solo ve por
-  parámetro, no quita. El script quita además el DELETE a la cuenta de la API.
+  Informática, cualquiera; Compras (Carlos 10/12/26), CUALQUIER documento del ámbito «Compras», lo subiera quien lo subiera o llegara por
+  correo, y en otro ámbito que vea por parámetro, solo lo que subió él (Usuario de la fila = su login). Siempre con motivo y rastro. Quien
+  solo ve por parámetro y no es de Compras, no quita. El script quita además el DELETE a la cuenta de la API.
 
 **Endpoints** (todos con `[Authorize]` y `[CerradoAClientesTienda]`; `PedidosCompraAdjuntosController` → `ServicioDocumentosProveedor`):
 - `GET api/PedidosCompra/Adjuntos/PuedeGestionar` → `{ PuedeVer, Ambitos[], AmbitoPorDefecto, PuedeSubir, PuedeQuitar, Estado }` (Nesto
