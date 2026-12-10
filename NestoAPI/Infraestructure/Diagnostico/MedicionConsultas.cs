@@ -892,6 +892,32 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // x. Documentos de proveedor (Carlos 10/12/26): el estado de la tabla, el listado de un pedido y la búsqueda por la clave de anclaje.
+            // Solo lectura, con un pedido y un proveedor que no existen.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "x. Documentos de proveedor: listado de un pedido (sin contenido, sin quitados)",
+                Camino = "RepositorioAdjuntosPedidosCompraSql.Listar (GET api/PedidosCompra/{empresa}/{pedido}/Adjuntos)",
+                Ejecutar = () =>
+                {
+                    var repo = new PedidosCompra.RepositorioAdjuntosPedidosCompraSql();
+                    List<PedidosCompra.FilaDocumentoProveedor> filas = repo.Listar(Constantes.Empresas.EMPRESA_POR_DEFECTO, -1);
+                    return Task.FromResult(new MedidaConsulta { Filas = filas.Count, Detalle = "Estado de la tabla: " + repo.Estado() + "." });
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "x1. Documentos de proveedor: búsqueda por empresa + proveedor + número",
+                Camino = "RepositorioAdjuntosPedidosCompraSql.BuscarPorDocumento (GET api/Proveedores/{empresa}/{proveedor}/Documentos)",
+                Ejecutar = () =>
+                {
+                    var repo = new PedidosCompra.RepositorioAdjuntosPedidosCompraSql();
+                    List<PedidosCompra.FilaDocumentoProveedor> filas = repo.BuscarPorDocumento(Constantes.Empresas.EMPRESA_POR_DEFECTO, "-1", "NO-EXISTE");
+                    return Task.FromResult(new MedidaConsulta { Filas = filas.Count, Detalle = PedidosCompra.EstadosTablaDocumentos.ConColumnasNuevas(repo.Estado())
+                        ? "Con Scripts/DocumentosProveedor_Blob.sql." : "Sin Scripts/DocumentosProveedor_Blob.sql (no consulta)." });
+                }
+            });
+
             return lista;
         }
 

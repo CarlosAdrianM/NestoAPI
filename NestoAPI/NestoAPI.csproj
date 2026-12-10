@@ -1378,6 +1378,10 @@
     <Compile Include="Infraestructure\Kits\UbicacionService.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FechasFacturaCompra.cs" />
     <Compile Include="Infraestructure\PedidosCompra\AdjuntosPedidosCompra.cs" />
+    <Compile Include="Infraestructure\AlmacenBlob\AlmacenBlobAzure.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\AmbitosDocumentosProveedor.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\AlmacenDocumentosProveedor.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\ServicioDocumentosProveedor.cs" />
     <Compile Include="Infraestructure\PedidosCompra\CreadorFacturaCompra.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasMeta\ExtractorFacturaMeta.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasMeta\PagoMetaPendiente.cs" />

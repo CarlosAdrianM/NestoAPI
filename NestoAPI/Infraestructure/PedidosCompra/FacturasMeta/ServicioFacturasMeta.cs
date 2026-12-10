@@ -257,6 +257,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
     public interface IRepositorioFacturasMeta
     {
         bool ExisteTablaAdjuntos();
+        /// <summary>
+        /// Documentos de proveedor en el blob (10/12/26): null o vacío si el PDF se puede guardar (en la columna antes del script A, en el
+        /// blob después); si no (sin cadena de conexión o sin contenedor), el motivo para el 503.
+        /// </summary>
+        Task<string> MotivoSinAlmacenamiento();
         Task<ProveedorFacturaMeta> LeerProveedor(string empresa, string proveedor);
         /// <summary>Por la huella del PDF o el número en los adjuntos, o por proveedor + NºDocumentoProv en facturas y pedidos. Null si no está.</summary>
         Task<FacturaMetaYaRegistrada> BuscarRegistrada(string empresa, string proveedor, string numeroCompleto, string numeroEnCampo, string huella);
@@ -317,6 +322,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
 
         public bool HayTablaAdjuntos() => repositorio.ExisteTablaAdjuntos();
 
+        /// <summary>Null o vacío si el PDF se puede guardar; si no, el motivo (503 SIN_BLOB).</summary>
+        public Task<string> MotivoSinAlmacenamiento() => repositorio.MotivoSinAlmacenamiento() ?? Task.FromResult<string>(null);
+
         public async Task<RespuestaFacturasMetaDTO> Procesar(IReadOnlyList<PdfFacturaMeta> pdfs, bool ensayo, string usuario)
         {
             ParametrosFacturasMeta p = parametros() ?? new ParametrosFacturasMeta();
@@ -328,6 +336,18 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
                     throw new InvalidOperationException(MENSAJE_SIN_TABLA); // el controlador ya contesta 503 antes
                 }
                 respuesta.Aviso = MENSAJE_SIN_TABLA;
+            }
+            else
+            {
+                string sinAlmacenamiento = await MotivoSinAlmacenamiento().ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(sinAlmacenamiento))
+                {
+                    if (!ensayo)
+                    {
+                        throw new InvalidOperationException(sinAlmacenamiento); // el controlador ya contesta 503 antes
+                    }
+                    respuesta.Aviso = sinAlmacenamiento + " Solo se puede ensayar.";
+                }
             }
             ProveedorFacturaMeta proveedor = await repositorio.LeerProveedor(Constantes.Empresas.EMPRESA_POR_DEFECTO, p.Proveedor).ConfigureAwait(false);
             var vistas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

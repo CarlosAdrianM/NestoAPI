@@ -15,10 +15,61 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
     /// El acceso a la BD del registro de las facturas de Meta. Lo de verdad, por el camino de api/PedidosCompra/CrearAlbaranYFactura
     /// (<see cref="CreadorFacturaCompra"/>, con el reintento por deadlock de siempre) y sus ganchos dentro de la transacción.
     /// </summary>
+    /// <summary>Puro: el documento de proveedor de una factura de Meta (ámbito «Administracion», tipo Factura, anclado por proveedor + número entero).</summary>
+    public static class DocumentoFacturaMeta
+    {
+        public static AdjuntoPedidoCompraNuevo Nuevo(string empresa, int pedido, string proveedor, string nombrePdf, PlanPedidoFacturaMetaDTO plan, byte[] pdf,
+            string usuario, ContenidoDocumentoPreparado preparado, int? factura, int? asiento) => new AdjuntoPedidoCompraNuevo
+            {
+                Empresa = empresa,
+                Pedido = pedido,
+                Nombre = string.IsNullOrWhiteSpace(nombrePdf) ? plan.NumeroFacturaCompleto + ".pdf" : nombrePdf,
+                TipoContenido = "application/pdf",
+                Contenido = pdf,
+                Origen = OrigenesAdjuntoPedidoCompra.FACTURA_META,
+                NumeroFacturaProveedor = plan.NumeroFacturaCompleto,
+                Usuario = usuario,
+                Ambito = AmbitosDocumento.ADMINISTRACION,
+                Proveedor = proveedor,
+                NumeroDocumentoProv = plan.NumeroFacturaCompleto,
+                Tipo = TiposDocumentoProveedor.FACTURA,
+                FacturaCmp = factura?.ToString(CultureInfo.InvariantCulture),
+                Asiento = asiento,
+                Contenedor = preparado?.EnColumna == false ? preparado.Contenedor : null,
+                RutaBlob = preparado?.EnColumna == false ? preparado.RutaBlob : null
+            };
+    }
+
     public class RepositorioFacturasMetaSql : IRepositorioFacturasMeta
     {
         internal const string SQL_BLOQUEO = "DECLARE @r int; EXEC @r = sp_getapplock @Resource = @recurso, @LockMode = 'Exclusive', " +
             "@LockOwner = 'Transaction', @LockTimeout = 15000; SELECT @r;";
+
+        private readonly IAlmacenDocumentosProveedor almacen;
+
+        public RepositorioFacturasMetaSql() : this(new AlmacenDocumentosProveedorAzure())
+        {
+        }
+
+        public RepositorioFacturasMetaSql(IAlmacenDocumentosProveedor almacen)
+        {
+            this.almacen = almacen;
+        }
+
+        public async Task<string> MotivoSinAlmacenamiento()
+        {
+            EstadoTablaDocumentos estado;
+            using (var db = new NVEntities())
+            {
+                estado = RepositorioAdjuntosPedidosCompraSql.Estado(db);
+            }
+            if (estado == EstadoTablaDocumentos.SinTabla)
+            {
+                return null; // de eso ya avisa ExisteTablaAdjuntos
+            }
+            ContenidoDocumentoPreparado comprobado = await PreparadorContenidoDocumento.Comprobar(estado, almacen).ConfigureAwait(false);
+            return comprobado.Correcto ? null : comprobado.Mensaje;
+        }
 
         public bool ExisteTablaAdjuntos()
         {
@@ -66,7 +117,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
         internal static async Task<FacturaMetaYaRegistrada> BuscarRegistrada(NVEntities db, string empresa, string proveedor, string numeroCompleto,
             string numeroEnCampo, string huella)
         {
-            AdjuntoPedidoCompraDTO adjunto = RepositorioAdjuntosPedidosCompraSql.BuscarFactura(db, numeroCompleto, huella);
+            FilaDocumentoProveedor adjunto = RepositorioAdjuntosPedidosCompraSql.BuscarFactura(db, numeroCompleto, huella);
             if (adjunto != null)
             {
                 return new FacturaMetaYaRegistrada { Pedido = adjunto.Pedido, DondeSeEncontro = "Adjunto" };
@@ -104,6 +155,20 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
             // NestoAPI#668: fechas fijadas UNA vez antes de los reintentos (la de la factura de Meta, sin FechaFactura aparte)
             FechasFacturaCompra fechas = FechasFacturaCompra.Calcular(pedido.Fecha, null);
 
+            // Documentos de proveedor en el blob (10/12/26): el PDF se sube ANTES de la transacción (ruta por contenido: si la transacción falla,
+            // el blob se queda sin fila y no estorba; al repetir se sube al mismo sitio). En la transacción solo van los metadatos.
+            EstadoTablaDocumentos estado;
+            using (var db = new NVEntities())
+            {
+                estado = RepositorioAdjuntosPedidosCompraSql.Estado(db);
+            }
+            ContenidoDocumentoPreparado preparado = await PreparadorContenidoDocumento.Preparar(estado, almacen, pedido.Empresa, plan.Fecha, pdf,
+                "application/pdf", nombrePdf).ConfigureAwait(false);
+            if (!preparado.Correcto)
+            {
+                throw new InvalidOperationException(preparado.Mensaje);
+            }
+
             CrearFacturaCmpResponse respuesta = await ContabilidadService.ReintentarSiDeadlock(() => creador.CrearUnaVez(request, fechas,
                 alEmpezar: async db =>
                 {
@@ -126,17 +191,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasMeta
                 },
                 antesDeConfirmar: (db, cabecera, factura) =>
                 {
-                    AdjuntoPedidoCompraDTO guardado = RepositorioAdjuntosPedidosCompraSql.Insertar(db, new AdjuntoPedidoCompraNuevo
-                    {
-                        Empresa = cabecera.Empresa,
-                        Pedido = cabecera.Número,
-                        Nombre = string.IsNullOrWhiteSpace(nombrePdf) ? plan.NumeroFacturaCompleto + ".pdf" : nombrePdf,
-                        TipoContenido = "application/pdf",
-                        Contenido = pdf,
-                        Origen = OrigenesAdjuntoPedidoCompra.FACTURA_META,
-                        NumeroFacturaProveedor = plan.NumeroFacturaCompleto,
-                        Usuario = usuario
-                    });
+                    FilaDocumentoProveedor guardado = RepositorioAdjuntosPedidosCompraSql.Insertar(db,
+                        DocumentoFacturaMeta.Nuevo(cabecera.Empresa, cabecera.Número, pedido.Proveedor, nombrePdf, plan, pdf, usuario, preparado,
+                            factura.Factura, factura.AsientoFactura));
                     adjunto = guardado.Id;
                     RepositorioAdjuntosPedidosCompraSql.ApuntarModificacion(db, ServicioFacturasMeta.TABLA_MODIFICACIONES,
                         $"Factura de Meta {plan.NumeroFacturaCompleto} ({plan.Importe:0.00} € del {plan.Fecha:dd/MM/yyyy})",

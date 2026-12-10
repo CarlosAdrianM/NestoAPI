@@ -1,4 +1,4 @@
-using FakeItEasy;
+﻿using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Controllers;
 using NestoAPI.Infraestructure.PedidosCompra;
@@ -536,105 +536,62 @@ El cliente tiene que liquidar el IVA en virtud del artículo 196 de la Directiva
             StringAssert.Contains(FacturasProveedorController.ValidarPdfs(grande, out _), "pesa demasiado");
         }
 
-        // ------------------------------------------------------------------ adjuntos de los pedidos de compra
-
-        private PedidosCompraAdjuntosController ControladorAdjuntos(IRepositorioAdjuntosPedidosCompra repo, ClaimsPrincipal usuario,
-            params (string Nombre, string Tipo, byte[] Contenido)[] ficheros)
+        [TestMethod]
+        public async Task Controlador_DeVerdadSinAlmacenamiento_503SinBlob()
         {
-            var c = new PedidosCompraAdjuntosController { Repositorio = repo, User = usuario, Configuration = new HttpConfiguration() };
-            if (ficheros.Length > 0)
-            {
-                var multipart = new MultipartFormDataContent();
-                foreach ((string nombre, string tipo, byte[] contenido) in ficheros)
-                {
-                    var parte = new ByteArrayContent(contenido);
-                    parte.Headers.ContentType = new MediaTypeHeaderValue(tipo);
-                    multipart.Add(parte, "fichero", nombre);
-                }
-                c.Request = new HttpRequestMessage(HttpMethod.Post, "http://localhost/api/PedidosCompra/1/221500/Adjuntos") { Content = multipart };
-            }
-            else
-            {
-                c.Request = new HttpRequestMessage();
-            }
-            return c;
-        }
+            A.CallTo(() => repositorio.MotivoSinAlmacenamiento()).Returns("No se pueden guardar documentos: falta crear el contenedor privado «documentos-proveedor».");
 
-        private static IRepositorioAdjuntosPedidosCompra RepoAdjuntos(bool tabla = true)
-        {
-            IRepositorioAdjuntosPedidosCompra repo = A.Fake<IRepositorioAdjuntosPedidosCompra>();
-            A.CallTo(() => repo.ExisteTabla()).Returns(tabla);
-            A.CallTo(() => repo.ExistePedido(A<string>._, A<int>._)).Returns(true);
-            A.CallTo(() => repo.Crear(A<AdjuntoPedidoCompraNuevo>._)).ReturnsLazily((AdjuntoPedidoCompraNuevo a) =>
-                new AdjuntoPedidoCompraDTO { Id = 1, Empresa = a.Empresa, Pedido = a.Pedido, Nombre = a.Nombre, TipoContenido = a.TipoContenido, Tamano = a.Contenido.Length, Origen = a.Origen });
-            return repo;
+            IHttpActionResult r = await Controlador(Usuario(Constantes.GruposSeguridad.ADMINISTRACION), ("f.pdf", "application/pdf", new byte[] { 1 })).PostMeta(false);
+
+            var error = (NegotiatedContentResult<ErrorFacturasMetaDTO>)r;
+            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+            Assert.AreEqual(PreparadorContenidoDocumento.CODIGO_SIN_BLOB, error.Content.Codigo);
+            A.CallTo(() => repositorio.Registrar(A<PedidoCompraDTO>._, A<PlanPedidoFacturaMetaDTO>._, A<string>._, A<byte[]>._, A<string>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
-        public void Adjuntos_ElListadoNoLlevaContenido()
+        public async Task Servicio_EnsayoSinAlmacenamiento_AvisaYNoRegistra()
         {
-            Assert.IsNull(typeof(AdjuntoPedidoCompraDTO).GetProperty("Contenido"));
-            string json = Newtonsoft.Json.JsonConvert.SerializeObject(new AdjuntoPedidoCompraDTO { Id = 1, Nombre = "f.pdf" });
-            Assert.IsFalse(json.Contains("\"Contenido\""));
+            A.CallTo(() => repositorio.MotivoSinAlmacenamiento()).Returns("Falta el contenedor.");
+
+            RespuestaFacturasMetaDTO r = await Servicio().Procesar(Pdfs(new byte[] { 1, 2, 3 }), ensayo: true, usuario: "Alfredo");
+
+            StringAssert.Contains(r.Aviso, "Falta el contenedor.");
+            A.CallTo(() => repositorio.Registrar(A<PedidoCompraDTO>._, A<PlanPedidoFacturaMetaDTO>._, A<string>._, A<byte[]>._, A<string>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
-        public async Task Adjuntos_SubirUnPdf_201ManualYConQuien()
+        public void DocumentoFacturaMeta_AmbitoAdministracion_FacturaAncladaPorProveedorYNumeroEntero_EnElBlob()
         {
-            IRepositorioAdjuntosPedidosCompra repo = RepoAdjuntos();
+            var plan = new PlanPedidoFacturaMetaDTO { NumeroFacturaCompleto = "FBADS-000-000000001", Fecha = new DateTime(2026, 12, 1) };
+            var preparado = new ContenidoDocumentoPreparado { Contenedor = "documentos-proveedor", RutaBlob = "1/2026/abc.pdf" };
 
-            IHttpActionResult r = await ControladorAdjuntos(repo, Usuario(), ("factura.pdf", "application/pdf", new byte[] { 1, 2 })).PostAdjuntos("1", 221500);
+            AdjuntoPedidoCompraNuevo d = DocumentoFacturaMeta.Nuevo("1", 221500, "9999", null, plan, new byte[] { 1 }, "yo", preparado, 98765, 4321);
 
-            Assert.AreEqual(HttpStatusCode.Created, ((NegotiatedContentResult<List<AdjuntoPedidoCompraDTO>>)r).StatusCode);
-            A.CallTo(() => repo.Crear(A<AdjuntoPedidoCompraNuevo>.That.Matches(a => a.Pedido == 221500 && a.Origen == OrigenesAdjuntoPedidoCompra.MANUAL
-                && a.TipoContenido == "application/pdf"))).MustHaveHappenedOnceExactly();
+            Assert.AreEqual(AmbitosDocumento.ADMINISTRACION, d.Ambito);
+            Assert.AreEqual(TiposDocumentoProveedor.FACTURA, d.Tipo);
+            Assert.AreEqual(OrigenesAdjuntoPedidoCompra.FACTURA_META, d.Origen);
+            Assert.AreEqual("9999", d.Proveedor);
+            Assert.AreEqual("FBADS-000-000000001", d.NumeroDocumentoProv);
+            Assert.AreEqual("FBADS-000-000000001", d.NumeroFacturaProveedor);
+            Assert.AreEqual("FBADS-000-000000001.pdf", d.Nombre);
+            Assert.AreEqual("98765", d.FacturaCmp);
+            Assert.AreEqual(4321, d.Asiento);
+            Assert.AreEqual("1/2026/abc.pdf", d.RutaBlob);
+            Assert.AreEqual("documentos-proveedor", d.Contenedor);
         }
 
         [TestMethod]
-        public async Task Adjuntos_TipoNoPermitido_415_YDemasiadoGrande_400()
+        public void DocumentoFacturaMeta_AntesDelScriptA_ALaColumna()
         {
-            IRepositorioAdjuntosPedidosCompra repo = RepoAdjuntos();
+            var plan = new PlanPedidoFacturaMetaDTO { NumeroFacturaCompleto = "FBADS-000-000000001", Fecha = new DateTime(2026, 12, 1) };
 
-            IHttpActionResult tipo = await ControladorAdjuntos(repo, Usuario(), ("hoja.xlsx", "application/vnd.ms-excel", new byte[] { 1 })).PostAdjuntos("1", 221500);
-            IHttpActionResult grande = await ControladorAdjuntos(repo, Usuario(), ("f.pdf", "application/pdf", new byte[10 * 1024 * 1024 + 1])).PostAdjuntos("1", 221500);
+            AdjuntoPedidoCompraNuevo d = DocumentoFacturaMeta.Nuevo("1", 221500, "9999", "f.pdf", plan, new byte[] { 1 }, "yo",
+                new ContenidoDocumentoPreparado { EnColumna = true }, 98765, 4321);
 
-            Assert.AreEqual(HttpStatusCode.UnsupportedMediaType, ((NegotiatedContentResult<HttpError>)tipo).StatusCode);
-            Assert.IsInstanceOfType(grande, typeof(BadRequestErrorMessageResult));
-            A.CallTo(() => repo.Crear(A<AdjuntoPedidoCompraNuevo>._)).MustNotHaveHappened();
-        }
-
-        [TestMethod]
-        public async Task Adjuntos_PedidoQueNoExiste_404()
-        {
-            IRepositorioAdjuntosPedidosCompra repo = RepoAdjuntos();
-            A.CallTo(() => repo.ExistePedido("1", 1)).Returns(false);
-
-            IHttpActionResult r = await ControladorAdjuntos(repo, Usuario(), ("f.pdf", "application/pdf", new byte[] { 1 })).PostAdjuntos("1", 1);
-
-            Assert.IsInstanceOfType(r, typeof(NotFoundResult));
-        }
-
-        [TestMethod]
-        public void Adjuntos_SinTabla_503()
-        {
-            IHttpActionResult r = ControladorAdjuntos(RepoAdjuntos(tabla: false), Usuario()).GetAdjuntos("1", 221500);
-
-            Assert.AreEqual("NegotiatedContentResult`1", r.GetType().Name);
-            Assert.AreEqual(HttpStatusCode.ServiceUnavailable, (HttpStatusCode)r.GetType().GetProperty("StatusCode").GetValue(r));
-        }
-
-        [TestMethod]
-        public void Adjuntos_BorrarSoloAdministracionComprasDireccionEInformatica()
-        {
-            IRepositorioAdjuntosPedidosCompra repo = RepoAdjuntos();
-            A.CallTo(() => repo.Borrar("1", 221500, 3, A<string>._)).Returns(new AdjuntoPedidoCompraDTO { Id = 3 });
-
-            IHttpActionResult sinPermiso = ControladorAdjuntos(repo, Usuario(Constantes.GruposSeguridad.VENDEDORES)).DeleteAdjunto("1", 221500, 3);
-            IHttpActionResult compras = ControladorAdjuntos(repo, Usuario(Constantes.GruposSeguridad.COMPRAS)).DeleteAdjunto("1", 221500, 3);
-
-            Assert.AreEqual(HttpStatusCode.Forbidden, ((NegotiatedContentResult<HttpError>)sinPermiso).StatusCode);
-            Assert.AreEqual(HttpStatusCode.NoContent, ((StatusCodeResult)compras).StatusCode);
-            A.CallTo(() => repo.Borrar("1", 221500, 3, "NUEVAVISION\\Alfredo")).MustHaveHappenedOnceExactly();
+            Assert.IsNull(d.RutaBlob);
+            Assert.IsNull(d.Contenedor);
+            Assert.AreEqual("f.pdf", d.Nombre);
         }
 
         [TestMethod]

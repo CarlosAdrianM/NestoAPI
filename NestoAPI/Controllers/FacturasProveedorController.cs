@@ -99,6 +99,12 @@ namespace NestoAPI.Controllers
                 {
                     return Content(HttpStatusCode.ServiceUnavailable, new ErrorFacturasMetaDTO { Codigo = "SIN_TABLA", Mensaje = ServicioFacturasMeta.MENSAJE_SIN_TABLA });
                 }
+                // Documentos de proveedor en el blob (10/12/26): con el script A el PDF va al blob; sin cadena o sin contenedor, 503 claro
+                string sinAlmacenamiento = await servicio.MotivoSinAlmacenamiento().ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(sinAlmacenamiento))
+                {
+                    return Content(HttpStatusCode.ServiceUnavailable, new ErrorFacturasMetaDTO { Codigo = PreparadorContenidoDocumento.CODIGO_SIN_BLOB, Mensaje = sinAlmacenamiento });
+                }
             }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, UsuarioAuditoriaHelper.DESCONOCIDO);
             RespuestaFacturasMetaDTO respuesta = await servicio.Procesar(pdfs, esEnsayo, usuario).ConfigureAwait(false);

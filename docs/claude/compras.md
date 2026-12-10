@@ -575,9 +575,9 @@ IE9692928F, cliente A78368255 (con o sin ES), sin IVA repercutido, con la menci�
 literal de un PDF de Meta: el primer ensayo con PDF reales es la prueba de verdad.
 
 **Adjuntos de los pedidos de compra** (cualquier proveedor; tabla `dbo.PedidosCompraAdjuntos` fuera del EDMX,
-`Scripts/PedidosCompraAdjuntos_FacturasMeta.sql`, sin lanzar; sin ella, 503 SIN_TABLA): `GET api/PedidosCompra/{empresa}/{pedido}/Adjuntos`
+`Scripts/PedidosCompraAdjuntos_FacturasMeta.sql`, ya lanzado; sin ella, 503 SIN_TABLA; desde el 10/12/26 son los documentos de proveedor de la sección siguiente: ámbitos, blob y borrado lógico): `GET api/PedidosCompra/{empresa}/{pedido}/Adjuntos`
 (sin contenido), `GET …/Adjuntos/{id}` (descarga), `POST …/Adjuntos` (PDF o imagen, 10 MB, las reglas de los adjuntos de novedades; 404
-si el pedido no existe), `DELETE …/Adjuntos/{id}` (Administración, Compras, Dirección e Informática; rastro en Modificaciones, Tabla
+si el pedido no existe), `DELETE …/Adjuntos/{id}` (desde el 10/12/26, borrado lógico con motivo; rastro en Modificaciones, Tabla
 «PedidoCompraAdjunto»). Todos con [Authorize] y cerrados a los clientes de la tienda.
 
 **El pago, para el cuadre de banco**: `GET api/Bancos/PagoMetaPendiente?importe=&fecha=` (solo lectura, una consulta): la cartera
@@ -585,3 +585,87 @@ pendiente (ExtractoProveedor TipoApunte 2) del 1252 con ese importe exacto (con 
 todas en Candidatas con `Dudoso` si hay varias igual de cercanas; con su NºOrden. Lado de Nesto: sin hacer.
 
 Medición nocturna «u» y «u1».
+
+## Documentos de proveedor en el blob, corte 1 (Carlos 10/12/26)
+
+**Qué cambia.** `dbo.PedidosCompraAdjuntos` (que se queda con su nombre: hay código y filas) pasa a ser LA TABLA DE DOCUMENTOS DE
+PROVEEDOR. El documento es la factura del proveedor (o rectificativa, albarán, otro), anclado por **Empresa + Proveedor +
+NumeroDocumentoProv** (el número ENTERO del proveedor, nvarchar(50)); encima, enlaces opcionales a Pedido (ya NULL-able: una factura de
+acreedor sin pedido también cabe), FacturaCmp y Asiento. Los PDF **no van en la base de datos**: van al blob, contenedor PRIVADO
+`documentos-proveedor` de la cuenta de siempre (cadena `Almacen:FotosBultosConexion`), ruta por contenido `{empresa}/{yyyy}/{huella}.{ext}`
+(sin datos del proveedor). La tabla se queda con los metadatos. El blob se sube ANTES de la transacción (en ella solo van los metadatos;
+si la transacción falla, el blob se queda sin fila y no estorba: al repetir se sube al mismo sitio) y nunca en ensayo. Descarga SIEMPRE
+por la API con permisos: nunca un enlace firmado hacia fuera. La API nunca borra un blob ni una fila.
+
+**Quién ve cada documento: su ÁMBITO** (texto libre, sin CHECK; `ReglaAmbitoDocumento`, pura):
+- Administración, Dirección e Informática ven TODOS los ámbitos, siempre. Compras ve «Compras». Almacén y Vendedores, ninguno (un
+  parámetro que los nombre como GRUPO no les da nada; un usuario suyo nombrado por su login, sí). Clientes de la tienda: 403
+  (`[CerradoAClientesTienda]`).
+- Lo demás, por parámetro: ParametrosUsuario empresa 1, usuario «(defecto)», clave **`Compras.Documentos.Ambito.{Ambito}`** (p. ej.
+  `Compras.Documentos.Ambito.Profesores`), valor = lista de grupos o usuarios separados por comas o punto y coma, con o sin dominio. Añade
+  lectores a los de las reglas fijas. Un ámbito sin fila lo ven solo los tres de siempre (y Compras, si es «Compras»). Un ámbito nuevo con
+  fila (p. ej. `Compras.Documentos.Ambito.Acreedores`) aparece solo en la lista de ámbitos sin tocar código. Caché de 5 minutos
+  (`LectorAmbitosDocumentosSql`). Ninguna fila se crea por script: «Profesores» empieza vacío (solo los tres).
+- Ámbitos de partida: «Compras» (lo que llega a compras@ o sube Compras), «Administracion» (acreedores, lo que sube Administración y las
+  facturas de Meta; las filas que ya había pasan aquí) y «Profesores» (las facturas de los profesores de los cursos).
+- Al subir a mano, el ámbito por defecto: Administración → «Administracion», Compras → «Compras», el resto el primero que vea (Dirección e
+  Informática: «Compras»). Solo se puede elegir uno que se vea (403). Comparación sin tildes ni mayúsculas («Administración» = «Administracion»).
+- El listado de un pedido devuelve solo lo que el usuario ve, sin decir que hay más. 403 solo si no ve ningún ámbito. Un documento que no
+  ve, al descargarlo o quitarlo: 404, como si no existiera.
+- **Quitar = borrado LÓGICO** (son facturas con obligación de conservación): `Borrado`, `BorradoPor`, `FechaBorrado`, `MotivoBorrado`
+  (obligatorio) y rastro en Modificaciones (Tabla «PedidoCompraAdjunto»). Pueden quitar quien ve el ámbito y es Administración, Dirección o
+  Informática; Compras, solo lo que subió él (interpretación de «solo las suyas»: Usuario de la fila = su login). Quien solo ve por
+  parámetro, no quita. El script quita además el DELETE a la cuenta de la API.
+
+**Endpoints** (todos con `[Authorize]` y `[CerradoAClientesTienda]`; `PedidosCompraAdjuntosController` → `ServicioDocumentosProveedor`):
+- `GET api/PedidosCompra/Adjuntos/PuedeGestionar` → `{ PuedeVer, Ambitos[], AmbitoPorDefecto, PuedeSubir, PuedeQuitar, Estado }` (Nesto
+  enseña la sección solo con PuedeVer).
+- `GET api/PedidosCompra/{empresa}/{pedido}/Adjuntos` → la misma forma de antes más, aditivos, `Ambito`, `Proveedor`,
+  `NumeroDocumentoProv`, `Tipo`, `FacturaCmp`, `Asiento`, `PuedeQuitar` (`Pedido` pasa a admitir null). Nunca el contenido ni la ruta.
+- `GET …/Adjuntos/{id}` → el fichero (de la columna o del blob), `Cache-Control: private, no-store`.
+- `POST …/Adjuntos` multipart: «fichero» (PDF o imagen, 10 MB, las reglas de Novedades) y opcionales «ambito», «numeroDocumentoProv»
+  (hasta 50) y «tipo» (Factura, Rectificativa, Albaran, Otro; texto libre). 201. El Proveedor sale del pedido.
+- `DELETE …/Adjuntos/{id}?motivo=` → 204 (borrado lógico); 400 sin motivo.
+- `GET api/Proveedores/{empresa}/{proveedor}/Documentos?numero=` → por la clave de anclaje (número opcional), solo lo que ve; y
+  `GET api/Proveedores/{empresa}/{proveedor}/Documentos/{id}` (la descarga, aunque no tenga pedido). Solo con el script A (antes, 503 SIN_SCRIPT).
+- `POST api/PedidosCompra/Adjuntos/Migrar?aplicar=false&maximo=25` (Dirección e Informática; fuera de horario), calcado del de las capturas
+  de Novedades: sin aplicar solo mira (pendientes, contenedor); con aplicar, de uno en uno: comprueba la huella, sube, vuelve a bajar,
+  compara byte a byte y solo entonces, con UPDLOCK/HOLDLOCK y la misma huella, fija Contenedor/RutaBlob y vacía Contenido. Idempotente;
+  hasta 200 por pasada. Al llegar a 0 lo dice.
+
+**Antes y después de cada script** (detectado con OBJECT_ID y COL_LENGTH, caché de 5 minutos; `EstadoTablaDocumentos`):
+- *Sin tabla*: 503 SIN_TABLA (como antes).
+- *Original* (antes del script A): como hoy, el PDF en la columna; todas las filas cuentan como «Administracion»; subir a mano solo en ese
+  ámbito (otro: 503 SIN_SCRIPT, para que no quede un documento que su dueño no vea); quitar y buscar por proveedor, 503 SIN_SCRIPT (nunca
+  se borra). Meta registra como siempre.
+- *ConBlob* (después del A): lo nuevo al blob; sin cadena o sin contenedor, las subidas y el registro de Meta dan 503 SIN_BLOB (el ensayo
+  de Meta lo avisa) y lo que siga en la columna se descarga igual.
+- *SinContenido* (después del B): igual, sin la columna.
+
+**Meta** (`RepositorioFacturasMetaSql.Registrar`): sube el PDF antes de `CreadorFacturaCompra.CrearUnaVez` y graba el documento con ámbito
+«Administracion», tipo Factura, Proveedor, NumeroDocumentoProv = el número entero FBADS-…, FacturaCmp y Asiento de la factura creada
+(`DocumentoFacturaMeta.Nuevo`, puro). «Sin repetir» busca también por NumeroDocumentoProv (y sigue contando los quitados: la factura sigue
+registrada).
+
+**Núcleo de blob** `Infraestructure/AlmacenBlob/AlmacenBlobAzure.cs` (`IAlmacenBlob`: Subir, Descargar, ExisteContenedor; SIN Borrar;
+firmas SAS de 5 minutos a mano con `SasBlobAzure`, recuerda el contenedor ya visto). `IAlmacenDocumentosProveedor` /
+`AlmacenDocumentosProveedorAzure` encima. Los otros cuatro almacenes (fotos de bultos, capturas y vídeos de Novedades, firmas de
+entrega) NO se han migrado al núcleo todavía. `PreparadorContenidoDocumento` es el punto común del manual y de Meta: decide columna o blob
+y sube.
+
+**Pasos de Carlos, en este orden:**
+1. Publicar la API (funciona igual que hoy hasta el script A).
+2. Crear en la cuenta de almacenamiento el contenedor **privado** `documentos-proveedor`.
+3. Lanzar `Scripts/DocumentosProveedor_Blob.sql` (script A, sa en NV; idempotente, marca la columna RutaBlob): columnas nuevas, Contenido
+   y Pedido NULL-able, CHECK Contenido o RutaBlob, CHECK borrado con motivo, índices (Empresa, Proveedor, NumeroDocumentoProv) y Huella,
+   GRANT UPDATE y REVOKE DELETE, y rellena Proveedor (desde su pedido), NumeroDocumentoProv (desde NumeroFacturaProveedor), Tipo y
+   FacturaCmp de las de Meta. Las filas existentes quedan en «Administracion».
+4. `POST api/PedidosCompra/Adjuntos/Migrar` sin aplicar: comprobar Estado «ConBlob», contenedor y cuántos quedan.
+5. `POST api/PedidosCompra/Adjuntos/Migrar?aplicar=true` hasta «quedan 0».
+6. Lanzar `Scripts/DocumentosProveedor_QuitarContenido.sql` (script B): si queda alguna fila con contenido lo dice y no hace nada; si no,
+   quita la columna Contenido (y su CHECK) y pone CHECK RutaBlob IS NOT NULL.
+7. Si se quiere dar «Profesores» a alguien: fila `Compras.Documentos.Ambito.Profesores` en ParametrosUsuario «(defecto)» con su login o
+   su grupo (caché de 5 minutos).
+
+Nesto: sección «Adjuntos» en el detalle del pedido de compra (ver el commit de Nesto del 10/12/26). Medición nocturna «x» y «x1».
+Tests: `DocumentosProveedorTests` y los de Meta en `FacturasMetaTests`.
