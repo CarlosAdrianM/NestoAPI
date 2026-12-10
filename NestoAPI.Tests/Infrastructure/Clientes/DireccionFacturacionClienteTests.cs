@@ -162,12 +162,13 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
         }
 
         [TestMethod]
-        public void Regla_NifDistintoOVacio_AvisaSinBloquear()
+        public void Regla_NifDistintoBloqueaYVacioAvisa()
         {
             var distinto = new List<FichaDireccionFacturacion> { Ficha("0", principal: true, nif: "B12345678"), Ficha("1", nif: "b-87654321") };
             DecisionDireccionFacturacion d = ReglaDireccionFacturacion.Decidir(distinto, "99001", "1");
-            Assert.AreEqual(200, d.Estado);
-            StringAssert.Contains(d.Avisos.Single(), "B87654321");
+            Assert.AreEqual(400, d.Estado, "Carlos 10/12/26: todos los contactos llevan el mismo NIF; distinto no se cambia");
+            StringAssert.Contains(d.Motivo, "B87654321");
+            StringAssert.Contains(d.Motivo, "mismo NIF");
 
             var vacio = new List<FichaDireccionFacturacion> { Ficha("0", principal: true), Ficha("1", nif: " ") };
             StringAssert.Contains(ReglaDireccionFacturacion.Decidir(vacio, "99001", "1").Avisos.Single(), "no tiene NIF");

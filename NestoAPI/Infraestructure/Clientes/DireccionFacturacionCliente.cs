@@ -160,8 +160,9 @@ namespace NestoAPI.Infraestructure.Clientes
             }
             else if (nifHoy != null && nifHoy != nifNuevo)
             {
-                decision.Avisos.Add($"El NIF del contacto {elegido} ({nifNuevo}) no es el de la dirección de facturación de hoy ({nifHoy}): " +
-                    "las facturas nuevas saldrán con el del contacto " + elegido + ".");
+                // Carlos 10/12/26: todos los contactos de un cliente llevan el mismo NIF; si no, es un dato roto y no se cambia
+                return Error(400, $"El NIF del contacto {elegido} ({nifNuevo}) no es el de la dirección de facturación de hoy ({nifHoy}). " +
+                    "Todos los contactos de un cliente deben tener el mismo NIF: corrija la ficha antes de cambiar la dirección de facturación.");
             }
             return decision;
         }
