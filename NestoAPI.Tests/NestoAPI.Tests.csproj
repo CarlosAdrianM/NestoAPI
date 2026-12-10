@@ -276,6 +276,7 @@
     <Compile Include="Infrastructure\Calidad\EnvioEncuestasTests.cs" />
     <Compile Include="Infrastructure\Club\ClubTests.cs" />
     <Compile Include="Infrastructure\Club\MiClubTests.cs" />
+    <Compile Include="Infrastructure\Club\BeneficiosClubTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturasMetaTests.cs" />
     <Compile Include="Infrastructure\Calidad\ServicioEncuestasTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaMedianaRestoTests.cs" />

@@ -189,6 +189,23 @@ namespace NestoAPI.Infraestructure.Club
             return e.TitularDeFicha.TryGetValue(ficha, out string titular) ? titular : ficha;
         }
 
+        /// <summary>
+        /// La titular de una ficha según la caché del club (la última foto; si no sale, la propia ficha). Sin mirar si el club está en vigor:
+        /// para buscar en el registro de beneficios. Nunca lanza.
+        /// </summary>
+        public string TitularDe(string empresa, string cliente)
+        {
+            try
+            {
+                return Titular(Estado(Empresa(empresa)), cliente);
+            }
+            catch (Exception ex)
+            {
+                Registrar("No se ha podido leer la titular de una ficha (se usa la propia ficha)", ex);
+                return cliente?.Trim();
+            }
+        }
+
         public NivelVigenteClub NivelVigente(string empresa, string cliente)
         {
             try

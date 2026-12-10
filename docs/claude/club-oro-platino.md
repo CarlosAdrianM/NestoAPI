@@ -228,6 +228,63 @@ Código en `Infraestructure/Club/MiClub.cs`; tests en `NestoAPI.Tests/Infrastruc
   - Préstamo de aparatos (3 aparatos de Alberto): hoy es una nota de entrega de texto («PRESTAMO HIDRA 7») sin cliente-aparato-días ni valor;
     haría falta el préstamo con aparato, cliente, fechas y la cuota de alquiler de referencia por día o mes.
 
+## Registro único de beneficios: lo que damos y si merece la pena (NestoAPI#918, 10/12/26)
+Decisión de Carlos: «Necesitamos registrar todos los beneficios que pongamos en el club. Si no sabemos lo que damos, no sabemos si merece la
+pena darlo.» Código en `Infraestructure/Club/BeneficiosClub.cs`; tests en `NestoAPI.Tests/Infrastructure/Club/BeneficiosClubTests.cs`.
+- **Tabla** `dbo.ClubBeneficios` (fuera del EDMX; `Scripts/Issue918_ClubBeneficios.sql`, SIN LANZAR, después de `Issue918_ClubOroPlatino.sql`;
+  marca de «ya aplicado» = la columna `ReferenciaUnica`; GRANT SELECT, INSERT, UPDATE, sin DELETE): Id, Empresa, Cliente (ficha), Titular, Nivel
+  (el vigente al apuntar, TEXTO LIBRE sin CHECK), Clave (sin CHECK), Fecha, Importe (lo que se ahorra la clienta, euros SIN IVA; NULL = sin valor
+  en euros), Coste (para la empresa si es distinto y se conoce; NUNCA hacia la app ni hacia los vendedores), Detalle (para la clienta),
+  Origen (Automatico/Manual), Referencia, ReferenciaUnica, Pedido, Usuario, Creado, Anulado + MotivoAnulacion, AnuladoPor, AnuladoEl.
+- **Vale para cualquier nivel o beneficio futuro sin tocar el esquema** (Carlos, 10/12/26): ni CHECK, ni columnas, ni índices, ni lógica por
+  nivel o por clave; el catálogo vive en código (`ClavesBeneficioClub`) y se amplía sin script; «Mi club» y el resumen agrupan por lo que haya
+  en los datos y lo desconocido sale con su propio nombre (test con un nivel «Plata» inventado).
+- **Idempotencia sin índice filtrado**: `ReferenciaUnica` = la referencia o «#guid»; índice ÚNICO Empresa + Clave + ReferenciaUnica. Anular
+  pone «…#A{Id}»: la referencia queda libre para volver a apuntarla.
+- **EL punto de apunte** `RegistroBeneficiosClub.Apuntar(ApunteBeneficioClub)` (en el acto, devuelve Id/YaEstaba/SinTabla) y
+  `ApuntarEnSegundoPlano` (para los enganches: no retrasa a quien llama). Nunca lanza (ELMAH y sigue), no se alista en la transacción de quien
+  llama, clave fuera del catálogo o datos incompletos = no apunta y ELMAH; sin la tabla no hace nada (ELMAH una sola vez). Un enganche nuevo
+  pasa `Nivel = ReglaNivelClubTienda.Texto(nivelVigente.Nivel)`, `Titular = nivelVigente.Titular` y una `Referencia` estable.
+- **Catálogo** (claves que la app conoce para el icono: Portes, Moodle, DescuentoCursos, Eventos; las demás, el genérico):
+
+| Clave | Beneficio | Dónde se concede hoy en el código | Cómo queda registrado | Qué falta |
+|---|---|---|---|---|
+| `Portes` | Portes condonados (Platino 100 %, Oro 50 %) | Tienda online: el importador de Nesto (`ReglaOfertasYClubTienda`), no la API. Pedidos de vendedor: en ningún sitio (corte 2 sin hacer) | Tienda: AUTOMÁTICO por sus líneas «GASTOS DE TRANSPORTE - CLUB …» (no se copian a la tabla). Vendedor: a mano con `Pedido` | El corte 2 (`ReglaBasePortes`) debe llamar a `ApuntarEnSegundoPlano` con `Pedido` y `Referencia` «Pedido N» si su línea no lleva el texto del club |
+| `Moodle` | Cursos online gratis (2 Platino / 1 Oro al año) | En ningún sitio | A mano (Importe = tarifa del curso sin IVA) | El mecanismo que da el curso (inscripción en Moodle) y su enganche |
+| `DescuentoCursos` | 10 % Platino / 5 % Oro en cursos | En ningún sitio | A mano (Importe = descuento en euros) | El corte 6: aplicar el descuento con su propio origen y apuntarlo con la línea como referencia |
+| `ReservaCursos` | Platino reserva sin adelantar la señal | En ningún sitio | A mano (sin importe) | El corte 6 y su enganche (referencia = inscripción) |
+| `Eventos` | Plaza reservada 72 h Platino / 48 h Oro | En ningún sitio | A mano (sin importe) | El corte 5: guardar que la inscripción entró en el periodo reservado y apuntarlo |
+| `PrestamoAparato` | Préstamo de los 3 aparatos de Alberto | Nota de entrega de texto («PRESTAMO HIDRA 7»), sin cliente-aparato-días | A mano (Importe = cuota de alquiler de referencia de esos días) | El préstamo como dato (aparato, cliente, fechas, cuota) y su enganche |
+| `ContenidoRedes` | Zip mensual para redes (aplazado a febrero) | No existe | A mano | El corte 9 |
+
+  Fuera del catálogo (no son beneficios que se «disfruten» uno a uno): «centro de referencia» y la insignia; los protocolos privados se
+  descartaron el 09/12. **Hoy ningún beneficio se concede en código de la API**: no hay enganche automático que conectar; todo lo nuevo, a mano.
+- **Endpoints** (`ClubController`, clientes de la tienda 403 en todos):
+  - `POST api/Club/Beneficios?ensayo=true` {Empresa, Cliente, Clave, Fecha?, Importe?, Coste?, Detalle, Referencia?, Pedido?} →
+    `ResultadoBeneficioClubDTO` {Ensayo, Hecho, YaRegistrado, Codigo, Mensaje, Avisos, Beneficio}. Dirección, Informática y quienes aprueban
+    (`Club.Aprobadores…`). `ReglaBeneficioClub`: cliente, clave del catálogo, detalle (≤ 200), importe y coste ≥ 0, referencia ≤ 50, fecha no
+    futura (por defecto hoy) → 400; club apagado o «no se sabe» → 409 `CLUB_NO_VIGENTE`; no socia (por `LeerClientaMiClub` = EL punto de
+    consulta) → 409 `NO_ES_SOCIA`; fecha antes de `Club.FechaVigor` o del `Desde` de su nivel actual → 400. Avisos (no impiden): en pausa por
+    impago, sin importe, portes de la tienda. Misma clave y referencia → 200 con `YaRegistrado` (también en el ensayo). 503 sin tabla.
+  - `DELETE api/Club/Beneficios/{id}?motivo=` → anula (no borra); 400 sin motivo, 404, 409 `YA_ANULADO`.
+  - `GET api/Club/Beneficios?cliente=&desde=&hasta=&incluirAnulados=false` (los mismos) → `ListadoBeneficiosClubDTO`: por defecto el año en
+    curso (`hasta` incluido), la ficha y su titular, hasta 1.000; `Coste` solo para Dirección e Informática.
+  - `GET api/Club/Beneficios/Resumen?desde=&hasta=` (solo Dirección e Informática) → `ResumenBeneficiosClubDTO` {Niveles [Nivel, Miembros de
+    hoy, SociasConBeneficio, Importe, Coste, ImportePorMiembro, ImportePorSociaConBeneficio, ComprasUltimos12MesesFoto, PorcentajeSobreCompras,
+    Beneficios [Clave, Nombre, Socias, Veces, Importe, VecesSinImporte, Coste, VecesConCoste, Fuente]], Total, Notas}. Dos consultas: el
+    registro agrupado por titular, nivel y clave, y los portes de la tienda de las fichas de los miembros de HOY (por trozos de 500, con su nivel
+    de hoy; los de quien ya no es miembro no salen). Las compras son las de 12 meses de la ÚLTIMA FOTO, no la venta del periodo: no hay forma
+    barata de sacarla.
+- **«Mi club»**: `BeneficiosRegistradosClub` (UNA consulta, `SQL_MI_CLUB`, compartida en el cálculo por `ContextoBeneficiosClub.Compartido`)
+  devuelve un beneficio por clave de los datos (no anulados, del año, de todas las fichas como ficha o titular), con su texto de usted
+  (`TextosBeneficiosClub`): «Ha hecho sin coste cursos online valorados en X €», «Se ha ahorrado X € en el alquiler de aparatos», «Ha tenido
+  descuentos en cursos por X €», «Ha tenido plaza reservada en N eventos…» (sin importe: sale sin sumar). Portes: `BeneficioPortesClub` suma
+  líneas + lo apuntado con clave Portes en UN solo beneficio; el SQL descarta los portes apuntados de un pedido que ya lleva la línea del club
+  (sin contar dos veces). Si el registro falla, Portes sigue con las líneas y el fallo va a ELMAH. El contrato con la app NO cambia. Tras
+  apuntar o anular, `ServicioMiClub.Invalidar()`.
+- Medición nocturna «w» (Mi club) y «w1» (resumen).
+- No verificado: las consultas contra la BD real (ni la tabla existe); ver en la medición nocturna tras lanzar el script.
+
 ## Pendiente (otros cortes)
 2 portes (línea de condonación en `ReglaBasePortes` con `NivelVigente(...).ConBeneficios`), 3 Nesto (ficha y pantalla de aprobación), 5
 eventos, 6 cursos, 7 TNV, 8 indicadores, 9 febrero. Todos deben preguntar SOLO a `IServicioClub.NivelVigente`.

@@ -857,6 +857,41 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // w. Registro de beneficios del club (NestoAPI#918, 10/12/26): lo que lee «Mi club» de dbo.ClubBeneficios (una consulta por clienta)
+            // y, w1, el resumen para Dirección (registro agrupado + portes de la tienda de las fichas de los miembros). Solo lectura.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "w. Club Oro y Platino: beneficios apuntados de una clienta en el año (Mi club de la app)",
+                Camino = "RepositorioBeneficiosClubSql.LeerMiClub (GET api/Club/MiClub)",
+                Ejecutar = () =>
+                {
+                    Club.RepositorioBeneficiosClubSql registro = Club.RepositorioBeneficiosClubSql.DesdeConfiguracion();
+                    if (registro == null || !registro.ExisteTabla())
+                    {
+                        return Task.FromResult(new MedidaConsulta { Filas = 0, Detalle = "Sin la tabla dbo.ClubBeneficios (Scripts/Issue918_ClubBeneficios.sql)." });
+                    }
+                    Club.RepositorioClubSql repo = Club.RepositorioClubSql.DesdeConfiguracion();
+                    Club.FotoClub foto = repo.ExistenTablas() ? repo.LeerUltimaFoto(Constantes.Empresas.EMPRESA_POR_DEFECTO) : null;
+                    List<string> fichas = foto?.Filas.OrderByDescending(f => f.Fichas.Count).Select(f => f.Fichas).FirstOrDefault()
+                        ?? new List<string> { Constantes.ClientesEspeciales.EL_EDEN };
+                    List<Club.AgregadoBeneficioClub> filas = registro.LeerMiClub(Constantes.Empresas.EMPRESA_POR_DEFECTO, fichas, new DateTime(hoy.Year, 1, 1), hoy.AddDays(1));
+                    return Task.FromResult(new MedidaConsulta { Filas = filas.Count, Detalle = $"Fichas {string.Join(", ", fichas)}: {filas.Count} clave(s)." });
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "w1. Club Oro y Platino: resumen de beneficios del año (registro + portes de la tienda de los miembros)",
+                Camino = "ServicioBeneficiosClub.Resumen (GET api/Club/Beneficios/Resumen)",
+                Ejecutar = () =>
+                {
+                    Club.ResumenBeneficiosClubDTO resumen = new Club.ServicioBeneficiosClub(new Club.ServicioClub())
+                        .Resumen(Constantes.Empresas.EMPRESA_POR_DEFECTO, new DateTime(hoy.Year, 1, 1), hoy);
+                    return Task.FromResult(resumen == null
+                        ? new MedidaConsulta { Filas = 0, Detalle = "Sin la tabla dbo.ClubBeneficios (Scripts/Issue918_ClubBeneficios.sql)." }
+                        : new MedidaConsulta { Filas = resumen.Niveles.Count, Detalle = $"{resumen.Niveles.Count} nivel(es), {resumen.Total?.Importe ?? 0m} €." });
+                }
+            });
+
             return lista;
         }
 

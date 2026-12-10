@@ -53,6 +53,7 @@ namespace NestoAPI.Controllers
         private readonly NVEntities db;
         private readonly Func<ILectorNifsClub> lectorNifs;
         private readonly Func<ServicioMiClub> miClub;
+        private readonly Func<ServicioBeneficiosClub> beneficios;
 
         public ClubController()
         {
@@ -66,13 +67,15 @@ namespace NestoAPI.Controllers
             ahoraMadrid = ServicioClub.AhoraMadrid;
             avisos = () => AvisosClubJobsService.DeProduccion(db);
             lectorNifs = () => LectorNifsClubSql.DesdeConfiguracion();
+            beneficios = () => new ServicioBeneficiosClub(servicio);
         }
 
         internal ClubController(ServicioClub servicio, IServicioVendedoresVisibles visibles, IServicioVendedores vendedores,
             IProgramadorClub programador = null, Func<DateTime> ahoraMadrid = null, Func<ServicioAvisosClub> avisos = null,
-            Func<ILectorNifsClub> lectorNifs = null, Func<ServicioMiClub> miClub = null)
+            Func<ILectorNifsClub> lectorNifs = null, Func<ServicioMiClub> miClub = null, Func<ServicioBeneficiosClub> beneficios = null)
         {
             this.miClub = miClub;
+            this.beneficios = beneficios ?? (() => new ServicioBeneficiosClub(servicio));
             this.avisos = avisos;
             this.lectorNifs = lectorNifs;
             this.servicio = servicio;
@@ -388,6 +391,118 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
             }
             return Ok(avisos().Calcular(Empresa(empresa)));
+        }
+
+        // ------------------------------------------------------------------------------------------------ registro de beneficios (10/12/26)
+
+        public const string MENSAJE_SIN_PERMISO_BENEFICIOS = "Solo Dirección, Informática y quienes aprueban el club pueden apuntar o consultar beneficios del club.";
+        public const string MENSAJE_SIN_TABLA_BENEFICIOS = "Falta la tabla de beneficios del club (Scripts/Issue918_ClubBeneficios.sql).";
+
+        /// <summary>Apuntan, anulan y consultan: Dirección, Informática y quienes aprueban (Club.AprobadoresCalle / Club.AprobadoresTelefono).</summary>
+        private bool GestionaBeneficios(string empresa) => ClienteDelToken == null && VeTodo(empresa);
+
+        /// <summary>El coste para la empresa: solo Dirección e Informática (nunca vendedores ni la app).</summary>
+        private bool VeCoste => ClienteDelToken == null && ReglaPermisosClub.EsGestor(User);
+
+        // POST api/Club/Beneficios?ensayo=true   { "Cliente": "12345", "Clave": "PrestamoAparato", "Fecha": "2027-03-03", "Importe": 120, "Detalle": "…", "Referencia": "…" }
+        /// <summary>
+        /// Apunta a mano un beneficio dado fuera del sistema (préstamo de un aparato, curso de Moodle…). Ensayo por defecto. Valida que la ficha
+        /// es socia vigente por EL punto de consulta del club, la clave del catálogo, importe ≥ 0, detalle obligatorio y la fecha. Con la misma
+        /// clave y referencia no se duplica (YaRegistrado). 400, 403, 409 (CLUB_NO_VIGENTE, NO_ES_SOCIA), 503 sin tabla.
+        /// </summary>
+        [HttpPost]
+        [Route("api/Club/Beneficios")]
+        [ResponseType(typeof(ResultadoBeneficioClubDTO))]
+        public IHttpActionResult PostBeneficio([FromBody] PeticionBeneficioClubDTO peticion, bool ensayo = true)
+        {
+            string empresa = Empresa(peticion?.Empresa);
+            if (!GestionaBeneficios(empresa))
+            {
+                return Content(HttpStatusCode.Forbidden, ClienteDelToken != null ? MENSAJE_CLIENTE_TIENDA : MENSAJE_SIN_PERMISO_BENEFICIOS);
+            }
+            ResultadoBeneficioClubDTO r = beneficios().Apuntar(peticion, Usuario, ensayo, VeCoste);
+            return Content((HttpStatusCode)r.Http, r);
+        }
+
+        // DELETE api/Club/Beneficios/15?motivo=Apuntado%20dos%20veces
+        /// <summary>Anula (no borra) un beneficio con motivo: deja de contar en «Mi club» y en el resumen y su referencia queda libre.</summary>
+        [HttpDelete]
+        [Route("api/Club/Beneficios/{id:int}")]
+        [ResponseType(typeof(ResultadoBeneficioClubDTO))]
+        public IHttpActionResult DeleteBeneficio(int id, string motivo = null, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (!GestionaBeneficios(Empresa(empresa)))
+            {
+                return Content(HttpStatusCode.Forbidden, ClienteDelToken != null ? MENSAJE_CLIENTE_TIENDA : MENSAJE_SIN_PERMISO_BENEFICIOS);
+            }
+            ResultadoBeneficioClubDTO r = beneficios().Anular(id, motivo, Usuario, VeCoste);
+            return Content((HttpStatusCode)r.Http, r);
+        }
+
+        // GET api/Club/Beneficios?cliente=12345&desde=2027-01-01&hasta=2027-03-31&incluirAnulados=false
+        /// <summary>Lo apuntado (por defecto, el año en curso; <paramref name="hasta"/> incluido), de lo más reciente a lo más antiguo, hasta 1.000.</summary>
+        [HttpGet]
+        [Route("api/Club/Beneficios")]
+        [ResponseType(typeof(ListadoBeneficiosClubDTO))]
+        public IHttpActionResult GetBeneficios(string cliente = null, DateTime? desde = null, DateTime? hasta = null, bool incluirAnulados = false,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            empresa = Empresa(empresa);
+            if (!GestionaBeneficios(empresa))
+            {
+                return Content(HttpStatusCode.Forbidden, ClienteDelToken != null ? MENSAJE_CLIENTE_TIENDA : MENSAJE_SIN_PERMISO_BENEFICIOS);
+            }
+            if (desde.HasValue && hasta.HasValue && hasta.Value.Date < desde.Value.Date)
+            {
+                return BadRequest("La fecha «hasta» no puede ser anterior a «desde».");
+            }
+            ListadoBeneficiosClubDTO listado;
+            try
+            {
+                listado = beneficios().Listar(empresa, cliente, desde, hasta, incluirAnulados, VeCoste);
+            }
+            catch (Exception ex)
+            {
+                Infraestructure.ElmahHelper.Log(new Exception($"{ServicioClub.PREFIJO} No se han podido leer los beneficios: {ex.Message}", ex));
+                return Content(HttpStatusCode.ServiceUnavailable, "No se han podido leer los beneficios del club. Inténtelo de nuevo en unos minutos.");
+            }
+            return listado == null ? Content(HttpStatusCode.ServiceUnavailable, MENSAJE_SIN_TABLA_BENEFICIOS) : (IHttpActionResult)Ok(listado);
+        }
+
+        // GET api/Club/Beneficios/Resumen?desde=2027-01-01&hasta=2027-12-31
+        /// <summary>
+        /// Para decidir si merece la pena (solo Dirección e Informática): por nivel y por beneficio, tal como estén en los datos, socias que lo
+        /// han usado, veces, importe y coste conocido; total por nivel, por miembro y por socia con beneficio, y las compras de 12 meses de la
+        /// última foto para comparar. Dos consultas ligeras (registro agrupado y portes de la tienda de las fichas de los miembros).
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/Beneficios/Resumen")]
+        [ResponseType(typeof(ResumenBeneficiosClubDTO))]
+        public IHttpActionResult GetResumenBeneficios(DateTime? desde = null, DateTime? hasta = null, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (ClienteDelToken != null)
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
+            }
+            if (!ReglaPermisosClub.EsGestor(User))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
+            }
+            if (desde.HasValue && hasta.HasValue && hasta.Value.Date < desde.Value.Date)
+            {
+                return BadRequest("La fecha «hasta» no puede ser anterior a «desde».");
+            }
+            ResumenBeneficiosClubDTO resumen;
+            try
+            {
+                resumen = beneficios().Resumen(Empresa(empresa), desde, hasta);
+            }
+            catch (Exception ex)
+            {
+                Infraestructure.ElmahHelper.Log(new Exception($"{ServicioClub.PREFIJO} No se ha podido calcular el resumen de beneficios: {ex.Message}", ex));
+                return Content(HttpStatusCode.ServiceUnavailable, "No se ha podido calcular el resumen de beneficios del club. Inténtelo de nuevo en unos minutos.");
+            }
+            return resumen == null ? Content(HttpStatusCode.ServiceUnavailable, MENSAJE_SIN_TABLA_BENEFICIOS) : (IHttpActionResult)Ok(resumen);
         }
 
         protected override void Dispose(bool disposing)

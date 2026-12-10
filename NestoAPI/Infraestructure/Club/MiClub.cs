@@ -107,6 +107,8 @@ namespace NestoAPI.Infraestructure.Club
         /// <summary>Mañana (excluido): cuenta hoy.</summary>
         public DateTime Hasta { get; set; }
         public int Anio { get; set; }
+        /// <summary>Lo que las estrategias de un mismo cálculo comparten (una lectura del registro de beneficios para todas).</summary>
+        public Dictionary<string, object> Compartido { get; } = new Dictionary<string, object>(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -118,6 +120,15 @@ namespace NestoAPI.Infraestructure.Club
     {
         string Clave { get; }
         BeneficioMiClubDTO Calcular(ContextoBeneficiosClub contexto);
+    }
+
+    /// <summary>
+    /// Una estrategia que da VARIOS beneficios (uno por clave) de una sola lectura: el registro de beneficios (dbo.ClubBeneficios), que agrupa
+    /// por las claves que haya en los datos. <see cref="ICalculoBeneficioClub.Calcular"/> no se usa.
+    /// </summary>
+    public interface ICalculoVariosBeneficiosClub : ICalculoBeneficioClub
+    {
+        IReadOnlyList<BeneficioMiClubDTO> CalcularVarios(ContextoBeneficiosClub contexto);
     }
 
     /// <summary>EL NÚCLEO de los beneficios: corre las estrategias, descarta lo vacío, aísla los fallos y suma el total. Puro.</summary>
@@ -140,10 +151,12 @@ namespace NestoAPI.Infraestructure.Club
                 {
                     continue;
                 }
-                BeneficioMiClubDTO beneficio;
+                IReadOnlyList<BeneficioMiClubDTO> beneficios;
                 try
                 {
-                    beneficio = calculo.Calcular(contexto);
+                    beneficios = calculo is ICalculoVariosBeneficiosClub varios
+                        ? varios.CalcularVarios(contexto) ?? new List<BeneficioMiClubDTO>()
+                        : new[] { calculo.Calcular(contexto) };
                 }
                 catch (Exception ex)
                 {
@@ -159,12 +172,15 @@ namespace NestoAPI.Infraestructure.Club
                     }
                     continue;
                 }
-                if (beneficio == null || string.IsNullOrWhiteSpace(beneficio.Texto) || (beneficio.Importe.HasValue && beneficio.Importe.Value <= 0m))
+                foreach (BeneficioMiClubDTO beneficio in beneficios)
                 {
-                    continue;
+                    if (beneficio == null || string.IsNullOrWhiteSpace(beneficio.Texto) || (beneficio.Importe.HasValue && beneficio.Importe.Value <= 0m))
+                    {
+                        continue;
+                    }
+                    resultado.Beneficios.Add(beneficio);
+                    resultado.Total += beneficio.Importe ?? 0m;
                 }
-                resultado.Beneficios.Add(beneficio);
-                resultado.Total += beneficio.Importe ?? 0m;
             }
             resultado.Total = Math.Round(resultado.Total, 2, MidpointRounding.AwayFromZero);
             return resultado;
@@ -194,10 +210,17 @@ namespace NestoAPI.Infraestructure.Club
         public const string PREFIJO_TEXTO = "GASTOS DE TRANSPORTE - CLUB ";
 
         private readonly ILectorMiClub lector;
+        private readonly ILectorBeneficiosRegistradosClub registro;
 
-        public BeneficioPortesClub(ILectorMiClub lector)
+        /// <param name="registro">
+        /// 10/12/26: los portes apuntados en el registro de beneficios (pedidos de vendedor condonados a mano o por un enganche futuro) se
+        /// SUMAN a los de las líneas en UN solo beneficio «Portes». El registro ya excluye los de un pedido que lleva la línea del club de la
+        /// tienda (sin contar dos veces). Null = solo las líneas.
+        /// </param>
+        public BeneficioPortesClub(ILectorMiClub lector, ILectorBeneficiosRegistradosClub registro = null)
         {
             this.lector = lector;
+            this.registro = registro;
         }
 
         public string Clave => CLAVE;
@@ -209,10 +232,39 @@ namespace NestoAPI.Infraestructure.Club
                 return null;
             }
             (decimal importe, int pedidos) = lector.LeerPortesCondonados(contexto.Empresa, contexto.Fichas.ToList(), contexto.Desde, contexto.Hasta);
-            importe = Math.Round(importe, 2, MidpointRounding.AwayFromZero);
+            decimal apuntado = 0m;
+            int vecesApuntado = 0;
+            if (registro != null)
+            {
+                try
+                {
+                    foreach (AgregadoBeneficioClub a in BeneficiosRegistradosClub.Leer(contexto, registro)
+                        .Where(x => ClavesBeneficioClub.Normalizar(x.Clave) == ClavesBeneficioClub.PORTES))
+                    {
+                        apuntado += a.Importe ?? 0m;
+                        vecesApuntado += a.Veces;
+                    }
+                }
+                catch
+                {
+                    // El fallo del registro lo apunta en ELMAH su propia estrategia (BeneficiosRegistradosClub): aquí, solo las líneas.
+                }
+            }
+            importe = Math.Round(importe + apuntado, 2, MidpointRounding.AwayFromZero);
             if (importe <= 0m)
             {
                 return null;
+            }
+            if (vecesApuntado > 0)
+            {
+                int total = pedidos + vecesApuntado;
+                return new BeneficioMiClubDTO
+                {
+                    Clave = CLAVE,
+                    Importe = importe,
+                    Texto = $"Se ha ahorrado ya {TextosClub.Euros(importe)} en portes",
+                    Detalle = total == 1 ? "En 1 pedido (importe sin IVA)." : $"En {total} pedidos (importes sin IVA)."
+                };
             }
             return new BeneficioMiClubDTO
             {
@@ -345,16 +397,27 @@ namespace NestoAPI.Infraestructure.Club
             this.registrarError = registrarError ?? (ex => ElmahHelper.Log(ex));
         }
 
-        /// <summary>Los beneficios que se calculan hoy. Uno nuevo: su estrategia aquí.</summary>
+        /// <summary>Solo las líneas de portes de la tienda (sin el registro de beneficios).</summary>
         public static IReadOnlyList<ICalculoBeneficioClub> Beneficios(ILectorMiClub lector) => new ICalculoBeneficioClub[]
         {
             new BeneficioPortesClub(lector)
         };
 
+        /// <summary>
+        /// Los beneficios que se calculan hoy: los portes (líneas de la tienda + lo apuntado con clave Portes) y, de UNA lectura del registro
+        /// de beneficios (dbo.ClubBeneficios), uno por cada otra clave que haya en los datos. Uno nuevo con rastro propio: su estrategia aquí.
+        /// </summary>
+        public static IReadOnlyList<ICalculoBeneficioClub> Beneficios(ILectorMiClub lector, ILectorBeneficiosRegistradosClub registro) =>
+            registro == null ? Beneficios(lector) : new ICalculoBeneficioClub[]
+            {
+                new BeneficioPortesClub(lector, registro),
+                new BeneficiosRegistradosClub(registro)
+            };
+
         public static ServicioMiClub Produccion(IFuenteMiClub fuente)
         {
             var lector = new LectorMiClubSql();
-            return new ServicioMiClub(fuente, lector, Beneficios(lector));
+            return new ServicioMiClub(fuente, lector, Beneficios(lector, RepositorioBeneficiosClubSql.DesdeConfiguracion()));
         }
 
         /// <summary>Tras cambios (y en los tests).</summary>
