@@ -323,6 +323,12 @@ namespace NestoAPI.Infraestructure.Club
         /// </summary>
         public bool Sabido { get; set; }
 
+        /// <summary>
+        /// Aditivo (10/12/26, «Mi club» de la app): la fecha del impagado sin liquidar más antiguo de TODAS sus fichas, la misma lectura (y
+        /// caché) que decide <see cref="Suspendido"/>. Solo se lee para los miembros; null sin impagado o si no es miembro.
+        /// </summary>
+        public DateTime? ImpagadoSinLiquidarDesde { get; set; }
+
         /// <summary>True si tiene que recibir los beneficios: es miembro y no está suspendido.</summary>
         public bool ConBeneficios => Nivel != NivelClub.Ninguno && !Suspendido;
 

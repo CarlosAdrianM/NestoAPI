@@ -48,7 +48,7 @@ namespace NestoAPI.Infraestructure.Club
         }
     }
 
-    public class ServicioClub : IServicioClub
+    public class ServicioClub : IServicioClub, IFuenteMiClub
     {
         public const string PREFIJO = "[Club Oro y Platino #918]";
         public const string USUARIO_JOB = "Club Oro y Platino (job)";
@@ -216,6 +216,7 @@ namespace NestoAPI.Infraestructure.Club
                     Suspendido = suspendido,
                     Titular = titular,
                     Sabido = true,
+                    ImpagadoSinLiquidarDesde = masAntiguo,
                     Motivo = suspendido
                         ? $"Miembro {miembro.Nivel} con los beneficios suspendidos: tiene un impagado sin liquidar desde el {masAntiguo.Value:dd/MM/yyyy} (más de {e.Parametros.DiasSuspension} días)."
                         : $"Miembro {miembro.Nivel}."
@@ -559,6 +560,56 @@ namespace NestoAPI.Infraestructure.Club
             dto.CercaDeOro = ReglaNivelClub.CercaDeOro(nivel.Nivel, compras, e.Parametros);
             dto.FaltaParaOro = nivel.Nivel == NivelClub.Ninguno ? ReglaNivelClub.Falta(compras, e.Parametros.MinimoOro) : (decimal?)null;
             return dto;
+        }
+
+        /// <summary>
+        /// «Mi club» de la app de clientes (10/12/26): el nivel de <see cref="NivelVigente"/> (EL punto de consulta) más lo que ya está en la
+        /// caché del club: titular, todas sus fichas, desde cuándo es miembro, su vendedor y «cerca de Oro» de la última foto. Ninguna
+        /// consulta nueva. Nunca lanza: si algo falla, «no se sabe» (Vigente o Sabido a false).
+        /// </summary>
+        public ClientaMiClub LeerClientaMiClub(string empresa, string cliente)
+        {
+            string emp = Empresa(empresa);
+            try
+            {
+                DateTime hoy = ahora().Date;
+                NivelVigenteClub nivel = NivelVigente(emp, cliente);
+                EstadoClub e = Estado(emp);
+                var clienta = new ClientaMiClub
+                {
+                    Empresa = emp,
+                    Hoy = hoy,
+                    Parametros = e.Parametros,
+                    Vigente = ReglaVigenciaClub.Vigente(e.Parametros, hoy),
+                    Sabido = nivel.Sabido,
+                    Nivel = nivel.Nivel,
+                    Suspendido = nivel.Suspendido,
+                    ImpagadoSinLiquidarDesde = nivel.ImpagadoSinLiquidarDesde
+                };
+                string titular = Titular(e, cliente);
+                if (!clienta.Vigente || !clienta.Sabido || titular == null)
+                {
+                    return clienta;
+                }
+                clienta.Titular = titular;
+                e.PorTitular.TryGetValue(titular, out FotoClientaClub fila);
+                clienta.Fichas = new[] { titular, cliente?.Trim() }.Concat(fila?.Fichas ?? new List<string>())
+                    .Select(f => f?.Trim()).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (e.Miembros.TryGetValue(titular, out MiembroClub miembro))
+                {
+                    clienta.MiembroDesde = miembro.Desde;
+                }
+                clienta.Vendedor = fila?.Vendedor?.Trim();
+                clienta.NombreVendedor = fila?.NombreVendedor?.Trim();
+                clienta.Impagados = fila?.Impagados ?? 0;
+                clienta.CercaDeOro = fila != null && ReglaNivelClub.CercaDeOro(nivel.Nivel, fila.Compras12Meses, e.Parametros);
+                return clienta;
+            }
+            catch (Exception ex)
+            {
+                Registrar("No se ha podido leer «Mi club» (se trata como sin club)", ex);
+                return new ClientaMiClub { Empresa = emp };
+            }
         }
 
         /// <summary>Los miembros de un vendedor con lo que le falta a cada uno (solo con el club en vigor).</summary>

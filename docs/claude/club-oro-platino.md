@@ -180,6 +180,54 @@ sale vacía. Clientes de la tienda (TNV, claim «cliente»): solo `GET api/Club/
 - Tests en `ClubTests` (regla, copia del DTO, JSON con los dos campos siempre, login con miembro, sin cliente, club que falla o tarda, club
   apagado de verdad, carga inicial con equivalentes y NIF repetidos, SQL, permisos y 503).
 
+## «Mi club» en la app de clientes: lo que YA ha disfrutado (NestoAPI#918, 10/12/26)
+Decisión de Carlos: la pantalla no enseña lo que la socia PODRÍA tener, sino lo que YA ha tenido, en euros si se puede, y el total del año.
+Código en `Infraestructure/Club/MiClub.cs`; tests en `NestoAPI.Tests/Infrastructure/Club/MiClubTests.cs`. La app (TNV) ya lo consume:
+`NestoTiendas/Models/MiClubModel.cs` (System.Text.Json sin mirar mayúsculas, ignora lo desconocido; tope de 3 s; 403/404/204 = sin club,
+401/5xx = «ahora no se sabe» y se queda con lo que tenía).
+- `GET api/Club/MiClub` (`ClubController.GetMiClub`). El cliente sale SIEMPRE del claim «cliente» del token de la app; `?cliente=` distinto
+  del suyo → 403. Sin token de cliente: solo Dirección e Informática y con `?cliente=` (para probar; sin él, 400); el resto, 403.
+- Respuesta `MiClubDTO` (CONTRATO con la app: no renombrar): `EnVigor`, `Nivel` ("" | "Oro" | "Platino"), `CercaDeOro`, `Suspendido`,
+  `AvisoImpagado` (texto de usted o null), `MiembroDesde` («yyyy-MM-dd», nunca antes de `Club.FechaVigor`: la lista inicial se aprueba en
+  diciembre), `Vendedor` {Nombre, Telefono, Correo}, `Beneficios` [{Clave, Texto, Importe, Detalle}], `TotalBeneficios`, `Anio`.
+  - Sin club (apagado, antes de la fecha, sin tablas, `Sabido` false o cualquier fallo): 200 con `EnVigor` false, `Nivel` "", lista vacía,
+    total 0 y `Anio` null. Nunca un 500.
+  - Sin nivel: `EnVigor` true y solo `CercaDeOro` (con su vendedor si lo es). Ni beneficios ni consultas.
+  - Socia: nivel, `Suspendido`, aviso, desde, vendedor, beneficios, total y año. Suspendida, se le siguen enseñando los beneficios ya disfrutados.
+- De dónde sale: `ServicioClub.LeerClientaMiClub` (implementa `IFuenteMiClub`) = `NivelVigente` (EL punto de consulta) + la caché del club
+  (titular, todas sus fichas de la foto, `Desde` del miembro, vendedor de la foto, «cerca de Oro» con `ReglaNivelClub.CercaDeOro`, impagados
+  de 24 meses). Ninguna consulta nueva. `NivelVigenteClub.ImpagadoSinLiquidarDesde` (aditivo): la fecha que ya leía para la suspensión.
+- `AvisoImpagado` (`ReglaMiClub.AvisoImpagado`, solo socias): en pausa → «Sus beneficios del club están en pausa porque tiene un pago
+  pendiente desde el dd/MM/yyyy…» (nombra al vendedor y a Administración, así la app no repite su texto); impagado sin liquidar desde
+  `Club.DiasAvisoImpagado` días (el mismo plazo que el aviso al vendedor) → «Tiene un pago pendiente desde el … Si el {día de la pausa}
+  sigue sin resolverse, los beneficios del club quedarán en pausa…»; si no, con `Club.ImpagadosSalida` − 1 impagados o más en la foto →
+  «En los últimos 24 meses ha tenido 5 impagados; a partir de 6, el club revisa la permanencia.»
+- Vendedor: nombre y correo de `Vendedores` (`Descripción`, `Mail`; sin nombre, el de la foto); `Telefono` siempre null (la tabla no lo
+  guarda). Caché de 1 h.
+- Beneficios: núcleo `NucleoBeneficiosClub` + UNA estrategia por beneficio (`ICalculoBeneficioClub`, lista en `ServicioMiClub.Beneficios`).
+  Periodo: año natural en curso desde `Club.FechaVigor` (`ReglaMiClub.DesdeBeneficios`) hasta hoy incluido; contexto con TODAS las fichas.
+  Importe 0, negativo o sin texto = no sale; importe null = sale sin sumar; una estrategia que lanza va a ELMAH y las demás siguen. Caché de
+  15 min por clienta y año (1 min si alguna falló). Claves que la app conoce para el icono: Portes, Moodle, DescuentoCursos, Eventos.
+- Hoy se calcula UNO, el único con rastro fiable:
+  - **Portes** (`BeneficioPortesClub`, `LectorMiClubSql.SQL_PORTES`, una consulta por el índice de cliente de LinPedidoVta, empresa y espejo,
+    hasta 50 fichas): líneas de cuenta (TipoLinea 2) con texto que empieza por «GASTOS DE TRANSPORTE - CLUB » (los tres textos de
+    `ReglaOfertasYClubTienda.TextoPortes` del importador de la tienda en Nesto: Platino gratis, Oro 50 % o parcial), servidas (Estado ≥ 2) por
+    `[Fecha Albarán]`; ahorro = `ROUND(Bruto × Descuento, 2)` (sin IVA y sin el pronto pago); una rectificativa resta sola. «Se ha ahorrado ya
+    84,00 € en portes» / «En 7 pedidos de la tienda online (importes sin IVA).». Medida de noche («v»).
+- Lo que NO se calcula (no hay rastro; no se estima) y qué haría falta:
+  - Portes en pedidos de vendedor (Nesto, NestoApp, plantilla): el corte 2 aún no existe. Si la condonación va en la línea de portes con el
+    porcentaje en `Descuento` y el texto «GASTOS DE TRANSPORTE - CLUB …» (como la tienda), sale sola; si va como línea aparte con cantidad
+    negativa (lo hablado el 09/12), hace falta un texto propio fijo (p. ej. «CONDONACIÓN PORTES - CLUB …») y una rama más en `SQL_PORTES`
+    (`−Base Imponible` de esas líneas).
+  - Moodle gratis (2/1 al año): nada lo registra. Haría falta la inscripción con el curso, la fecha y su precio de tarifa (o la línea del
+    pedido a precio de tarifa con 100 % de descuento y un texto o subgrupo fijo del club).
+  - Descuento en cursos (10 % / 5 %): haría falta que el descuento del club vaya en su propio campo o línea (p. ej. `DescuentoProducto` con un
+    origen «club» o una línea de descuento con texto fijo), no mezclado con otros descuentos.
+  - Eventos (plaza reservada 72/48 h antes): sin valor en euros; haría falta guardar en la inscripción que entró en el periodo reservado del
+    club (sale como beneficio con Importe null).
+  - Préstamo de aparatos (3 aparatos de Alberto): hoy es una nota de entrega de texto («PRESTAMO HIDRA 7») sin cliente-aparato-días ni valor;
+    haría falta el préstamo con aparato, cliente, fechas y la cuota de alquiler de referencia por día o mes.
+
 ## Pendiente (otros cortes)
 2 portes (línea de condonación en `ReglaBasePortes` con `NivelVigente(...).ConBeneficios`), 3 Nesto (ficha y pantalla de aprobación), 5
 eventos, 6 cursos, 7 TNV, 8 indicadores, 9 febrero. Todos deben preguntar SOLO a `IServicioClub.NivelVigente`.

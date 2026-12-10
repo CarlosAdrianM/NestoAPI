@@ -52,6 +52,7 @@ namespace NestoAPI.Controllers
         private readonly Func<ServicioAvisosClub> avisos;
         private readonly NVEntities db;
         private readonly Func<ILectorNifsClub> lectorNifs;
+        private readonly Func<ServicioMiClub> miClub;
 
         public ClubController()
         {
@@ -69,8 +70,9 @@ namespace NestoAPI.Controllers
 
         internal ClubController(ServicioClub servicio, IServicioVendedoresVisibles visibles, IServicioVendedores vendedores,
             IProgramadorClub programador = null, Func<DateTime> ahoraMadrid = null, Func<ServicioAvisosClub> avisos = null,
-            Func<ILectorNifsClub> lectorNifs = null)
+            Func<ILectorNifsClub> lectorNifs = null, Func<ServicioMiClub> miClub = null)
         {
+            this.miClub = miClub;
             this.avisos = avisos;
             this.lectorNifs = lectorNifs;
             this.servicio = servicio;
@@ -221,6 +223,45 @@ namespace NestoAPI.Controllers
                 return BadRequest("Indique el cliente.");
             }
             return Ok(servicio.NivelCliente(Empresa(empresa), cliente.Trim()));
+        }
+
+        // GET api/Club/MiClub   (empleados de Dirección e Informática, para probar: ?cliente=12345)
+        /// <summary>
+        /// «Mi club» de la app de clientes (TNV), Carlos 10/12/26: nivel, pausa por impagado, aviso, desde cuándo, su vendedor y lo que YA ha
+        /// disfrutado en el año en euros, con el total. El cliente sale SIEMPRE del token (claim «cliente»); un <paramref name="cliente"/>
+        /// distinto del suyo, 403. Sin token de cliente, solo Dirección e Informática y con <paramref name="cliente"/>; el resto, 403 (la app
+        /// lo lee como «sin club»). Con el club apagado, antes de la fecha de vigor, sin tablas o si algo falla: 200 con EnVigor = false,
+        /// nunca un 500.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/MiClub")]
+        [ResponseType(typeof(MiClubDTO))]
+        public IHttpActionResult GetMiClub(string cliente = null, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            string delToken = ClienteDelToken;
+            string pedido;
+            if (!string.IsNullOrEmpty(delToken))
+            {
+                if (!string.IsNullOrWhiteSpace(cliente) && !string.Equals(delToken, cliente.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
+                }
+                pedido = delToken;
+            }
+            else
+            {
+                if (!ReglaPermisosClub.EsGestor(User))
+                {
+                    return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
+                }
+                if (string.IsNullOrWhiteSpace(cliente))
+                {
+                    return BadRequest("Indique el cliente.");
+                }
+                pedido = cliente.Trim();
+            }
+            ServicioMiClub mi = miClub?.Invoke() ?? ServicioMiClub.Produccion(servicio);
+            return Ok(mi.Leer(Empresa(empresa), pedido));
         }
 
         // GET api/Club/Tienda/Miembros?empresa=1

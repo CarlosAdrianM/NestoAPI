@@ -838,6 +838,25 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // v. «Mi club» de la app (NestoAPI#918, 10/12/26): los portes condonados por el club de una clienta en el año (la lectura de
+            // GET api/Club/MiClub, por el índice de cliente de LinPedidoVta). Solo lectura; con la clienta de más fichas de la última foto
+            // o, sin foto, con El Edén.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "v. Club Oro y Platino: portes condonados de una clienta en el año (Mi club de la app)",
+                Camino = "LectorMiClubSql.LeerPortesCondonados (GET api/Club/MiClub)",
+                Ejecutar = () =>
+                {
+                    Club.RepositorioClubSql repo = Club.RepositorioClubSql.DesdeConfiguracion();
+                    Club.FotoClub foto = repo.ExistenTablas() ? repo.LeerUltimaFoto(Constantes.Empresas.EMPRESA_POR_DEFECTO) : null;
+                    List<string> fichas = foto?.Filas.OrderByDescending(f => f.Fichas.Count).Select(f => f.Fichas).FirstOrDefault()
+                        ?? new List<string> { Constantes.ClientesEspeciales.EL_EDEN };
+                    (decimal _, int pedidos) = new Club.LectorMiClubSql().LeerPortesCondonados(Constantes.Empresas.EMPRESA_POR_DEFECTO, fichas,
+                        new DateTime(hoy.Year, 1, 1), hoy.AddDays(1));
+                    return Task.FromResult(new MedidaConsulta { Filas = pedidos, Detalle = $"Fichas {string.Join(", ", fichas)}: {pedidos} pedido(s)." });
+                }
+            });
+
             return lista;
         }
 
