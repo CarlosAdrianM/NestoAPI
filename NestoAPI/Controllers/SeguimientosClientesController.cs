@@ -175,6 +175,47 @@ namespace NestoAPI.Controllers
             }).OrderByDescending(s => s.Id);
         }
 
+        /// <summary>
+        /// Sugerencia 1628 (Carlos 10/12/26): la búsqueda de rapports por una palabra con el alcance decidido en el SERVIDOR con el token
+        /// (no con el vendedor que mande el cliente). Con <paramref name="todosLosVendedores"/> = false, los rapports de SUS clientes (los de
+        /// su equipo, por la ficha o por grupo de productos, aunque los escribiera otro vendedor); con true, los de todos, solo si puede
+        /// (<see cref="ReglaRapportsFiltrados.PuedeVerTodos"/>; si no, 403 de usted). Sin el parámetro, la acción de siempre
+        /// (<see cref="GetSeguimientosClientes(string, string)"/>): NestoApp y el Nesto ya publicado no notan nada.
+        /// GET api/SeguimientosClientes?filtro=presoterapia&amp;todosLosVendedores=false
+        /// </summary>
+        [Authorize]
+        [ResponseType(typeof(List<SeguimientoClienteDTO>))]
+        public async Task<IHttpActionResult> GetSeguimientosClientes(string filtro, bool todosLosVendedores)
+        {
+            ResultadoRapportsFiltrados resultado = await RapportsFiltrados.Buscar(User, filtro, todosLosVendedores,
+                db.SeguimientosClientes, db.Clientes, db.VendedoresClientesGruposProductos).ConfigureAwait(false);
+            if (resultado.SinPermiso)
+            {
+                return Content(HttpStatusCode.Forbidden, new { Message = resultado.Motivo });
+            }
+            return Ok(resultado.Rapports);
+        }
+
+        /// <summary>Sugerencia 1628: si el usuario del token puede pedir los rapports de todos los vendedores (Nesto pinta el interruptor).</summary>
+        [HttpGet]
+        [Authorize]
+        [Route("api/SeguimientosClientes/PuedeVerTodosLosVendedores")]
+        [ResponseType(typeof(bool))]
+        public async Task<IHttpActionResult> GetPuedeVerTodosLosVendedores()
+        {
+            return Ok(await RapportsFiltrados.PuedeVerTodos(User).ConfigureAwait(false));
+        }
+
+        /// <summary>Sugerencia 1628: la búsqueda con alcance (sustituible en los tests).</summary>
+        internal ServicioRapportsFiltrados RapportsFiltrados
+        {
+            get => rapportsFiltrados ?? (rapportsFiltrados = new ServicioRapportsFiltrados(
+                new Infraestructure.PedidosVenta.Permisos.ServicioPermisosPedido(db, new ServicioVendedores()).Usuario,
+                (usuario, clave) => new LectorParametrosUsuario().LeerParametro(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuario, clave)));
+            set => rapportsFiltrados = value;
+        }
+        private ServicioRapportsFiltrados rapportsFiltrados;
+
         [HttpGet]
         [Route("api/SeguimientosClientes/GetCodigosPostalesSinVisitar")]
         // GET: api/Clientes/5

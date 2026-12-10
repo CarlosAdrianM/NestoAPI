@@ -918,6 +918,29 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // y. Sugerencia 1628 (Carlos 10/12/26): la búsqueda de rapports por una palabra solo en los clientes de un vendedor (EXISTS en
+            // Clientes y en VendedoresClientesGruposProductos). Solo lectura.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "y. Rapports: búsqueda por una palabra («presoterapia») en los clientes de un vendedor",
+                Camino = "ReglaRapportsFiltrados.Filtrar (GET api/SeguimientosClientes?filtro=&todosLosVendedores=false)",
+                Ejecutar = async () =>
+                {
+                    List<string> equipo = await new Vendedores.ServicioVendedores().VendedoresEquipoString(Constantes.Empresas.EMPRESA_POR_DEFECTO, "NV")
+                        .ConfigureAwait(false) ?? new List<string>();
+                    if (!equipo.Contains("NV"))
+                    {
+                        equipo.Add("NV");
+                    }
+                    using (NVEntities db = Contexto())
+                    {
+                        int filas = Rapports.ReglaRapportsFiltrados.Proyectar(Rapports.ReglaRapportsFiltrados.Filtrar(db.SeguimientosClientes, db.Clientes,
+                            db.VendedoresClientesGruposProductos, "presoterapia", equipo)).Count();
+                        return new MedidaConsulta { Filas = filas, Detalle = $"Vendedor NV ({equipo.Count} en su equipo)." };
+                    }
+                }
+            });
+
             return lista;
         }
 

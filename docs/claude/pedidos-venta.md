@@ -827,3 +827,16 @@ sirve después. Hasta hoy se escribía a mano la columna «recoger» en Nesto vi
   lo pendiente, pide el ensayo, enseña el `Mensaje` con los avisos, confirma, escribe y recarga. «A recoger» sigue de solo lectura.
 - Tests: `PagarTodoYServirLoQueFaltaTests` (regla, servicio y controlador), `CreadorNotaEntregaPendienteTests` (las dos entregas, sin
   elección, Algete y lectura que falla); en Nesto, `DetallePedidoViewModelPagarTodoTests`.
+
+## Pedidos pendientes de recoger en una tienda (sugerencia 1627 de Paloma, 10/12/26): ANÁLISIS, sin construir
+
+Paloma (Alcobendas) quiere ver los pedidos con almacén ALC pendientes de que vengan a recogerlos, también las notas de entrega. Carlos
+pidió probar primero un filtro «almacen:ALC» en la lista de pedidos y, si complicaba, proponer.
+- **Por qué no el filtro**: la barra de la lista filtra EN MEMORIA sobre lo ya cargado, y lo cargado son los pedidos del equipo de quien
+  mira (más los que creó), o todos solo con `PermitirVerTodosLosPedidos` = «1» decidido en Nesto; además `ResumenPedidoVentaDTO` no trae
+  el almacén. Haría falta cambiar qué carga la lista para Paloma (permisos) y añadir el almacén al resumen: no es «fácil».
+- **Lo que ya sirve**: «Pendientes de entregar» (Pedidos › cinta, Nesto#552; `GET api/PedidosVenta/PendientesEntregar?almacen=ALC`):
+  todas las líneas de producto pendientes o en curso de TODOS los vendedores en ese almacén, sin restricción de grupo, con las notas de
+  entrega sin entregar (sus líneas están en curso), doble clic para abrir el pedido y Excel.
+- **Propuesta a Carlos**: (A) sin código, usar esa pantalla con Almacén = ALC; (B) si se queda corta, columnas aditivas en la misma
+  consulta (nota de entrega sí/no, teléfono, fecha del pedido como «desde cuándo») y una casilla «Una fila por pedido».

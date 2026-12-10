@@ -477,3 +477,33 @@ fichas vivas de cualquier contacto). Si está en alguna:
   24 horas por dirección (`SolicitudAltaClienteController.AvisoYaEsCliente`, en memoria), porque el endpoint es anónimo.
 - La respuesta a la app es la misma en los dos casos (200): no dice si el correo es de un cliente.
 - Si la búsqueda falla, la solicitud sale como siempre (a ELMAH y sigue).
+
+## Rapports: la búsqueda por una palabra, solo de sus clientes (sugerencia 1628, 10/12/26)
+
+Caso: en «Lista de Rapports» de Nesto, escribir «presoterapia» arriba traía los rapports de TODOS los vendedores (Nesto mandaba el
+vendedor vacío a quien tenía `PermitirVerClientesTodosLosVendedores`, y la API se fiaba del vendedor que le mandaran). Decisión de Carlos
+(10/12/26): por defecto, solo los rapports de LOS CLIENTES de quien busca; quien puede ver los de todos tiene un interruptor «Ver rapports
+de todos los vendedores», que se recuerda por usuario.
+
+- **API**: `GET api/SeguimientosClientes?filtro=…&todosLosVendedores=false|true` (acción nueva, `[Authorize]`; sin el parámetro, la de
+  siempre `?vendedor=&filtro=`, que NestoApp y el Nesto ya publicado siguen usando sin cambios; enrutado probado con el selector real de
+  Web API). El alcance lo decide la API con el TOKEN, nunca con un vendedor que mande el cliente (`ServicioPermisosPedido.Usuario`: claim
+  «Vendedor» de NestoApp o parámetro «Vendedor» propio de Nesto, y su equipo con `VendedoresEquipoString`, en caché 5 min).
+  `GET api/SeguimientosClientes/PuedeVerTodosLosVendedores` → bool, para pintar el interruptor.
+- **«Sus clientes»** (`ReglaRapportsFiltrados.Filtrar`, la regla de `ClientesDelVendedor`): el rapport es de un cliente que tiene de
+  vendedor a alguien de su EQUIPO (él y, si es jefe, los suyos; `ReglaAccesoPedido.EquipoCompleto`, el de la lista y la búsqueda de
+  pedidos) en CUALQUIER contacto de la ficha (`Clientes`) o como vendedor de un grupo de productos (`VendedoresClientesGruposProductos`, el
+  de peluquería). Cuenta el vendedor de la ficha HOY, no quién escribió el rapport: si el cliente es ahora suyo, ve también los del vendedor
+  anterior. Una sola consulta con dos EXISTS (antes, la búsqueda de un vendedor solo miraba el vendedor del contacto del rapport).
+- **«Todos»** (`ReglaRapportsFiltrados.PuedeVerTodos`): la regla de «ver clientes de todos los vendedores» que ya usaba Nesto en esta misma
+  pantalla y en el selector de clientes (Administración, Dirección o `PermitirVerClientesTodosLosVendedores` = «1»/«true»), más la de la
+  API (`PermitirVerTodosLosPedidos` = «1», `ClientesDelVendedor.PARAMETRO_VER_TODOS`) e Informática. Pedir «todos» sin permiso = 403 de
+  usted («No tiene permiso para ver los rapports de todos los vendedores. Busque en los de sus clientes.»); cliente de la tienda, 403.
+- **Casos límite**: sin vendedor ni equipo y sin «todos», lista vacía (antes el vendedor vacío traía todos); sin texto, lista vacía
+  (antes traía TODOS los rapports) y Nesto vuelve a la lista del día o del cliente; el contacto no importa (un rapport del contacto 1
+  de un cliente cuyo contacto 0 es suyo, sale). Sin límite de fechas, como la búsqueda de siempre.
+- **Nesto**: casilla «Ver rapports de todos los vendedores» junto a la búsqueda, visible solo si la API dice que puede (se pregunta una vez
+  al abrir la pantalla). Su posición se guarda en el parámetro `RapportsVerTodosLosVendedores` («1» = todos; no empieza por «Permitir»
+  porque no es un permiso, lo decide la API); fila «(defecto)» = «0» con `Scripts/Sugerencia1628_RapportsVerTodosLosVendedores.sql`
+  (SIN LANZAR; sin la fila sale desmarcado). Al cambiarla se vuelve a buscar. Con la API anterior (o si no se puede saber), como antes.
+- Medición nocturna «y» (`CatalogoMedicionConsultas`). Tests: `RapportsFiltradosTests` (API) y `RapportsFiltradosAlcanceTests` (Nesto).

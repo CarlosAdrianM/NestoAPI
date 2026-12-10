@@ -101,7 +101,7 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
 
             Assert.IsTrue(lista.All(c => c.Ejecutar != null && !string.IsNullOrWhiteSpace(c.Camino)));
             CollectionAssert.AreEqual(new[] { "a", "a", "b", "c1", "c2", "d", "e", "e", "e", "e", "f", "f", "g", "h", "i", "j1", "j2", "j3", "j4", "j5", "k",
-                "l", "l1", "l2", "l3", "m", "n", "o", "o1", "o2", "p", "p1", "q", "r", "s", "s1", "t", "u", "u1", "v", "w", "w1", "x", "x1" },
+                "l", "l1", "l2", "l3", "m", "n", "o", "o1", "o2", "p", "p1", "q", "r", "s", "s1", "t", "u", "u1", "v", "w", "w1", "x", "x1", "y" },
                 lista.Select(c => c.Nombre.Split('.')[0]).ToList());
             StringAssert.Contains(lista[0].Nombre, "11/2026");
             StringAssert.Contains(lista[8].Nombre, "01/01/2026-30/11/2026");
@@ -117,7 +117,8 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
             StringAssert.Contains(lista.Single(c => c.Nombre.StartsWith("w.")).Nombre, "Club Oro y Platino: beneficios apuntados");
             StringAssert.Contains(lista.Single(c => c.Nombre.StartsWith("w1.")).Nombre, "Club Oro y Platino: resumen de beneficios");
             StringAssert.Contains(lista.Single(c => c.Nombre.StartsWith("x.")).Nombre, "Documentos de proveedor: listado");
-            StringAssert.Contains(lista.Last().Nombre, "Documentos de proveedor: búsqueda por empresa + proveedor + número");
+            StringAssert.Contains(lista.Single(c => c.Nombre.StartsWith("x1.")).Nombre, "Documentos de proveedor: búsqueda por empresa + proveedor + número");
+            StringAssert.Contains(lista.Last().Nombre, "Rapports: búsqueda por una palabra");
         }
 
         [TestMethod]
