@@ -880,7 +880,7 @@ sirve después. Hasta hoy se escribía a mano la columna «recoger» en Nesto vi
 - Tests: `PagarTodoYServirLoQueFaltaTests` (regla, servicio y controlador), `CreadorNotaEntregaPendienteTests` (las dos entregas, sin
   elección, Algete y lectura que falla); en Nesto, `DetallePedidoViewModelPagarTodoTests`.
 
-## Pedidos pendientes de recoger en una tienda (sugerencia 1627 de Paloma, 10/12/26): ANÁLISIS, sin construir
+## Pedidos pendientes de recoger en una tienda (sugerencia 1627 de Paloma, 10/12/26): análisis y opción (B) construida
 
 Paloma (Alcobendas) quiere ver los pedidos con almacén ALC pendientes de que vengan a recogerlos, también las notas de entrega. Carlos
 pidió probar primero un filtro «almacen:ALC» en la lista de pedidos y, si complicaba, proponer.
@@ -892,3 +892,23 @@ pidió probar primero un filtro «almacen:ALC» en la lista de pedidos y, si com
   entrega sin entregar (sus líneas están en curso), doble clic para abrir el pedido y Excel.
 - **Propuesta a Carlos**: (A) sin código, usar esa pantalla con Almacén = ALC; (B) si se queda corta, columnas aditivas en la misma
   consulta (nota de entrega sí/no, teléfono, fecha del pedido como «desde cuándo») y una casilla «Una fila por pedido».
+- **Construido (B), 10/12/26**:
+  - API, aditivo y en la MISMA consulta (sin N+1): `LineaPendienteEntregarDTO` gana `Telefono` (el `Teléfono` de la ficha del contacto
+    de la línea, recortado; null sin ficha), `FechaPedido` (`CabPedidoVta.Fecha`), `NotaEntrega` y `NumeroNota` («NE928000», por
+    `CodigoNotaEntrega.Documento`, el mismo que el código de barras; null si no es nota).
+  - `GET api/PedidosVenta/PendientesEntregar/PorPedido` (mismos filtros) = `PedidoPendienteEntregarDTO`: la misma consulta agrupada en
+    memoria (`ServicioPendientesEntregar.AgruparPorPedido`): cliente, contacto, nombre y teléfono de su primera línea, vendedor, almacenes
+    distintos separados por «, », fecha del pedido, PRIMERA fecha de entrega, nota, número de líneas, unidades (suma de cantidades) y Bruto.
+    Mismo orden que las líneas (primera fecha de entrega y pedido).
+  - Excel: las tres columnas nuevas al FINAL (Teléfono, Fecha pedido, Nota de entrega); `…/Excel?porPedido=true` saca la vista agrupada
+    (sin el parámetro, como siempre).
+  - Nesto: columnas nuevas al final de la rejilla, casilla «Una fila por pedido» (desmarcada por defecto; la vista de líneas no cambia),
+    doble clic abre el pedido en las dos vistas, «Exportar a Excel» saca la que está en pantalla, la barra de filtro encuentra el teléfono
+    y «NE…». La posición se guarda por usuario en `PendientesEntregarUnaFilaPorPedido` (como `RapportsVerTodosLosVendedores`; sin fila o
+    si falla, desmarcada; se lee una vez por pantalla). Fila «(defecto)» = '0' con `Scripts/Sugerencia1627_PendientesEntregarUnaFilaPorPedido.sql`,
+    SIN LANZAR.
+  - **Fuera, a propósito: «se puede entregar ya» (stock)**. No es fiable barato: el disponible de una línea depende de cómo se reparte el
+    stock entre los pedidos que compiten por él (la lógica de asignación de `ColorStock`/picking, por orden de entrega y prioridades), y
+    calcularlo para todas las líneas de todos los almacenes es una agregación de `ExtractoProducto` por producto y almacén más ese reparto.
+    Un «hay stock» sin reparto diría «sí» a dos pedidos que se pelean por la misma unidad. Si hace falta, que lo dé el motor de #606
+    («Dónde está lo que falta») por pedido, no esta lista.

@@ -1435,17 +1435,35 @@ namespace NestoAPI.Controllers
                 .Listar(empresa, almacen, producto, vendedor).ConfigureAwait(false));
         }
 
-        /// <summary>Nesto#552: las mismas líneas que <see cref="GetPendientesEntregar"/> en Excel.</summary>
+        /// <summary>
+        /// Sugerencia 1627: las mismas líneas que <see cref="GetPendientesEntregar"/>, una fila por pedido (misma consulta, agrupada en memoria).
+        /// </summary>
+        [HttpGet]
+        [Route("api/PedidosVenta/PendientesEntregar/PorPedido")]
+        [ResponseType(typeof(List<Infraestructure.PedidosVenta.PedidoPendienteEntregarDTO>))]
+        public async Task<IHttpActionResult> GetPendientesEntregarPorPedido(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO,
+            string almacen = null, string producto = null, string vendedor = null)
+        {
+            return Ok(await new Infraestructure.PedidosVenta.ServicioPendientesEntregar(db)
+                .ListarPorPedido(empresa, almacen, producto, vendedor).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Nesto#552: las mismas líneas que <see cref="GetPendientesEntregar"/> en Excel. Sugerencia 1627: con porPedido=true, una fila
+        /// por pedido (lo que se ve en pantalla con «Una fila por pedido»); sin el parámetro, como siempre.
+        /// </summary>
         [HttpGet]
         [Route("api/PedidosVenta/PendientesEntregar/Excel")]
         public async Task<HttpResponseMessage> GetPendientesEntregarExcel(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO,
-            string almacen = null, string producto = null, string vendedor = null)
+            string almacen = null, string producto = null, string vendedor = null, bool porPedido = false)
         {
-            List<Infraestructure.PedidosVenta.LineaPendienteEntregarDTO> lineas = await new Infraestructure.PedidosVenta.ServicioPendientesEntregar(db)
-                .Listar(empresa, almacen, producto, vendedor).ConfigureAwait(false);
+            Infraestructure.PedidosVenta.ServicioPendientesEntregar servicio = new Infraestructure.PedidosVenta.ServicioPendientesEntregar(db);
+            Infraestructure.PedidosVenta.GeneradorExcelPendientesEntregar generador = new Infraestructure.PedidosVenta.GeneradorExcelPendientesEntregar();
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new Infraestructure.PedidosVenta.GeneradorExcelPendientesEntregar().GenerarExcel(lineas, DateTime.Today)
+                Content = porPedido
+                    ? generador.GenerarExcelPorPedido(await servicio.ListarPorPedido(empresa, almacen, producto, vendedor).ConfigureAwait(false), DateTime.Today)
+                    : generador.GenerarExcel(await servicio.Listar(empresa, almacen, producto, vendedor).ConfigureAwait(false), DateTime.Today)
             };
         }
 

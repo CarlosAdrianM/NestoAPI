@@ -23,6 +23,40 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public short Cantidad { get; set; }
         public decimal Bruto { get; set; }
         public string Usuario { get; set; }
+        // Sugerencia 1627 (10/12/26): aditivos, de la misma consulta
+        /// <summary>Teléfono de la ficha del cliente (el contacto de la línea), tal cual está en la ficha.</summary>
+        public string Telefono { get; set; }
+        /// <summary>Fecha del pedido (cabecera).</summary>
+        public DateTime? FechaPedido { get; set; }
+        /// <summary>El pedido es una nota de entrega.</summary>
+        public bool NotaEntrega { get; set; }
+        /// <summary>«NE928000» si es una nota de entrega (como se pinta y se lee en el código de barras); null si no.</summary>
+        public string NumeroNota { get; set; }
+    }
+
+    /// <summary>
+    /// Sugerencia 1627 (10/12/26): «Una fila por pedido» de «Pendientes de entregar». Se agrupa en memoria a partir de las mismas
+    /// líneas (la misma consulta, sin otra ida a la base de datos).
+    /// </summary>
+    public class PedidoPendienteEntregarDTO
+    {
+        public int Pedido { get; set; }
+        public string Cliente { get; set; }
+        public string Contacto { get; set; }
+        public string NombreCliente { get; set; }
+        public string Telefono { get; set; }
+        public string Vendedor { get; set; }
+        /// <summary>Almacenes de sus líneas pendientes, distintos y ordenados, separados por «, ».</summary>
+        public string Almacen { get; set; }
+        public DateTime? FechaPedido { get; set; }
+        /// <summary>La primera fecha de entrega de sus líneas pendientes.</summary>
+        public DateTime FechaEntrega { get; set; }
+        public bool NotaEntrega { get; set; }
+        public string NumeroNota { get; set; }
+        public int NumeroLineas { get; set; }
+        /// <summary>Suma de las cantidades pendientes.</summary>
+        public int Unidades { get; set; }
+        public decimal Bruto { get; set; }
     }
 
     /// <summary>
@@ -79,7 +113,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                                l.Texto,
                                l.Cantidad,
                                l.Bruto,
-                               l.Usuario
+                               l.Usuario,
+                               Telefono = cl == null ? null : cl.Teléfono,
+                               FechaPedido = c.Fecha,
+                               c.NotaEntrega
                            };
             if (vendedorFiltro != null)
             {
@@ -102,11 +139,55 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     Texto = x.Texto?.Trim(),
                     Cantidad = x.Cantidad ?? 0,
                     Bruto = x.Bruto,
-                    Usuario = x.Usuario?.Trim()
+                    Usuario = x.Usuario?.Trim(),
+                    Telefono = string.IsNullOrWhiteSpace(x.Telefono) ? null : x.Telefono.Trim(),
+                    FechaPedido = x.FechaPedido,
+                    NotaEntrega = x.NotaEntrega,
+                    NumeroNota = x.NotaEntrega ? Agencias.RepartoPropio.CodigoNotaEntrega.Documento(false, x.Número) : null
                 })
                 .OrderBy(x => x.FechaEntrega)
                 .ThenBy(x => x.Pedido)
                 .ThenBy(x => x.Linea)
+                .ToList();
+        }
+
+        /// <summary>Sugerencia 1627: las mismas líneas de <see cref="Listar"/>, una fila por pedido.</summary>
+        public async Task<List<PedidoPendienteEntregarDTO>> ListarPorPedido(string empresa, string almacen = null, string producto = null, string vendedor = null)
+        {
+            return AgruparPorPedido(await Listar(empresa, almacen, producto, vendedor).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Sugerencia 1627: agrupa por pedido. Cliente, contacto, nombre y teléfono, los de su primera línea (un pedido es de un cliente;
+        /// si alguna línea fuera de otro contacto manda la primera). Mismo orden que las líneas: por la primera fecha de entrega y el pedido.
+        /// </summary>
+        public static List<PedidoPendienteEntregarDTO> AgruparPorPedido(IEnumerable<LineaPendienteEntregarDTO> lineas)
+        {
+            return (lineas ?? Enumerable.Empty<LineaPendienteEntregarDTO>())
+                .GroupBy(l => l.Pedido)
+                .Select(g =>
+                {
+                    LineaPendienteEntregarDTO primera = g.OrderBy(l => l.Linea).First();
+                    return new PedidoPendienteEntregarDTO
+                    {
+                        Pedido = g.Key,
+                        Cliente = primera.Cliente,
+                        Contacto = primera.Contacto,
+                        NombreCliente = primera.NombreCliente,
+                        Telefono = primera.Telefono,
+                        Vendedor = primera.Vendedor,
+                        Almacen = string.Join(", ", g.Select(l => l.Almacen).Where(a => !string.IsNullOrWhiteSpace(a)).Distinct().OrderBy(a => a)),
+                        FechaPedido = primera.FechaPedido,
+                        FechaEntrega = g.Min(l => l.FechaEntrega),
+                        NotaEntrega = primera.NotaEntrega,
+                        NumeroNota = primera.NumeroNota,
+                        NumeroLineas = g.Count(),
+                        Unidades = g.Sum(l => (int)l.Cantidad),
+                        Bruto = g.Sum(l => l.Bruto)
+                    };
+                })
+                .OrderBy(p => p.FechaEntrega)
+                .ThenBy(p => p.Pedido)
                 .ToList();
         }
     }

@@ -206,6 +206,111 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual((byte)'K', bytes[1]);
         }
 
+        // Sugerencia 1627 (10/12/26): teléfono, fecha del pedido, nota de entrega y una fila por pedido
+
+        [TestMethod]
+        public async Task Listar_TraeTelefonoFechaDelPedidoYNotaDeEntrega()
+        {
+            cabeceras.Add(new CabPedidoVta { Empresa = "1", Número = 928000, Nº_Cliente = "1000", Contacto = "0", Vendedor = "ASH",
+                Fecha = new DateTime(2026, 12, 1), NotaEntrega = true });
+            clientes.Add(new Cliente { Empresa = "1", Nº_Cliente = "1000", Contacto = "0", Nombre = "PELUQUERÍA", Teléfono = " 600000000/910000000  " });
+            Linea(928000, 1, -1);
+
+            LineaPendienteEntregarDTO fila = (await servicio.Listar("1")).Single();
+
+            Assert.AreEqual("600000000/910000000", fila.Telefono);
+            Assert.AreEqual(new DateTime(2026, 12, 1), fila.FechaPedido);
+            Assert.IsTrue(fila.NotaEntrega);
+            Assert.AreEqual("NE928000", fila.NumeroNota);
+        }
+
+        [TestMethod]
+        public async Task Listar_PedidoNormalSinFichaNiFecha_SinNotaNiTelefono()
+        {
+            Pedido(1, "ASH");
+            Linea(1, 1, -1);
+
+            LineaPendienteEntregarDTO fila = (await servicio.Listar("1")).Single();
+
+            Assert.IsNull(fila.Telefono);
+            Assert.IsNull(fila.FechaPedido);
+            Assert.IsFalse(fila.NotaEntrega);
+            Assert.IsNull(fila.NumeroNota);
+        }
+
+        [TestMethod]
+        public async Task ListarPorPedido_AgrupaLineasUnidadesYBruto()
+        {
+            cabeceras.Add(new CabPedidoVta { Empresa = "1", Número = 1, Nº_Cliente = "1000", Contacto = "0", Vendedor = "ASH",
+                Fecha = new DateTime(2026, 11, 30), NotaEntrega = true });
+            Pedido(2, "JE");
+            clientes.Add(new Cliente { Empresa = "1", Nº_Cliente = "1000", Contacto = "0", Nombre = "PELUQUERÍA", Teléfono = "600000000" });
+            Linea(1, 1, -1, almacen: "REI", fecha: new DateTime(2026, 12, 5));
+            Linea(1, 2, 1, almacen: "ALG", fecha: new DateTime(2026, 12, 3)).Cantidad = 3;
+            Linea(1, 3, -1, almacen: "ALG", fecha: new DateTime(2026, 12, 4));
+            Linea(2, 1, -1, fecha: new DateTime(2026, 12, 10));
+
+            List<PedidoPendienteEntregarDTO> pedidos = await servicio.ListarPorPedido("1");
+
+            Assert.AreEqual(2, pedidos.Count);
+            PedidoPendienteEntregarDTO p = pedidos[0];
+            Assert.AreEqual(1, p.Pedido);
+            Assert.AreEqual("1000", p.Cliente);
+            Assert.AreEqual("PELUQUERÍA", p.NombreCliente);
+            Assert.AreEqual("600000000", p.Telefono);
+            Assert.AreEqual(new DateTime(2026, 11, 30), p.FechaPedido);
+            Assert.AreEqual("NE1", p.NumeroNota);
+            Assert.AreEqual("ALG, REI", p.Almacen);
+            Assert.AreEqual(new DateTime(2026, 12, 3), p.FechaEntrega, "La primera fecha de entrega de sus líneas");
+            Assert.AreEqual(3, p.NumeroLineas);
+            Assert.AreEqual(7, p.Unidades);
+            Assert.AreEqual(31.5M, p.Bruto);
+            Assert.AreEqual(2, pedidos[1].Pedido);
+            Assert.IsNull(pedidos[1].NumeroNota);
+        }
+
+        [TestMethod]
+        public async Task ListarPorPedido_RespetaLosFiltros()
+        {
+            Pedido(1, "ASH");
+            Pedido(2, "JE");
+            Linea(1, 1, -1);
+            Linea(2, 1, -1);
+
+            List<PedidoPendienteEntregarDTO> pedidos = await servicio.ListarPorPedido("1", vendedor: "JE");
+
+            Assert.AreEqual(2, pedidos.Single().Pedido);
+        }
+
+        [TestMethod]
+        public void AgruparPorPedido_SinLineas_ListaVacia()
+        {
+            Assert.AreEqual(0, ServicioPendientesEntregar.AgruparPorPedido(null).Count);
+        }
+
+        [TestMethod]
+        public void Excel_LasColumnasNuevasVanAlFinal()
+        {
+            CollectionAssert.AreEqual(new[] { "Usuario", "Teléfono", "Fecha pedido", "Nota de entrega" },
+                GeneradorExcelPendientesEntregar.COLUMNAS.Skip(11).ToArray());
+        }
+
+        [TestMethod]
+        public void ExcelPorPedido_EsUnXlsxConSuNombre()
+        {
+            var pedidos = new List<PedidoPendienteEntregarDTO>
+            {
+                new PedidoPendienteEntregarDTO { Pedido = 928000, Cliente = "1000", FechaEntrega = new DateTime(2026, 12, 3), NumeroLineas = 2, Unidades = 3, Bruto = 21M, NumeroNota = "NE928000" }
+            };
+
+            var contenido = new GeneradorExcelPendientesEntregar().GenerarExcelPorPedido(pedidos, new DateTime(2026, 12, 10));
+            byte[] bytes = contenido.ReadAsByteArrayAsync().Result;
+
+            Assert.AreEqual("PendientesEntregarPorPedido_20261210.xlsx", contenido.Headers.ContentDisposition.FileName);
+            Assert.AreEqual((byte)'P', bytes[0]);
+            Assert.AreEqual((byte)'K', bytes[1]);
+        }
+
         private static DbSet<T> DbSetCon<T>(List<T> datos) where T : class
         {
             var fake = A.Fake<DbSet<T>>(o => o.Implements<IQueryable<T>>().Implements<IDbAsyncEnumerable<T>>());
