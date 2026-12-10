@@ -67,7 +67,8 @@ namespace NestoAPI.Controllers
             }
             using (NVEntities db = NuevoContexto())
             {
-                return Ok(await new SelectorRecordatoriosReposicion(db, topeDias: ParametrosRecordatorioReposicion.LeerTopeDias(lector))
+                return Ok(await new SelectorRecordatoriosReposicion(db, topeDias: ParametrosRecordatorioReposicion.LeerTopeDias(lector),
+                        porcentajeGrupoControl: ParametrosRecordatorioReposicion.LeerPorcentajeControl(lector))
                     .Calcular(empresa, hoy, consumibles).ConfigureAwait(false));
             }
         }
@@ -98,7 +99,8 @@ namespace NestoAPI.Controllers
                 using (NVEntities db = NuevoContexto())
                 {
                     ResultadoRecordatorioReposicionDTO resultado = await new SelectorRecordatoriosReposicion(db,
-                            topeDias: ParametrosRecordatorioReposicion.LeerTopeDias(lector))
+                            topeDias: ParametrosRecordatorioReposicion.LeerTopeDias(lector),
+                            porcentajeGrupoControl: ParametrosRecordatorioReposicion.LeerPorcentajeControl(lector))
                         .Calcular(empresa, hoy, consumibles).ConfigureAwait(false);
                     DependenciasRecordatorioReposicion dependencias = Dependencias(new RepositorioRecordatorioReposicionSql(db), hoy);
                     dependencias.Puntuador = RecordatorioReposicionJobsService.CrearPuntuador(db);
@@ -123,10 +125,11 @@ namespace NestoAPI.Controllers
 
         /// <summary>
         /// NestoAPI#736: ¿convierte el recordatorio de reposición? De cada producto recordado (Enviado) o apuntado en el grupo de
-        /// control (Control) desde <paramref name="desde"/> (por defecto, hace 6 meses), si el cliente volvió a pedir ese producto
-        /// en los <paramref name="dias"/> días siguientes (por defecto 30; pedidos desde el día del envío, sin presupuestos). Solo
-        /// cuentan los envíos con la ventana ya cerrada. Total y desglose por antigüedad de la última compra, por intervalo y por
-        /// P1 del modelo (si hay). Solo lectura. Solo Dirección e Informática.
+        /// control (Control) desde <paramref name="desde"/> (por defecto, hace 24 meses: todo lo acumulado), si el cliente volvió a
+        /// pedir ese producto en los <paramref name="dias"/> días siguientes (por defecto 30; pedidos desde el día del envío, sin
+        /// presupuestos). Solo cuentan los envíos con la ventana ya cerrada. Total y desglose por antigüedad de la última compra, por
+        /// intervalo y por P1 del modelo (si hay). Carlos 10/12/26, aditivos: Veredicto (¿demuestra algo?, con p-valor e intervalo) y
+        /// DatosModelo (¿hay datos para un modelo propio?). Solo lectura. Solo Dirección e Informática.
         /// GET api/CorreosPostCompra/Reposicion/Conversion?desde=2026-10-29&amp;dias=30
         /// </summary>
         [HttpGet]

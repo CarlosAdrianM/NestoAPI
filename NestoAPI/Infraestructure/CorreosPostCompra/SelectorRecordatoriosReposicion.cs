@@ -88,15 +88,19 @@ WHERE l.Estado BETWEEN -2 AND 1 AND l.Empresa = @empresa AND l.TipoLinea = 1 AND
         private readonly NVEntities db;
         private readonly Func<IReadOnlyCollection<string>, ISet<string>> leerSinStock;
         private readonly int? topeDias;
+        private readonly int porcentajeGrupoControl;
 
         /// <param name="topeDias">NestoAPI#736: tope de días desde la última compra del recordatorio (correo y push), el de
         /// <see cref="ParametrosRecordatorioReposicion.LeerTopeDias"/>. Null: sin tope. Los habituales de la app no lo usan.</param>
+        /// <param name="porcentajeGrupoControl">Carlos 10/12/26: el % del grupo de control del correo, el de
+        /// <see cref="ParametrosRecordatorioReposicion.LeerPorcentajeControl"/>. La push va siempre sin grupo de control.</param>
         public SelectorRecordatoriosReposicion(NVEntities db, Func<IReadOnlyCollection<string>, ISet<string>> leerSinStock = null,
-            int? topeDias = null)
+            int? topeDias = null, int porcentajeGrupoControl = CalculadoraReposicion.PORCENTAJE_GRUPO_CONTROL)
         {
             this.db = db;
             this.leerSinStock = leerSinStock ?? LeerSinStockBd;
             this.topeDias = topeDias;
+            this.porcentajeGrupoControl = porcentajeGrupoControl;
         }
 
         public async Task<ResultadoRecordatorioReposicionDTO> Calcular(string empresa, DateTime hoy, string consumibles = null)
@@ -111,7 +115,7 @@ WHERE l.Estado BETWEEN -2 AND 1 AND l.Empresa = @empresa AND l.TipoLinea = 1 AND
             Dictionary<string, ProductoReposicion> productos = await LeerProductos(empresa, null).ConfigureAwait(false);
 
             return await Agrupar(empresa, fechaHoy, consumibles, compras, pendientes, productos,
-                exigirCorreo: true, porcentajeGrupoControl: CalculadoraReposicion.PORCENTAJE_GRUPO_CONTROL).ConfigureAwait(false);
+                exigirCorreo: true, porcentajeGrupoControl: porcentajeGrupoControl).ConfigureAwait(false);
         }
 
         public async Task<ResultadoRecordatorioReposicionDTO> CalcularParaClientes(string empresa, DateTime hoy, string consumibles,

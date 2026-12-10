@@ -84,6 +84,28 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
             return umbral;
         }
 
+        public const int PORCENTAJE_CONTROL_MAXIMO = 50;
+
+        /// <summary>Carlos 10/12/26: el % del grupo de control del correo (RecordatorioReposicionPorcentajeControl).</summary>
+        public static int LeerPorcentajeControl(ILectorParametrosUsuario lector)
+            => InterpretarPorcentajeControl(Leer(lector, Constantes.ParametrosUsuario.RECORDATORIO_REPOSICION_PORCENTAJE_CONTROL, out _));
+
+        /// <summary>
+        /// Un entero de 0 a <see cref="PORCENTAJE_CONTROL_MAXIMO"/> (admite «15 %»). Sin fila, vacío, con decimales, ilegible o fuera
+        /// de rango: <see cref="CalculadoraReposicion.PORCENTAJE_GRUPO_CONTROL"/>, el de siempre.
+        /// </summary>
+        public static int InterpretarPorcentajeControl(string valor)
+        {
+            string limpio = valor?.Replace("%", string.Empty).Trim();
+            if (string.IsNullOrEmpty(limpio)
+                || !int.TryParse(limpio, NumberStyles.Integer, CultureInfo.InvariantCulture, out int porcentaje)
+                || porcentaje < 0 || porcentaje > PORCENTAJE_CONTROL_MAXIMO)
+            {
+                return CalculadoraReposicion.PORCENTAJE_GRUPO_CONTROL;
+            }
+            return porcentaje;
+        }
+
         private static string Leer(ILectorParametrosUsuario lector, string clave, out bool error)
         {
             error = false;

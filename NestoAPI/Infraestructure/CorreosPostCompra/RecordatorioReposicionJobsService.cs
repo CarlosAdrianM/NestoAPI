@@ -53,6 +53,11 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
         public IPuntuadorReposicion Puntuador { get; set; }
         /// <summary>NestoAPI#736: a ELMAH (null: ElmahHelper).</summary>
         public Action<Exception> RegistrarError { get; set; }
+        /// <summary>
+        /// Carlos 10/12/26: el rastro de los avisos del veredicto (dbo.Modificaciones). Null: no se avisa (el endpoint que lanza la
+        /// sombra a mano no lo pone; solo el job).
+        /// </summary>
+        public IRastroAvisosRecordatorioReposicion RastroAvisos { get; set; }
     }
 
     /// <summary>NestoAPI#532: lo que ha hecho una pasada (para los tests, el resumen y el endpoint).</summary>
@@ -71,6 +76,8 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
         public ResumenPuertaModeloDTO PuertaModelo { get; set; } = new ResumenPuertaModeloDTO();
         /// <summary>NestoAPI#736: conversión de los envíos de ventana cerrada (null si no hay registro o no se ha podido leer).</summary>
         public InformeConversionReposicionDTO Conversion { get; set; }
+        /// <summary>Carlos 10/12/26: asuntos de los avisos aparte que han salido (veredicto o datos para el modelo).</summary>
+        public List<string> Avisos { get; set; } = new List<string>();
     }
 
     /// <summary>
@@ -118,7 +125,8 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
                     {
                         Lector = lector,
                         Correo = new ServicioCorreoElectronico(),
-                        Calcular = (consumibles, hoy) => new SelectorRecordatoriosReposicion(db, topeDias: ParametrosRecordatorioReposicion.LeerTopeDias(lector))
+                        Calcular = (consumibles, hoy) => new SelectorRecordatoriosReposicion(db, topeDias: ParametrosRecordatorioReposicion.LeerTopeDias(lector),
+                                porcentajeGrupoControl: ParametrosRecordatorioReposicion.LeerPorcentajeControl(lector))
                             .Calcular(EMPRESA, hoy, consumibles),
                         Puntuador = CrearPuntuador(db),
                         RellenarProductos = CrearRellenadorProductos(),
@@ -127,7 +135,8 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
                         Destinatarios = DestinatariosSombra(),
                         Remitente = Remitente(),
                         PausaEntreCorreos = PAUSA_ENTRE_CORREOS,
-                        Hoy = DateTime.Today
+                        Hoy = DateTime.Today,
+                        RastroAvisos = new RastroAvisosRecordatorioReposicionSql(db)
                     }).ConfigureAwait(false);
                 }
             }
@@ -213,6 +222,13 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
             }
 
             ejecucion.ResumenEnviado = EnviarResumen(ejecucion, d.Correo, d.Destinatarios);
+
+            // Carlos 10/12/26: el correo aparte, solo si el veredicto o los datos para el modelo han cambiado a algo que contar
+            if (ejecucion.Conversion != null && d.RastroAvisos != null)
+            {
+                ejecucion.Avisos = await AvisosRecordatorioReposicion.Avisar(ejecucion.Conversion, d.RastroAvisos, d.Correo, d.Destinatarios,
+                    d.Hoy, d.RegistrarError ?? ElmahHelper.Log).ConfigureAwait(false);
+            }
             return ejecucion;
         }
 
@@ -670,7 +686,7 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
                 var registrados = new HashSet<RecordatorioReposicionClienteDTO>(plan.Control);
                 List<RecordatorioReposicionClienteDTO> sinRegistrar = resultado.GrupoControl.Where(c => !registrados.Contains(c)).ToList();
                 sb.AppendLine($"<h3>Grupo de control ({resultado.GrupoControl.Count} en total, de cualquier vendedor): cumplen, pero no se les escribe</h3>");
-                sb.AppendLine($"<p>Un {CalculadoraReposicion.PORCENTAJE_GRUPO_CONTROL} % de los clientes (siempre los mismos) no recibe el " +
+                sb.AppendLine($"<p>Un {resultado.PorcentajeGrupoControl} % de los clientes (siempre los mismos) no recibe el " +
                     "correo, para comparar si los que lo reciben reponen más que los que no. Solo es comparable con los " +
                     (activo ? "enviados" : "que se enviarían") + " la parte con el vendedor en la lista y que pasa las mismas reglas.</p>");
                 sb.AppendLine("<ul>");
@@ -727,7 +743,8 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
             sb.AppendLine($"<p style='color: #888; font-size: 11px; margin-top: 20px;'>Generado el {DateTime.Now:dd/MM/yyyy HH:mm}. " +
                 "Parámetros de (defecto): RecordatorioReposicion (Apagado / Sombra / Activo) y RecordatorioReposicionVendedores " +
                 "(Scripts/Issue532_RecordatorioReposicionActivo.sql); RecordatorioReposicionTopeDias, RecordatorioReposicionPuertaModelo y " +
-                "RecordatorioReposicionUmbralModelo (Scripts/Issue736_RecordatorioReposicionModelo.sql).</p>");
+                "RecordatorioReposicionUmbralModelo (Scripts/Issue736_RecordatorioReposicionModelo.sql); RecordatorioReposicionPorcentajeControl " +
+                $"(sin fila: {CalculadoraReposicion.PORCENTAJE_GRUPO_CONTROL}).</p>");
             sb.AppendLine("</body></html>");
             return sb.ToString();
         }
@@ -786,6 +803,50 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
                     $"<td style='text-align: right;'>{(t.DiferenciaPuntos.HasValue ? t.DiferenciaPuntos.Value.ToString("+0.0;-0.0;0.0", ES) : "—")}</td></tr>");
             }
             sb.AppendLine("</table>");
+            AppendVeredicto(sb, conversion);
+        }
+
+        /// <summary>Carlos 10/12/26: el veredicto y lo que falta para el modelo, debajo de la tabla de «¿Convierte?».</summary>
+        internal static void AppendVeredicto(StringBuilder sb, InformeConversionReposicionDTO conversion)
+        {
+            if (conversion?.Veredicto != null)
+            {
+                sb.AppendLine($"<p><b>Veredicto ({WebUtility.HtmlEncode(conversion.Veredicto.Estado)}):</b> " +
+                    $"{WebUtility.HtmlEncode(conversion.Veredicto.Explicacion)}</p>");
+            }
+            if (conversion?.DatosModelo != null)
+            {
+                sb.AppendLine($"<p><b>Modelo propio:</b> {WebUtility.HtmlEncode(conversion.DatosModelo.Explicacion)}</p>");
+            }
+            sb.AppendLine("<p style='color: #888; font-size: 11px;'>Solo llega un correo aparte cuando el veredicto pasa a tendencia positiva, " +
+                "mejora clara, contraproducente o sin efecto, o cuando ya hay datos para el modelo.</p>");
+        }
+
+        /// <summary>Carlos 10/12/26: la tabla corta del veredicto para el correo aparte.</summary>
+        internal static void AppendTablaVeredicto(StringBuilder sb, InformeConversionReposicionDTO conversion)
+        {
+            VeredictoRecordatorioReposicionDTO v = conversion?.Veredicto;
+            if (v == null)
+            {
+                return;
+            }
+            sb.AppendLine("<table border='1' cellpadding='5' cellspacing='0' style='border-collapse: collapse; font-size: 12px;'>");
+            sb.AppendLine("<tr style='background-color: #4A90D9; color: white;'><th></th><th>Productos</th><th>Recomprados</th><th>% recompra</th></tr>");
+            sb.AppendLine($"<tr><td>Con correo</td><td style='text-align: right;'>{v.EnviadoProductos}</td>" +
+                $"<td style='text-align: right;'>{v.EnviadoRecomprados}</td><td style='text-align: right;'>{Porcentaje(v.EnviadoPorcentaje)}</td></tr>");
+            sb.AppendLine($"<tr><td>Grupo de control</td><td style='text-align: right;'>{v.ControlProductos}</td>" +
+                $"<td style='text-align: right;'>{v.ControlRecomprados}</td><td style='text-align: right;'>{Porcentaje(v.ControlPorcentaje)}</td></tr>");
+            sb.AppendLine("</table>");
+            sb.AppendLine("<ul>");
+            sb.AppendLine($"<li>Diferencia: {ReglaVeredictoRecordatorioReposicion.Puntos(v.DiferenciaPuntos)} puntos (intervalo del 95 %: " +
+                $"{ReglaVeredictoRecordatorioReposicion.Puntos(v.IntervaloInferiorPuntos)} a {ReglaVeredictoRecordatorioReposicion.Puntos(v.IntervaloSuperiorPuntos)})</li>");
+            sb.AppendLine($"<li>p-valor (Fisher): {ReglaVeredictoRecordatorioReposicion.P(v.PValorBilateral)} bilateral, " +
+                $"{ReglaVeredictoRecordatorioReposicion.P(v.PValorUnilateral)} unilateral</li>");
+            if (conversion.DatosModelo != null)
+            {
+                sb.AppendLine($"<li>{WebUtility.HtmlEncode(conversion.DatosModelo.Explicacion)}</li>");
+            }
+            sb.AppendLine("</ul>");
         }
 
         private static string Porcentaje(decimal? valor) => valor.HasValue ? valor.Value.ToString("0.0", ES) + " %" : "—";

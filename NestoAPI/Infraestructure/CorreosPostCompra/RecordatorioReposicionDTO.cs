@@ -126,6 +126,8 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
         public string Consumibles { get; set; }
         /// <summary>NestoAPI#736: el tope de días desde la última compra con el que se ha calculado (null: sin tope).</summary>
         public int? TopeDias { get; set; }
+        /// <summary>Carlos 10/12/26: el % del grupo de control con el que se ha calculado (RecordatorioReposicionPorcentajeControl).</summary>
+        public int PorcentajeGrupoControl { get; set; } = CalculadoraReposicion.PORCENTAJE_GRUPO_CONTROL;
         public List<RecordatorioReposicionClienteDTO> SeAvisarian { get; set; } = new List<RecordatorioReposicionClienteDTO>();
         public List<RecordatorioReposicionClienteDTO> GrupoControl { get; set; } = new List<RecordatorioReposicionClienteDTO>();
         /// <summary>Pares que tocarían por ritmo pero se quedan fuera, con el motivo.</summary>

@@ -38,6 +38,10 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
         public const int TOPE_DIAS_POR_DEFECTO = 240;
         public const int INTERVALO_MINIMO_DIAS = 14;
         public const int MAXIMO_PRODUCTOS_POR_CORREO = 3;
+        /// <summary>
+        /// % del grupo de control del correo sin fila (o ilegible) de RecordatorioReposicionPorcentajeControl (Carlos 10/12/26:
+        /// configurable, pero sin cambiar el valor). Ver <see cref="ParametrosRecordatorioReposicion.LeerPorcentajeControl"/>.
+        /// </summary>
         public const int PORCENTAJE_GRUPO_CONTROL = 10;
 
         public const string MOTIVO_PRODUCTO_BAJA = "Producto dado de baja o ficticio.";
@@ -413,7 +417,8 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
             {
                 Fecha = hoy.Date,
                 HistorialDesde = HistorialDesde(hoy),
-                Consumibles = consumibles
+                Consumibles = consumibles,
+                PorcentajeGrupoControl = Math.Max(0, porcentajeGrupoControl)
             };
             resultado.Descartes.AddRange(candidatos.Where(c => !c.SeAvisaria));
 
@@ -529,7 +534,9 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
 
         /// <summary>
         /// Grupo de control estable: el mismo cliente cae siempre del mismo lado (hash FNV-1a del
-        /// número de cliente, no <c>GetHashCode</c>, que cambia entre procesos de 32 y 64 bits).
+        /// número de cliente, no <c>GetHashCode</c>, que cambia entre procesos de 32 y 64 bits). Es «hash % 100 &lt; porcentaje»:
+        /// al subir el porcentaje, quien ya era de control lo sigue siendo (solo entran clientes nuevos al control); al bajarlo,
+        /// salen los del final.
         /// </summary>
         public static bool EsGrupoControl(string cliente, int porcentaje = PORCENTAJE_GRUPO_CONTROL)
         {

@@ -431,7 +431,7 @@ namespace NestoAPI.Tests.Infrastructure.CorreosPostCompra
         }
 
         [TestMethod]
-        public async Task GetConversion_PorDefecto_SeisMesesY30Dias()
+        public async Task GetConversion_PorDefecto_VeinticuatroMesesY30Dias()
         {
             IRepositorioRecordatorioReposicion repositorio = A.Fake<IRepositorioRecordatorioReposicion>();
             A.CallTo(() => repositorio.LeerConversion(A<string>._, A<DateTime>._, A<DateTime>._, A<int>._))
@@ -440,9 +440,12 @@ namespace NestoAPI.Tests.Infrastructure.CorreosPostCompra
             var resultado = await Controller("NUEVAVISION\\Dirección", repositorio).GetConversion()
                 as OkNegotiatedContentResult<InformeConversionReposicionDTO>;
 
-            A.CallTo(() => repositorio.LeerConversion("1", HOY.AddMonths(-6), HOY.AddDays(1), 30)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repositorio.LeerConversion("1", HOY.AddMonths(-24), HOY.AddDays(1), 30)).MustHaveHappenedOnceExactly();
             Assert.AreEqual(100.0m, resultado.Content.Total.EnviadoPorcentaje);
             Assert.AreEqual(0.0m, resultado.Content.Total.ControlPorcentaje);
+            Assert.AreEqual(EstadosVeredictoReposicion.SIN_DATOS, resultado.Content.Veredicto.Estado, "Carlos 10/12/26: el veredicto va en la respuesta");
+            Assert.IsFalse(resultado.Content.DatosModelo.HayDatos);
+            Assert.AreEqual(ReglaDatosParaModeloReposicion.MINIMO_FILAS - 2, resultado.Content.DatosModelo.FaltanFilas);
         }
 
         [TestMethod]

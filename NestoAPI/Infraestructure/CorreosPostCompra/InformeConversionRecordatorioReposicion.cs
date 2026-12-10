@@ -57,6 +57,10 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
         public List<ConversionReposicionTramoDTO> PorIntervalo { get; set; } = new List<ConversionReposicionTramoDTO>();
         /// <summary>Por la P1 del modelo (solo si alguna fila la tiene).</summary>
         public List<ConversionReposicionTramoDTO> PorProbabilidad { get; set; } = new List<ConversionReposicionTramoDTO>();
+        /// <summary>Carlos 10/12/26: ¿demuestra ya algo el total? (<see cref="ReglaVeredictoRecordatorioReposicion"/>).</summary>
+        public VeredictoRecordatorioReposicionDTO Veredicto { get; set; }
+        /// <summary>Carlos 10/12/26: si ya hay datos para un modelo propio y cuánto falta (<see cref="ReglaDatosParaModeloReposicion"/>).</summary>
+        public DatosModeloReposicionDTO DatosModelo { get; set; }
     }
 
     /// <summary>
@@ -69,7 +73,11 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
     {
         public const int DIAS_VENTANA_POR_DEFECTO = 30;
         public const int DIAS_VENTANA_MAXIMO = 180;
-        public const int MESES_POR_DEFECTO = 6;
+        /// <summary>
+        /// Carlos 10/12/26: 6 → 24. El veredicto y los datos para el modelo necesitan TODO lo acumulado; con 6 meses, a partir de
+        /// abril de 2027 se irían cayendo los primeros envíos y la muestra dejaría de crecer.
+        /// </summary>
+        public const int MESES_POR_DEFECTO = 24;
         public const string DIMENSION_TOTAL = "Total";
         public const string DIMENSION_ANTIGUEDAD = "Antigüedad";
         public const string DIMENSION_INTERVALO = "Intervalo";
@@ -122,6 +130,9 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
             {
                 informe.PorProbabilidad = Desglose(DIMENSION_P1, cerradas, f => TramoProbabilidad(f.ProbabilidadModelo), ORDEN_P1);
             }
+            ConversionReposicionTramoDTO t = informe.Total;
+            informe.Veredicto = ReglaVeredictoRecordatorioReposicion.Evaluar(t.EnviadoProductos, t.EnviadoRecomprados, t.ControlProductos, t.ControlRecomprados);
+            informe.DatosModelo = ReglaDatosParaModeloReposicion.Evaluar(t.EnviadoProductos, t.EnviadoRecomprados, t.ControlProductos, t.ControlRecomprados);
             return informe;
         }
 

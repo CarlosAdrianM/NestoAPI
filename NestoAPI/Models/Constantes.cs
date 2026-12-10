@@ -1021,6 +1021,13 @@ namespace NestoAPI.Models
             public const string RECORDATORIO_REPOSICION_UMBRAL_MODELO = "RecordatorioReposicionUmbralModelo";
 
             /// <summary>
+            /// Carlos 10/12/26: % de clientes del grupo de control del correo del recordatorio de reposición (0 a 50). Sin fila,
+            /// vacío, ilegible o fuera de rango: 10 (CalculadoraReposicion.PORCENTAJE_GRUPO_CONTROL). Subirlo no saca del control
+            /// a nadie (el reparto es por hash del cliente), pero pasa al control a clientes que hasta ahora recibían el correo.
+            /// </summary>
+            public const string RECORDATORIO_REPOSICION_PORCENTAJE_CONTROL = "RecordatorioReposicionPorcentajeControl";
+
+            /// <summary>
             /// NestoAPI#670: interruptor del job nocturno de las sugerencias de productos (pares «comprados juntos» y
             /// perfiles). Bajo «(defecto)». "Activo": calcula; sin fila o cualquier otro valor: no hace nada. El script
             /// Issue670_SugerenciasProductos.sql lo crea Activo.
