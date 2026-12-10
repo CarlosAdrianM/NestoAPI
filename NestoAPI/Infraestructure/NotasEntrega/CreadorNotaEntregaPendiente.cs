@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure.PedidosVenta;
+using NestoAPI.Infraestructure.ValidadoresServirJunto;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -63,6 +64,17 @@ namespace NestoAPI.Infraestructure.NotasEntrega
         /// (fecha pedida, ruta, almacén). Por defecto, la de GestorPedidosVenta.FechaEntregaAjustada.
         /// </summary>
         internal Func<DateTime, string, string, DateTime> FechaEntregaAjustada { get; set; }
+
+        /// <summary>
+        /// Novedad 1564: la entrega elegida con «Pagar todo y servir lo que falta» (empresa, pedido) → la última del rastro de Modificaciones,
+        /// o null. Solo se pregunta si lo pendiente es de una tienda. Por defecto, <see cref="LectorEntregaRecogerTienda.Leer"/>.
+        /// </summary>
+        internal Func<string, int, Task<EntregaGuardadaRecogerTienda>> LeerEntregaRecogerTienda { get; set; }
+
+        /// <summary>
+        /// Novedad 1564: (origen, destino) → día de llegada de la próxima reposición, o null. Por defecto, <see cref="LectorProximaReposicionTienda.Leer"/>.
+        /// </summary>
+        internal Func<string, string, Task<DateTime?>> ProximaLlegadaReposicion { get; set; } = LectorProximaReposicionTienda.Leer;
 
         public CreadorNotaEntregaPendiente(NVEntities db, GestorPedidosVenta gestorPedidos)
             : this(db, gestorPedidos, null, (empresa, pedido, banco, contactoBanco) => BuscarEnTablaLeasing(db, empresa, pedido, banco, contactoBanco))
@@ -174,20 +186,40 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
             {
                 return null;
             }
+            // Novedad 1564: si lo pendiente es de una tienda y se eligió cómo servirlo («Pagar todo y servir lo que falta»), manda esa entrega.
+            // Sin elección (Recoger escrito en Nesto viejo, notas del picking de Algete), como siempre.
+            EntregaGuardadaRecogerTienda entregaTienda = await EntregaElegidaEnTienda(empresa, pedido, pendientes).ConfigureAwait(false);
             if (modo == ModoNotaEntregaAutomatica.Sombra)
             {
-                registrar(new Exception(Resumen("SOMBRA: habría creado", pedido, albaran, pendientes)), usuario);
+                registrar(new Exception(Resumen("SOMBRA: habría creado", pedido, albaran, pendientes) +
+                    (entregaTienda == null ? string.Empty : $" Entrega elegida: {entregaTienda.Entrega}.")), usuario);
                 return null;
             }
 
             // NestoAPI#688: con la casilla marcada en el pedido (y «Todo ahora»), la nota nace con fecha, todo junto, y sale
             // en cuanto haya stock de todo lo pendiente, con las reglas de siempre del picking.
-            bool servirAlHaberStock = OpcionesModosPedido.Efectivo(RepositorioServirPendiente.Leer(empresa, pedido),
-                Constantes.Pedidos.ModosFacturacion.Efectivo(original.ModoFacturacion, original.MantenerJunto), esNotaEntrega: false);
+            bool servirAlHaberStock = entregaTienda != null
+                ? entregaTienda.Entrega == EntregasLoQueFalta.RUTA
+                : OpcionesModosPedido.Efectivo(RepositorioServirPendiente.Leer(empresa, pedido),
+                    Constantes.Pedidos.ModosFacturacion.Efectivo(original.ModoFacturacion, original.MantenerJunto), esNotaEntrega: false);
             Func<DateTime, string, string, DateTime> ajustar = FechaEntregaAjustada ?? ((fecha, ruta, almacen) => gestorPedidos.FechaEntregaAjustada(fecha, ruta, almacen));
 
             int numero = db.TomarSiguienteNumeroPedido();
             CabPedidoVta nota = ConstruirCabecera(original, numero, albaran, usuario, DateTime.Today, servirAlHaberStock);
+            DateTime? llegadaTienda = null;
+            if (entregaTienda?.Entrega == EntregasLoQueFalta.RUTA)
+            {
+                if (!string.IsNullOrWhiteSpace(entregaTienda.RutaNota))
+                {
+                    nota.Ruta = entregaTienda.RutaNota.Trim();
+                }
+                nota.Comentarios = nota.Comentarios + "\r\n" + AvisoPorRuta(pendientes[0].Almacén);
+            }
+            else if (entregaTienda?.Entrega == EntregasLoQueFalta.RECOGE_EN_TIENDA)
+            {
+                llegadaTienda = await LlegadaSinLanzar(pendientes[0].Almacén).ConfigureAwait(false);
+                nota.Comentarios = ComentarioNota(original.Comentarios, original.Número, albaran, AvisoRecogeEnTienda(pendientes[0].Almacén, llegadaTienda));
+            }
             ClienteFinalLeasing leasing = await buscarLeasing(empresa, pedido, original.Nº_Cliente?.Trim(), original.Contacto?.Trim()).ConfigureAwait(false);
             if (leasing != null)
             {
@@ -196,8 +228,15 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
             db.CabPedidoVtas.Add(nota);
             foreach (LinPedidoVta pendiente in pendientes)
             {
-                DateTime? fechaEntrega = servirAlHaberStock ? ajustar(DateTime.Today, nota.Ruta?.Trim(), pendiente.Almacén?.Trim()) : (DateTime?)null;
+                // Novedad 1564: por ruta, lo que falta en la tienda sale de Algete
+                string almacenNota = entregaTienda?.Entrega == EntregasLoQueFalta.RUTA ? Constantes.Almacenes.ALGETE : pendiente.Almacén?.Trim();
+                DateTime? fechaEntrega = servirAlHaberStock ? ajustar(DateTime.Today, nota.Ruta?.Trim(), almacenNota)
+                    : llegadaTienda;
                 LinPedidoVta linea = ConstruirLinea(pendiente, nota, usuario, fechaEntrega);
+                if (entregaTienda?.Entrega == EntregasLoQueFalta.RUTA)
+                {
+                    linea.Almacén = almacenNota;
+                }
                 linea.Nº_Cliente = nota.Nº_Cliente;
                 linea.Contacto = nota.Contacto;
                 gestorPedidos.CalcularImportesLinea(linea, nota.IVA);
@@ -284,11 +323,68 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
         }
 
         internal static string ComentarioNota(string comentarioOriginal, int pedido, int albaran, bool conFecha = false)
+            => ComentarioNota(comentarioOriginal, pedido, albaran, conFecha ? AVISO_SERVIR_AL_HABER_STOCK : AVISO_SIN_FECHA);
+
+        internal static string ComentarioNota(string comentarioOriginal, int pedido, int albaran, string aviso)
         {
-            string etiqueta = $"{PREFIJO_COMENTARIO}{pedido} (albarán {albaran})\r\n" +
-                (conFecha ? AVISO_SERVIR_AL_HABER_STOCK : AVISO_SIN_FECHA);
+            string etiqueta = $"{PREFIJO_COMENTARIO}{pedido} (albarán {albaran})\r\n" + aviso;
             string original = comentarioOriginal?.Trim();
             return string.IsNullOrEmpty(original) ? etiqueta : original + "\r\n" + etiqueta;
+        }
+
+        /// <summary>Novedad 1564: «SE ENVÍA POR RUTA DESDE ALGETE: es lo que faltaba en la tienda de Alcobendas.»</summary>
+        internal static string AvisoPorRuta(string almacenTienda)
+            => $"SE ENVÍA POR RUTA DESDE ALGETE: es lo que faltaba en la tienda de {TextosServirJuntoTienda.Sede(almacenTienda?.Trim())}.";
+
+        /// <summary>
+        /// Novedad 1564: «SE RECOGE EN LA TIENDA: llega en la reposición de Algete del 14/12/2026 (prevista).» Sin fecha, además, el aviso de
+        /// siempre de «sin fecha».
+        /// </summary>
+        internal static string AvisoRecogeEnTienda(string almacenTienda, DateTime? llegada)
+        {
+            string tienda = TextosServirJuntoTienda.Sede(almacenTienda?.Trim());
+            return llegada.HasValue
+                ? $"SE RECOGE EN LA TIENDA DE {tienda.ToUpperInvariant()}: llega en la reposición de Algete del {llegada.Value.ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture)} (prevista)."
+                : $"SE RECOGE EN LA TIENDA DE {tienda.ToUpperInvariant()}: llega en una reposición de Algete.\r\n{AVISO_SIN_FECHA}";
+        }
+
+        /// <summary>
+        /// Novedad 1564: la entrega elegida en la tienda, solo si TODO lo pendiente es de un mismo almacén de tienda (Alcobendas o Reina). Las
+        /// notas de Algete ni preguntan. Nunca lanza.
+        /// </summary>
+        private async Task<EntregaGuardadaRecogerTienda> EntregaElegidaEnTienda(string empresa, int pedido, List<LinPedidoVta> pendientes)
+        {
+            List<string> almacenes = pendientes.Select(l => l.Almacén?.Trim().ToUpperInvariant()).Distinct().ToList();
+            if (almacenes.Count != 1 || !TextosServirJuntoTienda.EsTienda(almacenes[0]))
+            {
+                return null;
+            }
+            try
+            {
+                Func<string, int, Task<EntregaGuardadaRecogerTienda>> leer = LeerEntregaRecogerTienda
+                    ?? ((e, p) => LectorEntregaRecogerTienda.Leer(db, e, p));
+                return await leer(empresa, pedido).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                registrar(ex, null);
+                return null;
+            }
+        }
+
+        /// <summary>Novedad 1564: la próxima reposición de Algete a la tienda; null (y la nota nace sin fecha) si no se sabe o falla.</summary>
+        private async Task<DateTime?> LlegadaSinLanzar(string almacenTienda)
+        {
+            try
+            {
+                return ProximaLlegadaReposicion == null ? null
+                    : await ProximaLlegadaReposicion(Constantes.Almacenes.ALGETE, almacenTienda?.Trim()).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                registrar(ex, null);
+                return null;
+            }
         }
 
         /// <summary>

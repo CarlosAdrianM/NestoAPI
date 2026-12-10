@@ -406,6 +406,137 @@ namespace NestoAPI.Tests.Infrastructure
             A.CallTo(() => repositorio.Guardar(A<string>._, A<int>._, A<bool>._)).MustNotHaveHappened();
         }
 
+        // Novedad 1564: «Pagar todo y servir lo que falta» en una tienda (datos inventados: la tienda se lleva 12 de 41 y quedan 29)
+
+        private List<string> entregasPreguntadas;
+
+        private CreadorNotaEntregaPendiente ConEntregaTienda(EntregaGuardadaRecogerTienda entrega, DateTime? llegada = null)
+        {
+            entregasPreguntadas = new List<string>();
+            ConRepositorio(creador);
+            creador.LeerEntregaRecogerTienda = (empresa, pedido) =>
+            {
+                entregasPreguntadas.Add($"{empresa}|{pedido}");
+                return Task.FromResult(entrega);
+            };
+            creador.ProximaLlegadaReposicion = (origen, destino) => Task.FromResult(origen == "ALG" && destino == "ALC" ? llegada : null);
+            return creador;
+        }
+
+        private LinPedidoVta LineaTienda()
+        {
+            CabPedidoVta original = Original926346(Modos.SEGUN_VAYA_ENTRANDO, false);
+            original.Ruta = "ALC";
+            original.ModoFacturacion = null;
+            LinPedidoVta linea = LineaFacturada(1, "P1", 41, recoger: 29, precio: 10);
+            linea.Almacén = "ALC";
+            linea.Picking = 0;
+            return linea;
+        }
+
+        [TestMethod]
+        public async Task Crear_Tienda_RecogeEnTienda_LaNotaSeQuedaEnLaTiendaConLaFechaDeLaReposicion()
+        {
+            LineaTienda();
+            ConEntregaTienda(new EntregaGuardadaRecogerTienda { Entrega = EntregasLoQueFalta.RECOGE_EN_TIENDA, Almacen = "ALC" }, new DateTime(2026, 12, 14));
+
+            CabPedidoVta nota = await creador.Crear("1", 926346, ALBARAN, "NUEVAVISION\\Prueba", ModoNotaEntregaAutomatica.Encendido);
+
+            LinPedidoVta linea = lineasAnadidas.Single();
+            Assert.AreEqual("ALC", linea.Almacén);
+            Assert.AreEqual((short)29, linea.Cantidad);
+            Assert.AreEqual(new DateTime(2026, 12, 14), linea.Fecha_Entrega, "La próxima reposición de Algete a Alcobendas, no 2099");
+            Assert.AreEqual("ALC", nota.Ruta);
+            Assert.AreEqual(Modos.SEGUN_VAYA_ENTRANDO, nota.ModoServicio);
+            StringAssert.Contains(nota.Comentarios, "SE RECOGE EN LA TIENDA DE ALCOBENDAS: llega en la reposición de Algete del 14/12/2026 (prevista).");
+            Assert.IsFalse(nota.Comentarios.Contains(CreadorNotaEntregaPendiente.AVISO_SIN_FECHA));
+            CollectionAssert.AreEqual(new[] { "1|926346" }, entregasPreguntadas);
+            A.CallTo(() => repositorio.Guardar(A<string>._, A<int>._, A<bool>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Crear_Tienda_RecogeEnTiendaSinCalendario_SinFechaYConElAviso()
+        {
+            LineaTienda();
+            ConEntregaTienda(new EntregaGuardadaRecogerTienda { Entrega = EntregasLoQueFalta.RECOGE_EN_TIENDA, Almacen = "ALC" }, llegada: null);
+
+            CabPedidoVta nota = await creador.Crear("1", 926346, ALBARAN, "u", ModoNotaEntregaAutomatica.Encendido);
+
+            Assert.AreEqual(CreadorNotaEntregaPendiente.FECHA_ENTREGA_SIN_DETERMINAR, lineasAnadidas.Single().Fecha_Entrega);
+            StringAssert.Contains(nota.Comentarios, CreadorNotaEntregaPendiente.AVISO_SIN_FECHA);
+            StringAssert.Contains(nota.Comentarios, "SE RECOGE EN LA TIENDA DE ALCOBENDAS");
+        }
+
+        [TestMethod]
+        public async Task Crear_Tienda_PorRuta_LaNotaNaceEnAlgeteConFechaTodoJuntoYLaRutaDeLaFicha()
+        {
+            LineaTienda();
+            ConEntregaTienda(new EntregaGuardadaRecogerTienda { Entrega = EntregasLoQueFalta.RUTA, Almacen = "ALC", RutaNota = "16" });
+            var pedidas = new List<string>();
+            creador.FechaEntregaAjustada = (fecha, ruta, almacen) =>
+            {
+                pedidas.Add($"{ruta}|{almacen}");
+                return new DateTime(2026, 12, 11);
+            };
+
+            CabPedidoVta nota = await creador.Crear("1", 926346, ALBARAN, "u", ModoNotaEntregaAutomatica.Encendido);
+
+            LinPedidoVta linea = lineasAnadidas.Single();
+            Assert.AreEqual("ALG", linea.Almacén, "Sale de Algete");
+            Assert.AreEqual(new DateTime(2026, 12, 11), linea.Fecha_Entrega, "Con fecha: entra en el picking de Algete");
+            CollectionAssert.AreEqual(new[] { "16|ALG" }, pedidas, "Con la ruta de la ficha y Algete");
+            Assert.AreEqual("16", nota.Ruta);
+            Assert.AreEqual(Modos.TODO_JUNTO, nota.ModoServicio, "«Servir en cuanto haya stock»: todo junto");
+            StringAssert.Contains(nota.Comentarios, CreadorNotaEntregaPendiente.AVISO_SERVIR_AL_HABER_STOCK);
+            StringAssert.Contains(nota.Comentarios, "SE ENVÍA POR RUTA DESDE ALGETE: es lo que faltaba en la tienda de Alcobendas.");
+            A.CallTo(() => repositorio.Guardar("1", 926777, true)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repositorio.Leer(A<string>._, A<int>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Crear_Tienda_SinEleccion_ComoHastaAhora_EnLaTiendaSinFecha()
+        {
+            // Recoger escrito a mano en Nesto viejo: ninguna fila en el rastro
+            LineaTienda();
+            ConEntregaTienda(null);
+
+            CabPedidoVta nota = await creador.Crear("1", 926346, ALBARAN, "u", ModoNotaEntregaAutomatica.Encendido);
+
+            Assert.AreEqual("ALC", lineasAnadidas.Single().Almacén);
+            Assert.AreEqual(CreadorNotaEntregaPendiente.FECHA_ENTREGA_SIN_DETERMINAR, lineasAnadidas.Single().Fecha_Entrega);
+            Assert.AreEqual("ALC", nota.Ruta);
+            StringAssert.Contains(nota.Comentarios, CreadorNotaEntregaPendiente.AVISO_SIN_FECHA);
+            Assert.AreEqual(1, entregasPreguntadas.Count);
+        }
+
+        [TestMethod]
+        public async Task Crear_Algete_NiSiquieraPreguntaLaEntregaDeTienda()
+        {
+            Original926346();
+            LineaFacturada(1, "38932", 1, recoger: 1, precio: 134);
+            ConEntregaTienda(new EntregaGuardadaRecogerTienda { Entrega = EntregasLoQueFalta.RUTA, RutaNota = "16" });
+
+            CabPedidoVta nota = await creador.Crear("1", 926346, ALBARAN, "u", ModoNotaEntregaAutomatica.Encendido);
+
+            Assert.AreEqual(0, entregasPreguntadas.Count, "Las notas que nacen del picking de Algete no cambian");
+            Assert.AreEqual("FW", nota.Ruta);
+            Assert.AreEqual("ALG", lineasAnadidas.Single().Almacén);
+        }
+
+        [TestMethod]
+        public async Task Crear_Tienda_FallaLaLecturaDeLaEntrega_ComoSiempre()
+        {
+            LineaTienda();
+            ConEntregaTienda(null);
+            creador.LeerEntregaRecogerTienda = (e, p) => throw new InvalidOperationException("sin BD");
+
+            CabPedidoVta nota = await creador.Crear("1", 926346, ALBARAN, "u", ModoNotaEntregaAutomatica.Encendido);
+
+            Assert.IsNotNull(nota);
+            Assert.AreEqual(CreadorNotaEntregaPendiente.FECHA_ENTREGA_SIN_DETERMINAR, lineasAnadidas.Single().Fecha_Entrega);
+            Assert.AreEqual(1, registrado.Count);
+        }
+
         [TestMethod]
         public async Task Crear_CasillaMarcadaPeroPedidoSinTodoAhora_NoCuenta()
         {

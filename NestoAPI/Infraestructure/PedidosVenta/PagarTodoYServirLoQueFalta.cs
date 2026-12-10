@@ -1,0 +1,706 @@
+using NestoAPI.Infraestructure.NotasEntrega;
+using NestoAPI.Infraestructure.Reposiciones;
+using NestoAPI.Infraestructure.ValidadoresServirJunto;
+using NestoAPI.Infrastructure;
+using NestoAPI.Models;
+using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.Data.Entity;
+using System.Globalization;
+using System.Linq;
+using System.Security.Principal;
+using System.Threading.Tasks;
+
+namespace NestoAPI.Infraestructure.PedidosVenta
+{
+    /// <summary>
+    /// Novedad 1564 (Carlos 10/12/26): en una tienda, la clienta paga TODO el pedido, se lleva lo que hay y lo que falta se le sirve
+    /// cuando haya: por ruta desde Algete o recogiéndolo en la tienda. Las dos formas de entrega.
+    /// </summary>
+    public static class EntregasLoQueFalta
+    {
+        /// <summary>Se le envía por ruta desde Algete: la nota de entrega nace en ALG, con fecha y «servir en cuanto haya stock».</summary>
+        public const string RUTA = "Ruta";
+
+        /// <summary>Lo recoge en la tienda: la nota de entrega se queda en el almacén de la tienda y le llega en la reposición de Algete.</summary>
+        public const string RECOGE_EN_TIENDA = "RecogeEnTienda";
+
+        /// <summary>«Ruta» o «RecogeEnTienda» (sin distinguir mayúsculas); null si no es ninguna.</summary>
+        public static string Normalizar(string entrega)
+        {
+            string limpia = entrega?.Trim();
+            if (string.Equals(limpia, RUTA, StringComparison.OrdinalIgnoreCase))
+            {
+                return RUTA;
+            }
+            return string.Equals(limpia, RECOGE_EN_TIENDA, StringComparison.OrdinalIgnoreCase) ? RECOGE_EN_TIENDA : null;
+        }
+    }
+
+    /// <summary>Novedad 1564: cuerpo de POST api/PedidosVenta/{empresa}/{pedido}/PagarTodoYServirLoQueFalta.</summary>
+    public class PeticionPagarTodoYServirLoQueFaltaDTO
+    {
+        /// <summary>«Ruta» o «RecogeEnTienda».</summary>
+        public string Entrega { get; set; }
+
+        /// <summary>Null o true (por defecto): solo calcula y dice qué pasaría. False: lo escribe.</summary>
+        public bool? Ensayo { get; set; }
+    }
+
+    /// <summary>Novedad 1564: una línea del pedido, con lo que se lleva hoy y lo que queda.</summary>
+    public class LineaPagarTodoYServirLoQueFaltaDTO
+    {
+        public int NumeroOrden { get; set; }
+        public string Producto { get; set; }
+        public string Texto { get; set; }
+        public int Cantidad { get; set; }
+        /// <summary>Lo disponible en la tienda para esta línea (después de lo que ya gastan las anteriores del mismo producto).</summary>
+        public int Disponible { get; set; }
+        /// <summary>Lo que se lleva hoy (se entrega con el albarán).</summary>
+        public int SeLleva { get; set; }
+        /// <summary>Lo que queda (= el Recoger de la línea: se factura, no se entrega con el albarán).</summary>
+        public int Queda { get; set; }
+        /// <summary>El Recoger que tenía la línea antes.</summary>
+        public int RecogerAntes { get; set; }
+    }
+
+    /// <summary>Novedad 1564: respuesta del ensayo y de la escritura.</summary>
+    public class ResultadoPagarTodoYServirLoQueFaltaDTO
+    {
+        public string Empresa { get; set; }
+        public int Pedido { get; set; }
+        public bool Ensayo { get; set; }
+        public string Entrega { get; set; }
+        /// <summary>El almacén de la tienda (ALC, REI).</summary>
+        public string Almacen { get; set; }
+        /// <summary>«Alcobendas», «Reina».</summary>
+        public string Tienda { get; set; }
+        /// <summary>La ruta con la que saldrá la nota de entrega (solo por ruta: la de la ficha del cliente).</summary>
+        public string RutaNota { get; set; }
+        /// <summary>Solo «RecogeEnTienda»: el día previsto de llegada de la próxima reposición de Algete a la tienda (null si no se sabe).</summary>
+        public DateTime? LlegadaEstimada { get; set; }
+        public int UnidadesSeLleva { get; set; }
+        public int UnidadesQuedan { get; set; }
+        public List<LineaPagarTodoYServirLoQueFaltaDTO> Lineas { get; set; } = new List<LineaPagarTodoYServirLoQueFaltaDTO>();
+        /// <summary>De usted: en el ensayo, para confirmar; de verdad, lo que se ha hecho y qué hacer después.</summary>
+        public string Mensaje { get; set; }
+        public List<string> Avisos { get; set; } = new List<string>();
+    }
+
+    /// <summary>Novedad 1564: una línea tal como se lee de la BD (lo que necesita la regla).</summary>
+    public class LineaRecogerTienda
+    {
+        public int NumeroOrden { get; set; }
+        public byte? TipoLinea { get; set; }
+        public string Producto { get; set; }
+        public string Texto { get; set; }
+        public short? Cantidad { get; set; }
+        public short Estado { get; set; }
+        public int? Picking { get; set; }
+        public int? Albaran { get; set; }
+        public bool YaFacturado { get; set; }
+        public string Almacen { get; set; }
+        public int Recoger { get; set; }
+    }
+
+    /// <summary>Novedad 1564: el pedido tal como se lee de la BD.</summary>
+    public class PedidoRecogerTienda
+    {
+        public string Empresa { get; set; }
+        public int Numero { get; set; }
+        public string Cliente { get; set; }
+        public string Contacto { get; set; }
+        public bool NotaEntrega { get; set; }
+        public string Ruta { get; set; }
+        public List<LineaRecogerTienda> Lineas { get; set; } = new List<LineaRecogerTienda>();
+    }
+
+    /// <summary>
+    /// Novedad 1564: el stock de un producto en el almacén de la tienda y lo pendiente de entregar allí (TODOS los pedidos vivos, también
+    /// este), los dos números del criterio de <see cref="GestorStocks.ColorStock(string, string)"/>.
+    /// </summary>
+    public class StockTiendaProducto
+    {
+        public int Stock { get; set; }
+        public int PendientesAlmacen { get; set; }
+    }
+
+    /// <summary>Novedad 1564: lo que decide la regla. Estado 200 = se puede (con las líneas), otro = error con su motivo.</summary>
+    public class DecisionRecogerTienda
+    {
+        public int Estado { get; set; } = 200;
+        public string Motivo { get; set; }
+        public string Almacen { get; set; }
+        public List<LineaPagarTodoYServirLoQueFaltaDTO> Lineas { get; set; } = new List<LineaPagarTodoYServirLoQueFaltaDTO>();
+        public List<string> Avisos { get; set; } = new List<string>();
+        public int UnidadesSeLleva => Lineas.Sum(l => l.SeLleva);
+        public int UnidadesQuedan => Lineas.Sum(l => l.Queda);
+    }
+
+    /// <summary>
+    /// Novedad 1564: la entrega elegida, guardada en el rastro de Modificaciones (Tabla «PedidoRecogerTienda»). La lee
+    /// <see cref="CreadorNotaEntregaPendiente"/> al hacer el albarán para crear la nota donde toca.
+    /// </summary>
+    public class EntregaGuardadaRecogerTienda
+    {
+        public string Entrega { get; set; }
+        public string Almacen { get; set; }
+        public string RutaNota { get; set; }
+    }
+
+    /// <summary>
+    /// Novedad 1564 (Carlos 10/12/26), LA REGLA (pura). En una tienda, la clienta compra más de lo que hay: se factura y se cobra todo, se
+    /// lleva lo que hay y el resto se le sirve cuando haya. La API calcula el <c>Recoger</c> de cada línea (el cliente no manda números):
+    /// Recoger = Cantidad − min(Cantidad, disponible en el almacén de la tienda).
+    /// <list type="bullet">
+    /// <item>PERMITIDO: sin stock suficiente en la tienda, pagar todo, llevarse lo que hay y servir el resto desde Algete por ruta o recogiéndolo
+    /// en la tienda.</item>
+    /// <item>PROHIBIDO: facturar una cantidad y retenerla para ir sirviéndola cuando la clienta la pida (la regla nunca deja en Recoger lo que
+    /// hay en la tienda), y, habiendo stock en la tienda para todo, mandarlo por ruta: eso es un pedido normal de Algete (400).</item>
+    /// </list>
+    /// Disponible = el criterio de <see cref="GestorStocks.ColorStock(string, string)"/> con un pedido ya grabado: stock del almacén menos lo
+    /// pendiente de entregar allí de OTROS pedidos (lo de este se suma de vuelta). Si el pedido lleva el producto en varias líneas, el
+    /// disponible lo gastan por orden.
+    /// </summary>
+    public static class ReglaRecogerTienda
+    {
+        public const string TABLA_MODIFICACIONES = "PedidoRecogerTienda";
+
+        public const string MENSAJE_HAY_STOCK =
+            "Hay stock en la tienda para todo el pedido. Si hay que enviarlo por ruta, hágalo como un pedido del almacén de Algete.";
+
+        public const string MOTIVO_SIN_PERMISO =
+            "Usted no puede hacer esto: solo Tiendas, Almacén, Administración, Dirección e Informática.";
+
+        public const string MOTIVO_ENTREGA =
+            "Indique cómo se le sirve lo que falta: «Ruta» (se le envía desde Algete) o «RecogeEnTienda» (lo recoge en la tienda).";
+
+        public const string MOTIVO_NOTA_APAGADA =
+            "La nota de entrega automática está apagada (parámetro NotaEntregaAutomatica): lo que falta se facturaría y no se crearía la nota " +
+            "para entregarlo. Avise a Informática.";
+
+        private static readonly string[] GRUPOS =
+        {
+            Constantes.GruposSeguridad.TIENDAS,
+            Constantes.GruposSeguridad.ALMACEN,
+            Constantes.GruposSeguridad.ADMINISTRACION,
+            Constantes.GruposSeguridad.DIRECCION,
+            Constantes.GruposSeguridad.INFORMATICA
+        };
+
+        /// <summary>Los que crean albaranes y facturas en el detalle del pedido (más Dirección e Informática).</summary>
+        public static bool PuedeUsar(IPrincipal usuario)
+            => usuario != null && GRUPOS.Any(g => usuario.IsInRoleSinDominio(g));
+
+        /// <summary>Línea de producto viva: −1 o 1, cantidad positiva, sin picking, sin albarán y sin facturar.</summary>
+        public static bool LineaViva(LineaRecogerTienda l)
+            => l != null && l.TipoLinea == Constantes.TiposLineaVenta.PRODUCTO && !string.IsNullOrWhiteSpace(l.Producto)
+               && (l.Cantidad ?? 0) > 0
+               && l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO
+               && (l.Picking ?? 0) == 0 && l.Albaran == null && !l.YaFacturado;
+
+        /// <summary>Cuenta en lo pendiente de entregar del almacén (UnidadesPendientesEntregarAlmacen): −1..1 en ese almacén.</summary>
+        private static bool CuentaEnPendientes(LineaRecogerTienda l, string almacen)
+            => l != null && !string.IsNullOrWhiteSpace(l.Producto)
+               && l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO
+               && string.Equals(l.Almacen?.Trim(), almacen, StringComparison.OrdinalIgnoreCase);
+
+        public static string Clave(string producto) => producto?.Trim().ToUpperInvariant() ?? string.Empty;
+
+        /// <summary>
+        /// LA REGLA. <paramref name="stocks"/>: por producto (<see cref="Clave"/>), su stock y lo pendiente en el almacén de la tienda;
+        /// un producto que no está = sin stock.
+        /// </summary>
+        public static DecisionRecogerTienda Decidir(PedidoRecogerTienda pedido, IDictionary<string, StockTiendaProducto> stocks)
+        {
+            if (pedido == null)
+            {
+                return Error(404, "No existe el pedido.");
+            }
+            if (pedido.NotaEntrega)
+            {
+                return Error(400, $"El pedido {pedido.Numero} es una nota de entrega: no se factura. Hágalo en el pedido original.");
+            }
+            List<LineaRecogerTienda> todas = pedido.Lineas ?? new List<LineaRecogerTienda>();
+            List<LineaRecogerTienda> vivas = todas.Where(LineaViva).OrderBy(l => l.NumeroOrden).ToList();
+            if (!vivas.Any())
+            {
+                bool esPresupuesto = todas.Any(l => l?.TipoLinea == Constantes.TiposLineaVenta.PRODUCTO && l.Estado == Constantes.EstadosLineaVenta.PRESUPUESTO);
+                return Error(400, esPresupuesto
+                    ? $"El pedido {pedido.Numero} es un presupuesto: páselo antes a pedido."
+                    : $"El pedido {pedido.Numero} no tiene líneas de producto pendientes de servir sin picking ni albarán.");
+            }
+            List<string> almacenes = vivas.Select(l => l.Almacen?.Trim().ToUpperInvariant()).Distinct().ToList();
+            if (almacenes.Count != 1 || !TextosServirJuntoTienda.EsTienda(almacenes[0]))
+            {
+                return Error(400, $"Esto solo se puede hacer en un pedido de tienda: todas sus líneas pendientes tienen que ser de Alcobendas o de " +
+                    $"Reina, y este tiene {string.Join(", ", almacenes.Select(a => string.IsNullOrEmpty(a) ? "(sin almacén)" : a))}.");
+            }
+            string almacen = almacenes[0];
+            var decision = new DecisionRecogerTienda { Almacen = almacen };
+            stocks = stocks ?? new Dictionary<string, StockTiendaProducto>();
+
+            foreach (IGrouping<string, LineaRecogerTienda> grupo in vivas.GroupBy(l => Clave(l.Producto)))
+            {
+                stocks.TryGetValue(grupo.Key, out StockTiendaProducto stock);
+                int propias = todas.Where(l => CuentaEnPendientes(l, almacen) && Clave(l.Producto) == grupo.Key).Sum(l => (int)(l.Cantidad ?? 0));
+                // Lo que se queda a este pedido: lo que hay menos lo que esperan los demás pedidos de la tienda (las notas de entrega ya hechas,
+                // por ejemplo). Las líneas propias que no son vivas (con picking) gastan primero.
+                int deOtros = Math.Max(0, (stock?.PendientesAlmacen ?? 0) - propias); // nunca negativo (lecturas en momentos distintos)
+                int restante = (stock?.Stock ?? 0) - deOtros;
+                restante -= todas.Where(l => CuentaEnPendientes(l, almacen) && !LineaViva(l) && Clave(l.Producto) == grupo.Key)
+                    .Sum(l => (int)(l.Cantidad ?? 0));
+                foreach (LineaRecogerTienda linea in grupo.OrderBy(l => l.NumeroOrden))
+                {
+                    int cantidad = linea.Cantidad ?? 0;
+                    int disponible = Math.Max(0, restante);
+                    int seLleva = Math.Min(cantidad, disponible);
+                    restante -= seLleva;
+                    decision.Lineas.Add(new LineaPagarTodoYServirLoQueFaltaDTO
+                    {
+                        NumeroOrden = linea.NumeroOrden,
+                        Producto = linea.Producto?.Trim(),
+                        Texto = linea.Texto?.Trim(),
+                        Cantidad = cantidad,
+                        Disponible = disponible,
+                        SeLleva = seLleva,
+                        Queda = cantidad - seLleva,
+                        RecogerAntes = linea.Recoger
+                    });
+                    if (linea.Estado == Constantes.EstadosLineaVenta.PENDIENTE)
+                    {
+                        decision.Avisos.Add($"La línea {linea.NumeroOrden} ({linea.Producto?.Trim()}) está pendiente, no en curso: no entrará en el " +
+                            "albarán hasta que pase a en curso.");
+                    }
+                }
+            }
+            decision.Lineas = decision.Lineas.OrderBy(l => l.NumeroOrden).ToList();
+            if (decision.UnidadesQuedan == 0)
+            {
+                return Error(400, MENSAJE_HAY_STOCK);
+            }
+            return decision;
+        }
+
+        /// <summary>
+        /// Por ruta: la ruta de la ficha del cliente es la de la nota. Null si vale; si no, el motivo (sin ruta o de recogida en tienda, que no
+        /// es «por ruta»).
+        /// </summary>
+        public static string MotivoRutaNota(string rutaFicha)
+        {
+            string ruta = rutaFicha?.Trim();
+            if (string.IsNullOrEmpty(ruta))
+            {
+                return "La ficha del cliente no tiene ruta: para enviárselo por ruta, póngasela antes. Si lo va a recoger en la tienda, elija " +
+                    "«Recoge en tienda».";
+            }
+            if (TiendasRecogida.EsRutaDeRecogida(ruta))
+            {
+                return $"La ficha del cliente tiene la ruta «{ruta}», que es de recogida en tienda: para enviárselo por ruta, ponga antes en la " +
+                    "ficha su ruta de reparto. Si lo va a recoger en la tienda, elija «Recoge en tienda».";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Lo que se le dice a quien lo hace. En el ensayo, para confirmar; de verdad, lo hecho y el paso siguiente (el albarán y la factura de
+        /// siempre).
+        /// </summary>
+        public static string Mensaje(int pedido, DecisionRecogerTienda d, string entrega, string rutaNota, DateTime? llegada, bool ensayo)
+        {
+            string tienda = TextosServirJuntoTienda.Sede(d.Almacen);
+            string lineas = string.Join("\r\n", d.Lineas.Select(l => l.Queda == 0
+                ? $"  · {l.Producto}: se lleva las {l.Cantidad}."
+                : $"  · {l.Producto}: se lleva {l.SeLleva} de {l.Cantidad}; quedan {l.Queda}."));
+            string loQueFalta = entrega == EntregasLoQueFalta.RUTA
+                ? $"Lo que falta se le enviará por ruta ({rutaNota}) desde Algete en cuanto haya stock de todo."
+                : $"Lo que falta lo recogerá en la tienda de {tienda}: le llegará en la siguiente reposición de Algete a {tienda}" +
+                  (llegada.HasValue ? $" (prevista el {llegada.Value.ToString("dd/MM/yyyy", CultureInfo.GetCultureInfo("es-ES"))})." : ".");
+            if (ensayo)
+            {
+                return $"Se facturará y se cobrará todo el pedido {pedido}, pero hoy se entregan {d.UnidadesSeLleva} unidades y quedan " +
+                    $"{d.UnidadesQuedan} por servir:\r\n{lineas}\r\n{loQueFalta}\r\nAl crear el albarán se hará la nota de entrega con lo que " +
+                    "falta. ¿Continuar?";
+            }
+            return $"Hecho: en el pedido {pedido} quedan {d.UnidadesQuedan} unidades por servir. {loQueFalta} Ahora cree el albarán y la " +
+                "factura como siempre: se cobra todo y se entrega lo que hay.";
+        }
+
+        /// <summary>La clave del rastro: «Empresa 1 · pedido 931000». Con ella lee la entrega <see cref="CreadorNotaEntregaPendiente"/>.</summary>
+        public static string RastroAnterior(string empresa, int pedido) => $"Empresa {empresa?.Trim()} · pedido {pedido}";
+
+        /// <summary>El JSON del rastro: la entrega (para la nota) y las unidades (para medir).</summary>
+        public static string RastroNuevo(DecisionRecogerTienda d, string entrega, string rutaNota, DateTime? llegada)
+        {
+            return JsonConvert.SerializeObject(new
+            {
+                Entrega = entrega,
+                Almacen = d.Almacen,
+                RutaNota = rutaNota,
+                LlegadaEstimada = llegada?.ToString("yyyy-MM-dd"),
+                UnidadesSeLleva = d.UnidadesSeLleva,
+                UnidadesQuedan = d.UnidadesQuedan,
+                Lineas = d.Lineas.Select(l => new { l.NumeroOrden, l.Producto, l.Cantidad, l.SeLleva, l.Queda, l.RecogerAntes })
+            });
+        }
+
+        /// <summary>Lee la entrega del JSON del rastro; null si no se entiende.</summary>
+        public static EntregaGuardadaRecogerTienda LeerEntregaGuardada(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return null;
+            }
+            try
+            {
+                EntregaGuardadaRecogerTienda guardada = JsonConvert.DeserializeObject<EntregaGuardadaRecogerTienda>(json);
+                if (guardada == null || EntregasLoQueFalta.Normalizar(guardada.Entrega) == null)
+                {
+                    return null;
+                }
+                guardada.Entrega = EntregasLoQueFalta.Normalizar(guardada.Entrega);
+                return guardada;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Al cambiar la cantidad de una línea sin facturar (PUT del pedido), lo que se deja a recoger nunca puede ser más que la cantidad: con
+        /// más, el albarán facturaría la cantidad y la nota llevaría unidades que no se han cobrado. Si no hay que tocarlo, el mismo valor.
+        /// </summary>
+        public static int RecogerTrasCambiarCantidad(int recoger, short? cantidadNueva, bool yaFacturado)
+        {
+            if (yaFacturado || recoger <= 0)
+            {
+                return recoger;
+            }
+            int cantidad = cantidadNueva ?? 0;
+            if (cantidad <= 0)
+            {
+                return 0;
+            }
+            return Math.Min(recoger, cantidad);
+        }
+
+        private static DecisionRecogerTienda Error(int estado, string motivo) => new DecisionRecogerTienda { Estado = estado, Motivo = motivo };
+    }
+
+    /// <summary>Novedad 1564: el pedido ha cambiado entre la lectura y la escritura (otra línea, picking, albarán…): no se escribe nada.</summary>
+    public class PedidoRecogerTiendaCambiadoException : Exception
+    {
+        public PedidoRecogerTiendaCambiadoException(string mensaje) : base(mensaje)
+        {
+        }
+    }
+
+    /// <summary>Novedad 1564: lecturas y escritura (sustituible en los tests).</summary>
+    public interface IRepositorioRecogerTienda
+    {
+        Task<PedidoRecogerTienda> LeerPedido(string empresa, int pedido);
+
+        /// <summary>Stock y pendientes de entregar en el almacén, por <see cref="ReglaRecogerTienda.Clave"/> de producto.</summary>
+        Task<Dictionary<string, StockTiendaProducto>> LeerStocks(IEnumerable<string> productos, string almacen);
+
+        /// <summary>La ruta que vale para el contacto (<see cref="RutaQueVale.Leer"/>).</summary>
+        Task<string> LeerRutaFicha(string empresa, string cliente, string contacto);
+
+        /// <summary>El día de llegada de la próxima reposición de <paramref name="origen"/> a <paramref name="destino"/>; null si no se sabe.</summary>
+        Task<DateTime?> LeerProximaLlegada(string origen, string destino);
+
+        /// <summary>
+        /// En UNA transacción: Recoger de cada línea (solo si sigue viva y con la cantidad leída; si no, <see cref="PedidoRecogerTiendaCambiadoException"/>
+        /// y nada a medias) y una fila en Modificaciones.
+        /// </summary>
+        Task Guardar(string empresa, int pedido, IEnumerable<LineaPagarTodoYServirLoQueFaltaDTO> lineas, string usuario, string rastroAnterior,
+            string rastroNuevo);
+    }
+
+    public class RepositorioRecogerTienda : IRepositorioRecogerTienda
+    {
+        // Solo si la línea sigue como se leyó: viva, sin picking, sin albarán, sin facturar y con la misma cantidad. El disparador de LinPedidoVta
+        // no deja cambiar Recoger con picking; aquí ni se intenta.
+        internal const string SQL_RECOGER = @"
+            UPDATE dbo.LinPedidoVta SET Recoger = @p3, Usuario = @p4
+            WHERE Empresa = @p0 AND Número = @p1 AND [Nº Orden] = @p2 AND ISNULL(Picking, 0) = 0 AND [Nº Albarán] IS NULL
+              AND YaFacturado = 0 AND Estado BETWEEN -1 AND 1 AND Cantidad = @p5";
+
+        internal const string SQL_RASTRO = @"
+            INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @p2, @p3)";
+
+        public async Task<PedidoRecogerTienda> LeerPedido(string empresa, int pedido)
+        {
+            using (var db = new NVEntities())
+            {
+                db.Configuration.LazyLoadingEnabled = false;
+                db.Configuration.ProxyCreationEnabled = false;
+                var cabecera = await db.CabPedidoVtas.Where(c => c.Empresa == empresa && c.Número == pedido)
+                    .Select(c => new { c.Nº_Cliente, c.Contacto, c.NotaEntrega, c.Ruta })
+                    .FirstOrDefaultAsync().ConfigureAwait(false);
+                if (cabecera == null)
+                {
+                    return null;
+                }
+                List<LineaRecogerTienda> lineas = await db.LinPedidoVtas.Where(l => l.Empresa == empresa && l.Número == pedido)
+                    .Select(l => new LineaRecogerTienda
+                    {
+                        NumeroOrden = l.Nº_Orden,
+                        TipoLinea = l.TipoLinea,
+                        Producto = l.Producto,
+                        Texto = l.Texto,
+                        Cantidad = l.Cantidad,
+                        Estado = l.Estado,
+                        Picking = l.Picking,
+                        Albaran = l.Nº_Albarán,
+                        YaFacturado = l.YaFacturado,
+                        Almacen = l.Almacén,
+                        Recoger = l.Recoger
+                    })
+                    .ToListAsync().ConfigureAwait(false);
+                return new PedidoRecogerTienda
+                {
+                    Empresa = empresa,
+                    Numero = pedido,
+                    Cliente = cabecera.Nº_Cliente?.Trim(),
+                    Contacto = cabecera.Contacto?.Trim(),
+                    NotaEntrega = cabecera.NotaEntrega,
+                    Ruta = cabecera.Ruta?.Trim(),
+                    Lineas = lineas
+                };
+            }
+        }
+
+        public Task<Dictionary<string, StockTiendaProducto>> LeerStocks(IEnumerable<string> productos, string almacen)
+        {
+            List<string> lista = (productos ?? Enumerable.Empty<string>()).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).Distinct().ToList();
+            // El mismo criterio (y las mismas consultas) que GestorStocks.ColorStock: stock del almacén y pendientes de entregar en él.
+            IGestorStocks stocks = new GestorStocks().PrecargarParaProductos(lista);
+            var resultado = new Dictionary<string, StockTiendaProducto>();
+            foreach (string producto in lista)
+            {
+                resultado[ReglaRecogerTienda.Clave(producto)] = new StockTiendaProducto
+                {
+                    Stock = stocks.Stock(producto, almacen),
+                    PendientesAlmacen = stocks.UnidadesPendientesEntregarAlmacen(producto, almacen)
+                };
+            }
+            return Task.FromResult(resultado);
+        }
+
+        public Task<string> LeerRutaFicha(string empresa, string cliente, string contacto)
+        {
+            using (var db = new NVEntities())
+            {
+                return Task.FromResult(RutaQueVale.Leer(db, empresa, cliente, contacto));
+            }
+        }
+
+        public async Task<DateTime?> LeerProximaLlegada(string origen, string destino)
+        {
+            return await LectorProximaReposicionTienda.Leer(origen, destino).ConfigureAwait(false);
+        }
+
+        public async Task Guardar(string empresa, int pedido, IEnumerable<LineaPagarTodoYServirLoQueFaltaDTO> lineas, string usuario,
+            string rastroAnterior, string rastroNuevo)
+        {
+            string quien = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
+            using (var db = new NVEntities())
+            using (var transaccion = db.Database.BeginTransaction())
+            {
+                foreach (LineaPagarTodoYServirLoQueFaltaDTO linea in lineas ?? Enumerable.Empty<LineaPagarTodoYServirLoQueFaltaDTO>())
+                {
+                    int filas = await db.Database.ExecuteSqlCommandAsync(SQL_RECOGER, empresa, pedido, linea.NumeroOrden, linea.Queda, quien,
+                        (short)linea.Cantidad).ConfigureAwait(false);
+                    if (filas != 1)
+                    {
+                        throw new PedidoRecogerTiendaCambiadoException($"La línea {linea.NumeroOrden} del pedido {pedido} ha cambiado mientras tanto " +
+                            "(cantidad, picking o albarán). Recargue el pedido y vuelva a intentarlo: no se ha cambiado nada.");
+                    }
+                }
+                _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, ReglaRecogerTienda.TABLA_MODIFICACIONES, rastroAnterior, rastroNuevo, quien)
+                    .ConfigureAwait(false);
+                transaccion.Commit();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Novedad 1564: el día de llegada de la próxima reposición de un almacén a otro, con el calendario de reposiciones de la empresa 1
+    /// (<see cref="ServicioCalendarioReposiciones.LeerProximaLlegada"/>: festivos, días sin furgoneta, excepciones y hora de cierre). Null si no
+    /// hay calendario o si falla: nunca lanza.
+    /// </summary>
+    public static class LectorProximaReposicionTienda
+    {
+        public static async Task<DateTime?> Leer(string origen, string destino)
+        {
+            try
+            {
+                using (var db = new NVEntities())
+                {
+                    ProximaReposicionDTO proxima = await new ServicioCalendarioReposiciones(db)
+                        .LeerProximaLlegada(Constantes.Empresas.EMPRESA_POR_DEFECTO, origen, destino).ConfigureAwait(false);
+                    return proxima?.LlegaEl.Date;
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Pagar todo y servir lo que falta] No se ha podido calcular la próxima reposición de {origen} a " +
+                    $"{destino}: {ex.Message}", ex));
+                return null;
+            }
+        }
+    }
+
+    /// <summary>Novedad 1564: el resultado del servicio (Estado HTTP, motivo y código para el 409).</summary>
+    public class ResultadoServicioRecogerTienda
+    {
+        public int Estado { get; set; } = 200;
+        public string Motivo { get; set; }
+        public string Codigo { get; set; }
+        public ResultadoPagarTodoYServirLoQueFaltaDTO Datos { get; set; }
+
+        public static ResultadoServicioRecogerTienda Error(int estado, string motivo, string codigo = null)
+            => new ResultadoServicioRecogerTienda { Estado = estado, Motivo = motivo, Codigo = codigo };
+    }
+
+    /// <summary>
+    /// Novedad 1564: «Pagar todo y servir lo que falta». Calcula con <see cref="ReglaRecogerTienda"/>; en el ensayo (por defecto) no escribe;
+    /// de verdad, el Recoger de cada línea y el rastro en una transacción. La nota de entrega la crea después <see cref="CreadorNotaEntregaPendiente"/>
+    /// al hacer el albarán, leyendo la entrega del rastro.
+    /// </summary>
+    public class ServicioPagarTodoYServirLoQueFalta
+    {
+        public const string CODIGO_PEDIDO_CAMBIADO = "PEDIDO_CAMBIADO";
+
+        private readonly IRepositorioRecogerTienda repositorio;
+        private readonly Func<ModoNotaEntregaAutomatica> modoNota;
+
+        public ServicioPagarTodoYServirLoQueFalta(IRepositorioRecogerTienda repositorio, Func<ModoNotaEntregaAutomatica> modoNota = null)
+        {
+            this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
+            this.modoNota = modoNota ?? (() => CreadorNotaEntregaPendiente.LeerModo(new LectorParametrosUsuario()));
+        }
+
+        public async Task<ResultadoServicioRecogerTienda> Ejecutar(string empresa, int pedido, PeticionPagarTodoYServirLoQueFaltaDTO peticion,
+            IPrincipal usuario, string usuarioAuditoria)
+        {
+            if (!ReglaRecogerTienda.PuedeUsar(usuario))
+            {
+                return ResultadoServicioRecogerTienda.Error(403, ReglaRecogerTienda.MOTIVO_SIN_PERMISO);
+            }
+            string entrega = EntregasLoQueFalta.Normalizar(peticion?.Entrega);
+            if (pedido <= 0 || entrega == null)
+            {
+                return ResultadoServicioRecogerTienda.Error(400, pedido <= 0 ? "Indique el pedido." : ReglaRecogerTienda.MOTIVO_ENTREGA);
+            }
+            bool ensayo = peticion?.Ensayo ?? true;
+            string emp = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+
+            if (modoNota() != ModoNotaEntregaAutomatica.Encendido)
+            {
+                return ResultadoServicioRecogerTienda.Error(400, ReglaRecogerTienda.MOTIVO_NOTA_APAGADA);
+            }
+
+            PedidoRecogerTienda leido = await repositorio.LeerPedido(emp, pedido).ConfigureAwait(false);
+            if (leido == null)
+            {
+                return ResultadoServicioRecogerTienda.Error(404, $"No existe el pedido {pedido}.");
+            }
+            List<string> productos = (leido.Lineas ?? new List<LineaRecogerTienda>()).Where(ReglaRecogerTienda.LineaViva)
+                .Select(l => l.Producto?.Trim()).Distinct().ToList();
+            string almacenTienda = (leido.Lineas ?? new List<LineaRecogerTienda>()).Where(ReglaRecogerTienda.LineaViva)
+                .Select(l => l.Almacen?.Trim()).FirstOrDefault();
+            Dictionary<string, StockTiendaProducto> stocks = productos.Any() && TextosServirJuntoTienda.EsTienda(almacenTienda)
+                ? await repositorio.LeerStocks(productos, almacenTienda).ConfigureAwait(false)
+                : new Dictionary<string, StockTiendaProducto>();
+
+            DecisionRecogerTienda decision = ReglaRecogerTienda.Decidir(leido, stocks);
+            if (decision.Estado != 200)
+            {
+                return ResultadoServicioRecogerTienda.Error(decision.Estado, decision.Motivo);
+            }
+
+            string rutaNota = null;
+            DateTime? llegada = null;
+            if (entrega == EntregasLoQueFalta.RUTA)
+            {
+                rutaNota = (await repositorio.LeerRutaFicha(emp, leido.Cliente, leido.Contacto).ConfigureAwait(false))?.Trim();
+                string motivo = ReglaRecogerTienda.MotivoRutaNota(rutaNota);
+                if (motivo != null)
+                {
+                    return ResultadoServicioRecogerTienda.Error(400, motivo);
+                }
+            }
+            else
+            {
+                llegada = await repositorio.LeerProximaLlegada(Constantes.Almacenes.ALGETE, decision.Almacen).ConfigureAwait(false);
+                if (!llegada.HasValue)
+                {
+                    decision.Avisos.Add("No se sabe cuándo es la próxima reposición de Algete a la tienda: la nota de entrega nacerá sin fecha.");
+                }
+            }
+
+            var resultado = new ResultadoPagarTodoYServirLoQueFaltaDTO
+            {
+                Empresa = emp,
+                Pedido = pedido,
+                Ensayo = ensayo,
+                Entrega = entrega,
+                Almacen = decision.Almacen,
+                Tienda = TextosServirJuntoTienda.Sede(decision.Almacen),
+                RutaNota = rutaNota,
+                LlegadaEstimada = llegada,
+                UnidadesSeLleva = decision.UnidadesSeLleva,
+                UnidadesQuedan = decision.UnidadesQuedan,
+                Lineas = decision.Lineas,
+                Avisos = decision.Avisos,
+                Mensaje = ReglaRecogerTienda.Mensaje(pedido, decision, entrega, rutaNota, llegada, ensayo)
+            };
+            if (ensayo)
+            {
+                return new ResultadoServicioRecogerTienda { Datos = resultado };
+            }
+
+            try
+            {
+                await repositorio.Guardar(emp, pedido, decision.Lineas, usuarioAuditoria,
+                    ReglaRecogerTienda.RastroAnterior(emp, pedido), ReglaRecogerTienda.RastroNuevo(decision, entrega, rutaNota, llegada)).ConfigureAwait(false);
+            }
+            catch (PedidoRecogerTiendaCambiadoException ex)
+            {
+                return ResultadoServicioRecogerTienda.Error(409, ex.Message, CODIGO_PEDIDO_CAMBIADO);
+            }
+            return new ResultadoServicioRecogerTienda { Datos = resultado };
+        }
+    }
+
+    /// <summary>
+    /// Novedad 1564: la entrega elegida con «Pagar todo y servir lo que falta» para un pedido (la última del rastro), para
+    /// <see cref="CreadorNotaEntregaPendiente"/>. Null si no hay (Recoger escrito en Nesto viejo o por el picking) o si falla: nunca lanza.
+    /// </summary>
+    public static class LectorEntregaRecogerTienda
+    {
+        public static async Task<EntregaGuardadaRecogerTienda> Leer(NVEntities db, string empresa, int pedido)
+        {
+            try
+            {
+                string clave = ReglaRecogerTienda.RastroAnterior(empresa, pedido);
+                string json = await db.Modificaciones
+                    .Where(m => m.Tabla == ReglaRecogerTienda.TABLA_MODIFICACIONES && m.Anterior == clave)
+                    .OrderByDescending(m => m.id)
+                    .Select(m => m.Nuevo)
+                    .FirstOrDefaultAsync().ConfigureAwait(false);
+                return ReglaRecogerTienda.LeerEntregaGuardada(json);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Pagar todo y servir lo que falta] No se ha podido leer la entrega elegida del pedido {pedido}: " +
+                    $"{ex.Message}. La nota se crea como siempre.", ex));
+                return null;
+            }
+        }
+    }
+}

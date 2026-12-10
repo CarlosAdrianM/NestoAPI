@@ -2615,6 +2615,8 @@ namespace NestoAPI.Controllers
                     if (linea.Cantidad != lineaEncontrada.Cantidad)
                     {
                         linea.Cantidad = (short)lineaEncontrada.Cantidad;
+                        // Novedad 1564: lo que se deja a recoger nunca es más que la cantidad (con más, la nota llevaría unidades sin cobrar)
+                        linea.Recoger = Infraestructure.PedidosVenta.ReglaRecogerTienda.RecogerTrasCambiarCantidad(linea.Recoger, linea.Cantidad, linea.YaFacturado);
                         modificado = true;
                     }
                     if (linea.DescuentoProducto != lineaEncontrada.DescuentoProducto)

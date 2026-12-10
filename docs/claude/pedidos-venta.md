@@ -778,3 +778,52 @@ defecto; no cambia permisos ni la búsqueda («Buscar en todos los pedidos» sig
 - **Nesto**: casilla «Solo mi cartera» bajo «Mostrar Sólo Retenidos» (`ListaPedidosVentaViewModel.mostrarSoloMiCartera`). Al cambiarla se
   vuelve a pedir la lista (como «Mostrar Presupuestos») y se quitan las casillas que filtran en memoria; vale también con presupuestos. No se
   guarda por usuario: ninguna de las otras casillas se guarda. URL en `PedidoVentaService.UrlListaPedidos` (sin marcar, la de siempre).
+
+## Pagar todo y servir lo que falta en una tienda (novedad 1564, 10/12/26)
+
+Caso: en la tienda de Alcobendas (almacén ALC) se venden 41 unidades y solo hay 12. La clienta paga todo, se lleva las 12 y el resto se le
+sirve después. Hasta hoy se escribía a mano la columna «recoger» en Nesto viejo. Decisiones de Carlos (10/12/26):
+- **Permitido**: pagar todo, llevarse lo que hay y servir el resto desde Algete por ruta o recogiéndolo en la tienda.
+- **Prohibido**: retener unidades ya facturadas para servirlas «cuando la clienta quiera», y enviar por ruta cuando la tienda tiene stock de
+  todo (400 `ReglaRecogerTienda.MENSAJE_HAY_STOCK`: «Hay stock en la tienda para todo el pedido. Si hay que enviarlo por ruta, hágalo como un
+  pedido del almacén de Algete.»).
+- **Recoge en tienda**: la nota se queda en ALC con la fecha de la siguiente reposición ALG → ALC.
+- **Ruta**: la nota nace en ALG, con fecha y «servir en cuanto haya stock» (todo junto, como #688).
+- **Nesto viejo**: escribir «recoger» a mano queda solo para Alfredo y Santiago, y se mide (script de abajo).
+
+- **API**: `POST api/PedidosVenta/{empresa}/{pedido}/PagarTodoYServirLoQueFalta` con `{Entrega: "Ruta"|"RecogeEnTienda", Ensayo}` (ensayo
+  por defecto `true`; vive en `PedidosVentaRecogerTiendaController`, la lógica en `Infraestructure/PedidosVenta/PagarTodoYServirLoQueFalta.cs`).
+  Solo Tiendas, Almacén, Administración, Dirección e Informática (403); `[CerradoAClientesTienda]`. Responde
+  `ResultadoPagarTodoYServirLoQueFaltaDTO`: por línea Cantidad, Disponible, SeLleva, Queda y el Recoger que tenía; totales; `Mensaje` de
+  usted (en el ensayo, para confirmar; de verdad, lo hecho y el paso siguiente: crear el albarán y la factura de siempre); `Avisos`;
+  `RutaNota` y `LlegadaEstimada`. 400 si: falta la entrega, `NotaEntregaAutomatica` no está encendida (lo que falta se facturaría sin nota),
+  presupuesto, nota de entrega, sin líneas vivas, líneas en más de un almacén o fuera de ALC/REI, hay stock para todo, o «Ruta» con la ruta
+  de la ficha vacía o de recogida (AM, ALC, REI). 404 si no existe. 409 `PEDIDO_CAMBIADO` si una línea cambia entre la lectura y la escritura.
+- **Qué escribe**: solo `LinPedidoVta.Recoger` (= Queda) de las líneas vivas, con un `UPDATE` que exige que la línea siga igual (sin picking,
+  sin albarán, sin facturar, misma cantidad), y una fila en `Modificaciones` (Tabla `PedidoRecogerTienda`, Anterior «Empresa e · pedido p»,
+  Nuevo JSON con Entrega, Almacen, RutaNota, LlegadaEstimada y las líneas), todo en una transacción. Esa fila es la que lee después el creador
+  de la nota (y la que cuenta los usos por la API). El albarán y la factura los hace el botón de siempre: `prdCrearAlbaránVta` factura todo y
+  mueve el stock de Cantidad − Recoger.
+- **Disponible**: el de `GestorStocks.ColorStock` en el almacén de la tienda (stock − lo pendiente de entregar de OTROS pedidos; las líneas del
+  propio pedido se devuelven al cálculo), repartido por Nº de orden. Es más estricto que el stock a secas: si en la tienda hay otro pedido
+  pendiente de esas unidades, no cuentan.
+- **La nota** (`CreadorNotaEntregaPendiente`, #542): solo si TODAS las líneas pendientes de entregar son de UN almacén de tienda mira la
+  última elección del rastro (`LectorEntregaRecogerTienda`); si no hay elección (por ejemplo, «recoger» escrito a mano) o falla la lectura,
+  todo como antes. Con «Ruta»: líneas en ALG, ruta de la elección, fecha ajustada a esa ruta en Algete, todo junto y
+  `AVISO_SERVIR_AL_HABER_STOCK` + «SE ENVÍA POR RUTA DESDE ALGETE: es lo que faltaba en la tienda de …». Con «RecogeEnTienda»: líneas en la
+  tienda con la fecha de `ServicioCalendarioReposiciones.LeerProximaLlegada(ALG → tienda)` y «SE RECOGE EN LA TIENDA DE …: llega en la
+  reposición de Algete del dd/MM/yyyy (prevista).»; sin calendario, 2099 y el aviso de sin fecha.
+- **¿Las líneas de la nota cuentan para la reposición?** Sí, sin cambios: `prdRellenarReposicionStock2` suma como pendientes del destino las
+  líneas de ALG/REI/ALC en estado −1 a 1 (las de la nota quedan en curso en ALC) y mete el producto aunque no tenga stock máximo.
+- **PUT del pedido**: al cambiar la cantidad de una línea sin facturar, Recoger nunca queda por encima de la nueva cantidad
+  (`ReglaRecogerTienda.RecogerTrasCambiarCantidad`).
+- **Nesto viejo**: `Scripts/Issue1564_LinPedidoVta_RecogerNestoViejo.sql` (SIN LANZAR; requiere `Issue590_fnEsNestoViejo.sql`):
+  `trgLinPedidoVtaNestoViejoRecoger` apunta en `dbo.NestoViejoSombra` (Operacion `RecogerLinea`) cada cambio de Recoger hecho desde Nesto
+  viejo; empieza en Sombra (`NestoViejo_RecogerLinea_Modo`), excepciones `NestoViejo_RecogerLinea` = 1 para Alfredo y Santiago (comprobar el
+  usuario de Santiago antes de lanzarlo). Medirlo: `GET api/PedidosVenta/RecogerNestoViejo?dias=30` (Dirección e Informática; lista vacía si
+  la tabla no existe) o la consulta de la cabecera del script.
+- **Nesto**: en el detalle de un pedido de tienda grabado con líneas vivas (todas ALC o REI) y para los grupos que facturan, «Lo que falta en
+  la tienda: ( ) Lo recoge en la tienda ( ) Se le envía por ruta [Pagar todo y servir lo que falta]». Sin elegir no se puede pulsar; guarda
+  lo pendiente, pide el ensayo, enseña el `Mensaje` con los avisos, confirma, escribe y recarga. «A recoger» sigue de solo lectura.
+- Tests: `PagarTodoYServirLoQueFaltaTests` (regla, servicio y controlador), `CreadorNotaEntregaPendienteTests` (las dos entregas, sin
+  elección, Algete y lectura que falla); en Nesto, `DetallePedidoViewModelPagarTodoTests`.
