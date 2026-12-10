@@ -435,3 +435,31 @@ Carlos lo aprobó el 09/12/26; la app (TNV) cambia contra este contrato en otra 
   previa y el ensayo (los ve la casa) llevan un pase de MUESTRA que no deja entrar (`PASE_DE_MUESTRA`, aviso en el ensayo); el envío de verdad,
   cuando exista, creará uno con `BloqueAppCorreo.Servicio.CrearPase`.
 - WhatsApp de documentos y PDF del 347: sin tocar.
+
+## Dirección de facturación: cambiar el contacto principal (sugerencia 1518, 10/12/26)
+
+- Hasta hoy solo lo hacía el icono de los contactos de Nesto viejo. «ClientePrincipal» = «dirección de facturación»: UNA ficha por cliente
+  (Empresa + Nº Cliente). La elegida pasa a 1 y TODAS las que lo tenían a 0 (si había varias, dato roto, se arregla dejando solo la elegida y
+  lo dice en Avisos).
+- `GET api/Clientes/DireccionFacturacion/PuedeCambiar` → {PuedeCambiar, Motivo}: Nesto enseña el botón según esto, no según los grupos.
+- `POST api/Clientes/{empresa}/{cliente}/DireccionFacturacion?ensayo=true` {Contacto} (`ClientesController.DireccionFacturacion.cs`,
+  `Infraestructure/Clientes/DireccionFacturacionCliente.cs`): `ensayo` por defecto true (no escribe). Respuesta {Empresa, Cliente, Contacto,
+  DireccionNueva, ContactosAnteriores, DireccionesAnteriores, ContactoEntregaPorDefecto, Ensayo, HayCambios, Cambiado, Mensaje, Avisos}; el
+  `Mensaje` es el texto de usted para la confirmación («…dejará de ser la del contacto 0 (…) y pasará a ser la del contacto 1 (…). Las facturas
+  nuevas saldrán con esta dirección; las ya emitidas no cambian.»).
+- LA REGLA (pura) `ReglaDireccionFacturacion.Decidir`: sin contacto 400; cliente sin fichas o contacto que no es suyo 404; contacto anulado
+  (Estado < 0 o null, el mismo criterio que la entrega por defecto) 400; ya era la única principal → 200 con HayCambios false y nada escrito.
+  NIF de la elegida vacío o distinto del de la principal de hoy → aviso, NO bloquea (pregunta abierta a Carlos).
+- Permisos: Administración, Dirección e Informática (`ReglasCondicionesCliente.EsDeAlgunGrupo`, nunca un cliente de la tienda); un vendedor,
+  403 «…solo la cambian Administración, Dirección e Informática. Pídaselo a Administración.».
+- Escritura (`RepositorioDireccionFacturacion.Guardar`): en UNA transacción, primero ClientePrincipal = 0 en las que lo eran, luego 1 en la
+  elegida (si esa fila ya no existe, 409 CLIENTE_CAMBIADO y nada a medias) y UNA fila en Modificaciones (Tabla `ClienteDireccionFacturacion`,
+  Anterior/Nuevo «Empresa 1 · cliente N · facturación: contacto 0»), Usuario = el del token. Después cada contacto a Odoo con
+  `PublicarClienteTrasCopia`, como el IVA (si falla, queda cambiado y lo dice en Avisos). trgClientesUpd también encola Nesto_sync por
+  ClientePrincipal (salvo con SYSTEM_USER RDS2016$).
+- La entrega por defecto vive en el `ContactoDefecto` de la principal (`ReglaContactoDefecto`): al cambiar la principal se COPIA a la nueva para
+  que la entrega por defecto no cambie sin querer (pregunta abierta a Carlos si Nesto viejo hacía lo mismo).
+- Quién lee ClientePrincipal: la factura (`ServicioFacturas` exige exactamente una principal en la empresa 1; `GestorFacturas` toma de ella la
+  razón social), `DestinoAgrupacion` (fin de mes / P.O.), `ConsultasClientePrincipal` (plantilla, formas y plazos de pago, extracto),
+  `GestorClientes` (EsContacto), el mensaje a Odoo (`ClienteSyncMessage`). Las facturas ya emitidas no cambian.
+- Nesto: pestaña «Direcciones» de la ficha, botón «Usar como dirección de facturación» (confirmación con el ensayo, luego de verdad y recarga).

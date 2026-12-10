@@ -133,7 +133,8 @@ namespace NestoAPI.Infraestructure.Clientes
         /// <summary>Crear o borrar un descuento pactado (son condiciones comerciales): Dirección e Informática.</summary>
         public static bool PuedeCambiarDescuentos(IPrincipal usuario) => EsDeAlgunGrupo(usuario, GRUPOS_DESCUENTOS);
 
-        private static bool EsDeAlgunGrupo(IPrincipal usuario, string[] grupos)
+        /// <summary>Si el usuario es de alguno de esos grupos (sin el dominio); nunca un cliente de la tienda. También la usa la dirección de facturación (sugerencia 1518).</summary>
+        internal static bool EsDeAlgunGrupo(IPrincipal usuario, string[] grupos)
         {
             ClaimsIdentity identity = usuario?.Identity as ClaimsIdentity;
             if (identity == null || identity.FindFirst("cliente") != null)
