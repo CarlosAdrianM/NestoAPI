@@ -725,3 +725,56 @@ Factura, Proveedor + NumeroDocumentoProv, pedido o FacturaCmp) por `PreparadorCo
 `Compras.FacturasCorreoAdjuntar`. Tampoco lee XML (Facturae) ni PDF escaneados (sin OCR).
 
 Tests: `FacturasCorreoSombraTests`.
+
+
+## Crear solo el albarán de un pedido de compra que ya existe (Carlos 11/12/26; pedido 221022 de Santiago)
+
+### Crear albarán con ensayo y 409 de stock (11/12/26)
+
+Caso: el 221022 tenía una línea de −20 de un producto con 16 en ALG. El único camino de la API creaba albarán **y** factura (y además el
+pedido: `api/PedidosCompra/CrearAlbaranYFactura` NO sirve para un pedido existente) y el procedimiento contestaba «Se quedaría un stock
+negativo» sin decir qué producto ni cuánto faltaba. No había endpoint equivalente, así que es nuevo; el albarán lo sigue haciendo
+`prdCrearAlbaránCmp` por **su único punto de llamada**, `PedidosCompraService.CrearAlbaran` (el de CrearAlbaranYFactura y el de «Terminar
+recepción» de Ariadna), que gana un parámetro opcional `empresa` (null = la 1, como siempre).
+
+**`POST api/PedidosCompra/{empresa}/{pedido}/Albaran`** (`PedidosCompraAlbaranController`, `[Authorize]`; hoy crear el albarán de compra
+no tiene más permiso que estar identificado). Cuerpo (todo opcional; sin cuerpo = ensayo de todas las pendientes):
+`{ "Ensayo": true, "Lineas": [NºOrden…], "Fecha": "2026-12-11", "NumeroDocumentoProv": "A-77" }`.
+- `Ensayo` = **true por defecto**: lee sin bloquear y no escribe nada.
+- `Lineas` vacío = todas las pendientes. Pendiente = lo que coge el procedimiento: Estado 1, VistoBueno y FechaRecepción ≤ el corte.
+- `Fecha` = el corte (la `@FechaRecepción` del procedimiento; null = ahora). El procedimiento fecha el albarán con GETDATE() según la copia
+  de `Scripts/prdCrearAlbaranCmp_EntradaNetaEstado2.sql`: la fecha NO cambia la del albarán, solo qué líneas entran.
+- `NumeroDocumentoProv` (≤ 50): se guarda en `CabPedidoCmp.NºDocumentoProv` en la misma transacción; el procedimiento lo copia al albarán.
+
+Respuesta 200 (`ResultadoAlbaranCompraDTO`): `Ensayo, Empresa, Pedido, Proveedor, Albaran (null en ensayo), FechaCorte,
+NumeroDocumentoProv, Lineas [{Id, Producto, Texto, Almacen, Cantidad, FechaRecepcion, BaseImponible, Total}], LineasNoEntran [{Id,
+Producto, Motivo}] (informativo: en curso pero con fecha posterior, sin visto bueno o no pedidas), LineasRechazadas (pedidas en Lineas que
+no se pueden), AvisosStock [{Linea, Producto, Texto, Almacen, Pedido, Cantidad, Stock, NetoAlbaran, StockDespues, Falta, AdmiteNegativo,
+Ficticio, Mensaje}], BaseImponible, Total, PuedeCrearse, Mensaje`.
+
+Errores (cuerpo del filtro global `{ error: { code, message, details: { empresa, pedido, lineas } } }`):
+- 404 `PEDIDO_COMPRA_NO_EXISTE`.
+- 409 `PEDIDO_SIN_LINEAS_PENDIENTES` (en ensayo y en real) si no hay nada que albaranar.
+- 400 `LINEAS_NO_ALBARANABLES` (solo la real; el ensayo las lista en LineasRechazadas) con `details.lineas` = [{Id, Producto, Motivo}].
+- 409 `STOCK_INSUFICIENTE_DEVOLUCION` (solo la real; el ensayo lo dice en AvisosStock con Falta > 0 y PuedeCrearse = false) con
+  `details.lineas` = los avisos con falta (producto, almacén, pedido, stock, falta…). No se crea nada.
+- 400 `PETICION_ALBARAN_COMPRA_INVALIDA` (líneas no positivas, documento largo). Otro error del procedimiento (nº de serie, ubicación…)
+  viaja como hasta ahora (500, con «[Todo o nada]» en ELMAH).
+
+**La regla** (`ReglaAlbaranCompra`, pura): avisos por cada línea de producto (TipoLínea 1) con cantidad negativa; stock = suma de
+ExtractoProducto del producto en su almacén, en **ALG empresas 1 y 3 juntas** (la 3 vende del mismo stock físico; resto de almacenes,
+solo la del pedido); lo que falta se calcula con el **neto** del albarán en ese producto y almacén (una entrada del mismo albarán compensa);
+almacén con `PermitirNegativo` o producto `Ficticio`: nunca falta. Una consulta para todos los pares (`RepositorioAlbaranCompraSql.SQL_STOCKS`,
+`VALUES`), sin N+1.
+
+**Todo o nada** (`UnidadDeTrabajo.TodoONadaAsync`): primero se calcula sin bloquear (el 409 previsible no abre transacción ni llena
+ELMAH); dentro se vuelve a leer con UPDLOCK (líneas y extracto) y se decide con eso; NºDocumentoProv; si se pidieron solo unas líneas, las
+demás pendientes se **apartan** poniendo VistoBueno = 0 (el procedimiento no admite lista de líneas) y se devuelven a 1 tras el
+procedimiento, en la misma transacción; postcondición: las que entran, en Estado 2 con ese albarán, y las apartadas, en Estado 1 con visto
+bueno. Red de seguridad: si aun así el procedimiento dice «stock negativo», 409 `STOCK_INSUFICIENTE_DEVOLUCION` con los avisos calculados.
+
+**Para el botón de Nesto**: 1) POST con `{}` (o con `Lineas`) → enseñar Lineas, importes, LineasNoEntran y AvisosStock (resaltar Falta >
+0); si `PuedeCrearse` es false, no ofrecer «Crear». 2) Confirmado, el mismo cuerpo con `"Ensayo": false` → `Albaran`. 3) Ante 409/400,
+enseñar `error.message` y, si hay, `error.details.lineas`.
+
+Sin script SQL. Tests: `AlbaranPedidoCompraTests`.

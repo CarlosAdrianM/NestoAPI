@@ -14,9 +14,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra
 {
     public class PedidosCompraService : IPedidosCompraService
     {
-        public async Task<int> CrearAlbaran(int pedidoId, NVEntities db, string usuario = null, DateTime? fechaRecepcionAlbaran = null)
+        public async Task<int> CrearAlbaran(int pedidoId, NVEntities db, string usuario = null, DateTime? fechaRecepcionAlbaran = null, string empresa = null)
         {
-            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO;
+            empresa = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
             // NestoAPI#668: con FechaFactura el albarán va con ella; si no, ahora, como siempre
             DateTime fechaRecepcion = fechaRecepcionAlbaran ?? DateTime.Now;
             decimal importeMinimo = 0M;

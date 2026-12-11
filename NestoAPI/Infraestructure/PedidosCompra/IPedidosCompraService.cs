@@ -7,8 +7,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra
 {
     internal interface IPedidosCompraService
     {
-        /// <summary>NestoAPI#668: <paramref name="fechaRecepcionAlbaran"/> null = ahora, como siempre.</summary>
-        Task<int> CrearAlbaran(int pedidoId, NVEntities db, string usuario = null, DateTime? fechaRecepcionAlbaran = null);
+        /// <summary>NestoAPI#668: <paramref name="fechaRecepcionAlbaran"/> null = ahora, como siempre. <paramref name="empresa"/> null = la 1
+        /// (11/12/26: el albarán de un pedido existente, api/PedidosCompra/{empresa}/{pedido}/Albaran, pasa la suya).</summary>
+        Task<int> CrearAlbaran(int pedidoId, NVEntities db, string usuario = null, DateTime? fechaRecepcionAlbaran = null, string empresa = null);
         Task<CrearFacturaCmpResponse> CrearAlbaranYFactura(int pedidoId, DateTime fecha, NVEntities db, string usuario = null, DateTime? fechaAlbaran = null);
         Task<CrearFacturaCmpResponse> CrearFactura(int pedidoId, DateTime fecha, NVEntities db, string usuario = null);
         /// <summary>NestoAPI#668: <paramref name="fechaPago"/> null = la fecha del pedido.</summary>
