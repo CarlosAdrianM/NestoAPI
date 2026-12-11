@@ -3,6 +3,19 @@
 Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.md`). Diferencias de reposición, excepciones del calendario, festivos y días sin reparto.
 Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
 
+### Lo leído en curso de una recepción: leer no exige permiso de recibir (11/12/26)
+
+`GET api/Almacen/Recepciones/{tipo}/{documento}/Lecturas` (Ariadna#51 corte 2; `RecepcionesController.GetLecturas`,
+`ServicioLecturasRecepcion.Leer`) daba 403 a quien no podía terminar ese tipo en ese almacén: 175 veces en un mes desde Ariadna, ruido en
+ELMAH. Decisión de Carlos, como ya decía el comentario del controlador («Leer y comparar basta con estar identificado»):
+- **Leer** basta con estar identificado (sin identificar, 401/403 como antes). Quien puede recibir (`IOrigenRecepcion.PuedeTerminar`) abre
+  la recepción como siempre (IdRecepcion compartido); quien no, **solo lee y no escribe nada**: `IRepositorioLecturasRecepcion.LeerSinAbrir`
+  (`LecturasRecepcionEnCursoSql.SQL_LEER_SIN_ABRIR`, el IdRecepcion en curso más antiguo, sin bloquear). Sin recepción en curso: listas
+  vacías e `IdRecepcion` = Guid vacío. Sin la tabla, 404 como siempre.
+- **Escribir lecturas (POST …/Lecturas), mover, descartar (DELETE) y terminar** siguen exigiendo `PuedeTerminar` (403 con el motivo).
+- Tests (regresión): `LecturasRecepcionEnCursoTests.Regresion_SinPermisoParaRecibir_LeeLoEnCurso_SinAbrirNiEscribir`,
+  `SinPermisoParaRecibirEnEseAlmacen_NoApuntaNiDescarta`, `SinPermiso_SinTabla_404ComoSiempre`.
+
 ### Resolver una diferencia cuando el origen no tiene stock: mensaje claro (novedad 1619, 09/12/26)
 - Caso: «Confirmada / comprobada, cuadra» de una SOBRA cuyo ajuste al recibir no se hizo (Ajuste «Fallido» porque ya entonces el origen se
   habría quedado en negativo, o «Apagado»): `Planificar` pide sacar la diferencia del origen y prdExtrProducto fallaba con el RAISERROR de

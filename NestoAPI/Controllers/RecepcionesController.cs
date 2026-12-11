@@ -144,8 +144,9 @@ namespace NestoAPI.Controllers
         // GET api/Almacen/Recepciones/REPO/81119/Lecturas?almacen=ALC&empresa=1&dispositivo=PDA-03
         /// <summary>
         /// Ariadna#51 (corte 2): lo leído de la recepción en curso, de todos los equipos y ya sumado, con su IdRecepcion (el que
-        /// se manda al terminar). Si no hay nada en curso, la abre: IdRecepcion nuevo y listas vacías. 403 si quien llama no puede
-        /// recibir eso en ese almacén. 404 si el servidor todavía no lo guarda (los clientes siguen como antes).
+        /// se manda al terminar). Si no hay nada en curso y quien llama puede recibir, la abre: IdRecepcion nuevo y listas vacías.
+        /// Carlos 11/12/26: leer basta con estar identificado; quien no puede recibir eso en ese almacén lo ve sin abrir nada (sin
+        /// recepción en curso, IdRecepcion vacío). 401/403 solo sin identificar. 404 si el servidor todavía no lo guarda.
         /// </summary>
         [HttpGet]
         [Route("{tipo}/{documento}/Lecturas")]

@@ -62,6 +62,10 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         bool TablaExiste();
         /// <summary>Lo en curso; si no hay nada, abre la recepción (un IdRecepcion nuevo, con su fila de apertura).</summary>
         Task<List<FilaLecturaRecepcionEnCurso>> Abrir(ClaveRecepcionEnCurso clave, string usuario, string dispositivo);
+        /// <summary>
+        /// Carlos 11/12/26: lo en curso SIN abrir nada (solo lectura, para quien solo mira). Lista vacía si no hay recepción en curso.
+        /// </summary>
+        Task<List<FilaLecturaRecepcionEnCurso>> LeerSinAbrir(ClaveRecepcionEnCurso clave);
         /// <summary>Apunta las lecturas en la recepción en curso (abriéndola si hace falta). Un IdCliente ya grabado no se repite.</summary>
         Task<List<FilaLecturaRecepcionEnCurso>> Anotar(ClaveRecepcionEnCurso clave, string usuario, IReadOnlyCollection<LecturaRecepcionEnCursoNueva> lecturas);
         /// <summary>«Descartar lo leído»: lo en curso pasa a Descartada (no se borra) y se abre un IdRecepcion nuevo.</summary>
@@ -111,6 +115,20 @@ SELECT Id, IdCliente, IdRecepcion, RTRIM(Producto) AS Producto, RTRIM(CodigoBult
 FROM " + TABLA + @"
 WHERE " + CLAVE + @" AND Estado = '" + EN_CURSO + @"' AND IdRecepcion = @IdRecepcion
 ORDER BY Id";
+
+        /// <summary>Carlos 11/12/26: lo en curso del IdRecepcion en curso (el más antiguo, como SQL_ABRIR), sin abrir ni bloquear nada.</summary>
+        internal const string SQL_LEER_SIN_ABRIR = @"
+SELECT Id, IdCliente, IdRecepcion, RTRIM(Producto) AS Producto, RTRIM(CodigoBulto) AS CodigoBulto, Cantidad, RTRIM(Usuario) AS Usuario,
+       RTRIM(Dispositivo) AS Dispositivo, Fecha
+FROM " + TABLA + @"
+WHERE " + CLAVE + @" AND Estado = '" + EN_CURSO + @"' AND IdRecepcion = (SELECT TOP (1) IdRecepcion FROM " + TABLA + @"
+    WHERE " + CLAVE + @" AND Estado = '" + EN_CURSO + @"' ORDER BY Id)
+ORDER BY Id";
+
+        internal static Task<List<FilaLecturaRecepcionEnCurso>> LeerSinAbrir(NVEntities db, ClaveRecepcionEnCurso clave)
+        {
+            return db.Database.SqlQuery<FilaLecturaRecepcionEnCurso>(SQL_LEER_SIN_ABRIR, Parametros(clave).Cast<object>().ToArray()).ToListAsync();
+        }
 
         internal const string SQL_DESCARTAR = @"
 UPDATE " + TABLA + @" SET Estado = '" + DESCARTADA + @"', FechaEstado = GETDATE(), UsuarioEstado = @Usuario
@@ -284,6 +302,14 @@ ELSE
             return EnTransaccion(clave, usuario, dispositivo, (db, id) => Task.CompletedTask);
         }
 
+        public async Task<List<FilaLecturaRecepcionEnCurso>> LeerSinAbrir(ClaveRecepcionEnCurso clave)
+        {
+            using (NVEntities db = crearContexto())
+            {
+                return await LecturasRecepcionEnCursoSql.LeerSinAbrir(db, clave).ConfigureAwait(false);
+            }
+        }
+
         public Task<List<FilaLecturaRecepcionEnCurso>> Anotar(ClaveRecepcionEnCurso clave, string usuario, IReadOnlyCollection<LecturaRecepcionEnCursoNueva> lecturas)
         {
             string dispositivo = lecturas?.Select(l => l.Dispositivo).FirstOrDefault(d => !string.IsNullOrWhiteSpace(d));
@@ -341,8 +367,9 @@ ELSE
     }
 
     /// <summary>
-    /// Ariadna#51 (corte 2). Leer, apuntar y descartar lo leído de una recepción en curso. Los permisos son los de terminar esa
-    /// recepción (<see cref="IOrigenRecepcion.PuedeTerminar"/>): quien puede recibir en ese almacén. Cada lectura es un apunte
+    /// Ariadna#51 (corte 2). Leer, apuntar y descartar lo leído de una recepción en curso. Apuntar y descartar exigen los permisos de
+    /// terminar esa recepción (<see cref="IOrigenRecepcion.PuedeTerminar"/>): quien puede recibir en ese almacén. Leer, desde el
+    /// 11/12/26, basta con estar identificado (sin permiso, sin abrir nada). Cada lectura es un apunte
     /// (+/−) y lo que se devuelve es la suma de todos, de todos los equipos.
     /// </summary>
     public class ServicioLecturasRecepcion : IServicioLecturasRecepcion
@@ -382,13 +409,22 @@ ELSE
             traductor = new TraductorCodigosRecepcion(codigos);
         }
 
+        /// <summary>
+        /// Carlos 11/12/26: LEER lo leído en curso basta con estar identificado (175 veces en un mes Ariadna daba 403 a quien solo miraba).
+        /// Quien puede recibir ese tipo en ese almacén abre la recepción como siempre (el IdRecepcion compartido); quien no, solo lee: no
+        /// abre nada ni escribe (sin recepción en curso, listas vacías e IdRecepcion vacío). Apuntar, descartar, mover y terminar siguen
+        /// exigiendo <see cref="IOrigenRecepcion.PuedeTerminar"/>.
+        /// </summary>
         public async Task<LecturasRecepcionEnCursoDTO> Leer(string tipo, string empresa, string almacen, string documento, IPrincipal usuario, string dispositivo)
         {
-            if (!Preparar(tipo, empresa, almacen, documento, usuario, out ClaveRecepcionEnCurso clave, out string nombre))
+            if (!Preparar(tipo, empresa, almacen, documento, usuario, out ClaveRecepcionEnCurso clave, out string nombre, out bool puedeRecibir,
+                exigirPermiso: false))
             {
                 return null;
             }
-            return Sumar(await repositorio.Abrir(clave, nombre, dispositivo).ConfigureAwait(false));
+            return Sumar(puedeRecibir
+                ? await repositorio.Abrir(clave, nombre, dispositivo).ConfigureAwait(false)
+                : await repositorio.LeerSinAbrir(clave).ConfigureAwait(false));
         }
 
         public async Task<LecturasRecepcionEnCursoDTO> Anotar(string tipo, string empresa, string almacen, string documento,
@@ -574,6 +610,10 @@ ELSE
         /// </summary>
         private bool Preparar(string tipo, string empresa, string almacen, string documento, IPrincipal usuario,
             out ClaveRecepcionEnCurso clave, out string nombre)
+            => Preparar(tipo, empresa, almacen, documento, usuario, out clave, out nombre, out _, exigirPermiso: true);
+
+        private bool Preparar(string tipo, string empresa, string almacen, string documento, IPrincipal usuario,
+            out ClaveRecepcionEnCurso clave, out string nombre, out bool puedeRecibir, bool exigirPermiso)
         {
             IOrigenRecepcion origen = Origen(tipo);
             nombre = usuario?.Identity?.IsAuthenticated == true ? UsuarioAuditoriaHelper.Resolver(usuario, null)?.Trim() : null; // NestoAPI#823
@@ -588,7 +628,8 @@ ELSE
             {
                 throw new NestoBusinessException($"«{documento}» no es un documento de recepción.");
             }
-            if (!origen.PuedeTerminar(usuario, limpioEmpresa, limpioAlmacen))
+            puedeRecibir = origen.PuedeTerminar(usuario, limpioEmpresa, limpioAlmacen);
+            if (!puedeRecibir && exigirPermiso)
             {
                 throw new UnauthorizedAccessException($"No tiene permiso para recibir {Nombre(origen)} en {limpioAlmacen}.");
             }

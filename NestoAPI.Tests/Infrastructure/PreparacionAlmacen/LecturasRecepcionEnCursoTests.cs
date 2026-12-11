@@ -209,12 +209,11 @@ namespace NestoAPI.Tests.Infrastructure.PreparacionAlmacen
         }
 
         [TestMethod]
-        public async Task SinPermisoParaRecibirEnEseAlmacen_NoLeeNiApunta()
+        public async Task SinPermisoParaRecibirEnEseAlmacen_NoApuntaNiDescarta()
         {
             A.CallTo(() => reposiciones.PuedeTerminar(A<IPrincipal>.Ignored, "1", "REI")).Returns(false);
 
-            var ex = await Assert.ThrowsExceptionAsync<UnauthorizedAccessException>(() => servicio.Leer("REPO", "1", "REI", TRASPASO, PALOMA, null));
-            _ = await Assert.ThrowsExceptionAsync<UnauthorizedAccessException>(() =>
+            var ex = await Assert.ThrowsExceptionAsync<UnauthorizedAccessException>(() =>
                 servicio.Anotar("REPO", "1", "REI", TRASPASO, new[] { Lectura("41899", 1) }, PALOMA));
             _ = await Assert.ThrowsExceptionAsync<UnauthorizedAccessException>(() => servicio.Descartar("REPO", "1", "REI", TRASPASO, PALOMA, null));
 
@@ -222,13 +221,39 @@ namespace NestoAPI.Tests.Infrastructure.PreparacionAlmacen
             Assert.AreEqual(0, repositorio.Filas.Count);
         }
 
+        /// <summary>
+        /// Carlos 11/12/26 (regresión): 175 veces en un mes Ariadna recibía 403 al LEER lo leído de una recepción que quien miraba no
+        /// podía terminar. Leer basta con estar identificado; sin permiso no se abre nada ni se escribe.
+        /// </summary>
         [TestMethod]
-        public async Task SinPermiso_Es403AunqueNoHayaTabla()
+        public async Task Regresion_SinPermisoParaRecibir_LeeLoEnCurso_SinAbrirNiEscribir()
+        {
+            A.CallTo(() => reposiciones.PuedeTerminar(A<IPrincipal>.Ignored, "1", "REI")).Returns(false);
+
+            LecturasRecepcionEnCursoDTO nada = await servicio.Leer("REPO", "1", "REI", TRASPASO, PALOMA, "PDA-09");
+            Assert.AreEqual(Guid.Empty, nada.IdRecepcion, "sin recepción en curso no se abre ninguna");
+            Assert.AreEqual(0, nada.Lecturas.Count);
+            Assert.AreEqual(0, repositorio.Filas.Count, "leer sin permiso no escribe");
+
+            A.CallTo(() => reposiciones.PuedeTerminar(ANDRE, "1", "REI")).Returns(true);
+            _ = await servicio.Anotar("REPO", "1", "REI", TRASPASO, new[] { Lectura("41899", 2, "PDA-03") }, ANDRE);
+            int filas = repositorio.Filas.Count;
+
+            LecturasRecepcionEnCursoDTO enCurso = await servicio.Leer("REPO", "1", "REI", TRASPASO, PALOMA, "PDA-09");
+            Assert.AreEqual(2, Cantidad(enCurso, "41899"));
+            Assert.AreEqual(repositorio.Filas.Single(f => f.Producto == "41899").IdRecepcion, enCurso.IdRecepcion);
+            Assert.AreEqual(filas, repositorio.Filas.Count, "leer sin permiso no escribe");
+        }
+
+        [TestMethod]
+        public async Task SinPermiso_SinTabla_404ComoSiempre()
         {
             repositorio.Existe = false;
             A.CallTo(() => reposiciones.PuedeTerminar(A<IPrincipal>.Ignored, "1", "REI")).Returns(false);
 
-            _ = await Assert.ThrowsExceptionAsync<UnauthorizedAccessException>(() => servicio.Leer("REPO", "1", "REI", TRASPASO, PALOMA, null));
+            Assert.IsNull(await servicio.Leer("REPO", "1", "REI", TRASPASO, PALOMA, null));
+            _ = await Assert.ThrowsExceptionAsync<UnauthorizedAccessException>(() =>
+                servicio.Anotar("REPO", "1", "REI", TRASPASO, new[] { Lectura("41899", 1) }, PALOMA), "apuntar sin permiso: 403 aunque no haya tabla");
         }
 
         [TestMethod]
@@ -461,6 +486,12 @@ namespace NestoAPI.Tests.Infrastructure.PreparacionAlmacen
             public Task<List<FilaLecturaRecepcionEnCurso>> Abrir(ClaveRecepcionEnCurso clave, string usuario, string dispositivo)
             {
                 return Task.FromResult(Leer(clave, AbrirSinLeer(clave, usuario, dispositivo)));
+            }
+
+            public Task<List<FilaLecturaRecepcionEnCurso>> LeerSinAbrir(ClaveRecepcionEnCurso clave)
+            {
+                Fila enCurso = Filas.Where(f => Es(f, clave) && f.Estado == LecturasRecepcionEnCursoSql.EN_CURSO).OrderBy(f => f.Id).FirstOrDefault();
+                return Task.FromResult(enCurso == null ? new List<FilaLecturaRecepcionEnCurso>() : Leer(clave, enCurso.IdRecepcion));
             }
 
             public Task<List<FilaLecturaRecepcionEnCurso>> Anotar(ClaveRecepcionEnCurso clave, string usuario, IReadOnlyCollection<LecturaRecepcionEnCursoNueva> lecturas)
