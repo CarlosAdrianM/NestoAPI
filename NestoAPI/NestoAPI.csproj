@@ -800,6 +800,7 @@
     <Compile Include="Controllers\PedidosCompraController.cs" />
     <Compile Include="Controllers\PedidosVentaController.cs" />
     <Compile Include="Controllers\PrepagosController.cs" />
+    <Compile Include="Controllers\CobrosEfectosLiquidadosController.cs" />
     <Compile Include="Controllers\PedidosVentaTransferenciaController.cs" />
     <Compile Include="Controllers\PedidosVentaSolicitudesController.cs" />
     <Compile Include="Controllers\PedidosVentaCondicionesCampanaController.cs" />
@@ -1177,6 +1178,9 @@
     <Compile Include="Infraestructure\PedidosVenta\ReglaBorrarPedidoVenta.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaPedidoSinLineas.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ServicioBorrarPedidoVenta.cs" />
+    <Compile Include="Infraestructure\Cobros\EfectosLiquidados\ReglasEfectosLiquidados.cs" />
+    <Compile Include="Infraestructure\Cobros\EfectosLiquidados\RepositorioEfectosLiquidados.cs" />
+    <Compile Include="Infraestructure\Cobros\EfectosLiquidados\ServicioCobroEfectoLiquidado.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AdelantoFechaEntrega.cs" />
     <Compile Include="Infraestructure\Agencias\ImpresorasAgencia.cs" />
     <Compile Include="Infraestructure\Clientes\ConsultasClientePrincipal.cs" />

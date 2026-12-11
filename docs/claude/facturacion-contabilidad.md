@@ -971,3 +971,36 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
 - Rareza del procedimiento que se respeta: la fila del año anterior de FAC no se crea si el vendedor ya tiene otra fila (p. ej. este año solo
   ALB; `v2.Grupo = v2.Grupo`). Esa parte de UL no tiene fila oficial y `Separar` la descarta para que siga cuadrando.
 - PENDIENTE (Carlos): medir la consulta en producción y contrastar un mes real contra el oficial (sin UL + UL = oficial por vendedor).
+
+## Pago de un efecto ya liquidado en Cajas (cobros reservados, Carlos 11/12/26)
+
+Caso: un cliente paga (en una tienda, en Administración o con un enlace de pago) un recibo que ya está girado al banco y que sabe que va a
+venir devuelto. Hasta ahora ese cobro quedaba «a cuenta» como saldo libre: el picking lo usaba para cubrir pedidos y, cuando llegaba la
+devolución, nadie lo casaba con el impagado. Ahora el cobro se contabiliza como un pago normal del cliente (tipo 3, HABER) con el documento y
+el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservados` lo RESERVA a ese recibo hasta que llega la devolución.
+
+- Código en `Infraestructure/Cobros/EfectosLiquidados/`, controlador `CobrosEfectosLiquidadosController` (`[Authorize]`, cerrado a los
+  clientes de la tienda). La lista y el cobro: cualquier empleado autenticado (como la ventana de Cajas, que no tiene más permiso que
+  entrar); las reservas (ver, liberar, liquidar a mano): Administración, Dirección e Informática (403 de usted).
+- Tabla `dbo.CobrosReservados`, fuera del EDMX, con `Scripts/CobrosReservados.sql` (SIN LANZAR; idempotente, GRANT SELECT/INSERT/UPDATE a
+  `[NUEVAVISION\RDS2016$]`; sin CHECK de estado ni de estrategia a propósito; índice único filtrado `UX_CobrosReservados_EfectoVivo` =
+  una reserva viva por efecto). Estados: `Reservado` y `Avisado` (vivas), `Liquidado`, `LiquidadoEnParte`, `Liberado`. Sin la tabla, todos
+  los endpoints contestan **503 `COBROS_RESERVADOS_SIN_TABLA`** (sin ELMAH) y lo demás sigue como hoy. Orden de publicación: da igual; el
+  script antes de que Cajas ofrezca la opción.
+- Estrategias (`IEstrategiaEfectoLiquidado`: `Aplica`, `GastosPrevistos`, `FechaLimiteAviso`, `Planear`), elegidas por
+  `SelectorEstrategiaEfectoLiquidado` (la primera que aplica):
+  - `ReciboGirado`: tipo 2, forma de pago RCB, con remesa y SIN impagado de ese documento y efecto. Gastos previstos 3,00 € (los de
+    `prdContabilizarImpagadosSepa`). Fecha límite = giro (fecha de la remesa) + N días laborables (`Cobros.EfectoLiquidado.DiasAviso` en
+    ParametrosUsuario «(defecto)», 10 sin fila; sábados, domingos y festivos de Algete fuera).
+  - `Defecto`: cualquier otro (pagado, compensado, ya devuelto…): sin gastos ni fecha límite; el cobro se reserva igual a su documento.
+
+### Corte A1: la lista de efectos liquidados del cliente (11/12/26)
+
+- **GET `api/Cobros/EfectosLiquidados?cliente=&meses=3`** (meses de 1 a 24; otro valor, 3). UNA consulta
+  (`RepositorioEfectosLiquidadosSql.SQL_LIQUIDADOS`): ExtractoCliente tipo 1 y 2, empresas 1 y 3, `ImportePdte = 0`, importe positivo,
+  fecha desde hace N meses, con la fecha de su remesa, si ya hay impagado (tipo 4, sin «Gastos Impagado …», de la fecha del efecto en
+  adelante) y si tiene reserva viva. Más recientes primero.
+- Cada fila (`EfectoLiquidadoDTO`): `Id` (Nº Orden), `Empresa`, `Contacto`, `Documento`, `Efecto`, `Importe`, `Fecha`, `Vencimiento`,
+  `FormaPago`, `Remesa`, `FechaGiro`, `Estrategia` («ReciboGirado» | «Defecto»), `YaDevuelto`, `ReservaViva`, `GastosPrevistos` (3,00 en un
+  recibo girado sin devolver, 0 en los demás) y `FechaLimiteDevolucion` (solo recibo girado: giro + N laborables).
+- Tests: `EfectosLiquidadosTests` (estrategias, laborables, parámetro, meses, servicio con doble, 503, permisos, la consulta).
