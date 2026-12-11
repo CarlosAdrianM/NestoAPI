@@ -288,6 +288,23 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   número menor que salen. Regla pura `ReglaSaldoAFavorPrepago`; acumulador `RepartoSaldoAFavorPrepago` (GestorPicking lo prepara y decide por
   número; el que no sale suelta su parte del LIBRE). Antes cada pedido veía el saldo entero (930831 y 930835 del 42004, picking 100105).
 
+### A un pedido se le reserva como mucho el total de sus líneas (novedad 1658, Lidia; Carlos 11/12/26)
+- Caso: el 932837 del 39346 (121,41 €, PRE) se retuvo «por prepago inexistente» estando pagado: 25,82 de prepago + 95,59 a favor con concepto
+  «Pago TPV Pago pedido 931624 de Nueva Visión»; el 931624 es del mismo cliente pero hoy es una cabecera SIN líneas, y se quedaba ese saldo.
+- Regla general: un saldo a favor que nombra un pedido del cliente se le reserva COMO MUCHO por el total de sus líneas (suma de
+  `LinPedidoVta.Total`, todas, con IVA; empresas 1 y espejo sumadas); lo que sobra es saldo LIBRE. Pedido de 75 € y pago de 100 € → 75
+  reservados y 25 libres. Cabecera sin líneas = tope 0 = todo libre. Varios saldos al mismo pedido: el tope es para la suma, repartido por
+  nº de orden del extracto. Un pedido con líneas sigue reservando aunque esté facturado entero o no salga (la regla del 17/11/26 no cambia).
+- Dónde: `ClasificadorSaldoAFavor.Clasificar(extractos, totalesPorPedido, facturas)` (puro; `ImporteReservado` y `TotalPedidoReservado` en
+  `ExtractoClienteDTO`; `ParteReservada`/`ParteLibre` por apunte, y `ReservadoA`, `ReservadoAOtros` y `Libre` las usan). Los totales salen de
+  la MISMA consulta que ya traía los pedidos del cliente (subconsulta con la suma de sus líneas; `TotalesPorPedido`). La sobrecarga con una
+  lista de pedidos (sin totales) no pone tope: solo tests.
+- Traza «[Picking: retenido por prepago]»: `SaldoReservadoAOtros` y `SaldoAFavorLibre` cuentan cada parte del apunte donde toca, y cada saldo
+  dice «reservado al pedido N», «X reservado al pedido N (sus líneas suman T) y Y libre» o «libre: nombra el pedido N, que no tiene nada por
+  cubrir (sus líneas suman 0,00)».
+- Límite conocido (decisión de Carlos): el tope NO resta los prepagos del propio pedido nombrado; si ese pedido ya está pagado por Prepagos,
+  su saldo a favor se le sigue reservando hasta el total de sus líneas.
+
 ### Pago a plazos de un pedido ya creado, con cualquier financiera (NestoAPI#864, 13/11/26; continuación de #663)
 - Un empleado (Nesto) o un vendedor (NestoApp) pasa el pedido y el CLIENTE termina la financiación de ese pedido en la app (push) o con
   un enlace. TODO NEUTRO (Carlos 13/11/26): el núcleo `ServicioPagoAPlazos` (`Infraestructure/Pagos/PagoAPlazos/`: pedido, prepago, estados,

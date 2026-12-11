@@ -291,6 +291,12 @@ namespace NestoAPI.Models
         public int? PedidoReservado { get; set; }
         /// <summary>Novedades 1302: saldo a favor cuyo concepto nombra esta factura del cliente: no cubre ningún pedido.</summary>
         public string FacturaReservada { get; set; }
+        /// <summary>Novedad 1658 (Carlos 11/12/26): de este saldo a favor, lo reservado a <see cref="PedidoReservado"/> (positivo):
+        /// como mucho el total de las líneas del pedido (con IVA), repartido entre los saldos que lo nombran por nº de orden. El
+        /// resto del apunte es saldo libre. Solo lo rellena el picking.</summary>
+        public decimal ImporteReservado { get; set; }
+        /// <summary>Novedad 1658: el total de las líneas de <see cref="PedidoReservado"/> (el tope), para explicarlo en la traza.</summary>
+        public decimal? TotalPedidoReservado { get; set; }
     }
     public class FormaPagoDTO
     {

@@ -59,22 +59,38 @@ namespace NestoAPI.Models.Picking
         }
 
         /// <summary>
+        /// Sin totales de los pedidos: cada pedido nombrado se queda el saldo entero, sin tope (como antes de la novedad 1658).
+        /// Solo para tests y llamadas que no conocen los totales; el picking usa la sobrecarga con <c>totalesPorPedido</c>.
+        /// </summary>
+        public static void Clasificar(IEnumerable<ExtractoClienteDTO> extractos, ICollection<int> pedidosDelCliente, ICollection<string> facturasDelCliente)
+            => Clasificar(extractos, (pedidosDelCliente ?? new List<int>()).Distinct().ToDictionary(p => p, p => decimal.MaxValue), facturasDelCliente);
+
+        /// <summary>
         /// Marca <see cref="ExtractoClienteDTO.PedidoReservado"/> o <see cref="ExtractoClienteDTO.FacturaReservada"/> en cada saldo
         /// a favor. Orden: el primer pedido del cliente que nombra el concepto; si no, el del nº de documento; si no, la primera
         /// factura del cliente que nombra el concepto. El nº de documento no se mira como factura: el de un abono es el propio
         /// abono, no el documento al que se paga.
+        ///
+        /// <para>Novedad 1658 (Carlos 11/12/26): a un pedido se le reserva COMO MUCHO el total de sus líneas
+        /// (<paramref name="totalesPorPedido"/>: pedido del cliente → suma de Total de LinPedidoVta, con IVA). Si varios saldos lo
+        /// nombran, el tope es para la suma de todos y se reparte por nº de orden del extracto (<see cref="ExtractoClienteDTO.id"/>);
+        /// lo que sobra de cada apunte es saldo LIBRE. Un pedido sin líneas reserva 0: su pago es todo libre (caso 932837 / 931624).
+        /// Los prepagos del pedido NO se restan del tope (límite conocido, para que quede simple).</para>
         /// </summary>
-        public static void Clasificar(IEnumerable<ExtractoClienteDTO> extractos, ICollection<int> pedidosDelCliente, ICollection<string> facturasDelCliente)
+        public static void Clasificar(IEnumerable<ExtractoClienteDTO> extractos, IDictionary<int, decimal> totalesPorPedido, ICollection<string> facturasDelCliente)
         {
-            var pedidos = new HashSet<int>(pedidosDelCliente ?? new List<int>());
+            var totales = totalesPorPedido ?? new Dictionary<int, decimal>();
             var facturas = new HashSet<string>((facturasDelCliente ?? new List<string>())
                 .Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim().ToUpperInvariant()));
-            foreach (ExtractoClienteDTO extracto in SaldosAFavor(extractos))
+            List<ExtractoClienteDTO> saldos = SaldosAFavor(extractos).ToList();
+            foreach (ExtractoClienteDTO extracto in saldos)
             {
                 extracto.PedidoReservado = null;
                 extracto.FacturaReservada = null;
+                extracto.ImporteReservado = 0;
+                extracto.TotalPedidoReservado = null;
                 int? pedido = Numeros(extracto.concepto).Concat(Numeros(extracto.documento))
-                    .Where(pedidos.Contains).Select(n => (int?)n).FirstOrDefault();
+                    .Where(totales.ContainsKey).Select(n => (int?)n).FirstOrDefault();
                 if (pedido.HasValue)
                 {
                     extracto.PedidoReservado = pedido;
@@ -85,17 +101,63 @@ namespace NestoAPI.Models.Picking
                 string propio = extracto.documento?.Trim().ToUpperInvariant();
                 extracto.FacturaReservada = Referencias(extracto.concepto).FirstOrDefault(f => facturas.Contains(f) && f != propio);
             }
+
+            // Novedad 1658: el tope de cada pedido, repartido por nº de orden entre los apuntes que lo nombran
+            foreach (IGrouping<int, ExtractoClienteDTO> grupo in saldos.Where(e => e.PedidoReservado.HasValue).GroupBy(e => e.PedidoReservado.Value))
+            {
+                decimal total = totales[grupo.Key];
+                decimal quedaPorReservar = Math.Max(0, total);
+                foreach (ExtractoClienteDTO extracto in grupo.OrderBy(e => e.id))
+                {
+                    decimal importe = -extracto.importePendiente;
+                    extracto.ImporteReservado = Math.Min(importe, quedaPorReservar);
+                    extracto.TotalPedidoReservado = total == decimal.MaxValue ? (decimal?)null : total;
+                    quedaPorReservar -= extracto.ImporteReservado;
+                }
+            }
         }
 
+        /// <summary>
+        /// Novedad 1658: el total de las líneas de cada pedido del cliente, de las filas de UNA consulta (pedido, total de sus
+        /// líneas en una empresa). Un número con cabecera en varias empresas (la 1 y la espejo) suma las dos; una cabecera
+        /// sin líneas da 0.
+        /// </summary>
+        public static Dictionary<int, decimal> TotalesPorPedido(IEnumerable<KeyValuePair<int, decimal>> filas)
+            => (filas ?? Enumerable.Empty<KeyValuePair<int, decimal>>())
+                .GroupBy(f => f.Key).ToDictionary(g => g.Key, g => g.Sum(f => f.Value));
+
+        /// <summary>Lo reservado de este apunte (positivo): a una factura, el apunte entero; a un pedido, su parte hasta el tope.</summary>
+        public static decimal ParteReservada(ExtractoClienteDTO extracto)
+        {
+            if (extracto == null || extracto.importePendiente >= 0)
+            {
+                return 0;
+            }
+            if (!string.IsNullOrEmpty(extracto.FacturaReservada))
+            {
+                return -extracto.importePendiente;
+            }
+            return extracto.PedidoReservado.HasValue ? extracto.ImporteReservado : 0;
+        }
+
+        /// <summary>Lo libre de este apunte (positivo): lo que no está reservado a ningún documento.</summary>
+        public static decimal ParteLibre(ExtractoClienteDTO extracto)
+            => extracto == null || extracto.importePendiente >= 0 ? 0 : -extracto.importePendiente - ParteReservada(extracto);
+
+        /// <summary>El apunte es entero libre (nada reservado a ningún documento).</summary>
         public static bool EsLibre(ExtractoClienteDTO extracto)
-            => extracto != null && !extracto.PedidoReservado.HasValue && string.IsNullOrEmpty(extracto.FacturaReservada);
+            => extracto != null && ParteReservada(extracto) == 0;
 
-        /// <summary>El saldo a favor reservado a ese pedido (positivo).</summary>
+        /// <summary>El saldo a favor reservado a ese pedido (positivo; como mucho el total de sus líneas).</summary>
         public static decimal ReservadoA(IEnumerable<ExtractoClienteDTO> extractos, int pedido)
-            => -SaldosAFavor(extractos).Where(e => e.PedidoReservado == pedido).Sum(e => e.importePendiente);
+            => SaldosAFavor(extractos).Where(e => e.PedidoReservado == pedido).Sum(ParteReservada);
 
-        /// <summary>El saldo a favor libre (sin documento del cliente; positivo).</summary>
+        /// <summary>El saldo a favor reservado a documentos distintos de ese pedido (positivo; para la traza).</summary>
+        public static decimal ReservadoAOtros(IEnumerable<ExtractoClienteDTO> extractos, int pedido)
+            => SaldosAFavor(extractos).Where(e => e.PedidoReservado != pedido).Sum(ParteReservada);
+
+        /// <summary>El saldo a favor libre (sin documento del cliente o lo que sobra del tope de su pedido; positivo).</summary>
         public static decimal Libre(IEnumerable<ExtractoClienteDTO> extractos)
-            => -SaldosAFavor(extractos).Where(EsLibre).Sum(e => e.importePendiente);
+            => SaldosAFavor(extractos).Sum(ParteLibre);
     }
 }

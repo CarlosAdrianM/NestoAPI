@@ -31,6 +31,7 @@ namespace NestoAPI.Models.Picking
             List<ExtractoClienteDTO> extractos = db.ExtractosCliente
                 .Where(e => e.ImportePdte != 0 && e.Número == cliente && (e.Empresa == empresa || e.Empresa == espejo))
                 .Select(e => new ExtractoClienteDTO {
+                    id = e.Nº_Orden,
                     importePendiente = e.ImportePdte,
                     estado = e.Estado,
                     vencimiento = e.FechaVto,
@@ -51,13 +52,22 @@ namespace NestoAPI.Models.Picking
         {
             List<int> numeros = ClasificadorSaldoAFavor.PedidosCandidatos(extractos).ToList();
             List<string> referencias = ClasificadorSaldoAFavor.FacturasCandidatas(extractos).ToList();
-            List<int> pedidos = numeros.Count == 0 ? new List<int>()
+            // Novedad 1658 (Carlos 11/12/26): en la misma consulta, el total de las líneas (con IVA) de cada pedido: es el tope de
+            // lo que se le reserva. Una cabecera vacía (el 931624 del 39346) da 0 y su pago queda libre.
+            List<KeyValuePair<int, decimal>> filas = numeros.Count == 0 ? new List<KeyValuePair<int, decimal>>()
                 : db.CabPedidoVtas.Where(c => c.Nº_Cliente == cliente && numeros.Contains(c.Número))
-                    .Select(c => c.Número).Distinct().ToList();
+                    .Select(c => new
+                    {
+                        c.Número,
+                        Total = db.LinPedidoVtas.Where(l => l.Empresa == c.Empresa && l.Número == c.Número).Sum(l => (decimal?)l.Total) ?? 0
+                    })
+                    .ToList()
+                    .Select(c => new KeyValuePair<int, decimal>(c.Número, c.Total))
+                    .ToList();
             List<string> facturas = referencias.Count == 0 ? new List<string>()
                 : db.CabsFacturasVtas.Where(f => f.Nº_Cliente == cliente && referencias.Contains(f.Número))
                     .Select(f => f.Número).Distinct().ToList();
-            ClasificadorSaldoAFavor.Clasificar(extractos, pedidos, facturas);
+            ClasificadorSaldoAFavor.Clasificar(extractos, ClasificadorSaldoAFavor.TotalesPorPedido(filas), facturas);
         }
 
         /// <summary>

@@ -368,11 +368,27 @@ namespace NestoAPI.Models.Picking
 
         private string DestinoSaldo(ExtractoClienteDTO extracto)
         {
-            if (extracto.PedidoReservado.HasValue)
+            if (!string.IsNullOrEmpty(extracto.FacturaReservada))
             {
-                return extracto.PedidoReservado == Id ? "reservado a este pedido" : $"reservado al pedido {extracto.PedidoReservado}";
+                return $"reservado a la factura {extracto.FacturaReservada.Trim()}";
             }
-            return string.IsNullOrEmpty(extracto.FacturaReservada) ? "libre" : $"reservado a la factura {extracto.FacturaReservada.Trim()}";
+            if (!extracto.PedidoReservado.HasValue)
+            {
+                return "libre";
+            }
+            // Novedad 1658: a un pedido solo se le reserva hasta el total de sus líneas; el resto del apunte es libre.
+            bool esteMismo = extracto.PedidoReservado == Id;
+            string alPedido = esteMismo ? "a este pedido" : $"al pedido {extracto.PedidoReservado}";
+            string tope = extracto.TotalPedidoReservado.HasValue ? $" (sus líneas suman {extracto.TotalPedidoReservado:0.00})" : string.Empty;
+            decimal reservado = ClasificadorSaldoAFavor.ParteReservada(extracto);
+            decimal libre = ClasificadorSaldoAFavor.ParteLibre(extracto);
+            if (libre == 0)
+            {
+                return $"reservado {alPedido}";
+            }
+            return reservado == 0
+                ? $"libre: nombra {(esteMismo ? "este pedido" : $"el pedido {extracto.PedidoReservado}")}, que no tiene nada por cubrir{tope}"
+                : $"{reservado:0.00} reservado {alPedido}{tope} y {libre:0.00} libre";
         }
 
         private decimal importePrepagosEvaluado;
@@ -458,9 +474,8 @@ namespace NestoAPI.Models.Picking
         /// <summary>Novedades 1302: el saldo a favor de otros pedidos o de facturas del cliente (para la traza).</summary>
         private decimal SaldoReservadoAOtrosDocumentos()
         {
-            return -ExtractosValidos()
-                .Where(e => e.importePendiente < 0 && !ClasificadorSaldoAFavor.EsLibre(e) && e.PedidoReservado != Id)
-                .Sum(e => e.importePendiente);
+            // Novedad 1658: solo la parte reservada de cada apunte (lo que sobra del tope de su pedido ya está en el libre)
+            return ClasificadorSaldoAFavor.ReservadoAOtros(ExtractosValidos(), Id);
         }
 
         /// <summary>Novedades 1302: el pedido no sale (por lo que sea): lo que se llevaba del saldo a favor queda libre.</summary>

@@ -1432,6 +1432,138 @@ namespace NestoAPI.Tests.Models.Picking
             Assert.AreEqual("NV2617724", abonoDeOtra.FacturaReservada);
         }
 
+        #region Novedad 1658: a un pedido se le reserva como mucho el total de sus líneas
+
+        private const string CONCEPTO_TPV_931624 = "Pago TPV Pago pedido 931624 de Nueva Visión";
+
+        /// <summary>El 39346: <paramref name="saldos"/> clasificados con los totales de sus pedidos (lo que lee el rellenador) y
+        /// 25,82 de prepago en cada pedido.</summary>
+        private static IRellenadorPrepagosService Rellenador39346(Dictionary<int, decimal> totales, params ExtractoClienteDTO[] saldos)
+        {
+            IRellenadorPrepagosService rellenador = A.Fake<IRellenadorPrepagosService>();
+            A.CallTo(() => rellenador.Prepagos(A<int>.Ignored)).Returns(new List<PrepagoDTO> { new PrepagoDTO { Importe = 25.82M } });
+            var extractos = saldos.ToList();
+            ClasificadorSaldoAFavor.Clasificar(extractos, totales, new List<string>());
+            A.CallTo(() => rellenador.ExtractosPendientes(A<int>.Ignored)).Returns(extractos);
+            A.CallTo(() => rellenador.PedidosPrepagoEnPicking(A<int>.Ignored)).Returns(new List<PedidoPrepagoEnPickingDTO>());
+            return rellenador;
+        }
+
+        // Regresión novedad 1658 (Lidia, 11/12/26): el 932837 (121,41 €, PRE) se retenía «por prepago inexistente» estando
+        // pagado: 25,82 de prepago + 95,59 a favor del pago TPV del 931624, que hoy es una cabecera sin ninguna línea.
+        [TestMethod]
+        public void PedidoPicking_SaldoAFavor_Caso932837_PagoDeUnaCabeceraSinLineas_EsLibreYElPedidoSale()
+        {
+            var totales = ClasificadorSaldoAFavor.TotalesPorPedido(new[]
+            {
+                new KeyValuePair<int, decimal>(931624, 0M),
+                new KeyValuePair<int, decimal>(932837, 121.41M)
+            });
+            IRellenadorPrepagosService rellenador = Rellenador39346(totales, ACuenta(95.59M, CONCEPTO_TPV_931624));
+            PedidoPicking pedido932837 = PedidoPre42004(rellenador, 932837, 121.41M);
+
+            Assert.IsTrue(PasadaDePicking(pedido932837)[932837]);
+            Assert.IsFalse(pedido932837.RetenidoPorPrepago);
+            Assert.AreEqual(121.41M, pedido932837.ImporteDisponiblePrepago);
+            ExtractoClienteDTO saldo = rellenador.ExtractosPendientes(932837).Single();
+            Assert.IsTrue(ClasificadorSaldoAFavor.EsLibre(saldo));
+            Assert.AreEqual(931624, saldo.PedidoReservado, "Sigue diciendo qué pedido nombra, para la traza");
+            Assert.AreEqual(0M, ClasificadorSaldoAFavor.ReservadoA(new[] { saldo }, 931624));
+            Assert.AreEqual(95.59M, ClasificadorSaldoAFavor.Libre(new[] { saldo }));
+            StringAssert.Contains(pedido932837.TextoDesgloseRetencion(), "libre: nombra el pedido 931624, que no tiene nada por cubrir (sus líneas suman");
+        }
+
+        // Ejemplo de Carlos: pedido de 75 € y pago de 100 € que lo nombra → 75 reservados y 25 libres
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_PagoMayorQueElPedido_ReservaElTotalYElRestoEsLibre()
+        {
+            var pago = ACuenta(100M, "Pago pedido 931624");
+            var extractos = new List<ExtractoClienteDTO> { pago };
+
+            ClasificadorSaldoAFavor.Clasificar(extractos, new Dictionary<int, decimal> { { 931624, 75M } }, new List<string>());
+
+            Assert.AreEqual(931624, pago.PedidoReservado);
+            Assert.AreEqual(75M, pago.ImporteReservado);
+            Assert.AreEqual(75M, ClasificadorSaldoAFavor.ReservadoA(extractos, 931624));
+            Assert.AreEqual(25M, ClasificadorSaldoAFavor.Libre(extractos));
+            Assert.AreEqual(75M, ClasificadorSaldoAFavor.ReservadoAOtros(extractos, 932837));
+            Assert.AreEqual(0M, ClasificadorSaldoAFavor.ReservadoAOtros(extractos, 931624));
+            Assert.IsFalse(ClasificadorSaldoAFavor.EsLibre(pago));
+        }
+
+        [TestMethod]
+        public void PedidoPicking_SaldoAFavor_PagoMayorQueElOtroPedido_LoQueSobraCubreEste()
+        {
+            // 25,82 de prepago + 95,59 libres de un pago de 120 al 931624, que solo suma 24,41
+            IRellenadorPrepagosService rellenador = Rellenador39346(new Dictionary<int, decimal> { { 931624, 24.41M }, { 932837, 121.41M } },
+                ACuenta(120M, CONCEPTO_TPV_931624));
+            PedidoPicking pedido932837 = PedidoPre42004(rellenador, 932837, 121.41M);
+
+            Assert.IsTrue(PasadaDePicking(pedido932837)[932837]);
+            Assert.AreEqual(25.82M + 95.59M, pedido932837.ImporteDisponiblePrepago);
+            string traza = pedido932837.TextoDesgloseRetencion();
+            StringAssert.Contains(traza, $"{24.41M:0.00} reservado al pedido 931624 (sus líneas suman {24.41M:0.00}) y {95.59M:0.00} libre");
+            StringAssert.Contains(traza, $"SaldoReservadoAOtros={24.41M:0.00}");
+            StringAssert.Contains(traza, $"SaldoAFavorLibre={95.59M:0.00}");
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_DosSaldosAlMismoPedido_ElTopeSeRepartePorNumeroDeOrden()
+        {
+            var segundo = new ExtractoClienteDTO { id = 20, importePendiente = -60M, concepto = "Pago pedido 931624" };
+            var primero = new ExtractoClienteDTO { id = 10, importePendiente = -50M, concepto = "Pago pedido 931624" };
+            var extractos = new List<ExtractoClienteDTO> { segundo, primero };
+
+            ClasificadorSaldoAFavor.Clasificar(extractos, new Dictionary<int, decimal> { { 931624, 75M } }, new List<string>());
+
+            Assert.AreEqual(50M, primero.ImporteReservado, "El de nº de orden menor, entero");
+            Assert.AreEqual(25M, segundo.ImporteReservado, "El siguiente, hasta el tope");
+            Assert.AreEqual(75M, ClasificadorSaldoAFavor.ReservadoA(extractos, 931624));
+            Assert.AreEqual(35M, ClasificadorSaldoAFavor.Libre(extractos));
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_PedidoMayorQueElSaldo_TodoReservadoComoAntes()
+        {
+            var pago = ACuenta(95.59M, CONCEPTO_TPV_931624);
+            var extractos = new List<ExtractoClienteDTO> { pago };
+
+            ClasificadorSaldoAFavor.Clasificar(extractos, new Dictionary<int, decimal> { { 931624, 300M } }, new List<string>());
+
+            Assert.AreEqual(95.59M, ClasificadorSaldoAFavor.ReservadoA(extractos, 931624));
+            Assert.AreEqual(0M, ClasificadorSaldoAFavor.Libre(extractos));
+        }
+
+        // Carlos 17/11/26 sigue igual: un pedido con líneas (aunque esté facturado entero o no salga) se queda su pago.
+        [TestMethod]
+        public void PedidoPicking_SaldoAFavor_Caso932837_SiElOtroPedidoTieneLineasDeMas_SuPagoNoCubreEste()
+        {
+            IRellenadorPrepagosService rellenador = Rellenador39346(new Dictionary<int, decimal> { { 931624, 95.59M }, { 932837, 121.41M } },
+                ACuenta(95.59M, CONCEPTO_TPV_931624));
+            PedidoPicking pedido932837 = PedidoPre42004(rellenador, 932837, 121.41M);
+
+            Assert.IsFalse(PasadaDePicking(pedido932837)[932837]);
+            Assert.IsTrue(pedido932837.RetenidoPorPrepago);
+            StringAssert.Contains(pedido932837.TextoDesgloseRetencion(), "reservado al pedido 931624");
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_TotalesPorPedido_SumaLasEmpresas()
+        {
+            var totales = ClasificadorSaldoAFavor.TotalesPorPedido(new[]
+            {
+                new KeyValuePair<int, decimal>(931624, 0M),
+                new KeyValuePair<int, decimal>(930000, 40M),  // empresa 1…
+                new KeyValuePair<int, decimal>(930000, 35M)   // …y la espejo
+            });
+
+            Assert.AreEqual(0M, totales[931624]);
+            Assert.AreEqual(75M, totales[930000]);
+            Assert.AreEqual(0, ClasificadorSaldoAFavor.TotalesPorPedido(null).Count);
+        }
+
+        #endregion
+
         [TestMethod]
         public void PedidoPicking_SaldoAFavor_LosQueNoSonPrepago_NoCambian()
         {
