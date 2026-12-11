@@ -217,7 +217,8 @@ transversal. Esta capa **SOLO REGISTRA**: no cambia ninguna respuesta ni ningún
   una transacción `SqlTransaction` propia confirmada fuera de EF se queda «sin confirmar» (no cuenta: falso negativo, nunca falso positivo); lo que
   haga una tarea suelta después de cerrarse la petición no cuenta; una acción que escribe y devuelve 4xx a propósito saldrá hasta que lleve el atributo.
 - **Arreglos puntuales del estudio**: `UbicacionService.PersistirMontarKit` ya no se traga el error en `Console.WriteLine`: ELMAH «[Montar kit] …»
-  (sigue devolviendo 0). `GestorFacturacionRutas` (catch de nota de entrega, albarán y traspaso por pedido) NO se ha tocado: la nota ya olvida lo suyo
+  (sigue devolviendo 0; desde el 11/12/26 va por el núcleo de la capa 2 y la entrada es «[Todo o nada] Montar kit deshecho: traspaso N: …»).
+  `GestorFacturacionRutas` (catch de nota de entrega, albarán y traspaso por pedido) NO se ha tocado: la nota ya olvida lo suyo
   desde b0fa3bee, y en albarán/traspaso `LimpiarContextoDespuesDeError` tiraría el ExtractoRuta del albarán ya creado (al reintentar se reutiliza el
   albarán y no se vuelve a insertar). Lo apuntará el detector si pasa.
 - **Capas siguientes (aprobadas por Carlos)**: capa 3, vigilante nocturno de invariantes (sección siguiente); capa 2, núcleo «todo o nada».
@@ -251,6 +252,7 @@ antes de pasar a Avisos.
 | `pedido-sin-lineas` | Pedidos | 10/12/26 | CabPedidoVta sin LinPedidoVta ni Prepagos, tocada hace más de 2 h |
 | `prepagos-huerfanos` | Cobros | 01/11/26 | REUTILIZA `ConsultaPrepagosHuerfanos` (no SQL propio, no se duplica); el aviso sigue siendo el del job de las 7:20 |
 | `pedido-vacio-con-cobro` | Pedidos | 01/09/26 | CabPedidoVta sin LinPedidoVta, tocada hace más de 2 h, con alguna fila en Prepagos (Empresa, Pedido) sin Factura o un enlace de PagosTPV (EmpresaPedido, Pedido) con Estado «Autorizado»; el detalle da los importes y el NumeroOrden. Novedad 1658 (11/12/26) |
+| `rectificativa-pendiente-sin-vincular` | Facturas | 01/12/26 | RectificativaPendiente cuya línea de LinPedidoVta ya está facturada (estado 4, factura desde el arranque, 30 min de margen): `VincularRectificativaPendiente` no pasó la vinculación o no borró la pendiente (el detalle dice cuál). Las copias facturan en NV y `rectificativa-sin-vinculacion` (RV/RC) no las ve. Capa 2, 11/12/26; `InvariantesLocalDbTests` la ejecuta contra LocalDB |
 | `extracto-tienda-con-pendiente` | Cobros | 13/11/26 | ExtractoCliente del cliente genérico de la tienda online (`Constantes.ClientesEspeciales.TIENDA_ONLINE`, 31517) con ImportePdte ≠ 0 y `[Fecha Modificación]` de hace más de un día; arranca con #860. Novedad 1659 (11/12/26): ver «El céntimo del prepago» en facturacion-contabilidad.md |
 
 ### Invariante «pedido-vacio-con-cobro» (novedad 1658, 11/12/26)
@@ -290,7 +292,7 @@ antes de pasar a Avisos.
 
 ## Red de seguridad contra datos a medias, capa 2: núcleo «todo o nada» y trinquete (incidencia 1629, 10/12/26)
 
-Hecho: el NÚCLEO y el TRINQUETE. PENDIENTE: migrar los caminos (ninguno lo usa todavía; no cambia el comportamiento de nada que exista).
+Hecho: el NÚCLEO y el TRINQUETE; desde el 11/12/26, los cinco primeros caminos (tabla «camino → estado» más abajo). El resto, PENDIENTE.
 
 - **Núcleo** `UnidadDeTrabajo` (`Infraestructure/UnidadDeTrabajo.cs`): `await UnidadDeTrabajo.TodoONadaAsync(db, "Entregar la nota 931675", async u => { … },
   postcondicion: async () => motivo o null)` (también con resultado `TodoONadaAsync<T>` y síncronas `TodoONada` / `TodoONada<T>`). Sobre cualquier
@@ -316,13 +318,35 @@ Hecho: el NÚCLEO y el TRINQUETE. PENDIENTE: migrar los caminos (ninguno lo usa 
   devuelve `BadRequest(ex.Message)` / `BadRequest(ex.InnerException….Message)` / `Content(HttpStatusCode.BadRequest, ex.Message)`. Un fichero NUEVO
   → falla diciendo qué usar (`UnidadDeTrabajo.TodoONadaAsync`; un 400 de usted desde una regla o ELMAH + 500/503). Uno de la lista que ya no lo
   haga → falla pidiendo quitarlo de la lista.
-- **Migración de caminos (PENDIENTE, priorizada por el estudio de Carlos)**: (1) notas de entrega — YA hecho a su manera en b0fa3bee
+- **Migración de caminos (EN MARCHA, priorizada por el estudio de Carlos)**: (1) notas de entrega — YA hecho a su manera en b0fa3bee
   (`IBdNotaEntrega`); (2) Facturar rutas y su `ExtractoRuta` (`GestorFacturacionRutas`); (3) rectificativas y sus vinculaciones
   (`GestorCopiaPedidos.GuardarVinculacionesRectificativa`, hoy un SaveChanges aparte tras facturar); (4) datos fiscales de la factura
   (`ServicioFacturas.PersistirDatosFiscalesFactura`, otro SaveChanges tras `prdCrearFacturaVta`); (5) paradas del reparto que abren su propia
   transacción (`Infraestructure/Agencias/RepartoPropio/`). **Decisión de Carlos**: la facturación que encadena varios procedimientos NO va en una
   transacción única: va por PASOS REANUDABLES (cada paso idempotente y que se pueda retomar) + el vigilante de la capa 3, que avisa de lo que se
   quede a medias. Al migrar un fichero: quitarlo de la lista del trinquete.
+- **Camino → estado** (inventario del 11/12/26; A = una sola unidad sin procedimientos que confirmen o deshagan por su cuenta, o con su cuerpo
+  en `Scripts/`; B = migrable con cuidado; C = no cabe en una transacción: pasos reanudables + vigilante). Ninguno se ha ensayado contra la BD
+  real: tras publicar, una vez cada uno a mano y mirar «[Todo o nada]» en ELMAH.
+
+| Camino | Fichero (en `Infraestructure/`) | Clase | Estado |
+|---|---|---|---|
+| Entrega por defecto del cliente | `Clientes/ContactoDefectoCliente.cs` | A | MIGRADO (f375c53d); postcondición: ninguna principal sin el contacto nuevo |
+| Dirección de facturación y copiar el NIF | `Clientes/DireccionFacturacionCliente.cs` | A | MIGRADO (7e539287); la postcondición sale como el 409 CLIENTE_CAMBIADO |
+| Copiar los datos del principal (NestoAPI#438) | `ServicioGestorClientes.cs` | A | MIGRADO (d2e622e0); los dos SaveChanges en una |
+| Crear y contabilizar un diario con su contexto | `ExtractosProducto/ServicioExtractoProducto.cs` | B: prdExtrProducto hace su ROLLBACK y llama a procedimientos que no están en el repo | MIGRADO (9a8dc26b); hoy sin llamadas en la API |
+| Montar kit | `Kits/UbicacionService.cs` | B: lo mismo | MIGRADO (c5bc8a12); el número de traspaso se reserva dentro y no se consume al deshacer |
+| Modificar la ficha del cliente y el alta sencilla | `GestorClientes.cs` | B: dos SaveChanges sin transacción con Odoo y correo en medio; sigue en la lista por el alta con dirección | NO |
+| Almacenes ficticios, productos incompletos | `RepositorioAlmacenesFicticiosSql`, `RepositorioProductosIncompletosSql` | B: lanzan sus 409 de negocio dentro (el núcleo los apuntaría en ELMAH) | NO |
+| Diferencias, preparación y cierre de reposiciones, salidas, recepción de compras, baja de stock de la nota | `Reposiciones/`, `PreparacionAlmacen/`, `NotasEntrega/` | B: ya transaccionales, con prdExtrProducto | NO |
+| Traspaso a la empresa espejo | `Traspasos/ServicioTraspasoEmpresa.cs` | C: prdCopiarProducto hace COMMIT dentro | NO |
+| Facturar rutas (albarán, ExtractoRuta, traspaso, factura, PDF) | `Facturas/GestorFacturacionRutas.cs` | C | NO |
+| Crear factura (prdCrearFacturaVta, datos fiscales, vinculaciones, Verifactu, correos, cheques) | `Facturas/ServicioFacturas.cs` | C | NO; vigilado por `factura-sin-datos-fiscales` y `rectificativa-pendiente-sin-vincular` |
+| Rectificativas (albarán + factura + vinculaciones + datos fiscales + Verifactu) | `Rectificativas/GestorCopiaPedidos.cs` | C | NO; vigilado por `rectificativa-sin-vinculacion` |
+
+  Pruebas de los migrados: `CaminosTodoONadaLocalDbTests` (LocalDB con el NVEntities de verdad; tablas creadas desde el SSDL del EDMX por
+  `EsquemaDesdeSsdl`, fallos provocados por disparadores de prueba con la tabla `FallosProvocados` y un doble de prdExtrProducto que al fallar
+  hace RAISERROR + ROLLBACK + RETURN −1 como el de verdad) y `ReglasPostcondicionCaminosTests` (las postcondiciones puras).
 - Tests: `UnidadDeTrabajoTests` (sin BD: argumentos, mensajes, efectos que fallan) y `UnidadDeTrabajoLocalDbTests` (LocalDB, el arnés de
   `EscriturasAMediasLocalDbTests` en un AppDomain aparte: confirma y después los efectos; error a mitad → deshace, registra y relanza la original;
   postcondición dentro; procedimiento que hace ROLLBACK; ROLLBACK sin lanzar en el lote → `TransaccionPerdidaException`; detach; unida a una de
