@@ -63,6 +63,32 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
         /// <summary>Novedad 1658 (Carlos 11/12/26): «pedido-vacio-con-cobro» mira desde septiembre (casos 926042, 927599, 927600 y 931624).</summary>
         public static readonly DateTime DESDE_PEDIDO_VACIO_CON_COBRO = new DateTime(2026, 9, 1);
 
+        /// <summary>Pago de un efecto liquidado (Carlos 11/12/26): desde que existen los cobros reservados.</summary>
+        public static readonly DateTime DESDE_COBROS_RESERVADOS = new DateTime(2026, 12, 11);
+
+        /// <summary>Reserva viva cuyo apunte de cobro ya no tiene pendiente (o no existe).</summary>
+        internal const string SQL_COBRO_RESERVADO_SIN_PENDIENTE = @"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       CAST(cr.Id AS varchar(20)) AS Referencia,
+       'Reserva ' + CAST(cr.Id AS varchar(20)) + ' (' + cr.Estado + ') del cliente ' + RTRIM(cr.Cliente) + ', ' + RTRIM(cr.Documento) + '/' + RTRIM(cr.Efecto) +
+       ', cobro ' + CAST(cr.NumOrdenCobro AS varchar(20)) + ' de ' + CONVERT(varchar(30), cr.ImporteCobro) + ' €' +
+       CASE WHEN e.[Nº Orden] IS NULL THEN ' que ya no existe' ELSE ' sin nada pendiente' END AS Detalle
+FROM dbo.CobrosReservados cr WITH (NOLOCK)
+LEFT JOIN dbo.ExtractoCliente e WITH (NOLOCK) ON e.Empresa = cr.Empresa AND e.[Nº Orden] = cr.NumOrdenCobro
+WHERE cr.Fecha >= @Desde AND cr.Estado IN ('Reservado', 'Avisado') AND ISNULL(e.ImportePdte, 0) = 0
+ORDER BY cr.Id";
+
+        /// <summary>Impagado (tipo 4, no de gastos) pendiente desde hace más de un día con una reserva viva de su recibo.</summary>
+        internal const string SQL_IMPAGADO_CON_RESERVA = @"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(i.Empresa) + '|' + CAST(i.[Nº Orden] AS varchar(20)) AS Referencia,
+       'Impagado ' + CAST(i.[Nº Orden] AS varchar(20)) + ' del cliente ' + RTRIM(cr.Cliente) + ', ' + RTRIM(cr.Documento) + '/' + RTRIM(cr.Efecto) +
+       ', ' + CONVERT(varchar(30), i.ImportePdte) + ' € pendientes desde el ' + CONVERT(varchar(16), i.[Fecha Modificación], 120) +
+       ', con la reserva ' + CAST(cr.Id AS varchar(20)) + ' (' + cr.Estado + ') del cobro ' + CAST(cr.NumOrdenCobro AS varchar(20)) AS Detalle
+FROM dbo.CobrosReservados cr WITH (NOLOCK)
+INNER JOIN dbo.ExtractoCliente i WITH (NOLOCK) ON i.Empresa = cr.Empresa AND i.[Número] = cr.Cliente AND i.[Nº Documento] = cr.Documento
+    AND ISNULL(i.Efecto, '') = cr.Efecto AND i.TipoApunte = '4' AND i.ImportePdte > 0 AND i.Concepto NOT LIKE 'Gastos Impagado %'
+WHERE cr.Fecha >= @Desde AND cr.Estado IN ('Reservado', 'Avisado') AND i.[Fecha Modificación] < DATEADD(day, -1, @Ahora)
+ORDER BY i.[Fecha Modificación]";
+
         /// <summary>
         /// Diarios de producto que escribe la API y contabiliza EN EL ACTO con prdExtrProducto (lista BLANCA): una fila suya en
         /// PreExtrProducto más de 15 minutos después es un dato a medias. Los que se dejan pendientes a propósito (General, PendRepo,
@@ -348,8 +374,50 @@ ORDER BY c.[Fecha Modificación]",
                     Medir = MedirPrepagosHuerfanos,
                     QueHacer = "Los avisa a Administración el job «prepagos-huerfanos» (L-V 7:20), cada uno una sola vez; aquí solo se cuentan. " +
                         "Qué hacer con cada caso, en el correo de ese aviso o en GET api/Prepagos/Huerfanos."
+                },
+                new Invariante
+                {
+                    Clave = "cobro-reservado-sin-pendiente",
+                    Nombre = "Cobros reservados a un efecto (reserva viva) cuyo apunte ya no tiene nada pendiente",
+                    Area = AreasInvariante.COBROS,
+                    Desde = DESDE_COBROS_RESERVADOS,
+                    Medir = (ahora, tope) => MedirCobrosReservados(SQL_COBRO_RESERVADO_SIN_PENDIENTE, ahora, tope),
+                    QueHacer = "Alguien ha liquidado a mano el cobro reservado (o se ha borrado el apunte) y la reserva sigue viva: el picking lo " +
+                        "sigue tratando como reservado. Mire con qué se liquidó y libere la reserva (POST api/Cobros/Reservados/{id}/Liberar)."
+                },
+                new Invariante
+                {
+                    Clave = "impagado-con-reserva-sin-liquidar",
+                    Nombre = "Impagados pendientes de más de un día con un cobro reservado vivo de su recibo",
+                    Area = AreasInvariante.COBROS,
+                    Desde = DESDE_COBROS_RESERVADOS,
+                    Medir = (ahora, tope) => MedirCobrosReservados(SQL_IMPAGADO_CON_RESERVA, ahora, tope),
+                    QueHacer = "El banco devolvió el recibo y el cobro reservado no se ha liquidado con él (el job «cobros-reservados» de las 8:40 " +
+                        "y el de tras el fichero de impagados lo hacen solos). Mire en ELMAH «[Cobros reservados]» por qué falló y pruebe " +
+                        "POST api/Cobros/Reservados/Liquidar?ensayo=true."
                 }
             };
+        }
+
+        /// <summary>
+        /// Las de los cobros reservados: sin dbo.CobrosReservados (Scripts/CobrosReservados.sql sin lanzar) no hay nada que medir y dan 0
+        /// filas, no «no se pudo medir». Misma forma que las de SQL (Total, Referencia, Detalle; @Desde, @Ahora, @Tope).
+        /// </summary>
+        internal static List<FilaInvariante> MedirCobrosReservados(string sql, DateTime ahora, int tope)
+        {
+            using (var db = new NVEntities())
+            {
+                db.Database.CommandTimeout = EjecutorInvariantesSql.TIEMPO_ESPERA;
+                bool hayTabla = db.Database.SqlQuery<bool>(Cobros.EfectosLiquidados.RepositorioEfectosLiquidadosSql.SQL_EXISTE_TABLA).FirstOrDefault();
+                if (!hayTabla)
+                {
+                    return new List<FilaInvariante>();
+                }
+                return db.Database.SqlQuery<FilaInvariante>(sql,
+                    new System.Data.SqlClient.SqlParameter("@Tope", tope),
+                    new System.Data.SqlClient.SqlParameter("@Desde", DESDE_COBROS_RESERVADOS),
+                    new System.Data.SqlClient.SqlParameter("@Ahora", ahora)).ToList();
+            }
         }
 
         /// <summary>Reutiliza la consulta del vigilante que ya existe (no la duplica).</summary>

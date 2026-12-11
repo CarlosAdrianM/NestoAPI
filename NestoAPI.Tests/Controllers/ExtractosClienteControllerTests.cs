@@ -198,6 +198,49 @@ namespace NestoAPI.Tests.Controllers
             CollectionAssert.AreEquivalent(new[] { "26815", "8244" }, controller.GetExtractosCliente("26815", incluirEquivalentes: true).Select(e => e.cliente).ToList());
         }
 
+        // ----- Pago de un efecto liquidado, A5 (Carlos 11/12/26): reservadoA -----
+
+        [TestMethod]
+        public void GetExtractosCliente_Pendiente_CobroReservadoVivo_LlevaReservadoA_YLosDemasNo()
+        {
+            ExtractoCliente cobro = Crear("1", "39346", "3", new DateTime(2026, 12, 3));
+            cobro.Nº_Orden = 900;
+            cobro.Nº_Documento = "NV2619417";
+            cobro.ImportePdte = -124m;
+            ExtractoCliente aCuenta = Crear("1", "39346", "3", new DateTime(2026, 12, 4));
+            aCuenta.Nº_Orden = 901;
+            aCuenta.Nº_Documento = "A CUENTA";
+            aCuenta.ImportePdte = -50m;
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente> { cobro, aCuenta }.AsQueryable());
+            List<string> leidos = null;
+            controller.LeerCobrosReservados = clientes =>
+            {
+                leidos = clientes.ToList();
+                return new List<NestoAPI.Models.Picking.CobroReservadoSaldo>
+                {
+                    new NestoAPI.Models.Picking.CobroReservadoSaldo { Empresa = "1", Cliente = "39346", NumOrdenCobro = 900, Documento = "NV2619417", Referencia = "NV2619417/1" }
+                };
+            };
+
+            List<ExtractoClienteDTO> resultado = controller.GetExtractosCliente("39346").ToList();
+
+            CollectionAssert.AreEqual(new[] { "39346" }, leidos, "Una lectura para los clientes del extracto");
+            Assert.AreEqual("NV2619417/1", resultado.Single(e => e.id == 900).reservadoA);
+            Assert.IsNull(resultado.Single(e => e.id == 901).reservadoA);
+        }
+
+        [TestMethod]
+        public void GetExtractosCliente_Pendiente_SinSaldosAFavor_NiSeMiranLasReservas()
+        {
+            ExtractoCliente factura = Crear("1", "39346", "1", new DateTime(2026, 12, 3));
+            factura.ImportePdte = 10m;
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente> { factura }.AsQueryable());
+            bool leido = false;
+            controller.LeerCobrosReservados = c => { leido = true; return new List<NestoAPI.Models.Picking.CobroReservadoSaldo>(); };
+            Assert.AreEqual(1, controller.GetExtractosCliente("39346").Count());
+            Assert.IsFalse(leido);
+        }
+
         // ----- DeudaVencida (Nesto#340, 1C.8 slice 2) -----
 
         [TestMethod]

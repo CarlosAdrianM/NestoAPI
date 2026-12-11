@@ -1070,3 +1070,25 @@ el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservad
 - Las dos, solo Administración, Dirección e Informática (403 de usted).
 - Tests: `CobrosReservadosAvisoTests` (qué se avisa, una vez, sin correo no se marca, festivo y sin tabla, liquida antes, cron, liberar en
   ensayo y de verdad, 409 y 404, estados, permisos).
+
+### Corte A5: el cobro reservado no es saldo libre (picking y extracto) y dos invariantes (11/12/26)
+
+- `LectorCobrosReservadosSaldo.Leer(db, clientes)`: las reservas VIVAS de esos clientes en UNA consulta (un parámetro por cliente: la BD no
+  tiene STRING_SPLIT); sin la tabla, un conjunto vacío (rama `IF OBJECT_ID … IS NULL`), y si falla, ninguna y ELMAH «[Cobros reservados]».
+- Picking (`RellenadorPrepagosService.ExtractosPendientes`): si hay saldos a favor, lee las reservas del cliente y
+  `ClasificadorSaldoAFavor.Clasificar(…, cobrosReservados)` marca el apunte del cobro como reservado ENTERO a su efecto (`FacturaReservada`
+  y `reservadoA` = «NV2619417/1»): no cubre pedidos ni cuenta como libre, aunque su concepto nombre un pedido. Liberada (o liquidada) la
+  reserva, ya no viene y el cobro vuelve a ser libre. El apunte se reconoce por Nº Orden + documento (+ empresa y cliente si los trae).
+- **GET `api/ExtractosCliente?cliente=`** (lo pendiente): campo nuevo y aditivo **`reservadoA`** (null si no) en los apuntes negativos con
+  reserva viva; una lectura para los clientes del extracto (también con `incluirEquivalentes`), solo si hay algún negativo.
+- Invariantes nuevas en `CatalogoInvariantes` (área Cobros, desde el 11/12/26, con `Medir`: sin la tabla dan 0 filas, no «no se pudo
+  medir»): `cobro-reservado-sin-pendiente` (reserva viva cuyo apunte de cobro ya no tiene pendiente o no existe: alguien lo liquidó a mano)
+  e `impagado-con-reserva-sin-liquidar` (impagado de un recibo con reserva viva, pendiente desde hace más de un día).
+- **Remesas (sin cambiar, para que decida Carlos)**: `SelectorEfectosCobrables.CandidatosSepa` marca `ClienteConNegativos` a todo cliente
+  con algún apunte de ImportePdte < 0 en la empresa, y un cobro reservado lo es (−importe) hasta que llega el impagado. Efectos:
+  (1) `CrearRemesaService` rechaza la remesa con esos clientes salvo `aceptarClientesConNegativos` («Estos clientes tienen movimientos
+  negativos pendientes de revisar…»); (2) `GatingRetornoFacturas.MotivoRetencion` recibe ese mismo indicador. Es razonable que se revise a
+  mano (el cliente tiene dinero nuestro reservado a un recibo), pero si molesta, el arreglo sería excluir de `clientesConNegativos` los
+  apuntes con reserva viva (una lectura más con `LectorCobrosReservadosSaldo`).
+- Tests: `CobrosReservadosSaldoTests` (reserva viva entera de su efecto aunque nombre un pedido, liberada libre, sin reservas como antes,
+  reconocer el apunte, la consulta, las dos invariantes) y dos en `ExtractosClienteControllerTests` (reservadoA, y sin negativos ni se mira).

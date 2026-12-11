@@ -67,7 +67,11 @@ namespace NestoAPI.Models.Picking
             List<string> facturas = referencias.Count == 0 ? new List<string>()
                 : db.CabsFacturasVtas.Where(f => f.Nº_Cliente == cliente && referencias.Contains(f.Número))
                     .Select(f => f.Número).Distinct().ToList();
-            ClasificadorSaldoAFavor.Clasificar(extractos, ClasificadorSaldoAFavor.TotalesPorPedido(filas), facturas);
+            // Pago de un efecto liquidado, A5 (Carlos 11/12/26): los cobros reservados vivos del cliente, en UNA consulta (sin la tabla, ninguno)
+            List<CobroReservadoSaldo> reservados = ClasificadorSaldoAFavor.SaldosAFavor(extractos).Any()
+                ? Infraestructure.Cobros.EfectosLiquidados.LectorCobrosReservadosSaldo.Leer(db, new[] { cliente })
+                : new List<CobroReservadoSaldo>();
+            ClasificadorSaldoAFavor.Clasificar(extractos, ClasificadorSaldoAFavor.TotalesPorPedido(filas), facturas, reservados);
         }
 
         /// <summary>

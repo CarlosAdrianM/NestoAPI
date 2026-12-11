@@ -297,6 +297,9 @@ namespace NestoAPI.Models
         public decimal ImporteReservado { get; set; }
         /// <summary>Novedad 1658: el total de las líneas de <see cref="PedidoReservado"/> (el tope), para explicarlo en la traza.</summary>
         public decimal? TotalPedidoReservado { get; set; }
+        /// <summary>Pago de un efecto liquidado (Carlos 11/12/26): este cobro está reservado (dbo.CobrosReservados, reserva viva) al efecto
+        /// «NV2619417/1»: no es saldo libre ni cubre pedidos. Null si no. Lo rellenan el picking y GET api/ExtractosCliente?cliente=.</summary>
+        public string reservadoA { get; set; }
     }
     public class FormaPagoDTO
     {

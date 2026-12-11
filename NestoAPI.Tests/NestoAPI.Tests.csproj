@@ -258,6 +258,7 @@
     <Compile Include="Infraestructure\Cobros\EfectosLiquidadosCobroTests.cs" />
     <Compile Include="Infraestructure\Cobros\CobrosReservadosLiquidarTests.cs" />
     <Compile Include="Infraestructure\Cobros\CobrosReservadosAvisoTests.cs" />
+    <Compile Include="Infraestructure\Cobros\CobrosReservadosSaldoTests.cs" />
     <Compile Include="Infraestructure\ArquitecturaTransaccionesTests.cs" />
     <Compile Include="Infraestructure\UnidadDeTrabajoTests.cs" />
     <Compile Include="Infraestructure\UnidadDeTrabajoLocalDbTests.cs" />

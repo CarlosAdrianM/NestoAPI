@@ -3,6 +3,7 @@ using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Domiciliaciones;
 using NestoAPI.Models;
 using NestoAPI.Models.Domiciliaciones;
+using NestoAPI.Models.Picking;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -177,6 +178,29 @@ namespace NestoAPI.Controllers
             return db.ExtractosCliente.Where(e => clientes.Contains(e.Número));
         }
 
+        /// <summary>
+        /// Pago de un efecto liquidado, A5 (Carlos 11/12/26): «reservadoA» en los cobros reservados vivos a un efecto (una consulta para los
+        /// clientes del extracto; sin la tabla o si falla, nada). Aditivo.
+        /// </summary>
+        internal Func<IEnumerable<string>, List<CobroReservadoSaldo>> LeerCobrosReservados { get; set; }
+
+        private void MarcarCobrosReservados(List<ExtractoClienteDTO> extracto)
+        {
+            List<ExtractoClienteDTO> negativos = extracto.Where(e => e.importePendiente < 0).ToList();
+            if (!negativos.Any())
+            {
+                return;
+            }
+            IEnumerable<string> clientes = negativos.Select(e => e.cliente).Distinct();
+            List<CobroReservadoSaldo> reservados = LeerCobrosReservados != null
+                ? LeerCobrosReservados(clientes)
+                : Infraestructure.Cobros.EfectosLiquidados.LectorCobrosReservadosSaldo.Leer(db, clientes);
+            foreach (ExtractoClienteDTO e in negativos)
+            {
+                e.reservadoA = reservados.FirstOrDefault(r => r.EsEste(e))?.Referencia;
+            }
+        }
+
         // GET: api/ExtractosCliente
         // Carlos 27/11/26 (NestoAPI#876): incluirEquivalentes opcional, false por defecto (Nesto, NestoApp y TNV no cambian): con true,
         // también lo pendiente de sus fichas equivalentes; cada movimiento dice de qué ficha es en «cliente».
@@ -210,6 +234,7 @@ namespace NestoAPI.Controllers
                     // NestoAPI#492: una subconsulta correlacionada, sin N+1.
                     tieneFactura = db.CabsFacturasVtas.Any(f => f.Empresa == extractoEncontrado.Empresa && f.Número == extractoEncontrado.Nº_Documento)
                 }).ToList();
+            MarcarCobrosReservados(extracto);
             return extracto.AsQueryable();
         }
 

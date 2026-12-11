@@ -43,7 +43,7 @@ namespace NestoAPI.Models.Picking
                 .ToList();
         }
 
-        private static IEnumerable<ExtractoClienteDTO> SaldosAFavor(IEnumerable<ExtractoClienteDTO> extractos)
+        internal static IEnumerable<ExtractoClienteDTO> SaldosAFavor(IEnumerable<ExtractoClienteDTO> extractos)
             => (extractos ?? Enumerable.Empty<ExtractoClienteDTO>()).Where(e => e != null && e.importePendiente < 0);
 
         /// <summary>Los números que podrían ser pedidos (de concepto y documento de los saldos a favor), para una sola consulta.</summary>
@@ -77,8 +77,10 @@ namespace NestoAPI.Models.Picking
         /// lo que sobra de cada apunte es saldo LIBRE. Un pedido sin líneas reserva 0: su pago es todo libre (caso 932837 / 931624).
         /// Los prepagos del pedido NO se restan del tope (límite conocido, para que quede simple).</para>
         /// </summary>
-        public static void Clasificar(IEnumerable<ExtractoClienteDTO> extractos, IDictionary<int, decimal> totalesPorPedido, ICollection<string> facturasDelCliente)
+        public static void Clasificar(IEnumerable<ExtractoClienteDTO> extractos, IDictionary<int, decimal> totalesPorPedido, ICollection<string> facturasDelCliente,
+            IEnumerable<CobroReservadoSaldo> cobrosReservados = null)
         {
+            List<CobroReservadoSaldo> reservados = (cobrosReservados ?? Enumerable.Empty<CobroReservadoSaldo>()).Where(r => r != null).ToList();
             var totales = totalesPorPedido ?? new Dictionary<int, decimal>();
             var facturas = new HashSet<string>((facturasDelCliente ?? new List<string>())
                 .Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim().ToUpperInvariant()));
@@ -89,6 +91,16 @@ namespace NestoAPI.Models.Picking
                 extracto.FacturaReservada = null;
                 extracto.ImporteReservado = 0;
                 extracto.TotalPedidoReservado = null;
+                extracto.reservadoA = null;
+                // Pago de un efecto liquidado (Carlos 11/12/26): el cobro reservado a un efecto es entero de ese efecto (como una factura):
+                // ni cubre pedidos ni es libre. Liberado ya no viene aquí: vuelve a ser libre.
+                CobroReservadoSaldo reservado = reservados.FirstOrDefault(r => r.EsEste(extracto));
+                if (reservado != null)
+                {
+                    extracto.FacturaReservada = reservado.Referencia;
+                    extracto.reservadoA = reservado.Referencia;
+                    continue;
+                }
                 int? pedido = Numeros(extracto.concepto).Concat(Numeros(extracto.documento))
                     .Where(totales.ContainsKey).Select(n => (int?)n).FirstOrDefault();
                 if (pedido.HasValue)
@@ -159,5 +171,23 @@ namespace NestoAPI.Models.Picking
         /// <summary>El saldo a favor libre (sin documento del cliente o lo que sobra del tope de su pedido; positivo).</summary>
         public static decimal Libre(IEnumerable<ExtractoClienteDTO> extractos)
             => SaldosAFavor(extractos).Sum(ParteLibre);
+    }
+
+    /// <summary>Un cobro reservado vivo (dbo.CobrosReservados) del cliente: el apunte de pago y el efecto al que está reservado.</summary>
+    public class CobroReservadoSaldo
+    {
+        public string Empresa { get; set; }
+        public string Cliente { get; set; }
+        public int NumOrdenCobro { get; set; }
+        public string Documento { get; set; }
+        /// <summary>«NV2619417/1».</summary>
+        public string Referencia { get; set; }
+
+        /// <summary>El apunte es este cobro: mismo Nº Orden y documento (y empresa y cliente si el apunte los trae).</summary>
+        public bool EsEste(ExtractoClienteDTO e)
+            => e != null && e.id == NumOrdenCobro
+                && string.Equals(e.documento?.Trim(), Documento?.Trim(), System.StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrWhiteSpace(e.empresa) || string.Equals(e.empresa.Trim(), Empresa?.Trim(), System.StringComparison.OrdinalIgnoreCase))
+                && (string.IsNullOrWhiteSpace(e.cliente) || string.Equals(e.cliente.Trim(), Cliente?.Trim(), System.StringComparison.OrdinalIgnoreCase));
     }
 }
