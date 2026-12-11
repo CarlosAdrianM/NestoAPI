@@ -48,6 +48,13 @@ namespace NestoAPI.Controllers
         public Task<IHttpActionResult> PostEfectoLiquidado([FromBody] CobroEfectoLiquidadoDTO peticion)
             => Ejecutar(async s => Ok(await s.Cobrar(peticion, User).ConfigureAwait(false)));
 
+        // POST api/Cobros/Reservados/Liquidar?ensayo=true (por defecto, ensayo)
+        [HttpPost]
+        [Route("api/Cobros/Reservados/Liquidar")]
+        [ResponseType(typeof(ResultadoLiquidarReservasDTO))]
+        public Task<IHttpActionResult> PostLiquidarReservados(bool ensayo = true)
+            => Ejecutar(async s => Ok(await s.LiquidarReservas(ensayo, User.Identity.Name).ConfigureAwait(false)), soloReservas: true);
+
         /// <summary>Permisos, el servicio (con su contexto) y el 503 sin tabla sin llenar ELMAH. Los demás errores, al filtro global.</summary>
         internal async Task<IHttpActionResult> Ejecutar(Func<ServicioCobroEfectoLiquidado, Task<IHttpActionResult>> accion, bool soloReservas = false)
         {

@@ -1036,3 +1036,21 @@ el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservad
   de pago y tipo del efecto, importe, forma de cobro y usuario (para ver qué casos hay). No se «adoptan» cobros a cuenta ya hechos.
 - Tests: `EfectosLiquidadosCobroTests` (apuntes que cuadran y conceptos ≤ 50, ensayo, de verdad, tarjeta y diarios de tienda y
   Administración, cuenta no de tesorería, idempotencia y clave a la vez, cada 409, ELMAH de la de por defecto).
+
+### Corte A3: liquidar el cobro reservado cuando llega la devolución (11/12/26)
+
+- `ServicioLiquidarCobrosReservados`: por cada reserva viva de un recibo girado (`Estrategia = ReciboGirado`) con su impagado pendiente
+  (tipo 4 del mismo cliente, documento y efecto, sin «Gastos Impagado …») liquida, con `ServicioLiquidarEfectos` (el único call site de
+  prdLiquidar), el cobro contra el impagado y, si queda cobro, contra los «Gastos Impagado …» de ese documento y efecto. Cada reserva en
+  su propia `UnidadDeTrabajo.TodoONadaAsync`; un fallo deja esa reserva como estaba, va a ELMAH «[Cobros reservados]» y sigue con las demás.
+- Estado (LA regla pura `ReglaLiquidacionReserva`): `Liquidado` si cobro, impagado y gastos quedan a 0; si sobra cobro o faltan gastos,
+  `LiquidadoEnParte` (lo que queda lo resuelve Administración; el sobrante es saldo libre). Se apuntan `NumOrdenImpagado`,
+  `NumOrdenGastos`, `FechaResolucion` y una línea más en `Detalle`.
+- Cuándo: por Hangfire justo después de contabilizar el fichero de impagados (`RemesasService.ContabilizarImpagadosAsync` encola
+  `ServicioLiquidarCobrosReservados.EjecutarJob`; sin la tabla no hace nada; encolar nunca tumba la contabilización), en el job diario de A4
+  y a mano: **POST `api/Cobros/Reservados/Liquidar?ensayo=true`** (ensayo por defecto; Administración, Dirección e Informática) →
+  `ResultadoLiquidarReservasDTO` { `Ensayo`, `Reservas[]` (ReservaId, Cliente, Documento, Efecto, NumOrdenCobro, NumOrdenImpagado,
+  NumOrdenGastos, PendienteCobro/Impagado/Gastos después, Estado, Error), `Mensaje` }.
+- Sin verificar contra la BD: que los «Gastos Impagado …» de prdContabilizarImpagadosSepa lleven el mismo Nº Documento y Efecto que el
+  recibo (si no, la reserva queda `LiquidadoEnParte` con los gastos pendientes y se ve en el ensayo).
+- Tests: `CobrosReservadosLiquidarTests` (exacto, sobra, faltan gastos, sin gastos, ensayo, un fallo no para las demás, permisos).

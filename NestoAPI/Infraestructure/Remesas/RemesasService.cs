@@ -254,6 +254,16 @@ namespace NestoAPI.Infraestructure.Remesas
                         })
                     .ConfigureAwait(false)).ConfigureAwait(false);
             }
+            // Pago de un efecto liquidado, A3 (Carlos 11/12/26): los impagados que acaban de entrar pueden ser de recibos con un cobro
+            // reservado: se liquidan por Hangfire (sin la tabla, el job no hace nada). Encolar nunca tumba la contabilización.
+            try
+            {
+                _ = Hangfire.BackgroundJob.Enqueue(() => Cobros.EfectosLiquidados.ServicioLiquidarCobrosReservados.EjecutarJob());
+            }
+            catch (System.Exception ex)
+            {
+                ElmahHelper.Log(new System.Exception($"{Cobros.EfectosLiquidados.ServicioLiquidarCobrosReservados.PREFIJO} No se ha podido encolar la liquidación tras los impagados: {ex.Message}", ex));
+            }
         }
 
         // Nesto#340 Fase 1C.14 slice 8: datos para las tareas de Planner de un asiento de
