@@ -75,6 +75,19 @@ namespace NestoAPI.Infraestructure.Clientes
             return null;
         }
 
+        /// <summary>
+        /// Incidencia 1629 (capa 2): la postcondición de guardar. <paramref name="fichasSinElNuevo"/> son las principales que, leídas dentro de
+        /// la transacción después de escribir, no llevan el contacto nuevo. Null si están todas bien; si no, el motivo (de usted). Pura.
+        /// </summary>
+        public static string MotivoNoQuedoEscrito(IEnumerable<string> fichasSinElNuevo, string contactoNuevo)
+        {
+            List<string> mal = (fichasSinElNuevo ?? Enumerable.Empty<string>()).Where(c => c != null).Select(c => c.Trim()).Distinct().ToList();
+            return mal.Any()
+                ? $"la entrega por defecto no ha quedado en el contacto {contactoNuevo?.Trim()} en {(mal.Count == 1 ? "la ficha" : "las fichas")} " +
+                  $"{string.Join(", ", mal)}. Vuelva a intentarlo y, si se repite, avise a Informática."
+                : null;
+        }
+
         /// <summary>True si ya es la entrega por defecto en TODAS las principales activas (entonces no se escribe ni se deja rastro).</summary>
         public static bool YaEsLaDeEntrega(IEnumerable<FichaContactoDefecto> fichas, string contacto)
         {
@@ -127,19 +140,40 @@ namespace NestoAPI.Infraestructure.Clientes
             }
         }
 
+        /// <summary>Incidencia 1629 (capa 2): el contexto con el que se escribe. Los tests lo cambian por uno contra LocalDB.</summary>
+        internal Func<NVEntities> CrearContexto { get; set; } = () => new NVEntities();
+
+        // Lo que la ficha principal tiene que llevar después de escribir (las que ya no existan no cuentan: igual que antes).
+        internal const string SQL_COMPROBAR = @"
+            SELECT RTRIM(Contacto) FROM dbo.Clientes
+            WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND Contacto = @p2 AND ISNULL(RTRIM(ContactoDefecto), '') <> ISNULL(RTRIM(@p3), '')";
+
         public async Task Guardar(string empresa, string cliente, IEnumerable<string> contactosPrincipales, string contactoAnterior, string contactoNuevo, string usuario)
         {
             string quien = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
-            using (var db = new NVEntities())
-            using (var transaccion = db.Database.BeginTransaction())
+            List<string> principales = (contactosPrincipales ?? Enumerable.Empty<string>()).ToList();
+            using (NVEntities db = CrearContexto())
             {
-                foreach (string principal in contactosPrincipales)
+                // Incidencia 1629 (capa 2): por el núcleo «todo o nada» (antes, BeginTransaction): igual de atómico, y además deja en ELMAH lo
+                // deshecho y comprueba, dentro de la transacción, que lo escrito está (un disparador que lo cambiase no se confirma).
+                await UnidadDeTrabajo.TodoONadaAsync(db, $"Entrega por defecto del cliente {cliente?.Trim()}", async u =>
                 {
-                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_GUARDAR, empresa, cliente, principal, contactoNuevo, quien).ConfigureAwait(false);
-                }
-                _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, TABLA_MODIFICACIONES,
-                    TextoRastro(empresa, cliente, contactoAnterior), TextoRastro(empresa, cliente, contactoNuevo), quien).ConfigureAwait(false);
-                transaccion.Commit();
+                    foreach (string principal in principales)
+                    {
+                        _ = await db.Database.ExecuteSqlCommandAsync(SQL_GUARDAR, empresa, cliente, principal, contactoNuevo, quien).ConfigureAwait(false);
+                    }
+                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, TABLA_MODIFICACIONES,
+                        TextoRastro(empresa, cliente, contactoAnterior), TextoRastro(empresa, cliente, contactoNuevo), quien).ConfigureAwait(false);
+                }, postcondicion: async () =>
+                {
+                    var mal = new List<string>();
+                    foreach (string principal in principales)
+                    {
+                        mal.AddRange(await db.Database.SqlQuery<string>(SQL_COMPROBAR, empresa, cliente, principal, contactoNuevo ?? string.Empty)
+                            .ToListAsync().ConfigureAwait(false));
+                    }
+                    return ReglaContactoDefecto.MotivoNoQuedoEscrito(mal, contactoNuevo);
+                }).ConfigureAwait(false);
             }
         }
 

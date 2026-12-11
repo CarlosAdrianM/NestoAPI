@@ -1,0 +1,519 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NestoAPI.Infraestructure;
+using NestoAPI.Infraestructure.Clientes;
+using NestoAPI.Infraestructure.Contadores;
+using NestoAPI.Infraestructure.ExtractosProducto;
+using NestoAPI.Infraestructure.Kits;
+using NestoAPI.Infraestructure.PedidosVenta;
+using NestoAPI.Models;
+using NestoAPI.Models.Kits;
+using System;
+using System.Collections.Generic;
+using System.Data.Entity;
+using System.Data.Entity.Core.EntityClient;
+using System.Data.Entity.Core.Metadata.Edm;
+using System.Data.SqlClient;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Threading.Tasks;
+using System.Xml.Linq;
+
+namespace NestoAPI.Tests.Infraestructure
+{
+    /// <summary>
+    /// Incidencia 1629, capa 2 (11/12/26): los PRIMEROS caminos migrados al núcleo «todo o nada», contra un SQL Server DE VERDAD (LocalDB; sin
+    /// ella, Inconclusive) y con el NVEntities de verdad (el modelo del EDMX). Las tablas se crean a partir del SSDL del propio EDMX (mismas
+    /// columnas, tipos y nulos; sin claves ajenas ni disparadores de producción). Para provocar un fallo a mitad hay una tabla
+    /// <c>FallosProvocados</c>: con una fila, un disparador de prueba lanza un error (o deshace un cambio) en ese punto, y
+    /// <c>prdExtrProducto</c> es un doble que hace lo mismo que el de verdad al fallar (RAISERROR + su propio ROLLBACK + RETURN -1).
+    /// En cada camino: el camino feliz guarda lo mismo que antes, un fallo a mitad no deja NADA guardado y la postcondición deshace.
+    /// EF corre en un AppDomain aparte, como en <see cref="UnidadDeTrabajoLocalDbTests"/>.
+    /// </summary>
+    [TestClass]
+    public class CaminosTodoONadaLocalDbTests
+    {
+        private const string SERVIDOR = @"Data Source=(localdb)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=30";
+
+        /// <summary>Las tablas del EDMX que tocan los caminos migrados (nombre del EntitySet del SSDL).</summary>
+        internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
+            "DiariosProducto", "ContadoresGlobales" };
+
+        private static string baseDatos;
+        private static string motivoSinProbar;
+        private static AppDomain dominio;
+        private static EjecutorCaminosTodoONadaLocalDb ejecutor;
+
+        [ClassInitialize]
+        public static void CrearBase(TestContext contextoPrueba)
+        {
+            string proveedor = new[]
+            {
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "EntityFramework.SqlServer.dll"),
+                Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "NestoAPI", "bin", "EntityFramework.SqlServer.dll"))
+            }.FirstOrDefault(File.Exists);
+            if (proveedor == null)
+            {
+                motivoSinProbar = "No se encuentra EntityFramework.SqlServer.dll (hay que compilar NestoAPI antes).";
+                return;
+            }
+            try
+            {
+                baseDatos = "NestoApiTest_Caminos_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                Ejecutar("master", $"CREATE DATABASE [{baseDatos}]");
+                XDocument ssdl = EsquemaDesdeSsdl.Leer();
+                foreach (string tabla in TABLAS)
+                {
+                    Ejecutar(baseDatos, EsquemaDesdeSsdl.CrearTabla(ssdl, tabla));
+                }
+                foreach (string sql in ObjetosDePrueba())
+                {
+                    Ejecutar(baseDatos, sql);
+                }
+            }
+            catch (Exception ex)
+            {
+                motivoSinProbar = "Sin LocalDB ((localdb)\\MSSQLLocalDB) no se pueden probar los caminos contra SQL de verdad: " + ex.Message;
+                baseDatos = null;
+                return;
+            }
+            var setup = new AppDomainSetup
+            {
+                ApplicationBase = AppDomain.CurrentDomain.BaseDirectory,
+                ConfigurationFile = AppDomain.CurrentDomain.SetupInformation.ConfigurationFile
+            };
+            dominio = AppDomain.CreateDomain("CaminosTodoONadaLocalDb", null, setup);
+            ejecutor = (EjecutorCaminosTodoONadaLocalDb)dominio.CreateInstanceAndUnwrap(
+                typeof(EjecutorCaminosTodoONadaLocalDb).Assembly.FullName, typeof(EjecutorCaminosTodoONadaLocalDb).FullName);
+            ejecutor.Preparar(SERVIDOR + ";Initial Catalog=" + baseDatos, proveedor);
+        }
+
+        [ClassCleanup]
+        public static void BorrarBase()
+        {
+            if (dominio != null)
+            {
+                AppDomain.Unload(dominio);
+            }
+            if (baseDatos != null)
+            {
+                SqlConnection.ClearAllPools();
+                Ejecutar("master", $"ALTER DATABASE [{baseDatos}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{baseDatos}]");
+            }
+        }
+
+        /// <summary>Lo que no viene del EDMX: Almacenes (ControlUbicaciones está fuera), los fallos provocados y el doble de prdExtrProducto.</summary>
+        private static IEnumerable<string> ObjetosDePrueba()
+        {
+            yield return "CREATE TABLE dbo.Almacenes (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, ControlUbicaciones bit NOT NULL)";
+            yield return "CREATE TABLE dbo.FallosProvocados (Que nvarchar(100) NOT NULL)";
+            yield return @"CREATE TRIGGER dbo.trgPruebaModificaciones ON dbo.Modificaciones AFTER INSERT AS
+IF EXISTS (SELECT 1 FROM dbo.FallosProvocados WHERE Que = 'Modificaciones') RAISERROR('Fallo provocado al apuntar el rastro', 16, 1)";
+            // «Clientes»: el UPDATE falla. «Clientes revierte»: el UPDATE no falla pero lo deja como estaba (para la postcondición).
+            yield return @"CREATE TRIGGER dbo.trgPruebaClientes ON dbo.Clientes AFTER UPDATE AS
+BEGIN
+    IF EXISTS (SELECT 1 FROM dbo.FallosProvocados WHERE Que = 'Clientes') RAISERROR('Fallo provocado al guardar la ficha', 16, 1)
+    IF EXISTS (SELECT 1 FROM dbo.FallosProvocados WHERE Que = 'Clientes revierte')
+        UPDATE c SET ContactoDefecto = d.ContactoDefecto, ClientePrincipal = d.ClientePrincipal, [CIF/NIF] = d.[CIF/NIF]
+        FROM dbo.Clientes c INNER JOIN deleted d ON d.Empresa = c.Empresa AND d.[Nº Cliente] = c.[Nº Cliente] AND d.Contacto = c.Contacto
+END";
+            // El doble de prdExtrProducto: al fallar hace lo que el de verdad (RAISERROR, su ROLLBACK y RETURN -1); al ir bien, borra lo
+            // que contabiliza (estado >= 0). «sin borrar»: devuelve 1 sin contabilizar nada. «devuelve 0»: no lanza, pero devuelve 0.
+            yield return @"CREATE PROCEDURE dbo.prdExtrProducto @Empresa char(3), @Diario char(10), @Usuario varchar(30) = NULL AS
+BEGIN TRANSACTION
+IF EXISTS (SELECT 1 FROM dbo.FallosProvocados WHERE Que = 'prdExtrProducto')
+BEGIN
+    RAISERROR('No se han podido insertar los productos en la tabla ubicaciones', 11, 1)
+    ROLLBACK
+    RETURN -1
+END
+IF EXISTS (SELECT 1 FROM dbo.FallosProvocados WHERE Que = 'prdExtrProducto devuelve 0')
+BEGIN
+    COMMIT TRANSACTION
+    RETURN 0
+END
+IF NOT EXISTS (SELECT 1 FROM dbo.FallosProvocados WHERE Que = 'prdExtrProducto sin borrar')
+    DELETE FROM dbo.PreExtrProducto WHERE Empresa = @Empresa AND Diario = @Diario AND Estado >= 0
+COMMIT TRANSACTION
+RETURN 1";
+        }
+
+        private static void Ejecutar(string catalogo, string sql)
+        {
+            using (var conexion = new SqlConnection(SERVIDOR + ";Initial Catalog=" + catalogo))
+            using (var comando = new SqlCommand(sql, conexion))
+            {
+                conexion.Open();
+                _ = comando.ExecuteNonQuery();
+            }
+        }
+
+        private static void Escenario(string nombre)
+        {
+            if (motivoSinProbar != null)
+            {
+                Assert.Inconclusive(motivoSinProbar);
+            }
+            string fallo = ejecutor.Escenario(nombre);
+            if (!string.IsNullOrEmpty(fallo))
+            {
+                Assert.Fail(fallo);
+            }
+        }
+
+        // Entrega por defecto (RepositorioContactoDefecto.Guardar)
+        [TestMethod]
+        public void ContactoDefecto_Bien_GuardaLaFichaYElRastro() => Escenario(nameof(ContactoDefecto_Bien_GuardaLaFichaYElRastro));
+
+        [TestMethod]
+        public void ContactoDefecto_FallaElRastro_NoQuedaNada() => Escenario(nameof(ContactoDefecto_FallaElRastro_NoQuedaNada));
+
+        [TestMethod]
+        public void ContactoDefecto_NoQuedaEscrito_LaPostcondicionDeshace() => Escenario(nameof(ContactoDefecto_NoQuedaEscrito_LaPostcondicionDeshace));
+
+        [TestMethod]
+        public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
+        {
+            XDocument ssdl = EsquemaDesdeSsdl.Leer();
+            string modificaciones = EsquemaDesdeSsdl.CrearTabla(ssdl, "Modificaciones");
+            StringAssert.Contains(modificaciones, "CREATE TABLE [dbo].[Modificaciones]");
+            StringAssert.Contains(modificaciones, "[id] int IDENTITY(1,1) NOT NULL");
+            StringAssert.Contains(modificaciones, "[Anterior] nvarchar(max) NULL");
+            StringAssert.Contains(modificaciones, "[Tabla] nvarchar(50) NULL");
+            StringAssert.Contains(modificaciones, "[Fecha] datetime NOT NULL DEFAULT (GETDATE())");
+            StringAssert.Contains(modificaciones, "PRIMARY KEY ([id])");
+            StringAssert.Contains(EsquemaDesdeSsdl.CrearTabla(ssdl, "CCC"), "PRIMARY KEY ([Empresa], [Cliente], [Contacto], [Número])");
+        }
+    }
+
+    /// <summary>Incidencia 1629 (capa 2): las postcondiciones puras de los caminos migrados (sin base de datos).</summary>
+    [TestClass]
+    public class ReglasPostcondicionCaminosTests
+    {
+        [TestMethod]
+        public void ContactoDefecto_TodasConElNuevo_SinMotivo()
+        {
+            Assert.IsNull(ReglaContactoDefecto.MotivoNoQuedoEscrito(new string[0], "1"));
+            Assert.IsNull(ReglaContactoDefecto.MotivoNoQuedoEscrito(null, "1"));
+        }
+
+        [TestMethod]
+        public void ContactoDefecto_FichasSinElNuevo_MotivoDeUstedConLasFichas()
+        {
+            Assert.AreEqual("la entrega por defecto no ha quedado en el contacto 1 en las fichas 0, 2. Vuelva a intentarlo y, si se repite, avise a Informática.",
+                ReglaContactoDefecto.MotivoNoQuedoEscrito(new[] { "0  ", "2", "0" }, "1  "));
+        }
+
+
+    }
+
+    /// <summary>
+    /// Incidencia 1629 (capa 2): el CREATE TABLE de una tabla del EDMX a partir de su SSDL (el recurso que compila NestoAPI), para probar caminos
+    /// con el NVEntities de verdad contra LocalDB. Columnas, tipos, nulos, identidad y clave primaria; las NOT NULL llevan un DEFAULT neutro para
+    /// que las filas de prueba solo tengan que dar lo que importa. Sin claves ajenas ni disparadores.
+    /// </summary>
+    internal static class EsquemaDesdeSsdl
+    {
+        private const string RECURSO = "Models.NestoEntities.ssdl";
+
+        public static XDocument Leer()
+        {
+            using (Stream flujo = typeof(NVEntities).Assembly.GetManifestResourceStream(RECURSO))
+            {
+                if (flujo == null)
+                {
+                    throw new InvalidOperationException($"No está el recurso {RECURSO} en NestoAPI.dll.");
+                }
+                return XDocument.Load(flujo);
+            }
+        }
+
+        public static string CrearTabla(XDocument ssdl, string conjunto)
+        {
+            XNamespace ns = ssdl.Root.Name.Namespace;
+            XElement contenedor = ssdl.Root.Element(ns + "EntityContainer");
+            XElement set = contenedor.Elements(ns + "EntitySet").Single(e => (string)e.Attribute("Name") == conjunto);
+            string tipo = ((string)set.Attribute("EntityType")).Split('.').Last();
+            string esquema = (string)set.Attribute("Schema") ?? "dbo";
+            string tabla = (string)set.Attribute("Table") ?? conjunto;
+            XElement entidad = ssdl.Root.Elements(ns + "EntityType").Single(e => (string)e.Attribute("Name") == tipo);
+
+            var columnas = new List<string>();
+            foreach (XElement p in entidad.Elements(ns + "Property"))
+            {
+                columnas.Add(Columna(p));
+            }
+            List<string> clave = entidad.Element(ns + "Key").Elements(ns + "PropertyRef").Select(r => $"[{(string)r.Attribute("Name")}]").ToList();
+            var sql = new StringBuilder();
+            _ = sql.Append($"CREATE TABLE [{esquema}].[{tabla}] (").Append(string.Join(", ", columnas));
+            _ = sql.Append($", CONSTRAINT [PK_{tabla}] PRIMARY KEY ({string.Join(", ", clave)}))");
+            return sql.ToString();
+        }
+
+        private static string Columna(XElement p)
+        {
+            string nombre = (string)p.Attribute("Name");
+            string tipo = ((string)p.Attribute("Type")).ToLowerInvariant();
+            string max = (string)p.Attribute("MaxLength");
+            string precision = (string)p.Attribute("Precision");
+            string escala = (string)p.Attribute("Scale");
+            bool nulo = (string)p.Attribute("Nullable") != "false";
+            string generado = (string)p.Attribute("StoreGeneratedPattern");
+
+            string sqlTipo;
+            if (tipo.Contains("("))
+            {
+                sqlTipo = tipo;
+            }
+            else if (tipo == "timestamp" || tipo == "rowversion")
+            {
+                return $"[{nombre}] rowversion NOT NULL";
+            }
+            else if (new[] { "char", "nchar", "varchar", "nvarchar", "binary", "varbinary" }.Contains(tipo))
+            {
+                string largo = string.IsNullOrEmpty(max) || max.Equals("max", StringComparison.OrdinalIgnoreCase)
+                    ? (tipo.StartsWith("var", StringComparison.Ordinal) || tipo.StartsWith("nvar", StringComparison.Ordinal) ? "max" : "1")
+                    : max;
+                sqlTipo = $"{tipo}({largo})";
+            }
+            else if (tipo == "decimal" || tipo == "numeric")
+            {
+                sqlTipo = $"{tipo}({precision ?? "18"},{escala ?? "0"})";
+            }
+            else if ((tipo == "datetime2" || tipo == "time" || tipo == "datetimeoffset") && precision != null)
+            {
+                sqlTipo = $"{tipo}({precision})";
+            }
+            else
+            {
+                sqlTipo = tipo;
+            }
+
+            if (generado == "Identity")
+            {
+                return $"[{nombre}] {sqlTipo} IDENTITY(1,1) NOT NULL";
+            }
+            return nulo ? $"[{nombre}] {sqlTipo} NULL" : $"[{nombre}] {sqlTipo} NOT NULL DEFAULT ({PorDefecto(sqlTipo)})";
+        }
+
+        private static string PorDefecto(string sqlTipo)
+        {
+            string t = sqlTipo.Split('(')[0];
+            switch (t)
+            {
+                case "char":
+                case "nchar":
+                case "varchar":
+                case "nvarchar":
+                case "text":
+                case "ntext":
+                    return "''";
+                case "date":
+                case "datetime":
+                case "datetime2":
+                case "smalldatetime":
+                case "datetimeoffset":
+                    return "GETDATE()";
+                case "time":
+                    return "'00:00'";
+                case "uniqueidentifier":
+                    return "NEWID()";
+                case "binary":
+                case "varbinary":
+                    return "0x";
+                default:
+                    return "0";
+            }
+        }
+    }
+
+    /// <summary>Lo que corre dentro del AppDomain aparte: el NVEntities de verdad contra la base de prueba y los caminos migrados.</summary>
+    public sealed class EjecutorCaminosTodoONadaLocalDb : MarshalByRefObject
+    {
+        private sealed class ConfiguracionProveedor : DbConfiguration
+        {
+            public ConfiguracionProveedor(Assembly proveedor)
+            {
+                Type tipo = proveedor.GetType("System.Data.Entity.SqlServer.SqlProviderServices", true);
+                SetProviderServices("System.Data.SqlClient", (System.Data.Entity.Core.Common.DbProviderServices)tipo.GetProperty("Instance").GetValue(null));
+            }
+        }
+
+        private const string EMPRESA = "1";
+        private const string CLIENTE = "42143";
+        private string cadena;
+        private MetadataWorkspace metadatos;
+        private readonly List<Exception> registradas = new List<Exception>();
+
+        public override object InitializeLifetimeService() => null;
+
+        public void Preparar(string cadenaConexion, string rutaProveedor)
+        {
+            cadena = cadenaConexion;
+            DbConfiguration.SetConfiguration(new ConfiguracionProveedor(Assembly.LoadFrom(rutaProveedor)));
+            Database.SetInitializer<NVEntities>(null);
+            metadatos = new MetadataWorkspace(
+                new[] { "res://*/Models.NestoEntities.csdl", "res://*/Models.NestoEntities.ssdl", "res://*/Models.NestoEntities.msl" },
+                new[] { typeof(NVEntities).Assembly });
+            UnidadDeTrabajo.Registrador = e => registradas.Add(e);
+            EventosPromesaRiesgo.LeerModo = () => ModoAvisoPromesaRiesgo.Apagado;
+        }
+
+        private NVEntities Contexto()
+        {
+            var db = new NVEntities(new EntityConnection(metadatos, new SqlConnection(cadena), true), true);
+            db.Configuration.LazyLoadingEnabled = false;
+            db.Configuration.ProxyCreationEnabled = false;
+            return db;
+        }
+
+        /// <summary>"" si va bien; si no, el motivo.</summary>
+        public string Escenario(string nombre)
+        {
+            registradas.Clear();
+            try
+            {
+                Limpiar();
+                MethodInfo metodo = GetType().GetMethod(nombre, BindingFlags.NonPublic | BindingFlags.Instance);
+                object r = metodo.Invoke(this, null);
+                if (r is Task t)
+                {
+                    t.GetAwaiter().GetResult();
+                }
+                return string.Empty;
+            }
+            catch (TargetInvocationException ex)
+            {
+                return ex.InnerException?.GetType().Name + ": " + ex.InnerException?.Message;
+            }
+            catch (Exception ex)
+            {
+                return ex.GetType().Name + ": " + ex.Message;
+            }
+        }
+
+        // ---- utilidades (todas leen o escriben por OTRA conexión: lo confirmado) ----
+
+        private void Sql(string sql, params object[] valores)
+        {
+            using (var conexion = new SqlConnection(cadena))
+            using (var comando = new SqlCommand(sql, conexion))
+            {
+                for (int i = 0; i < valores.Length; i++)
+                {
+                    _ = comando.Parameters.AddWithValue("@p" + i.ToString(CultureInfo.InvariantCulture), valores[i] ?? DBNull.Value);
+                }
+                conexion.Open();
+                _ = comando.ExecuteNonQuery();
+            }
+        }
+
+        private object Valor(string sql, params object[] valores)
+        {
+            using (var conexion = new SqlConnection(cadena))
+            using (var comando = new SqlCommand(sql, conexion))
+            {
+                for (int i = 0; i < valores.Length; i++)
+                {
+                    _ = comando.Parameters.AddWithValue("@p" + i.ToString(CultureInfo.InvariantCulture), valores[i] ?? DBNull.Value);
+                }
+                conexion.Open();
+                object v = comando.ExecuteScalar();
+                return v is DBNull ? null : v;
+            }
+        }
+
+        private int Contar(string sql, params object[] valores) => Convert.ToInt32(Valor(sql, valores), CultureInfo.InvariantCulture);
+
+        private void Limpiar()
+        {
+            foreach (string tabla in CaminosTodoONadaLocalDbTests.TABLAS.Concat(new[] { "Almacenes", "FallosProvocados" }))
+            {
+                Sql($"DELETE FROM dbo.[{tabla}]");
+            }
+        }
+
+        private void Fallar(string que) => Sql("INSERT INTO dbo.FallosProvocados (Que) VALUES (@p0)", que);
+
+        private void Ficha(string contacto, bool principal, string contactoDefecto = null, string nif = null, short estado = 0, string ccc = null) =>
+            Sql("INSERT INTO dbo.Clientes (Empresa, [Nº Cliente], Contacto, ClientePrincipal, ContactoDefecto, [CIF/NIF], Estado, CCC, Nombre, Usuario) " +
+                "VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, 'PELUQUERIA', 'prueba')",
+                EMPRESA, CLIENTE, contacto, principal, contactoDefecto ?? contacto, nif, estado, ccc);
+
+        private string ContactoDefectoDe(string contacto) =>
+            ((string)Valor("SELECT ContactoDefecto FROM dbo.Clientes WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND Contacto = @p2", EMPRESA, CLIENTE, contacto))?.Trim();
+
+        private List<string> Principales()
+        {
+            var lista = new List<string>();
+            using (var conexion = new SqlConnection(cadena))
+            using (var comando = new SqlCommand("SELECT RTRIM(Contacto) FROM dbo.Clientes WHERE ClientePrincipal = 1 ORDER BY Contacto", conexion))
+            {
+                conexion.Open();
+                using (SqlDataReader r = comando.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        lista.Add(r.GetString(0));
+                    }
+                }
+            }
+            return lista;
+        }
+
+        private int Rastros(string tabla) => Contar("SELECT COUNT(*) FROM dbo.Modificaciones WHERE Tabla = @p0", tabla);
+
+        private void UnaRegistradaQueEmpieza(string inicio)
+        {
+            Assert.AreEqual(1, registradas.Count, "Una entrada en ELMAH: " + string.Join(" | ", registradas.Select(e => e.Message)));
+            StringAssert.StartsWith(registradas[0].Message, inicio);
+        }
+
+        // ---- Entrega por defecto ----
+
+        private RepositorioContactoDefecto RepositorioContactoDefecto() => new RepositorioContactoDefecto { CrearContexto = Contexto };
+
+        private async Task ContactoDefecto_Bien_GuardaLaFichaYElRastro()
+        {
+            Ficha("0", principal: true, contactoDefecto: "0");
+            Ficha("1", principal: false);
+
+            await RepositorioContactoDefecto().Guardar(EMPRESA, CLIENTE, new[] { "0" }, "0", "1", "NUEVAVISION\\Carlos").ConfigureAwait(false);
+
+            Assert.AreEqual("1", ContactoDefectoDe("0"));
+            Assert.AreEqual(1, Rastros(NestoAPI.Infraestructure.Clientes.RepositorioContactoDefecto.TABLA_MODIFICACIONES));
+            Assert.AreEqual(0, registradas.Count);
+        }
+
+        private async Task ContactoDefecto_FallaElRastro_NoQuedaNada()
+        {
+            Ficha("0", principal: true, contactoDefecto: "0");
+            Ficha("1", principal: false);
+            Fallar("Modificaciones");
+
+            _ = await Assert.ThrowsExceptionAsync<SqlException>(() =>
+                RepositorioContactoDefecto().Guardar(EMPRESA, CLIENTE, new[] { "0" }, "0", "1", "NUEVAVISION\\Carlos")).ConfigureAwait(false);
+
+            Assert.AreEqual("0", ContactoDefectoDe("0"), "El UPDATE de la ficha se ha deshecho");
+            Assert.AreEqual(0, Rastros(NestoAPI.Infraestructure.Clientes.RepositorioContactoDefecto.TABLA_MODIFICACIONES));
+            UnaRegistradaQueEmpieza("[Todo o nada] Entrega por defecto del cliente 42143 deshecho: Fallo provocado al apuntar el rastro");
+        }
+
+        private async Task ContactoDefecto_NoQuedaEscrito_LaPostcondicionDeshace()
+        {
+            Ficha("0", principal: true, contactoDefecto: "0");
+            Ficha("1", principal: false);
+            Fallar("Clientes revierte");
+
+            PostcondicionIncumplidaException ex = await Assert.ThrowsExceptionAsync<PostcondicionIncumplidaException>(() =>
+                RepositorioContactoDefecto().Guardar(EMPRESA, CLIENTE, new[] { "0" }, "0", "1", "NUEVAVISION\\Carlos")).ConfigureAwait(false);
+
+            StringAssert.Contains(ex.Message, "la entrega por defecto no ha quedado en el contacto 1 en la ficha 0");
+            Assert.AreEqual(0, Rastros(NestoAPI.Infraestructure.Clientes.RepositorioContactoDefecto.TABLA_MODIFICACIONES), "Tampoco queda el rastro");
+            Assert.AreEqual(1, registradas.Count);
+        }
+
+    }
+}

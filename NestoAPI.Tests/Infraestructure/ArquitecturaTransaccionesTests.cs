@@ -44,7 +44,6 @@ namespace NestoAPI.Tests.Infraestructure
                 "Infraestructure/Agencias/TramitacionEnviosService.cs",
                 "Infraestructure/AlmacenesFicticios/RepositorioAlmacenesFicticiosSql.cs",
                 "Infraestructure/Aparatos/EscritorEnlacesInmovilizadoSql.cs",
-                "Infraestructure/Clientes/ContactoDefectoCliente.cs",
                 "Infraestructure/Clientes/DireccionFacturacionCliente.cs",
                 "Infraestructure/Clientes/Embudo/RepositorioClientesEmbudo.cs",
                 "Infraestructure/Clientes/ServicioHorarioPreferible.cs",
