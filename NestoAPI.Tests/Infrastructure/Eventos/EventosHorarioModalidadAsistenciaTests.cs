@@ -460,6 +460,73 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             A.CallTo(() => procesador.Procesar(A<EventoInscripcion>._, A<Evento>._)).MustNotHaveHappened();
         }
 
+        // ---------------- NestoAPI#918: reserva de cursos sin señal de las Platino ----------------
+
+        private static NestoAPI.Infraestructure.Club.DecisionReservaCursosClub ReservaPlatino(int faltas) =>
+            NestoAPI.Infraestructure.Club.ReglaReservaCursosClub.Decidir(true, new NestoAPI.Infraestructure.Club.NivelVigenteClub
+            {
+                Nivel = NestoAPI.Infraestructure.Club.NivelClub.Platino,
+                Sabido = true,
+                Titular = "15191"
+            }, faltas);
+
+        [TestMethod]
+        public async Task Inscribir_PlatinoEnCursoDePago_SinSenalGratisYSinCupon_YApuntaElBeneficio()
+        {
+            ServicioInscripcionesEventos servicio = Servicio();
+            var apuntados = new List<int>();
+            servicio.ReservaCursosClub = (empresa, cliente) => ReservaPlatino(0);
+            servicio.ApuntarReservaCursosClub = (d, empresa, cliente, inscripcion, titulo, fecha, usuario, ahora) => apuntados.Add(inscripcion);
+
+            InscripcionEventoDTO dto = await servicio.Inscribir(EVENTO_PAGO,
+                new InscribirEventoDTO { Cliente = "15191", Origen = "NestoApp", Modalidad = "Reembolsable", GenerarEnlacePago = true }, VENDEDOR);
+
+            EventoInscripcion guardada = inscripciones.Single();
+            Assert.AreEqual("Inscrita", guardada.Estado);
+            Assert.AreEqual("Gratuita", guardada.Modalidad);
+            Assert.IsNull(guardada.FechaLimitePago);
+            Assert.IsNull(dto.UrlPago);
+            Assert.IsFalse(dto.ConCupon);
+            Assert.AreEqual(0, dto.ImporteSenal);
+            Assert.IsTrue(dto.ReservaClubPlatino);
+            StringAssert.StartsWith(dto.Avisos.First(), "Reserva del club Platino");
+            CollectionAssert.AreEqual(new[] { guardada.Id }, apuntados);
+            A.CallTo(() => pagos.IniciarPago(A<SolicitudPagoTPV>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Inscribir_PlatinoConTresFaltas_PagaComoLasDemas_YSeLeAvisa()
+        {
+            ServicioInscripcionesEventos servicio = Servicio();
+            var apuntados = new List<int>();
+            servicio.ReservaCursosClub = (empresa, cliente) => ReservaPlatino(3);
+            servicio.ApuntarReservaCursosClub = (d, empresa, cliente, inscripcion, titulo, fecha, usuario, ahora) => apuntados.Add(inscripcion);
+
+            InscripcionEventoDTO dto = await servicio.Inscribir(EVENTO_PAGO,
+                new InscribirEventoDTO { Cliente = "15191", Origen = "NestoApp", Modalidad = "Reembolsable", GenerarEnlacePago = true }, VENDEDOR);
+
+            Assert.AreEqual("Reservada", inscripciones.Single().Estado);
+            Assert.AreEqual("Reembolsable", inscripciones.Single().Modalidad);
+            Assert.AreEqual(100, enlaces.Single().Importe);
+            Assert.IsFalse(dto.ReservaClubPlatino);
+            StringAssert.Contains(dto.Avisos.First(), "Ha faltado 3 veces");
+            Assert.AreEqual(0, apuntados.Count);
+        }
+
+        [TestMethod]
+        public async Task Inscribir_EventoGratuito_NiPreguntaAlClub()
+        {
+            ServicioInscripcionesEventos servicio = Servicio();
+            int preguntas = 0;
+            servicio.ReservaCursosClub = (empresa, cliente) => { preguntas++; return ReservaPlatino(0); };
+
+            InscripcionEventoDTO dto = await servicio.Inscribir(EVENTO_GRATIS,
+                new InscribirEventoDTO { Cliente = "15191", Origen = "NestoApp" }, VENDEDOR);
+
+            Assert.AreEqual(0, preguntas);
+            Assert.IsFalse(dto.ReservaClubPlatino);
+        }
+
         [TestMethod]
         public async Task Inscribir_NoReembolsable_EnlacePorSesentaYSinCupon()
         {

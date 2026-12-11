@@ -263,7 +263,7 @@ pena darlo.» Código en `Infraestructure/Club/BeneficiosClub.cs`; tests en `Nes
 | `Portes` | Portes condonados (Platino 100 %, Oro 50 %) | Tienda online: el importador de Nesto (`ReglaOfertasYClubTienda`), no la API. Pedidos de vendedor y app de clientes: la línea de condonación del corte 2 (11/12/26, APAGADA con `Club.CondonacionPortes`) | Tienda: AUTOMÁTICO por sus líneas «GASTOS DE TRANSPORTE - CLUB …» (no se copian a la tabla). Vendedor: el reconocedor nocturno apunta cada pedido servido con «Pedido N» (la misma referencia que a mano: no se duplica) | Encender el interruptor cuando Carlos cierre las dudas del corte 2 |
 | `Moodle` | Cursos online gratis (2 Platino / 1 Oro al año) | En ningún sitio | A mano (Importe = tarifa del curso sin IVA) | El mecanismo que da el curso (inscripción en Moodle) y su enganche |
 | `DescuentoCursos` | 10 % Platino / 5 % Oro en cursos | En ningún sitio | A mano (Importe = descuento en euros) | El corte 6: aplicar el descuento con su propio origen y apuntarlo con la línea como referencia |
-| `ReservaCursos` | Platino reserva sin adelantar la señal | En ningún sitio | A mano (sin importe) | El corte 6 y su enganche (referencia = inscripción) |
+| `ReservaCursos` | Platino reserva sin adelantar la señal (gratis y sin cupón) | «Inscribir» de eventos (`ReservaCursosClub`, 11/12/26, APAGADA con `Club.ReservaCursos`) | AUTOMÁTICO al inscribir (sin importe, referencia «Inscripcion {Id}»); también a mano | Encender el interruptor; dudas en la sección «Reserva de cursos de las Platino» |
 | `Eventos` | Plaza reservada 72 h Platino / 48 h Oro | En ningún sitio | A mano (sin importe) | El corte 5: guardar que la inscripción entró en el periodo reservado y apuntarlo |
 | `PrestamoAparato` | Préstamo de los 3 aparatos de Alberto | Nota de entrega de texto («PRESTAMO HIDRA 7»), sin cliente-aparato-días | A mano (Importe = cuota de alquiler de referencia de esos días) | El préstamo como dato (aparato, cliente, fechas, cuota) y su enganche |
 | `ContenidoRedes` | Zip mensual para redes (aplazado a febrero) | No existe | A mano | El corte 9 |
@@ -376,6 +376,48 @@ Sigue TODO APAGADO con sus tres llaves (`Club.Activo`, `Club.FechaVigor`, `Club.
   apunta, nunca resta); (2) si Almacén cambia el IMPORTE de la condonación en vez de quitarla, el PUT la rehace a lo que toca; (3) el rastro
   «quitada a propósito» es para siempre en ese pedido (si Almacén quiere volver a ponerla, a mano); (4) urgente que se cobra con el importe
   estándar (si alguien lo hace así, se condonaría: no hay forma de verlo en el pedido).
+
+## Reserva de cursos de las Platino: sin señal, gratis y sin cupón (NestoAPI#918, 11/12/26) — APAGADO
+
+Decisión de Carlos (10/12/26): «no paga nada, el curso le sale GRATIS y sin cupón; pierde el derecho a la tercera falta».
+
+- **Dónde**: `ServicioInscripcionesEventos.Inscribir` (POST `api/Eventos/{id}/Inscripciones`, desde Nesto, NestoApp y TNV). En un evento de
+  pago, si NO entra ya pagada y la clienta es Platino con beneficios, entra como la gratuita: `Inscrita`, modalidad `Gratuita`, sin fecha
+  límite, sin enlace de pago, sin factura y sin cupón (todo eso ya lo hace la modalidad gratuita de #690). Las plazas se comprueban igual
+  que siempre. La modalidad que pida (Reembolsable/No reembolsable) se ignora. Los demás caminos que crean inscripciones (cobro de la señal,
+  plantilla de cursos, PrestaShop, jobs) NO pasan por aquí.
+- **EL punto de decisión**: `ReservaCursosClub.Decidir(empresa, cliente)` (nunca lanza): interruptor → `IServicioClub.NivelVigente` → solo si
+  es Platino con beneficios, las faltas. Regla pura `ReglaReservaCursosClub.Decidir(encendida, nivel, faltas)`; `FALTAS_PIERDE_DERECHO = 3`
+  (con 3 faltas ya no). Si no se pueden contar las faltas (sin tabla, fallo), NO se concede (se reserva como siempre). Oro, suspendida o sin
+  club: como siempre.
+- **Las faltas**: `LectorFaltasReservaCursosClubSql.SQL_FALTAS`, una lectura: filas de `dbo.ClubBeneficios` con clave `ReservaCursos`, no
+  anuladas, del titular o de la ficha, cuya inscripción (`Referencia` = «Inscripcion {Id}») está en «No asistió» (la lista de asistencia de
+  #908). Sin tabla nueva: el derecho perdido es un cálculo, no una marca. Cuentan las de siempre (sin ventana de tiempo).
+- **Registro**: al crear la inscripción, `RegistroBeneficiosClub.Apuntar` con clave `ReservaCursos`, sin importe, referencia «Inscripcion {Id}»
+  (idempotente), detalle «Reserva sin señal de «título» del dd/MM/yy», el titular y el nivel del nivel vigente.
+- **Respuesta (aditiva)**: `InscripcionEventoDTO.ReservaClubPlatino` = true (solo sale cuando es true) y el aviso de usted al principio de
+  `Avisos` («Reserva del club Platino: no se adelanta la señal; el curso le sale gratis y sin cupón. Si falta 3 veces, pierde este
+  derecho.» o cuántas faltas lleva). Si ya lo ha perdido, la inscripción va con señal y el aviso «Ha faltado 3 veces…». Nesto, NestoApp y TNV
+  no necesitan cambios para que funcione (enseñan los avisos que ya enseñan; TNV no recibía avisos y ahora puede recibir este).
+- **Apagado** por tres llaves: `Club.Activo`, `Club.FechaVigor` (dentro de `NivelVigente`) y la suya, `Club.ReservaCursos` en
+  ParametrosUsuario «(defecto)» (sin fila o distinto de «1» = apagada). Sin script.
+- Tests: `ReservaCursosClubTests` (regla, llaves, lo que pregunta, fallos, apunte, SQL) y tres en `EventosHorarioModalidadAsistenciaTests`
+  (Platino sin señal, con tres faltas paga, evento gratuito no pregunta).
+
+### Prioridad en eventos con aforo (72 h Platino, 48 h Oro): NO construida (11/12/26)
+
+Decidido: Platino 72 h y Oro 48 h antes de abrir al público, y guardar que la inscripción entró en el periodo reservado. Sin construir
+porque los eventos NO tienen fecha de apertura de inscripciones (`Evento` no la guarda; se abren al crearlos y se anuncian con
+`Eventos/{id}/Anunciar`). Propuesta: una columna `FechaAperturaPublico` (fuera del EDMX, script sin lanzar) y, antes de esa fecha, solo
+inscriben Platino desde 72 h antes y Oro desde 48 h antes, apuntando el beneficio `Eventos` con la inscripción de referencia.
+
+### Dudas para Carlos (11/12/26)
+
+- ¿La Platino puede elegir pagar la señal para tener el cupón? Hoy: no, se le aplica siempre (lo decidido es «sin cupón»).
+- Faltas: ¿desde siempre o en una ventana (el año del club, 12 meses)? Hoy desde siempre. ¿Se recupera el derecho (al renovar, a mano)? Hoy
+  no hay forma salvo anular las filas `ReservaCursos` de esas faltas en api/Club/Beneficios. Propuesta: contar las del año natural.
+- ¿«Dijo que no podrá ir» con tiempo cuenta como falta? Hoy solo cuenta «No asistió» de la lista de asistencia.
+- Si anula la inscripción, el beneficio queda apuntado (sin importe). Propuesta: anularlo al anular la inscripción.
 
 ## Pendiente (otros cortes)
 2 portes: encender `Club.CondonacionPortes` cuando se cierren sus dudas (hecho el 11/12/26, apagado), 3 Nesto (ficha y pantalla de aprobación), 5

@@ -250,3 +250,10 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `CuponVivo`: Usado o Emitido/Activo sin caducar) = existe un cupón de la inscripción, en el estado que sea. `CuponCursoACuponDTO.Aviso`
   (aditivo, null si está canjeado; el ensayo lo repite en `Mensaje`): «El cupón todavía no se ha usado: el cargo se compensará cuando lo use.»
   (Emitido/Activo) o «El cupón está caducado/anulado: el cargo no se compensará con ningún descuento.». El cupón sigue sin tocarse.
+
+## Club Platino: reserva de cursos sin señal (NestoAPI#918, 11/12/26) — APAGADO
+
+Al inscribir en un evento de pago (`Inscribir`), una Platino con beneficios entra como la gratuita (Inscrita, modalidad Gratuita: sin
+señal, sin enlace, sin factura y sin cupón) y se apunta el beneficio `ReservaCursos`; a la tercera falta («No asistió» de la lista de
+asistencia) pierde el derecho y paga como las demás. `InscripcionEventoDTO.ReservaClubPlatino` y el aviso en `Avisos` (aditivos).
+Interruptor `Club.ReservaCursos`. Detalle, dudas y la prioridad en eventos con aforo (sin construir) en docs/claude/club-oro-platino.md.

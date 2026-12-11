@@ -245,6 +245,13 @@ namespace NestoAPI.Infraestructure.Eventos
         public List<string> Avisos { get; set; }
 
         /// <summary>
+        /// NestoAPI#918 (aditivo, 11/12/26): true solo en la respuesta de «Inscribir» cuando la clienta Platino ha reservado un curso de pago
+        /// sin adelantar la señal (gratis y sin cupón; <see cref="Club.ReservaCursosClub"/>). Sin el interruptor nunca sale.
+        /// </summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool ReservaClubPlatino { get; set; }
+
+        /// <summary>
         /// NestoAPI#731: la persona que asiste (una persona de contacto del cliente, de la misma dirección). Null = sin indicar.
         /// Se pone al inscribir (InscribirEventoDTO.PersonaContacto) y se cambia con PUT api/Eventos/Inscripciones/{id}/PersonaContacto.
         /// </summary>
@@ -467,7 +474,19 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             EncolarAvisosInscripcion = AvisosInscripcionEventosJobs.Encolar;
             // 19/11/26: el cupón recién emitido, para el mensaje del cobro de la señal en Cajas
             CuponDeInscripcion = id => new Cupones.RepositorioCupones(db).LeerDeInscripcion(id);
+            // NestoAPI#918: la reserva de cursos sin señal de las Platino (apagada con Club.ReservaCursos)
+            ReservaCursosClub = Club.ReservaCursosClub.Decidir;
+            ApuntarReservaCursosClub = Club.ReservaCursosClub.Apuntar;
         }
+
+        /// <summary>
+        /// NestoAPI#918: (empresa, cliente) → si la Platino reserva este curso de pago sin señal. Nunca lanza. Null (tests y los flujos que no
+        /// pasan por «Inscribir»): nadie.
+        /// </summary>
+        internal Func<string, string, Club.DecisionReservaCursosClub> ReservaCursosClub { get; set; }
+
+        /// <summary>NestoAPI#918: apunta el beneficio ReservaCursos (decisión, empresa, cliente, inscripción, evento, fecha, usuario, ahora).</summary>
+        internal Action<Club.DecisionReservaCursosClub, string, string, int, string, DateTime, string, DateTime> ApuntarReservaCursosClub { get; set; }
 
         /// <summary>
         /// NestoAPI#875: (inscripción) → en segundo plano, lo que le toque ya por haber cambiado (el recordatorio con el enlace si
@@ -770,6 +789,19 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             {
                 throw new NestoBusinessException($"«{evento.Titulo?.Trim()}» es gratuito: la inscripción no se paga.");
             }
+            // NestoAPI#918 (Carlos 10/12/26): la Platino reserva el curso de pago sin adelantar la señal: gratis y sin cupón, como la
+            // gratuita (Inscrita, sin fecha límite, ni enlace, ni factura). Solo si no entra ya pagada. A la tercera falta pierde el derecho.
+            Club.DecisionReservaCursosClub reservaClub = null;
+            if (!gratuita && formaPagada == null && ReservaCursosClub != null)
+            {
+                reservaClub = ReservaCursosClub(empresa, cliente);
+                if (reservaClub?.Aplica == true)
+                {
+                    modalidad = ModalidadInscripcionEvento.Gratuita;
+                    gratuita = true;
+                    importe = 0;
+                }
+            }
 
             string usuarioAuditoria = UsuarioAuditoriaHelper.ParaAuditoria(UsuarioAuditoriaHelper.Resolver(usuario, null));
             var inscripcion = new EventoInscripcion
@@ -799,6 +831,10 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             }
             bool personaGuardada = await GuardarPersonaSinFallar(inscripcion.Id, personaAsiste).ConfigureAwait(false);
             bool justificanteGuardado = await GuardarJustificanteSinFallar(inscripcion.Id, justificante?.Pedido).ConfigureAwait(false);
+            if (reservaClub?.Aplica == true)
+            {
+                ApuntarReservaCursosClub?.Invoke(reservaClub, empresa, cliente, inscripcion.Id, evento.Titulo, evento.Fecha, usuarioAuditoria, ahora);
+            }
             if (sinCompraPorDireccion != null)
             {
                 await ApuntarSinCompraPorDireccion(inscripcion, cliente, contacto, sinCompraPorDireccion, usuarioAuditoria).ConfigureAwait(false);
@@ -864,6 +900,12 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             {
                 dto.Avisos = dto.Avisos ?? new List<string>();
                 dto.Avisos.Insert(0, sinCompraPorDireccion);
+            }
+            if (reservaClub != null && (reservaClub.Aplica || reservaClub.DerechoPerdido))
+            {
+                dto.ReservaClubPlatino = reservaClub.Aplica;
+                dto.Avisos = dto.Avisos ?? new List<string>();
+                dto.Avisos.Insert(0, reservaClub.Motivo);
             }
             // NestoAPI#746: si con esta se llena (o ya estaba lleno y ha entrado pagada), aviso a las reservas sin pagar
             await AvisarSiSeLlena(evento).ConfigureAwait(false);

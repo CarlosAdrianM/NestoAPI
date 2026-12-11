@@ -538,6 +538,7 @@
     <Compile Include="Infraestructure\Club\MiClub.cs" />
     <Compile Include="Infraestructure\Club\BeneficiosClub.cs" />
     <Compile Include="Infraestructure\Club\CondonacionPortesClub.cs" />
+    <Compile Include="Infraestructure\Club\ReservaCursosClub.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\LectorPedidoPerfectoSql.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\ReglaPedidoPerfecto.cs" />
     <Compile Include="Infraestructure\Calidad\PedidoPerfecto\ServicioPedidoPerfecto.cs" />

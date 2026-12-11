@@ -99,6 +99,8 @@ namespace NestoAPI.Infraestructure.Club
         public const string CLAVE_APROBADORES_TELEFONO = "Club.AprobadoresTelefono";
         /// <summary>11/12/26: la línea de condonación de portes en los pedidos de vendedor (corte 2). Sin fila o distinto de «1» = apagada.</summary>
         public const string CLAVE_CONDONACION_PORTES = "Club.CondonacionPortes";
+        /// <summary>11/12/26: la reserva de cursos sin señal de las Platino (ReservaCursosClub). Sin fila o distinto de «1» = apagada.</summary>
+        public const string CLAVE_RESERVA_CURSOS = "Club.ReservaCursos";
 
         public static readonly DateTime FECHA_VIGOR_POR_DEFECTO = new DateTime(2027, 1, 1);
         public const decimal MINIMO_PLATINO_POR_DEFECTO = 5000m;
@@ -117,7 +119,7 @@ namespace NestoAPI.Infraestructure.Club
         {
             CLAVE_ACTIVO, CLAVE_FECHA_VIGOR, CLAVE_MINIMO_PLATINO, CLAVE_MINIMO_ORO, CLAVE_PORCENTAJE_SALIDA, CLAVE_CERCA_DE_ORO,
             CLAVE_TOPE_EXCEPCIONES, CLAVE_IMPAGADOS_SALIDA, CLAVE_MESES_IMPAGADOS, CLAVE_DIAS_SUSPENSION, CLAVE_DIAS_AVISO_IMPAGADO,
-            CLAVE_APROBADORES_CALLE, CLAVE_APROBADORES_TELEFONO, CLAVE_CONDONACION_PORTES
+            CLAVE_APROBADORES_CALLE, CLAVE_APROBADORES_TELEFONO, CLAVE_CONDONACION_PORTES, CLAVE_RESERVA_CURSOS
         };
 
         public bool Activo { get; set; }
@@ -140,6 +142,8 @@ namespace NestoAPI.Infraestructure.Club
         /// deciden <c>NivelVigente</c>). Apagado mientras Carlos no cierre el texto, la cuenta y las formas de entrega.
         /// </summary>
         public bool CondonacionPortes { get; set; }
+        /// <summary>11/12/26: interruptor propio de la reserva de cursos sin señal de las Platino (además de Activo y FechaVigor).</summary>
+        public bool ReservaCursos { get; set; }
 
         public decimal Minimo(NivelClub nivel) => nivel == NivelClub.Platino ? MinimoPlatino : nivel == NivelClub.Oro ? MinimoOro : 0m;
 
@@ -168,6 +172,7 @@ namespace NestoAPI.Infraestructure.Club
             }
             p.Activo = v.TryGetValue(CLAVE_ACTIVO, out string activo) && activo == "1";
             p.CondonacionPortes = v.TryGetValue(CLAVE_CONDONACION_PORTES, out string condonacion) && condonacion == "1";
+            p.ReservaCursos = v.TryGetValue(CLAVE_RESERVA_CURSOS, out string reserva) && reserva == "1";
             if (v.TryGetValue(CLAVE_FECHA_VIGOR, out string fecha) && DateTime.TryParseExact(fecha, new[] { "yyyy-MM-dd", "dd/MM/yyyy" },
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime vigor))
             {
