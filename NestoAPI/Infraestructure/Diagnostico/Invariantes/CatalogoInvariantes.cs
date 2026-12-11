@@ -66,6 +66,26 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
         /// <summary>Pago de un efecto liquidado (Carlos 11/12/26): desde que existen los cobros reservados.</summary>
         public static readonly DateTime DESDE_COBROS_RESERVADOS = new DateTime(2026, 12, 11);
 
+        /// <summary>
+        /// Novedad 1659 (Carlos 11/12/26): desde que el prepago va en un asiento aparte (#860, 13/11/26), cuando empezaron los céntimos del
+        /// cliente genérico de la tienda online.
+        /// </summary>
+        public static readonly DateTime DESDE_EXTRACTO_TIENDA = new DateTime(2026, 11, 13);
+
+        /// <summary>
+        /// Novedad 1659: el extracto del cliente genérico de la tienda online (facturas simplificadas, todo al contado) debe estar SIEMPRE a
+        /// cero. Apuntes con pendiente modificados hace más de un día.
+        /// </summary>
+        internal static readonly string SQL_EXTRACTO_TIENDA_CON_PENDIENTE = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(e.Empresa) + '|' + CAST(e.[Nº Orden] AS varchar(20)) AS Referencia,
+       'Apunte ' + CAST(e.[Nº Orden] AS varchar(20)) + ' (empresa ' + RTRIM(e.Empresa) + ', tipo ' + RTRIM(e.TipoApunte) + ') ' +
+       RTRIM(ISNULL(e.[Nº Documento], '')) + ' del ' + CONVERT(varchar(10), e.Fecha, 103) + ' «' + RTRIM(ISNULL(e.Concepto, '')) + '»: ' +
+       CONVERT(varchar(30), e.ImportePdte) + ' € pendientes' AS Detalle
+FROM dbo.ExtractoCliente e WITH (NOLOCK)
+WHERE e.[Número] = '{Constantes.ClientesEspeciales.TIENDA_ONLINE}' AND e.ImportePdte <> 0 AND e.Fecha >= @Desde
+  AND e.[Fecha Modificación] < DATEADD(day, -1, @Ahora)
+ORDER BY e.Fecha, e.[Nº Orden]";
+
         /// <summary>Reserva viva cuyo apunte de cobro ya no tiene pendiente (o no existe).</summary>
         internal const string SQL_COBRO_RESERVADO_SIN_PENDIENTE = @"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
        CAST(cr.Id AS varchar(20)) AS Referencia,
@@ -374,6 +394,18 @@ ORDER BY c.[Fecha Modificación]",
                     Medir = MedirPrepagosHuerfanos,
                     QueHacer = "Los avisa a Administración el job «prepagos-huerfanos» (L-V 7:20), cada uno una sola vez; aquí solo se cuentan. " +
                         "Qué hacer con cada caso, en el correo de ese aviso o en GET api/Prepagos/Huerfanos."
+                },
+                new Invariante
+                {
+                    Clave = "extracto-tienda-con-pendiente",
+                    Nombre = "Apuntes con pendiente del cliente genérico de la tienda online (su extracto debe estar siempre a cero)",
+                    Area = AreasInvariante.COBROS,
+                    Desde = DESDE_EXTRACTO_TIENDA,
+                    Sql = SQL_EXTRACTO_TIENDA_CON_PENDIENTE,
+                    QueHacer = "El cliente de las facturas simplificadas de la tienda lo paga todo al contado: no puede deber ni tener nada a favor " +
+                        "(novedad 1659). Si son céntimos (±0,01 € entre la factura y el prepago), regularícelos con POST " +
+                        "api/ExtractosCliente/RegularizarCentimos (ensayo primero) y mire en ELMAH «[Céntimo del extracto]» por qué no se hizo al " +
+                        "facturar. Si es más, falta liquidar un cobro con su factura o hay un prepago mal aplicado: Administración."
                 },
                 new Invariante
                 {

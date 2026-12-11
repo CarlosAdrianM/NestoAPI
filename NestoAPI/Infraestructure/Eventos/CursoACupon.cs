@@ -184,21 +184,12 @@ namespace NestoAPI.Infraestructure.Eventos
         public string TextoRegularizacion { get; set; }
     }
 
-    /// <summary>El efecto que queda con el céntimo tras liquidar (el de la rectificativa o el de la factura del cupón).</summary>
-    public class EfectoPendienteCursoACupon
+    /// <summary>
+    /// El efecto que queda con el céntimo tras liquidar (el de la rectificativa o el de la factura del cupón). Novedad 1659 (11/12/26): sus
+    /// campos son los de EL núcleo <see cref="ExtractosCliente.ApunteRedondeo"/>.
+    /// </summary>
+    public class EfectoPendienteCursoACupon : ExtractosCliente.ApunteRedondeo
     {
-        public string Empresa { get; set; }
-        public int NumOrden { get; set; }
-        public string Cliente { get; set; }
-        public string Contacto { get; set; }
-        public string Documento { get; set; }
-        public string Efecto { get; set; }
-        public decimal ImportePdte { get; set; }
-        public string Delegacion { get; set; }
-        public string FormaVenta { get; set; }
-        public string FormaPago { get; set; }
-        public string Vendedor { get; set; }
-        public string Ruta { get; set; }
     }
 
     /// <summary>Lo que ha pasado con el céntimo (Carlos 02/12/26).</summary>
@@ -450,8 +441,7 @@ namespace NestoAPI.Infraestructure.Eventos
         /// La cuenta, como #824: si queda a favor de la clienta (factura por 99,99 contra el abono de 100,00: se lo «quedamos»), al
         /// Haber de 75900004 (ingreso); si quedaría a cobrarle (100,01), al Debe de 65900004 (gasto).
         /// </summary>
-        public static string CuentaRegularizacion(decimal queda) =>
-            queda < 0 ? Constantes.Cuentas.REGULARIZACION_SALDO_INGRESO : Constantes.Cuentas.REGULARIZACION_SALDO;
+        public static string CuentaRegularizacion(decimal queda) => ExtractosCliente.RegularizacionRedondeoExtracto.CuentaRegularizacion(queda);
 
         private static bool UnCentimo(decimal importe) => Math.Round(Math.Abs(importe) * 100M, 0, MidpointRounding.AwayFromZero) == 1;
 
@@ -538,62 +528,7 @@ namespace NestoAPI.Infraestructure.Eventos
         /// contrario, como <c>ServicioPagos.ConstruirLineasCobro</c> con su tolerancia (#824).
         /// </summary>
         public static List<PreContabilidad> LineasRegularizacion(EfectoPendienteCursoACupon efecto, string concepto, string usuario, DateTime hoy, DateTime ahora)
-        {
-            decimal pendiente = RoundingHelper.DosDecimalesRound(efecto.ImportePdte);
-            decimal importe = Math.Abs(pendiente);
-            string empresa = efecto.Empresa?.Trim();
-            string documento = efecto.Documento?.Trim();
-            var cliente = new PreContabilidad
-            {
-                Empresa = empresa,
-                Nº_Cuenta = efecto.Cliente?.Trim(),
-                Contacto = efecto.Contacto?.Trim(),
-                TipoCuenta = Constantes.Contabilidad.TiposCuenta.CLIENTE,
-                TipoApunte = Constantes.TiposExtractoCliente.PAGO,
-                Debe = pendiente < 0 ? importe : 0,
-                Haber = pendiente > 0 ? importe : 0,
-                Concepto = concepto,
-                Nº_Documento = documento,
-                Efecto = efecto.Efecto?.Trim(),
-                Diario = DIARIO_REGULARIZACION,
-                Fecha = hoy,
-                FechaVto = hoy,
-                Asiento = 1,
-                Asiento_Automático = true,
-                Delegación = efecto.Delegacion?.Trim(),
-                FormaVenta = efecto.FormaVenta?.Trim(),
-                FormaPago = efecto.FormaPago?.Trim(),
-                Vendedor = efecto.Vendedor?.Trim(),
-                Ruta = efecto.Ruta?.Trim(),
-                Liquidado = efecto.NumOrden,
-                Origen = empresa,
-                Usuario = usuario,
-                Fecha_Modificación = ahora
-            };
-            var regularizacion = new PreContabilidad
-            {
-                Empresa = empresa,
-                Nº_Cuenta = CuentaRegularizacion(pendiente),
-                TipoCuenta = Constantes.Contabilidad.TiposCuenta.CUENTA_CONTABLE,
-                TipoApunte = Constantes.TiposExtractoCliente.PAGO,
-                Debe = pendiente > 0 ? importe : 0,
-                Haber = pendiente < 0 ? importe : 0,
-                Concepto = concepto,
-                Nº_Documento = documento,
-                Diario = DIARIO_REGULARIZACION,
-                Fecha = hoy,
-                FechaVto = hoy,
-                Asiento = 1,
-                Asiento_Automático = true,
-                Delegación = efecto.Delegacion?.Trim(),
-                FormaVenta = efecto.FormaVenta?.Trim(),
-                FormaPago = efecto.FormaPago?.Trim(),
-                Origen = empresa,
-                Usuario = usuario,
-                Fecha_Modificación = ahora
-            };
-            return new List<PreContabilidad> { cliente, regularizacion };
-        }
+            => ExtractosCliente.RegularizacionRedondeoExtracto.Lineas(efecto, concepto, DIARIO_REGULARIZACION, usuario, hoy, ahora);
 
         /// <summary>La marca que queda en la fila (Mensaje) y que lee <see cref="LeerRegularizacion"/>.</summary>
         public static string MensajeRegularizado(decimal importe, string cuenta, int? asiento) =>

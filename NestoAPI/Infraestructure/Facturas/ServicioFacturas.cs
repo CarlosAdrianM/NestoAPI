@@ -33,6 +33,11 @@ namespace NestoAPI.Infraestructure.Facturas
         internal Func<string, int, string, Task<string>> ProcedimientoCrearFacturaVta { get; set; }
         /// <summary>NestoAPI#794 (solo tests): sustituye el recálculo preventivo de las líneas. <c>null</c> = el de verdad.</summary>
         internal Func<CabPedidoVta, Task<bool>> RecalculoPreventivoLineas { get; set; }
+        /// <summary>
+        /// Novedad 1659 (solo tests): sustituye la regularización del céntimo del prepago tras crear la factura (empresa, factura, usuario).
+        /// <c>null</c> (siempre en producción) = <see cref="ExtractosCliente.ServicioRegularizacionCentimos.RegularizarCentimoPrepago"/> con este contexto.
+        /// </summary>
+        internal Func<string, string, string, Task> RegularizacionCentimoPrepago { get; set; }
 
         /// <summary>
         /// NestoAPI#813: el vendedor que prdCrearFacturaVta copia a CabFacturaVta (el de la cabecera; si no hay, el de la ficha
@@ -828,6 +833,13 @@ namespace NestoAPI.Infraestructure.Facturas
                     System.Diagnostics.Debug.WriteLine($"  ✓ AUTO-FIX PREVENTIVO EXITOSO: Factura {resultadoProcedimiento} creada tras recalcular líneas");
                 }
 
+                // Novedad 1659 (Carlos 11/12/26): el céntimo entre la factura y lo cobrado por prepagos (#860 liquida el prepago por SU
+                // importe) se regulariza como redondeo en la misma operación de facturar. Nunca lanza: si falla, la factura queda como hoy.
+                if (!string.IsNullOrWhiteSpace(resultadoProcedimiento))
+                {
+                    await (RegularizacionCentimoPrepago ?? RegularizarCentimoPrepago)(empresa, resultadoProcedimiento, usuarioAutenticado ?? usuario);
+                }
+
                 // Persistir datos fiscales del cliente principal en la factura (Verifactu)
                 await PersistirDatosFiscalesFactura(empresa, resultadoProcedimiento, cabPedido);
 
@@ -964,6 +976,29 @@ namespace NestoAPI.Infraestructure.Facturas
                     pedido: pedido,
                     usuario: usuario)
                     .WithData("SeAplicoAutoFixPreventivo", seAplicoAutoFix);
+            }
+        }
+
+        /// <summary>
+        /// Novedad 1659: el céntimo del prepago, con EL núcleo de los redondeos del extracto, en un contexto APARTE (no graba nada pendiente
+        /// del de la facturación ni lo descarta si falla). Si este contexto o el ambiente tienen una transacción abierta, no se toca (un
+        /// prdContabilizar que falla deshace la transacción entera y se llevaría la factura). Nunca lanza.
+        /// </summary>
+        private async Task RegularizarCentimoPrepago(string empresa, string factura, string usuario)
+        {
+            try
+            {
+                bool hayTransaccion = db.Database.CurrentTransaction != null || System.Transactions.Transaction.Current != null;
+                using (var dbCentimo = new NVEntities())
+                {
+                    var repositorio = new ExtractosCliente.RepositorioRegularizacionCentimosSql(dbCentimo) { TransaccionDeFuera = () => hayTransaccion };
+                    _ = await new ExtractosCliente.ServicioRegularizacionCentimos(repositorio)
+                        .RegularizarCentimoPrepago(empresa, factura, usuario).ConfigureAwait(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"{ExtractosCliente.ServicioRegularizacionCentimos.PREFIJO} Factura {factura}: {ex.Message}", ex));
             }
         }
 

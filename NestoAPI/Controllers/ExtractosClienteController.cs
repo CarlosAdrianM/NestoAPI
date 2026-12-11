@@ -83,6 +83,52 @@ namespace NestoAPI.Controllers
             public int Destino { get; set; }
         }
 
+        /// <summary>Novedad 1659 (solo tests): sustituye las lecturas y la escritura de los céntimos. Null = SQL con este contexto.</summary>
+        internal Infraestructure.ExtractosCliente.IRepositorioRegularizacionCentimos RepositorioCentimos { get; set; }
+
+        internal const string MOTIVO_SIN_PERMISO_REGULARIZAR_CENTIMOS =
+            "Solo Administración, Dirección o Informática pueden regularizar los céntimos del extracto del cliente.";
+
+        /// <summary>
+        /// Novedad 1659 (Carlos 11/12/26): regulariza como redondeo cada apunte pendiente de ±0,01 € del cliente (65900004 si le faltaba un
+        /// céntimo por pagar, 75900004 si lo tenía a su favor), todo en UN asiento del diario _CobrosTPV, todo o nada, con rastro en
+        /// Modificaciones. Ensayo por defecto. Idempotente: lo ya regularizado no tiene pendiente. Apuntes de más de 0,01 € no se tocan.
+        /// Solo Administración, Dirección e Informática.
+        /// </summary>
+        [Authorize]
+        [HttpPost]
+        [Route("api/ExtractosCliente/RegularizarCentimos")]
+        [ResponseType(typeof(Infraestructure.ExtractosCliente.ResultadoRegularizarCentimosDTO))]
+        public async Task<IHttpActionResult> RegularizarCentimos([FromBody] Infraestructure.ExtractosCliente.RegularizarCentimosRequest peticion)
+        {
+            if (!PuedeModificarEfecto(User))
+            {
+                return Content(HttpStatusCode.Forbidden, MOTIVO_SIN_PERMISO_REGULARIZAR_CENTIMOS);
+            }
+            if (peticion == null || string.IsNullOrWhiteSpace(peticion.Empresa) || string.IsNullOrWhiteSpace(peticion.Cliente))
+            {
+                return BadRequest("Indique la empresa y el cliente.");
+            }
+            string usuario = Infraestructure.UsuarioAuditoriaHelper.Resolver(User, null);
+            var servicio = new Infraestructure.ExtractosCliente.ServicioRegularizacionCentimos(
+                RepositorioCentimos ?? new Infraestructure.ExtractosCliente.RepositorioRegularizacionCentimosSql(db));
+            try
+            {
+                return Ok(await servicio.RegularizarCentimos(peticion.Empresa, peticion.Cliente, peticion.Ensayo, usuario).ConfigureAwait(true));
+            }
+            catch (Infraestructure.Exceptions.NestoBusinessException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+            {
+                return Content(HttpStatusCode.Conflict, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"{Infraestructure.ExtractosCliente.ServicioRegularizacionCentimos.PREFIJO} Cliente {peticion.Cliente?.Trim()} " +
+                    $"(empresa {peticion.Empresa?.Trim()}): {ex.Message}", ex));
+                return Content(HttpStatusCode.InternalServerError,
+                    "No se han podido regularizar los céntimos: no se ha cambiado nada (todo o nada). El detalle está en ELMAH.");
+            }
+        }
+
 
         /// <summary>
         /// Nesto#340 (1C.8, slice 2): deuda vencida del cliente (suma de ImportePdte con

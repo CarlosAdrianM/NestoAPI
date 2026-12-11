@@ -1125,6 +1125,8 @@
     <Compile Include="Infraestructure\Contabilidad\ContabilidadService.cs" />
     <Compile Include="Infraestructure\Contabilidad\GeneradorContraasiento.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\ServicioLiquidarEfectos.cs" />
+    <Compile Include="Infraestructure\ExtractosCliente\RegularizacionCentimos.cs" />
+    <Compile Include="Infraestructure\ExtractosCliente\RepositorioRegularizacionCentimosSql.cs" />
     <Compile Include="Infraestructure\Remesas\CrearRemesaService.cs" />
     <Compile Include="Infraestructure\Remesas\SelectorEfectosCobrables.cs" />
     <Compile Include="Infraestructure\Remesas\GatingEntregaFacturas.cs" />

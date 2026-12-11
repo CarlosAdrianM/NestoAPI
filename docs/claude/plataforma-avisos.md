@@ -251,6 +251,7 @@ antes de pasar a Avisos.
 | `pedido-sin-lineas` | Pedidos | 10/12/26 | CabPedidoVta sin LinPedidoVta ni Prepagos, tocada hace más de 2 h |
 | `prepagos-huerfanos` | Cobros | 01/11/26 | REUTILIZA `ConsultaPrepagosHuerfanos` (no SQL propio, no se duplica); el aviso sigue siendo el del job de las 7:20 |
 | `pedido-vacio-con-cobro` | Pedidos | 01/09/26 | CabPedidoVta sin LinPedidoVta, tocada hace más de 2 h, con alguna fila en Prepagos (Empresa, Pedido) sin Factura o un enlace de PagosTPV (EmpresaPedido, Pedido) con Estado «Autorizado»; el detalle da los importes y el NumeroOrden. Novedad 1658 (11/12/26) |
+| `extracto-tienda-con-pendiente` | Cobros | 13/11/26 | ExtractoCliente del cliente genérico de la tienda online (`Constantes.ClientesEspeciales.TIENDA_ONLINE`, 31517) con ImportePdte ≠ 0 y `[Fecha Modificación]` de hace más de un día; arranca con #860. Novedad 1659 (11/12/26): ver «El céntimo del prepago» en facturacion-contabilidad.md |
 
 ### Invariante «pedido-vacio-con-cobro» (novedad 1658, 11/12/26)
 - Una cabecera sin líneas con dinero a su nombre (prepago sin facturar o enlace de pago cobrado): el caso del 931624, cuyo pago TPV hizo

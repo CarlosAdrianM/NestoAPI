@@ -1141,3 +1141,51 @@ Caso: el cliente llama a su vendedora y esta le manda un enlace de pago con tarj
   `CobrarConCaja_AdmitiendoYaDevuelto_ElEnlace_SeReservaIgualYLoDice`.
 - Para Nesto y NestoApp: en el enlace de pago, si la vendedora elige un recibo ya liquidado de `GET api/Cobros/EfectosLiquidados`, mandar
   `"EfectoLiquidado": <id>` (sin `Efectos` ni `ExtractoClienteId`) y el importe del recibo (o con los gastos).
+
+### El céntimo del prepago y el extracto de la tienda siempre a cero (novedad 1659, 11/12/26)
+
+El 31517 (`Constantes.ClientesEspeciales.TIENDA_ONLINE`) es el cliente de las facturas simplificadas de la tienda: todo al contado, nunca
+debe nada ni tiene nada a favor. Desde el 19/11/26 acumulaba 34 apuntes de ±0,01 €. Causa: desde #860 (13/11/26) `prdCrearFacturaVta`
+contabiliza el cobro del prepago en un asiento aparte POR SU IMPORTE y lo liquida contra el efecto; si la factura (redondeo línea a línea)
+sale un céntimo distinta de lo cobrado en la tienda, queda +0,01 en el efecto (NV2619913: efecto 37,95, prepago −37,94) o −0,01 en el pago
+(NV2619916: efecto 47,31, prepago −47,32). Antes de #860 el prepago iba en el asiento de la factura y no quedaban restos. Pasa igual con
+clientes con ficha propia que compran en la tienda.
+
+- **Al facturar, en C# y no en el procedimiento** (decisión con el código delante): tras `EXEC prdCrearFacturaVta` (su único call site,
+  `ServicioFacturas.CrearFactura`), `ServicioRegularizacionCentimos.RegularizarCentimoPrepago`. Por qué no dentro del SP: allí la
+  regularización iría en la transacción de la factura, y un `prdContabilizar` que falla hace ROLLBACK de todo (se llevaría la factura): el
+  requisito era que nunca impida facturar. En C#, va después, en un contexto aparte, y si falla la factura queda como hoy. No hay script de
+  SQL: el procedimiento no cambia (el cuerpo de producción volcado el 11/12/26 coincide en el tramo de prepagos con
+  `Scripts/Issue860_Prepagos_AsientoAparte.sql`).
+- LA regla pura `ReglaCentimoPrepagoFactura.QueRegularizar`: con prepagos facturados en esa factura (`Prepagos.Factura`), total de los
+  efectos (tipo 2, en positivo) − prepagos = ±0,01 (distinto de 0; tope `MAXIMA` = 0,01, no la tolerancia de 0,05 de #824) y, de los
+  efectos y pagos (tipo 3) del documento, UNO solo con pendiente y justo esa diferencia. Si no, nada (más de un céntimo, pagada en parte,
+  abono, dos apuntes con pendiente…).
+- Cómo (EL núcleo de los redondeos, `RegularizacionRedondeoExtracto.Lineas`, el mismo de #824 y de «Pasar el curso a cupón», que ahora lo
+  usa también: `EfectoPendienteCursoACupon` hereda de `ApunteRedondeo`): línea del cliente tipo 3 que LIQUIDA el apunte (`Liquidado` = su
+  Nº Orden) y la de regularización al lado contrario: Debe de **65900004** si le faltaba el céntimo (efecto), Haber de **75900004** si lo
+  tenía a favor (pago). Concepto «Redondeo prepago NV2619913». Diario **`_FRAVTA`** (no `_CobrosTPV`): así `prdDeshacerFacturaVta` (su
+  tramo de #860: asientos con un pago tipo 3 del documento y Contabilidad del diario `_FRAVTA`) lo deshace junto con el cobro del prepago.
+- Escritura: `RepositorioRegularizacionCentimosSql.Regularizar` en `UnidadDeTrabajo.TodoONadaAsync` con `sp_getapplock`
+  («Centimos:{empresa}:{cliente}»), vuelve a leer los pendientes (solo los que siguen igual), `CrearLineasYContabilizarDiario(lineas, db)`,
+  rastro en Modificaciones (Tabla `ExtractoClienteCentimoPrepago`, Anterior = los apuntes en JSON, Nuevo = asiento, diario, neto y
+  cuentas); postcondición: todos a 0. NUNCA lanza: si no aplica no hace nada; si el contexto de la facturación o el ambiente tienen una
+  transacción abierta, no lo toca y lo deja en ELMAH; si falla, ELMAH «[Céntimo del extracto] …» y la factura sigue como hoy.
+- **Limpieza de lo que ya hay: POST `api/ExtractosCliente/RegularizarCentimos`** (Administración, Dirección e Informática; 403 de usted).
+  Cuerpo `{ Empresa, Cliente, Ensayo }` (**Ensayo = true por defecto**). Cada apunte del cliente con pendiente de ±0,01 € (tope FIJO por
+  apunte, en valor absoluto; los de más no se tocan), los positivos y los negativos, con SU contrapartida (no se compensan entre sí: es la
+  forma del núcleo), todos en UN asiento del diario `_CobrosTPV` (el de #824), concepto «Redondeo céntimo NV…», todo o nada, mismo
+  bloqueo, rastro en Modificaciones (Tabla `ExtractoClienteCentimos`). Idempotente: lo regularizado ya no tiene pendiente (repetirlo dice
+  que no hay nada). Como mucho 500 de una vez (`QuedanMas`). Respuesta `ResultadoRegularizarCentimosDTO` { `Ensayo`, `Empresa`, `Cliente`,
+  `Apuntes[]` (Empresa, NumOrden, TipoApunte, Documento, Efecto, Fecha, Concepto, ImportePendiente, CuentaRegularizacion), `Neto` (suma de
+  los pendientes: positivo = gasto, negativo = ingreso), `Asiento`, `QuedanMas`, `Mensaje` }. 409 si otra persona lo está haciendo a la
+  vez; 500 de usted (y ELMAH) si falla, sin cambiar nada.
+- Invariante `extracto-tienda-con-pendiente` (Cobros, desde el 13/11/26) en `CatalogoInvariantes`: apuntes del 31517 con pendiente y
+  modificados hace más de un día (ver docs/claude/plataforma-avisos.md).
+- Constantes de clientes genéricos que ya había en `Constantes.ClientesEspeciales`: `EL_EDEN` 15191, `TIENDA_ONLINE` 31517, `AMAZON`
+  32624, `PUBLICO_FINAL` 10458, `MATERIALES_CURSOS` 31794, `PEDIDO_TIENDA` 9500 (las de factura simplificada, `EsClienteFacturaSimplificada`).
+- Tests: `RegularizacionCentimosTests` (los dos casos reales, fuera del céntimo, dos pendientes, abono, líneas y cuentas, el núcleo de
+  CursoACupon, servicio con transacción abierta y con fallo, limpieza en ensayo y de verdad, más de un céntimo, idempotencia, más de 500,
+  permisos del endpoint, la llamada tras el procedimiento y la invariante).
+- Sin verificar contra la BD: que `prdContabilizar` acepte 65900004 sin centro de coste en `_FRAVTA` (en `_CobrosTPV` ya lo hacen #824 y el
+  curso a cupón) y la forma real de los apuntes del 31517 que se van a limpiar (hacer primero el ensayo).
