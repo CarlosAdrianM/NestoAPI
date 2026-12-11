@@ -54,6 +54,22 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
             StringAssert.Contains(i.Sql, "c.Fecha >= @Desde");
         }
 
+        // Incidencia 1629, capa 2 (11/12/26): el «a medias» de la vinculación de una copia facturada después (no va en una transacción).
+        [TestMethod]
+        public void Catalogo_RectificativaPendienteSinVincular_LineaFacturadaConSuFilaPendiente()
+        {
+            Invariante i = CatalogoInvariantes.Crear().Single(x => x.Clave == "rectificativa-pendiente-sin-vincular");
+
+            Assert.AreEqual(AreasInvariante.FACTURAS, i.Area);
+            Assert.AreEqual(new DateTime(2026, 12, 1), i.Desde);
+            StringAssert.Contains(i.Sql, "FROM dbo.RectificativaPendiente rp WITH (NOLOCK)");
+            StringAssert.Contains(i.Sql, "l.Empresa = rp.Empresa AND l.[Número] = rp.NumeroPedido AND l.[Nº Orden] = rp.NumeroLinea");
+            StringAssert.Contains(i.Sql, "WHERE l.Estado = 4");
+            StringAssert.Contains(i.Sql, "f.Fecha >= @Desde");
+            StringAssert.Contains(i.Sql, "DATEADD(minute, -30, @Ahora)", "Con el margen de las facturas: el paso va justo detrás de prdCrearFacturaVta");
+            StringAssert.Contains(i.Sql, "falta borrar la pendiente");
+        }
+
         [TestMethod]
         public void Catalogo_TodasLasConsultasSonDeSoloLecturaYConNolockEnCadaTabla()
         {

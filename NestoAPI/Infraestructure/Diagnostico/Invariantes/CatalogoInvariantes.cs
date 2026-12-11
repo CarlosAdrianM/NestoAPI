@@ -318,6 +318,37 @@ ORDER BY f.Fecha",
                     QueHacer = "La factura se creó pero no se guardaron los datos fiscales del cliente (ServicioFacturas.PersistirDatosFiscalesFactura): la " +
                         "factura y Verifactu saldrían con los datos de hoy de la ficha, no con los del día de la factura. Avise a Informática."
                 },
+                // Incidencia 1629, capa 2 (11/12/26): el «a medias» de un camino que NO va en una transacción (facturar encadena procedimientos):
+                // la copia que abona sin facturar deja en RectificativaPendiente qué línea de qué factura rectifica, y ServicioFacturas.
+                // VincularRectificativaPendiente, al facturar por la API, la pasa a LinFacturaVtaRectificacion y la borra (best-effort, después
+                // de prdCrearFacturaVta). Si la línea ya está facturada y la fila sigue ahí, ese paso no se hizo (o no se terminó). Las copias
+                // facturan en serie NV, así que «rectificativa-sin-vinculacion» (solo RV/RC) no lo ve.
+                new Invariante
+                {
+                    Clave = "rectificativa-pendiente-sin-vincular",
+                    Nombre = "Líneas de abono ya facturadas cuya vinculación sigue pendiente (RectificativaPendiente)",
+                    Area = AreasInvariante.FACTURAS,
+                    Desde = DESDE_INCIDENCIA_1629,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(rp.Empresa) + '|' + CAST(rp.NumeroPedido AS varchar(20)) + '|' + CAST(rp.NumeroLinea AS varchar(20)) AS Referencia,
+       'Pedido ' + CAST(rp.NumeroPedido AS varchar(20)) + ', línea ' + CAST(rp.NumeroLinea AS varchar(20)) + ': facturada en la ' + RTRIM(f.[Número]) +
+       ' del ' + CONVERT(varchar(10), f.Fecha, 103) + ' y sin vincular a la ' + RTRIM(rp.FacturaOriginalNumero) + ' (línea ' +
+       CAST(rp.FacturaOriginalLinea AS varchar(20)) + ')' +
+       CASE WHEN EXISTS (SELECT 1 FROM dbo.LinFacturaVtaRectificacion r WITH (NOLOCK)
+                         WHERE r.Empresa = l.Empresa AND r.NumeroFactura = RTRIM(f.[Número]) AND r.NumeroLinea = l.[Nº Orden])
+            THEN ' (la vinculación sí está: falta borrar la pendiente)' ELSE '' END AS Detalle
+FROM dbo.RectificativaPendiente rp WITH (NOLOCK)
+INNER JOIN dbo.LinPedidoVta l WITH (NOLOCK) ON l.Empresa = rp.Empresa AND l.[Número] = rp.NumeroPedido AND l.[Nº Orden] = rp.NumeroLinea
+INNER JOIN dbo.CabFacturaVta f WITH (NOLOCK) ON f.Empresa = l.Empresa AND f.[Número] = l.[Nº Factura]
+WHERE l.Estado = {Constantes.EstadosLineaVenta.FACTURA}
+  AND f.Fecha >= @Desde
+  AND f.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_FACTURA}, @Ahora)
+ORDER BY f.Fecha",
+                    QueHacer = "La factura salió pero no se pasaron sus vinculaciones (qué factura rectifica cada línea): Verifactu no la declara como " +
+                        "rectificativa. Avise a Informática: hay que crear las filas de LinFacturaVtaRectificacion desde RectificativaPendiente (lo que hace " +
+                        "ServicioFacturas.VincularRectificativaPendiente), borrar las pendientes y enviar la factura a Verifactu. Si el detalle dice que la " +
+                        "vinculación ya está, solo sobra la pendiente (y mientras siga, lo abonado de esa línea cuenta dos veces al volver a abonar la factura)."
+                },
                 new Invariante
                 {
                     Clave = "cobro-tpv-rendido",
