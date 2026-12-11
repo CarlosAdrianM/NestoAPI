@@ -1340,6 +1340,9 @@ namespace NestoAPI.Controllers
 
             ResultadoPortes portes = CalcularPortesDelCarrito(pedido, preparado.CodigoPostal);
             _ = GestorPortes.GestionarLineasPortes(pedido.Lineas, portes, pedido.iva, pedido.ParametrosIva);
+            // NestoAPI#918 corte 2 (11/12/26): la condonación de portes del club, aquí también, para que lo cobrado sea lo que se graba (el
+            // POST no añade otra si el pedido ya la trae). Apagada salvo Club.Activo, Club.FechaVigor y Club.CondonacionPortes.
+            _ = Infraestructure.Club.CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, preparado.CodigoPostal);
             // NestoAPI#593 (TNV): la línea de portes es nueva; vinculada, lleva el pronto pago como la que se grabará
             pedido.VincularLineas();
 

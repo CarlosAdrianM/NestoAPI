@@ -908,6 +908,32 @@ namespace NestoAPI.Infraestructure.Club
             {
                 ElmahHelper.Log(new Exception($"{ServicioClub.PREFIJO} Error en el cálculo nocturno: {ex.Message}", ex), ServicioClub.USUARIO_JOB);
             }
+            ReconocerCondonacionesPortes();
+        }
+
+        /// <summary>
+        /// NestoAPI#918 corte 2 (11/12/26): las líneas de condonación de portes servidas, al registro de beneficios (idempotente por «Pedido N»).
+        /// Con el club apagado, antes de la fecha de vigor o con Club.CondonacionPortes apagado no lee nada. Nunca rompe.
+        /// </summary>
+        internal static void ReconocerCondonacionesPortes()
+        {
+            try
+            {
+                ResultadoReconocimientoPortesClub r = new ReconocedorCondonacionPortesClub()
+                    .Reconocer(Constantes.Empresas.EMPRESA_POR_DEFECTO, ServicioClub.AhoraMadrid().Date);
+                if (r.Apuntadas > 0)
+                {
+                    ServicioMiClub.Invalidar();
+                }
+                if (r.Fallidas > 0)
+                {
+                    ElmahHelper.Log(new Exception($"{ServicioClub.PREFIJO} [Condonación de portes] {r.Mensaje}"), ServicioClub.USUARIO_JOB);
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"{ServicioClub.PREFIJO} [Condonación de portes] Error al reconocer las líneas servidas: {ex.Message}", ex), ServicioClub.USUARIO_JOB);
+            }
         }
 
         /// <summary>A petición (POST api/Club/Foto/Calcular): solo la foto, aunque el club esté apagado (para preparar la lista inicial).</summary>

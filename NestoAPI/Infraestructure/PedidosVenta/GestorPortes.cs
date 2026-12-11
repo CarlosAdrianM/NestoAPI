@@ -390,6 +390,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 linea.Producto != null &&
                 linea.Producto.Trim().StartsWith("624") &&
                 !EsTextoReembolso(linea.Texto) &&
+                // NestoAPI#918 corte 2 (11/12/26): la línea de condonación del club cuelga de la misma cuenta, pero no son portes
+                !Club.ReglaCondonacionPortesClub.EsTextoCondonacion(linea.Texto) &&
                 EsEstadoVivoCuentaContable(linea.Estado);
         }
 
@@ -412,7 +414,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// </summary>
         public static bool EsLineaPortesDto(Models.PedidosVenta.LineaPedidoVentaDTO linea)
         {
-            if (linea == null || linea.tipoLinea != Constantes.TiposLineaVenta.CUENTA_CONTABLE || EsTextoReembolso(linea.texto))
+            // NestoAPI#918 corte 2 (11/12/26): la línea de condonación del club tampoco es una línea de portes
+            if (linea == null || linea.tipoLinea != Constantes.TiposLineaVenta.CUENTA_CONTABLE || EsTextoReembolso(linea.texto)
+                || Club.ReglaCondonacionPortesClub.EsTextoCondonacion(linea.texto))
             {
                 return false;
             }
@@ -644,7 +648,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 l.tipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE &&
                 l.Producto != null &&
                 l.Producto.Trim().StartsWith("624") &&
-                !(l.texto != null && l.texto.IndexOf("reembolso", StringComparison.OrdinalIgnoreCase) >= 0));
+                !(l.texto != null && l.texto.IndexOf("reembolso", StringComparison.OrdinalIgnoreCase) >= 0) &&
+                // NestoAPI#918 corte 2: la condonación del club no es la línea de portes
+                !Club.ReglaCondonacionPortesClub.EsTextoCondonacion(l.texto));
 
             // Buscar línea existente de comisión reembolso
             var lineaReembolsoExistente = lineas.FirstOrDefault(l =>

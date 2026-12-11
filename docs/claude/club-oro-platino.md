@@ -228,10 +228,8 @@ Código en `Infraestructure/Club/MiClub.cs`; tests en `NestoAPI.Tests/Infrastruc
     `[Fecha Albarán]`; ahorro = `ROUND(Bruto × Descuento, 2)` (sin IVA y sin el pronto pago); una rectificativa resta sola. «Se ha ahorrado ya
     84,00 € en portes» / «En 7 pedidos de la tienda online (importes sin IVA).». Medida de noche («v»).
 - Lo que NO se calcula (no hay rastro; no se estima) y qué haría falta:
-  - Portes en pedidos de vendedor (Nesto, NestoApp, plantilla): el corte 2 aún no existe. Si la condonación va en la línea de portes con el
-    porcentaje en `Descuento` y el texto «GASTOS DE TRANSPORTE - CLUB …» (como la tienda), sale sola; si va como línea aparte con cantidad
-    negativa (lo hablado el 09/12), hace falta un texto propio fijo (p. ej. «CONDONACIÓN PORTES - CLUB …») y una rama más en `SQL_PORTES`
-    (`−Base Imponible` de esas líneas).
+  - Portes en pedidos de vendedor (Nesto, NestoApp, plantilla): desde el 11/12/26 el corte 2 pone una línea de condonación aparte (APAGADA) y
+    el reconocedor nocturno la apunta en el registro; «Mi club» la ve por el registro, no por `SQL_PORTES` (ver «Corte 2» más abajo).
   - Moodle gratis (2/1 al año): nada lo registra. Haría falta la inscripción con el curso, la fecha y su precio de tarifa (o la línea del
     pedido a precio de tarifa con 100 % de descuento y un texto o subgrupo fijo del club).
   - Descuento en cursos (10 % / 5 %): haría falta que el descuento del club vaya en su propio campo o línea (p. ej. `DescuentoProducto` con un
@@ -262,7 +260,7 @@ pena darlo.» Código en `Infraestructure/Club/BeneficiosClub.cs`; tests en `Nes
 
 | Clave | Beneficio | Dónde se concede hoy en el código | Cómo queda registrado | Qué falta |
 |---|---|---|---|---|
-| `Portes` | Portes condonados (Platino 100 %, Oro 50 %) | Tienda online: el importador de Nesto (`ReglaOfertasYClubTienda`), no la API. Pedidos de vendedor: en ningún sitio (corte 2 sin hacer) | Tienda: AUTOMÁTICO por sus líneas «GASTOS DE TRANSPORTE - CLUB …» (no se copian a la tabla). Vendedor: a mano con `Pedido` | El corte 2 (`ReglaBasePortes`) debe llamar a `ApuntarEnSegundoPlano` con `Pedido` y `Referencia` «Pedido N» si su línea no lleva el texto del club |
+| `Portes` | Portes condonados (Platino 100 %, Oro 50 %) | Tienda online: el importador de Nesto (`ReglaOfertasYClubTienda`), no la API. Pedidos de vendedor y app de clientes: la línea de condonación del corte 2 (11/12/26, APAGADA con `Club.CondonacionPortes`) | Tienda: AUTOMÁTICO por sus líneas «GASTOS DE TRANSPORTE - CLUB …» (no se copian a la tabla). Vendedor: el reconocedor nocturno apunta cada pedido servido con «Pedido N» (la misma referencia que a mano: no se duplica) | Encender el interruptor cuando Carlos cierre las dudas del corte 2 |
 | `Moodle` | Cursos online gratis (2 Platino / 1 Oro al año) | En ningún sitio | A mano (Importe = tarifa del curso sin IVA) | El mecanismo que da el curso (inscripción en Moodle) y su enganche |
 | `DescuentoCursos` | 10 % Platino / 5 % Oro en cursos | En ningún sitio | A mano (Importe = descuento en euros) | El corte 6: aplicar el descuento con su propio origen y apuntarlo con la línea como referencia |
 | `ReservaCursos` | Platino reserva sin adelantar la señal | En ningún sitio | A mano (sin importe) | El corte 6 y su enganche (referencia = inscripción) |
@@ -298,6 +296,49 @@ pena darlo.» Código en `Infraestructure/Club/BeneficiosClub.cs`; tests en `Nes
 - Medición nocturna «w» (Mi club) y «w1» (resumen).
 - No verificado: las consultas contra la BD real (ni la tabla existe); ver en la medición nocturna tras lanzar el script.
 
+## Corte 2: portes condonados en los pedidos de vendedor (NestoAPI#918, 11/12/26) — APAGADO
+
+### Línea de condonación aparte y reconocedor nocturno (11/12/26)
+- **Qué**: en los pedidos de Nesto, NestoApp, la plantilla y el carrito de la app de clientes, a una socia con beneficios se le añade, junto a
+  la línea de portes, una LÍNEA DE CONDONACIÓN: la MISMA cuenta 624… que la de portes, cantidad −1, precio = lo condonado (Platino 100 %, Oro
+  50 % de la base de la línea de portes, a 2 decimales AwayFromZero), almacén, delegación, forma de venta, estado, IVA y fecha de la de
+  portes, y texto fijo «CONDONACIÓN PORTES - CLUB PLATINO» / «CONDONACIÓN PORTES - CLUB ORO 50 %» (el principio
+  `ReglaCondonacionPortesClub.PREFIJO_TEXTO` es lo que la reconoce; también sin tilde). **La línea de portes no se toca** (su importe solo lo
+  cambian Almacén y Compras) y `ReglaBasePortes` no cambia: la condonación es de cuenta, no cuenta para el mínimo.
+- **Tres llaves, las tres apagadas hoy**: `Club.Activo` y `Club.FechaVigor` (las dos dentro de `NivelVigente`, que devuelve «sin nivel») y
+  `Club.CondonacionPortes` en ParametrosUsuario «(defecto)» (sin fila o distinto de «1» = apagada; se lee con los demás `Club.%`, caché de
+  5 min). Con el interruptor apagado ni se pregunta el nivel. Hoy no cambia nada en ningún pedido.
+- **LA regla** `ReglaCondonacionPortesClub` (pura, `Infraestructure/Club/CondonacionPortesClub.cs`): `Decidir(encendida, nivel, cp, basePortes)`
+  = condona solo con `NivelVigente(...).ConBeneficios` (miembro y sin suspender), portes > 0 y **península** (CP español que no es 07, 35, 38,
+  51 ni 52; Portugal o CP vacío no); `PlanSincronizar` para el PUT.
+- **Dónde** (`CondonacionPortesClub`, nunca lanza: si falla, el pedido se guarda sin condonación y «[Condonación de portes]» a ELMAH):
+  - POST `PedidosVentaController`: tras `GestionarLineasPortes` (fuera de Glovo y canal externo) `AnadirEnPedidoNuevo(pedido, cp)`; si el
+    pedido ya trae una, no añade otra.
+  - Carrito de la app (`PedidosClienteController.CalcularTotalDelCarrito`): la misma llamada, para que lo que se cobra sea lo que se graba.
+  - PUT: tras quitar o reponer los portes, `PlanPedidoModificado` con las líneas que quedan (y la de portes recién creada): si ya está la que
+    toca, nada; si cambian los portes, el nivel (o se suspende) o alguien tocó su precio, se quita y se pone la que toca; sin portes vivos, se
+    quita. **Una condonación en un picking no se toca**, ni lo ya servido.
+  - Las líneas de condonación NO cuentan como portes: `GestorPortes.EsLineaPortesViva`, `EsLineaPortesDto`, la búsqueda de
+    `GestionarLineasPortes` y la del borrado de portes del PUT las excluyen (si no, «ya lleva portes» con solo la condonación, o el PUT
+    borraría la condonación en lugar de los portes).
+- **El reconocedor** (`ReconocedorCondonacionPortesClub`, al final del job `club-calculo` de las 3:35): con el club vigente y el interruptor
+  encendido, UNA consulta (`LectorCondonacionesPortesClubSql`, NOLOCK, empresa y espejo) de las líneas de condonación SERVIDAS (Estado ≥ 2) de
+  los últimos 35 días por `[Fecha Albarán]` (nunca antes de la entrada en vigor), agrupadas por pedido, y cada pedido al registro con
+  `RegistroBeneficiosClub.Apuntar`: clave Portes, nivel por el texto, importe = −base, `Pedido` y referencia «Pedido N» («Pedido 3/N» en la
+  espejo). **Sin contar dos veces**: es la misma referencia que se usa a mano (apunte idempotente: el segundo sale «ya estaba»); `SQL_PORTES`
+  de «Mi club» solo lee el texto de la tienda, no este; y `BeneficioPortesClub` ya suma lo apuntado en UN beneficio «Portes». Por eso no hay
+  una estrategia nueva en `NucleoBeneficiosClub`: otra que leyera las líneas contaría dos veces. Si apunta algo, `ServicioMiClub.Invalidar()`;
+  lo que no apunte, a ELMAH. Medición nocturna «w2».
+- Tests en `CondonacionPortesClubTests`.
+- No verificado: contra la BD real (la línea aún no se crea; «w2» mide el recorrido); que `prdCrearFacturaVta` y la contabilidad lleven bien
+  una línea 624 negativa (sí lo hacen con abonos); el picking: `PedidoPicking.LlevaPortes` sigue viendo la condonación como «lleva portes»
+  (no tiene el texto) y `GeneradorPortes` no condona los portes que añade a una entrega parcial.
+- **Dudas para Carlos (por eso está apagada)**: (1) el texto («CONDONACIÓN PORTES - CLUB …» es una propuesta; una vez encendido, no se cambia
+  sin cambiar el reconocedor); (2) la cuenta: la misma de los portes (lo hablado el 09/12) o una propia; (3) «solo servicio estándar»: hoy
+  condona los portes que pone la API (los de `GestorPortes`), no Glovo ni canal externo; ¿y si el vendedor elige un servicio urgente?;
+  (4) Portugal, Ceuta y Melilla fuera; (5) portes de una entrega parcial que añade el picking; (6) quién puede quitar la condonación (hoy
+  el PUT la repone siempre); (7) un abono de la línea de condonación no desanota el registro.
+
 ## Pendiente (otros cortes)
-2 portes (línea de condonación en `ReglaBasePortes` con `NivelVigente(...).ConBeneficios`), 3 Nesto (ficha y pantalla de aprobación), 5
+2 portes: encender `Club.CondonacionPortes` cuando se cierren sus dudas (hecho el 11/12/26, apagado), 3 Nesto (ficha y pantalla de aprobación), 5
 eventos, 6 cursos, 7 TNV, 8 indicadores, 9 febrero. Todos deben preguntar SOLO a `IServicioClub.NivelVigente`.

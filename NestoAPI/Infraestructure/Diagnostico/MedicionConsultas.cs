@@ -892,6 +892,20 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // w2. Condonación de portes del club (NestoAPI#918 corte 2, 11/12/26): la lectura del reconocedor nocturno (líneas de condonación
+            // servidas en 35 días, por [Fecha Albarán]). Solo lectura; hoy no hay ninguna (la línea aún no se crea), mide el recorrido.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "w2. Club Oro y Platino: líneas de condonación de portes servidas en 35 días (reconocedor nocturno)",
+                Camino = "LectorCondonacionesPortesClubSql.Leer (job club-calculo)",
+                Ejecutar = () =>
+                {
+                    List<Club.CondonacionPortesServida> filas = new Club.LectorCondonacionesPortesClubSql()
+                        .Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO, hoy.AddDays(-Club.ReconocedorCondonacionPortesClub.DIAS_ATRAS), hoy.AddDays(1));
+                    return Task.FromResult(new MedidaConsulta { Filas = filas.Count, Detalle = $"{filas.Count} pedido(s), {filas.Sum(f => f.Importe)} € condonados." });
+                }
+            });
+
             // x. Documentos de proveedor (Carlos 10/12/26): el estado de la tabla, el listado de un pedido y la búsqueda por la clave de anclaje.
             // Solo lectura, con un pedido y un proveedor que no existen.
             lista.Add(new ConsultaAMedir

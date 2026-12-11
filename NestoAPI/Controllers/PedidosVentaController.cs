@@ -2974,6 +2974,7 @@ namespace NestoAPI.Controllers
 
                 // NestoAPI#277: vendedor de las líneas de cuenta contable (portes/reembolso) = predominante por grupo.
                 string vendedorContablePut = this.gestor.CalcularVendedorCuentaContable(pedido);
+                LinPedidoVta linPedidoPortesNuevaPut = null;
                 // Añadir portes si no los tiene y los necesita
                 if (resultadoPortesPut.ImportePortes > 0 && !resultadoPortesPut.PortesGratis && !yaLlevaPortesBD)
                 {
@@ -2981,6 +2982,7 @@ namespace NestoAPI.Controllers
                     if (lineaPortesPut != null)
                     {
                         var linPedidoPortes = this.gestor.CrearLineaVtaConIvaCabecera(lineaPortesPut, pedido.empresa, pedido.numero, vendedorContablePut, cabPedidoVta.IVA);
+                        linPedidoPortesNuevaPut = linPedidoPortes;
                         _ = db.LinPedidoVtas.Add(linPedidoPortes);
                         pedido.Lineas.Add(lineaPortesPut);
                     }
@@ -2999,11 +3001,38 @@ namespace NestoAPI.Controllers
                             l.tipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE &&
                             l.Producto != null &&
                             l.Producto.Trim().StartsWith("624") &&
-                            !(l.texto != null && l.texto.IndexOf("reembolso", StringComparison.OrdinalIgnoreCase) >= 0));
+                            !(l.texto != null && l.texto.IndexOf("reembolso", StringComparison.OrdinalIgnoreCase) >= 0) &&
+                            !Infraestructure.Club.ReglaCondonacionPortesClub.EsLineaCondonacion(l));
                         if (lineaPortesDTO != null)
                         {
                             pedido.Lineas.Remove(lineaPortesDTO);
                         }
+                    }
+                }
+
+                // NestoAPI#918 corte 2 (Carlos 11/12/26): la condonación del club sigue a los portes que han quedado (se pone, se quita o se
+                // rehace; la que está en un picking no se toca). Apagada salvo Club.Activo, Club.FechaVigor y Club.CondonacionPortes.
+                var lineasVivasCondonacion = cabPedidoVta.LinPedidoVtas.Where(l => db.Entry(l).State != EntityState.Deleted).ToList();
+                if (linPedidoPortesNuevaPut != null && !lineasVivasCondonacion.Contains(linPedidoPortesNuevaPut))
+                {
+                    lineasVivasCondonacion.Add(linPedidoPortesNuevaPut);
+                }
+                var planCondonacionClub = Infraestructure.Club.CondonacionPortesClub.PlanPedidoModificado(pedido.empresa, pedido.cliente, codigoPostalPut, lineasVivasCondonacion);
+                if (planCondonacionClub != null)
+                {
+                    foreach (LinPedidoVta quitar in planCondonacionClub.Quitar)
+                    {
+                        _ = db.LinPedidoVtas.Remove(quitar);
+                        foreach (LineaPedidoVentaDTO dtoQuitar in pedido.Lineas.Where(l => l.id != 0 && l.id == quitar.Nº_Orden).ToList())
+                        {
+                            _ = pedido.Lineas.Remove(dtoQuitar);
+                        }
+                    }
+                    if (planCondonacionClub.Anadir != null)
+                    {
+                        var linCondonacion = this.gestor.CrearLineaVtaConIvaCabecera(planCondonacionClub.Anadir, pedido.empresa, pedido.numero, vendedorContablePut, cabPedidoVta.IVA);
+                        _ = db.LinPedidoVtas.Add(linCondonacion);
+                        pedido.Lineas.Add(planCondonacionClub.Anadir);
                     }
                 }
 
@@ -4226,6 +4255,15 @@ namespace NestoAPI.Controllers
                         linPedido = this.gestor.CrearLineaVta(lineaNueva, pedido.numero, pedido.empresa, pedido.iva, plazoPago, pedido.cliente, pedido.contacto, pedido.ruta, vendedorContable);
                         lineasPedidoInsertar.Add(linPedido);
                     }
+                }
+
+                // NestoAPI#918 corte 2 (Carlos 11/12/26): los portes del club, en una línea de condonación aparte (la de portes no se toca).
+                // Apagada salvo Club.Activo, Club.FechaVigor y Club.CondonacionPortes; nunca lanza.
+                LineaPedidoVentaDTO lineaCondonacionClub = Infraestructure.Club.CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, codigoPostalPortes);
+                if (lineaCondonacionClub != null)
+                {
+                    linPedido = this.gestor.CrearLineaVta(lineaCondonacionClub, pedido.numero, pedido.empresa, pedido.iva, plazoPago, pedido.cliente, pedido.contacto, pedido.ruta, vendedorContable);
+                    lineasPedidoInsertar.Add(linPedido);
                 }
             }
 
