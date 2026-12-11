@@ -891,7 +891,7 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
 - Lo que NO cambia: el apunte del reintento lleva la fecha del día en que se hace (como la notificación: `DateTime.Today`); una notificación
   repetida de Redsys que vuelva a fallar encola otra cadena de reintentos (cada uno comprueba antes de apuntar).
 
-### Enlaces de pago: el pedido guardado en el enlace y el cobro de un pedido sin facturar al prepago (NestoAPI#849, Carlos 01/12/26)
+### Enlaces de pago: el pedido guardado en el enlace y el cobro de un pedido sin facturar al prepago (NestoAPI#849, Carlos 01/12/26; encendido, ver la corrección del 11/12/26)
 - Ya estaba (corte 1, 11/11/26, commits 1674663e y 5e3de768): columnas `PagosTPV.EmpresaPedido` (nvarchar(2)) y `PagosTPV.Pedido` (int),
   fuera del EDMX (`Scripts/Issue849_PagosTPV_Pedido.sql`, ya lanzado: se ven en producción), `ColumnaPedidoPagosTPV` (SQL plano; sin la
   columna, todo por el concepto), relleno hacia atrás de 12 meses y, al crear un enlace TPV virtual (o el cobro de un pedido de la app),
@@ -925,14 +925,15 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
     rastro). Por qué en sombra: la issue pedía estudiarlo antes con Administración (pegas: el prepago se borra con el pedido —la API ya no
     deja borrar un pedido con prepagos, Nesto viejo sí—, y la fecha del banco: ahora va en `FechaCobro`, falta comprobar que
     `prdCrearFacturaVta` la use). Sin script.
+    **ENCENDIDO (corrección del 11/12/26): `Pagos.EnlacesPedidoAlPrepago` = 1 en producción**; desde el 04/12/26 estos cobros nacen como
+    prepagos con `Origen` `ENLACE_TPV` (ver `docs/claude/prepagos.md`). Lo de «sombra» y «NO ENCENDER» de aquí abajo es la historia del 01/12.
     **NO ENCENDER (Carlos 01/12/26) hasta que estén publicadas las medidas 1 y 2 de `docs/claude/prepagos.md`** (el prepago sigue a las
     líneas al unir/agrupar y el vigilante diario de prepagos huérfanos): con el interruptor encendido el cobro del enlace deja de ir al
     extracto y pasa a depender de que el pedido se facture con su prepago.
 - Para Nesto y NestoApp (no cambia nada si no lo mandan): al crear un enlace de pago desde un pedido o eligiendo un pedido, mandar
   `"PedidoRelacionado": 932185` en el cuerpo de `POST api/Pagos` (y enseñar el aviso `PedidoNoGuardado` si vuelve). Nesto hoy manda
   Empresa, Cliente, Importe, Descripcion «Pago pedido N de Nueva Visión», Correo y Movil (`PedidoVentaService.EnviarCobroTarjeta`).
-- Pendiente: que Nesto/NestoApp manden el campo; la pantalla de enlaces de Nesto con la columna Pedido; revisar con Administración las filas
-  en sombra y decidir encenderlo; lo del corte 2 de la issue que no se ha hecho (cuenta de anticipos separada y aplicar el anticipo en la
+- Pendiente: que Nesto/NestoApp manden el campo; la pantalla de enlaces de Nesto con la columna Pedido; lo del corte 2 de la issue que no se ha hecho (cuenta de anticipos separada y aplicar el anticipo en la
   factura con su fecha, efecto en remesas/Verifactu/cuadre de bancos). Tests: `CobroEnlaceAlPrepago849Tests`, `PedidoEnlacePago849Tests`.
 - **Fila «Contabilizado» en el correo interno «Cobro NestoPago realizado» (Carlos 02/12/26)**: el que va a `administracion@` (con copia a
   quien creó el enlace) dice dónde ha quedado el dinero; el correo del cliente, el asunto y las demás filas no cambian. El correo ya salía
