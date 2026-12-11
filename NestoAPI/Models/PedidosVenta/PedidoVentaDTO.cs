@@ -243,6 +243,15 @@ namespace NestoAPI.Models.PedidosVenta
         /// </summary>
         public string SiQuedaSinLineas { get; set; }
         /// <summary>
+        /// Carlos 11/12/26: el cliente sabe preguntar por los productos repetidos (el Nesto nuevo lo manda a true). Con true, un PUT con
+        /// líneas nuevas (id 0) de productos que el pedido ya tenía contesta 409 PRODUCTOS_REPETIDOS (error.details.repetidos
+        /// [{producto, nombre, cantidadQueYaTenia, cantidadQueSeAnade}] y error.details.puedeConfirmar = true) sin guardar nada. Null o
+        /// false (NestoApp, Nesto viejo): se guarda como siempre. Ver ReglaProductosRepetidos.
+        /// </summary>
+        public bool? AvisaRepetidos { get; set; }
+        /// <summary>Carlos 11/12/26: el usuario ya ha dicho que sí a los productos repetidos: el PUT se guarda como hoy.</summary>
+        public bool? ConfirmarRepetidos { get; set; }
+        /// <summary>
         /// NestoAPI#538: el PUT lo hace la propia API (unir pedidos deja la ampliación vacía a propósito): no se pregunta por el pedido
         /// que se queda sin líneas. Nunca viaja.
         /// </summary>

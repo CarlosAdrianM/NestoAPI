@@ -2226,6 +2226,10 @@ namespace NestoAPI.Controllers
             // cliente sabe preguntar: ConfirmarFechaEntregaLejana = false). Lo que ya estaba así y no se toca, no.
             AvisoFechaEntregaLejana.Comprobar(pedido, cabPedidoVta.LinPedidoVtas, DateTime.Today);
 
+            // Carlos 11/12/26: una línea nueva de un producto que el pedido ya tenía se pregunta (409 PRODUCTOS_REPETIDOS, nada guardado),
+            // solo si el cliente sabe preguntar (AvisaRepetidos = true) y no lo ha confirmado ya. Ofertas, regalos y El Edén, no.
+            ReglaProductosRepetidos.Comprobar(pedido, cabPedidoVta.LinPedidoVtas);
+
             // NestoAPI#538 (Carlos 11/12/26): el pedido que tenía líneas y se queda sin ninguna no se guarda vacío: 409 PEDIDO_SIN_LINEAS con
             // la pregunta o, con SiQuedaSinLineas = «Borrar», se borra por el camino del DELETE. Antes de tocar nada (y antes de la pregunta
             // de las inscripciones, que al borrar se hace con borrarPedido). Ni notas de entrega ni llamadas internas (unir pedidos).

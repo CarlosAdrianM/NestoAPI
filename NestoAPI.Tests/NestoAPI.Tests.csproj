@@ -382,6 +382,7 @@
     <Compile Include="Infrastructure\PedidosVenta\ModosServicioPlanesTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ReglaBorrarPedidoVentaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\PedidoSinLineasTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\ProductosRepetidosTests.cs" />
     <Compile Include="Controllers\PedidosClienteControllerTests.cs" />
     <Compile Include="Controllers\PedidosClienteMetodoPagoTests.cs" />
     <Compile Include="Controllers\PedidosClienteOrigenPushTests.cs" />

@@ -173,6 +173,27 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   entrega, sin picking vivo o con varios, etiqueta en curso (cambiaría el reembolso), la agencia ya lo tiene (`YaLoTieneLaAgencia`), fecha posterior a la
   del picking o no llega al mínimo. Otras líneas negativas no se tocan. Nunca rompe el PUT (ELMAH). Sin script.
 
+### Productos repetidos al modificar: 409 PRODUCTOS_REPETIDOS confirmable (Carlos 11/12/26; NestoApp#311)
+
+Al MODIFICAR (`PUT api/PedidosVenta`), una línea nueva (id 0) de un producto que el pedido ya tenía suele ser un despiste (se añade otra
+vez en vez de cambiar la cantidad). Regla pura `Infraestructure/PedidosVenta/ReglaProductosRepetidos.cs`, llamada en el PUT justo tras
+`AvisoFechaEntregaLejana.Comprobar`, antes de tocar ninguna línea:
+- **Solo si el cliente sabe preguntar**: `PedidoVentaDTO.AvisaRepetidos = true` (aditivo; el Nesto nuevo lo mandará). Null o false
+  (NestoApp hasta su gemela #311, Nesto viejo, llamadas internas como unir pedidos): se guarda como siempre. Con
+  `ConfirmarRepetidos = true`, como hoy. No hay interruptor: lo decide el cliente con el campo.
+- **409 `PRODUCTOS_REPETIDOS`, nada guardado**: `error.details.repetidos` = [{`producto`, `nombre`, `cantidadQueYaTenia`,
+  `cantidadQueSeAnade`}] (nombres fijados con JsonProperty) y `error.details.puedeConfirmar = true`. Mensaje de usted: «El pedido N ya tenía
+  el producto 17404 (NOMBRE): tenía 2 unidades y se añaden 1 unidad. ¿Lo añade igualmente en otra línea?» (con varios, la lista).
+  Sí → repetir el PUT con `ConfirmarRepetidos = true`.
+- **Qué cuenta**: líneas nuevas de producto (TipoLinea 1, cantidad > 0) cuyo producto está en una línea de producto que SE QUEDA tras el
+  PUT: las que vienen en el cuerpo con cantidad (con su cantidad) y las de albarán o factura que no vienen (como `ProductosQueQuedanTrasElPut`).
+  La que se borra en el mismo PUT (cantidad 0 o pendiente que no viene) no cuenta. Varias líneas nuevas del mismo producto se suman.
+- **Qué no**: líneas nuevas con `oferta` (la parte gratis de un N+M, el mismo producto a otro precio dentro de la oferta), regalos (precio 0 o
+  descuento del 100 %), cuentas contables y textos; El Edén (`Constantes.ClientesEspeciales.EL_EDEN`) no pregunta nunca. El nombre sale
+  del Texto de la línea guardada (sin consulta nueva).
+- Tests: `ProductosRepetidosTests` (409 con detalles y contrato JSON, sin campo / false / confirmado, El Edén, ofertas y regalos, línea
+  borrada en el mismo PUT, la de albarán que no viene, varios repetidos, y que la llamada está antes de tocar las líneas).
+
 ### Qué modos de servicio se ofrecen: por plan de entregas (Carlos 19/11/26)
 - En Algete ya no por colores: `SugeridorModoServicio` saca los hechos de cada grupo (unidades que salen AHORA, que traen las TIENDAS y sin cubrir) con
   la misma lectura (ColorStock con distintas cantidades, en memoria con el gestor precargado) y `ModosServicioPermitidos.CalcularPorPlanes` compara el
