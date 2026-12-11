@@ -1019,3 +1019,16 @@ guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido
 - **Agrupar** (P.O., fin de mes: `PersistenciaMovimientoLineasSql.Mover` → `BorrarOrigenesVacios`): después del traslado de prepagos, en su
   misma transacción, cada origen distinto del destino (Mover es síncrono: se llama con `Task.Run(...).GetResult()`).
 - El traspaso a la empresa espejo NO se ha tocado (`ReglaTraspasoConPrepagos` deja la cabecera vacía a propósito).
+
+## Últimas ventas de un producto a un cliente con pedido, albarán, factura y descuentos (sugerencia 1660, abonos en tienda, 11/12/26)
+- `GET api/PlantillaVentas/UltimasVentasProductoCliente?empresa=&clienteUltimasVentas=&productoUltimasVentas=` (plantilla de Nesto y
+  NestoApp). Ampliado de forma ADITIVA: los mismos campos de siempre (`fecha`, `cantidad`, `precioBruto`, `descuentos` = SumaDescuentos,
+  `precioNeto`) y, por venta, `pedido` (int, LinPedidoVta.Número), `albaran` (int?, Nº_Albarán), `factura` (string, Nº_Factura recortado),
+  `precio` (decimal?, LinPedidoVta.Precio), `descuentoCliente`, `descuentoProducto`, `descuentoLinea` (LinPedidoVta.Descuento), `descuentoPP`
+  y `aplicarDescuento` (bool, Aplicar_Dto). Los nombres JSON salen tal cual (no hay resolver camelCase en WebApiConfig).
+- Parámetros opcionales nuevos: `soloVentas` (por defecto false = como hoy, con abonos; true = solo Cantidad > 0) y `maximo` (por defecto
+  10, como hoy; ≤ 0 = 10; tope 100, `ULTIMAS_VENTAS_TOPE`). Sin ellos, la respuesta es la de siempre más los campos nuevos.
+- La misma consulta (empresa y su empresa de IVA, con albarán, de la más reciente a la más antigua), ahora en
+  `PlantillaVentasController.ConsultaUltimasVentas` (una sola consulta, sin N+1). Sigue con `[CerradoAClientesTienda]` (NestoAPI#190), sin cambios.
+- Tests: `UltimasVentasProductoClienteTests` (en `PlantillaVentasControllerTests.cs`): campos de siempre y nuevos, abonos y `soloVentas`,
+  `maximo` y su tope, filtro, nombres del JSON, parámetros opcionales y el filtro de clientes de la tienda.

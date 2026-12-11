@@ -689,6 +689,19 @@ namespace NestoAPI.Models
         public decimal precioBruto { get; set; }
         public decimal descuentos { get; set; }
         public decimal precioNeto { get; set; }
+        // Sugerencia 1660 (abonos en tienda), aditivos: de qué pedido, albarán y factura sale y cómo se llegó al precio
+        public int pedido { get; set; }
+        public int? albaran { get; set; }
+        public string factura { get; set; }
+        /// <summary>LinPedidoVta.Precio (la tarifa de la línea, antes de descuentos).</summary>
+        public decimal? precio { get; set; }
+        public decimal descuentoCliente { get; set; }
+        public decimal descuentoProducto { get; set; }
+        /// <summary>LinPedidoVta.Descuento (el de la línea).</summary>
+        public decimal descuentoLinea { get; set; }
+        public decimal descuentoPP { get; set; }
+        /// <summary>LinPedidoVta.Aplicar_Dto.</summary>
+        public bool aplicarDescuento { get; set; }
     }
     public class VendedorDTO
     {

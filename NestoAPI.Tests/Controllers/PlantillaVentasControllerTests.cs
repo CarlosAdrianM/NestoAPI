@@ -400,4 +400,118 @@ namespace NestoAPI.Tests.Controllers
 
         #endregion
     }
+
+    /// <summary>
+    /// Sugerencia 1660 (abonos en tienda): GET api/PlantillaVentas/UltimasVentasProductoCliente ampliado de forma ADITIVA
+    /// (pedido, albarán, factura, precio y cada descuento; soloVentas y maximo opcionales).
+    /// </summary>
+    [TestClass]
+    public class UltimasVentasProductoClienteTests
+    {
+        private static LinPedidoVta Linea(int pedido, DateTime? fechaAlbaran, short cantidad, string empresa = "1", string cliente = "15191",
+            string producto = "17404", int? albaran = 700, string factura = "NV26/1234  ")
+        {
+            return new LinPedidoVta
+            {
+                Empresa = empresa, Número = pedido, Nº_Cliente = cliente, Producto = producto, Fecha_Albarán = fechaAlbaran,
+                Cantidad = cantidad, Precio = 10m, Bruto = 10m * cantidad, DescuentoCliente = 0.1m, DescuentoProducto = 0.05m,
+                Descuento = 0.02m, DescuentoPP = 0.03m, SumaDescuentos = 0.2m, Base_Imponible = 8m * cantidad, Aplicar_Dto = true,
+                Nº_Albarán = albaran, Nº_Factura = factura
+            };
+        }
+
+        private static List<UltimasVentasProductoClienteDTO> Consultar(IEnumerable<LinPedidoVta> lineas, bool soloVentas = false,
+            int maximo = PlantillaVentasController.ULTIMAS_VENTAS_POR_DEFECTO)
+            => PlantillaVentasController.ConsultaUltimasVentas(lineas.AsQueryable(), "1", "3", "15191", "17404", soloVentas, maximo).ToList();
+
+        [TestMethod]
+        public void UltimasVentas_LosCamposDeSiempreNoCambianYLlevanLosNuevos()
+        {
+            var r = Consultar(new[] { Linea(931000, new DateTime(2026, 12, 1), 2) }).Single();
+
+            Assert.AreEqual(new DateTime(2026, 12, 1), r.fecha);
+            Assert.AreEqual((short)2, r.cantidad);
+            Assert.AreEqual(10m, r.precioBruto);
+            Assert.AreEqual(0.2m, r.descuentos);
+            Assert.AreEqual(8m, r.precioNeto);
+            Assert.AreEqual(931000, r.pedido);
+            Assert.AreEqual(700, r.albaran);
+            Assert.AreEqual("NV26/1234  ", r.factura, "La consulta no recorta; lo hace la acción");
+            Assert.AreEqual(10m, r.precio);
+            Assert.AreEqual(0.1m, r.descuentoCliente);
+            Assert.AreEqual(0.05m, r.descuentoProducto);
+            Assert.AreEqual(0.02m, r.descuentoLinea);
+            Assert.AreEqual(0.03m, r.descuentoPP);
+            Assert.IsTrue(r.aplicarDescuento);
+        }
+
+        [TestMethod]
+        public void UltimasVentas_PorDefectoIncluyeAbonosYSoloVentasLosQuita()
+        {
+            var lineas = new[]
+            {
+                Linea(1, new DateTime(2026, 12, 3), -1, factura: "RV26/5"),
+                Linea(2, new DateTime(2026, 12, 2), 1),
+                Linea(3, new DateTime(2026, 12, 1), 0)
+            };
+
+            CollectionAssert.AreEqual(new[] { 1, 2, 3 }, Consultar(lineas).Select(v => v.pedido).ToArray(), "Como hoy: con abonos");
+            CollectionAssert.AreEqual(new[] { 2 }, Consultar(lineas, soloVentas: true).Select(v => v.pedido).ToArray(), "Solo Cantidad > 0");
+        }
+
+        [TestMethod]
+        public void UltimasVentas_MaximoPorDefecto10_ConTopeY_CeroONegativoEsElDeSiempre()
+        {
+            List<LinPedidoVta> lineas = Enumerable.Range(1, 150).Select(i => Linea(i, new DateTime(2026, 1, 1).AddDays(i), 1)).ToList();
+
+            Assert.AreEqual(10, Consultar(lineas).Count);
+            Assert.AreEqual(150, Consultar(lineas).First().pedido, "La más reciente primero");
+            Assert.AreEqual(25, Consultar(lineas, maximo: 25).Count);
+            Assert.AreEqual(PlantillaVentasController.ULTIMAS_VENTAS_TOPE, Consultar(lineas, maximo: 100000).Count);
+            Assert.AreEqual(10, Consultar(lineas, maximo: 0).Count);
+            Assert.AreEqual(10, Consultar(lineas, maximo: -5).Count);
+        }
+
+        [TestMethod]
+        public void UltimasVentas_FiltraEmpresaYSuIvaClienteProductoYConAlbaran()
+        {
+            var lineas = new[]
+            {
+                Linea(1, new DateTime(2026, 12, 1), 1),
+                Linea(2, new DateTime(2026, 12, 2), 1, empresa: "3"),
+                Linea(3, new DateTime(2026, 12, 3), 1, empresa: "2"),
+                Linea(4, new DateTime(2026, 12, 4), 1, cliente: "1"),
+                Linea(5, new DateTime(2026, 12, 5), 1, producto: "1"),
+                Linea(6, null, 1, albaran: null, factura: null)
+            };
+
+            CollectionAssert.AreEquivalent(new[] { 1, 2 }, Consultar(lineas).Select(v => v.pedido).ToArray());
+        }
+
+        [TestMethod]
+        public void UltimasVentas_JsonConLosNombresDeSiempreYLosNuevos()
+        {
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(Consultar(new[] { Linea(931000, new DateTime(2026, 12, 1), 2, albaran: null) }).Single());
+
+            foreach (string campo in new[] { "fecha", "cantidad", "precioBruto", "descuentos", "precioNeto", "pedido", "albaran", "factura", "precio",
+                "descuentoCliente", "descuentoProducto", "descuentoLinea", "descuentoPP", "aplicarDescuento" })
+            {
+                StringAssert.Contains(json, "\"" + campo + "\":");
+            }
+            StringAssert.Contains(json, "\"albaran\":null");
+        }
+
+        [TestMethod]
+        public void UltimasVentas_ParametrosNuevosOpcionalesYMismoFiltroDeClientesDeTienda()
+        {
+            System.Reflection.MethodInfo metodo = typeof(PlantillaVentasController).GetMethod(nameof(PlantillaVentasController.GetUltimasVentasProductoCliente));
+            System.Reflection.ParameterInfo[] parametros = metodo.GetParameters();
+
+            CollectionAssert.AreEqual(new[] { "empresa", "clienteUltimasVentas", "productoUltimasVentas", "soloVentas", "maximo" },
+                parametros.Select(p => p.Name).ToArray());
+            Assert.IsTrue(parametros[3].IsOptional && false.Equals(parametros[3].DefaultValue));
+            Assert.IsTrue(parametros[4].IsOptional && 10.Equals(parametros[4].DefaultValue));
+            Assert.IsTrue(metodo.GetCustomAttributes(typeof(NestoAPI.Infraestructure.Seguridad.CerradoAClientesTiendaAttribute), true).Any());
+        }
+    }
 }

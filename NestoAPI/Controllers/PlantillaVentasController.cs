@@ -296,7 +296,8 @@ namespace NestoAPI.Controllers
 
         [HttpGet]
         [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
-        public IQueryable<UltimasVentasProductoClienteDTO> GetUltimasVentasProductoCliente(string empresa, string clienteUltimasVentas, string productoUltimasVentas)
+        public IQueryable<UltimasVentasProductoClienteDTO> GetUltimasVentasProductoCliente(string empresa, string clienteUltimasVentas, string productoUltimasVentas,
+            bool soloVentas = false, int maximo = ULTIMAS_VENTAS_POR_DEFECTO)
         {
             Empresa empresaBuscada = db.Empresas.Where(e => e.Número == empresa).SingleOrDefault();
             if (empresaBuscada.IVA_por_defecto == null)
@@ -304,22 +305,54 @@ namespace NestoAPI.Controllers
                 throw new Exception("Empresa no válida");
             }
 
-            List<UltimasVentasProductoClienteDTO> ventas = db.LinPedidoVtas
-                .Where(c => (c.Empresa == empresa || c.Empresa == empresaBuscada.IVA_por_defecto) && c.Nº_Cliente == clienteUltimasVentas && c.Producto == productoUltimasVentas && c.Fecha_Albarán != null)
+            List<UltimasVentasProductoClienteDTO> ventas = ConsultaUltimasVentas(db.LinPedidoVtas, empresa, empresaBuscada.IVA_por_defecto,
+                clienteUltimasVentas, productoUltimasVentas, soloVentas, maximo).ToList();
+            foreach (UltimasVentasProductoClienteDTO venta in ventas)
+            {
+                venta.factura = venta.factura?.Trim();
+            }
+
+            return ventas.AsQueryable();
+        }
+
+        internal const int ULTIMAS_VENTAS_POR_DEFECTO = 10;
+        internal const int ULTIMAS_VENTAS_TOPE = 100;
+
+        /// <summary>
+        /// Las últimas ventas (y abonos, salvo <paramref name="soloVentas"/>) de un producto a un cliente, con albarán, de la empresa y de su
+        /// empresa de IVA. Una sola consulta. Sugerencia 1660: además de lo de siempre, pedido, albarán, factura, precio y cada descuento.
+        /// <paramref name="maximo"/> ≤ 0 = el de siempre (10); como mucho <see cref="ULTIMAS_VENTAS_TOPE"/>.
+        /// </summary>
+        internal static IQueryable<UltimasVentasProductoClienteDTO> ConsultaUltimasVentas(IQueryable<LinPedidoVta> lineas, string empresa, string empresaIva,
+            string cliente, string producto, bool soloVentas, int maximo)
+        {
+            int cuantas = maximo <= 0 ? ULTIMAS_VENTAS_POR_DEFECTO : Math.Min(maximo, ULTIMAS_VENTAS_TOPE);
+            IQueryable<LinPedidoVta> filtradas = lineas
+                .Where(c => (c.Empresa == empresa || c.Empresa == empresaIva) && c.Nº_Cliente == cliente && c.Producto == producto && c.Fecha_Albarán != null);
+            if (soloVentas)
+            {
+                filtradas = filtradas.Where(c => c.Cantidad > 0);
+            }
+            return filtradas
                 .Select(ventasEncontradas => new UltimasVentasProductoClienteDTO
                 {
                     fecha = (DateTime)ventasEncontradas.Fecha_Albarán,
                     cantidad = (short)ventasEncontradas.Cantidad,
                     precioBruto = ventasEncontradas.Cantidad != 0 ? (decimal)(ventasEncontradas.Bruto / ventasEncontradas.Cantidad) : 0,
                     descuentos = ventasEncontradas.SumaDescuentos,
-                    precioNeto = ventasEncontradas.Cantidad != 0 ? (decimal)(ventasEncontradas.Base_Imponible / ventasEncontradas.Cantidad) : 0
-
+                    precioNeto = ventasEncontradas.Cantidad != 0 ? (decimal)(ventasEncontradas.Base_Imponible / ventasEncontradas.Cantidad) : 0,
+                    pedido = ventasEncontradas.Número,
+                    albaran = ventasEncontradas.Nº_Albarán,
+                    factura = ventasEncontradas.Nº_Factura,
+                    precio = ventasEncontradas.Precio,
+                    descuentoCliente = ventasEncontradas.DescuentoCliente,
+                    descuentoProducto = ventasEncontradas.DescuentoProducto,
+                    descuentoLinea = ventasEncontradas.Descuento,
+                    descuentoPP = ventasEncontradas.DescuentoPP,
+                    aplicarDescuento = ventasEncontradas.Aplicar_Dto
                 })
                 .OrderByDescending(f => f.fecha)
-                .Take(10)
-                .ToList();
-
-            return ventas.AsQueryable();
+                .Take(cuantas);
         }
 
         [HttpGet]
