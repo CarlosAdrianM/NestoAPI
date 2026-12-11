@@ -173,6 +173,25 @@ RETURN 1";
         [TestMethod]
         public void ContactoDefecto_NoQuedaEscrito_LaPostcondicionDeshace() => Escenario(nameof(ContactoDefecto_NoQuedaEscrito_LaPostcondicionDeshace));
 
+        // Dirección de facturación (RepositorioDireccionFacturacion.Guardar y PropagarNif)
+        [TestMethod]
+        public void DireccionFacturacion_Bien_CambiaLaPrincipalConSuEntregaYRastro() => Escenario(nameof(DireccionFacturacion_Bien_CambiaLaPrincipalConSuEntregaYRastro));
+
+        [TestMethod]
+        public void DireccionFacturacion_FallaElRastro_LaPrincipalSigueSiendoLaDeAntes() => Escenario(nameof(DireccionFacturacion_FallaElRastro_LaPrincipalSigueSiendoLaDeAntes));
+
+        [TestMethod]
+        public void DireccionFacturacion_ContactoQueYaNoExiste_ElMismo409YNoSeQuitaNada() => Escenario(nameof(DireccionFacturacion_ContactoQueYaNoExiste_ElMismo409YNoSeQuitaNada));
+
+        [TestMethod]
+        public void DireccionFacturacion_OtraPrincipalALaVez_LaPostcondicionDeshace() => Escenario(nameof(DireccionFacturacion_OtraPrincipalALaVez_LaPostcondicionDeshace));
+
+        [TestMethod]
+        public void PropagarNif_Bien_CopiaElNifYElRastro() => Escenario(nameof(PropagarNif_Bien_CopiaElNifYElRastro));
+
+        [TestMethod]
+        public void PropagarNif_FallaElRastro_SiguenSinNif() => Escenario(nameof(PropagarNif_FallaElRastro_SiguenSinNif));
+
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
         {
@@ -206,6 +225,28 @@ RETURN 1";
                 ReglaContactoDefecto.MotivoNoQuedoEscrito(new[] { "0  ", "2", "0" }, "1  "));
         }
 
+        [TestMethod]
+        public void DireccionFacturacion_SoloLaElegida_SinMotivo()
+        {
+            Assert.IsNull(ReglaDireccionFacturacion.MotivoPrincipalesAlGuardar(new[] { "1  " }, "42143", "1"));
+        }
+
+        [TestMethod]
+        public void DireccionFacturacion_NingunaOVarias_Motivo()
+        {
+            StringAssert.Contains(ReglaDireccionFacturacion.MotivoPrincipalesAlGuardar(new string[0], "42143", "1"), "se quedaría con ningún contacto");
+            StringAssert.Contains(ReglaDireccionFacturacion.MotivoPrincipalesAlGuardar(new[] { "1", "2" }, "42143", "1"),
+                "se quedaría con los contactos 1, 2 como dirección de facturación en vez de solo el 1");
+            StringAssert.Contains(ReglaDireccionFacturacion.MotivoPrincipalesAlGuardar(new[] { "2" }, "42143", "1"), "con el contacto 2");
+        }
+
+        [TestMethod]
+        public void PropagarNif_SinPendientes_SinMotivo_YConPendientes_LosNombra()
+        {
+            Assert.IsNull(ReglaDireccionFacturacion.MotivoSiguenSinNif(new string[0]));
+            Assert.AreEqual("el contacto 2 sigue sin NIF. Recargue y vuelva a intentarlo.", ReglaDireccionFacturacion.MotivoSiguenSinNif(new[] { "2  " }));
+            StringAssert.StartsWith(ReglaDireccionFacturacion.MotivoSiguenSinNif(new[] { "1", "2" }), "los contactos 1, 2 siguen sin NIF");
+        }
 
     }
 
@@ -513,6 +554,92 @@ RETURN 1";
             StringAssert.Contains(ex.Message, "la entrega por defecto no ha quedado en el contacto 1 en la ficha 0");
             Assert.AreEqual(0, Rastros(NestoAPI.Infraestructure.Clientes.RepositorioContactoDefecto.TABLA_MODIFICACIONES), "Tampoco queda el rastro");
             Assert.AreEqual(1, registradas.Count);
+        }
+
+        // ---- Dirección de facturación ----
+
+        private RepositorioDireccionFacturacion RepositorioDireccion() => new RepositorioDireccionFacturacion { CrearContexto = Contexto };
+
+        private async Task DireccionFacturacion_Bien_CambiaLaPrincipalConSuEntregaYRastro()
+        {
+            Ficha("0", principal: true, contactoDefecto: "2");
+            Ficha("1", principal: false);
+            Ficha("2", principal: false);
+
+            await RepositorioDireccion().Guardar(EMPRESA, CLIENTE, new[] { "0" }, "1", "2", "NUEVAVISION\\Carlos", "antes", "después").ConfigureAwait(false);
+
+            CollectionAssert.AreEqual(new[] { "1" }, Principales());
+            Assert.AreEqual("2", ContactoDefectoDe("1"), "La entrega por defecto se copia a la nueva");
+            Assert.AreEqual(1, Rastros(ReglaDireccionFacturacion.TABLA_MODIFICACIONES));
+            Assert.AreEqual(0, registradas.Count);
+        }
+
+        private async Task DireccionFacturacion_FallaElRastro_LaPrincipalSigueSiendoLaDeAntes()
+        {
+            Ficha("0", principal: true);
+            Ficha("1", principal: false);
+            Fallar("Modificaciones");
+
+            _ = await Assert.ThrowsExceptionAsync<SqlException>(() =>
+                RepositorioDireccion().Guardar(EMPRESA, CLIENTE, new[] { "0" }, "1", null, "NUEVAVISION\\Carlos", "antes", "después")).ConfigureAwait(false);
+
+            CollectionAssert.AreEqual(new[] { "0" }, Principales(), "Ni se quita la de antes ni se pone la nueva");
+            Assert.AreEqual(0, Rastros(ReglaDireccionFacturacion.TABLA_MODIFICACIONES));
+            UnaRegistradaQueEmpieza("[Todo o nada] Dirección de facturación del cliente 42143 deshecho: Fallo provocado al apuntar el rastro");
+        }
+
+        private async Task DireccionFacturacion_ContactoQueYaNoExiste_ElMismo409YNoSeQuitaNada()
+        {
+            Ficha("0", principal: true);
+
+            InvalidOperationException ex = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                RepositorioDireccion().Guardar(EMPRESA, CLIENTE, new[] { "0" }, "9", null, "NUEVAVISION\\Carlos", "antes", "después")).ConfigureAwait(false);
+
+            Assert.AreEqual("El contacto 9 del cliente 42143 ya no existe. Recargue y vuelva a intentarlo.", ex.Message, "El mismo mensaje que antes");
+            CollectionAssert.AreEqual(new[] { "0" }, Principales());
+            Assert.AreEqual(0, Rastros(ReglaDireccionFacturacion.TABLA_MODIFICACIONES));
+        }
+
+        private async Task DireccionFacturacion_OtraPrincipalALaVez_LaPostcondicionDeshace()
+        {
+            // Se leyó con solo la 0 como principal; mientras, alguien marcó también la 2 (no está en «quitar»)
+            Ficha("0", principal: true);
+            Ficha("1", principal: false);
+            Ficha("2", principal: true);
+
+            PostcondicionIncumplidaException ex = await Assert.ThrowsExceptionAsync<PostcondicionIncumplidaException>(() =>
+                RepositorioDireccion().Guardar(EMPRESA, CLIENTE, new[] { "0" }, "1", null, "NUEVAVISION\\Carlos", "antes", "después")).ConfigureAwait(false);
+
+            Assert.IsInstanceOfType(ex, typeof(InvalidOperationException), "Para que ServicioDireccionFacturacion lo convierta en el 409 CLIENTE_CAMBIADO de siempre");
+            StringAssert.Contains(ex.Message, "se quedaría con los contactos 1, 2 como dirección de facturación en vez de solo el 1");
+            CollectionAssert.AreEqual(new[] { "0", "2" }, Principales(), "Como estaba");
+            Assert.AreEqual(0, Rastros(ReglaDireccionFacturacion.TABLA_MODIFICACIONES));
+        }
+
+        private async Task PropagarNif_Bien_CopiaElNifYElRastro()
+        {
+            Ficha("0", principal: true, nif: "B12345678");
+            Ficha("1", principal: false);
+            Ficha("2", principal: false, nif: "  ");
+
+            await RepositorioDireccion().PropagarNif(EMPRESA, CLIENTE, new[] { "1", "2" }, "B12345678", "NUEVAVISION\\Carlos").ConfigureAwait(false);
+
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.Clientes WHERE ISNULL(RTRIM([CIF/NIF]), '') <> 'B12345678'"));
+            Assert.AreEqual(1, Rastros(RepositorioDireccionFacturacion.TABLA_MODIFICACIONES_NIF));
+            Assert.AreEqual(0, registradas.Count);
+        }
+
+        private async Task PropagarNif_FallaElRastro_SiguenSinNif()
+        {
+            Ficha("0", principal: true, nif: "B12345678");
+            Ficha("1", principal: false);
+            Fallar("Modificaciones");
+
+            _ = await Assert.ThrowsExceptionAsync<SqlException>(() =>
+                RepositorioDireccion().PropagarNif(EMPRESA, CLIENTE, new[] { "1" }, "B12345678", "NUEVAVISION\\Carlos")).ConfigureAwait(false);
+
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Clientes WHERE Contacto = '1' AND [CIF/NIF] IS NULL"));
+            UnaRegistradaQueEmpieza("[Todo o nada] Copiar el NIF a los contactos del cliente 42143 deshecho");
         }
 
     }

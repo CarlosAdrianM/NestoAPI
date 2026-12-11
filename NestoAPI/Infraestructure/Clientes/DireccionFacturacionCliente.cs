@@ -237,6 +237,34 @@ namespace NestoAPI.Infraestructure.Clientes
             return $"Empresa {empresa?.Trim()} · cliente {cliente?.Trim()} · facturación: {quien}";
         }
 
+        /// <summary>
+        /// Incidencia 1629 (capa 2): la postcondición de <see cref="RepositorioDireccionFacturacion.Guardar"/>. <paramref name="principales"/>
+        /// son los contactos con ClientePrincipal leídos dentro de la transacción después de escribir: tiene que quedar solo el elegido. Null si
+        /// es así; si no, el motivo (de usted). Pura.
+        /// </summary>
+        public static string MotivoPrincipalesAlGuardar(IEnumerable<string> principales, string cliente, string elegido)
+        {
+            List<string> lista = (principales ?? Enumerable.Empty<string>()).Where(c => c != null).Select(c => c.Trim()).Distinct().ToList();
+            string contacto = elegido?.Trim();
+            if (lista.Count == 1 && string.Equals(lista[0], contacto, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            string quedan = lista.Count == 0 ? "ningún contacto" : (lista.Count == 1 ? "el contacto " : "los contactos ") + string.Join(", ", lista);
+            return $"el cliente {cliente?.Trim()} se quedaría con {quedan} como dirección de facturación en vez de solo el {contacto}: " +
+                "alguien lo ha cambiado a la vez. Recargue y vuelva a intentarlo.";
+        }
+
+        /// <summary>Incidencia 1629 (capa 2): la postcondición de copiar el NIF. Null si ninguno se ha quedado sin él; si no, el motivo. Pura.</summary>
+        public static string MotivoSiguenSinNif(IEnumerable<string> contactosSinNif)
+        {
+            List<string> lista = (contactosSinNif ?? Enumerable.Empty<string>()).Where(c => c != null).Select(c => c.Trim()).Distinct().ToList();
+            return lista.Any()
+                ? $"{(lista.Count == 1 ? "el contacto" : "los contactos")} {string.Join(", ", lista)} {(lista.Count == 1 ? "sigue" : "siguen")} sin NIF. " +
+                  "Recargue y vuelva a intentarlo."
+                : null;
+        }
+
         internal static string NifNormalizado(string nif)
         {
             string limpio = new string((nif ?? string.Empty).Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
@@ -314,28 +342,40 @@ namespace NestoAPI.Infraestructure.Clientes
             }
         }
 
+        // Incidencia 1629 (capa 2): las fichas que quedan como principales, leídas dentro de la transacción después de escribir.
+        internal const string SQL_PRINCIPALES = @"
+            SELECT RTRIM(Contacto) FROM dbo.Clientes WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND ClientePrincipal = 1";
+
+        /// <summary>Incidencia 1629 (capa 2): el contexto con el que se escribe. Los tests lo cambian por uno contra LocalDB.</summary>
+        internal Func<NVEntities> CrearContexto { get; set; } = () => new NVEntities();
+
         public async Task Guardar(string empresa, string cliente, IEnumerable<string> quitar, string poner, string contactoDefecto, string usuario,
             string rastroAnterior, string rastroNuevo)
         {
             string quien = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
-            using (var db = new NVEntities())
-            using (var transaccion = db.Database.BeginTransaction())
+            using (NVEntities db = CrearContexto())
             {
-                foreach (string contacto in quitar ?? Enumerable.Empty<string>())
+                // Incidencia 1629 (capa 2): por el núcleo «todo o nada» (antes, BeginTransaction). Postcondición: al acabar, la ÚNICA principal
+                // del cliente es la elegida (si alguien marcó otra entre la lectura y la escritura, no se confirma: 409 como el de abajo).
+                await UnidadDeTrabajo.TodoONadaAsync(db, $"Dirección de facturación del cliente {cliente?.Trim()}", async u =>
                 {
-                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_QUITAR, empresa, cliente, contacto, quien).ConfigureAwait(false);
-                }
-                int filas = contactoDefecto == null
-                    ? await db.Database.ExecuteSqlCommandAsync(SQL_PONER, empresa, cliente, poner, quien).ConfigureAwait(false)
-                    : await db.Database.ExecuteSqlCommandAsync(SQL_PONER_CON_ENTREGA, empresa, cliente, poner, quien, contactoDefecto).ConfigureAwait(false);
-                if (filas != 1)
-                {
-                    // Se ha borrado o renumerado entre la lectura y la escritura: nada se queda a medias.
-                    throw new InvalidOperationException($"El contacto {poner} del cliente {cliente} ya no existe. Recargue y vuelva a intentarlo.");
-                }
-                _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, ReglaDireccionFacturacion.TABLA_MODIFICACIONES, rastroAnterior, rastroNuevo, quien)
+                    foreach (string contacto in quitar ?? Enumerable.Empty<string>())
+                    {
+                        _ = await db.Database.ExecuteSqlCommandAsync(SQL_QUITAR, empresa, cliente, contacto, quien).ConfigureAwait(false);
+                    }
+                    int filas = contactoDefecto == null
+                        ? await db.Database.ExecuteSqlCommandAsync(SQL_PONER, empresa, cliente, poner, quien).ConfigureAwait(false)
+                        : await db.Database.ExecuteSqlCommandAsync(SQL_PONER_CON_ENTREGA, empresa, cliente, poner, quien, contactoDefecto).ConfigureAwait(false);
+                    if (filas != 1)
+                    {
+                        // Se ha borrado o renumerado entre la lectura y la escritura: nada se queda a medias.
+                        throw new InvalidOperationException($"El contacto {poner} del cliente {cliente} ya no existe. Recargue y vuelva a intentarlo.");
+                    }
+                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, ReglaDireccionFacturacion.TABLA_MODIFICACIONES, rastroAnterior, rastroNuevo, quien)
+                        .ConfigureAwait(false);
+                }, postcondicion: async () => ReglaDireccionFacturacion.MotivoPrincipalesAlGuardar(
+                    await db.Database.SqlQuery<string>(SQL_PRINCIPALES, empresa, cliente).ToListAsync().ConfigureAwait(false), cliente, poner))
                     .ConfigureAwait(false);
-                transaccion.Commit();
             }
         }
     }
@@ -350,19 +390,34 @@ namespace NestoAPI.Infraestructure.Clientes
                 return;
             }
             string quien = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
-            using (var db = new NVEntities())
-            using (var transaccion = db.Database.BeginTransaction())
+            using (NVEntities db = CrearContexto())
             {
-                foreach (string contacto in lista)
+                // Incidencia 1629 (capa 2): por el núcleo «todo o nada» (antes, BeginTransaction). Postcondición: ninguno de esos contactos
+                // (de los que sigan existiendo) se queda sin NIF; si se queda, no se confirma nada (ni el rastro).
+                await UnidadDeTrabajo.TodoONadaAsync(db, $"Copiar el NIF a los contactos del cliente {cliente?.Trim()}", async u =>
                 {
-                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_PONER_NIF, empresa, cliente, contacto, nif.Trim(), quien).ConfigureAwait(false);
-                }
-                _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, TABLA_MODIFICACIONES_NIF,
-                    $"Empresa {empresa} · cliente {cliente} · sin NIF: contactos {string.Join(", ", lista)}",
-                    $"Empresa {empresa} · cliente {cliente} · NIF copiado de los demás contactos", quien).ConfigureAwait(false);
-                transaccion.Commit();
+                    foreach (string contacto in lista)
+                    {
+                        _ = await db.Database.ExecuteSqlCommandAsync(SQL_PONER_NIF, empresa, cliente, contacto, nif.Trim(), quien).ConfigureAwait(false);
+                    }
+                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO, TABLA_MODIFICACIONES_NIF,
+                        $"Empresa {empresa} · cliente {cliente} · sin NIF: contactos {string.Join(", ", lista)}",
+                        $"Empresa {empresa} · cliente {cliente} · NIF copiado de los demás contactos", quien).ConfigureAwait(false);
+                }, postcondicion: async () =>
+                {
+                    var sinNif = new List<string>();
+                    foreach (string contacto in lista)
+                    {
+                        sinNif.AddRange(await db.Database.SqlQuery<string>(SQL_SIGUE_SIN_NIF, empresa, cliente, contacto).ToListAsync().ConfigureAwait(false));
+                    }
+                    return ReglaDireccionFacturacion.MotivoSiguenSinNif(sinNif);
+                }).ConfigureAwait(false);
             }
         }
+
+        internal const string SQL_SIGUE_SIN_NIF = @"
+            SELECT RTRIM(Contacto) FROM dbo.Clientes
+            WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND Contacto = @p2 AND NULLIF(LTRIM(RTRIM([CIF/NIF])), '') IS NULL";
     }
 
     /// <summary>
