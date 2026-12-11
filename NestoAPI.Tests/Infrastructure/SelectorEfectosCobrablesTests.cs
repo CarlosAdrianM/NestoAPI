@@ -1,4 +1,4 @@
-﻿using FakeItEasy;
+using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Remesas;
@@ -33,6 +33,8 @@ namespace NestoAPI.Tests.Infrastructure
         private List<int> agenciasConSeguimiento;
         private SelectorEfectosCobrables selector;
         private Dictionary<string, string> parametros;
+        private List<NestoAPI.Models.Picking.CobroReservadoSaldo> reservas;
+        private List<List<string>> lecturasReservas;
 
         [TestInitialize]
         public void Setup()
@@ -55,8 +57,11 @@ namespace NestoAPI.Tests.Infrastructure
             // de los tests no fijan Agencia (0), así que 0 cuenta como "con seguimiento" aquí.
             agenciasConSeguimiento = new List<int> { 0 };
             parametros = new Dictionary<string, string>();
+            reservas = new List<NestoAPI.Models.Picking.CobroReservadoSaldo>();
+            lecturasReservas = new List<List<string>>();
             selector = new SelectorEfectosCobrables(db, e => Task.FromResult(estadosQueBloquean),
-                () => agenciasConSeguimiento.ToArray(), clave => parametros.TryGetValue(clave, out string v) ? v : null);
+                () => agenciasConSeguimiento.ToArray(), clave => parametros.TryGetValue(clave, out string v) ? v : null,
+                c => { lecturasReservas.Add(c.ToList()); return reservas.Where(r => c.Contains(r.Cliente)).ToList(); });
         }
 
         private static void ConfigurarFakeDbSet<T>(DbSet<T> fakeDbSet, IQueryable<T> data) where T : class
@@ -405,6 +410,110 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual(2, candidatos.Count);
             Assert.IsTrue(candidatos.Single(c => c.Cliente == "15191").ClienteConNegativos);
             Assert.IsFalse(candidatos.Single(c => c.Cliente == "30676").ClienteConNegativos);
+        }
+
+        // Pago de un efecto liquidado (Carlos 11/12/26): el cobro reservado a un recibo girado no es un negativo que revisar.
+        private static NestoAPI.Models.Picking.CobroReservadoSaldo Reserva(int numOrdenCobro, string cliente = "15191", string empresa = "1")
+            => new NestoAPI.Models.Picking.CobroReservadoSaldo { Empresa = empresa, Cliente = cliente, NumOrdenCobro = numOrdenCobro, Documento = "NV2619417" };
+
+        [TestMethod]
+        public async Task CandidatosSepa_SoloNegativoConReservaViva_NoEsClienteConNegativos()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente>
+            {
+                Efecto(id: 1, cliente: "15191"),
+                Efecto(id: 3, cliente: "15191", pendiente: -50m, tipoApunte: "3", ccc: null)
+            }.AsQueryable());
+            reservas.Add(Reserva(3));
+
+            List<EfectoCandidatoDTO> candidatos = await selector.CandidatosSepa("1", HOY);
+
+            Assert.IsFalse(candidatos.Single().ClienteConNegativos, "El cobro reservado a un recibo no obliga a revisar la remesa");
+            Assert.IsTrue(candidatos.Single().Preseleccionado);
+        }
+
+        [TestMethod]
+        public async Task CandidatosSepa_ReservaYOtroNegativo_SigueSiendoClienteConNegativos()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente>
+            {
+                Efecto(id: 1, cliente: "15191"),
+                Efecto(id: 3, cliente: "15191", pendiente: -50m, tipoApunte: "3", ccc: null),
+                Efecto(id: 4, cliente: "15191", pendiente: -20m, tipoApunte: "1", ccc: null)
+            }.AsQueryable());
+            reservas.Add(Reserva(3));
+
+            List<EfectoCandidatoDTO> candidatos = await selector.CandidatosSepa("1", HOY);
+
+            Assert.IsTrue(candidatos.Single().ClienteConNegativos, "El abono sin reserva se sigue revisando");
+        }
+
+        [TestMethod]
+        public async Task CandidatosSepa_ReservaDeOtraEmpresaOOtroApunte_NoQuitaElNegativo()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente>
+            {
+                Efecto(id: 1, cliente: "15191"),
+                Efecto(id: 3, cliente: "15191", pendiente: -50m, tipoApunte: "3", ccc: null)
+            }.AsQueryable());
+            reservas.Add(Reserva(3, empresa: "3"));
+            reservas.Add(Reserva(99));
+
+            List<EfectoCandidatoDTO> candidatos = await selector.CandidatosSepa("1", HOY);
+
+            Assert.IsTrue(candidatos.Single().ClienteConNegativos);
+        }
+
+        [TestMethod]
+        public async Task CandidatosSepa_SinNegativos_NoLeeLasReservas()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente> { Efecto() }.AsQueryable());
+
+            _ = await selector.CandidatosSepa("1", HOY);
+
+            Assert.AreEqual(0, lecturasReservas.Count);
+        }
+
+        [TestMethod]
+        public async Task CandidatosSepa_ConNegativos_UnaLecturaDeReservasSoloDeEsosClientes()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente>
+            {
+                Efecto(id: 1, cliente: "15191"),
+                Efecto(id: 2, cliente: "30676"),
+                Efecto(id: 3, cliente: "15191", pendiente: -50m, tipoApunte: "3", ccc: null)
+            }.AsQueryable());
+
+            _ = await selector.CandidatosSepa("1", HOY);
+
+            Assert.AreEqual(1, lecturasReservas.Count);
+            CollectionAssert.AreEqual(new[] { "15191" }, lecturasReservas.Single());
+        }
+
+        [TestMethod]
+        public void ClientesConNegativos_MasDe200Clientes_LeeEnTandasDe200()
+        {
+            List<KeyValuePair<string, int>> negativos = Enumerable.Range(1, 450)
+                .Select(i => new KeyValuePair<string, int>("C" + i, i)).ToList();
+            reservas.Add(Reserva(450, cliente: "C450"));
+
+            HashSet<string> conNegativos = selector.ClientesConNegativos("1", negativos);
+
+            Assert.AreEqual(3, lecturasReservas.Count);
+            Assert.IsTrue(lecturasReservas.All(l => l.Count <= SelectorEfectosCobrables.CLIENTES_POR_LECTURA_RESERVAS));
+            Assert.AreEqual(449, conNegativos.Count);
+            Assert.IsFalse(conNegativos.Contains("C450"));
+        }
+
+        [TestMethod]
+        public void ClientesConNegativos_LaLecturaNoDevuelveNada_ComoAntes()
+        {
+            var sinTabla = new SelectorEfectosCobrables(db, e => Task.FromResult(estadosQueBloquean), () => agenciasConSeguimiento.ToArray(),
+                clave => null, c => null);
+
+            HashSet<string> conNegativos = sinTabla.ClientesConNegativos("1", new List<KeyValuePair<string, int>> { new KeyValuePair<string, int>("15191", 3) });
+
+            Assert.IsTrue(conNegativos.Contains("15191"));
         }
 
         // NestoAPI#381: la validación del IBAN se adelanta a la selección. Antes el error

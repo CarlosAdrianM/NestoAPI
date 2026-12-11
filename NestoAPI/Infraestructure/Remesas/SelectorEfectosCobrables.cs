@@ -1,5 +1,7 @@
-﻿using NestoAPI.Models;
+﻿using NestoAPI.Infraestructure.Cobros.EfectosLiquidados;
+using NestoAPI.Models;
 using NestoAPI.Models.Clientes;
+using NestoAPI.Models.Picking;
 using NestoAPI.Models.Remesas;
 using System;
 using System.Collections.Generic;
@@ -25,11 +27,18 @@ namespace NestoAPI.Infraestructure.Remesas
         private readonly GatingEntregaFacturas gatingEntrega;
         private readonly GatingRetornoFacturas gatingRetorno;
         private readonly Func<string, string> leerParametro;
+        private readonly Func<IEnumerable<string>, List<CobroReservadoSaldo>> leerCobrosReservados;
+
+        /// <summary>Como mucho los clientes de una lectura de cobros reservados (un parámetro por cliente).</summary>
+        internal const int CLIENTES_POR_LECTURA_RESERVAS = 200;
 
         public SelectorEfectosCobrables(NVEntities db, Func<string, Task<List<string>>> leerEstadosQueBloquean = null,
-            Func<int[]> leerAgenciasConSeguimiento = null, Func<string, string> leerParametro = null)
+            Func<int[]> leerAgenciasConSeguimiento = null, Func<string, string> leerParametro = null,
+            Func<IEnumerable<string>, List<CobroReservadoSaldo>> leerCobrosReservados = null)
         {
             this.db = db;
+            // Pago de un efecto liquidado (Carlos 11/12/26): las reservas vivas, con EL lector del picking y del extracto (nunca lanza).
+            this.leerCobrosReservados = leerCobrosReservados ?? (c => LectorCobrosReservadosSaldo.Leer(db, c));
             this.leerEstadosQueBloquean = leerEstadosQueBloquean ?? (e => LeerEstadosQueBloqueanBd(db, e));
             // El gating de entrega (#172) vive en GatingEntregaFacturas para que lo compartan la
             // remesa y el aviso de facturas vencidas (#534). Agencias con seguimiento inyectables.
@@ -139,13 +148,13 @@ namespace NestoAPI.Infraestructure.Remesas
 
             // Puerta de neteo (#332): clientes de la selección con movimientos NEGATIVOS
             // pendientes (abonos, pagos a cuenta) de cualquier tipo → revisar/liquidar antes.
-            List<string> clientesConNegativos = await db.ExtractosCliente
+            var negativos = await db.ExtractosCliente
                 .Where(e => e.Empresa == empresa && clientes.Contains(e.Número.Trim())
                     && e.ImportePdte < 0)
-                .Select(e => e.Número.Trim())
-                .Distinct()
+                .Select(e => new { Cliente = e.Número.Trim(), e.Nº_Orden })
                 .ToListAsync().ConfigureAwait(false);
-            HashSet<string> conNegativos = new HashSet<string>(clientesConNegativos, StringComparer.OrdinalIgnoreCase);
+            HashSet<string> conNegativos = ClientesConNegativos(empresa,
+                negativos.Select(n => new KeyValuePair<string, int>(n.Cliente, n.Nº_Orden)).ToList());
 
             return efectos.Select(e =>
             {
@@ -196,6 +205,41 @@ namespace NestoAPI.Infraestructure.Remesas
                 };
             }).ToList();
         }
+
+        /// <summary>
+        /// Pago de un efecto liquidado (Carlos 11/12/26): un cobro reservado a un recibo girado (reserva VIVA en dbo.CobrosReservados)
+        /// no es un negativo que revisar: es dinero apartado para la devolución que llegará. Los apuntes con reserva viva de esta empresa
+        /// no cuentan; el resto, como siempre. Las reservas solo se leen de los clientes con algún negativo (sin la tabla o si falla la
+        /// lectura, ninguna: todo como antes).
+        /// </summary>
+        /// <param name="negativos">Cliente y Nº Orden de cada apunte con pendiente negativo.</param>
+        internal HashSet<string> ClientesConNegativos(string empresa, IList<KeyValuePair<string, int>> negativos)
+        {
+            var resultado = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (negativos == null || negativos.Count == 0)
+            {
+                return resultado;
+            }
+            List<string> clientesConAlguno = negativos.Select(n => n.Key?.Trim()).Where(c => !string.IsNullOrEmpty(c))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var reservados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < clientesConAlguno.Count; i += CLIENTES_POR_LECTURA_RESERVAS)
+            {
+                List<CobroReservadoSaldo> reservas = leerCobrosReservados(clientesConAlguno.Skip(i).Take(CLIENTES_POR_LECTURA_RESERVAS).ToList())
+                    ?? new List<CobroReservadoSaldo>();
+                foreach (CobroReservadoSaldo r in reservas.Where(r => string.Equals(r.Empresa?.Trim(), empresa?.Trim(), StringComparison.OrdinalIgnoreCase)))
+                {
+                    _ = reservados.Add(ClaveReserva(r.Cliente, r.NumOrdenCobro));
+                }
+            }
+            foreach (KeyValuePair<string, int> n in negativos.Where(n => !reservados.Contains(ClaveReserva(n.Key, n.Value))))
+            {
+                _ = resultado.Add(n.Key?.Trim() ?? string.Empty);
+            }
+            return resultado;
+        }
+
+        private static string ClaveReserva(string cliente, int numOrden) => $"{cliente?.Trim()}|{numOrden}";
 
         private static string ClaveCcc(string cliente, string contacto, string numero)
             => $"{cliente?.Trim()}|{contacto?.Trim()}|{numero?.Trim()}";

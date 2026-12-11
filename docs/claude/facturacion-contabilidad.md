@@ -1085,7 +1085,7 @@ el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservad
 - Invariantes nuevas en `CatalogoInvariantes` (área Cobros, desde el 11/12/26, con `Medir`: sin la tabla dan 0 filas, no «no se pudo
   medir»): `cobro-reservado-sin-pendiente` (reserva viva cuyo apunte de cobro ya no tiene pendiente o no existe: alguien lo liquidó a mano)
   e `impagado-con-reserva-sin-liquidar` (impagado de un recibo con reserva viva, pendiente desde hace más de un día).
-- **Remesas (sin cambiar, para que decida Carlos)**: `SelectorEfectosCobrables.CandidatosSepa` marca `ClienteConNegativos` a todo cliente
+- **Remesas (sin cambiar aquí; cambiado el mismo día, ver «Remesas: el cobro reservado no es un negativo» más abajo)**: `SelectorEfectosCobrables.CandidatosSepa` marca `ClienteConNegativos` a todo cliente
   con algún apunte de ImportePdte < 0 en la empresa, y un cobro reservado lo es (−importe) hasta que llega el impagado. Efectos:
   (1) `CrearRemesaService` rechaza la remesa con esos clientes salvo `aceptarClientesConNegativos` («Estos clientes tienen movimientos
   negativos pendientes de revisar…»); (2) `GatingRetornoFacturas.MotivoRetencion` recibe ese mismo indicador. Es razonable que se revise a
@@ -1093,6 +1093,24 @@ el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservad
   apuntes con reserva viva (una lectura más con `LectorCobrosReservadosSaldo`).
 - Tests: `CobrosReservadosSaldoTests` (reserva viva entera de su efecto aunque nombre un pedido, liberada libre, sin reservas como antes,
   reconocer el apunte, la consulta, las dos invariantes) y dos en `ExtractosClienteControllerTests` (reservadoA, y sin negativos ni se mira).
+
+### Remesas: el cobro reservado no es un negativo (11/12/26)
+
+Decisión de Carlos (11/12/26): un cobro reservado a un recibo girado es dinero apartado para la devolución que llegará, no un abono ni un
+pago a cuenta que haya que revisar antes de remesar.
+
+- `SelectorEfectosCobrables.CandidatosSepa`: la puerta de neteo (#332) lee los negativos pendientes con su Nº Orden y
+  `ClientesConNegativos(empresa, negativos)` quita los que tienen reserva VIVA (`Reservado`/`Avisado`) en `dbo.CobrosReservados` de esa
+  misma empresa (por cliente + Nº Orden del cobro). Un cliente cuyo único negativo es el cobro reservado ya no sale `ClienteConNegativos`;
+  si además tiene otro negativo (un abono), sí.
+- Lo lee EL lector de A5 (`LectorCobrosReservadosSaldo.Leer`, inyectable en el constructor), solo de los clientes que tienen algún negativo
+  (sin negativos no se lee) y en tandas de 200 clientes (el lector no admite más parámetros: normalmente una sola consulta). Sin la tabla o
+  si falla la lectura (el lector nunca lanza y deja ELMAH), ninguna reserva: todo como antes.
+- Afecta por igual a sus dos consumidores, que leen el mismo indicador: `CrearRemesaService.ValidarSeleccion` (ya no pide
+  `aceptarClientesConNegativos` por un cobro reservado) y `GatingRetornoFacturas.MotivoRetencion`.
+- Tests: `SelectorEfectosCobrablesTests` (`CandidatosSepa_SoloNegativoConReservaViva_…`, `…_ReservaYOtroNegativo_…`,
+  `…_ReservaDeOtraEmpresaOOtroApunte_…`, `…_SinNegativos_NoLeeLasReservas`, `…_UnaLecturaDeReservasSoloDeEsosClientes`,
+  `ClientesConNegativos_MasDe200Clientes_…`, `ClientesConNegativos_LaLecturaNoDevuelveNada_ComoAntes`).
 
 ### Corte A6: el enlace de pago de un recibo ya liquidado (11/12/26)
 
