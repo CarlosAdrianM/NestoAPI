@@ -268,6 +268,23 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
             Assert.IsFalse(ExclusionesEscrituraAMedias.NoCuenta("LinPedidoVta"));
         }
 
+        /// <summary>
+        /// Regresión (10/12/26 17:16): POST api/PedidosVenta → 400 PEDIDO_VALIDACION_FALLO salía como «[Escritura a medias]» con
+        /// «Ha quedado guardado (cuenta): EXEC prdAjustarDíasPagoCliente», que solo calcula la fecha (no escribe nada).
+        /// </summary>
+        [TestMethod]
+        public void Contexto_PrdAjustarDiasPagoCliente_NoCuenta()
+        {
+            var c = new ContextoEscrituras();
+            c.Escritura(C("[dbo].[prdAjustarDíasPagoCliente]", CommandType.StoredProcedure), null, null);
+            c.Escritura(C("EXEC @r = prdAjustarDíasPagoCliente @Empresa, @Cliente, @Contacto, @Fecha, @FechaOut OUTPUT"), null, null);
+
+            Assert.AreEqual(0, c.Resumen().ConfirmadasQueCuentan);
+            Assert.IsTrue(ExclusionesEscrituraAMedias.NoCuenta("prdAjustarDíasPagoCliente"));
+            Assert.IsTrue(ExclusionesEscrituraAMedias.NoCuenta("PRDAJUSTARDÍASPAGOCLIENTE"));
+            Assert.IsFalse(ExclusionesEscrituraAMedias.NoCuenta("prdExtrProducto"), "Solo ese procedimiento, no los que escriben");
+        }
+
         [TestMethod]
         public void Contexto_Cerrado_NoApuntaNada()
         {

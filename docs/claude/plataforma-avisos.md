@@ -197,7 +197,11 @@ transversal. Esta capa **SOLO REGISTRA**: no cambia ninguna respuesta ni ningún
   `RemesasModeloEntrenamientos`, `PlazosProveedoresModeloEntrenamientos`), sombra y lo enseñado (`ModoServicioSombra`, `PreciosMediosSombra`,
   `SugerenciasProductosSombra`, `SugerenciasProductosMostradas`, `SugerenciasProductosSesiones`, `OfertasClienteMostradas`, `NestoViejoSombra`,
   `GlobosVistos`, `NovedadesVideoReproducciones`) y procedimientos que no escriben datos (`sp_getapplock`, `sp_releaseapplock`,
-  `sp_set_session_context`, `prdFechaEsVálida`, `prdProductosAlquilerLista`, `prdUbicacionesParaInventario`). Para ampliarla, añadir el nombre.
+  `sp_set_session_context`, `prdFechaEsVálida`, `prdProductosAlquilerLista`, `prdUbicacionesParaInventario`, `prdAjustarDíasPagoCliente`). Para
+  ampliarla, añadir el nombre.
+  - `prdAjustarDíasPagoCliente` (11/12/26): falso positivo del 10/12/26 17:16, un POST api/PedidosVenta con 400 PEDIDO_VALIDACION_FALLO salía
+    como «Ha quedado guardado (cuenta): EXEC prdAjustarDíasPagoCliente». Es un cálculo puro: lee DíasPagoClientes y devuelve @FechaOut, no
+    escribe nada (test de regresión `Contexto_PrdAjustarDiasPagoCliente_NoCuenta`).
 - **`[EscrituraParcialEsperada("motivo")]`** (filtro de acción): la acción cuyo 4xx deja rastro A PROPÓSITO fuera de esas tablas no se registra. Hoy
   no lo lleva ninguna: el 409/201 del pedido duplicado y los topes del acceso a la app guardan en memoria, y el resto del rastro va a tablas excluidas.
 - **Jobs de Hangfire**: `FiltroEscrituraAMediasHangfire` (`IServerFilter` en `GlobalJobFilters`, en `Startup.ConfigureHangfire`): «[Escritura a

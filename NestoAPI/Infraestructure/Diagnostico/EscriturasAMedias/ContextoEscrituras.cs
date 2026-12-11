@@ -25,7 +25,9 @@ namespace NestoAPI.Infraestructure.Diagnostico.EscriturasAMedias
             "SugerenciasProductosSesiones", "OfertasClienteMostradas", "NestoViejoSombra", "GlobosVistos", "NovedadesVideoReproducciones",
             // Procedimientos que no escriben datos
             "sp_getapplock", "sp_releaseapplock", "sp_set_session_context", "prdFechaEsVálida", "prdProductosAlquilerLista",
-            "prdUbicacionesParaInventario"
+            "prdUbicacionesParaInventario",
+            // Cálculo puro: lee DíasPagoClientes y devuelve @FechaOut (falso positivo del 10/12/26 en un POST de pedido con 400)
+            "prdAjustarDíasPagoCliente"
         };
 
         private static readonly HashSet<string> conjunto = new HashSet<string>(Nombres, StringComparer.OrdinalIgnoreCase);
