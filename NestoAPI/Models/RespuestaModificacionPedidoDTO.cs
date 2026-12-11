@@ -28,6 +28,12 @@ namespace NestoAPI.Models
         /// </summary>
         [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public System.DateTime? UltimaModificacion { get; set; }
+        /// <summary>
+        /// NestoAPI#538 (aditivo): true si el PUT, con SiQuedaSinLineas = «Borrar», ha borrado el pedido que se quedaba sin líneas. No viaja si
+        /// es null.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? PedidoBorrado { get; set; }
     }
 
     public class AvisoPedidoDTO

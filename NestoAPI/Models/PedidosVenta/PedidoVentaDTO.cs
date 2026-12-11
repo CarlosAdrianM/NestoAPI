@@ -236,6 +236,19 @@ namespace NestoAPI.Models.PedidosVenta
         /// </summary>
         public bool? ConfirmarAnularInscripcionesEventos { get; set; }
         /// <summary>
+        /// NestoAPI#538 (Carlos 11/12/26): qué hacer si el PUT deja el pedido sin ninguna línea (sin contar portes ni la comisión de
+        /// reembolso). Null = se pregunta: 409 PEDIDO_SIN_LINEAS sin guardar nada (error.details.puedeBorrarse y, si no se puede,
+        /// error.details.motivo). «Borrar» = el pedido se borra por el mismo camino y con las mismas comprobaciones que el DELETE (si no se
+        /// puede, 409 PEDIDO_NO_SE_PUEDE_BORRAR y no se vacía) y la respuesta lleva PedidoBorrado = true.
+        /// </summary>
+        public string SiQuedaSinLineas { get; set; }
+        /// <summary>
+        /// NestoAPI#538: el PUT lo hace la propia API (unir pedidos deja la ampliación vacía a propósito): no se pregunta por el pedido
+        /// que se queda sin líneas. Nunca viaja.
+        /// </summary>
+        [Newtonsoft.Json.JsonIgnore]
+        internal bool PermitirQuedarSinLineas { get; set; }
+        /// <summary>
         /// Issue #159: permite al vendedor marcar un pedido para que no se le cobre la comisión
         /// por contra reembolso, aunque la forma de pago sea EFC. Solo tiene efecto si la fecha
         /// actual es anterior a <see cref="Constantes.Pedidos.FECHA_CORTE_NO_COBRAR_COMISION_REEMBOLSO"/>;

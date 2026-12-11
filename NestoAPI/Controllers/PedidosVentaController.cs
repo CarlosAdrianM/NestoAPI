@@ -2226,6 +2226,16 @@ namespace NestoAPI.Controllers
             // cliente sabe preguntar: ConfirmarFechaEntregaLejana = false). Lo que ya estaba así y no se toca, no.
             AvisoFechaEntregaLejana.Comprobar(pedido, cabPedidoVta.LinPedidoVtas, DateTime.Today);
 
+            // NestoAPI#538 (Carlos 11/12/26): el pedido que tenía líneas y se queda sin ninguna no se guarda vacío: 409 PEDIDO_SIN_LINEAS con
+            // la pregunta o, con SiQuedaSinLineas = «Borrar», se borra por el camino del DELETE. Antes de tocar nada (y antes de la pregunta
+            // de las inscripciones, que al borrar se hace con borrarPedido). Ni notas de entrega ni llamadas internas (unir pedidos).
+            List<LineaPedidoSinLineas> lineasAntesSinLineas = cabPedidoVta.LinPedidoVtas.Select(LineaPedidoSinLineas.De).ToList();
+            IHttpActionResult respuestaSinLineas = await ComprobarPedidoSinLineas(pedido, cabPedidoVta).ConfigureAwait(true);
+            if (respuestaSinLineas != null)
+            {
+                return respuestaSinLineas;
+            }
+
             // NestoAPI#732: si el pedido se queda sin el producto que justifica una inscripción gratuita por compra, se pregunta
             // (409 PEDIDO_JUSTIFICA_INSCRIPCIONES_EVENTO, sin guardar nada) y, confirmado, se anula al guardar.
             // Con el modo «Todos», solo se pregunta si se va del pedido un producto requerido que el pedido tenía.
@@ -3130,6 +3140,13 @@ namespace NestoAPI.Controllers
             if (TransicionPresupuesto.HayMezclaPresupuesto(lineasVivasTrasElPut))
             {
                 errorPersonalizado("No se pueden mezclar pedidos con presupuestos: el guardado dejaría líneas en presupuesto junto a líneas pendientes");
+            }
+            // NestoAPI#538: guardia final sobre lo que queda de verdad (portes repuestos o quitados incluidos). Aquí ya no se borra: el 409.
+            if (ReglaPedidoSinLineas.SeQuedaSinLineas(lineasAntesSinLineas, lineasVivasTrasElPut.Select(LineaPedidoSinLineas.De).ToList(),
+                cabPedidoVta.NotaEntrega, pedido.PermitirQuedarSinLineas))
+            {
+                string causas = await ServicioBorrar().CausasNoSePuedeBorrar(pedido.empresa, pedido.numero).ConfigureAwait(true);
+                throw ReglaPedidoSinLineas.Error(pedido.empresa, pedido.numero, causas);
             }
 
             // NestoAPI#593 (c4): el cheque regalo es regla dura (no se la salta nadie, tampoco al borrar líneas o cambiar
@@ -4606,142 +4623,90 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(CabPedidoVta))]
         public async Task<IHttpActionResult> DeleteCabPedidoVta(string empresa, int numero, bool anularInscripcionesEventos = false)
         {
-            CabPedidoVta cabPedidoVta = await db.CabPedidoVtas
-                .FirstOrDefaultAsync(p => p.Empresa == empresa && p.Número == numero);
+            // NestoAPI#538: EL camino de borrar un pedido, el mismo que el PUT que se queda sin líneas con SiQuedaSinLineas = «Borrar»
+            CabPedidoVta cabPedidoVta = await ServicioBorrar().Borrar(empresa, numero, anularInscripcionesEventos, PrincipalParaValidacion(), User).ConfigureAwait(true);
             if (cabPedidoVta == null)
             {
                 return NotFound();
             }
-            // Permisos de los pedidos (Carlos 02/12/26): como el PUT, antes de mirar nada más
-            await PermisosPedido.Comprobar(PrincipalParaValidacion(), empresa, numero,
-                Infraestructure.PedidosVenta.Permisos.AccionPedido.Borrar, cabPedidoVta.Vendedor ?? string.Empty).ConfigureAwait(true);
-
-            // Novedades 1283: primero «no se puede» (mercancía o dinero en marcha), luego el «¿seguro?» de las inscripciones. Antes de tocar nada.
-            DatosBorrarPedidoVenta datosBorrar;
-            try
-            {
-                datosBorrar = await LectorBorrar.Leer(empresa, numero).ConfigureAwait(true);
-            }
-            catch (Exception ex)
-            {
-                ElmahHelper.Log(new Exception($"[Borrar pedido] No se ha podido comprobar si el pedido {numero} se puede borrar: {ex.Message}", ex));
-                throw new NestoBusinessException($"No se ha podido comprobar si el pedido {numero} se puede borrar: no se ha borrado nada. Inténtelo de nuevo.",
-                    new ErrorContext { ErrorCode = ReglaBorrarPedidoVenta.ERROR_SIN_COMPROBAR, Empresa = empresa?.Trim(), Pedido = numero }, ex)
-                { StatusCode = HttpStatusCode.ServiceUnavailable };
-            }
-            NestoBusinessException noSePuedeBorrar = ReglaBorrarPedidoVenta.Error(empresa, numero, datosBorrar);
-            if (noSePuedeBorrar != null)
-            {
-                throw noSePuedeBorrar;
-            }
-
-            // NestoAPI#732: el pedido justifica inscripciones gratuitas por compra: se pregunta antes de borrar
-            List<Infraestructure.Eventos.InscripcionAfectadaPedidoDTO> inscripcionesJustificadas = await InscripcionesAfectadasSinFallar(
-                () => InscripcionesPorCompra.AfectadasAlBorrar(empresa, numero), numero);
-            if (inscripcionesJustificadas.Any() && !anularInscripcionesEventos)
-            {
-                throw Infraestructure.Eventos.ReglasProductosRequeridosEvento.Aviso(empresa?.Trim(), numero, inscripcionesJustificadas, borrarPedido: true);
-            }
-
-            // Issue #135: Eliminar etiquetas pendientes asociadas al pedido
-            var etiquetasPendientes = await db.EnviosAgencias
-                .Where(e => e.Empresa == empresa && e.Pedido == numero && e.Estado < Constantes.Agencias.ESTADO_EN_CURSO)
-                .ToListAsync();
-            foreach (var etiqueta in etiquetasPendientes)
-            {
-                db.EnviosAgencias.Remove(etiqueta);
-            }
-
-            // NestoAPI#705: las líneas las borra el SQL con la cabecera (no pasan por el ChangeTracker y SaveChanges no las
-            // ve), así que sus productos se apuntan aquí para devolver a la tienda el stock que comprometían.
-            List<string> productosAEncolar = await ProductosLineasVentaABorrar(empresa, numero).ConfigureAwait(true);
-
-            // Incidencia 1479 (Lidia, 26/11/26, pedido 931650): la FK de las líneas con la cabecera NO borra en cascada
-            // (FK_LinPedidoVta_CabPedidoVta es NO ACTION y no hay disparador que lo haga), así que un pedido con líneas daba
-            // 500 «DELETE en conflicto con la restricción REFERENCE». Las líneas se borran aquí, en la misma transacción que la
-            // cabecera (todo o nada); siguen sin pasar por el ChangeTracker (#705: sus productos ya están apuntados arriba).
-            await BorrarCabeceraConSusLineas(cabPedidoVta).ConfigureAwait(true);
-
-            await db.EncolarProductosLineasVentaSinRomperAsync(productosAEncolar).ConfigureAwait(true);
-
-            // NestoAPI#593 (c4): el cheque regalo que estuviera en el pedido vuelve a estar libre. Best-effort: si falla,
-            // el cheque se da por libre igual (su pedido ya no tiene la línea) y se cura al volver a usarlo.
-            try
-            {
-                await ServicioCanje.LiberarPedido(numero, User?.Identity?.Name).ConfigureAwait(true);
-            }
-            catch (Exception ex)
-            {
-                ElmahHelper.Log(new Exception($"[Cheque regalo #593] No se pudo soltar el cheque del pedido {numero} al borrarlo: {ex.Message}", ex));
-            }
-
-            // NestoAPI#613: el cupón usado en el pedido vuelve a Activo (si el pedido se borra antes de facturar). Best-effort como
-            // el cheque: si falla, se da por libre igual (su pedido ya no tiene la línea).
-            try
-            {
-                await ServicioCupones.LiberarPedido(numero, User?.Identity?.Name).ConfigureAwait(true);
-            }
-            catch (Exception ex)
-            {
-                ElmahHelper.Log(new Exception($"[Cupones #613] No se pudo soltar el cupón del pedido {numero} al borrarlo: {ex.Message}", ex));
-            }
-
-            // NestoAPI#864: si el pedido tenía un pago a plazos vivo, se cancela (pendiente: ya no se podrá aprobar; aprobado: se
-            // cancela en el proveedor). Nunca lanza: el pedido ya está borrado y, si falla, lo recoge el job.
-            await ServicioPagoAPlazos.CancelarPorPedidoBorrado(empresa, numero, User?.Identity?.Name).ConfigureAwait(true);
-
-            // NestoAPI#732: confirmado, las inscripciones que justificaba se anulan y se avisa a la tienda. Best-effort: el pedido ya
-            // está borrado.
-            _ = await AnularInscripcionesSinFallar(inscripcionesJustificadas, numero, borrarPedido: true,
-                UsuarioAuditoriaHelper.Resolver(User, null)).ConfigureAwait(true);
-
             return Ok(cabPedidoVta);
         }
 
-        /// <summary>
-        /// NestoAPI#705: productos de las líneas de un pedido que se va a borrar y que comprometían stock. Best-effort:
-        /// si falla la consulta se borra igual (lo recoge el job nocturno... salvo que la línea ya no exista).
-        /// </summary>
-        internal const string SQL_BORRAR_LINEAS_PEDIDO = "DELETE FROM LinPedidoVta WHERE Empresa = @p0 AND [Número] = @p1";
+        /// <summary>Incidencia 1479: el borrado de líneas y cabecera (ahora en <see cref="ServicioBorrarPedidoVenta"/>, todo o nada).</summary>
+        internal const string SQL_BORRAR_LINEAS_PEDIDO = ServicioBorrarPedidoVenta.SQL_BORRAR_LINEAS_PEDIDO;
 
         /// <summary>
         /// Incidencia 1479: borra las líneas y la cabecera en UNA transacción. Sustituible en los tests (sin base de datos).
         /// </summary>
         internal Func<CabPedidoVta, Task> BorrarPedidoConLineas { get; set; }
 
-        private async Task BorrarCabeceraConSusLineas(CabPedidoVta cabPedidoVta)
+        /// <summary>
+        /// NestoAPI#538: null si el PUT no deja el pedido sin ninguna línea (o no aplica: nota de entrega, llamada interna, ya vacío). Si lo
+        /// deja: sin SiQuedaSinLineas, 409 PEDIDO_SIN_LINEAS (si se puede borrar o por qué no), sin guardar nada; con «Borrar», el DELETE de
+        /// siempre (sus comprobaciones, sus 409) y la respuesta del PUT con PedidoBorrado.
+        /// </summary>
+        internal async Task<IHttpActionResult> ComprobarPedidoSinLineas(PedidoVentaDTO pedido, CabPedidoVta cabPedidoVta)
         {
-            if (BorrarPedidoConLineas != null)
+            if (!ReglaPedidoSinLineas.SeQuedaSinLineas(cabPedidoVta.LinPedidoVtas.Select(LineaPedidoSinLineas.De),
+                ReglaPedidoSinLineas.QuedanTrasElPut(pedido, cabPedidoVta.LinPedidoVtas), cabPedidoVta.NotaEntrega, pedido.PermitirQuedarSinLineas))
             {
-                await BorrarPedidoConLineas(cabPedidoVta).ConfigureAwait(true);
-                return;
+                return null;
             }
-            using (System.Data.Entity.DbContextTransaction transaccion = db.Database.BeginTransaction())
+            ServicioBorrarPedidoVenta servicioBorrar = ServicioBorrar();
+            if (!ReglaPedidoSinLineas.PideBorrar(pedido))
             {
-                _ = await db.Database.ExecuteSqlCommandAsync(SQL_BORRAR_LINEAS_PEDIDO, cabPedidoVta.Empresa, cabPedidoVta.Número).ConfigureAwait(true);
-                db.CabPedidoVtas.Remove(cabPedidoVta);
-                _ = await db.SaveChangesAsync().ConfigureAwait(true);
-                transaccion.Commit();
+                string causas = await servicioBorrar.CausasNoSePuedeBorrar(pedido.empresa, pedido.numero).ConfigureAwait(true);
+                throw ReglaPedidoSinLineas.Error(pedido.empresa, pedido.numero, causas);
+            }
+            // Lo que impide borrarlo, ANTES de soltar nada (el servicio lo vuelve a mirar: es el camino del DELETE)
+            NestoBusinessException noSePuedeBorrar = await servicioBorrar.NoSePuedeBorrar(pedido.empresa, pedido.numero).ConfigureAwait(true);
+            if (noSePuedeBorrar != null)
+            {
+                throw noSePuedeBorrar;
+            }
+            // Lo que este PUT ya ha cargado o apuntado en el contexto (la cabecera con sus líneas, prepagos y plazos, el rastro en
+            // Modificaciones) se suelta: el borrado va por SQL y con EF solo la cabecera, como el DELETE (si no, EF querría borrar otra vez
+            // las líneas que ya ha borrado el SQL).
+            (SoltarContextoAntesDeBorrar ?? SoltarContexto)();
+            CabPedidoVta borrado = await servicioBorrar.Borrar(pedido.empresa, pedido.numero, pedido.ConfirmarAnularInscripcionesEventos == true,
+                PrincipalParaValidacion(), User).ConfigureAwait(true);
+            if (borrado == null)
+            {
+                return NotFound();
+            }
+            return Ok(new RespuestaModificacionPedidoDTO
+            {
+                PedidoBorrado = true,
+                Avisos = new List<AvisoPedidoDTO>
+                {
+                    new AvisoPedidoDTO { Tipo = "PedidoBorrado", Mensaje = $"El pedido {pedido.numero} se ha quedado sin líneas y se ha borrado." }
+                }
+            });
+        }
+
+        /// <summary>NestoAPI#538: para los tests (sin BD): qué hacer con el contexto antes de borrar. Null = soltarlo todo.</summary>
+        internal Action SoltarContextoAntesDeBorrar { get; set; }
+
+        private void SoltarContexto()
+        {
+            foreach (DbEntityEntry entrada in db.ChangeTracker.Entries().ToList())
+            {
+                entrada.State = EntityState.Detached;
             }
         }
 
-        private async Task<List<string>> ProductosLineasVentaABorrar(string empresa, int numero)
+        /// <summary>NestoAPI#538: el servicio común de borrar pedidos, con las dependencias del controlador (las que sustituyen los tests).</summary>
+        internal ServicioBorrarPedidoVenta ServicioBorrar()
         {
-            try
+            return new ServicioBorrarPedidoVenta(db, LectorBorrar)
             {
-                // AsNoTracking: con las líneas en el contexto, EF las borraría él al quitar la cabecera (relación identificadora).
-                List<LinPedidoVta> lineas = await db.LinPedidoVtas.AsNoTracking()
-                    .Where(l => l.Empresa == empresa && l.Número == numero && l.TipoLinea == Constantes.TiposLineaVenta.PRODUCTO)
-                    .ToListAsync().ConfigureAwait(true);
-                return Infraestructure.Sincronizacion.ProductosLineasVentaSync.ProductosAEncolar(
-                    lineas.Select(l => Infraestructure.Sincronizacion.CambioLineaVenta.Borrado(
-                        Infraestructure.Sincronizacion.ProductosLineasVentaSync.Foto(l))));
-            }
-            catch (Exception ex)
-            {
-                ElmahHelper.Log(new Exception($"[NestoAPI#705] No se han podido leer las líneas del pedido {numero} para encolar sus productos: {ex.Message}", ex));
-                return new List<string>();
-            }
+                Permisos = PermisosPedido,
+                Inscripciones = InscripcionesPorCompra,
+                Canje = ServicioCanje,
+                Cupones = ServicioCupones,
+                PagoAPlazos = ServicioPagoAPlazos,
+                BorrarConLineas = BorrarPedidoConLineas
+            };
         }
 
         // GET: api/PonerDescuentoTodasLasLineas

@@ -948,3 +948,53 @@ Para que NestoApp (y Nesto) distingan una nota de entrega en las listas sin abri
   devuelve un IQueryable que se vuelve a ejecutar al serializar, así que lo que se rellena después no llega (por eso mismo
   `tieneFechasFuturas` tampoco llega en esa lista; no se ha tocado).
 - `ParaPlantilla` copia lo que ya trae el detalle, sin leer nada más.
+
+## Pedido que se queda sin líneas al modificarlo (NestoAPI#538, Carlos 11/12/26)
+
+Cada día aparecían cabeceras sin líneas porque el usuario quitaba todas las líneas en vez de borrar el pedido. Decisión de Carlos: al
+guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido DIRECTO, sin sombra ni interruptor.
+
+### Corte B1: el 409 PEDIDO_SIN_LINEAS y «Borrar» en el PUT (11/12/26)
+
+- **LA regla** `ReglaPedidoSinLineas` (Infraestructure/PedidosVenta, pura): tenía alguna línea y no le queda ninguna. Las líneas automáticas
+  de portes y la comisión contra reembolso (cuenta contable 624 viva, -3..1) NO cuentan: si solo quedan esas, está vacío. Las de texto y los
+  presupuestos cuentan como cualquier otra. Lo que queda se calcula ANTES de tocar nada con el criterio del bucle de líneas del PUT
+  (`QuedanTrasElPut`: una grabada se va si no viene o si viene a 0 y no lo estaba; una servida que no viene se conserva; las nuevas suman).
+- **No aplica** a notas de entrega, cobro o recogida (`CabPedidoVta.NotaEntrega`), a cabeceras que ya estaban vacías ni a las llamadas
+  internas: `PedidoVentaDTO.PermitirQuedarSinLineas` ([JsonIgnore], nunca viaja) lo pone `GestorPedidosVenta.PersistirUnionCon` en la
+  ampliación al unir pedidos (se queda vacía a propósito).
+- **Dónde**: `PedidosVentaController.ComprobarPedidoSinLineas`, en el PUT justo después de la comprobación de la nota de entrega y ANTES de
+  la pregunta de las inscripciones a eventos (#732) y del bucle de líneas; y una guardia final sobre `lineasVivasTrasElPut` antes de guardar
+  (portes repuestos o quitados incluidos), que solo da el 409.
+- **Contrato** (aditivo):
+  - `PedidoVentaDTO.SiQuedaSinLineas`: null | `"Borrar"` (sin distinguir mayúsculas).
+  - Sin el campo: **409 `PEDIDO_SIN_LINEAS`**, formato de error de siempre, nada guardado. Si se puede borrar: «El pedido N se quedaría sin
+    ninguna línea y no se ha guardado. Si quiere anularlo, bórrelo; si no, deje al menos una línea.» con `details { puedeBorrarse: true }`.
+    Si no: «…no se ha guardado. Tampoco se puede borrar: <causas y qué hacer de ReglaBorrarPedidoVenta>» con
+    `details { puedeBorrarse: false, motivo }` (`ReglaBorrarPedidoVenta.CausasYQueHacer`, el mismo texto del DELETE sin «El pedido N no se
+    puede borrar:» delante).
+  - Con `"Borrar"`: EL MISMO camino que el DELETE (`ServicioBorrarPedidoVenta.Borrar`): permiso de borrar, `ReglaBorrarPedidoVenta`
+    (409 `PEDIDO_NO_SE_PUEDE_BORRAR`, no se vacía nada; 503 `PEDIDO_BORRAR_SIN_COMPROBAR`), el 409 de las inscripciones (con
+    `ConfirmarAnularInscripcionesEventos` = true se anulan), etiquetas pendientes, cheque regalo, cupón, pago a plazos. Respuesta: la del PUT
+    (`RespuestaModificacionPedidoDTO`) con **`PedidoBorrado = true`** (no viaja si es null) y un aviso `PedidoBorrado`.
+- **Servicio común** `ServicioBorrarPedidoVenta`: el cuerpo de `DeleteCabPedidoVta` (que ahora solo lo llama), con el borrado de líneas y
+  cabecera en `UnidadDeTrabajo.TodoONadaAsync` en vez de su `BeginTransaction`. El controlador lo monta con SUS dependencias (las que
+  sustituyen los tests: `LectorBorrar`, `BorrarPedidoConLineas`, `InscripcionesPorCompra`…), así que los tests del DELETE pasan sin cambios.
+  El controlador sigue en la lista congelada del trinquete por `GuardarConChequeRegalo`, que todavía abre su transacción.
+- Antes de borrar desde el PUT, el contexto del PUT se suelta entero (cabecera con líneas, prepagos, plazos y el rastro en Modificaciones):
+  si no, EF querría borrar otra vez las líneas que ya ha borrado el SQL.
+- Tests: `PedidoSinLineasTests` (regla, mensajes, `ComprobarPedidoSinLineas` con dobles, orden en el código del PUT, regresión del 400 del
+  POST sin líneas, unir y agrupar).
+- **NestoApp**: issue gemela con el contrato; Nesto (WPF) lo hace otro agente contra este mismo contrato.
+
+### Corte B3: unir y agrupar no dejan cabeceras vacías (11/12/26)
+
+- `ServicioBorrarPedidoVenta.BorrarCabeceraVacia(empresa, numero, operacion)`: si el pedido no tiene NINGUNA línea y `ReglaBorrarPedidoVenta`
+  lo permite, borra sus etiquetas pendientes y la cabecera por SQL (`DELETE … AND NOT EXISTS (líneas)`) dentro de la transacción que haya
+  (TodoONada se une). Con prepago, enlace cobrado, envío… se queda (lo recoge el vigilante «pedido-vacio-con-cobro»). Si algo falla, a ELMAH
+  «[Pedido sin líneas #538]» y se queda: nunca tumba la unión ni la agrupación.
+- **Unir** (`GestorPedidosVenta.PersistirUnion` → `BorrarAmpliacionSiQuedaVacia`): después de `TrasladarPrepagosAlUnir`, en el mismo
+  TransactionScope. Solo ampliaciones que ya existían (número ≠ 0) y de la misma empresa.
+- **Agrupar** (P.O., fin de mes: `PersistenciaMovimientoLineasSql.Mover` → `BorrarOrigenesVacios`): después del traslado de prepagos, en su
+  misma transacción, cada origen distinto del destino (Mover es síncrono: se llama con `Task.Run(...).GetResult()`).
+- El traspaso a la empresa espejo NO se ha tocado (`ReglaTraspasoConPrepagos` deja la cabecera vacía a propósito).

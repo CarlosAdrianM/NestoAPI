@@ -58,6 +58,16 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>Lo que impide borrarlo, en una frase con qué hacer; null si se puede borrar.</summary>
         public static string MotivoNoSePuedeBorrar(int pedido, DatosBorrarPedidoVenta datos)
         {
+            string causas = CausasYQueHacer(datos);
+            return causas == null ? null : $"El pedido {pedido} no se puede borrar: {causas}";
+        }
+
+        /// <summary>
+        /// NestoAPI#538: lo mismo sin «El pedido N no se puede borrar:» delante («tiene un prepago de 84,80 €. Devuélvalo o páselo a otro
+        /// pedido antes.»), para decirlo dentro de otra frase; null si se puede borrar.
+        /// </summary>
+        public static string CausasYQueHacer(DatosBorrarPedidoVenta datos)
+        {
             List<(string Causa, string QueHacer)> motivos = Motivos(datos);
             if (!motivos.Any())
             {
@@ -65,7 +75,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             string causas = Unir(motivos.Select(m => m.Causa).ToList());
             string queHacer = string.Join(" ", motivos.Select(m => m.QueHacer).Distinct());
-            return $"El pedido {pedido} no se puede borrar: {causas}. {queHacer}";
+            return $"{causas}. {queHacer}";
         }
 
         internal static List<(string Causa, string QueHacer)> Motivos(DatosBorrarPedidoVenta datos)

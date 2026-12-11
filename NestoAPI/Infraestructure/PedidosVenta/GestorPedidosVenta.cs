@@ -1411,7 +1411,24 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 // Medida 1 de los prepagos (Carlos 01/12/26): si la ampliación se ha quedado sin líneas vivas, sus prepagos sin facturar
                 // pasan al original, en la MISMA transacción (el TransactionScope de UnirPedidos) y con el mismo contexto.
                 TrasladarPrepagosAlUnir(controller.Contexto, pedidoOriginal, pedidoAmpliacion);
+                // NestoAPI#538 (B3): la ampliación que se ha quedado sin NINGUNA línea se borra en la misma transacción, si se puede.
+                _ = await BorrarAmpliacionSiQuedaVacia(new ServicioBorrarPedidoVenta(controller.Contexto, null), pedidoOriginal, pedidoAmpliacion).ConfigureAwait(true);
             }
+        }
+
+        /// <summary>
+        /// NestoAPI#538 (B3): tras unir dos pedidos que ya existían, la ampliación sin ninguna línea se borra si
+        /// <see cref="ReglaBorrarPedidoVenta"/> lo permite (con prepago o enlace cobrado se queda: la ve el vigilante). Una ampliación nueva
+        /// (número 0) no existe en la BD; nunca entre empresas.
+        /// </summary>
+        internal static Task<bool> BorrarAmpliacionSiQuedaVacia(ServicioBorrarPedidoVenta servicio, PedidoVentaDTO pedidoOriginal, PedidoVentaDTO pedidoAmpliacion)
+        {
+            if (servicio == null || pedidoOriginal == null || pedidoAmpliacion == null || pedidoAmpliacion.numero == 0
+                || pedidoAmpliacion.empresa?.Trim() != pedidoOriginal.empresa?.Trim())
+            {
+                return Task.FromResult(false);
+            }
+            return servicio.BorrarCabeceraVacia(pedidoAmpliacion.empresa, pedidoAmpliacion.numero, $"Unir el pedido {pedidoAmpliacion.numero} al {pedidoOriginal.numero}");
         }
 
         /// <summary>
@@ -1454,6 +1471,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         {
             if (pedidoAmpliacion.numero != 0)
             {
+                // NestoAPI#538: la ampliación se queda vacía A PROPÓSITO (sus líneas pasan al original): no se pregunta. Se borra después,
+                // en la misma transacción, si se puede (BorrarAmpliacionSiQuedaVacia).
+                pedidoAmpliacion.PermitirQuedarSinLineas = true;
                 ComprobarGuardado(await guardar(pedidoAmpliacion).ConfigureAwait(true), pedidoAmpliacion.numero);
             }
             ComprobarGuardado(await guardar(pedidoOriginal).ConfigureAwait(true), pedidoOriginal.numero);

@@ -54,8 +54,27 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     _ = NestoAPI.Infraestructure.PedidosVenta.TrasladoPrepagos.SiQuedaSinLineas(db, empresa, origen, destino,
                         string.IsNullOrWhiteSpace(usuario) ? "Agrupación" : usuario, NestoAPI.Infraestructure.PedidosVenta.TrasladoPrepagos.MOTIVO_AGRUPAR);
                 }
+                // NestoAPI#538 (B3): el origen que se ha quedado sin NINGUNA línea se borra en esta misma transacción, si la regla de borrar lo
+                // permite (con prepago, enlace cobrado o envío se queda: lo ve el vigilante). Fuera del contexto de sincronización (Mover es síncrono).
+                _ = BorrarOrigenesVacios(new NestoAPI.Infraestructure.PedidosVenta.ServicioBorrarPedidoVenta(db, null), empresa, destino, origenes);
                 transaccion.Commit();
             }
+        }
+
+        /// <summary>NestoAPI#538 (B3): borra los pedidos de origen que se han quedado vacíos (si se puede). Devuelve los borrados.</summary>
+        internal static List<int> BorrarOrigenesVacios(NestoAPI.Infraestructure.PedidosVenta.ServicioBorrarPedidoVenta servicio, string empresa, int destino, IEnumerable<int> origenes)
+        {
+            var borrados = new List<int>();
+            foreach (int origen in (origenes ?? Enumerable.Empty<int>()).Where(o => o != destino).Distinct())
+            {
+                bool borrado = System.Threading.Tasks.Task.Run(() => servicio.BorrarCabeceraVacia(empresa, origen, $"Agrupar en el pedido {destino}"))
+                    .GetAwaiter().GetResult();
+                if (borrado)
+                {
+                    borrados.Add(origen);
+                }
+            }
+            return borrados;
         }
 
         /// <summary>
