@@ -199,6 +199,16 @@ RETURN 1";
         [TestMethod]
         public void CopiaPrincipal_FallaElSegundoGuardado_NoQuedaNiLaCuentaNiLasPersonas() => Escenario(nameof(CopiaPrincipal_FallaElSegundoGuardado_NoQuedaNiLaCuentaNiLasPersonas));
 
+        // Montar kit (UbicacionService.PersistirMontarKit)
+        [TestMethod]
+        public void MontarKit_Bien_DevuelveElTraspasoYContabiliza() => Escenario(nameof(MontarKit_Bien_DevuelveElTraspasoYContabiliza));
+
+        [TestMethod]
+        public void MontarKit_FallaPrdExtrProductoConSuRollback_DevuelveCeroYNoQuedaNada() => Escenario(nameof(MontarKit_FallaPrdExtrProductoConSuRollback_DevuelveCeroYNoQuedaNada));
+
+        [TestMethod]
+        public void MontarKit_LineasSinContabilizar_LaPostcondicionDeshaceYDevuelveCero() => Escenario(nameof(MontarKit_LineasSinContabilizar_LaPostcondicionDeshaceYDevuelveCero));
+
         // Crear y contabilizar un diario con su propio contexto (ServicioExtractoProducto.CrearLineasYContabilizarDiario)
         [TestMethod]
         public void ExtractoProducto_Bien_ContabilizaYDevuelveLoDelProcedimiento() => Escenario(nameof(ExtractoProducto_Bien_ContabilizaYDevuelveLoDelProcedimiento));
@@ -717,6 +727,78 @@ RETURN 1";
             Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PersonasContactoCliente WHERE Contacto = '1'"));
             Assert.IsNull(Valor("SELECT CCC FROM dbo.Clientes WHERE Contacto = '1'"));
             UnaRegistradaQueEmpieza("[Todo o nada] Copiar los datos del principal al contacto 1 del cliente 42143 deshecho");
+        }
+
+        // ---- Montar kit ----
+
+        private void ContadorYAlmacen()
+        {
+            Sql("INSERT INTO dbo.ContadoresGlobales (id, TraspasoAlmacén) VALUES (1, 100)");
+            Sql("INSERT INTO dbo.Almacenes (Empresa, [Número], ControlUbicaciones) VALUES ('1', 'ALG', 1)");
+        }
+
+        private static List<PreExtractoProductoDTO> Kit() => new List<PreExtractoProductoDTO>
+        {
+            new PreExtractoProductoDTO
+            {
+                Empresa = EMPRESA, Almacen = "ALG", Diario = Constantes.DiariosProducto.MONTAR_KIT, Producto = "KIT1", Grupo = "COS",
+                Cantidad = 1, Texto = "Montaje del kit KIT1", Usuario = "NUEVAVISION\\Carlos",
+                Ubicaciones = new List<UbicacionProductoDTO>
+                {
+                    new UbicacionProductoDTO
+                    {
+                        Id = 0, Empresa = EMPRESA, Almacen = "ALG", Producto = "KIT1", Cantidad = 1,
+                        Estado = Constantes.Ubicaciones.ESTADO_REGISTRO_MONTAR_KITS, Pasillo = "A", Fila = "1", Columna = "1"
+                    }
+                }
+            }
+        };
+
+        private UbicacionService ServicioUbicacion() =>
+            new UbicacionService(new ServicioExtractoProducto(), new NumeradorTraspasosSql()) { CrearContexto = Contexto };
+
+        private int Contador() => Contar("SELECT TraspasoAlmacén FROM dbo.ContadoresGlobales WHERE id = 1");
+
+        private async Task MontarKit_Bien_DevuelveElTraspasoYContabiliza()
+        {
+            ContadorYAlmacen();
+
+            int traspaso = await ServicioUbicacion().PersistirMontarKit(Kit()).ConfigureAwait(false);
+
+            Assert.AreEqual(101, traspaso);
+            Assert.AreEqual(101, Contador());
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Ubicaciones WHERE NºTraspaso = 101"));
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"), "prdExtrProducto se las ha llevado");
+            Assert.AreEqual(0, registradas.Count);
+        }
+
+        private async Task MontarKit_FallaPrdExtrProductoConSuRollback_DevuelveCeroYNoQuedaNada()
+        {
+            ContadorYAlmacen();
+            Fallar("prdExtrProducto");
+
+            int traspaso = await ServicioUbicacion().PersistirMontarKit(Kit()).ConfigureAwait(false);
+
+            Assert.AreEqual(0, traspaso, "Como antes: 0 al fallar");
+            Assert.AreEqual(100, Contador(), "Ni el número de traspaso se consume");
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.Ubicaciones"));
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"));
+            UnaRegistradaQueEmpieza("[Todo o nada] Montar kit deshecho: traspaso 101: ");
+            StringAssert.Contains(registradas[0].Message, "No se han podido insertar los productos en la tabla ubicaciones", "Con el motivo real del procedimiento");
+        }
+
+        private async Task MontarKit_LineasSinContabilizar_LaPostcondicionDeshaceYDevuelveCero()
+        {
+            ContadorYAlmacen();
+            Fallar("prdExtrProducto sin borrar");
+
+            int traspaso = await ServicioUbicacion().PersistirMontarKit(Kit()).ConfigureAwait(false);
+
+            Assert.AreEqual(0, traspaso);
+            Assert.AreEqual(100, Contador());
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.Ubicaciones"));
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"), "Lo que se habría quedado pendiente (el caso de la 1629) no se confirma");
+            UnaRegistradaQueEmpieza("[Todo o nada] Montar kit deshecho: Montar kit: traspaso 101: 1 línea(s) se han quedado sin contabilizar en PreExtrProducto.");
         }
 
         // ---- Crear y contabilizar un diario ----
