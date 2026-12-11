@@ -313,6 +313,11 @@ Hecho: el NÚCLEO y el TRINQUETE; desde el 11/12/26, los cinco primeros caminos 
     EF avisa de su Committed (`EfectosTrasConfirmar`, un `IDbTransactionInterceptor` que se registra la primera vez que hace falta y solo mira las
     transacciones con efectos apuntados); a una ambiente → en su `TransactionCompleted` con estado Committed. Si la de fuera se deshace o se libera
     sin confirmar, se descartan. Límite: en esos dos últimos casos el efecto corre DENTRO del Commit del otro código (bloqueando, por `Task.Run`).
+  - `UnidadDeTrabajo.TrasConfirmar(db, operación, efecto)` (11/12/26): lo mismo que `AlConfirmar` para quien NO tiene la unidad a mano (un
+    servicio que lo llaman caminos con su `BeginTransaction`, caminos por el núcleo y caminos sin transacción). Transacción de una «todo o nada»
+    de ese contexto → con sus efectos; otra transacción de EF → `EfectosTrasConfirmar` (Committed); ambiente → `TransactionCompleted` Committed;
+    sin transacción → AL MOMENTO, como antes. Primer uso: el evento de promesa en riesgo de `ServicioExtractoProducto.ContabilizarDiario`
+    (NestoAPI#693), que antes se programaba en Hangfire DENTRO de la transacción y avisaba aunque se deshiciera (ver `fechas-entrega.md`).
 - **Trinquete** (`ArquitecturaTransaccionesTests`, por texto del código, sin comentarios `//`, rutas relativas con «/»): dos listas CONGELADAS el
   10/12/26 que solo pueden menguar: (1) 74 ficheros con `Database.BeginTransaction(` fuera del núcleo; (2) 33 ficheros con un `catch (… ex)` que
   devuelve `BadRequest(ex.Message)` / `BadRequest(ex.InnerException….Message)` / `Content(HttpStatusCode.BadRequest, ex.Message)`. Un fichero NUEVO

@@ -116,14 +116,33 @@ namespace NestoAPI.Infraestructure.ExtractosProducto
                 int resultadoContabilizar = resultadoParametro.Value is int resultado ? resultado : 0;
                 if (productosMovidos != null && productosMovidos.Any())
                 {
-                    // NestoAPI#693: nunca lanza; el recálculo va en un job un minuto después (la transacción ya confirmada).
-                    Infraestructure.PedidosVenta.EventosPromesaRiesgo.Anotar(empresa, productosMovidos, $"movimiento de stock (diario {diario?.Trim()})");
+                    AnotarPromesaRiesgoTrasConfirmar(db, empresa, diario, productosMovidos);
                 }
                 return resultadoContabilizar;
             }
             catch (SqlException ex)
             {
                 throw new Exception(MensajeDeError(ex.Errors.Cast<SqlError>().Select(e => new KeyValuePair<int, string>(e.Number, e.Message))), ex);
+            }
+        }
+
+        /// <summary>
+        /// NestoAPI#693: el evento de «promesa en riesgo» del diario contabilizado. Antes se programaba aquí mismo, DENTRO de la transacción
+        /// del llamante (reposiciones, recepción de compras, notas de entrega, montar kit…): si luego se deshacía, el job avisaba de un
+        /// movimiento que no había ocurrido. Ahora se programa solo cuando esa transacción se confirma (<see cref="UnidadDeTrabajo.TrasConfirmar"/>);
+        /// sin transacción, al momento, como antes. Lo que se anota no cambia. Nunca lanza.
+        /// </summary>
+        private static void AnotarPromesaRiesgoTrasConfirmar(NVEntities db, string empresa, string diario, List<string> productos)
+        {
+            string descripcion = $"movimiento de stock (diario {diario?.Trim()})";
+            try
+            {
+                UnidadDeTrabajo.TrasConfirmar(db, $"Promesa en riesgo del diario {diario?.Trim()}",
+                    () => Infraestructure.PedidosVenta.EventosPromesaRiesgo.Anotar(empresa, productos, descripcion));
+            }
+            catch (Exception ex)
+            {
+                UnidadDeTrabajo.Registrar(new Exception($"[Promesa en riesgo #693] No se ha podido apuntar el evento del diario {diario?.Trim()}: {ex.Message}", ex));
             }
         }
 

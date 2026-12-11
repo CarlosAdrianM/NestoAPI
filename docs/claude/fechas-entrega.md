@@ -255,6 +255,19 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Tests: `PromesaRiesgoEnPreparacionTests` (el 932460 de punta a punta: observación del jueves, pasada del sábado con el texto de pagado y el
   correo del miércoles sin él; cubierto o no con el descuadre; retenido por falta; picking a medias; buena noticia sin observar).
 
+### Promesa en riesgo: el evento del movimiento de stock solo tras confirmar (NestoAPI#693, incidencia 1629, Carlos 11/12/26)
+- Antes: `ServicioExtractoProducto.ContabilizarDiario` programaba el job (`EventosPromesaRiesgo.Anotar` → Hangfire a 60 s) DENTRO de la
+  transacción del llamante (reposiciones, recepción de compras, notas de entrega, montar kit, salidas…). Si luego se deshacía, el job quedaba
+  programado y avisaba de un movimiento que no había ocurrido.
+- Ahora: `UnidadDeTrabajo.TrasConfirmar(db, …)` (ver `plataforma-avisos.md`, capa 2) lo aplaza al Commit de la transacción en la que esté el
+  contexto (la del núcleo, un `BeginTransaction` del llamante o un `TransactionScope`); deshecha o liberada sin confirmar, no se programa. Sin
+  transacción, al momento, como antes. Qué se anota (productos del diario y «movimiento de stock (diario X)») no cambia, ni el retraso de 60 s.
+  En la reposición, el Commit va dentro del `EventosPromesaRiesgo.Ambito()`: sigue siendo UN solo evento con la causa de la tienda.
+- Todos los caminos que llaman a `ContabilizarDiario` usan transacciones de EF o el núcleo, así que todos quedan enganchados. Fuera del alcance:
+  las otras llamadas directas a `Anotar` (PUT de PedidosCompra, fechas de compras, pedido grabado), que no van dentro de `ContabilizarDiario`.
+- Tests: `CaminosTodoONadaLocalDbTests.PromesaRiesgo_*` (LocalDB: transacción del llamante deshecha/confirmada, sin transacción, núcleo que
+  confirma o que deshace por la postcondición, ambiente con y sin Complete).
+
 ### No fiarse de los pedidos de compra de más de 6 meses (pedido 931890, Carlos 03/12/26)
 - Caso: pedido 931890 (cliente 36925, todo de Cazcarra, proveedor 1154). El correo decía «42506, 43418, 43883: aún no hay pedido al proveedor que
   lo cubra; estimamos que podría salir sobre el lunes 14/12/2026» y «42890: el pedido a proveedor 213727 está previsto para el jueves 07/01/2027;

@@ -219,6 +219,28 @@ RETURN 1";
         [TestMethod]
         public void ExtractoProducto_DevuelveCeroSinLanzar_DevuelveCeroYNoQuedanLasLineas() => Escenario(nameof(ExtractoProducto_DevuelveCeroSinLanzar_DevuelveCeroYNoQuedanLasLineas));
 
+        // NestoAPI#693: el evento de «promesa en riesgo» de ContabilizarDiario se programa solo si se confirma la transacción (11/12/26)
+        [TestMethod]
+        public void PromesaRiesgo_TransaccionDelLlamanteDeshecha_NoSeProgramaNada() => Escenario(nameof(PromesaRiesgo_TransaccionDelLlamanteDeshecha_NoSeProgramaNada));
+
+        [TestMethod]
+        public void PromesaRiesgo_TransaccionDelLlamanteConfirmada_SeProgramaUnaVezTrasElCommit() => Escenario(nameof(PromesaRiesgo_TransaccionDelLlamanteConfirmada_SeProgramaUnaVezTrasElCommit));
+
+        [TestMethod]
+        public void PromesaRiesgo_SinTransaccion_SeProgramaAlMomentoComoAntes() => Escenario(nameof(PromesaRiesgo_SinTransaccion_SeProgramaAlMomentoComoAntes));
+
+        [TestMethod]
+        public void PromesaRiesgo_NucleoConfirma_SeProgramaUnaVez() => Escenario(nameof(PromesaRiesgo_NucleoConfirma_SeProgramaUnaVez));
+
+        [TestMethod]
+        public void PromesaRiesgo_NucleoDeshacePorLaPostcondicion_NoSePrograma() => Escenario(nameof(PromesaRiesgo_NucleoDeshacePorLaPostcondicion_NoSePrograma));
+
+        [TestMethod]
+        public void PromesaRiesgo_TransaccionAmbienteSinCompletar_NoSePrograma() => Escenario(nameof(PromesaRiesgo_TransaccionAmbienteSinCompletar_NoSePrograma));
+
+        [TestMethod]
+        public void PromesaRiesgo_TransaccionAmbienteCompletada_SeProgramaUnaVez() => Escenario(nameof(PromesaRiesgo_TransaccionAmbienteCompletada_SeProgramaUnaVez));
+
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
         {
@@ -844,5 +866,112 @@ RETURN 1";
             Assert.AreEqual(0, r, "Como antes: se devuelve lo que devolvió el procedimiento");
             Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"), "Y se deshace, como antes");
         }
+
+        // ---- Promesa en riesgo (NestoAPI#693) tras confirmar ----
+
+        private readonly List<EventoPromesaRiesgo> programados = new List<EventoPromesaRiesgo>();
+
+        private async Task ConAvisoEncendido(Func<Task> prueba)
+        {
+            programados.Clear();
+            Action<EventoPromesaRiesgo, TimeSpan> programarAntes = EventosPromesaRiesgo.Programar;
+            EventosPromesaRiesgo.LeerModo = () => ModoAvisoPromesaRiesgo.Sombra;
+            EventosPromesaRiesgo.Programar = (evento, retraso) => programados.Add(evento);
+            try
+            {
+                await prueba().ConfigureAwait(false);
+            }
+            finally
+            {
+                EventosPromesaRiesgo.LeerModo = () => ModoAvisoPromesaRiesgo.Apagado;
+                EventosPromesaRiesgo.Programar = programarAntes;
+            }
+        }
+
+        private void UnoProgramadoDelDiario()
+        {
+            Assert.AreEqual(1, programados.Count, "Un solo evento");
+            CollectionAssert.AreEqual(new[] { "17404" }, programados[0].Productos.ToArray());
+            Assert.AreEqual("movimiento de stock (diario _ErrRepo)", programados[0].Descripcion, "Lo que se anota no cambia");
+        }
+
+        private Task PromesaRiesgo_TransaccionDelLlamanteDeshecha_NoSeProgramaNada() => ConAvisoEncendido(async () =>
+        {
+            using (NVEntities db = Contexto())
+            using (DbContextTransaction transaccion = db.Database.BeginTransaction())
+            {
+                int r = await ServicioExtracto().CrearLineasYContabilizarDiario(Lineas(), db).ConfigureAwait(false);
+                Assert.AreEqual(1, r);
+                Assert.AreEqual(0, programados.Count, "Dentro de la transacción no se programa");
+                transaccion.Rollback();
+            }
+            Assert.AreEqual(0, programados.Count, "Deshecha: no se avisa de un movimiento que no ha ocurrido");
+        });
+
+        private Task PromesaRiesgo_TransaccionDelLlamanteConfirmada_SeProgramaUnaVezTrasElCommit() => ConAvisoEncendido(async () =>
+        {
+            using (NVEntities db = Contexto())
+            using (DbContextTransaction transaccion = db.Database.BeginTransaction())
+            {
+                _ = await ServicioExtracto().CrearLineasYContabilizarDiario(Lineas(), db).ConfigureAwait(false);
+                Assert.AreEqual(0, programados.Count, "Antes del Commit, nada");
+                transaccion.Commit();
+            }
+            UnoProgramadoDelDiario();
+        });
+
+        private Task PromesaRiesgo_SinTransaccion_SeProgramaAlMomentoComoAntes() => ConAvisoEncendido(async () =>
+        {
+            using (NVEntities db = Contexto())
+            {
+                _ = await ServicioExtracto().CrearLineas(db, Lineas()).ConfigureAwait(false);
+                _ = await db.SaveChangesAsync().ConfigureAwait(false);
+                int r = await ServicioExtracto().ContabilizarDiario(db, EMPRESA, "_ErrRepo", "NUEVAVISION\\Carlos").ConfigureAwait(false);
+                Assert.AreEqual(1, r);
+                UnoProgramadoDelDiario();
+            }
+        });
+
+        private Task PromesaRiesgo_NucleoConfirma_SeProgramaUnaVez() => ConAvisoEncendido(async () =>
+        {
+            int r = await ServicioExtracto().CrearLineasYContabilizarDiario(Lineas()).ConfigureAwait(false);
+
+            Assert.AreEqual(1, r);
+            UnoProgramadoDelDiario();
+        });
+
+        private Task PromesaRiesgo_NucleoDeshacePorLaPostcondicion_NoSePrograma() => ConAvisoEncendido(async () =>
+        {
+            Fallar("prdExtrProducto sin borrar");
+
+            _ = await Assert.ThrowsExceptionAsync<PostcondicionIncumplidaException>(() => ServicioExtracto().CrearLineasYContabilizarDiario(Lineas())).ConfigureAwait(false);
+
+            Assert.AreEqual(0, programados.Count, "El procedimiento terminó bien, pero el núcleo lo ha deshecho: no se avisa");
+        });
+
+        private Task PromesaRiesgo_TransaccionAmbienteSinCompletar_NoSePrograma() => ConAvisoEncendido(async () =>
+        {
+            using (var ambito = new System.Transactions.TransactionScope(System.Transactions.TransactionScopeAsyncFlowOption.Enabled))
+            using (NVEntities db = Contexto())
+            {
+                _ = await ServicioExtracto().CrearLineasYContabilizarDiario(Lineas(), db).ConfigureAwait(false);
+                Assert.AreEqual(0, programados.Count);
+            }
+            Assert.AreEqual(0, programados.Count, "Sin Complete se deshace: no se avisa");
+        });
+
+        private Task PromesaRiesgo_TransaccionAmbienteCompletada_SeProgramaUnaVez() => ConAvisoEncendido(async () =>
+        {
+            using (var ambito = new System.Transactions.TransactionScope(System.Transactions.TransactionScopeAsyncFlowOption.Enabled))
+            {
+                using (NVEntities db = Contexto())
+                {
+                    _ = await ServicioExtracto().CrearLineasYContabilizarDiario(Lineas(), db).ConfigureAwait(false);
+                }
+                Assert.AreEqual(0, programados.Count, "Antes de completar, nada");
+                ambito.Complete();
+            }
+            UnoProgramadoDelDiario();
+        });
     }
 }

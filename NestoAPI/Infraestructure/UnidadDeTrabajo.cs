@@ -225,6 +225,54 @@ namespace NestoAPI.Infraestructure
             return unidad;
         }
 
+        /// <summary>
+        /// Un efecto (encolar en Hangfire, un aviso…) que solo debe ocurrir si se confirma la transacción en la que está el contexto, sin
+        /// que quien escribe tenga la unidad a mano (p. ej. ServicioExtractoProducto.ContabilizarDiario, que lo llaman caminos con su propia
+        /// transacción y caminos por el núcleo). Mismo criterio que <see cref="IUnidadDeTrabajo.AlConfirmar(Action)"/>:
+        /// <list type="bullet">
+        /// <item>Transacción abierta por una «todo o nada» de este contexto → con sus efectos, tras su Commit.</item>
+        /// <item>Otra transacción de EF (BeginTransaction del llamante) → cuando EF avise de su Committed; si se deshace o se libera sin
+        ///   confirmar, se descarta.</item>
+        /// <item>Transacción ambiente (TransactionScope) → en su TransactionCompleted con estado Committed.</item>
+        /// <item>Sin transacción → al momento, como siempre.</item>
+        /// </list>
+        /// Los efectos diferidos van cada uno en su try/catch (su fallo a ELMAH). Sin transacción, el efecto se ejecuta tal cual.
+        /// </summary>
+        public static void TrasConfirmar(DbContext db, string operacion, Action efecto)
+        {
+            if (efecto == null)
+            {
+                throw new ArgumentNullException(nameof(efecto));
+            }
+            operacion = string.IsNullOrWhiteSpace(operacion) ? "Efecto tras confirmar" : operacion.Trim();
+            DbContextTransaction deFuera = db?.Database.CurrentTransaction;
+            if (deFuera != null)
+            {
+                if (activas.TryGetValue(db, out Unidad unidad) && unidad.Transaccion == deFuera)
+                {
+                    unidad.AlConfirmar(efecto);
+                    return;
+                }
+                EfectosTrasConfirmar.Registrar(deFuera.UnderlyingTransaction, operacion,
+                    new List<Func<Task>> { () => { efecto(); return Task.CompletedTask; } });
+                return;
+            }
+            Transaction ambiente = Transaction.Current;
+            if (ambiente != null)
+            {
+                var pendientes = new List<Func<Task>> { () => { efecto(); return Task.CompletedTask; } };
+                ambiente.TransactionCompleted += (s, e) =>
+                {
+                    if (e.Transaction?.TransactionInformation.Status == TransactionStatus.Committed)
+                    {
+                        EfectosTrasConfirmar.EjecutarBloqueando(operacion, pendientes);
+                    }
+                };
+                return;
+            }
+            efecto();
+        }
+
         internal static void Registrar(Exception ex)
         {
             try
