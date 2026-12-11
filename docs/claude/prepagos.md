@@ -125,6 +125,28 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
 - `DELETE api/PedidosVenta` (`ReglaBorrarPedidoVenta`) ya no mira la SUMA: con CUALQUIER fila de Prepagos del pedido (también +X y −X) contesta 409
   `PEDIDO_NO_SE_PUEDE_BORRAR` diciendo cuántos cobros tiene apuntados y cuánto suman. Detalle en `docs/claude/pedidos-venta.md` («Borrar un pedido»).
 
+### Un pedido con cobro no se queda sin líneas, y rastro de quién borra líneas (novedad 1658, 11/12/26)
+- `Scripts/Novedad1658_LinPedidoVta_BorradoLineas.sql`, SIN LANZAR (Carlos como sa; requiere `Issue590_fnEsNestoViejo.sql` y las columnas
+  `PagosTPV.EmpresaPedido/Pedido` de #849). Caso: el 931624 se quedó vacío con un pago TPV de 95,59 € y nadie sabe quién le quitó las líneas.
+- (a) `dbo.LinPedidoVtaBorradas`: una fila por cada línea borrada, venga de donde venga (empresa, pedido, nº de orden, cliente, producto,
+  texto, cantidad, precio, total, estado, picking, albarán, factura, usuario y fecha de la línea; SUSER_SNAME, ORIGINAL_LOGIN, APP_NAME,
+  HOST_NAME, el principio del lote y la fecha). Sin IDENTITY ni FK; TRY/CATCH con `SET XACT_ABORT OFF` (como #818/#872): el rastro nunca hace
+  fallar el borrado.
+- (b) `trgLinPedidoVtaBorradas` (AFTER DELETE): si tras el borrado el pedido no tiene NINGUNA línea y tiene un prepago sin factura o un enlace
+  de PagosTPV «Autorizado», marca el caso en `Resultado`. Solo se BLOQUEA a Nesto viejo (`fnEsNestoViejo`, sentencia del cliente), con el
+  modo de `NestoViejo_BorrarLineasConCobro_Modo` (empieza en Sombra; Bloqueo = RAISERROR de usted + ROLLBACK y rastro «Bloqueado»; excepción
+  por usuario `NestoViejo_BorrarLineasConCobro`). Todo lo demás (la API, SSMS, procedimientos) queda «FueraDeAlcance»: se apunta, nunca se
+  bloquea.
+- Por qué no se bloquea a la API (decisión tomada al estudiar el código): borrar el pedido entero (`BorrarCabeceraConSusLineas`: líneas y
+  cabecera en la misma transacción, con la cabecera aún viva al borrar las líneas) y unir pedidos (el PUT de la ampliación borra sus líneas y
+  `TrasladoPrepagos.SiQuedaSinLineas` mueve los prepagos DESPUÉS) dejarían al disparador ver «pedido vacío con cobro» en caminos legítimos.
+  Agrupar y el traspaso a la espejo mueven con UPDATE y no le afectan. Marcar esos caminos con SESSION_CONTEXT obligaría a abrir la conexión de
+  EF a mano en cada uno y a no olvidar ninguno; la API no cambia. Si salen casos «FueraDeAlcance» de la API, se arreglan con una regla en la API.
+- Seguimiento: `SELECT … FROM dbo.LinPedidoVtaBorradas WHERE Resultado IS NOT NULL ORDER BY Fecha DESC` (consultas en el pie del script). Los
+  casos ya existentes los busca la invariante `pedido-vacio-con-cobro` del vigilante nocturno (docs/claude/plataforma-avisos.md).
+- Probado en LocalDB con una copia mínima de las tablas (idempotencia, rastro, FueraDeAlcance, Sombra, Bloqueo con su rastro); en
+  producción, sin comprobar si la tabla ya existe (si existe con otras columnas, el script para).
+
 ## Prepago en euros de cada pedido de Amazon, para la diferencia de cambio (Carlos/Dirección 03/12/26)
 - Para qué: Nesto (`ReglaDiferenciaCambioAmazon`, ventana de pagos de canales externos, `OnContabilizarPago`) ajusta contra 66800001 /
   76800000 la diferencia entre el prepago en € (al cambio del día del pedido) y lo que liquida Amazon en otra divisa; le faltaba el
