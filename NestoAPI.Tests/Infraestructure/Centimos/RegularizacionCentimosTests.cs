@@ -452,6 +452,8 @@ namespace NestoAPI.Tests.Infraestructure.Centimos
             Assert.AreEqual(new DateTime(2026, 11, 13), i.Desde);
             StringAssert.Contains(i.Sql, "e.[Número] = '31517'");
             StringAssert.Contains(i.Sql, "e.ImportePdte <> 0");
+            // Carlos 11/12/26: la deuda solo se mira en las empresas 1 y 3 (los apuntes de 2019-2020 del 31517 son de la empresa 4)
+            StringAssert.Contains(i.Sql, "e.Empresa IN ('1', '3')");
             StringAssert.Contains(i.Sql, "DATEADD(day, -1, @Ahora)");
             StringAssert.Contains(i.QueHacer, "RegularizarCentimos");
             Assert.IsFalse(Regex.IsMatch(i.Sql, @"\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|TRUNCATE)\b", RegexOptions.IgnoreCase));

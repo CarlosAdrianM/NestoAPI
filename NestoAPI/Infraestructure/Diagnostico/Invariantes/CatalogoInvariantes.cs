@@ -83,6 +83,7 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
        CONVERT(varchar(30), e.ImportePdte) + ' € pendientes' AS Detalle
 FROM dbo.ExtractoCliente e WITH (NOLOCK)
 WHERE e.[Número] = '{Constantes.ClientesEspeciales.TIENDA_ONLINE}' AND e.ImportePdte <> 0 AND e.Fecha >= @Desde
+  AND e.Empresa IN ('{Constantes.Empresas.EMPRESA_POR_DEFECTO}', '{Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO}')
   AND e.[Fecha Modificación] < DATEADD(day, -1, @Ahora)
 ORDER BY e.Fecha, e.[Nº Orden]";
 
