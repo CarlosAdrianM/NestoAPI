@@ -87,6 +87,13 @@ namespace NestoAPI.Models.PedidosVenta
             return null;
         }
 
+        /// <summary>
+        /// LA regla del tipo de una nota, la del detalle del pedido y la de las listas (NestoAPI#925): null si el pedido no es nota de entrega;
+        /// si lo es, el tipo de su fila de NotasEntregaCabecera bien escrito, y sin fila (o con un tipo desconocido), «Entrega».
+        /// </summary>
+        public static string DeLaNota(bool esNotaEntrega, string tipoFila)
+            => esNotaEntrega ? Normalizar(tipoFila) ?? ENTREGA : null;
+
         /// <summary>«NE{pedido}», «NR{pedido}» o, NestoAPI#786, «NC{pedido}».</summary>
         public static string CodigoDocumento(string tipo, int pedido)
             => tipo == COBRO

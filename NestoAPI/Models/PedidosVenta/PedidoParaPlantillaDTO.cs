@@ -33,6 +33,10 @@ namespace NestoAPI.Models.PedidosVenta
         public string SuPedido { get; set; }
         /// <summary>NestoAPI#542: el modo de facturación que rige (siempre con valor), para que la plantilla lo enseñe al modificar.</summary>
         public byte? ModoFacturacion { get; set; }
+        /// <summary>NestoAPI#925: el pedido es una nota de entrega.</summary>
+        public bool NotaEntrega { get; set; }
+        /// <summary>NestoAPI#925: «Entrega», «Recogida» o «Cobro» si es nota (la regla del detalle); null si no lo es.</summary>
+        public string TipoNotaEntrega { get; set; }
         // De las líneas (la cabecera no las lleva): entrega mínima y almacén de la primera línea real.
         public DateTime? FechaEntrega { get; set; }
         public string Almacen { get; set; }

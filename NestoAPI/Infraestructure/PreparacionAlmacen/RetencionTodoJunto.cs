@@ -303,6 +303,10 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         /// <summary>Solo lectura: quien pregunta puede decidir.</summary>
         public bool PuedeDecidir { get; set; }
         public string Mensaje { get; set; }
+        /// <summary>NestoAPI#925: el pedido es una nota de entrega (una nota con picking también puede quedarse retenida por falta).</summary>
+        public bool NotaEntrega { get; set; }
+        /// <summary>NestoAPI#925: «Entrega», «Recogida» o «Cobro» si es nota (la regla del detalle); null si no lo es.</summary>
+        public string TipoNotaEntrega { get; set; }
     }
 
     public class DecidirRetencionPorFaltaDTO
@@ -702,7 +706,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
 
         internal const string COLUMNAS = @"r.Id, RTRIM(r.Empresa) AS Empresa, r.Pedido, r.Picking, RTRIM(c.[Nº Cliente]) AS Cliente, RTRIM(c.Contacto) AS Contacto,
        RTRIM(cl.Nombre) AS NombreCliente, r.Productos, r.Fecha, r.Plazo, RTRIM(r.Estado) AS Estado, RTRIM(r.UsuarioDecision) AS UsuarioDecision,
-       r.FechaDecision, r.PorPlazo
+       r.FechaDecision, r.PorPlazo, CAST(ISNULL(c.NotaEntrega, 0) AS bit) AS NotaEntrega
 FROM dbo.PedidosRetenidosPorFalta r
      LEFT JOIN CabPedidoVta c ON c.Empresa = r.Empresa AND c.[Número] = r.Pedido
      LEFT JOIN Clientes cl ON cl.Empresa = c.Empresa AND cl.[Nº Cliente] = c.[Nº Cliente] AND cl.Contacto = c.Contacto";
@@ -737,11 +741,18 @@ WHERE l.Empresa = @p0 AND l.[Número] = @p1 AND l.Picking = @p2 AND l.Estado = 1
         public async Task<bool> TablaDisponible() => await db.Database.SqlQuery<bool>(SQL_TABLA).FirstAsync().ConfigureAwait(false);
 
         public async Task<RetencionPorFaltaDTO> LeerPendiente(string empresa, int pedido) =>
-            (await db.Database.SqlQuery<FilaRetencion>(SQL_PENDIENTE, new SqlParameter("@p0", empresa), new SqlParameter("@p1", pedido))
-                .ToListAsync().ConfigureAwait(false)).Select(ADTO).FirstOrDefault();
+            ConTipoNota((await db.Database.SqlQuery<FilaRetencion>(SQL_PENDIENTE, new SqlParameter("@p0", empresa), new SqlParameter("@p1", pedido))
+                .ToListAsync().ConfigureAwait(false)).Select(ADTO).ToList()).FirstOrDefault();
 
         public async Task<List<RetencionPorFaltaDTO>> LeerPendientes() =>
-            (await db.Database.SqlQuery<FilaRetencion>(SQL_PENDIENTES).ToListAsync().ConfigureAwait(false)).Select(ADTO).ToList();
+            ConTipoNota((await db.Database.SqlQuery<FilaRetencion>(SQL_PENDIENTES).ToListAsync().ConfigureAwait(false)).Select(ADTO).ToList());
+
+        /// <summary>NestoAPI#925: el tipo de las notas, una lectura para todas (los que no son nota ni se preguntan).</summary>
+        private List<RetencionPorFaltaDTO> ConTipoNota(List<RetencionPorFaltaDTO> lista)
+        {
+            NotasEntrega.TipoNotaEntregaListas.Rellenar(db, lista, r => r.Empresa, r => r.Pedido, r => r.NotaEntrega, (r, t) => r.TipoNotaEntrega = t);
+            return lista;
+        }
 
         public async Task<List<RetencionPorFaltaDTO>> LeerVencidas(DateTime ahora) =>
             (await db.Database.SqlQuery<FilaRetencion>(SQL_VENCIDAS, new SqlParameter("@p0", ahora)).ToListAsync().ConfigureAwait(false))
@@ -763,13 +774,14 @@ WHERE l.Empresa = @p0 AND l.[Número] = @p1 AND l.Picking = @p2 AND l.Estado = 1
             public string UsuarioDecision { get; set; }
             public DateTime? FechaDecision { get; set; }
             public bool PorPlazo { get; set; }
+            public bool NotaEntrega { get; set; }
         }
 
         private static RetencionPorFaltaDTO ADTO(FilaRetencion f) => new RetencionPorFaltaDTO
         {
             Id = f.Id, Empresa = f.Empresa, Pedido = f.Pedido, Picking = f.Picking, Cliente = f.Cliente, Contacto = f.Contacto,
             NombreCliente = f.NombreCliente, Productos = f.Productos, Fecha = f.Fecha, Plazo = f.Plazo, Estado = f.Estado,
-            UsuarioDecision = f.UsuarioDecision, FechaDecision = f.FechaDecision, PorPlazo = f.PorPlazo
+            UsuarioDecision = f.UsuarioDecision, FechaDecision = f.FechaDecision, PorPlazo = f.PorPlazo, NotaEntrega = f.NotaEntrega
         };
 
         public async Task<bool> ServirLoQueHay(int id, string usuario) =>

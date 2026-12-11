@@ -40,6 +40,10 @@ namespace NestoAPI.Models.PedidosVenta
         /// <summary>Por qué se resolvió (vuelve a cumplir la fecha, se sirvió, se renegoció…).</summary>
         public string MotivoResolucion { get; set; }
         public bool EstaResuelto => Resuelto.HasValue;
+        /// <summary>NestoAPI#925: el pedido es una nota de entrega.</summary>
+        public bool NotaEntrega { get; set; }
+        /// <summary>NestoAPI#925: «Entrega», «Recogida» o «Cobro» si es nota (la regla del detalle); null si no lo es.</summary>
+        public string TipoNotaEntrega { get; set; }
 
         public static PedidoPromesaRiesgoDTO De(RiesgoPromesaListado r) => new PedidoPromesaRiesgoDTO
         {
@@ -61,7 +65,8 @@ namespace NestoAPI.Models.PedidosVenta
             AvisadoCampana = r.AvisadoCampana,
             AvisadoCorreo = r.AvisadoCorreo,
             Resuelto = r.Resuelto,
-            MotivoResolucion = r.MotivoResolucion
+            MotivoResolucion = r.MotivoResolucion,
+            NotaEntrega = r.NotaEntrega
         };
     }
 }

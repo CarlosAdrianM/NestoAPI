@@ -279,7 +279,7 @@ namespace NestoAPI.Infraestructure.NotasEntrega
                 LimpiarCamposNota(pedido);
                 return;
             }
-            pedido.tipoNotaEntrega = TiposNotaEntrega.Normalizar(fila?.Tipo) ?? TiposNotaEntrega.ENTREGA;
+            pedido.tipoNotaEntrega = TiposNotaEntrega.DeLaNota(true, fila?.Tipo);
             pedido.bultosNota = fila?.Bultos ?? TiposNotaEntrega.BULTOS_POR_DEFECTO;
             pedido.facturaOriginalNota = string.IsNullOrWhiteSpace(fila?.FacturaOriginal) ? null : fila.FacturaOriginal.Trim();
         }

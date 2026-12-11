@@ -177,7 +177,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                     empresa).ToListAsync().ConfigureAwait(false);
                 foreach (FilaTipo fila in filas)
                 {
-                    tipos[fila.Pedido] = TiposNotaEntrega.Normalizar(fila.Tipo) ?? TiposNotaEntrega.ENTREGA;
+                    tipos[fila.Pedido] = TiposNotaEntrega.DeLaNota(true, fila.Tipo);
                 }
             }
 

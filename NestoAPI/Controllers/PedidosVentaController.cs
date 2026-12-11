@@ -442,10 +442,11 @@ namespace NestoAPI.Controllers
 
             var grupos = lineas
                 .Join(cabeceras, l => new { l.Empresa, Numero = l.Número }, c => new { c.Empresa, Numero = c.Número },
-                    (l, c) => new { c.Vendedor, c.Empresa, c.Número, c.Nº_Cliente, c.Contacto, c.Cliente.Nombre, c.Cliente.Dirección, c.Cliente.CodPostal, c.Cliente.Población, c.Cliente.Provincia, l.TipoLinea, l.Estado, l.Picking, l.Fecha_Entrega, l.Base_Imponible, l.Total, c.Ruta })
-                .GroupBy(g => new { g.Empresa, g.Número, g.Nº_Cliente, g.Contacto, g.Nombre, g.Dirección, g.CodPostal, g.Población, g.Provincia, g.Vendedor, g.Ruta })
+                    (l, c) => new { c.Vendedor, c.Empresa, c.Número, c.Nº_Cliente, c.Contacto, c.Cliente.Nombre, c.Cliente.Dirección, c.Cliente.CodPostal, c.Cliente.Población, c.Cliente.Provincia, l.TipoLinea, l.Estado, l.Picking, l.Fecha_Entrega, l.Base_Imponible, l.Total, c.Ruta, c.NotaEntrega })
+                .GroupBy(g => new { g.Empresa, g.Número, g.Nº_Cliente, g.Contacto, g.Nombre, g.Dirección, g.CodPostal, g.Población, g.Provincia, g.Vendedor, g.Ruta, g.NotaEntrega })
                 .Select(x => new
                 {
+                    x.Key.NotaEntrega,
                     x.Key.Empresa,
                     x.Key.Número,
                     x.Key.Nº_Cliente,
@@ -530,7 +531,8 @@ namespace NestoAPI.Controllers
                     vendedor = g.Vendedor?.Trim(),
                     ruta = ruta,
                     tieneFechasFuturas = FechasFuturasPedido.TieneFechasFuturas(g.ultimaEntregaPendiente, fechaEntregaFutura),
-                    ultimoSeguimiento = seguimientos.TryGetValue(g.Número, out string codigoBarras) ? codigoBarras : null
+                    ultimoSeguimiento = seguimientos.TryGetValue(g.Número, out string codigoBarras) ? codigoBarras : null,
+                    notaEntrega = g.NotaEntrega // NestoAPI#925
                 };
                 // Sugerencia 1551: «Estado» y «Salió» (la ficha del cliente), con la regla pura
                 _ = diasSalida.TryGetValue((resumen.empresa, resumen.numero), out List<DiaSalidaPedidoDTO> dias);
@@ -551,6 +553,9 @@ namespace NestoAPI.Controllers
             // NestoAPI#874: la dirección completa (con la Dirección 2) de los clientes de la lista, UNA consulta por empresa
             Infraestructure.Clientes.DireccionCompletaCliente.RellenarPorEmpresa(db, resumenes, r => r.empresa, r => r.cliente, r => r.contacto,
                 r => r.direccion, (r, d) => r.direccionCompleta = d);
+            // NestoAPI#925: el tipo de las notas de la lista, una lectura de NotasEntregaCabecera (los que no son nota ni se preguntan)
+            Infraestructure.NotasEntrega.TipoNotaEntregaListas.Rellenar(db, resumenes, r => r.empresa, r => r.numero, r => r.notaEntrega,
+                (r, t) => r.tipoNotaEntrega = t);
             return resumenes;
         }
 
@@ -624,9 +629,9 @@ namespace NestoAPI.Controllers
             }
 
             IQueryable<ResumenPedidoVentaDTO> cabeceraPedidos = pedidosVendedor
-                .Join(db.LinPedidoVtas, c => new { empresa = c.Empresa, numero = c.Número }, l => new { empresa = l.Empresa, numero = l.Número }, (c, l) => new { c.Vendedor, c.Empresa, c.Número, c.Nº_Cliente, c.Cliente.Nombre, c.Cliente.Dirección, c.Cliente.CodPostal, c.Cliente.Población, c.Cliente.Provincia, c.Fecha, l.TipoLinea, l.Estado, l.Picking, l.Fecha_Entrega, l.Base_Imponible, l.Total, c.Ruta })
+                .Join(db.LinPedidoVtas, c => new { empresa = c.Empresa, numero = c.Número }, l => new { empresa = l.Empresa, numero = l.Número }, (c, l) => new { c.Vendedor, c.Empresa, c.Número, c.Nº_Cliente, c.Cliente.Nombre, c.Cliente.Dirección, c.Cliente.CodPostal, c.Cliente.Población, c.Cliente.Provincia, c.Fecha, l.TipoLinea, l.Estado, l.Picking, l.Fecha_Entrega, l.Base_Imponible, l.Total, c.Ruta, c.NotaEntrega })
                 .Where(c => c.Estado == estado)
-                .GroupBy(g => new { g.Empresa, g.Número, g.Nº_Cliente, g.Nombre, g.Dirección, g.CodPostal, g.Población, g.Provincia, g.Vendedor, g.Ruta })
+                .GroupBy(g => new { g.Empresa, g.Número, g.Nº_Cliente, g.Nombre, g.Dirección, g.CodPostal, g.Población, g.Provincia, g.Vendedor, g.Ruta, g.NotaEntrega })
                 .Select(x => new ResumenPedidoVentaDTO
                 {
                     empresa = x.Key.Empresa.Trim(),
@@ -646,7 +651,9 @@ namespace NestoAPI.Controllers
                     baseImponible = x.Sum(c => c.Base_Imponible),
                     total = x.Sum(c => c.Total),
                     vendedor = x.Key.Vendedor.Trim(),
-                    ruta = x.Key.Ruta.Trim()
+                    ruta = x.Key.Ruta.Trim(),
+                    // NestoAPI#925: solo si es nota (esta lista es un IQueryable que se vuelve a leer al serializar: el tipo no sobreviviría)
+                    notaEntrega = x.Key.NotaEntrega
                 })
                 .OrderByDescending(c => c.numero).Take(NUMERO_PRESUPUESTOS_MOSTRADOS);
 

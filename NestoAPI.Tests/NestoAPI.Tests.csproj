@@ -527,6 +527,7 @@
     <Compile Include="Infrastructure\ServicioNotasEntregaTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\AbonosRecogidaTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\NotasEntregaCabeceraTests.cs" />
+    <Compile Include="Infrastructure\NotasEntrega\TipoNotaEntregaListasTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\NotasEntregaRepartoTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\NotasCobroTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\RecogidasSolicitadasTests.cs" />

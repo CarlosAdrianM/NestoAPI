@@ -156,7 +156,11 @@ namespace NestoAPI.Controllers
                 return Ok(new List<PedidoPromesaRiesgoDTO>());
             }
             List<RiesgoPromesaListado> filas = await repositorio.LeerListado(empresa, resueltos).ConfigureAwait(false) ?? new List<RiesgoPromesaListado>();
-            return Ok(Filtrar(filas, filtro).Select(PedidoPromesaRiesgoDTO.De).ToList());
+            List<PedidoPromesaRiesgoDTO> lista = Filtrar(filas, filtro).Select(PedidoPromesaRiesgoDTO.De).ToList();
+            // NestoAPI#925: el tipo de las notas, una lectura para todas (los que no son nota ni se preguntan)
+            Infraestructure.NotasEntrega.TipoNotaEntregaListas.Rellenar(db, lista, p => p.Empresa, p => p.Pedido, p => p.NotaEntrega,
+                (p, t) => p.TipoNotaEntrega = t);
+            return Ok(lista);
         }
 
         /// <summary>Con <paramref name="vendedores"/> null, todos; si no, los del vendedor de la cabecera o el de peluquería.</summary>

@@ -929,3 +929,22 @@ pidió probar primero un filtro «almacen:ALC» en la lista de pedidos y, si com
     calcularlo para todas las líneas de todos los almacenes es una agregación de `ExtractoProducto` por producto y almacén más ese reparto.
     Un «hay stock» sin reparto diría «sí» a dos pedidos que se pelean por la misma unidad. Si hace falta, que lo dé el motor de #606
     («Dónde está lo que falta») por pedido, no esta lista.
+
+## Nota de entrega y su tipo en las listas de pedidos (NestoAPI#925, NestoApp#298, 11/12/26)
+
+Para que NestoApp (y Nesto) distingan una nota de entrega en las listas sin abrir el detalle. Aditivo y de solo lectura:
+
+- **Campos** (mismos nombres que espera NestoApp): `notaEntrega` (bool) y `tipoNotaEntrega` en `ResumenPedidoVentaDTO` (GET api/PedidosVenta,
+  con cliente, y la búsqueda: todos pasan por `ResumirCabeceras`); `NotaEntrega` y `TipoNotaEntrega` en `PedidoPromesaRiesgoDTO`
+  (GET api/PedidosVenta/PromesaEnRiesgo), `PedidoParaPlantillaDTO` (…/ParaPlantilla) y `RetencionPorFaltaDTO` (una nota con picking también
+  puede quedarse retenida por falta).
+- **Tipo**: «Entrega», «Recogida» o **«Cobro»** (sí existe: notas de solo cobro, NestoAPI#786); null si no es nota. LA regla es
+  `TiposNotaEntrega.DeLaNota(esNota, tipoFila)`: la misma del detalle (`RellenarCamposPedido`) y de las paradas del reparto; sin fila en
+  NotasEntregaCabecera (o con un tipo desconocido), «Entrega».
+- **Sin consultas por fila**: si es nota sale de la MISMA consulta de cada lista (`CabPedidoVta.NotaEntrega`, en la agrupación o en el SQL
+  del listado); el tipo, de UNA lectura de NotasEntregaCabecera por empresa para las notas de la lista (`TipoNotaEntregaListas.Rellenar`;
+  sin notas, ni se pregunta). Si la tabla no existe o la lectura falla, las notas salen como «Entrega» y va a ELMAH («[Notas de entrega #925]»).
+- **Límite**: la lista por estado (GET api/PedidosVenta?vendedor=&estado=, presupuestos) trae `notaEntrega` pero `tipoNotaEntrega` null:
+  devuelve un IQueryable que se vuelve a ejecutar al serializar, así que lo que se rellena después no llega (por eso mismo
+  `tieneFechasFuturas` tampoco llega en esa lista; no se ha tocado).
+- `ParaPlantilla` copia lo que ya trae el detalle, sin leer nada más.

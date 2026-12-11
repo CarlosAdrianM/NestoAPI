@@ -47,7 +47,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 ModoServicio = pedido.modoServicio,
                 MantenerJunto = pedido.mantenerJunto,
                 SuPedido = pedido.suPedido?.Trim(), // NestoAPI#723 / Nesto#562
-                ModoFacturacion = pedido.modoFacturacion // #542
+                ModoFacturacion = pedido.modoFacturacion, // #542
+                // NestoAPI#925: lo que ya trae el detalle (sin volver a leer); en un pedido que no es nota, null aunque viniera algo
+                NotaEntrega = pedido.notaEntrega,
+                TipoNotaEntrega = pedido.notaEntrega ? TiposNotaEntrega.DeLaNota(true, pedido.tipoNotaEntrega) : null
             };
 
             List<LineaPedidoVentaDTO> lineasProducto = (pedido.Lineas ?? Enumerable.Empty<LineaPedidoVentaDTO>())

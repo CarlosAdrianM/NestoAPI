@@ -20,6 +20,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>El de peluquería del pedido (VendedoresPedidosGruposProductos, grupo PEL), si lo tiene.</summary>
         public string VendedorPeluqueria { get; set; }
         public string Ruta { get; set; }
+        /// <summary>NestoAPI#925: CabPedidoVta.NotaEntrega.</summary>
+        public bool NotaEntrega { get; set; }
     }
 
     /// <summary>NestoAPI#693: la tabla PedidosPromesaRiesgo y las lecturas de pedidos con promesa.</summary>
@@ -185,7 +187,7 @@ WHERE Id = @id AND Resuelto IS NULL";
   RTRIM(c.[Nº Cliente]) AS Cliente, RTRIM(c.Contacto) AS Contacto, RTRIM(cl.Nombre) AS NombreCliente, RTRIM(c.Vendedor) AS Vendedor,
   (SELECT TOP 1 RTRIM(v.Vendedor) FROM dbo.VendedoresPedidoGrupoProducto v WITH (NOLOCK)
    WHERE v.Empresa = c.Empresa AND v.Pedido = c.Número AND v.GrupoProducto = 'PEL') AS VendedorPeluqueria,
-  RTRIM(c.Ruta) AS Ruta
+  RTRIM(c.Ruta) AS Ruta, CAST(c.NotaEntrega AS bit) AS NotaEntrega
 FROM dbo.PedidosPromesaRiesgo r
 INNER JOIN dbo.CabPedidoVta c WITH (NOLOCK) ON c.Empresa = r.Empresa AND c.Número = r.Pedido
 LEFT JOIN dbo.Clientes cl WITH (NOLOCK) ON cl.Empresa = c.Empresa AND cl.[Nº Cliente] = c.[Nº Cliente] AND cl.Contacto = c.Contacto

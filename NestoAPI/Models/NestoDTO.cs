@@ -615,6 +615,13 @@ namespace NestoAPI.Models
         public string textoSalio { get; set; }
         /// <summary>Sugerencia 1551: para el tooltip, «27/11/26: 15 líneas · 01/12/26: 1 línea».</summary>
         public string detalleSalio { get; set; }
+        /// <summary>NestoAPI#925: el pedido es una nota de entrega (CabPedidoVta.NotaEntrega).</summary>
+        public bool notaEntrega { get; set; }
+        /// <summary>
+        /// NestoAPI#925: «Entrega», «Recogida» o «Cobro» (NestoAPI#786) si es nota, con la regla del detalle (sin fila, «Entrega»); null si no
+        /// lo es. En la lista por estado (GET api/PedidosVenta?vendedor=&amp;estado=) solo viene notaEntrega: el tipo, null.
+        /// </summary>
+        public string tipoNotaEntrega { get; set; }
     }
 
     /// <summary>Sugerencia 1551: líneas de un pedido por estado (Constantes.EstadosLineaVenta), sin las de texto.</summary>

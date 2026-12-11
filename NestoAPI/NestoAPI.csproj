@@ -1642,6 +1642,7 @@
     <Compile Include="Infraestructure\Ean13.cs" />
     <Compile Include="Models\Facturas\RutasPropiasConfiguradas.cs" />
     <Compile Include="Infraestructure\NotasEntrega\ServicioNotasEntregaCabecera.cs" />
+    <Compile Include="Infraestructure\NotasEntrega\TipoNotaEntregaListas.cs" />
     <Compile Include="Controllers\NotasEntregaController.cs" />
     <Compile Include="Models\PedidosVenta\AbonoRecogidaDTO.cs" />
     <Compile Include="Models\PedidosVenta\NotaEntregaCabeceraDTO.cs" />
