@@ -1054,3 +1054,19 @@ el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservad
 - Sin verificar contra la BD: que los «Gastos Impagado …» de prdContabilizarImpagadosSepa lleven el mismo Nº Documento y Efecto que el
   recibo (si no, la reserva queda `LiquidadoEnParte` con los gastos pendientes y se ve en el ensayo).
 - Tests: `CobrosReservadosLiquidarTests` (exacto, sobra, faltan gastos, sin gastos, ensayo, un fallo no para las demás, permisos).
+
+### Corte A4: aviso de la devolución que no llega, lista y liberar (11/12/26)
+
+- Job Hangfire **`cobros-reservados`**, L-V 8:40 (hora del servidor, como los demás) y solo laborables (festivos de Algete):
+  `AvisoCobrosReservadosJobsService`. Primero liquida lo ya devuelto (A3); después, LA regla `ReglaAvisoCobrosReservados.ParaAvisar`:
+  reservas `ReciboGirado` todavía `Reservado` con `FechaLimiteAviso` ≤ hoy → correo a `administracion@` (tabla con reserva, cliente,
+  recibo, remesa, giro, cobro, importe, asiento, límite y quién) y campana de Nesto a los del grupo Administración (tipo
+  `CobrosReservados`); pasan a `Avisado` (una vez). Si el correo no sale, no se marcan y se reintenta al día siguiente. Sin la tabla, nada.
+- **GET `api/Cobros/Reservados?estado=`** (uno de los cinco estados, sin distinguir mayúsculas; 400 si no existe; sin estado, todas: las
+  vivas primero, como mucho 500) → `CobroReservadoDTO[]` (las columnas de la tabla).
+- **POST `api/Cobros/Reservados/{id}/Liberar?ensayo=true&motivo=`** (ensayo por defecto): la reserva viva pasa a `Liberado` con quién y
+  por qué en `Detalle`; el cobro sigue en el extracto y pasa a saldo libre del cliente (Administración lo devuelve o lo aplica). 404 si no
+  existe, 409 `RESERVA_NO_VIVA` si ya no está viva. No toca la contabilidad.
+- Las dos, solo Administración, Dirección e Informática (403 de usted).
+- Tests: `CobrosReservadosAvisoTests` (qué se avisa, una vez, sin correo no se marca, festivo y sin tabla, liquida antes, cron, liberar en
+  ensayo y de verdad, 409 y 404, estados, permisos).

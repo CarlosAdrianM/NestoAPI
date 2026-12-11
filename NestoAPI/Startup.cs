@@ -1023,6 +1023,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'prepagos-huerfanos' configurado (L-V 7:20, solo laborables)");
 
+            // Pago de un efecto liquidado, A4 (Carlos 11/12/26): de lunes a viernes a las 8:40 (solo laborables), liquida los cobros reservados
+            // cuya devolución ya ha llegado y avisa a Administración, una vez, de los recibos girados que no han vuelto en N laborables.
+            // Sin dbo.CobrosReservados no hace nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Cobros.EfectosLiquidados.AvisoCobrosReservadosJobsService.JOB_ID,
+                () => Infraestructure.Cobros.EfectosLiquidados.AvisoCobrosReservadosJobsService.Ejecutar(),
+                Infraestructure.Cobros.EfectosLiquidados.AvisoCobrosReservadosJobsService.CRON, // Cron: de lunes a viernes a las 8:40
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'cobros-reservados' configurado (L-V 8:40, solo laborables)");
+
             // NestoAPI#886: el día 1 de cada mes a las 8:15 de Madrid, a cada tienda (REI, ALC) lo dado de alta y de baja en su stock el
             // mes anterior (inventarios y «No está» al enviar una reposición), a PVP, con copia a Compras. Sin movimientos, nada.
             RecurringJob.AddOrUpdate(
