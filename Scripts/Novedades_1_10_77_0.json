@@ -1,0 +1,120 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-11",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Cajas: «Pago de un efecto liquidado»",
+      "Descripcion": "En Cajas, al cobrar a un cliente que viene a pagar un recibo que ya se giró al banco y va a venir devuelto, marque «Pago de un efecto liquidado» y elija el recibo. Vale con efectivo, tarjeta o transferencia. El cobro queda reservado a ese recibo y se liquida solo con el impagado (y sus gastos) cuando llegue la devolución. En «Cobros reservados» se ven los que están esperando y, si la devolución no llega, se pueden liberar indicando el motivo.",
+      "Perfiles": [
+        "Tiendas",
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Ficha del cliente: enlace de pago de un recibo ya girado",
+      "Descripcion": "En la pestaña «Deudas» de la ficha se puede mandar un enlace de pago para un recibo que ya está en el banco y que el cliente avisa de que va a devolver. Al pagarlo queda reservado a ese recibo. Si el importe supera al recibo más los gastos previstos, pide confirmación.",
+      "Perfiles": [
+        "Vendedores",
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedido de compra: botón «Crear albarán»",
+      "Descripcion": "En el detalle del pedido de compra, «Crear albarán» crea solo el albarán (sin factura) de las líneas pendientes o de las que elija. Antes enseña lo que va a hacer y avisa si una devolución dejaría el stock en negativo. Solo Compras, Administración, Dirección e Informática.",
+      "Perfiles": [
+        "Compras",
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Abonos: la línea copia el precio de la última venta",
+      "Descripcion": "En el detalle del pedido, al poner una cantidad negativa y leer el producto, la línea toma el precio y los descuentos con los que ese cliente lo compró la última vez. Debajo de las líneas se ven sus cinco últimas compras de ese producto (fecha, pedido, factura, precio y neto) y con «Usar» se copian las de otra. Si hace falta, se puede cambiar a mano.",
+      "Perfiles": [
+        "Tiendas",
+        "Vendedores"
+      ],
+      "SugerenciaId": 1660
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pedido que se queda sin líneas: pregunta si lo borra",
+      "Descripcion": "Si al modificar un pedido le quita todas las líneas, Nesto pregunta si quiere borrarlo entero en vez de dejar una cabecera vacía. Si el pedido tiene un cobro adelantado no se puede borrar y lo dice.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas"
+      ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Aviso al añadir a un pedido un producto que ya tenía",
+      "Descripcion": "Al modificar un pedido, si añade una línea de un producto que el pedido ya llevaba, Nesto avisa con la lista (cuántas tenía y cuántas se añaden) y pregunta si lo añade igualmente. No avisa con las ofertas ni los regalos.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas"
+      ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Almacenes ficticios: las tiendas pueden meter y sacar en cualquiera",
+      "Descripcion": "Las tiendas ya pueden «Entregar» y «Recoger» en cualquier almacén ficticio (también SDC, PRV, EXT o AMZ), siempre contra el almacén de su tienda.",
+      "Perfiles": [
+        "Tiendas"
+      ],
+      "SugerenciaId": 1663
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ficha del cliente: «Salió» también en las notas de entrega",
+      "Descripcion": "En la pestaña «Pedidos» de la ficha, los pedidos en «Nota de entrega» muestran en «Salió» el día en que salió la nota.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas"
+      ],
+      "SugerenciaId": 1665
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "La deuda del cliente se mira solo en Nueva Visión y su empresa espejo",
+      "Descripcion": "Los plazos de pago que se ofrecen, la cartera pendiente de la ficha y el riesgo de pagos de Rapports ya no tienen en cuenta apuntes antiguos de otras empresas, y sí los de las dos que cuentan.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas",
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Pedido pagado que no salía por un saldo atado a otro pedido",
+      "Descripcion": "Un cobro que nombraba un pedido ya vacío o más pequeño quedaba reservado entero y el dinero no servía para otros pedidos del cliente. Ahora solo se reserva lo que vale ese pedido y el resto queda libre.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas",
+        "Almacén"
+      ],
+      "SugerenciaId": 1658
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Pedidos de tienda retenidos por un céntimo",
+      "Descripcion": "Al facturar un pedido pagado en tienda, la diferencia de un céntimo entre lo cobrado y la factura se regulariza sola, y ya no deja deuda en la cuenta de la tienda que retenía otros pedidos.",
+      "Perfiles": [
+        "Tiendas",
+        "Administración"
+      ],
+      "SugerenciaId": 1659
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "«Dar por entregado»: el diálogo ya no falla al abrirse",
+      "Descripcion": "Se ha corregido el error que salía al abrir «Dar por entregado» en un envío.",
+      "Perfiles": [
+        "Administración",
+        "Almacén"
+      ]
+    }
+  ]
+}
