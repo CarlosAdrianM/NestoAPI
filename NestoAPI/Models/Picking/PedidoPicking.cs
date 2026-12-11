@@ -38,7 +38,6 @@ namespace NestoAPI.Models.Picking
 
     public class PedidoPicking
     {
-        private const string PREFIJO_PORTES = "624";
         private const decimal DESCUADRE_PERMITIDO = .25M;
         public IRellenadorPrepagosService rellenadorPrepagos { get; set; }
 
@@ -546,9 +545,13 @@ namespace NestoAPI.Models.Picking
             return false;
             
         }
-        /// <summary>Lleva ya una línea de portes en esta pasada.</summary>
+        /// <summary>
+        /// Lleva ya una línea de portes en esta pasada. NestoAPI#918 (11/12/26): con LA regla de GestorPortes, la línea de condonación del
+        /// club no cuenta como portes (si no, un pedido con solo la condonación no llevaría portes en la entrega parcial). La comisión
+        /// contra reembolso (también 624…) sigue contando como hasta ahora.
+        /// </summary>
         public bool LlevaPortes()
-            => Lineas != null && Lineas.Any(l => l.TipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE && l.Producto != null && l.Producto.StartsWith(PREFIJO_PORTES));
+            => Lineas != null && Lineas.Any(l => Infraestructure.PedidosVenta.GestorPortes.EsCuentaPortesSinCondonacion(l.TipoLinea, l.Producto, l.Texto));
 
         public string CorreoUsuarioPedido
         {

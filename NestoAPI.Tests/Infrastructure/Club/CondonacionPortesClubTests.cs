@@ -19,6 +19,9 @@ namespace NestoAPI.Tests.Infrastructure.Club
     public class CondonacionPortesClubTests
     {
         private const string CP_MADRID = "28001";
+        private const string RUTA = "FW";
+        /// <summary>Con el club en vigor: los portes estándar de Madrid son 5 € (provincial desde el 01/10/26).</summary>
+        private static readonly DateTime FECHA = new DateTime(2027, 1, 12);
 
         [TestInitialize]
         public void Inicializar()
@@ -26,6 +29,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
             ServicioClub.Invalidar();
             CondonacionPortesClub.Reiniciar();
             CondonacionPortesClub.Registrador = ex => { };
+            CondonacionPortesClub.Hoy = () => FECHA;
         }
 
         [TestCleanup]
@@ -60,7 +64,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
             return club;
         }
 
-        private static LineaPedidoVentaDTO LineaPortesDto(decimal importe = 9m) => new LineaPedidoVentaDTO
+        private static LineaPedidoVentaDTO LineaPortesDto(decimal importe = 5m) => new LineaPedidoVentaDTO
         {
             tipoLinea = Constantes.TiposLineaVenta.CUENTA_CONTABLE,
             Producto = Constantes.Cuentas.CUENTA_PORTES_CEX,
@@ -93,6 +97,8 @@ namespace NestoAPI.Tests.Infrastructure.Club
             cliente = "1000",
             contacto = "0",
             iva = "G21",
+            ruta = RUTA,
+            fecha = FECHA,
             Lineas = lineas.ToList()
         };
 
@@ -145,12 +151,12 @@ namespace NestoAPI.Tests.Infrastructure.Club
         [TestMethod]
         public void Regla_Decidir_LasLlaves()
         {
-            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(false, Miembro(NivelClub.Platino), CP_MADRID, 9m).Condona, "interruptor apagado");
-            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(true, NivelVigenteClub.Sin("apagado"), CP_MADRID, 9m).Condona, "club apagado o antes de la fecha");
-            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Oro, suspendido: true), CP_MADRID, 9m).Condona, "suspendida");
-            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Oro), "35001", 9m).Condona, "Canarias");
-            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Oro), CP_MADRID, 0m).Condona, "sin portes");
-            DecisionCondonacionPortes oro = ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Oro), CP_MADRID, 9m);
+            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(false, Miembro(NivelClub.Platino), CP_MADRID, 9m, true).Condona, "interruptor apagado");
+            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(true, NivelVigenteClub.Sin("apagado"), CP_MADRID, 9m, true).Condona, "club apagado o antes de la fecha");
+            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Oro, suspendido: true), CP_MADRID, 9m, true).Condona, "suspendida");
+            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Oro), "35001", 9m, true).Condona, "Canarias");
+            Assert.IsFalse(ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Oro), CP_MADRID, 0m, true).Condona, "sin portes");
+            DecisionCondonacionPortes oro = ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Oro), CP_MADRID, 9m, true);
             Assert.IsTrue(oro.Condona);
             Assert.AreEqual(4.5m, oro.Importe);
             Assert.AreEqual(ReglaCondonacionPortesClub.TEXTO_ORO, oro.Texto);
@@ -228,7 +234,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
         public void PedidoNuevo_Platino_AnadeLaLineaNegativa_YNoTocaLaDePortes()
         {
             Encender(Miembro(NivelClub.Platino));
-            LineaPedidoVentaDTO portes = LineaPortesDto(9m);
+            LineaPedidoVentaDTO portes = LineaPortesDto(5m);
             PedidoVentaDTO pedido = Pedido(LineaProductoDto(), portes);
 
             LineaPedidoVentaDTO linea = CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, CP_MADRID);
@@ -237,14 +243,14 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Assert.AreEqual(3, pedido.Lineas.Count);
             Assert.AreEqual(Constantes.Cuentas.CUENTA_PORTES_CEX, linea.Producto, "la misma cuenta que los portes");
             Assert.AreEqual(-1, linea.Cantidad);
-            Assert.AreEqual(9m, linea.PrecioUnitario);
-            Assert.AreEqual(-9m, linea.BaseImponible);
+            Assert.AreEqual(5m, linea.PrecioUnitario);
+            Assert.AreEqual(-5m, linea.BaseImponible);
             Assert.AreEqual(ReglaCondonacionPortesClub.TEXTO_PLATINO, linea.texto);
             Assert.AreEqual(portes.almacen, linea.almacen);
             Assert.AreEqual(portes.estado, linea.estado);
             Assert.AreEqual(portes.fechaEntrega, linea.fechaEntrega);
             Assert.AreEqual(portes.PorcentajeIva, linea.PorcentajeIva);
-            Assert.AreEqual(9m, portes.PrecioUnitario, "la línea de portes no se toca");
+            Assert.AreEqual(5m, portes.PrecioUnitario, "la línea de portes no se toca");
             Assert.AreEqual(0m, pedido.Lineas.Sum(l => l.BaseImponible) - LineaProductoDto().BaseImponible, "portes − condonación = 0");
         }
 
@@ -252,11 +258,11 @@ namespace NestoAPI.Tests.Infrastructure.Club
         public void PedidoNuevo_Oro_LaMitad()
         {
             Encender(Miembro(NivelClub.Oro));
-            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(9m));
+            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(5m));
 
             LineaPedidoVentaDTO linea = CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, CP_MADRID);
 
-            Assert.AreEqual(-4.5m, linea.BaseImponible);
+            Assert.AreEqual(-2.5m, linea.BaseImponible);
             Assert.AreEqual(ReglaCondonacionPortesClub.TEXTO_ORO, linea.texto);
         }
 
@@ -265,7 +271,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
         {
             // El carrito de la app la añade al calcular lo que se cobra; el POST del mismo pedido no pone otra
             Encender(Miembro(NivelClub.Platino));
-            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(9m));
+            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(5m));
             Assert.IsNotNull(CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, CP_MADRID));
 
             Assert.IsNull(CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, CP_MADRID));
@@ -286,7 +292,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
         public void PedidoNuevo_FueraDePeninsula_NoCondona()
         {
             Encender(Miembro(NivelClub.Platino));
-            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(9m));
+            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(5m));
 
             Assert.IsNull(CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, "07001"));
             Assert.AreEqual(2, pedido.Lineas.Count);
@@ -299,7 +305,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
             CondonacionPortesClub.Registrador = errores.Add;
             CondonacionPortesClub.Encendida = _ => true;
             CondonacionPortesClub.Servicio = () => throw new InvalidOperationException("sin conexión");
-            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(9m));
+            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(5m));
 
             Assert.IsNull(CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, CP_MADRID));
 
@@ -313,9 +319,9 @@ namespace NestoAPI.Tests.Infrastructure.Club
         public void PedidoModificado_Apagado_Nada()
         {
             ClubFijo club = Encender(Miembro(NivelClub.Platino), interruptor: false);
-            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 9m) };
+            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m) };
 
-            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, lineas));
+            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas));
             Assert.AreEqual(0, club.Llamadas);
         }
 
@@ -323,14 +329,14 @@ namespace NestoAPI.Tests.Infrastructure.Club
         public void PedidoModificado_ConPortesSinCondonacion_LaAnade()
         {
             Encender(Miembro(NivelClub.Oro));
-            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_ONTIME, "Portes", 6m) };
+            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_ONTIME, "Portes", 5m) };
 
-            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, lineas);
+            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas);
 
             Assert.IsNotNull(plan);
             Assert.AreEqual(0, plan.Quitar.Count);
             Assert.AreEqual(Constantes.Cuentas.CUENTA_PORTES_ONTIME, plan.Anadir.Producto);
-            Assert.AreEqual(-3m, plan.Anadir.BaseImponible);
+            Assert.AreEqual(-2.5m, plan.Anadir.BaseImponible);
         }
 
         [TestMethod]
@@ -339,20 +345,20 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Encender(Miembro(NivelClub.Platino));
             var lineas = new List<LinPedidoVta>
             {
-                Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 9m),
-                Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -9m)
+                Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m),
+                Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -5m)
             };
 
-            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, lineas));
+            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas));
         }
 
         [TestMethod]
         public void PedidoModificado_SeQuitanLosPortes_SeQuitaLaCondonacion_SinPreguntarAlClub()
         {
             ClubFijo club = Encender(Miembro(NivelClub.Platino));
-            LinPedidoVta condonacion = Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -9m);
+            LinPedidoVta condonacion = Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -5m);
 
-            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, new List<LinPedidoVta> { condonacion });
+            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, new List<LinPedidoVta> { condonacion });
 
             CollectionAssert.AreEqual(new[] { condonacion }, plan.Quitar);
             Assert.IsNull(plan.Anadir);
@@ -364,13 +370,13 @@ namespace NestoAPI.Tests.Infrastructure.Club
         {
             // Un vendedor le cambió el precio a la condonación (o pasó de Oro a Platino): se quita y se pone la que toca
             Encender(Miembro(NivelClub.Platino));
-            LinPedidoVta condonacion = Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_ORO, -4.5m);
-            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 9m), condonacion };
+            LinPedidoVta condonacion = Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_ORO, -2.5m);
+            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m), condonacion };
 
-            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, lineas);
+            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas);
 
             CollectionAssert.AreEqual(new[] { condonacion }, plan.Quitar);
-            Assert.AreEqual(-9m, plan.Anadir.BaseImponible);
+            Assert.AreEqual(-5m, plan.Anadir.BaseImponible);
             Assert.AreEqual(ReglaCondonacionPortesClub.TEXTO_PLATINO, plan.Anadir.texto);
         }
 
@@ -378,10 +384,10 @@ namespace NestoAPI.Tests.Infrastructure.Club
         public void PedidoModificado_SuspendidaOSinNivel_SeQuita()
         {
             Encender(Miembro(NivelClub.Platino, suspendido: true));
-            LinPedidoVta condonacion = Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -9m);
-            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 9m), condonacion };
+            LinPedidoVta condonacion = Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -5m);
+            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m), condonacion };
 
-            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, lineas);
+            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas);
 
             CollectionAssert.AreEqual(new[] { condonacion }, plan.Quitar);
             Assert.IsNull(plan.Anadir);
@@ -393,11 +399,11 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Encender(Miembro(NivelClub.Platino, suspendido: true));
             var lineas = new List<LinPedidoVta>
             {
-                Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 9m, picking: 77),
-                Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -9m, picking: 77)
+                Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m, picking: 77),
+                Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -5m, picking: 77)
             };
 
-            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, lineas));
+            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas));
         }
 
         [TestMethod]
@@ -406,10 +412,193 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Encender(Miembro(NivelClub.Platino));
             var lineas = new List<LinPedidoVta>
             {
-                Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -9m, estado: Constantes.EstadosLineaVenta.ALBARAN)
+                Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -5m, estado: Constantes.EstadosLineaVenta.ALBARAN)
             };
 
-            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, lineas), "lo servido no se toca");
+            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas), "lo servido no se toca");
+        }
+
+        // ------------------------------------------------------------------ decisiones del 11/12/26
+
+        [TestMethod]
+        public void Regla_SoloServicioEstandar_ConLaFuenteDeGestorPortes()
+        {
+            Assert.AreEqual(5m, GestorPortes.ImportePortesEstandar(CP_MADRID, FECHA));
+            Assert.AreEqual(Constantes.Portes.PENINSULAR, GestorPortes.ImportePortesEstandar("08001", FECHA));
+            Assert.IsTrue(ReglaCondonacionPortesClub.EsServicioEstandar("FW", CP_MADRID, FECHA, new[] { 5m }));
+            Assert.IsTrue(ReglaCondonacionPortesClub.EsServicioEstandar(null, "08001", FECHA, new[] { Constantes.Portes.PENINSULAR }), "sin ruta, como GestorPortes");
+            Assert.IsTrue(ReglaCondonacionPortesClub.EsServicioEstandar("AT", CP_MADRID, FECHA, new[] { 5m, 5m }), "dos portes estándar");
+            Assert.IsFalse(ReglaCondonacionPortesClub.EsServicioEstandar("FW", CP_MADRID, FECHA, new[] { 12m }), "portes subidos (urgente o especial)");
+            Assert.IsFalse(ReglaCondonacionPortesClub.EsServicioEstandar("FW", CP_MADRID, FECHA, new[] { 5m, 12m }), "una línea no estándar basta");
+            Assert.IsFalse(ReglaCondonacionPortesClub.EsServicioEstandar(Constantes.Pedidos.RUTA_GLOVO, CP_MADRID, FECHA, new[] { 5m }), "Glovo");
+            Assert.IsFalse(ReglaCondonacionPortesClub.EsServicioEstandar("AM", CP_MADRID, FECHA, new[] { 5m }), "recogida en tienda");
+            Assert.IsFalse(ReglaCondonacionPortesClub.EsServicioEstandar("FW", CP_MADRID, FECHA, new decimal[0]), "sin portes");
+
+            DecisionCondonacionPortes d = ReglaCondonacionPortesClub.Decidir(true, Miembro(NivelClub.Platino), CP_MADRID, 12m, false);
+            Assert.IsFalse(d.Condona);
+            Assert.AreEqual(ReglaCondonacionPortesClub.MOTIVO_NO_ESTANDAR, d.Motivo);
+        }
+
+        [TestMethod]
+        public void PedidoNuevo_PortesNoEstandar_NoCondona()
+        {
+            Encender(Miembro(NivelClub.Platino));
+            PedidoVentaDTO pedido = Pedido(LineaProductoDto(), LineaPortesDto(12m));
+
+            Assert.IsNull(CondonacionPortesClub.AnadirEnPedidoNuevo(pedido, CP_MADRID));
+            Assert.AreEqual(2, pedido.Lineas.Count);
+        }
+
+        [TestMethod]
+        public void PedidoModificado_AlmacenOComprasLaQuitan_NoSeRepone_YSePideElRastro()
+        {
+            Encender(Miembro(NivelClub.Platino));
+            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m) };
+
+            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas, quitadaAhoraPorQuienPuede: true);
+
+            Assert.IsNotNull(plan);
+            Assert.IsNull(plan.Anadir);
+            Assert.AreEqual(0, plan.Quitar.Count);
+            Assert.IsTrue(plan.ApuntarRastroQuitada);
+        }
+
+        [TestMethod]
+        public void PedidoModificado_LaQuitaOtroUsuario_SeReponeComoHoy()
+        {
+            Encender(Miembro(NivelClub.Platino));
+            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m) };
+
+            PlanCondonacionPut plan = CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas, quitadaAhoraPorQuienPuede: false,
+                quitadaAntesAProposito: () => false);
+
+            Assert.AreEqual(-5m, plan.Anadir.BaseImponible);
+            Assert.IsFalse(plan.ApuntarRastroQuitada);
+        }
+
+        [TestMethod]
+        public void PedidoModificado_ConRastroDeQuitadaAProposito_NoSeRepone_AunqueGuardeOtro()
+        {
+            Encender(Miembro(NivelClub.Platino));
+            var lineas = new List<LinPedidoVta> { Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m) };
+            int lecturas = 0;
+
+            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas, false, () => { lecturas++; return true; }));
+            Assert.AreEqual(1, lecturas);
+        }
+
+        [TestMethod]
+        public void PedidoModificado_ElRastroSoloSeLeeSiIbaAPonerla()
+        {
+            Encender(Miembro(NivelClub.Platino));
+            var lineas = new List<LinPedidoVta>
+            {
+                Fila(1, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m),
+                Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -5m)
+            };
+            int lecturas = 0;
+
+            Assert.IsNull(CondonacionPortesClub.PlanPedidoModificado("1", "1000", CP_MADRID, RUTA, FECHA, lineas, false, () => { lecturas++; return true; }));
+            Assert.AreEqual(0, lecturas, "ya estaba la que toca: ni se lee");
+        }
+
+        [TestMethod]
+        public void RastroQuitada_TablaYClaveDelPedido()
+        {
+            Modificacion m = CondonacionPortesClub.RastroQuitada("1  ", 930001, "NV\\Almacen",
+                new[] { Fila(2, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -5m) });
+
+            Assert.AreEqual(ReglaCondonacionPortesClub.TABLA_RASTRO_QUITADA, m.Tabla);
+            Assert.AreEqual("1/930001", m.Anterior);
+            StringAssert.Contains(m.Nuevo, "5.00");
+            Assert.AreEqual("NV\\Almacen", m.Usuario);
+        }
+
+        // ------------------------------------------------------------------ el picking (entregas parciales)
+
+        [TestMethod]
+        public void Picking_Apagado_NiPreguntaAlClub()
+        {
+            ClubFijo club = Encender(Miembro(NivelClub.Platino), interruptor: false);
+            Assert.IsNull(CondonacionPortesClub.DecidirPortesDelPicking("1", "1000", CP_MADRID, RUTA, FECHA, 5m, () => false));
+            Assert.AreEqual(0, club.Llamadas);
+        }
+
+        [TestMethod]
+        public void Picking_Oro_LaMitadDeLosPortesQueAnade()
+        {
+            Encender(Miembro(NivelClub.Oro));
+            DecisionCondonacionPortes d = CondonacionPortesClub.DecidirPortesDelPicking("1", "1000", CP_MADRID, RUTA, FECHA, 5m, () => false);
+
+            Assert.AreEqual(2.5m, d.Importe);
+            Assert.AreEqual(ReglaCondonacionPortesClub.TEXTO_ORO, d.Texto);
+            NestoAPI.Models.Picking.LineaPedidoPicking linea = ReglaCondonacionPortesClub.LineaPicking(d, Constantes.Cuentas.CUENTA_PORTES_ONTIME, FECHA);
+            Assert.AreEqual(-1, linea.Cantidad);
+            Assert.AreEqual(-1, linea.CantidadReservada);
+            Assert.AreEqual(-2.5m, linea.BaseImponible);
+            Assert.AreEqual(Constantes.Cuentas.CUENTA_PORTES_ONTIME, linea.Producto);
+            Assert.AreEqual(ReglaCondonacionPortesClub.TEXTO_ORO, linea.Texto);
+        }
+
+        [TestMethod]
+        public void Picking_NoSocia_FueraDePeninsula_QuitadaAProposito_NoCondona()
+        {
+            Encender(NivelVigenteClub.Sin("No es miembro del club Oro y Platino."));
+            Assert.IsNull(CondonacionPortesClub.DecidirPortesDelPicking("1", "1000", CP_MADRID, RUTA, FECHA, 5m, () => false));
+
+            Encender(Miembro(NivelClub.Platino));
+            Assert.IsNull(CondonacionPortesClub.DecidirPortesDelPicking("1", "1000", "07001", RUTA, FECHA, 20m, () => false), "Baleares");
+            Assert.IsNull(CondonacionPortesClub.DecidirPortesDelPicking("1", "1000", CP_MADRID, RUTA, FECHA, 5m, () => true), "quitada a propósito");
+            Assert.IsNull(ReglaCondonacionPortesClub.LineaPicking(null, Constantes.Cuentas.CUENTA_PORTES_CEX, FECHA));
+        }
+
+        [TestMethod]
+        public void Picking_SiElClubFalla_PortesSinCondonarYElmah()
+        {
+            var errores = new List<Exception>();
+            CondonacionPortesClub.Registrador = errores.Add;
+            CondonacionPortesClub.Encendida = _ => true;
+            CondonacionPortesClub.Servicio = () => throw new InvalidOperationException("sin conexión");
+
+            Assert.IsNull(CondonacionPortesClub.DecidirPortesDelPicking("1", "1000", CP_MADRID, RUTA, FECHA, 5m, () => false));
+            Assert.AreEqual(1, errores.Count);
+        }
+
+        [TestMethod]
+        public void Picking_LlevaPortes_LaCondonacionNoCuenta_ElReembolsoComoAntes()
+        {
+            NestoAPI.Models.Picking.LineaPedidoPicking Linea(string cuenta, string texto) => new NestoAPI.Models.Picking.LineaPedidoPicking
+            {
+                TipoLinea = Constantes.TiposLineaVenta.CUENTA_CONTABLE,
+                Producto = cuenta,
+                Texto = texto
+            };
+            var soloCondonacion = new NestoAPI.Models.Picking.PedidoPicking(null) { Lineas = { Linea(Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO) } };
+            var conPortes = new NestoAPI.Models.Picking.PedidoPicking(null) { Lineas = { Linea(Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes") } };
+            var conReembolso = new NestoAPI.Models.Picking.PedidoPicking(null) { Lineas = { Linea(Constantes.Cuentas.CUENTA_PORTES_VENTA_GENERAL, Constantes.Portes.TEXTO_COMISION_REEMBOLSO) } };
+
+            Assert.IsFalse(soloCondonacion.LlevaPortes(), "solo la condonación: no lleva portes");
+            Assert.IsTrue(conPortes.LlevaPortes());
+            Assert.IsTrue(conReembolso.LlevaPortes(), "la comisión contra reembolso sigue contando como antes");
+            Assert.IsFalse(GestorPortes.EsCuentaPortesSinCondonacion(Constantes.TiposLineaVenta.CUENTA_CONTABLE, Constantes.Cuentas.CUENTA_PORTES_CEX, "CONDONACION PORTES - CLUB ORO 50 %"));
+        }
+
+        [TestMethod]
+        public void Picking_AsignarLaPasada_LaCondonacionNoCaeEnLaFilaDeLosPortes()
+        {
+            var pedido = new NestoAPI.Models.Picking.PedidoPicking(null) { Empresa = "1", Id = 930001 };
+            LinPedidoVta portes = Fila(0, Constantes.Cuentas.CUENTA_PORTES_CEX, "Portes", 5m);
+            LinPedidoVta condonacion = Fila(0, Constantes.Cuentas.CUENTA_PORTES_CEX, ReglaCondonacionPortesClub.TEXTO_PLATINO, -5m);
+            portes.Picking = null;
+            condonacion.Picking = null;
+            var local = new List<LinPedidoVta> { portes, condonacion };
+            var lineaPicking = new NestoAPI.Models.Picking.LineaPedidoPicking { TipoLinea = Constantes.TiposLineaVenta.CUENTA_CONTABLE, Producto = Constantes.Cuentas.CUENTA_PORTES_CEX };
+
+            Assert.AreSame(portes, NestoAPI.Models.Picking.AsignadorPicking.LineaNuevaDeLaPasada(local, pedido, lineaPicking, 555));
+            portes.Picking = 555;
+            Assert.AreSame(condonacion, NestoAPI.Models.Picking.AsignadorPicking.LineaNuevaDeLaPasada(local, pedido, lineaPicking, 555));
+            condonacion.Picking = 555;
+            Assert.AreSame(portes, NestoAPI.Models.Picking.AsignadorPicking.LineaNuevaDeLaPasada(local, pedido, lineaPicking, 555), "todas asignadas: como antes");
         }
 
         // ------------------------------------------------------------------ el reconocedor nocturno

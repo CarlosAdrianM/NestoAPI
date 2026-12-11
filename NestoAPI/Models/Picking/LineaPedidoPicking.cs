@@ -15,6 +15,8 @@ namespace NestoAPI.Models.Picking
         public byte TipoLinea { get; set; }
         public string Almacen { get; set; }
         public string Producto { get; set; }
+        /// <summary>NestoAPI#918 (11/12/26): el texto de la línea, para reconocer la condonación de portes del club (misma cuenta que los portes).</summary>
+        public string Texto { get; set; }
         public int Cantidad { get; set; }
         public int CantidadRecogida { get; set; }
         public decimal BaseImponible { get; set; }

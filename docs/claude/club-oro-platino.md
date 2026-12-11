@@ -331,13 +331,51 @@ pena darlo.» Código en `Infraestructure/Club/BeneficiosClub.cs`; tests en `Nes
   lo que no apunte, a ELMAH. Medición nocturna «w2».
 - Tests en `CondonacionPortesClubTests`.
 - No verificado: contra la BD real (la línea aún no se crea; «w2» mide el recorrido); que `prdCrearFacturaVta` y la contabilidad lleven bien
-  una línea 624 negativa (sí lo hacen con abonos); el picking: `PedidoPicking.LlevaPortes` sigue viendo la condonación como «lleva portes»
-  (no tiene el texto) y `GeneradorPortes` no condona los portes que añade a una entrega parcial.
+  una línea 624 negativa (sí lo hacen con abonos). El picking quedó resuelto el mismo día (ver «Portes del club: decisiones de Carlos»).
 - **Dudas para Carlos (por eso está apagada)**: (1) el texto («CONDONACIÓN PORTES - CLUB …» es una propuesta; una vez encendido, no se cambia
   sin cambiar el reconocedor); (2) la cuenta: la misma de los portes (lo hablado el 09/12) o una propia; (3) «solo servicio estándar»: hoy
   condona los portes que pone la API (los de `GestorPortes`), no Glovo ni canal externo; ¿y si el vendedor elige un servicio urgente?;
   (4) Portugal, Ceuta y Melilla fuera; (5) portes de una entrega parcial que añade el picking; (6) quién puede quitar la condonación (hoy
   el PUT la repone siempre); (7) un abono de la línea de condonación no desanota el registro.
+
+### Portes del club: decisiones de Carlos (11/12/26)
+Sigue TODO APAGADO con sus tres llaves (`Club.Activo`, `Club.FechaVigor`, `Club.CondonacionPortes`). Lo decidido y cómo queda:
+- **(a) Texto y cuenta**: como estaban («CONDONACIÓN PORTES - CLUB PLATINO» / «… ORO 50 %», la misma cuenta 624… que los portes).
+- **(b) Solo península Y solo SERVICIO ESTÁNDAR**. El pedido NO guarda el servicio de la agencia (se elige al hacer el envío en Nesto),
+  así que **no hay forma fiable de saber en el pedido si va urgente**. Criterio conservador en un método puro,
+  `ReglaCondonacionPortesClub.EsServicioEstandar(ruta, cp, fechaPedido, bases de las líneas de portes)`, con la MISMA fuente que pone los
+  portes: la ruta es de las que llevan portes (`GestorImportesMinimos.esRutaConPortes`: FW, 00, 16, AT, OT o sin ruta; ni Glovo ni
+  recogida en tienda) y **cada línea de portes vale justo el importe estándar** de ese CP y fecha (`GestorPortes.ImportePortesEstandar`, el
+  mismo `AsignarImporteYCuentaPortes` de `CalcularPortes`). Unos portes con otro importe (los que Almacén o Compras suben para un urgente,
+  o cambian a mano) no se condonan (`MOTIVO_NO_ESTANDAR`). `Decidir` gana el parámetro `servicioEstandar`. Consecuencia: unos portes
+  provinciales de un pedido anterior al 01/10/26 (3,50 €) con fecha de hoy ya no son «estándar»; no afecta (el club arranca en 2027).
+- **(c) Entregas parciales del picking**: los portes que añade `GeneradorPortes` también se condonan, con la misma línea (misma cuenta, −1,
+  mismo texto) y las mismas llaves: `CondonacionPortesClub.DecidirPortesDelPicking` (nunca lanza) + `ReglaCondonacionPortesClub.LineaPicking`
+  (cuenta contable reservada entera, cantidad −1, base negativa); la `LinPedidoVta` con `CrearLineaVta(..., −1, importe)` y el texto fijo.
+  Sin N+1: el nivel sale de `IServicioClub.NivelVigente`, que lee la tabla de miembros ENTERA en caché (5 min) y el impagado solo de las
+  socias (caché de 10 min); y solo se pregunta cuando el picking acaba de añadir portes. `AsignadorPicking.LineaNuevaDeLaPasada`: las líneas
+  nuevas (Id 0) del picking se casan con la primera fila sin asignar en esta pasada (si no, la condonación caía en la fila de los portes,
+  misma cuenta, y se quedaba sin picking); si todas están asignadas, como antes.
+- **(d) La condonación no cuenta como portes en el picking**: UNA regla, `GestorPortes.EsCuentaPortesSinCondonacion(tipo, cuenta, texto)`,
+  que usan `EsLineaPortesViva` y `PedidoPicking.LlevaPortes` (para eso `LineaPedidoPicking.Texto`, que rellena `RellenadorPickingService`).
+  `LlevaPortes` sigue contando la comisión contra reembolso como antes (no se ha cambiado). La comprobación «ya tiene portes» de
+  `GeneradorPortes` (consulta a la BD) excluye la condonación por su texto fijo. La base para el mínimo (`ReglaBasePortes`) ya dejaba fuera
+  todas las 624.
+- **(e) Quitarla: Almacén y Compras** (la misma regla que deja cambiar el importe de los portes: `UsuarioPuedeSuprimirPortes`). En el PUT,
+  si quien guarda es de esos grupos y en este PUT se ha borrado una línea de condonación (no llega o llega a 0), `PlanPedidoModificado(...,
+  quitadaAhoraPorQuienPuede: true)` no la repone y el controlador deja el rastro en Modificaciones en el MISMO SaveChanges del PUT
+  (`Tabla = CondonacionPortesClubQuitada`, `Anterior = "empresa/pedido"`, `Nuevo` = las líneas quitadas; `CondonacionPortesClub.RastroQuitada`).
+  Para que no vuelva sola en el siguiente guardado de otra persona: con ese rastro (`CondonacionPortesClub.QuitadaAProposito`, UNA lectura
+  acotada al pedido por Tabla + Anterior exacto, y solo si el plan iba a poner una) no se repone a nadie, tampoco en el picking. A los
+  demás usuarios que la quitan, se les repone como hasta hoy. Sin columna nueva ni script.
+- Tests: `CondonacionPortesClubTests` (los de antes con portes estándar: Madrid 5 € con fecha 12/01/2027 y ruta FW; y los nuevos de servicio
+  estándar, quitada por Almacén/Compras, rastro, lectura perezosa, picking, `LlevaPortes` y `LineaNuevaDeLaPasada`).
+- **No verificado**: el picking real con una entrega parcial de una socia (no hay test de BD de `GeneradorPortes`); que la consulta del
+  rastro por Tabla + Anterior en Modificaciones sea rápida (solo se hace con el club encendido y si iba a poner la línea).
+- **Dudas que siguen abiertas**: (1) abonar la línea de condonación no desanota el apunte del registro de beneficios (el reconocedor solo
+  apunta, nunca resta); (2) si Almacén cambia el IMPORTE de la condonación en vez de quitarla, el PUT la rehace a lo que toca; (3) el rastro
+  «quitada a propósito» es para siempre en ese pedido (si Almacén quiere volver a ponerla, a mano); (4) urgente que se cobra con el importe
+  estándar (si alguien lo hace así, se condonaría: no hay forma de verlo en el pedido).
 
 ## Pendiente (otros cortes)
 2 portes: encender `Club.CondonacionPortes` cuando se cierren sus dudas (hecho el 11/12/26, apagado), 3 Nesto (ficha y pantalla de aprobación), 5

@@ -1,6 +1,7 @@
 using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosVenta;
+using NestoAPI.Models.Picking;
 using System;
 using System.Collections.Generic;
 using System.Configuration;
@@ -53,6 +54,14 @@ namespace NestoAPI.Infraestructure.Club
         public const string MOTIVO_APAGADA = "La condonación de portes del club está apagada (ParametrosUsuario «(defecto)» Club.CondonacionPortes distinto de «1»).";
         public const string MOTIVO_FUERA_PENINSULA = "Los portes del club solo se condonan en la península.";
         public const string MOTIVO_SIN_PORTES = "El pedido no lleva portes.";
+        public const string MOTIVO_NO_ESTANDAR = "Los portes del club solo se condonan en el servicio estándar (no en un envío urgente o especial).";
+        public const string MOTIVO_QUITADA_A_PROPOSITO = "Almacén o Compras quitaron la condonación de este pedido a propósito.";
+
+        /// <summary>Rastro en Modificaciones de la condonación que Almacén o Compras quitaron a propósito (Anterior = «empresa/pedido»).</summary>
+        public const string TABLA_RASTRO_QUITADA = "CondonacionPortesClubQuitada";
+
+        public static string ClaveRastroQuitada(string empresa, int pedido) =>
+            (empresa ?? string.Empty).Trim() + "/" + pedido.ToString(CultureInfo.InvariantCulture);
 
         private static readonly string[] PROVINCIAS_FUERA_PENINSULA = { "07", "35", "38", "51", "52" };
 
@@ -101,10 +110,33 @@ namespace NestoAPI.Infraestructure.Club
             return !PROVINCIAS_FUERA_PENINSULA.Contains(provincia);
         }
 
+        /// <summary>
+        /// Decisión de Carlos (11/12/26): solo SERVICIO ESTÁNDAR. El pedido no guarda el servicio de la agencia (se elige al hacer el envío),
+        /// así que no hay forma fiable de saber en el pedido si va urgente. Criterio conservador, con la misma fuente que pone los portes
+        /// (GestorPortes): la ruta es de las que llevan portes de agencia o reparto propio (<c>GestorImportesMinimos.esRutaConPortes</c>: FW,
+        /// 00, 16, AT, OT o sin ruta; ni Glovo ni recogida) y CADA línea de portes vale justo el importe estándar de ese CP y fecha
+        /// (<see cref="GestorPortes.ImportePortesEstandar"/>). Unos portes con otro importe (los que Almacén o Compras suben para un urgente,
+        /// o cambian a mano) no se condonan. Sin líneas de portes, false.
+        /// </summary>
+        public static bool EsServicioEstandar(string ruta, string codigoPostal, DateTime fechaPedido, IEnumerable<decimal> basesLineasPortes)
+        {
+            if (!GestorImportesMinimos.esRutaConPortes(ruta))
+            {
+                return false;
+            }
+            List<decimal> bases = (basesLineasPortes ?? Enumerable.Empty<decimal>()).ToList();
+            if (bases.Count == 0)
+            {
+                return false;
+            }
+            decimal estandar = GestorPortes.ImportePortesEstandar(codigoPostal, fechaPedido);
+            return estandar > 0m && bases.All(b => b == estandar);
+        }
+
         public static decimal ImporteCondonado(decimal basePortes, NivelClub nivel) =>
             basePortes <= 0m ? 0m : Math.Round(basePortes * Porcentaje(nivel) / 100m, 2, MidpointRounding.AwayFromZero);
 
-        public static DecisionCondonacionPortes Decidir(bool encendida, NivelVigenteClub nivel, string codigoPostal, decimal basePortes)
+        public static DecisionCondonacionPortes Decidir(bool encendida, NivelVigenteClub nivel, string codigoPostal, decimal basePortes, bool servicioEstandar)
         {
             if (!encendida)
             {
@@ -121,6 +153,10 @@ namespace NestoAPI.Infraestructure.Club
             if (!EsPeninsula(codigoPostal))
             {
                 return new DecisionCondonacionPortes { Nivel = nivel.Nivel, Motivo = MOTIVO_FUERA_PENINSULA };
+            }
+            if (!servicioEstandar)
+            {
+                return new DecisionCondonacionPortes { Nivel = nivel.Nivel, Motivo = MOTIVO_NO_ESTANDAR };
             }
             return new DecisionCondonacionPortes
             {
@@ -156,6 +192,29 @@ namespace NestoAPI.Infraestructure.Club
                 fechaEntrega = fechaEntrega,
                 PorcentajeIva = porcentajeIva,
                 PorcentajeRecargoEquivalencia = porcentajeRecargo
+            };
+        }
+
+        /// <summary>
+        /// La línea del picking de la condonación de los portes que el picking añade a una entrega parcial (cuenta contable reservada
+        /// entera, cantidad −1, base negativa y el texto fijo). Null si no condona.
+        /// </summary>
+        public static LineaPedidoPicking LineaPicking(DecisionCondonacionPortes decision, string cuenta, DateTime fechaEntrega)
+        {
+            if (decision == null || !decision.Condona || string.IsNullOrWhiteSpace(cuenta))
+            {
+                return null;
+            }
+            return new LineaPedidoPicking
+            {
+                Id = 0,
+                Cantidad = -1,
+                CantidadReservada = -1,
+                BaseImponible = -decision.Importe,
+                TipoLinea = Constantes.TiposLineaVenta.CUENTA_CONTABLE,
+                Producto = cuenta,
+                Texto = decision.Texto,
+                FechaEntrega = fechaEntrega
             };
         }
 
@@ -198,6 +257,7 @@ namespace NestoAPI.Infraestructure.Club
             Servicio = () => new ServicioClub();
             Encendida = LeerInterruptor;
             Registrador = ex => ElmahHelper.Log(ex, "Sistema (condonación de portes del club)");
+            Hoy = () => DateTime.Today;
         }
 
         private static bool LeerInterruptor(string empresa) => new ServicioClub().Parametros(empresa)?.CondonacionPortes == true;
@@ -234,7 +294,9 @@ namespace NestoAPI.Infraestructure.Club
                     return null;
                 }
                 NivelVigenteClub nivel = Servicio().NivelVigente(pedido.empresa, pedido.cliente);
-                DecisionCondonacionPortes decision = ReglaCondonacionPortesClub.Decidir(true, nivel, codigoPostal, portes.Sum(l => l.BaseImponible));
+                bool estandar = ReglaCondonacionPortesClub.EsServicioEstandar(pedido.ruta, codigoPostal, pedido.fecha ?? Hoy(),
+                    portes.Select(l => l.BaseImponible));
+                DecisionCondonacionPortes decision = ReglaCondonacionPortesClub.Decidir(true, nivel, codigoPostal, portes.Sum(l => l.BaseImponible), estandar);
                 LineaPedidoVentaDTO referencia = portes[0];
                 LineaPedidoVentaDTO linea = ReglaCondonacionPortesClub.CrearLinea(decision, referencia.Producto, referencia.almacen, referencia.delegacion,
                     referencia.formaVenta, referencia.estado, referencia.iva ?? pedido.iva, referencia.usuario, referencia.fechaEntrega,
@@ -257,7 +319,16 @@ namespace NestoAPI.Infraestructure.Club
         /// <paramref name="lineasVivas"/>: las líneas del pedido que NO se borran en este PUT, con la de portes recién creada si la hay.
         /// Devuelve null si no hay que hacer nada.
         /// </summary>
-        public static PlanCondonacionPut PlanPedidoModificado(string empresa, string cliente, string codigoPostal, IEnumerable<LinPedidoVta> lineasVivas)
+        /// <param name="quitadaAhoraPorQuienPuede">
+        /// Carlos 11/12/26: quien guarda es de Almacén o Compras (los mismos que cambian el importe de los portes) y ha quitado en este PUT
+        /// una línea de condonación: no se repone y el plan pide dejar el rastro (<see cref="PlanCondonacionPut.ApuntarRastroQuitada"/>).
+        /// </param>
+        /// <param name="quitadaAntesAProposito">
+        /// ¿Ya hay rastro de que la quitaron a propósito en este pedido? Solo se pregunta si el plan iba a poner una (una lectura acotada al
+        /// pedido): entonces no se repone para nadie. Null = no.
+        /// </param>
+        public static PlanCondonacionPut PlanPedidoModificado(string empresa, string cliente, string codigoPostal, string ruta, DateTime? fechaPedido,
+            IEnumerable<LinPedidoVta> lineasVivas, bool quitadaAhoraPorQuienPuede = false, Func<bool> quitadaAntesAProposito = null)
         {
             try
             {
@@ -274,9 +345,23 @@ namespace NestoAPI.Infraestructure.Club
                     return null;
                 }
                 NivelVigenteClub nivel = portes.Count == 0 ? null : Servicio().NivelVigente(empresa, cliente);
-                DecisionCondonacionPortes decision = ReglaCondonacionPortesClub.Decidir(true, nivel, codigoPostal, portes.Sum(l => l.Base_Imponible));
+                bool estandar = ReglaCondonacionPortesClub.EsServicioEstandar(ruta, codigoPostal, fechaPedido ?? Hoy(), portes.Select(l => l.Base_Imponible));
+                DecisionCondonacionPortes decision = ReglaCondonacionPortesClub.Decidir(true, nivel, codigoPostal, portes.Sum(l => l.Base_Imponible), estandar);
                 (List<LinPedidoVta> quitar, bool anadir) = ReglaCondonacionPortesClub.PlanSincronizar(condonaciones, decision);
-                if (quitar.Count == 0 && !anadir)
+                bool apuntarRastro = false;
+                if (anadir && condonaciones.Count == 0)
+                {
+                    if (quitadaAhoraPorQuienPuede)
+                    {
+                        anadir = false;
+                        apuntarRastro = true;
+                    }
+                    else if (quitadaAntesAProposito != null && quitadaAntesAProposito())
+                    {
+                        anadir = false;
+                    }
+                }
+                if (quitar.Count == 0 && !anadir && !apuntarRastro)
                 {
                     return null;
                 }
@@ -285,7 +370,7 @@ namespace NestoAPI.Infraestructure.Club
                     ? ReglaCondonacionPortesClub.CrearLinea(decision, referencia.Producto, referencia.Almacén, referencia.Delegación, referencia.Forma_Venta,
                         referencia.Estado, referencia.IVA, referencia.Usuario, referencia.Fecha_Entrega, 0m, 0m)
                     : null;
-                return new PlanCondonacionPut { Quitar = quitar, Anadir = nueva, Decision = decision };
+                return new PlanCondonacionPut { Quitar = quitar, Anadir = nueva, Decision = decision, ApuntarRastroQuitada = apuntarRastro };
             }
             catch (Exception ex)
             {
@@ -293,6 +378,65 @@ namespace NestoAPI.Infraestructure.Club
                 return null;
             }
         }
+
+        internal static Func<DateTime> Hoy { get; set; } = () => DateTime.Today;
+
+        /// <summary>
+        /// La entrega parcial del picking: ¿se condonan los portes que acaba de añadir <c>GeneradorPortes</c>? Las mismas tres llaves, el
+        /// nivel de <see cref="IServicioClub.NivelVigente"/> (en caché: la tabla de miembros entera, y el impagado solo de las socias) y el
+        /// rastro de «quitada a propósito» solo si fuera a condonar. Null si no (o si algo falla: ELMAH y portes sin condonar).
+        /// </summary>
+        public static DecisionCondonacionPortes DecidirPortesDelPicking(string empresa, string cliente, string codigoPostal, string ruta,
+            DateTime fechaPedido, decimal portes, Func<bool> quitadaAntesAProposito)
+        {
+            try
+            {
+                if (portes <= 0m || !EstaEncendida(empresa))
+                {
+                    return null;
+                }
+                NivelVigenteClub nivel = Servicio().NivelVigente(empresa, cliente);
+                bool estandar = ReglaCondonacionPortesClub.EsServicioEstandar(ruta, codigoPostal, fechaPedido, new[] { portes });
+                DecisionCondonacionPortes decision = ReglaCondonacionPortesClub.Decidir(true, nivel, codigoPostal, portes, estandar);
+                if (!decision.Condona || (quitadaAntesAProposito != null && quitadaAntesAProposito()))
+                {
+                    return null;
+                }
+                return decision;
+            }
+            catch (Exception ex)
+            {
+                Avisar(ex);
+                return null;
+            }
+        }
+
+        /// <summary>¿Hay rastro de que Almacén o Compras quitaron la condonación de este pedido? Una lectura acotada. Nunca lanza (false).</summary>
+        public static bool QuitadaAProposito(NVEntities db, string empresa, int pedido)
+        {
+            try
+            {
+                string clave = ReglaCondonacionPortesClub.ClaveRastroQuitada(empresa, pedido);
+                return db.Modificaciones.Any(m => m.Tabla == ReglaCondonacionPortesClub.TABLA_RASTRO_QUITADA && m.Anterior == clave);
+            }
+            catch (Exception ex)
+            {
+                Avisar(ex);
+                return false;
+            }
+        }
+
+        /// <summary>El rastro de la condonación quitada a propósito (en el mismo SaveChanges del PUT).</summary>
+        public static Modificacion RastroQuitada(string empresa, int pedido, string usuario, IEnumerable<LinPedidoVta> quitadas) => new Modificacion
+        {
+            Tabla = ReglaCondonacionPortesClub.TABLA_RASTRO_QUITADA,
+            Anterior = ReglaCondonacionPortesClub.ClaveRastroQuitada(empresa, pedido),
+            Nuevo = "Quitada a propósito por Almacén o Compras; no se repone en este pedido. Líneas: "
+                + string.Join(", ", (quitadas ?? Enumerable.Empty<LinPedidoVta>()).Select(l =>
+                    $"{l.Nº_Orden.ToString(CultureInfo.InvariantCulture)} ({l.Texto?.Trim()} {(-l.Base_Imponible).ToString("0.00", CultureInfo.InvariantCulture)})")),
+            Usuario = usuario,
+            Fecha = DateTime.Now
+        };
 
         private static void Avisar(Exception ex)
         {
@@ -312,6 +456,8 @@ namespace NestoAPI.Infraestructure.Club
         public List<LinPedidoVta> Quitar { get; set; } = new List<LinPedidoVta>();
         public LineaPedidoVentaDTO Anadir { get; set; }
         public DecisionCondonacionPortes Decision { get; set; }
+        /// <summary>Almacén o Compras la han quitado en este PUT: no se repone y se deja el rastro en Modificaciones.</summary>
+        public bool ApuntarRastroQuitada { get; set; }
     }
 
     // ------------------------------------------------------------------------------------------------------------------ EL RECONOCEDOR

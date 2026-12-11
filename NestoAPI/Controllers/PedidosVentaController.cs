@@ -3017,9 +3017,21 @@ namespace NestoAPI.Controllers
                 {
                     lineasVivasCondonacion.Add(linPedidoPortesNuevaPut);
                 }
-                var planCondonacionClub = Infraestructure.Club.CondonacionPortesClub.PlanPedidoModificado(pedido.empresa, pedido.cliente, codigoPostalPut, lineasVivasCondonacion);
+                // Carlos 11/12/26: la condonación la pueden QUITAR Almacén y Compras (los que cambian el importe de los portes). Si la han
+                // quitado en este PUT no se repone y queda el rastro; con ese rastro, tampoco se repone a nadie después.
+                var condonacionesQuitadasPut = cabPedidoVta.LinPedidoVtas.Where(l => db.Entry(l).State == EntityState.Deleted
+                    && Infraestructure.Club.ReglaCondonacionPortesClub.EsLineaCondonacion(l)).ToList();
+                bool condonacionQuitadaPorQuienPuede = condonacionesQuitadasPut.Any() && UsuarioPuedeSuprimirPortes();
+                var planCondonacionClub = Infraestructure.Club.CondonacionPortesClub.PlanPedidoModificado(pedido.empresa, pedido.cliente, codigoPostalPut,
+                    pedido.ruta, cabPedidoVta.Fecha ?? pedido.fecha, lineasVivasCondonacion, condonacionQuitadaPorQuienPuede,
+                    () => Infraestructure.Club.CondonacionPortesClub.QuitadaAProposito(db, pedido.empresa, pedido.numero));
                 if (planCondonacionClub != null)
                 {
+                    if (planCondonacionClub.ApuntarRastroQuitada)
+                    {
+                        _ = db.Modificaciones.Add(Infraestructure.Club.CondonacionPortesClub.RastroQuitada(pedido.empresa, pedido.numero, pedido.Usuario,
+                            condonacionesQuitadasPut));
+                    }
                     foreach (LinPedidoVta quitar in planCondonacionClub.Quitar)
                     {
                         _ = db.LinPedidoVtas.Remove(quitar);

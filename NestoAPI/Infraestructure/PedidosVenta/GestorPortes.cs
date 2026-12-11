@@ -386,13 +386,34 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// </summary>
         public static bool EsLineaPortesViva(LinPedidoVta linea)
         {
-            return linea.TipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE &&
-                linea.Producto != null &&
-                linea.Producto.Trim().StartsWith("624") &&
+            return EsCuentaPortesSinCondonacion(linea.TipoLinea, linea.Producto, linea.Texto) &&
                 !EsTextoReembolso(linea.Texto) &&
-                // NestoAPI#918 corte 2 (11/12/26): la línea de condonación del club cuelga de la misma cuenta, pero no son portes
-                !Club.ReglaCondonacionPortesClub.EsTextoCondonacion(linea.Texto) &&
                 EsEstadoVivoCuentaContable(linea.Estado);
+        }
+
+        /// <summary>
+        /// NestoAPI#918 (Carlos 11/12/26): LA regla de «la línea de condonación del club NO son portes». Cuenta contable 624… que no es la
+        /// condonación (cuelga de la misma cuenta que los portes, con su texto fijo). La usan <see cref="EsLineaPortesViva"/> (guardado,
+        /// «junto con lo pendiente») y el picking (<c>PedidoPicking.LlevaPortes</c>, que además sigue contando la comisión contra reembolso
+        /// como hasta ahora). <see cref="EsLineaPortesDto"/> mira el mismo texto.
+        /// </summary>
+        public static bool EsCuentaPortesSinCondonacion(byte? tipoLinea, string producto, string texto)
+        {
+            return tipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE &&
+                producto != null &&
+                producto.Trim().StartsWith("624") &&
+                !Club.ReglaCondonacionPortesClub.EsTextoCondonacion(texto);
+        }
+
+        /// <summary>
+        /// NestoAPI#918 (11/12/26): el importe de los portes ESTÁNDAR que pone la API para ese código postal y fecha del pedido (la misma
+        /// fuente que <see cref="CalcularPortes"/>: Canarias, Baleares, provincial o peninsular).
+        /// </summary>
+        public static decimal ImportePortesEstandar(string codigoPostal, DateTime fechaPedido)
+        {
+            var resultado = new ResultadoPortes();
+            AsignarImporteYCuentaPortes(resultado, codigoPostal, fechaPedido);
+            return resultado.ImportePortes;
         }
 
         /// <summary>

@@ -43,7 +43,7 @@ namespace NestoAPI.Models.Picking
                     {
                         // ponemos nº orden = 0 porque tiene que ser una línea que aún no se haya guardado en la base de datos
                         //lineaActual = db.LinPedidoVtas.FirstOrDefault(l => l.Empresa == pedido.Empresa && l.Número == pedido.Id && l.TipoLinea == linea.TipoLinea && l.Producto == linea.Producto && l.Nº_Orden == 0);
-                        lineaActual = db.LinPedidoVtas.Local.OrderBy(l => l.Nº_Orden).FirstOrDefault(l => l.Empresa == pedido.Empresa && l.Número == pedido.Id && l.TipoLinea == linea.TipoLinea && l.Producto == linea.Producto && l.Estado == Constantes.EstadosLineaVenta.EN_CURSO);
+                        lineaActual = LineaNuevaDeLaPasada(db.LinPedidoVtas.Local, pedido, linea, numeroPicking);
                     }
 
                     // NestoAPI#405: segunda barrera contra la doble asignación. El rellenador ya
@@ -130,6 +130,20 @@ namespace NestoAPI.Models.Picking
                     && pedidoDeLinea.ContainsKey(u.LineaPedidoVentaId))
                 .Select(u => new ReservaUbicacionPicking { Pedido = pedidoDeLinea[u.LineaPedidoVentaId], Cantidad = u.CantidadNueva }));
             return reservas;
+        }
+
+        /// <summary>
+        /// La fila (aún sin guardar) de una línea nueva del picking (Id 0): la primera del pedido con su tipo y producto, en curso y que
+        /// esta pasada no haya asignado ya. NestoAPI#918 (11/12/26): la condonación de portes del club que añade el picking va en la MISMA
+        /// cuenta que los portes que acaba de añadir; sin «que no haya asignado ya», las dos líneas del picking caían en la fila de los portes
+        /// y la de la condonación se quedaba sin picking.
+        /// </summary>
+        internal static LinPedidoVta LineaNuevaDeLaPasada(IEnumerable<LinPedidoVta> local, PedidoPicking pedido, LineaPedidoPicking linea, int numeroPicking)
+        {
+            List<LinPedidoVta> candidatas = local.OrderBy(l => l.Nº_Orden).Where(l => l.Empresa == pedido.Empresa && l.Número == pedido.Id
+                && l.TipoLinea == linea.TipoLinea && l.Producto == linea.Producto && l.Estado == Constantes.EstadosLineaVenta.EN_CURSO).ToList();
+            // Si ya están todas asignadas, como antes: la primera (nunca null donde antes no lo era)
+            return candidatas.FirstOrDefault(l => l.Picking != numeroPicking) ?? candidatas.FirstOrDefault();
         }
 
         /// <summary>

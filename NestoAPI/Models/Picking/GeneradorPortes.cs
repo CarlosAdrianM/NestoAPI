@@ -43,8 +43,12 @@ namespace NestoAPI.Models.Picking
                 ? Constantes.Portes.Provincial(pedido.Fecha ?? DateTime.Today)
                 : Constantes.Portes.PENINSULAR;
 
-            // Si ya tiene portes, no los volvemos a añadir
-            LinPedidoVta lineaPortes = db.LinPedidoVtas.FirstOrDefault(l => l.Empresa == pedido.Empresa && l.Número == pedido.Id && l.Producto != null && l.Producto.Trim() == cuenta && l.Estado == Constantes.EstadosLineaVenta.EN_CURSO);
+            // Si ya tiene portes, no los volvemos a añadir. NestoAPI#918 (11/12/26): la línea de condonación del club cuelga de la misma
+            // cuenta y no son portes (LA regla de GestorPortes, aquí en SQL por su texto fijo).
+            string prefijo = Infraestructure.Club.ReglaCondonacionPortesClub.PREFIJO_TEXTO;
+            string prefijoSinTilde = Infraestructure.Club.ReglaCondonacionPortesClub.PREFIJO_TEXTO_SIN_TILDE;
+            LinPedidoVta lineaPortes = db.LinPedidoVtas.FirstOrDefault(l => l.Empresa == pedido.Empresa && l.Número == pedido.Id && l.Producto != null && l.Producto.Trim() == cuenta && l.Estado == Constantes.EstadosLineaVenta.EN_CURSO
+                && (l.Texto == null || !(l.Texto.StartsWith(prefijo) || l.Texto.StartsWith(prefijoSinTilde))));
             if (lineaPortes != null)
             {
                 return;
@@ -62,6 +66,36 @@ namespace NestoAPI.Models.Picking
                 Producto = cuenta,
                 FechaEntrega = DateTime.Today
             });
+            AnadirCondonacionClub(cuenta, portes);
+        }
+
+        /// <summary>
+        /// NestoAPI#918 (Carlos 11/12/26): los portes que el picking añade a una entrega parcial también se condonan a las socias, con la
+        /// misma línea (misma cuenta, −1, mismo texto) y las mismas tres llaves que en el guardado. Nunca rompe el picking: si algo falla,
+        /// los portes salen sin condonar y queda en ELMAH.
+        /// </summary>
+        private void AnadirCondonacionClub(string cuenta, decimal portes)
+        {
+            Infraestructure.Club.DecisionCondonacionPortes decision = Infraestructure.Club.CondonacionPortesClub.DecidirPortesDelPicking(
+                pedido.Empresa, pedido.Cliente, pedido.CodigoPostal, pedido.Ruta, pedido.Fecha ?? DateTime.Today, portes,
+                () => Infraestructure.Club.CondonacionPortesClub.QuitadaAProposito(db, pedido.Empresa, pedido.Id));
+            LineaPedidoPicking lineaPicking = Infraestructure.Club.ReglaCondonacionPortesClub.LineaPicking(decision, cuenta, DateTime.Today);
+            if (lineaPicking == null)
+            {
+                return;
+            }
+            try
+            {
+                LinPedidoVta lineaVta = gestorPedidos.CrearLineaVta(pedido.Empresa, pedido.Id, PedidosVentaController.TIPO_LINEA_CUENTA_CONTABLE, cuenta, -1, decision.Importe, "");
+                lineaVta.Texto = decision.Texto;
+                db.LinPedidoVtas.Add(lineaVta);
+                pedido.Lineas.Add(lineaPicking);
+            }
+            catch (Exception ex)
+            {
+                Infraestructure.ElmahHelper.Log(new Exception($"{Infraestructure.Club.ServicioClub.PREFIJO} [Condonación de portes] Picking del pedido {pedido.Id}: " +
+                    $"{ex.Message} (los portes salen sin condonar)", ex), "Sistema (picking)");
+            }
         }
 
         // NestoAPI#174: si el pedido es contra reembolso y no queda ninguna línea de

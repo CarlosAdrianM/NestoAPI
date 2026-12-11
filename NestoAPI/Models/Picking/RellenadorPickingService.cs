@@ -267,6 +267,7 @@ namespace NestoAPI.Models.Picking
                     TipoLinea = (byte)l.TipoLinea,
                     Almacen = l.Almacén,
                     Producto = l.Producto,
+                    Texto = l.Texto,
                     Cantidad = (int)l.Cantidad - l.Recoger,
                     CantidadRecogida = l.Recoger,
                     BaseImponible = l.Base_Imponible,
