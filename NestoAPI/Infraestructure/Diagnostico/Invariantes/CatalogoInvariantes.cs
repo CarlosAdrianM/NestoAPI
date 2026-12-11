@@ -60,6 +60,8 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
         public static readonly DateTime DESDE_INCIDENCIA_1629 = new DateTime(2026, 12, 1);
         /// <summary>Arranque de las demás: desde que existe el vigilante.</summary>
         public static readonly DateTime DESDE_VIGILANTE = new DateTime(2026, 12, 10);
+        /// <summary>Novedad 1658 (Carlos 11/12/26): «pedido-vacio-con-cobro» mira desde septiembre (casos 926042, 927599, 927600 y 931624).</summary>
+        public static readonly DateTime DESDE_PEDIDO_VACIO_CON_COBRO = new DateTime(2026, 9, 1);
 
         /// <summary>
         /// Diarios de producto que escribe la API y contabiliza EN EL ACTO con prdExtrProducto (lista BLANCA): una fila suya en
@@ -304,7 +306,38 @@ WHERE c.Fecha >= @Desde
   AND NOT EXISTS (SELECT 1 FROM dbo.Prepagos p WITH (NOLOCK) WHERE p.Empresa = c.Empresa AND p.Pedido = c.[Número])
 ORDER BY c.[Fecha Modificación]",
                     QueHacer = "Una cabecera sin líneas suele ser un pedido que se quedó a medias al guardar o que se vació al unir o pasar sus líneas. " +
-                        "Si nadie lo echa de menos, se puede borrar; si debía tener líneas, mire en ELMAH qué falló a esa hora. (Los que tienen prepago salen en «prepagos huérfanos».)"
+                        "Si nadie lo echa de menos, se puede borrar; si debía tener líneas, mire en ELMAH qué falló a esa hora. (Los que tienen prepago o un " +
+                        "enlace cobrado salen en «pedido-vacio-con-cobro».)"
+                },
+                new Invariante
+                {
+                    Clave = "pedido-vacio-con-cobro",
+                    Nombre = "Pedidos sin ninguna línea con dinero a su nombre (prepago sin facturar o enlace de pago cobrado)",
+                    Area = AreasInvariante.PEDIDOS,
+                    Desde = DESDE_PEDIDO_VACIO_CON_COBRO,
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(c.Empresa) + '|' + CAST(c.[Número] AS varchar(20)) AS Referencia,
+       'Pedido ' + CAST(c.[Número] AS varchar(20)) + ' (empresa ' + RTRIM(c.Empresa) + ') del cliente ' + RTRIM(ISNULL(c.[Nº Cliente], '')) +
+       ' sin líneas' + ISNULL(', prepagos sin facturar ' + CONVERT(varchar(30), pp.Importe) + ' € (' + CAST(pp.Filas AS varchar(10)) + ')', '') +
+       ISNULL(', cobrado con enlace ' + CONVERT(varchar(30), tpv.Importe) + ' € (' + CAST(tpv.Enlaces AS varchar(10)) + ', orden ' + RTRIM(tpv.Orden) + ')', '') +
+       ', modificado el ' + CONVERT(varchar(16), c.[Fecha Modificación], 120) + ' (' + RTRIM(ISNULL(c.Usuario, '')) + ')' AS Detalle
+FROM dbo.CabPedidoVta c WITH (NOLOCK)
+OUTER APPLY (SELECT SUM(p.Importe) AS Importe, COUNT(*) AS Filas
+             FROM dbo.Prepagos p WITH (NOLOCK)
+             WHERE p.Empresa = c.Empresa AND p.Pedido = c.[Número] AND p.Factura IS NULL
+             HAVING COUNT(*) > 0) pp
+OUTER APPLY (SELECT SUM(t.Importe) AS Importe, COUNT(*) AS Enlaces, MIN(t.NumeroOrden) AS Orden
+             FROM dbo.PagosTPV t WITH (NOLOCK)
+             WHERE t.EmpresaPedido = c.Empresa AND t.Pedido = c.[Número] AND t.Estado = '{Constantes.EstadosPagoTPV.AUTORIZADO}'
+             HAVING COUNT(*) > 0) tpv
+WHERE c.Fecha >= @Desde
+  AND c.[Fecha Modificación] < DATEADD(hour, -{HORAS_MARGEN_PEDIDO_SIN_LINEAS}, @Ahora)
+  AND NOT EXISTS (SELECT 1 FROM dbo.LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número])
+  AND (pp.Filas IS NOT NULL OR tpv.Enlaces IS NOT NULL)
+ORDER BY c.[Fecha Modificación]",
+                    QueHacer = "El cliente ha pagado un pedido que ya no tiene nada (novedad 1658: el pago del 931624 hizo retener el 932837 en el picking). " +
+                        "Pase el prepago al pedido donde fueron sus líneas o devuélvalo (Administración); si el dinero era de otro pedido del cliente, " +
+                        "muévalo allí. No borre la cabecera hasta que el cobro esté resuelto."
                 },
                 new Invariante
                 {

@@ -23,7 +23,7 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
         {
             List<Invariante> catalogo = CatalogoInvariantes.Crear();
 
-            Assert.IsTrue(catalogo.Count >= 12);
+            Assert.IsTrue(catalogo.Count >= 13);
             Assert.AreEqual(catalogo.Count, catalogo.Select(i => i.Clave).Distinct(StringComparer.OrdinalIgnoreCase).Count(), "Claves repetidas");
             var areas = new[] { AreasInvariante.STOCK, AreasInvariante.PEDIDOS, AreasInvariante.FACTURAS, AreasInvariante.CONTABILIDAD, AreasInvariante.COBROS };
             foreach (Invariante i in catalogo)
@@ -32,11 +32,26 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
                 Assert.IsFalse(string.IsNullOrWhiteSpace(i.Nombre), i.Clave);
                 Assert.IsFalse(string.IsNullOrWhiteSpace(i.QueHacer), i.Clave);
                 CollectionAssert.Contains(areas, i.Area, i.Clave);
-                Assert.IsTrue(i.Desde >= new DateTime(2026, 11, 1), $"{i.Clave}: sin fecha de arranque");
+                Assert.IsTrue(i.Desde >= new DateTime(2026, 9, 1), $"{i.Clave}: sin fecha de arranque");
                 Assert.IsTrue((i.Sql != null) ^ (i.Medir != null), $"{i.Clave}: o SQL o Medir, una de las dos");
             }
             CollectionAssert.IsSubsetOf(new[] { "preextr-pendiente", "nota-facturada-sin-extracto", "nota-sin-notasentrega", "linea-facturada-sin-factura",
-                "linea-albaran-sin-albaran", "prepagos-huerfanos" }, catalogo.Select(i => i.Clave).ToList());
+                "linea-albaran-sin-albaran", "prepagos-huerfanos", "pedido-vacio-con-cobro" }, catalogo.Select(i => i.Clave).ToList());
+        }
+
+        // Novedad 1658 (Carlos 11/12/26): cabecera vacía con dinero a su nombre; desde el 01/09 para que salgan 926042, 927599, 927600 y 931624.
+        [TestMethod]
+        public void Catalogo_PedidoVacioConCobro_PrepagoSinFacturarOEnlaceAutorizadoDesdeSeptiembre()
+        {
+            Invariante i = CatalogoInvariantes.Crear().Single(x => x.Clave == "pedido-vacio-con-cobro");
+
+            Assert.AreEqual(AreasInvariante.PEDIDOS, i.Area);
+            Assert.AreEqual(new DateTime(2026, 9, 1), i.Desde);
+            StringAssert.Contains(i.Sql, "NOT EXISTS (SELECT 1 FROM dbo.LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número])");
+            StringAssert.Contains(i.Sql, "p.Empresa = c.Empresa AND p.Pedido = c.[Número] AND p.Factura IS NULL");
+            StringAssert.Contains(i.Sql, "t.EmpresaPedido = c.Empresa AND t.Pedido = c.[Número] AND t.Estado = 'Autorizado'");
+            StringAssert.Contains(i.Sql, "(pp.Filas IS NOT NULL OR tpv.Enlaces IS NOT NULL)");
+            StringAssert.Contains(i.Sql, "c.Fecha >= @Desde");
         }
 
         [TestMethod]

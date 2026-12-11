@@ -246,6 +246,15 @@ antes de pasar a Avisos.
 | `cobro-tpv-rendido` | Cobros | 10/12/26 | Rastro del reintento de cobro TPV con «Se rinde» en Modificaciones (Tabla PagosTPV) de los últimos 30 días. Sigue saliendo aunque alguien lo apunte a mano (no se puede saber sin repetir la regla de `ReglaReintentoCobroTPV.Resolver`) |
 | `pedido-sin-lineas` | Pedidos | 10/12/26 | CabPedidoVta sin LinPedidoVta ni Prepagos, tocada hace más de 2 h |
 | `prepagos-huerfanos` | Cobros | 01/11/26 | REUTILIZA `ConsultaPrepagosHuerfanos` (no SQL propio, no se duplica); el aviso sigue siendo el del job de las 7:20 |
+| `pedido-vacio-con-cobro` | Pedidos | 01/09/26 | CabPedidoVta sin LinPedidoVta, tocada hace más de 2 h, con alguna fila en Prepagos (Empresa, Pedido) sin Factura o un enlace de PagosTPV (EmpresaPedido, Pedido) con Estado «Autorizado»; el detalle da los importes y el NumeroOrden. Novedad 1658 (11/12/26) |
+
+### Invariante «pedido-vacio-con-cobro» (novedad 1658, 11/12/26)
+- Una cabecera sin líneas con dinero a su nombre (prepago sin facturar o enlace de pago cobrado): el caso del 931624, cuyo pago TPV hizo
+  retener el 932837 en el picking. Arranca el 01/09/2026 para que salgan los cuatro conocidos (926042, 927599, 927600 y 931624).
+- Se solapa a propósito con `prepagos-huerfanos` en el caso «SinLineas» con prepago (aquel arranca el 01/11 y avisa por su job); esta añade los
+  enlaces de PagosTPV cobrados y mira desde septiembre. `pedido-sin-lineas` sigue siendo la de las cabeceras vacías SIN prepago.
+- Las columnas `PagosTPV.EmpresaPedido`/`Pedido` están fuera del EDMX (#849): si en una BD no existen, la invariante sale «NO SE PUDO MEDIR» y
+  las demás siguen. Entra sola en la medición nocturna «z1» (mide todo el catálogo).
 
 - **Fuera, por no poder calibrarlas sin datos**: albarán de ruta propia sin ExtractoRuta (depende del tipo de ruta, de si es FDM o NRM —el
   ExtractoRuta va por albarán o por factura— y de si es agencia; sin ver datos daría falsos positivos). Candidatas para cuando se pueda mirar
