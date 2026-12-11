@@ -14,14 +14,32 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// <list type="bullet">
     /// <item>Estado: si todas las líneas están igual, su nombre («Facturado», «Albarán», «En curso», «Pendiente», «Nota de entrega»,
     /// «Presupuesto»); si hay mezcla, de más avanzado a menos con el número de líneas: «Facturado (15) · En curso (1) · Pendiente (1)».</item>
-    /// <item>Salió: la fecha de ALBARÁN de las líneas en estado 2 o 4. Un día: «27/11/26»; varios: «27/11 y 01/12» (más de tres: los dos
+    /// <item>Salió: la fecha de ALBARÁN de las líneas en estado 2 o 4 (y, en una nota de entrega, el día en que se procesó). Un día: «27/11/26»; varios: «27/11 y 01/12» (más de tres: los dos
     /// primeros, «…» y el último); nada servido: vacío. El detalle por día va aparte para el tooltip («27/11/26: 15 líneas · 01/12/26: 1 línea»).</item>
     /// <item>Solo cuentan las líneas reales del pedido: las de texto no.</item>
+    /// <item>Sugerencia 1665 (Paloma, aprobada por Carlos 11/12/26): una nota de entrega no tiene albarán. Sus líneas ya procesadas
+    /// (estado −2, NOTA_ENTREGA) salieron el día en que se procesó la nota: la fecha de su fila en NotasEntrega, la que escribe
+    /// <c>ServicioNotasEntrega</c> al pasarlas a −2 (Facturar rutas, el picking o la etiqueta con nota, «Entregar ahora», la recogida
+    /// del vendedor). Sin esa fila no se inventa nada; las líneas de una nota que aún no ha salido (en curso o pendientes) no cuentan.
+    /// Ver <see cref="FechaSalida"/>.</item>
     /// </list>
     /// </summary>
     public static class EstadoLineasListaPedidos
     {
         public const string SEPARADOR = " · ";
+
+        /// <summary>
+        /// El día en que salió una línea, o null si no ha salido: albarán o factura (2 o 4) → su fecha de albarán; nota de entrega ya
+        /// procesada (−2) → la fecha de su fila en NotasEntrega (sugerencia 1665); cualquier otro estado → null.
+        /// </summary>
+        public static DateTime? FechaSalida(int estado, DateTime? fechaAlbaran, DateTime? fechaNotaEntrega)
+        {
+            if (estado == Constantes.EstadosLineaVenta.ALBARAN || estado == Constantes.EstadosLineaVenta.FACTURA)
+            {
+                return fechaAlbaran;
+            }
+            return estado == Constantes.EstadosLineaVenta.NOTA_ENTREGA ? fechaNotaEntrega : null;
+        }
 
         private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("es-ES");
 

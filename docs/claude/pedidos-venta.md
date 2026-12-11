@@ -596,6 +596,29 @@ columnas nuevas en la pestaña «Pedidos» de la ficha (`ClienteComercial.xaml`)
   cómo lo traduzca EF6 sin poder medirlo. En la lista de pendientes (la de la app) no hay nada servido y esa consulta no se lanza. Si
   falla, ELMAH «[Sugerencia 1551]» y la lista sale igual con «Salió» vacío.
 
+### «Salió» en las notas de entrega: el día en que se procesó la nota (sugerencia 1665, 11/12/26)
+Paloma: los pedidos en «Nota de entrega» tenían «Salió» vacío aunque ya habían salido (con número de seguimiento), porque una nota no
+tiene albarán. Aprobado por Carlos 11/12/26.
+- **El dato**: la fecha de la fila de la línea en `NotasEntrega` (`NºOrden` = `LinPedidoVta.Nº_Orden`, `Fecha`). La escribe
+  `ServicioNotasEntrega` (`DateTime.Now`) en el MISMO paso en que pasa la línea a −2 (`NOTA_ENTREGA`) y dentro de su transacción (incidencia
+  1629): Facturar rutas, `FacturarPedido`/etiqueta/picking con nota, «Entregar ahora» y la recogida del vendedor (#855). Estado −2 = nota
+  ya procesada; antes de procesarse sus líneas están en curso o pendientes y siguen sin «Salió».
+- **Descartados**: `Fecha_Entrega` (es la PREVISTA; en una nota de ruta no dice cuándo salió de verdad, y algunas de #542/#855 nacen a
+  31/12/2099), `Fecha_Albarán` (null en las notas), `EnviosAgencia` (no todas las notas van con envío: «Entregar ahora», reparto propio
+  sin envío, recogidas) y `ExtractoRuta.Fecha` (solo en rutas propias).
+- **Regla pura** `EstadoLineasListaPedidos.FechaSalida(estado, fechaAlbaran, fechaNotaEntrega)`: 2/4 → fecha de albarán (como siempre),
+  −2 → fecha de la nota, otro estado → nada. Sin fila en `NotasEntrega` (p. ej. una nota vieja que no la tuviera) no se inventa: esa línea
+  no cuenta en «Salió». Si una línea tiene varias filas, la última (`MAX`). Mismo formato de siempre (un día, varios, tooltip con líneas
+  por día; las horas distintas de la misma nota son un solo día).
+- **Sin consultas nuevas**: va en LA MISMA consulta de los días de salida (`LeerDiasSalida`), con una subconsulta correlacionada por
+  `Nº_Orden` solo para las líneas −2 (el PK de `NotasEntrega` empieza por `NºOrden`: seek). El SQL que genera EF6 se comprobó contra
+  LocalDB el 11/12/26 (una sentencia, `CASE WHEN -2 = Estado` + `MAX` sobre `NotasEntrega`). En la agrupación por pedido no cambia nada.
+- Vale para cualquier tipo de nota (Entrega, Recogida, Cobro): en una recogida es el día en que se procesó.
+- Contrato aditivo: mismos campos (`diasSalida`, `textoSalio`, `detalleSalio`). Nesto (`ClienteComercial.xaml`) solo pinta `textoSalio`
+  y el tooltip: no cambia. NestoApp no usa estos campos.
+- Tests: `EstadoLineasListaPedidosTests` (`FechaSalida_*`) y `PedidosVentaListadoTests` (nota salida, nota sin salir, nota sin fila en
+  `NotasEntrega`, mezcla con facturado y pedido normal en la misma lista; sigue siendo dos lecturas de `LinPedidoVtas`).
+
 ## Quién puede ver, buscar y modificar un pedido (02/12/26)
 Hasta hoy cualquier token de empleado o vendedor podía abrir, modificar o borrar cualquier pedido, y `CabPedidoVta.Usuario` (que viene del
 CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02/12/26):

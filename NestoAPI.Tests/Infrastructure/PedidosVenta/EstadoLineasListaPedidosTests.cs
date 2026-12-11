@@ -88,6 +88,40 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             Assert.AreEqual("27/11/26", EstadoLineasListaPedidos.TextoSalio(dias));
         }
 
+        // Sugerencia 1665 (Paloma, 11/12/26): una nota de entrega ya procesada «salió» el día en que se procesó la nota
+
+        private static readonly DateTime ALBARAN = new DateTime(2026, 11, 27);
+        private static readonly DateTime NOTA = new DateTime(2026, 12, 10, 10, 15, 0);
+
+        [TestMethod]
+        public void FechaSalida_AlbaranOFactura_LaFechaDeAlbaran()
+        {
+            Assert.AreEqual(ALBARAN, EstadoLineasListaPedidos.FechaSalida(Constantes.EstadosLineaVenta.ALBARAN, ALBARAN, null));
+            Assert.AreEqual(ALBARAN, EstadoLineasListaPedidos.FechaSalida(Constantes.EstadosLineaVenta.FACTURA, ALBARAN, NOTA),
+                "una línea facturada sigue con su albarán aunque viniera de una nota");
+            Assert.IsNull(EstadoLineasListaPedidos.FechaSalida(Constantes.EstadosLineaVenta.FACTURA, null, null));
+        }
+
+        [TestMethod]
+        public void FechaSalida_NotaDeEntregaProcesada_ElDiaDeLaNota()
+        {
+            Assert.AreEqual(NOTA, EstadoLineasListaPedidos.FechaSalida(Constantes.EstadosLineaVenta.NOTA_ENTREGA, null, NOTA));
+        }
+
+        [TestMethod]
+        public void FechaSalida_NotaProcesadaSinFilaEnNotasEntrega_NoSeInventa()
+        {
+            Assert.IsNull(EstadoLineasListaPedidos.FechaSalida(Constantes.EstadosLineaVenta.NOTA_ENTREGA, null, null));
+        }
+
+        [TestMethod]
+        public void FechaSalida_LoQueNoHaSalido_Null()
+        {
+            Assert.IsNull(EstadoLineasListaPedidos.FechaSalida(Constantes.EstadosLineaVenta.EN_CURSO, null, NOTA), "nota que aún no ha salido");
+            Assert.IsNull(EstadoLineasListaPedidos.FechaSalida(Constantes.EstadosLineaVenta.PENDIENTE, null, null));
+            Assert.IsNull(EstadoLineasListaPedidos.FechaSalida(Constantes.EstadosLineaVenta.PRESUPUESTO, null, null));
+        }
+
         [TestMethod]
         public void Rellenar_PoneLosDatosCrudosYLosTextos()
         {

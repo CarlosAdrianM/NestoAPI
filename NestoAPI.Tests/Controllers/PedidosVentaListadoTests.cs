@@ -30,6 +30,7 @@ namespace NestoAPI.Tests.Controllers
         private readonly List<LinPedidoVta> lineas = new List<LinPedidoVta>();
         private readonly List<VendedorPedidoGrupoProducto> gruposVendedor = new List<VendedorPedidoGrupoProducto>();
         private readonly List<EnviosAgencia> envios = new List<EnviosAgencia>();
+        private readonly List<NotaEntrega> notasEntrega = new List<NotaEntrega>();
 
         [TestInitialize]
         public void Setup()
@@ -40,6 +41,7 @@ namespace NestoAPI.Tests.Controllers
             A.CallTo(() => db.LinPedidoVtas).Returns(FakeDbSet(lineas));
             A.CallTo(() => db.VendedoresPedidosGruposProductos).Returns(FakeDbSet(gruposVendedor));
             A.CallTo(() => db.EnviosAgencias).Returns(FakeDbSet(envios));
+            A.CallTo(() => db.NotasEntregas).Returns(FakeDbSet(notasEntrega));
             controller = new PedidosVentaController(db, servicioVendedores);
         }
 
@@ -200,11 +202,12 @@ namespace NestoAPI.Tests.Controllers
             A.CallTo(() => db.LinPedidoVtas).MustHaveHappenedTwiceExactly();
         }
 
-        private void Linea(int numero, short estado, DateTime? fechaAlbaran, byte tipoLinea = 1, string empresa = "1  ")
+        private void Linea(int numero, short estado, DateTime? fechaAlbaran, byte tipoLinea = 1, string empresa = "1  ", int nOrden = 0)
             => lineas.Add(new LinPedidoVta
             {
                 Empresa = empresa,
                 Número = numero,
+                Nº_Orden = nOrden,
                 Estado = estado,
                 TipoLinea = tipoLinea,
                 Picking = 0,
@@ -266,6 +269,81 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual("En curso (1) · Pendiente (1)", lista.Single().textoEstado);
             Assert.AreEqual(string.Empty, lista.Single().textoSalio);
             A.CallTo(() => db.LinPedidoVtas).MustHaveHappenedOnceExactly();
+        }
+
+        // Sugerencia 1665 (Paloma, 11/12/26): una nota de entrega no tiene albarán; «Salió» = el día en que se procesó la nota
+
+        [TestMethod]
+        public async Task GetPedidosVenta_DeUnCliente_NotaDeEntregaYaSalida_SalioEsElDiaDeLaNota()
+        {
+            Pedido(925600, "15191", "NV ");
+            Linea(925600, Constantes.EstadosLineaVenta.NOTA_ENTREGA, null, nOrden: 7001);
+            Linea(925600, Constantes.EstadosLineaVenta.NOTA_ENTREGA, null, nOrden: 7002);
+            Linea(925600, Constantes.EstadosLineaVenta.NOTA_ENTREGA, null, tipoLinea: 0, nOrden: 7003); // texto: no cuenta
+            notasEntrega.Add(new NotaEntrega { NºOrden = 7001, Numero = 41000, Fecha = new DateTime(2026, 12, 10, 10, 15, 3) });
+            notasEntrega.Add(new NotaEntrega { NºOrden = 7002, Numero = 41000, Fecha = new DateTime(2026, 12, 10, 10, 15, 4) });
+            notasEntrega.Add(new NotaEntrega { NºOrden = 7003, Numero = 41000, Fecha = new DateTime(2026, 12, 10, 10, 15, 4) });
+            notasEntrega.Add(new NotaEntrega { NºOrden = 9999, Numero = 41001, Fecha = new DateTime(2026, 12, 1) }); // de otra línea
+
+            List<ResumenPedidoVentaDTO> lista = await controller.GetPedidosVenta("", "15191");
+
+            ResumenPedidoVentaDTO nota = lista.Single(p => p.numero == 925600);
+            Assert.AreEqual("Nota de entrega", nota.textoEstado);
+            Assert.AreEqual("10/12/26", nota.textoSalio, "la misma nota con distinta hora es un solo día");
+            Assert.AreEqual("10/12/26: 2 líneas", nota.detalleSalio);
+            Assert.AreEqual(1, nota.diasSalida.Count);
+            // Sin consultas nuevas: la agrupación por pedido y la de los días de salida, como antes
+            A.CallTo(() => db.LinPedidoVtas).MustHaveHappenedTwiceExactly();
+        }
+
+        [TestMethod]
+        public async Task GetPedidosVenta_DeUnCliente_NotaDeEntregaSinSalir_SalioVacio()
+        {
+            Pedido(925601, "15191", "NV ");
+            Linea(925601, Constantes.EstadosLineaVenta.EN_CURSO, null, nOrden: 7101);
+            Linea(925601, Constantes.EstadosLineaVenta.PENDIENTE, null, nOrden: 7102);
+
+            List<ResumenPedidoVentaDTO> lista = await controller.GetPedidosVenta("", "15191");
+
+            ResumenPedidoVentaDTO nota = lista.Single(p => p.numero == 925601);
+            Assert.AreEqual(string.Empty, nota.textoSalio);
+            Assert.AreEqual(string.Empty, nota.detalleSalio);
+            Assert.AreEqual(0, nota.diasSalida.Count);
+        }
+
+        [TestMethod]
+        public async Task GetPedidosVenta_DeUnCliente_NotaProcesadaSinFilaEnNotasEntrega_SalioVacio()
+        {
+            // Sin el dato fiable no se inventa una fecha
+            Pedido(925602, "15191", "NV ");
+            Linea(925602, Constantes.EstadosLineaVenta.NOTA_ENTREGA, null, nOrden: 7201);
+
+            List<ResumenPedidoVentaDTO> lista = await controller.GetPedidosVenta("", "15191");
+
+            Assert.AreEqual("Nota de entrega", lista.Single().textoEstado);
+            Assert.AreEqual(string.Empty, lista.Single().textoSalio);
+        }
+
+        [TestMethod]
+        public async Task GetPedidosVenta_DeUnCliente_MezclaFacturadoYNotaSalida_LosDosDias()
+        {
+            Pedido(925603, "15191", "NV ");
+            Linea(925603, Constantes.EstadosLineaVenta.FACTURA, new DateTime(2026, 11, 27), nOrden: 7301);
+            Linea(925603, Constantes.EstadosLineaVenta.NOTA_ENTREGA, null, nOrden: 7302);
+            Linea(925603, Constantes.EstadosLineaVenta.EN_CURSO, null, nOrden: 7303);
+            notasEntrega.Add(new NotaEntrega { NºOrden = 7302, Numero = 41002, Fecha = new DateTime(2026, 12, 10, 18, 0, 0) });
+            // Un pedido normal en la misma lista, igual que antes
+            Pedido(925604, "15191", "NV ");
+            Linea(925604, Constantes.EstadosLineaVenta.ALBARAN, new DateTime(2026, 12, 1), nOrden: 7401);
+
+            List<ResumenPedidoVentaDTO> lista = await controller.GetPedidosVenta("", "15191");
+
+            ResumenPedidoVentaDTO mezcla = lista.Single(p => p.numero == 925603);
+            Assert.AreEqual("Facturado (1) · En curso (1) · Nota de entrega (1)", mezcla.textoEstado);
+            Assert.AreEqual("27/11 y 10/12", mezcla.textoSalio);
+            Assert.AreEqual("27/11/26: 1 línea · 10/12/26: 1 línea", mezcla.detalleSalio);
+            Assert.AreEqual("01/12/26", lista.Single(p => p.numero == 925604).textoSalio);
+            A.CallTo(() => db.LinPedidoVtas).MustHaveHappenedTwiceExactly();
         }
     }
 }

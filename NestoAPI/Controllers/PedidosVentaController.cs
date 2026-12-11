@@ -563,6 +563,9 @@ namespace NestoAPI.Controllers
         /// Sugerencia 1551: por pedido y día de albarán, cuántas líneas (sin las de texto) han salido (estado 2 o 4). Una sola
         /// consulta agrupada en SQL para todos los números de la lista (como los seguimientos); otra empresa con el mismo número
         /// se queda fuera al buscar por (empresa, número).
+        /// Sugerencia 1665: en la MISMA consulta, las líneas de nota de entrega ya procesadas (−2) con la fecha de su fila en
+        /// NotasEntrega (subconsulta correlacionada por Nº_Orden, como en ParadasReparto; solo para las −2). El día de cada línea lo
+        /// decide la regla pura <see cref="EstadoLineasListaPedidos.FechaSalida"/>.
         /// </summary>
         private Dictionary<(string Empresa, int Numero), List<DiaSalidaPedidoDTO>> LeerDiasSalida(List<int> numeros)
         {
@@ -570,15 +573,32 @@ namespace NestoAPI.Controllers
             {
                 var filas = db.LinPedidoVtas
                     .Where(l => numeros.Contains(l.Número)
-                        && (l.Estado == Constantes.EstadosLineaVenta.ALBARAN || l.Estado == Constantes.EstadosLineaVenta.FACTURA)
                         && l.TipoLinea != Constantes.TiposLineaVenta.TEXTO
-                        && l.Fecha_Albarán != null)
-                    .GroupBy(l => new { l.Empresa, l.Número, l.Fecha_Albarán })
-                    .Select(g => new { g.Key.Empresa, g.Key.Número, g.Key.Fecha_Albarán, Lineas = g.Count() })
+                        && (((l.Estado == Constantes.EstadosLineaVenta.ALBARAN || l.Estado == Constantes.EstadosLineaVenta.FACTURA) && l.Fecha_Albarán != null)
+                            || l.Estado == Constantes.EstadosLineaVenta.NOTA_ENTREGA))
+                    .Select(l => new
+                    {
+                        l.Empresa,
+                        l.Número,
+                        l.Estado,
+                        l.Fecha_Albarán,
+                        FechaNota = l.Estado == Constantes.EstadosLineaVenta.NOTA_ENTREGA
+                            ? db.NotasEntregas.Where(n => n.NºOrden == l.Nº_Orden).Max(n => (DateTime?)n.Fecha)
+                            : (DateTime?)null
+                    })
+                    .GroupBy(l => new { l.Empresa, l.Número, l.Estado, l.Fecha_Albarán, l.FechaNota })
+                    .Select(g => new { g.Key.Empresa, g.Key.Número, g.Key.Estado, g.Key.Fecha_Albarán, g.Key.FechaNota, Lineas = g.Count() })
                     .ToList();
                 return filas
-                    .GroupBy(f => (Empresa: f.Empresa?.Trim(), Numero: f.Número))
-                    .ToDictionary(g => g.Key, g => g.Select(f => new DiaSalidaPedidoDTO { fecha = f.Fecha_Albarán.Value, lineas = f.Lineas }).ToList());
+                    .Select(f => new
+                    {
+                        Clave = (Empresa: f.Empresa?.Trim(), Numero: f.Número),
+                        Fecha = EstadoLineasListaPedidos.FechaSalida(f.Estado, f.Fecha_Albarán, f.FechaNota),
+                        f.Lineas
+                    })
+                    .Where(f => f.Fecha.HasValue)
+                    .GroupBy(f => f.Clave)
+                    .ToDictionary(g => g.Key, g => g.Select(f => new DiaSalidaPedidoDTO { fecha = f.Fecha.Value, lineas = f.Lineas }).ToList());
             }
             catch (Exception ex)
             {

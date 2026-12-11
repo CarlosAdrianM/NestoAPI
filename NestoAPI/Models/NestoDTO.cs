@@ -609,7 +609,8 @@ namespace NestoAPI.Models
         public bool estaRetenido { get; set; }
         /// <summary>Sugerencia 1551: cuántas líneas (sin las de texto) hay en cada estado.</summary>
         public RecuentoEstadosLineasDTO lineasPorEstado { get; set; }
-        /// <summary>Sugerencia 1551: los días de albarán de lo ya servido (líneas en estado 2 o 4), en orden, con sus líneas.
+        /// <summary>Sugerencia 1551: los días de albarán de lo ya servido (líneas en estado 2 o 4), en orden, con sus líneas; sugerencia
+        /// 1665: y el día en que se procesó la nota de entrega de sus líneas en −2 (fecha de NotasEntrega).
         /// Solo en la lista con cliente (ficha); en la de pendientes, vacía.</summary>
         public List<DiaSalidaPedidoDTO> diasSalida { get; set; }
         /// <summary>Sugerencia 1551: «Facturado», o con mezcla «Facturado (15) · En curso (1) · Pendiente (1)».</summary>
