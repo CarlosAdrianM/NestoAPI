@@ -519,7 +519,9 @@ namespace NestoAPI.Infraestructure.Pagos
 
         /// <summary>
         /// 09/11/26 (930167): de esos pedidos del cliente, los que ya están pagados (<see cref="EnlacesPagoPedido.EstaPagado"/>):
-        /// las líneas del pedido y los apuntes de sus facturas en ExtractoCliente. Si falla, ninguno (se avisa como antes).
+        /// las líneas del pedido y los apuntes de sus facturas en ExtractoCliente. Si falla, ninguno (se avisa como antes). Carlos 11/12/26:
+        /// los apuntes de sus facturas en la 1 y en la 3 (<see cref="ExtractosCliente.EmpresasDeLaDeuda"/>): la factura GB de un pedido de la 1
+        /// está en la 3; acotado a los números de factura del pedido, como antes.
         /// </summary>
         internal static HashSet<int> PedidosPagados(NVEntities db, string empresa, string cliente, List<int> pedidos)
         {
@@ -536,10 +538,11 @@ namespace NestoAPI.Infraestructure.Pagos
                     .ToList();
                 List<string> facturas = lineas.Where(l => !string.IsNullOrWhiteSpace(l.Nº_Factura))
                     .Select(l => l.Nº_Factura.Trim()).Distinct().ToList();
+                string[] empresasDeuda = ExtractosCliente.EmpresasDeLaDeuda.QueCuentan(empresa);
                 var apuntes = facturas.Count == 0
                     ? new List<(string Documento, decimal Pendiente)>()
                     : db.ExtractosCliente.AsNoTracking()
-                        .Where(e => e.Empresa == empresa && e.Número == cliente && facturas.Contains(e.Nº_Documento))
+                        .Where(e => empresasDeuda.Contains(e.Empresa) && e.Número == cliente && facturas.Contains(e.Nº_Documento))
                         .Select(e => new { e.Nº_Documento, e.ImportePdte })
                         .ToList()
                         .Select(e => (Documento: e.Nº_Documento?.Trim(), Pendiente: e.ImportePdte))

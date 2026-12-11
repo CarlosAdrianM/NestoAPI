@@ -144,7 +144,7 @@ namespace NestoAPI.Controllers
         {
             DateTime ahora = DateTime.Now;
             decimal deuda = db.ExtractosCliente
-                .Where(e => (e.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO || e.Empresa == Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO)
+                .Where(e => Infraestructure.ExtractosCliente.EmpresasDeLaDeuda.Todas.Contains(e.Empresa)
                     && e.Número == cliente && e.Contacto == contacto
                     && e.FechaVto < ahora && e.ImportePdte != 0)
                 .Select(e => (decimal?)e.ImportePdte)
@@ -171,7 +171,7 @@ namespace NestoAPI.Controllers
                 return BadRequest("Falta el cliente.");
             }
             List<MovimientoAFavorDTO> movimientos = db.ExtractosCliente
-                .Where(e => (e.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO || e.Empresa == Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO)
+                .Where(e => Infraestructure.ExtractosCliente.EmpresasDeLaDeuda.Todas.Contains(e.Empresa)
                     && e.Número == cliente && e.ImportePdte < 0
                     && (e.Estado == null || (e.Estado != Constantes.ExtractosCliente.Estados.DEUDA_VENCIDA
                         && e.Estado != Constantes.ExtractosCliente.Estados.RETENIDO)))
@@ -189,7 +189,7 @@ namespace NestoAPI.Controllers
                 })
                 .ToList();
             decimal pendienteDePago = movimientos.Count == 0 ? 0 : db.ExtractosCliente
-                .Where(e => (e.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO || e.Empresa == Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO)
+                .Where(e => Infraestructure.ExtractosCliente.EmpresasDeLaDeuda.Todas.Contains(e.Empresa)
                     && e.Número == cliente && e.ImportePdte > 0)
                 .Select(e => (decimal?)e.ImportePdte)
                 .DefaultIfEmpty(0)
@@ -252,8 +252,10 @@ namespace NestoAPI.Controllers
         // también lo pendiente de sus fichas equivalentes; cada movimiento dice de qué ficha es en «cliente».
         public IQueryable<ExtractoClienteDTO> GetExtractosCliente(string cliente, bool incluirEquivalentes = false)
         {
+            // Carlos 11/12/26: la cartera pendiente es la de las empresas 1 y 3 (EmpresasDeLaDeuda): lo que quede en otras (la 4) no sale.
+            string[] empresasDeuda = Infraestructure.ExtractosCliente.EmpresasDeLaDeuda.Todas;
             List<ExtractoClienteDTO> extracto = DelCliente(Constantes.Empresas.EMPRESA_POR_DEFECTO, cliente, incluirEquivalentes)
-                .Where(e => e.ImportePdte != 0 && e.Estado != Constantes.ExtractosCliente.Estados.DEUDA_VENCIDA)
+                .Where(e => e.ImportePdte != 0 && e.Estado != Constantes.ExtractosCliente.Estados.DEUDA_VENCIDA && empresasDeuda.Contains(e.Empresa))
                 .Select(extractoEncontrado => new ExtractoClienteDTO
                 {
                     id = extractoEncontrado.Nº_Orden,

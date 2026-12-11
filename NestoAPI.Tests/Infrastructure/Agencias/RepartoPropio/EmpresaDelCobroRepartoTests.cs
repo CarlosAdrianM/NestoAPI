@@ -205,8 +205,10 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
                 },
                 new List<ExtractoCliente>
                 {
-                    Pendiente(7001, "3  ", "GB2601735", 137.31M),
-                    Pendiente(7002, "1  ", "NV26012345", 20M, cliente: "15191     ")
+                    // Carlos 11/12/26: la empresa sin relleno: la consulta filtra por las empresas 1 y 3 (EmpresasDeLaDeuda) y el fake
+                    // compara ordinal (en SQL Server el relleno da igual)
+                    Pendiente(7001, "3", "GB2601735", 137.31M),
+                    Pendiente(7002, "1", "NV26012345", 20M, cliente: "15191     ")
                 });
             EnviosAgencia gb = Envio5825();
             EnviosAgencia sinFacturar = Envio5825();

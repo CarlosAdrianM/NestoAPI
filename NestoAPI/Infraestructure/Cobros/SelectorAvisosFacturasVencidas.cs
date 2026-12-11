@@ -184,8 +184,11 @@ namespace NestoAPI.Infraestructure.Cobros
 
             // Mismo criterio que la «puerta de neteo» de la remesa (#332): si hay algo negativo
             // pendiente (un cobro a cuenta sin liquidar, un abono), puede que ya haya pagado.
+            // Carlos 11/12/26: también lo negativo de la empresa espejo (la 1 y la 3 son la deuda del mismo cliente,
+            // EmpresasDeLaDeuda): no se le reclama y sale en el bloque de Administración del resumen (ApuntesNegativos).
+            string[] empresasDeuda = ExtractosCliente.EmpresasDeLaDeuda.QueCuentan(empresa);
             List<string> conNegativosLista = await db.ExtractosCliente
-                .Where(e => e.Empresa == empresa && clientes.Contains(e.Número) && e.ImportePdte < 0)
+                .Where(e => empresasDeuda.Contains(e.Empresa) && clientes.Contains(e.Número) && e.ImportePdte < 0)
                 .Select(e => e.Número)
                 .Distinct()
                 .ToListAsync().ConfigureAwait(false);
@@ -302,7 +305,8 @@ namespace NestoAPI.Infraestructure.Cobros
 
         /// <summary>
         /// NestoAPI#544 (b): los apuntes con pendiente negativo de esos clientes (los que hacen que no
-        /// se les avise), para que administración los liquide.
+        /// se les avise), para que administración los liquide. Carlos 11/12/26: de la empresa del job y de su espejo
+        /// (<see cref="ExtractosCliente.EmpresasDeLaDeuda.QueCuentan"/>), cada uno con su empresa.
         /// </summary>
         public async Task<List<ApunteNegativoClienteDTO>> ApuntesNegativos(string empresa, IEnumerable<string> clientes)
         {
@@ -312,8 +316,9 @@ namespace NestoAPI.Infraestructure.Cobros
             {
                 return new List<ApunteNegativoClienteDTO>();
             }
+            string[] empresasDeuda = ExtractosCliente.EmpresasDeLaDeuda.QueCuentan(empresa);
             List<ExtractoCliente> apuntes = await db.ExtractosCliente
-                .Where(e => e.Empresa == empresa && lista.Contains(e.Número) && e.ImportePdte < 0)
+                .Where(e => empresasDeuda.Contains(e.Empresa) && lista.Contains(e.Número) && e.ImportePdte < 0)
                 .ToListAsync().ConfigureAwait(false);
             List<string> numeros = apuntes.Select(a => a.Número?.Trim()).Distinct().ToList();
             var fichas = await db.Clientes
@@ -325,6 +330,7 @@ namespace NestoAPI.Infraestructure.Cobros
                 .ToDictionary(g => g.Key, g => g.First().Nombre?.Trim());
             return apuntes.Select(a => new ApunteNegativoClienteDTO
             {
+                Empresa = a.Empresa?.Trim(),
                 Cliente = a.Número?.Trim(),
                 Contacto = a.Contacto?.Trim(),
                 Nombre = nombrePorClave.TryGetValue(Clave(a.Número, a.Contacto), out string nombre) ? nombre : null,

@@ -42,11 +42,11 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         /// <c>AdmiteTarjeta</c> de las paradas):
         /// <list type="number">
         /// <item>Las facturas del pedido (<paramref name="facturasPedido"/>, de LinPedidoVta).</item>
-        /// <item>El movimiento del extracto del cliente con Nº Documento en esas facturas e ImportePdte distinto de 0, en CUALQUIER
-        /// empresa: el de mayor pendiente y, si empatan, el más reciente. Su empresa es la del cobro y es el movimiento que se liquida
+        /// <item>El movimiento del extracto del cliente con Nº Documento en esas facturas e ImportePdte distinto de 0, en la 1 o en la 3
+        /// (Carlos 11/12/26, <see cref="ExtractosCliente.EmpresasDeLaDeuda"/>; lo de otras empresas, como la 4, no cuenta): el de mayor pendiente y, si empatan, el más reciente. Su empresa es la del cobro y es el movimiento que se liquida
         /// (si su signo es el del reembolso).</item>
         /// <item>Si no hay: la empresa de la factura del pedido; si no tiene factura, el pendiente del cliente por importe = reembolso
-        /// (cualquier empresa, el más reciente; también se liquida); si no, la empresa del pedido; si no, la del envío; si no, la 1.</item>
+        /// (la 1 o la 3, el más reciente; también se liquida); si no, la empresa del pedido; si no, la del envío; si no, la 1.</item>
         /// </list>
         /// Las listas pueden traer datos de otros pedidos y clientes (la lectura de toda la lista de paradas): se filtran aquí.
         /// </summary>
@@ -64,10 +64,10 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                 : new List<FacturaPedidoReparto>();
             List<ExtractoCliente> pendientes = (pendientesCliente ?? Enumerable.Empty<ExtractoCliente>())
                 .Where(e => e != null && e.ImportePdte != 0 && string.Equals(e.Número?.Trim(), cliente, StringComparison.Ordinal)
-                    && Limpia(e.Empresa) != null)
+                    && ExtractosCliente.EmpresasDeLaDeuda.Cuenta(e.Empresa))
                 .ToList();
 
-            // Paso 2: la factura pendiente del pedido, en cualquier empresa.
+            // Paso 2: la factura pendiente del pedido, en la 1 o en la 3.
             var documentos = new HashSet<string>(facturas.Select(f => Limpia(f.Factura)), StringComparer.Ordinal);
             ExtractoCliente deLaFactura = pendientes
                 .Where(e => documentos.Contains(Limpia(e.Nº_Documento) ?? string.Empty))
@@ -131,7 +131,9 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             {
                 return Constantes.Empresas.EMPRESA_POR_DEFECTO;
             }
-            return Limpia(empresaUltimaPendiente) ?? Constantes.Empresas.EMPRESA_POR_DEFECTO;
+            // Carlos 11/12/26: la última pendiente solo puede ser de la 1 o de la 3 (EmpresasDeLaDeuda); de otra, a la 1.
+            string ultima = Limpia(empresaUltimaPendiente);
+            return ultima != null && ExtractosCliente.EmpresasDeLaDeuda.Cuenta(ultima) ? ultima : Constantes.Empresas.EMPRESA_POR_DEFECTO;
         }
 
         /// <summary><see cref="DeEnvio"/> de un envío, leyendo la base de datos (las mismas tres consultas que la lista).</summary>
@@ -148,7 +150,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         /// <summary>
         /// <see cref="DeEnvio"/> de varios envíos (la lista de paradas) con TRES consultas en total, sin N+1: las facturas de sus
         /// pedidos (LinPedidoVta), la empresa de los pedidos (CabPedidoVta) y lo pendiente de sus clientes que sea de esas facturas o
-        /// por el importe de algún reembolso (ExtractoCliente, en cualquier empresa). Por número de envío.
+        /// por el importe de algún reembolso (ExtractoCliente, en la 1 o en la 3: Carlos 11/12/26). Por número de envío.
         /// </summary>
         public static async Task<Dictionary<int, CobroEnvioReparto>> DeEnviosAsync(NVEntities db, IReadOnlyCollection<EnviosAgencia> envios)
         {
@@ -193,8 +195,9 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             var pendientes = new List<ExtractoCliente>();
             if (clientes.Count > 0 && (documentos.Count > 0 || importes.Count > 0))
             {
+                string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.Todas;
                 pendientes = await db.ExtractosCliente
-                    .Where(e => clientes.Contains(e.Número) && e.ImportePdte != 0
+                    .Where(e => clientes.Contains(e.Número) && e.ImportePdte != 0 && empresas.Contains(e.Empresa)
                         && (documentos.Contains(e.Nº_Documento) || importes.Contains(e.ImportePdte)))
                     .ToListAsync().ConfigureAwait(false);
             }

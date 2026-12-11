@@ -177,13 +177,14 @@ namespace NestoAPI.Infraestructure.Abandono
                     WHERE o.Cliente = s.Número AND o.Contacto = s.Contacto AND o.Vendedor = s.Vendedor)
             GROUP BY s.Número, s.Contacto;
 
-            -- 6. Impagos (TipoApunte 4) de 12 meses y pendiente/vencido a fecha @Hoy, por cliente (todos sus contactos)
+            -- 6. Impagos (TipoApunte 4) de 12 meses y pendiente/vencido a fecha @Hoy, por cliente (todos sus contactos), en las
+            --    empresas 1 y 3 (EmpresasDeLaDeuda, Carlos 11/12/26: la 3 es la deuda del mismo cliente; otras, como la 4, no cuentan)
             SELECT e.Número Cliente,
                 SUM(CASE WHEN e.TipoApunte = '4' AND e.Fecha > @Hace12Meses THEN 1 ELSE 0 END) Impagos12Meses,
                 ISNULL(SUM(CASE WHEN e.ImportePdte <> 0 AND e.FechaVto < @Hoy THEN e.ImportePdte ELSE 0 END), 0) ImporteVencido,
                 ISNULL(SUM(CASE WHEN e.ImportePdte <> 0 THEN e.ImportePdte ELSE 0 END), 0) ImportePendiente
             FROM ExtractoCliente e WITH (NOLOCK)
-            WHERE e.Empresa = '1' AND e.Fecha < @Manana
+            WHERE e.Empresa IN (" + ExtractosCliente.EmpresasDeLaDeuda.SQL_LISTA + @") AND e.Fecha < @Manana
                 AND e.Número IN (SELECT DISTINCT Cliente FROM #Cartera)
             GROUP BY e.Número;
 

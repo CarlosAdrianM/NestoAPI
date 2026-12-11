@@ -541,6 +541,51 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual(0, (await selector.ApuntesNegativos("1", new string[0])).Count);
         }
 
+        // Carlos 11/12/26: un abono o un cobro pendiente en la empresa espejo (la 3) es del mismo cliente: no se le reclama y sale en el
+        // bloque de Administración, como los de la 1. Lo de otras empresas (la 4) no cuenta.
+
+        private static ExtractoCliente EnEmpresa(ExtractoCliente apunte, string empresa)
+        {
+            apunte.Empresa = empresa;
+            return apunte;
+        }
+
+        [TestMethod]
+        public async Task Candidatos_NegativoEnLaEmpresa3_NoSeAvisa_YEnLa4Si()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente>
+            {
+                Efecto(id: 1, cliente: "15191"),
+                EnEmpresa(Efecto(id: 2, cliente: "15191", pendiente: -40m, tipoApunte: "3", formaPago: null, documento: "GB2600001"), "3"),
+                Efecto(id: 3, cliente: "30676", documento: "NV2612001"),
+                EnEmpresa(Efecto(id: 4, cliente: "30676", pendiente: -40m, tipoApunte: "3", formaPago: null, documento: "NV1900001"), "4")
+            });
+
+            List<AvisoFacturaVencidaDTO> candidatos = await selector.Candidatos("1", 5, HOY);
+
+            Assert.AreEqual(SelectorAvisosFacturasVencidas.MOTIVO_CLIENTE_CON_NEGATIVOS, candidatos.Single(c => c.NOrden == 1).Motivo);
+            Assert.IsNull(candidatos.Single(c => c.NOrden == 3).Motivo, "El negativo de la empresa 4 no retiene el aviso");
+            Assert.IsFalse(candidatos.Any(c => c.NOrden == 2 || c.NOrden == 4), "Solo se reclaman los efectos de la empresa del job");
+        }
+
+        [TestMethod]
+        public async Task ApuntesNegativos_TambienLosDeLaEmpresa3ConSuEmpresa_YLosDeLa4No()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente>
+            {
+                Efecto(id: 2, cliente: "15191", pendiente: -80.25m, tipoApunte: "3", formaPago: null, documento: "TRF"),
+                EnEmpresa(Efecto(id: 5, cliente: "15191", pendiente: -40m, tipoApunte: "3", formaPago: null, documento: "GB2600001"), "3"),
+                EnEmpresa(Efecto(id: 6, cliente: "15191", pendiente: -9m, tipoApunte: "3", formaPago: null, documento: "NV1900001"), "4")
+            });
+
+            List<ApunteNegativoClienteDTO> apuntes = await selector.ApuntesNegativos("1", new[] { "15191" });
+
+            CollectionAssert.AreEquivalent(new[] { 2, 5 }, apuntes.Select(a => a.NOrden).ToList());
+            Assert.AreEqual("3", apuntes.Single(a => a.NOrden == 5).Empresa);
+            Assert.AreEqual("1", apuntes.Single(a => a.NOrden == 2).Empresa);
+            Assert.AreEqual("PELUQUERÍA ANA", apuntes.Single(a => a.NOrden == 5).Nombre, "El nombre, de la ficha de la empresa 1");
+        }
+
         // NestoAPI#549: el caso real de la 35544. Tercer plazo de 90,02 € que vencía el 18/09; el 25/09
         // pagó 40 € del segundo y 10 € a cuenta de este; el 29/09 le llegó el aviso de los 80,02 €.
         // (En los fakes va con el cliente 15191, que es el que tiene ficha y correo.)

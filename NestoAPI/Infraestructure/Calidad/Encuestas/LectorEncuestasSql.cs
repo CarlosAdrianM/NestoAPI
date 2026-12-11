@@ -91,12 +91,15 @@ ORDER BY p.[NºCliente], p.Contacto, p.[Número];";
         /// <summary>
         /// Impago EN GESTIÓN = un impagado sin liquidar: ExtractoCliente TipoApunte 4 (como ModeloImpagados: Importe &gt; 0 y el apunte de
         /// «Gastos Impagado…» no cuenta) que sigue con ImportePdte ≠ 0. Con la fecha del más antiguo. Pocos clientes: una consulta.
+        /// Carlos 11/12/26: en las empresas 1 y 3 (<see cref="ExtractosCliente.EmpresasDeLaDeuda"/>): un impago de la 3 excluye igual que uno
+        /// de la 1; los de otras empresas (la 4), no. @empresa sigue llegando y no se usa aquí.
         /// </summary>
         internal const string SQL_IMPAGOS = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT RTRIM(e.[Número]) AS Cliente, MIN(e.Fecha) AS Desde
 FROM ExtractoCliente e WITH (NOLOCK)
-WHERE e.Empresa = @empresa AND e.TipoApunte = '4' AND e.Importe > 0 AND e.ImportePdte <> 0 AND ISNULL(e.Concepto, '') NOT LIKE 'Gastos Impagado%'
+WHERE e.Empresa IN (" + ExtractosCliente.EmpresasDeLaDeuda.SQL_LISTA + @") AND e.TipoApunte = '4' AND e.Importe > 0 AND e.ImportePdte <> 0
+  AND ISNULL(e.Concepto, '') NOT LIKE 'Gastos Impagado%'
 GROUP BY e.[Número];";
 
         /// <summary>

@@ -652,7 +652,7 @@ namespace NestoAPI.Infraestructure.Cobros
         {
             sb.AppendLine("<table border='1' cellpadding='5' cellspacing='0' style='border-collapse: collapse; font-size: 12px;'>");
             sb.Append("<tr style='background-color: #4A90D9; color: white;'>");
-            sb.Append("<th>Cliente</th><th>Nombre</th><th>Nº Orden</th><th>Fecha</th><th>Importe</th><th>Tipo</th><th>Documento</th><th>Concepto</th>");
+            sb.Append("<th>Cliente</th><th>Nombre</th><th>Nº Orden</th><th>Fecha</th><th>Importe</th><th>Tipo</th><th>Documento</th><th>Concepto</th><th>Empresa</th>");
             sb.AppendLine("</tr>");
             bool alternar = false;
             foreach (ApunteNegativoClienteDTO a in negativos.OrderBy(n => n.Cliente).ThenBy(n => n.Fecha))
@@ -666,6 +666,7 @@ namespace NestoAPI.Infraestructure.Cobros
                 sb.Append($"<td style='text-align: center;'>{PlantillaAvisoFacturaVencida.Html(DescribirTipoApunte(a.TipoApunte))}</td>");
                 sb.Append($"<td>{PlantillaAvisoFacturaVencida.Html(a.Documento)}</td>");
                 sb.Append($"<td>{PlantillaAvisoFacturaVencida.Html(a.Concepto)}</td>");
+                sb.Append($"<td style='text-align: center;'>{PlantillaAvisoFacturaVencida.Html(a.Empresa)}</td>");
                 sb.AppendLine("</tr>");
                 alternar = !alternar;
             }

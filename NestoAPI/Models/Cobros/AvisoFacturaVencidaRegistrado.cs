@@ -28,6 +28,8 @@ namespace NestoAPI.Models.Cobros
     /// </summary>
     public class ApunteNegativoClienteDTO
     {
+        /// <summary>Carlos 11/12/26: la empresa del apunte (la 1 o su espejo, la 3).</summary>
+        public string Empresa { get; set; }
         public string Cliente { get; set; }
         public string Contacto { get; set; }
         public string Nombre { get; set; }

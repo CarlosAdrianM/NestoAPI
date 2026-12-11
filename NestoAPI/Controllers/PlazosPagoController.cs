@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure.Clientes;
+using NestoAPI.Infraestructure.ExtractosCliente;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -102,7 +103,9 @@ namespace NestoAPI.Controllers
             // Si el cliente tiene impagados o facturas vencidas, solo admitimos formas de pago de contado
             DateTime fechaDesdeVencida = System.DateTime.Today;
             DateTime diaLaborableAnterior = CalcularDiaLaborableAnterior(fechaDesdeVencida);
-            ExtractoCliente impagado = db.ExtractosCliente.Where(e => e.Número == cliente && e.ImportePdte > 0 && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.IMPAGADO).FirstOrDefault();
+            // Carlos 11/12/26: la deuda del cliente, solo en las empresas 1 y 3 (EmpresasDeLaDeuda); lo pendiente en otras (la 4) no cuenta.
+            string[] empresasDeuda = EmpresasDeLaDeuda.Todas;
+            ExtractoCliente impagado = db.ExtractosCliente.Where(e => e.Número == cliente && empresasDeuda.Contains(e.Empresa) && e.ImportePdte > 0 && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.IMPAGADO).FirstOrDefault();
             // NestoAPI#815: sin las facturas contra reembolso pendientes de que la agencia entregue el pedido.
             bool tieneDeudaVencida = CarteraVencida(cliente, fechaDesdeVencida, diaLaborableAnterior).Any();
 
@@ -112,10 +115,10 @@ namespace NestoAPI.Controllers
                 return Ok(plazosPago);
             }
 
-            bool tuvoImpagados = db.ExtractosCliente.Where(e => e.Número == cliente && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.IMPAGADO).Any();
-            bool tieneSuficientesRecibos = db.ExtractosCliente.Where(e => e.Número == cliente && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.PAGO && e.CCC != null).Take(10).Count() == 10;
+            bool tuvoImpagados = db.ExtractosCliente.Where(e => e.Número == cliente && empresasDeuda.Contains(e.Empresa) && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.IMPAGADO).Any();
+            bool tieneSuficientesRecibos = db.ExtractosCliente.Where(e => e.Número == cliente && empresasDeuda.Contains(e.Empresa) && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.PAGO && e.CCC != null).Take(10).Count() == 10;
             DateTime haceUnAnno = DateTime.Today.AddYears(-1);
-            bool tieneSuficienteAntiguedad = db.ExtractosCliente.Where(e => e.Número == cliente && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.PAGO && e.CCC != null && e.Fecha > haceUnAnno).Any();
+            bool tieneSuficienteAntiguedad = db.ExtractosCliente.Where(e => e.Número == cliente && empresasDeuda.Contains(e.Empresa) && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.PAGO && e.CCC != null && e.Fecha > haceUnAnno).Any();
 
             // Si el cliente nunca ha tenido un impagado, nos compra hace tiempo y ya se le han girado varios recibos, dejamos financiar hasta 6 meses
             // En estos dos últimos casos aceptamos cualquier forma de pago que haya en la ficha del cliente, para dar flexibilidad y que se puedan hacer excepciones
@@ -434,9 +437,11 @@ namespace NestoAPI.Controllers
             DateTime fechaDesdeVencida = System.DateTime.Today;
             DateTime diaLaborableAnterior = CalcularDiaLaborableAnterior(fechaDesdeVencida);
 
-            // Buscar impagados
+            // Buscar impagados (Carlos 11/12/26: solo en las empresas 1 y 3, EmpresasDeLaDeuda)
+            string[] empresasDeuda = EmpresasDeLaDeuda.Todas;
             var impagados = db.ExtractosCliente
                 .Where(e => e.Número == cliente
+                    && empresasDeuda.Contains(e.Empresa)
                     && e.ImportePdte > 0
                     && e.TipoApunte == Constantes.ExtractosCliente.TiposApunte.IMPAGADO)
                 .ToList();
@@ -483,8 +488,11 @@ namespace NestoAPI.Controllers
         /// </summary>
         private List<ExtractoCliente> CarteraVencida(string cliente, DateTime fechaDesdeVencida, DateTime diaLaborableAnterior)
         {
+            // Carlos 11/12/26: solo las empresas 1 y 3 (EmpresasDeLaDeuda); lo pendiente en otras (la 4) no es cartera vencida.
+            string[] empresasDeuda = EmpresasDeLaDeuda.Todas;
             List<ExtractoCliente> vencidas = db.ExtractosCliente
                 .Where(e => e.Número == cliente
+                    && empresasDeuda.Contains(e.Empresa)
                     && e.ImportePdte > 0
                     && e.FechaVto < fechaDesdeVencida
                     && !(e.FechaVto == e.Fecha && e.FechaVto >= diaLaborableAnterior)

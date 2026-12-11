@@ -99,21 +99,29 @@ namespace NestoAPI.Infraestructure.Clientes
         }
     }
 
-    /// <summary>Con apuntes vivos en el extracto (importe pendiente distinto de cero) no se anula.</summary>
+    /// <summary>
+    /// Con apuntes vivos en el extracto (importe pendiente distinto de cero) no se anula. Carlos 11/12/26: ni en la 1 ni en la 3 (la espejo,
+    /// <see cref="ExtractosCliente.EmpresasDeLaDeuda"/>); el mensaje dice en qué empresa. Lo pendiente en otras (la 4) no impide anular.
+    /// </summary>
     internal class ComprobacionSinDeuda : IComprobacionAnulacionCliente
     {
         public async Task<string> MotivoParaNoAnular(NVEntities db, string empresa, string cliente)
         {
-            List<decimal> pendientes = await db.ExtractosCliente
-                .Where(e => e.Empresa == empresa && e.Número == cliente && e.ImportePdte != 0)
-                .Select(e => e.ImportePdte)
+            string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.QueCuentan(empresa);
+            var pendientes = await db.ExtractosCliente
+                .Where(e => empresas.Contains(e.Empresa) && e.Número == cliente && e.ImportePdte != 0)
+                .Select(e => new { e.Empresa, e.ImportePdte })
                 .ToListAsync().ConfigureAwait(false);
             if (!pendientes.Any())
             {
                 return null;
             }
-            decimal deuda = pendientes.Sum();
-            return $"El cliente {cliente.Trim()} tiene {deuda:N2} € pendientes en el extracto ({pendientes.Count} apunte{(pendientes.Count == 1 ? "" : "s")}): " +
+            List<string> partes = pendientes
+                .GroupBy(p => p.Empresa?.Trim() ?? string.Empty)
+                .OrderBy(g => g.Key)
+                .Select(g => $"{g.Sum(p => p.ImportePdte):N2} € en la empresa {g.Key} ({g.Count()} apunte{(g.Count() == 1 ? "" : "s")})")
+                .ToList();
+            return $"El cliente {cliente.Trim()} tiene pendientes en el extracto {string.Join(" y ", partes)}: " +
                 "hay que liquidarlos antes de anular al cliente.";
         }
     }

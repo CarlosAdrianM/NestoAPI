@@ -1210,3 +1210,48 @@ clientes con ficha propia que compran en la tienda.
   permisos del endpoint, la llamada tras el procedimiento y la invariante).
 - Sin verificar contra la BD: que `prdContabilizar` acepte 65900004 sin centro de coste en `_FRAVTA` (en `_CobrosTPV` ya lo hacen #824 y el
   curso a cupón) y la forma real de los apuntes del 31517 que se van a limpiar (hacer primero el ensayo).
+
+## La deuda del cliente: solo empresas 1 y 3, y la 3 cuenta como la 1 (Carlos 11/12/26)
+
+Regla: la deuda de un cliente (lo que debe, lo vencido, los impagados, lo que tiene a favor) se mira SOLO en las empresas 1 y 3 (la espejo),
+y lo de la 3 cuenta igual que lo de la 1. Lo de cualquier otra empresa (la 4, por ejemplo) NO es deuda del cliente para estas decisiones.
+UNA regla, `Infraestructure/ExtractosCliente/EmpresasDeLaDeuda.cs`:
+
+- `Todas` = { `EMPRESA_POR_DEFECTO`, `EMPRESA_ESPEJO_POR_DEFECTO` } (para `Contains` en LINQ, se traduce a `IN`).
+- `SQL_LISTA` = «'1', '3'» (construida con las constantes; para el SQL a mano: `e.Empresa IN (" + SQL_LISTA + ")`).
+- `Cuenta(empresa)` (con Trim): true para la 1 y la 3.
+- `QueCuentan(empresa)`: para un sitio que hasta ahora miraba SOLO la empresa del pedido o del job: si es la 1 o la 3 (o vacía) → {1, 3};
+  si es otra → solo esa (una empresa que no es la 1 ni la 3 sigue mirando lo suyo, como antes).
+- Ojo en los tests con fake DbSets: comparan cadenas tal cual, «1  » (con relleno) no casa con «1» en memoria aunque SQL Server sí lo
+  haría; los datos de prueba de estos caminos van sin relleno.
+
+| Sitio | Antes | Ahora |
+| --- | --- | --- |
+| `PlazosPagoController` (impagados, «tuvo impagados», recibos y antigüedad suficientes, `ObtenerInfoDeuda`, cartera vencida) | Todas las empresas | 1 y 3 (`Todas`). Se llama en cada pedido: sin consulta nueva, solo un `IN` más en las mismas. |
+| `ExtractosClienteController.GetExtractosCliente(cliente)` (cartera pendiente) y `DeudaVencida`/`SaldoAFavor` | Todas (la cartera) | 1 y 3. El extracto por tipo y fechas con `filtrarPorEmpresa` NO se toca. |
+| `CobroDeudaReparto.LeerEmpresaUltimaPendiente` (reparto propio) | Todas | 1 y 3 |
+| `EmpresaDelCobroReparto` (envío y a cuenta) y `ReembolsoDesfasadoRepartoPropio` (regla pura y detector) | Todas | 1 y 3; a cuenta, si la última pendiente no es 1/3, la 1 |
+| `ServicioRapports` nivel de riesgo de pagos (extraído a `ServicioRapports.NivelRiesgoPagos`, interno y probado) | Todas | 1 y 3, las mismas consultas |
+| Avisos de facturas vencidas (`SelectorAvisosFacturasVencidas`: clientes con negativos y `ApuntesNegativos`) | Solo la empresa del job | `QueCuentan(empresa)`: un negativo o abono en la 3 hace que no se le reclame. Los efectos que se reclaman siguen siendo solo los de la empresa del job. |
+| Riesgo de abandono (`RepositorioRiesgoAbandonoSql.SQL_CARTERA`, sección 6) | `e.Empresa = '1'` | `IN (SQL_LISTA)`. Es un calculador por reglas, no un modelo entrenado. |
+| Encuestas (`LectorEncuestasSql.SQL_IMPAGOS`) | `= @empresa` | `IN (SQL_LISTA)` (el parámetro se sigue pasando, sin uso) |
+| Anomalías del pedido (`RepositorioAnomaliasPedidoSql.SQL_DEUDA`) | `= @empresa` | `IN (SQL_LISTA)` |
+| `GuardiaAnulacionCliente` (anular un cliente) | Solo la empresa de la ficha | `QueCuentan`; el mensaje dice cuánto en cada empresa: «… 100,00 € en la empresa 1 (2 apuntes) y 25,50 € en la empresa 3 (1 apunte): hay que liquidarlos antes de anular al cliente.» |
+| Enlaces de pago de un pedido (`LectorEnlacesPagoPedido.PedidosPagados`) | Apuntes de la empresa del pedido | `QueCuentan`; las líneas siguen en la empresa del pedido |
+| `ServicioPedidosVenta.PendienteEfectivoDeFacturas` (extraído a un estático interno probado) | La empresa del pedido | `QueCuentan` |
+| Picking (`RellenadorPrepagosService`) e invariante `extracto-tienda` | Ya era 1 y 3 | Usan la regla (mismo comportamiento) |
+
+Avisos de facturas vencidas, qué había y qué se ha hecho: el job YA saltaba a los clientes con negativos en la empresa del job
+(`MOTIVO_CLIENTE_CON_NEGATIVOS`) y los ponía en una tabla para Administración en el resumen (en sombra y en activo). Ahora cuentan también
+los negativos de la 3 (y no los de la 4); la tabla del resumen lleva una columna «Empresa» al final (`ApunteNegativoClienteDTO.Empresa`,
+aditivo). No hace falta correo nuevo: Administración ya se entera por ese resumen.
+
+Lo que NO se ha tocado, y por qué:
+
+- `RepositorioModeloImpagos` (variables del modelo de impagados #896): cambiarlas cambia el modelo; pendiente de decidir al reentrenarlo.
+- `ServicioPagos.LeerEfectosPendientesFacturaPedido`: el cobro se contabiliza en la empresa del pago y liquida efectos con líneas en esa
+  misma empresa (`ConstruirLineasCobro`); con la 3 liquidaría entre empresas. Hoy, si el efecto está en la otra, el cobro va a cuenta (seguro).
+- `GestorClientes` (~1106, extracto con otro CCC): el CCC es de la ficha de cada empresa; es una operación de esa empresa.
+- Club (`RepositorioClubSql`): ya usa la empresa y la espejo. Remesas (`SelectorEfectosCobrables`): se gira por empresa.
+- Tests: en cada sitio, uno con un apunte en la 4 que NO cuenta y otro en la 3 que SÍ (`EmpresasDeLaDeudaTests`, `PlazosPagoControllerTests`,
+  `ExtractosClienteControllerTests`, `SelectorAvisosFacturasVencidasTests`, `GuardiaAnulacionClienteTests`).

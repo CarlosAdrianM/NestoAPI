@@ -323,17 +323,26 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             using (var db = new NVEntities())
             {
-                // Los efectos del extracto (TipoApunte 2) de esas facturas cobrados en efectivo: lo que
-                // aún esté pendiente es lo que hay que cobrar a la entrega. Un efecto ya cobrado
-                // (ImportePdte 0, caso 925835 el 22/09/26) no puede volver a proponerse como reembolso.
-                return db.ExtractosCliente
-                    .Where(x => x.Empresa == empresa && x.Número == cliente
-                             && lista.Contains(x.Nº_Documento.Trim())
-                             && x.TipoApunte == Constantes.TiposApunteExtracto.EFECTO
-                             && x.FormaPago == Constantes.FormasPago.EFECTIVO)
-                    .Select(x => (decimal?)x.ImportePdte)
-                    .Sum() ?? 0;
+                return PendienteEfectivoDeFacturas(db.ExtractosCliente, empresa, cliente, lista);
             }
+        }
+
+        /// <summary>
+        /// Los efectos del extracto (TipoApunte 2) de esas facturas cobrados en efectivo: lo que aún esté pendiente es lo que hay que
+        /// cobrar a la entrega. Un efecto ya cobrado (ImportePdte 0, caso 925835 el 22/09/26) no puede volver a proponerse como reembolso.
+        /// Carlos 11/12/26: en la empresa del pedido y en su espejo (<see cref="ExtractosCliente.EmpresasDeLaDeuda.QueCuentan"/>): el
+        /// pedido de la 1 se factura en la 3 (GB); acotado a las facturas del pedido.
+        /// </summary>
+        internal static decimal PendienteEfectivoDeFacturas(IQueryable<ExtractoCliente> extracto, string empresa, string cliente, List<string> facturas)
+        {
+            string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.QueCuentan(empresa);
+            return extracto
+                .Where(x => empresas.Contains(x.Empresa) && x.Número == cliente
+                         && facturas.Contains(x.Nº_Documento.Trim())
+                         && x.TipoApunte == Constantes.TiposApunteExtracto.EFECTO
+                         && x.FormaPago == Constantes.FormasPago.EFECTIVO)
+                .Select(x => (decimal?)x.ImportePdte)
+                .Sum() ?? 0;
         }
 
         public List<EfectoPedidoVenta> CargarEfectosPedido(string empresa, int pedido)

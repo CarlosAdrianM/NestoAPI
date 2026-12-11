@@ -26,10 +26,10 @@ namespace NestoAPI.Models.Picking
             var cliente = db.CabPedidoVtas.First(p => p.Número == pedido).Nº_Cliente;
             // Novedades 1013 (Carlos, 18/11/26): solo cuenta lo pendiente del cliente en las empresas 1 y 3. El 930959 del 31517 se
             // quedó retenido, con su prepago entero, por una factura de 2019 de la empresa 4 (14,40 €) que contaba como deuda vencida.
-            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO;
-            string espejo = Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO;
+            // Carlos 11/12/26: la regla común EmpresasDeLaDeuda (mismo resultado).
+            string[] empresas = Infraestructure.ExtractosCliente.EmpresasDeLaDeuda.Todas;
             List<ExtractoClienteDTO> extractos = db.ExtractosCliente
-                .Where(e => e.ImportePdte != 0 && e.Número == cliente && (e.Empresa == empresa || e.Empresa == espejo))
+                .Where(e => e.ImportePdte != 0 && e.Número == cliente && empresas.Contains(e.Empresa))
                 .Select(e => new ExtractoClienteDTO {
                     id = e.Nº_Orden,
                     importePendiente = e.ImportePdte,

@@ -747,8 +747,10 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
 
         public async Task<string> LeerEmpresaUltimaPendiente(string cliente)
         {
+            // Carlos 11/12/26: solo la 1 o la 3 (EmpresasDeLaDeuda): lo pendiente en otra empresa (la 4) no decide adónde va lo «a cuenta».
+            string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.Todas;
             string empresa = (await db.ExtractosCliente
-                .Where(e => e.Número == cliente && e.ImportePdte != 0)
+                .Where(e => e.Número == cliente && e.ImportePdte != 0 && empresas.Contains(e.Empresa))
                 .OrderByDescending(e => e.Fecha)
                 .ThenByDescending(e => e.Nº_Orden)
                 .Select(e => e.Empresa)

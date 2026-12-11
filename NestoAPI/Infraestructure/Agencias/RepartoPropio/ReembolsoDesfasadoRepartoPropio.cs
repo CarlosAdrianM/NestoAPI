@@ -26,7 +26,8 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         /// <summary>
         /// Lo que tiene que cobrar el repartidor de un pedido ya facturado: lo que queda PENDIENTE en efectivo de sus facturas en el
         /// extracto del cliente (efectos EFC, la misma regla que el reembolso de un pedido facturado, NestoAPI#513/#785), en
-        /// CUALQUIER empresa (la factura GB está en la 3 con el pedido en la 1, NestoAPI#807).
+        /// la 1 o en la 3 (la factura GB está en la 3 con el pedido en la 1, NestoAPI#807; lo de otras empresas, como la 4, no cuenta:
+        /// Carlos 11/12/26, <see cref="ExtractosCliente.EmpresasDeLaDeuda"/>).
         /// </summary>
         public static decimal PendienteEfectivoDeLasFacturas(string cliente, IEnumerable<string> facturas, IEnumerable<ExtractoCliente> extracto)
         {
@@ -38,6 +39,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             }
             decimal pendiente = (extracto ?? Enumerable.Empty<ExtractoCliente>())
                 .Where(e => e != null && Limpia(e.Número) == clienteLimpio
+                    && ExtractosCliente.EmpresasDeLaDeuda.Cuenta(e.Empresa)
                     && documentos.Contains(Limpia(e.Nº_Documento) ?? string.Empty)
                     && Limpia(e.TipoApunte) == Constantes.TiposApunteExtracto.EFECTO
                     && Limpia(e.FormaPago) == Constantes.FormasPago.EFECTIVO)
@@ -148,8 +150,9 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             List<string> documentos = facturas.Select(f => f.Factura).Distinct().ToList();
             string efecto = Constantes.TiposApunteExtracto.EFECTO;
             string efectivo = Constantes.FormasPago.EFECTIVO;
+            string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.Todas;
             List<ExtractoCliente> pendientes = clientes.Count == 0 ? new List<ExtractoCliente>() : await db.ExtractosCliente
-                .Where(x => clientes.Contains(x.Número) && documentos.Contains(x.Nº_Documento) && x.ImportePdte != 0
+                .Where(x => clientes.Contains(x.Número) && empresas.Contains(x.Empresa) && documentos.Contains(x.Nº_Documento) && x.ImportePdte != 0
                     && x.TipoApunte == efecto && x.FormaPago == efectivo)
                 .ToListAsync().ConfigureAwait(false);
 

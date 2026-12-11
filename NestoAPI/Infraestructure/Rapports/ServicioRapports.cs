@@ -74,32 +74,38 @@ namespace NestoAPI.Infraestructure.Rapports
                     var fecha = ultimoSeguimiento?.Fecha_Modificación;
                     cliente.FechaUltimaVisita = fecha == null ? DateTime.MinValue : (DateTime)fecha;
                     Cliente clienteCompleto = await db.Clientes.Include(c => c.CondPagoClientes).Where(c => c.Empresa == cliente.Empresa && c.Nº_Cliente == cliente.Cliente && c.Contacto == cliente.Contacto).SingleAsync();
-                    var ayer = DateTime.Today.AddDays(-1);
-                    if (clienteCompleto.CondPagoClientes.Where(c => c.PlazosPago == Constantes.PlazosPago.CONTADO_RIGUROSO).Any())
-                    {
-                        cliente.NivelRiesgoPagos = Constantes.NivelRiesgoPagos.CONTADO_RIGUROSO;
-                    } 
-                    else if (db.ExtractosCliente.Where(e => e.Número == cliente.Cliente && e.Contacto == cliente.Contacto && e.ImportePdte > 0 && e.TipoApunte == Constantes.TiposExtractoCliente.IMPAGADO).Any())
-                    {
-                        cliente.NivelRiesgoPagos = Constantes.NivelRiesgoPagos.TIENE_IMPAGADOS_PENDIENTES;
-                    }
-                    else if (db.ExtractosCliente.Where(e => e.Número == cliente.Cliente && e.Contacto == cliente.Contacto && e.ImportePdte > 0 && e.FechaVto < ayer).Any())
-                    {
-                        cliente.NivelRiesgoPagos = Constantes.NivelRiesgoPagos.TIENE_DEUDA_VENCIDA;
-                    }
-                    else if (db.ExtractosCliente.Where(e => e.Número == cliente.Cliente && e.Contacto == cliente.Contacto && e.ImportePdte > 0).Any())
-                    {
-                        cliente.NivelRiesgoPagos = Constantes.NivelRiesgoPagos.TIENE_DEUDA_NO_VENCIDA;
-                    }
-                    else
-                    {
-                        cliente.NivelRiesgoPagos = Constantes.NivelRiesgoPagos.NO_TIENE_DEUDA;
-                    }
+                    bool contadoRiguroso = clienteCompleto.CondPagoClientes.Where(c => c.PlazosPago == Constantes.PlazosPago.CONTADO_RIGUROSO).Any();
+                    cliente.NivelRiesgoPagos = NivelRiesgoPagos(contadoRiguroso, db.ExtractosCliente, cliente.Cliente, cliente.Contacto, DateTime.Today);
                 }
 
                 return resultadoFinal.OrderBy(r => r.Visitado).ThenBy(r => r.FechaUltimaVisita).ToList();
                 
             }
+        }
+
+        /// <summary>
+        /// El nivel de riesgo de pagos de un cliente/contacto en la lista de clientes a visitar (las mismas consultas de siempre). Carlos
+        /// 11/12/26: la deuda solo en las empresas 1 y 3 (<see cref="ExtractosCliente.EmpresasDeLaDeuda"/>); lo pendiente en otras (la 4) no cuenta.
+        /// </summary>
+        internal static short NivelRiesgoPagos(bool contadoRiguroso, IQueryable<ExtractoCliente> extracto, string cliente, string contacto, DateTime hoy)
+        {
+            if (contadoRiguroso)
+            {
+                return Constantes.NivelRiesgoPagos.CONTADO_RIGUROSO;
+            }
+            DateTime ayer = hoy.AddDays(-1);
+            string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.Todas;
+            IQueryable<ExtractoCliente> pendiente = extracto
+                .Where(e => e.Número == cliente && e.Contacto == contacto && e.ImportePdte > 0 && empresas.Contains(e.Empresa));
+            if (pendiente.Where(e => e.TipoApunte == Constantes.TiposExtractoCliente.IMPAGADO).Any())
+            {
+                return Constantes.NivelRiesgoPagos.TIENE_IMPAGADOS_PENDIENTES;
+            }
+            if (pendiente.Where(e => e.FechaVto < ayer).Any())
+            {
+                return Constantes.NivelRiesgoPagos.TIENE_DEUDA_VENCIDA;
+            }
+            return pendiente.Any() ? Constantes.NivelRiesgoPagos.TIENE_DEUDA_NO_VENCIDA : Constantes.NivelRiesgoPagos.NO_TIENE_DEUDA;
         }
     }
 }

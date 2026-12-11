@@ -61,6 +61,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 1000m,
                     TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO,
@@ -91,6 +92,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA", // NO es impagado
@@ -121,6 +123,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 1000m,
                     TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO,
@@ -128,6 +131,7 @@ namespace NestoAPI.Tests.Controllers
                 },
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA", // NO impagado
@@ -158,6 +162,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA",
@@ -183,6 +188,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA",
@@ -206,9 +212,9 @@ namespace NestoAPI.Tests.Controllers
             // Arrange: Cliente con 3 impagados
             var extractos = new List<ExtractoCliente>
             {
-                new ExtractoCliente { Número = "123", ImportePdte = 500m, TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO, FechaVto = DateTime.Today.AddDays(-5) },
-                new ExtractoCliente { Número = "123", ImportePdte = 300m, TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO, FechaVto = DateTime.Today.AddDays(-3) },
-                new ExtractoCliente { Número = "123", ImportePdte = 200m, TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO, FechaVto = DateTime.Today.AddDays(-1) }
+                new ExtractoCliente { Empresa = "1", Número = "123", ImportePdte = 500m, TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO, FechaVto = DateTime.Today.AddDays(-5) },
+                new ExtractoCliente { Empresa = "1", Número = "123", ImportePdte = 300m, TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO, FechaVto = DateTime.Today.AddDays(-3) },
+                new ExtractoCliente { Empresa = "1", Número = "123", ImportePdte = 200m, TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO, FechaVto = DateTime.Today.AddDays(-1) }
             }.AsQueryable();
             ConfigurarFakeDbSet(fakeExtractosCliente, extractos);
 
@@ -226,9 +232,9 @@ namespace NestoAPI.Tests.Controllers
             // Arrange: Varias facturas vencidas
             var extractos = new List<ExtractoCliente>
             {
-                new ExtractoCliente { Número = "123", ImportePdte = 100m, TipoApunte = "FACTURA", FechaVto = DateTime.Today.AddDays(-3) },
-                new ExtractoCliente { Número = "123", ImportePdte = 200m, TipoApunte = "FACTURA", FechaVto = DateTime.Today.AddDays(-15) }, // Más antigua
-                new ExtractoCliente { Número = "123", ImportePdte = 150m, TipoApunte = "FACTURA", FechaVto = DateTime.Today.AddDays(-7) }
+                new ExtractoCliente { Empresa = "1", Número = "123", ImportePdte = 100m, TipoApunte = "FACTURA", FechaVto = DateTime.Today.AddDays(-3) },
+                new ExtractoCliente { Empresa = "1", Número = "123", ImportePdte = 200m, TipoApunte = "FACTURA", FechaVto = DateTime.Today.AddDays(-15) }, // Más antigua
+                new ExtractoCliente { Empresa = "1", Número = "123", ImportePdte = 150m, TipoApunte = "FACTURA", FechaVto = DateTime.Today.AddDays(-7) }
             }.AsQueryable();
             ConfigurarFakeDbSet(fakeExtractosCliente, extractos);
 
@@ -249,6 +255,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA",
@@ -274,6 +281,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA",
@@ -302,6 +310,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA",
@@ -340,6 +349,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA",
@@ -400,6 +410,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 1000m,
                     TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO,
@@ -423,6 +434,7 @@ namespace NestoAPI.Tests.Controllers
             {
                 new ExtractoCliente
                 {
+                    Empresa = "1",
                     Número = "123",
                     ImportePdte = 500m,
                     TipoApunte = "FACTURA",
@@ -542,7 +554,7 @@ namespace NestoAPI.Tests.Controllers
         {
             return new ExtractoCliente
             {
-                Empresa = "1  ",
+                Empresa = "1", // Carlos 11/12/26: sin relleno, el fake compara ordinal (en SQL da igual)
                 Número = CLIENTE_815,
                 Nº_Documento = documento + "  ",
                 ImportePdte = importe,
@@ -697,6 +709,61 @@ namespace NestoAPI.Tests.Controllers
 
             Assert.AreEqual(1, resultado.Count);
             Assert.AreEqual(PEDIDO_815, resultado[FACTURA_815]);
+        }
+
+        // ----- Carlos 11/12/26: la deuda del cliente, solo en las empresas 1 y 3 (EmpresasDeLaDeuda) -----
+
+        private static ExtractoCliente EnEmpresa(ExtractoCliente apunte, string empresa)
+        {
+            apunte.Empresa = empresa;
+            return apunte;
+        }
+
+        [TestMethod]
+        public void ObtenerInfoDeuda_FacturaVencidaEnLaEmpresa4_NoCuenta()
+        {
+            PlazosPagoController controlador = Controlador815(RegistroConPendientes(), EnEmpresa(FacturaVencida("NV1900001", 14.40M, 900), "4"));
+
+            InfoDeudaClienteDTO info = controlador.ObtenerInfoDeuda(CLIENTE_815);
+
+            Assert.IsFalse(info.TieneDeudaVencida, "Un apunte viejo de la empresa 4 no es deuda del cliente");
+        }
+
+        [TestMethod]
+        public void ObtenerInfoDeuda_FacturaVencidaEnLaEmpresa3_CuentaComoLaDeLa1()
+        {
+            PlazosPagoController controlador = Controlador815(RegistroConPendientes(), EnEmpresa(FacturaVencida("GB2601741", 510.15M, 10), "3"));
+
+            InfoDeudaClienteDTO info = controlador.ObtenerInfoDeuda(CLIENTE_815);
+
+            Assert.IsTrue(info.TieneDeudaVencida);
+            Assert.AreEqual(510.15M, info.ImporteDeudaVencida);
+        }
+
+        [TestMethod]
+        public void ObtenerInfoDeuda_ImpagadoEnLaEmpresa4NoCuenta_YEnLa3Si()
+        {
+            ExtractoCliente impagado4 = EnEmpresa(FacturaVencida("NV1900002", 50M, 900), "4");
+            impagado4.TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO;
+            ExtractoCliente impagado3 = EnEmpresa(FacturaVencida("GB2601742", 30M, 10), "3");
+            impagado3.TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO;
+
+            InfoDeudaClienteDTO solo4 = Controlador815(RegistroConPendientes(), impagado4).ObtenerInfoDeuda(CLIENTE_815);
+            InfoDeudaClienteDTO con3 = Controlador815(RegistroConPendientes(), impagado4, impagado3).ObtenerInfoDeuda(CLIENTE_815);
+
+            Assert.IsFalse(solo4.TieneImpagados);
+            Assert.IsTrue(con3.TieneImpagados);
+            Assert.AreEqual(30M, con3.ImporteImpagados, "Solo el de la 3");
+        }
+
+        [TestMethod]
+        public async Task GetPlazosPago_FacturaVencidaEnLaEmpresa4_OfreceTodosLosPlazos_YEnLa3SoloContado()
+        {
+            List<string> con4 = await PlazosOfrecidos(Controlador815(RegistroConPendientes(), EnEmpresa(FacturaVencida("NV1900001", 14.40M, 900), "4")));
+            List<string> con3 = await PlazosOfrecidos(Controlador815(RegistroConPendientes(), EnEmpresa(FacturaVencida("GB2601741", 100M, 10), "3")));
+
+            CollectionAssert.Contains(con4, "30D", "Lo de la empresa 4 no deja al cliente a contado");
+            CollectionAssert.AreEquivalent(SOLO_CONTADO_Y_PREPAGO, con3);
         }
 
         private static DbSet<T> FakeDbSet<T>(List<T> datos) where T : class

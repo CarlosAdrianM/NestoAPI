@@ -120,6 +120,38 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             StringAssert.Contains(motivos[0], "2 apuntes");
         }
 
+        // Carlos 11/12/26: lo pendiente en la 3 (la espejo) impide anular como lo de la 1, y el mensaje dice en qué empresa; lo de la 4, no.
+
+        private static ExtractoCliente ApunteEn(string empresa, decimal pendiente)
+        {
+            ExtractoCliente apunte = Apunte(pendiente);
+            apunte.Empresa = empresa;
+            return apunte;
+        }
+
+        [TestMethod]
+        public async Task ConDeudaSoloEnLaEmpresa4_SePuedeAnular()
+        {
+            Extracto(ApunteEn("4", 14.40m));
+
+            List<string> motivos = await GuardiaAnulacionCliente.MotivosParaNoAnular(db, EMPRESA, CLIENTE);
+
+            Assert.AreEqual(0, motivos.Count);
+        }
+
+        [TestMethod]
+        public async Task ConDeudaEnLaEmpresa3_NoSePuedeAnular_YDiceLaEmpresa()
+        {
+            Extracto(Apunte(10m), ApunteEn("3", 25.50m), ApunteEn("4", 14.40m));
+
+            List<string> motivos = await GuardiaAnulacionCliente.MotivosParaNoAnular(db, EMPRESA, CLIENTE);
+
+            Assert.AreEqual(1, motivos.Count);
+            StringAssert.Contains(motivos[0], "10,00 € en la empresa 1 (1 apunte)");
+            StringAssert.Contains(motivos[0], "25,50 € en la empresa 3 (1 apunte)");
+            Assert.IsFalse(motivos[0].Contains("empresa 4"));
+        }
+
         [TestMethod]
         public async Task ConPendientesYDeuda_LosDosMotivosDeUnaVez()
         {

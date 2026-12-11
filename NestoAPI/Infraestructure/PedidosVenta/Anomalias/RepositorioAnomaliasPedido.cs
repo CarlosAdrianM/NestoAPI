@@ -129,12 +129,13 @@ SELECT RTRIM(p.Número), p.PVP, RTRIM(p.Grupo), RTRIM(p.SubGrupo)
 FROM Productos p WITH (NOLOCK)
 WHERE p.Empresa = @empresa AND p.Número IN ({0})";
 
+        // Carlos 11/12/26: la deuda del cliente en las empresas 1 y 3 (EmpresasDeLaDeuda), aunque el pedido sea de la 3; otras (la 4) no cuentan.
         internal const string SQL_DEUDA = @"
 SELECT ISNULL(SUM(e.ImportePdte), 0),
        ISNULL(SUM(CASE WHEN e.FechaVto < @hoy THEN e.ImportePdte ELSE 0 END), 0),
        DATEDIFF(day, MIN(CASE WHEN e.FechaVto < @hoy AND e.ImportePdte > 0 THEN e.FechaVto END), @hoy)
 FROM ExtractoCliente e WITH (NOLOCK)
-WHERE e.Empresa = @empresa AND e.Número = @cliente AND e.ImportePdte <> 0";
+WHERE e.Empresa IN (" + ExtractosCliente.EmpresasDeLaDeuda.SQL_LISTA + @") AND e.Número = @cliente AND e.ImportePdte <> 0";
 
         internal const string SQL_FORMA_PAGO_FICHA = @"
 SELECT TOP 1 RTRIM(c.FormaPago) FROM CondPagoClientes c WITH (NOLOCK)

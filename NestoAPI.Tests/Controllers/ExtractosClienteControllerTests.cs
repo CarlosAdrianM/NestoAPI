@@ -241,6 +241,27 @@ namespace NestoAPI.Tests.Controllers
             Assert.IsFalse(leido);
         }
 
+        // ----- Carlos 11/12/26: la cartera pendiente, solo de las empresas 1 y 3 (EmpresasDeLaDeuda) -----
+
+        [TestMethod]
+        public void GetExtractosCliente_Pendiente_SoloDeLasEmpresas1Y3_LoDeLa4NoSale()
+        {
+            ExtractoCliente de1 = Crear("1", "31517", "2", new DateTime(2026, 11, 3));
+            de1.Nº_Orden = 1;
+            de1.ImportePdte = 10m;
+            ExtractoCliente de3 = Crear("3", "31517", "2", new DateTime(2026, 11, 4));
+            de3.Nº_Orden = 3;
+            de3.ImportePdte = 20m;
+            ExtractoCliente de4 = Crear("4", "31517", "2", new DateTime(2019, 5, 6));
+            de4.Nº_Orden = 4;
+            de4.ImportePdte = 14.40m;
+            ConfigurarFakeDbSet(fakeExtractos, new List<ExtractoCliente> { de1, de3, de4 }.AsQueryable());
+
+            List<ExtractoClienteDTO> resultado = controller.GetExtractosCliente("31517").ToList();
+
+            CollectionAssert.AreEquivalent(new[] { 1, 3 }, resultado.Select(e => e.id).ToList(), "La 3 sale como la 1; la 4, no");
+        }
+
         // ----- DeudaVencida (Nesto#340, 1C.8 slice 2) -----
 
         [TestMethod]
