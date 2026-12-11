@@ -195,10 +195,10 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         public void Situacion_LaBajaDeEncuestasCuentaComoBaja()
         {
             var ctx = new ContextoClientesEncuesta();
-            ctx.Bajas.Agregar("15191", null, ParametrosEnvioEncuestas.TIPO_BAJA);
+            ctx.Bajas.Agregar("40483", null, ParametrosEnvioEncuestas.TIPO_BAJA);
             ctx.Bajas.Agregar("20000", null, "Facturas");
 
-            Assert.IsTrue(ReglaCanalEncuesta.Situacion(ctx, "15191", AHORA).DeBaja);
+            Assert.IsTrue(ReglaCanalEncuesta.Situacion(ctx, "40483", AHORA).DeBaja);
             Assert.IsFalse(ReglaCanalEncuesta.Situacion(ctx, "20000", AHORA).DeBaja, "La baja de otro tipo no frena las encuestas");
         }
 
@@ -269,10 +269,10 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             A.CallTo(() => repo.ExistenTablas()).Returns(true);
             A.CallTo(() => repo.Registrar(A<EnvioEncuestaGuardado>._)).Returns(99);
             A.CallTo(() => repo.VendedoresFicha(A<string>._, A<IReadOnlyCollection<string>>._))
-                .Returns(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "15191|0", "NV" } });
+                .Returns(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "40483|0", "NV" } });
             ctx = new ContextoClientesEncuesta();
-            ctx.CorreoPorContacto["15191|0"] = "cliente@ejemplo.es";
-            ctx.CorreoPorCliente["15191"] = "cliente@ejemplo.es";
+            ctx.CorreoPorContacto["40483|0"] = "cliente@ejemplo.es";
+            ctx.CorreoPorCliente["40483"] = "cliente@ejemplo.es";
             A.CallTo(() => lector.LeerContexto(A<string>._, A<IReadOnlyCollection<string>>._)).Returns(ctx);
             return new ServicioEnvioEncuestas(() => repo, () => lector, parametros, correo, this.push, () => AHORA, () => SECRETO, _ => { });
         }
@@ -287,7 +287,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             return c;
         }
 
-        private static EncuestaPendienteEnvio Pendiente(string cliente = "15191", int id = 5) => new EncuestaPendienteEnvio
+        private static EncuestaPendienteEnvio Pendiente(string cliente = "40483", int id = 5) => new EncuestaPendienteEnvio
         {
             Id = id,
             Candidata = new CandidataEncuesta
@@ -350,8 +350,8 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         {
             ServicioEnvioEncuestas s = Envio("1");
             A.CallTo(() => repo.LeerPendientes(A<string>._, A<DateTime>._, A<DateTime>._, A<int>._))
-                .Returns(new List<EncuestaPendienteEnvio> { Pendiente("15191", 1), Pendiente("20000", 2), Pendiente("30000", 3), Pendiente("40000", 4) });
-            ctx.Bajas.Agregar("15191", null, null);                                   // baja de todo
+                .Returns(new List<EncuestaPendienteEnvio> { Pendiente("40483", 1), Pendiente("20000", 2), Pendiente("30000", 3), Pendiente("40000", 4) });
+            ctx.Bajas.Agregar("40483", null, null);                                   // baja de todo
             ctx.ImpagoPendienteDesde["20000"] = AHORA.Date.AddDays(-10);              // impago
             ctx.CorreoPorCliente["30000"] = "baja@ejemplo.es";
             ctx.Bajas.Agregar(null, "baja@ejemplo.es", ParametrosEnvioEncuestas.TIPO_BAJA); // baja de encuestas de esa dirección
@@ -398,7 +398,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         {
             ServicioEnvioEncuestas s = Envio("1");
             A.CallTo(() => repo.LeerPendientes(A<string>._, A<DateTime>._, A<DateTime>._, A<int>._)).Returns(new List<EncuestaPendienteEnvio> { Pendiente() });
-            _ = ctx.ClientesConApp.Add("15191");
+            _ = ctx.ClientesConApp.Add("40483");
 
             _ = await s.EnviarPendientes("1");
 
@@ -407,13 +407,13 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
 
             ServicioEnvioEncuestas conPush = Envio("1", "1");
             A.CallTo(() => repo.LeerPendientes(A<string>._, A<DateTime>._, A<DateTime>._, A<int>._)).Returns(new List<EncuestaPendienteEnvio> { Pendiente() });
-            _ = ctx.ClientesConApp.Add("15191");
-            A.CallTo(() => this.push.EnviarACliente("1", "15191", A<NotificacionPushDTO>._)).Returns(1);
+            _ = ctx.ClientesConApp.Add("40483");
+            A.CallTo(() => this.push.EnviarACliente("1", "40483", A<NotificacionPushDTO>._)).Returns(1);
 
             ResultadoEnvioEncuestasDTO r = await conPush.EnviarPendientes("1");
 
             Assert.AreEqual(1, r.Enviadas);
-            A.CallTo(() => this.push.EnviarACliente("1", "15191", A<NotificacionPushDTO>.That.Matches(n => n.Tipo == "Encuesta"))).MustHaveHappenedOnceExactly();
+            A.CallTo(() => this.push.EnviarACliente("1", "40483", A<NotificacionPushDTO>.That.Matches(n => n.Tipo == "Encuesta"))).MustHaveHappenedOnceExactly();
             A.CallTo(() => repo.Registrar(A<EnvioEncuestaGuardado>.That.Matches(e => e.Canal == CanalesEncuesta.PUSH && e.Destino == null))).MustHaveHappenedOnceExactly();
             Assert.AreEqual(0, correos.Count);
         }
@@ -522,8 +522,8 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             {
                 _ = t.Columns.Add(c, c == "EnviadaEl" || c == "RespondidaEl" ? typeof(DateTime) : c == "Dudosa" ? typeof(bool) : c == "EnvioId" || c == "Pedido" || c == "Nota" ? typeof(int) : typeof(string));
             }
-            _ = t.Rows.Add(1, "15191", "0", "PreparacionEntrega", "EntregaPedido", 930001, "NV", "Nesto", "Correo", AHORA, DBNull.Value, 4, "Bien", AHORA, false);
-            _ = t.Rows.Add(2, "15191", "0", "PreparacionEntrega", "EntregaPedido", DBNull.Value, "NV", DBNull.Value, "Correo", AHORA, DBNull.Value, DBNull.Value, DBNull.Value, DBNull.Value, DBNull.Value);
+            _ = t.Rows.Add(1, "40483", "0", "PreparacionEntrega", "EntregaPedido", 930001, "NV", "Nesto", "Correo", AHORA, DBNull.Value, 4, "Bien", AHORA, false);
+            _ = t.Rows.Add(2, "40483", "0", "PreparacionEntrega", "EntregaPedido", DBNull.Value, "NV", DBNull.Value, "Correo", AHORA, DBNull.Value, DBNull.Value, DBNull.Value, DBNull.Value, DBNull.Value);
 
             List<FilaResultadoEncuesta> filas = RepositorioEnvioEncuestasSql.LeerResultados(t.CreateDataReader());
 
@@ -546,7 +546,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             enlacePublico = EnlaceEncuesta.Crear(SECRETO, out string huella);
             envioPublico = new EnvioEncuestaGuardado
             {
-                Id = 42, Empresa = "1", Cliente = "15191", Huella = huella, Pregunta = "¿Qué le parecieron la preparación y la entrega de su pedido 930001?",
+                Id = 42, Empresa = "1", Cliente = "40483", Huella = huella, Pregunta = "¿Qué le parecieron la preparación y la entrega de su pedido 930001?",
                 EnviadaEl = AHORA.AddDays(-1), Caduca = AHORA.AddDays(29)
             };
             A.CallTo(() => repoPublico.LeerEnvio(A<string>._)).Returns(null);
@@ -656,7 +656,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             ServicioRespuestaEncuestas s = Publico();
 
             StringAssert.Contains(s.DarDeBaja(enlacePublico, "1.2.3.4").Html, "No le enviaremos más encuestas");
-            A.CallTo(() => repoPublico.DarDeBaja("1", "15191", A<string>._, ServicioRespuestaEncuestas.USUARIO_BAJA)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repoPublico.DarDeBaja("1", "40483", A<string>._, ServicioRespuestaEncuestas.USUARIO_BAJA)).MustHaveHappenedOnceExactly();
 
             envioPublico.Ensayo = true;
             _ = s.DarDeBaja(enlacePublico, "1.2.3.4");

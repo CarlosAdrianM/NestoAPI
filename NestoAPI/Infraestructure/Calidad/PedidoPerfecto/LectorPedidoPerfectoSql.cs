@@ -57,7 +57,8 @@ SELECT CAST(CASE WHEN OBJECT_ID('dbo.EnviosAgenciaReenvios', 'U') IS NULL THEN 0
        CAST(CASE WHEN OBJECT_ID('dbo.CalidadEventos', 'U') IS NULL THEN 0 ELSE 1 END AS bit) AS Eventos,
        CAST(CASE WHEN OBJECT_ID('dbo.EnviosAgenciaPruebasEntrega', 'U') IS NULL THEN 0 ELSE 1 END AS bit) AS PruebasEntrega";
 
-        /// <summary>El universo del mes en #p (y sus facturas en #f). Ver docs/claude/calidad-kpi.md, «Universo».</summary>
+        /// <summary>El universo del mes en #p (y sus facturas en #f). Ver docs/claude/calidad-kpi.md, «Universo». Sin los clientes fuera de la
+        /// calidad (<see cref="ReglaClientesFueraDeCalidad"/>, El Edén; Carlos 11/12/26).</summary>
         internal const string SQL_UNIVERSO = @"
 SET NOCOUNT ON;
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
@@ -68,6 +69,7 @@ SELECT c.Empresa, c.[Número] AS Pedido, CAST(CAST(c.Fecha AS date) AS datetime)
 INTO #p
 FROM CabPedidoVta c WITH (NOLOCK)
 WHERE c.Empresa = @empresa AND c.Fecha >= @desde AND c.Fecha < @hasta
+  AND c.[Nº Cliente] NOT IN (" + ReglaClientesFueraDeCalidad.SQL_LISTA + @")
   AND NULLIF(RTRIM(c.TipoRectificativa), '') IS NULL
   AND c.PedidoOrigen IS NULL
   AND c.NotaEntrega = 0

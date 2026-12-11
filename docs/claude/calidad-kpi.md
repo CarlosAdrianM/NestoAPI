@@ -11,6 +11,29 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Pedido perfecto = «lo meto, tenemos stock de todo, lo servimos al día siguiente, se cobra al contado y no hay ningún problema». Todo lo que se
   salga es un MOTIVO (puede haber varios). Los pedidos que no pasan la validación no llegan a ser pedido: no entran.
 
+### El Edén fuera del KPI y de la calidad (Carlos 11/12/26)
+
+Los pedidos de El Edén (cliente 15191, `Constantes.ClientesEspeciales.EL_EDEN`) no son de un cliente de verdad y no cuentan para nada de
+calidad. UNA regla: `Infraestructure/Calidad/ReglaClientesFueraDeCalidad.cs` (`Excluido(cliente)` para C#, `SQL_LISTA` para «NOT IN (…)»;
+para añadir otro cliente, solo ahí). Sin consultas nuevas. Dónde se aplica:
+- **Pedido perfecto** (y con él el **tablero** —EntregasIncompletas, BultosDeMenosReparto y los demás KPI que salen de los pedidos— y el
+  **correo semanal**): `LectorPedidoPerfectoSql.SQL_UNIVERSO` filtra `c.[Nº Cliente] NOT IN ('15191')` al crear #p, así que tampoco entran
+  sus facturas (#f), rectificativas, envíos, reclamaciones, fotos ni eventos (todo cuelga de #p). Y `ServicioPedidoPerfecto.CalcularSinCache`
+  aplica el mismo predicado por si otro lector lo trajera.
+- **Indicadores de Almacén** (`ReglaCalidadAlmacen.Evaluar`, en C#, sin tocar `LectorCalidadAlmacenSql`): fuera sus líneas; y fuera la parada
+  (picking + producto) cuyas líneas son TODAS de El Edén (su falta, su descuadre). Si el producto lo llevaba además otro pedido en ese
+  picking, la parada cuenta, solo con las líneas del otro. Las reclamaciones de envío se casan con esas líneas, así que tampoco cuentan.
+- **Encuestas**: `GobernadorEncuestas.DecidirDia` (el único camino de la simulación, la sombra y el envío) no lo toma como candidata; y
+  `ServicioEnvioEncuestas` descarta las pendientes de El Edén que ya estuvieran apuntadas en la sombra.
+- **Sin tocar, y por qué**: `FuentesCandidatosEncuesta` (las consultas de candidatas: el gobernador ya lo quita, sin cambiar SQL);
+  `LectorCalidadAlmacenSql` (SQL_UNIVERSO, SQL_SIN_LECTURAS —pickings en papel, por número de picking, sin cliente— y las lecturas de
+  Ariadna, que no llevan cliente); `dbo.CalidadEventos` de Almacén por usuario (EtiquetaConPackingIncompleto, LecturaDeMas: van por persona,
+  no por cliente) y `MedicionLecturasDeMasSql`; los KPI del tablero que no son de pedidos (pérdida desconocida, diferencias de reposición,
+  códigos de barras). Tampoco se apunta menos en `RegistroCalidad` (las señales se siguen guardando; se ignoran al leer los pedidos).
+- Club, campañas y listas de vendedores, sin tocar.
+- Tests: `ClientesFueraDeCalidadTests` (regla, SQL del universo, servicio del pedido perfecto, parada de Almacén solo de El Edén y
+  compartida, encuestas). Los tests de envío de encuestas y del lector de Almacén usaban 15191 como cliente de ejemplo: ahora 40483.
+
 ### Pedido perfecto, corte 1 (NestoAPI#914, 26/11/26)
 - `GET api/Calidad/PedidoPerfecto/Resumen?empresa=1&desde=&hasta=` → {Empresa, Desde, Hasta, Pedidos, Perfectos, PorcentajePerfectos,
   PerfectosSinContarInformativos, PorcentajePerfectosSinContarInformativos, Motivos[{Motivo, Texto, EsError, Evaluado, EvaluadoDesde, PedidosEvaluados,

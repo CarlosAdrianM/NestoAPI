@@ -274,6 +274,7 @@
     <Compile Include="Controllers\CalidadResumenSemanalControllerTests.cs" />
     <Compile Include="Infrastructure\Calidad\FuentesCandidatosEncuestaTests.cs" />
     <Compile Include="Infrastructure\Calidad\GobernadorEncuestasTests.cs" />
+    <Compile Include="Infrastructure\Calidad\ClientesFueraDeCalidadTests.cs" />
     <Compile Include="Infrastructure\Calidad\KpisCodigosBarrasTests.cs" />
     <Compile Include="Infrastructure\Calidad\KpisTableroTests.cs" />
     <Compile Include="Infrastructure\Calidad\LectorCalidadAlmacenSqlTests.cs" />

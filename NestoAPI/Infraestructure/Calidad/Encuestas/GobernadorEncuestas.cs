@@ -172,6 +172,7 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             var decisiones = new List<DecisionEncuestaCliente>();
             foreach (IGrouping<string, CandidataEncuesta> cliente in (candidatas ?? Enumerable.Empty<CandidataEncuesta>())
                 .Where(c => c != null && !string.IsNullOrWhiteSpace(c.Cliente))
+                .Where(c => !ReglaClientesFueraDeCalidad.Excluido(c.Cliente)) // El Edén no es candidata (Carlos 11/12/26)
                 .GroupBy(c => c.Cliente.Trim(), StringComparer.OrdinalIgnoreCase)
                 .OrderBy(g => g.Key, StringComparer.Ordinal))
             {

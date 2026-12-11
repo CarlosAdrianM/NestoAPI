@@ -42,7 +42,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             DataTable lineas = Tabla("Lineas", ("Picking", typeof(int)), ("Pedido", typeof(int)), ("Linea", typeof(int)), ("Producto", typeof(string)),
                 ("Cantidad", typeof(int)), ("Estado", typeof(short)), ("Factura", typeof(string)), ("Almacen", typeof(string)), ("Cliente", typeof(string)),
                 ("Contacto", typeof(string)), ("Rectificadas", typeof(decimal)));
-            _ = lineas.Rows.Add(100, 931000, 5551, "17404", 2, (short)4, "NV26/12345", "ALG", "15191", "0", 1m);
+            _ = lineas.Rows.Add(100, 931000, 5551, "17404", 2, (short)4, "NV26/12345", "ALG", "40483", "0", 1m);
             ds.Tables.Add(lineas);
 
             if (noCasadas)

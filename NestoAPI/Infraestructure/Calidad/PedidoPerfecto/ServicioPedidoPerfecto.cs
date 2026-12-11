@@ -205,7 +205,9 @@ namespace NestoAPI.Infraestructure.Calidad.PedidoPerfecto
                 CalculadoEl = ahora(),
                 Contexto = contexto,
                 TablasQueFaltan = lectura.TablasQueFaltan ?? new List<string>(),
+                // Carlos 11/12/26: El Edén no cuenta (la consulta ya no lo trae; esto es la misma regla por si el lector es otro)
                 Pedidos = (lectura.Pedidos ?? new List<HechosPedidoPerfecto>())
+                    .Where(h => !ReglaClientesFueraDeCalidad.Excluido(h.Cliente))
                     .Select(h => new KeyValuePair<HechosPedidoPerfecto, EvaluacionPedidoPerfecto>(h, ReglaPedidoPerfecto.Evaluar(h, contexto)))
                     .ToList()
             };

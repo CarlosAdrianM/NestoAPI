@@ -285,7 +285,9 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
                 {
                     return resultado;
                 }
-                List<EncuestaPendienteEnvio> pendientes = repo.LeerPendientes(empresa, hoy.AddDays(-ParametrosEnvioEncuestas.DIAS_PENDIENTE), hoy, restantes);
+                // Carlos 11/12/26: una de El Edén apuntada en la sombra antes de excluirlo no se manda (ReglaClientesFueraDeCalidad)
+                List<EncuestaPendienteEnvio> pendientes = repo.LeerPendientes(empresa, hoy.AddDays(-ParametrosEnvioEncuestas.DIAS_PENDIENTE), hoy, restantes)
+                    .Where(p => !ReglaClientesFueraDeCalidad.Excluido(p.Candidata?.Cliente)).ToList();
                 resultado.Pendientes = pendientes.Count;
                 if (pendientes.Count == 0)
                 {

@@ -410,9 +410,18 @@ namespace NestoAPI.Infraestructure.Calidad.Almacen
                 evaluacion.Pickings[p.Picking] = p;
             }
 
+            // Carlos 11/12/26: El Edén no cuenta (ReglaClientesFueraDeCalidad). Sus líneas fuera; y una parada (picking + producto) cuyas
+            // líneas son TODAS de El Edén, también (si el producto lo llevaba además otro pedido, la parada cuenta solo con las de ese).
+            List<LineaPedidoCalidadAlmacen> todasLasLineas = (lectura.Lineas ?? new List<LineaPedidoCalidadAlmacen>())
+                .Where(l => evaluacion.Pickings.ContainsKey(l.Picking) && l.Cantidad > 0).ToList();
+            var paradasSoloFueraDeCalidad = new HashSet<string>(todasLasLineas
+                .GroupBy(l => ClaveParada(l.Picking, l.Producto))
+                .Where(g => g.All(l => ReglaClientesFueraDeCalidad.Excluido(l.Cliente)))
+                .Select(g => g.Key));
+
             // Líneas: producto de un pedido en un picking
-            List<LineaPreparadaAlmacen> lineas = (lectura.Lineas ?? new List<LineaPedidoCalidadAlmacen>())
-                .Where(l => evaluacion.Pickings.ContainsKey(l.Picking) && l.Cantidad > 0)
+            List<LineaPreparadaAlmacen> lineas = todasLasLineas
+                .Where(l => !ReglaClientesFueraDeCalidad.Excluido(l.Cliente))
                 .GroupBy(l => Tuple.Create(l.Picking, l.Pedido, ClaveProducto(l.Producto)))
                 .Select(g => Linea(g.ToList(), evaluacion.Pickings[g.Key.Item1]))
                 .ToList();
@@ -435,7 +444,8 @@ namespace NestoAPI.Infraestructure.Calidad.Almacen
             // Paradas: de las lecturas del recorrido (también las dadas enteras por falta, que ya no tienen línea en el picking)
             foreach (IGrouping<string, LecturaPickingCalidadAlmacen> g in (lectura.LecturasPicking ?? new List<LecturaPickingCalidadAlmacen>())
                 .Where(l => evaluacion.Pickings.ContainsKey(l.Picking))
-                .GroupBy(l => ClaveParada(l.Picking, l.Producto)))
+                .GroupBy(l => ClaveParada(l.Picking, l.Producto))
+                .Where(g => !paradasSoloFueraDeCalidad.Contains(g.Key)))
             {
                 List<LecturaPickingCalidadAlmacen> porUsuario = PorUsuario(g);
                 string preparador = Preparador(g);
