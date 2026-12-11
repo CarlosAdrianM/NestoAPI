@@ -1,4 +1,5 @@
-using NestoAPI.Infraestructure;
+﻿using NestoAPI.Infraestructure;
+using NestoAPI.Infrastructure;
 using NestoAPI.Infraestructure.PedidosCompra;
 using NestoAPI.Models;
 using System;
@@ -31,8 +32,29 @@ namespace NestoAPI.Controllers
             this.crearServicio = crearServicio ?? throw new ArgumentNullException(nameof(crearServicio));
         }
 
-        /// <summary>Hoy crear el albarán de compra no tiene más permiso que estar identificado (CrearAlbaranYFactura y la recepción de Ariadna).</summary>
-        internal static bool PuedeCrear(System.Security.Principal.IPrincipal usuario) => usuario?.Identity?.IsAuthenticated == true;
+        public const string MENSAJE_SIN_PERMISO = "El albarán de un pedido de compra solo lo pueden crear Compras, Administración y Dirección.";
+
+        /// <summary>Estar identificado (si no, 401).</summary>
+        internal static bool EstaIdentificado(System.Security.Principal.IPrincipal usuario) => usuario?.Identity?.IsAuthenticated == true;
+
+        /// <summary>
+        /// Carlos 11/12/26: crear el albarán (ensayo y real) solo Compras, Administración, Dirección e Informática. Los demás, 403 con
+        /// <see cref="MENSAJE_SIN_PERMISO"/>. La recepción de Ariadna y CrearAlbaranYFactura no cambian.
+        /// </summary>
+        internal static bool PuedeCrear(System.Security.Principal.IPrincipal usuario) =>
+            EstaIdentificado(usuario)
+            && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.COMPRAS)
+                || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.ADMINISTRACION)
+                || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
+                || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
+
+        // GET api/PedidosCompra/Albaran/PuedeCrear
+        /// <summary>Para que Nesto oculte o deshabilite el botón «Crear albarán»: true si quien llama puede crearlo.</summary>
+        [HttpGet]
+        [Authorize]
+        [Route("api/PedidosCompra/Albaran/PuedeCrear")]
+        [ResponseType(typeof(bool))]
+        public IHttpActionResult GetPuedeCrear() => Ok(PuedeCrear(User));
 
         // POST api/PedidosCompra/1/221022/Albaran   { "Ensayo": true, "Lineas": [123, 124], "Fecha": "2026-12-11", "NumeroDocumentoProv": "A-77" }
         /// <summary>
@@ -47,9 +69,13 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(ResultadoAlbaranCompraDTO))]
         public async Task<IHttpActionResult> PostAlbaran(string empresa, int pedido, [FromBody] PeticionAlbaranCompraDTO peticion)
         {
-            if (!PuedeCrear(User))
+            if (!EstaIdentificado(User))
             {
                 return Content(HttpStatusCode.Unauthorized, MENSAJE_SIN_SESION);
+            }
+            if (!PuedeCrear(User))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO);
             }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, UsuarioAuditoriaHelper.DESCONOCIDO);
             if (crearServicio != null)

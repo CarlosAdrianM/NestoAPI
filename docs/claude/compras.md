@@ -737,8 +737,8 @@ negativo» sin decir qué producto ni cuánto faltaba. No había endpoint equiva
 `prdCrearAlbaránCmp` por **su único punto de llamada**, `PedidosCompraService.CrearAlbaran` (el de CrearAlbaranYFactura y el de «Terminar
 recepción» de Ariadna), que gana un parámetro opcional `empresa` (null = la 1, como siempre).
 
-**`POST api/PedidosCompra/{empresa}/{pedido}/Albaran`** (`PedidosCompraAlbaranController`, `[Authorize]`; hoy crear el albarán de compra
-no tiene más permiso que estar identificado). Cuerpo (todo opcional; sin cuerpo = ensayo de todas las pendientes):
+**`POST api/PedidosCompra/{empresa}/{pedido}/Albaran`** (`PedidosCompraAlbaranController`, `[Authorize]`; desde el 11/12/26 solo Compras,
+Administración, Dirección e Informática: ver «Permisos» abajo). Cuerpo (todo opcional; sin cuerpo = ensayo de todas las pendientes):
 `{ "Ensayo": true, "Lineas": [NºOrden…], "Fecha": "2026-12-11", "NumeroDocumentoProv": "A-77" }`.
 - `Ensayo` = **true por defecto**: lee sin bloquear y no escribe nada.
 - `Lineas` vacío = todas las pendientes. Pendiente = lo que coge el procedimiento: Estado 1, VistoBueno y FechaRecepción ≤ el corte.
@@ -778,3 +778,13 @@ bueno. Red de seguridad: si aun así el procedimiento dice «stock negativo», 4
 enseñar `error.message` y, si hay, `error.details.lineas`.
 
 Sin script SQL. Tests: `AlbaranPedidoCompraTests`.
+
+### Permisos: solo Compras, Administración, Dirección e Informática (11/12/26)
+
+Decisión de Carlos: el POST (ensayo **y** real) solo lo pueden hacer Compras, Administración, Dirección e Informática
+(`PedidosCompraAlbaranController.PuedeCrear`, con `IsInRoleSinDominio`). Sin sesión, 401 como antes; identificado sin esos grupos, **403**
+con el texto «El albarán de un pedido de compra solo lo pueden crear Compras, Administración y Dirección.» y no se lee nada. La recepción de
+Ariadna y `CrearAlbaranYFactura` no cambian.
+
+**`GET api/PedidosCompra/Albaran/PuedeCrear`** (`[Authorize]`) → `true`/`false` para quien llama: Nesto lo pide al abrir el pedido de compra y
+oculta o deshabilita el botón «Crear albarán» si es false. Tests en `AlbaranPedidoCompraTests` (región «Controlador y permisos»).

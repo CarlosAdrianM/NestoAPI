@@ -498,7 +498,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         public async Task Controlador_Identificado_200ConElEnsayo()
         {
             repo.Lineas.Add(Linea(1, "40001", 5));
-            var usuario = new GenericPrincipal(new GenericIdentity(@"NUEVAVISION\Santiago", "Bearer"), new string[0]);
+            var usuario = new GenericPrincipal(new GenericIdentity(@"NUEVAVISION\Santiago", "Bearer"), new[] { @"NUEVAVISION\Compras" });
 
             IHttpActionResult r = await Controlador(usuario).PostAlbaran("1", PEDIDO, null);
 
@@ -506,6 +506,57 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.IsNotNull(ok);
             Assert.IsTrue(ok.Content.Ensayo);
             Assert.AreEqual(1, ok.Content.Lineas.Count);
+        }
+
+        [TestMethod]
+        public async Task Controlador_IdentificadoSinGrupo_403DeUstedYNoLlegaAlServicio()
+        {
+            repo.Lineas.Add(Linea(1, "40001", 5));
+            var usuario = new GenericPrincipal(new GenericIdentity(@"NUEVAVISION\Ana", "Bearer"), new[] { "Vendedores", "Almacén" });
+
+            IHttpActionResult r = await Controlador(usuario).PostAlbaran("1", PEDIDO, new PeticionAlbaranCompraDTO { Ensayo = true });
+
+            var contenido = r as NegotiatedContentResult<string>;
+            Assert.IsNotNull(contenido);
+            Assert.AreEqual(HttpStatusCode.Forbidden, contenido.StatusCode);
+            Assert.AreEqual(PedidosCompraAlbaranController.MENSAJE_SIN_PERMISO, contenido.Content);
+            Assert.AreEqual(0, repo.LecturasBloqueando.Count);
+        }
+
+        [DataTestMethod]
+        [DataRow("Compras", true)]
+        [DataRow(@"NUEVAVISION\Administración", true)]
+        [DataRow("Dirección", true)]
+        [DataRow("Informática", true)]
+        [DataRow("Almacén", false)]
+        [DataRow("Vendedores", false)]
+        [DataRow("Facturación", false)]
+        public void PuedeCrear_SoloComprasAdministracionDireccionEInformatica(string grupo, bool esperado)
+        {
+            var usuario = new GenericPrincipal(new GenericIdentity("Alguien", "Bearer"), new[] { grupo });
+
+            Assert.AreEqual(esperado, PedidosCompraAlbaranController.PuedeCrear(usuario));
+        }
+
+        [TestMethod]
+        public void PuedeCrear_SinSesion_False()
+        {
+            var anonimo = new GenericPrincipal(new GenericIdentity(string.Empty), new[] { "Compras" });
+
+            Assert.IsFalse(PedidosCompraAlbaranController.PuedeCrear(anonimo));
+        }
+
+        [TestMethod]
+        public void GetPuedeCrear_DevuelveElBoolDeQuienLlama()
+        {
+            var compras = new GenericPrincipal(new GenericIdentity("Santiago", "Bearer"), new[] { "Compras" });
+            var vendedora = new GenericPrincipal(new GenericIdentity("Ana", "Bearer"), new[] { "Vendedores" });
+
+            Assert.IsTrue(((OkNegotiatedContentResult<bool>)Controlador(compras).GetPuedeCrear()).Content);
+            Assert.IsFalse(((OkNegotiatedContentResult<bool>)Controlador(vendedora).GetPuedeCrear()).Content);
+            System.Reflection.MethodInfo metodo = typeof(PedidosCompraAlbaranController).GetMethod(nameof(PedidosCompraAlbaranController.GetPuedeCrear));
+            Assert.IsTrue(metodo.GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
+            Assert.AreEqual("api/PedidosCompra/Albaran/PuedeCrear", ((RouteAttribute)metodo.GetCustomAttributes(typeof(RouteAttribute), true).Single()).Template);
         }
 
         [TestMethod]
