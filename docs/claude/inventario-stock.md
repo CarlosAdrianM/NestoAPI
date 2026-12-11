@@ -96,6 +96,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   Meter y sacar, SIEMPRE contra el almacén propio: de vendedor (tipo `Vendedor` = tiene dueño), Almacén (ALG) y Tiendas (su AlmacénPedidoVta REI/ALC,
   `GestorFacturacionTienda.NormalizarTienda`; la tienda va antes que Almacén); PRV y EXT solo Almacén; AMZ Almacén y `TiendaOnline` (ALG); los demás
   solo Almacén. Dirección e Informática consultan (no traspasan si no son de Almacén o Tiendas). Sin dueño todavía = `Otro`.
+  **Cambiado el 11/12/26 (sugerencia 1663, abajo): las tiendas mueven en TODOS los ficticios contra la suya.**
 - `GET api/AlmacenesFicticios` → [{Codigo, Descripcion, Tipo, EsDeVendedor, Vendedores, EsSuyo, PuedeTraspasar, AlmacenContra, MotivoNoPuedeTraspasar,
   PermiteNegativo}]; `GET …/{almacen}/Existencias` → {Almacen, Descripcion, Productos[{Producto, Nombre, Familia, NombreFamilia, Unidades}],
   NumeroProductos, TotalUnidades} (saldo ≠ 0; sin costes ni precios; 403/404). `POST …/Traspasos?ensayo=` {AlmacenFicticio, Sentido Entregar|Recoger,
@@ -112,6 +113,20 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   el ajuste de #634), los huecos y UNA fila en Modificaciones (Tabla `TraspasoAlmacenFicticio`, Nuevo = el resultado + usuario y comentario). Después,
   campana de Nesto (`TraspasoAlmacenFicticio`) a los dueños que no son quien lo hace (nunca rompe). Gemelas NestoApp#292 (consulta) y Nesto#651
   (consulta y pantalla de meter/sacar).
+
+### Las tiendas meten y sacan en cualquier almacén ficticio (sugerencia 1663, 11/12/26)
+- Caso: Paloma (Alcobendas) elegía SDC en «Almacenes ficticios» de Nesto y tenía «Entregar» y «Recoger» apagados, porque la regla dejaba SDC,
+  PRV, EXT y «los demás» solo a Almacén (AMZ, a Almacén y la tienda online). Carlos: «Paloma debería poder enviar o recoger productos entre ALC y
+  un almacén ficticio».
+- Ahora `ReglasAlmacenesFicticios.Decidir`: un miembro de Tiendas con su AlmacénPedidoVta (REI o ALC) mete y saca en CUALQUIER ficticio (de vendedor,
+  PRV, EXT, AMZ, SDC, PAC…), SIEMPRE contra el suyo, y va antes que Almacén (si también es de Almacén o de la tienda online, contra la suya). Almacén,
+  igual que antes: todos contra ALG. La tienda online, solo AMZ contra ALG. Tiendas sin AlmacénPedidoVta: no mueve ninguno (`MENSAJE_SIN_TIENDA`).
+  Los demás (Dirección, Informática, vendedores) solo consultan, con `MotivoSoloConsulta(tipo, almacen)`, que dice quién sí puede («… lo hacen
+  Almacén (contra Algete) y las tiendas (contra la suya); usted solo puede consultarlo», en AMZ también la tienda online). El almacén de
+  incompletos (#902) sigue fuera por el servicio (no sale en la lista y 403 al traspasar), no por la regla.
+- No había razón escrita para dejar fuera a las tiendas de PRV, EXT o AMZ (ni en el código ni en #894: solo la decisión «PRV y EXT solo Almacén»),
+  así que entran todos. El enum `TipoAlmacenFicticio.SoloAlmacen` conserva el nombre porque va tal cual en el `Tipo` del GET.
+- Nesto no cambia: los botones y el texto salen de `PuedeTraspasar`, `AlmacenContra` y `MotivoNoPuedeTraspasar` de la API.
 
 ### Productos incompletos: sacar una pieza sin que sea un inventario (NestoAPI#902, 24/11/26)
 - Caso: el cable 43415 se daba de alta por inventario sacándolo de un Depiblend 40252 nuevo, que seguía contando como disponible. NO son kits (ni la

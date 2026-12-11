@@ -15,16 +15,19 @@ namespace NestoAPI.Infraestructure.AlmacenesFicticios
     // en total. El saldo de un ficticio = SUM(ExtractoProducto.Cantidad) de las empresas 1 y 3 por producto en ese almacén.
     // ------------------------------------------------------------------------------------------------------------------
 
-    /// <summary>Qué clase de almacén ficticio es (decide quién mete y saca en él).</summary>
+    /// <summary>
+    /// Qué clase de almacén ficticio es. Las tiendas mueven en todos contra la suya (sugerencia 1663); el tipo decide quién más.
+    /// El nombre va tal cual en GET api/AlmacenesFicticios (Tipo): no se renombra aunque «SoloAlmacen» ya no sea «solo».
+    /// </summary>
     public enum TipoAlmacenFicticio
     {
         /// <summary>De un vendedor: algún usuario lo tiene en su parámetro «AlmacenFicticio». Mueven Almacén y tiendas.</summary>
         Vendedor,
-        /// <summary>PRV (proveedores) y EXT (a extinguir): solo Almacén.</summary>
+        /// <summary>PRV (proveedores) y EXT (a extinguir): Almacén y tiendas.</summary>
         SoloAlmacen,
-        /// <summary>AMZ: Almacén y la tienda online.</summary>
+        /// <summary>AMZ: Almacén, la tienda online y las tiendas.</summary>
         Amazon,
-        /// <summary>Los demás que no son de nadie (SDC, PAC…): solo consulta, salvo Almacén.</summary>
+        /// <summary>Los demás que no son de nadie (SDC, PAC…): Almacén y tiendas; los demás, solo consulta.</summary>
         Otro
     }
 
@@ -297,10 +300,10 @@ namespace NestoAPI.Infraestructure.AlmacenesFicticios
         }
 
         /// <summary>
-        /// LA REGLA (Carlos 24/11/26). Ver: Dirección, Informática, Almacén y Tiendas, todos; cada vendedor, el suyo; el jefe de equipo,
-        /// los de su equipo; la tienda online, AMZ. Meter y sacar, siempre contra el almacén propio: en los de vendedor, Almacén (ALG) y
-        /// las tiendas (la suya, AlmacénPedidoVta REI o ALC; una tienda va antes que Almacén); PRV y EXT, solo Almacén; AMZ, Almacén y la
-        /// tienda online (ALG); los demás (SDC, PAC…), solo Almacén. Un cliente de la tienda, nada.
+        /// LA REGLA (Carlos 24/11/26; tiendas en todos, sugerencia 1663, 11/12/26). Ver: Dirección, Informática, Almacén y Tiendas, todos;
+        /// cada vendedor, el suyo; el jefe de equipo, los de su equipo; la tienda online, AMZ. Meter y sacar, siempre contra el almacén
+        /// propio: las tiendas, en CUALQUIER ficticio contra la suya (AlmacénPedidoVta REI o ALC; una tienda va antes que Almacén);
+        /// Almacén, en todos contra Algete; la tienda online, AMZ contra Algete. Los demás solo consultan. Un cliente de la tienda, nada.
         /// </summary>
         public static DecisionAlmacenFicticio Decidir(ContextoUsuarioFicticio usuario, string codigo, IEnumerable<DuenoAlmacenFicticio> duenos)
         {
@@ -317,46 +320,20 @@ namespace NestoAPI.Infraestructure.AlmacenesFicticios
                 || (decision.Tipo == TipoAlmacenFicticio.Amazon && usuario.EsTiendaOnline);
 
             string almacen = codigo?.Trim().ToUpperInvariant();
-            switch (decision.Tipo)
+            if (usuario.EsTiendas && !string.IsNullOrWhiteSpace(usuario.AlmacenTienda))
             {
-                case TipoAlmacenFicticio.Vendedor:
-                    if (usuario.EsTiendas && !string.IsNullOrWhiteSpace(usuario.AlmacenTienda))
-                    {
-                        decision.AlmacenPropio = usuario.AlmacenTienda.Trim().ToUpperInvariant();
-                    }
-                    else if (usuario.EsAlmacen)
-                    {
-                        decision.AlmacenPropio = Constantes.Almacenes.ALGETE;
-                    }
-                    else
-                    {
-                        decision.MotivoNoPuedeTraspasar = usuario.EsTiendas
-                            ? GestorFacturacionTienda.MENSAJE_SIN_TIENDA
-                            : "Meter y sacar de un almacén de vendedor lo hacen Almacén (contra Algete) y las tiendas (contra la suya).";
-                    }
-                    break;
-                case TipoAlmacenFicticio.Amazon:
-                    if (usuario.EsAlmacen || usuario.EsTiendaOnline)
-                    {
-                        decision.AlmacenPropio = Constantes.Almacenes.ALGETE;
-                    }
-                    else
-                    {
-                        decision.MotivoNoPuedeTraspasar = $"Meter y sacar de {almacen} lo hacen Almacén y la tienda online (contra Algete).";
-                    }
-                    break;
-                default:
-                    if (usuario.EsAlmacen)
-                    {
-                        decision.AlmacenPropio = Constantes.Almacenes.ALGETE;
-                    }
-                    else
-                    {
-                        decision.MotivoNoPuedeTraspasar = decision.Tipo == TipoAlmacenFicticio.SoloAlmacen
-                            ? $"Meter y sacar de {almacen} solo lo hacen los de Almacén."
-                            : $"Meter y sacar de {almacen} solo lo hacen los de Almacén; los demás solo pueden consultarlo.";
-                    }
-                    break;
+                // Sugerencia 1663: la tienda mete y saca en cualquier ficticio, siempre contra la suya (y antes que Almacén).
+                decision.AlmacenPropio = usuario.AlmacenTienda.Trim().ToUpperInvariant();
+            }
+            else if (usuario.EsAlmacen || (decision.Tipo == TipoAlmacenFicticio.Amazon && usuario.EsTiendaOnline))
+            {
+                decision.AlmacenPropio = Constantes.Almacenes.ALGETE;
+            }
+            else
+            {
+                decision.MotivoNoPuedeTraspasar = usuario.EsTiendas
+                    ? GestorFacturacionTienda.MENSAJE_SIN_TIENDA
+                    : MotivoSoloConsulta(decision.Tipo, almacen);
             }
             decision.PuedeTraspasar = decision.AlmacenPropio != null;
             if (!decision.PuedeVer && decision.PuedeTraspasar)
@@ -364,6 +341,20 @@ namespace NestoAPI.Infraestructure.AlmacenesFicticios
                 decision.PuedeVer = true; // quien mueve, ve
             }
             return decision;
+        }
+
+        /// <summary>Lo que lee quien no puede meter ni sacar (ni de Almacén ni de una tienda): quién sí puede, según el tipo.</summary>
+        public static string MotivoSoloConsulta(TipoAlmacenFicticio tipo, string almacen)
+        {
+            switch (tipo)
+            {
+                case TipoAlmacenFicticio.Vendedor:
+                    return "Meter y sacar de un almacén de vendedor lo hacen Almacén (contra Algete) y las tiendas (contra la suya); usted solo puede consultarlo.";
+                case TipoAlmacenFicticio.Amazon:
+                    return $"Meter y sacar de {almacen} lo hacen Almacén y la tienda online (contra Algete) y las tiendas (contra la suya); usted solo puede consultarlo.";
+                default:
+                    return $"Meter y sacar de {almacen} lo hacen Almacén (contra Algete) y las tiendas (contra la suya); usted solo puede consultarlo.";
+            }
         }
 
         /// <summary>Por qué no vale la petición (400, de usted), o null. No mira la base de datos.</summary>

@@ -129,17 +129,70 @@ namespace NestoAPI.Tests.Infrastructure.AlmacenesFicticios
         }
 
         [TestMethod]
-        public void Decidir_PrvYExtSoloAlmacen_LaTiendaSoloConsulta()
+        public void Decidir_LaTiendaMueveCualquierFicticioContraLaSuya_Sugerencia1663()
         {
-            var reina = new ContextoUsuarioFicticio { EsTiendas = true, AlmacenTienda = "REI" };
-            foreach (string codigo in new[] { "PRV", "EXT" })
+            // Paloma (ALC) con SDC elegido tenía «Entregar» y «Recoger» apagados
+            var alcobendas = new ContextoUsuarioFicticio { EsTiendas = true, AlmacenTienda = "alc " };
+            var esperado = new Dictionary<string, TipoAlmacenFicticio>
             {
-                DecisionAlmacenFicticio d = ReglasAlmacenesFicticios.Decidir(reina, codigo, DUENOS);
-                Assert.AreEqual(TipoAlmacenFicticio.SoloAlmacen, d.Tipo);
-                Assert.IsTrue(d.PuedeVer);
-                Assert.IsFalse(d.PuedeTraspasar);
-                StringAssert.Contains(d.MotivoNoPuedeTraspasar, "solo lo hacen los de Almacén");
+                ["SDC"] = TipoAlmacenFicticio.Otro,
+                ["PRV"] = TipoAlmacenFicticio.SoloAlmacen,
+                ["EXT"] = TipoAlmacenFicticio.SoloAlmacen,
+                ["AMZ"] = TipoAlmacenFicticio.Amazon,
+                ["IF"] = TipoAlmacenFicticio.Vendedor,
+            };
+            foreach (KeyValuePair<string, TipoAlmacenFicticio> par in esperado)
+            {
+                DecisionAlmacenFicticio d = ReglasAlmacenesFicticios.Decidir(alcobendas, par.Key, DUENOS);
+                Assert.AreEqual(par.Value, d.Tipo, par.Key);
+                Assert.IsTrue(d.PuedeVer, par.Key);
+                Assert.IsTrue(d.PuedeTraspasar, par.Key);
+                Assert.AreEqual("ALC", d.AlmacenPropio, par.Key + ": siempre contra la suya, nunca contra Algete");
+                Assert.IsNull(d.MotivoNoPuedeTraspasar, par.Key);
             }
+        }
+
+        [TestMethod]
+        public void Decidir_LaTiendaQueAdemasEsDeAlmacenOTiendaOnline_ContraLaSuya()
+        {
+            foreach (string codigo in new[] { "SDC", "PRV", "AMZ" })
+            {
+                var ambos = new ContextoUsuarioFicticio { EsTiendas = true, EsAlmacen = true, EsTiendaOnline = true, AlmacenTienda = "REI" };
+                Assert.AreEqual("REI", ReglasAlmacenesFicticios.Decidir(ambos, codigo, DUENOS).AlmacenPropio, codigo);
+            }
+        }
+
+        [TestMethod]
+        public void Decidir_LaTiendaSinTiendaAsignada_NoMueveNingunFicticio()
+        {
+            foreach (string codigo in new[] { "SDC", "PRV", "EXT", "AMZ", "IF" })
+            {
+                DecisionAlmacenFicticio d = ReglasAlmacenesFicticios.Decidir(new ContextoUsuarioFicticio { EsTiendas = true }, codigo, DUENOS);
+                Assert.IsTrue(d.PuedeVer, codigo);
+                Assert.IsFalse(d.PuedeTraspasar, codigo);
+                StringAssert.Contains(d.MotivoNoPuedeTraspasar, "AlmacénPedidoVta", codigo);
+            }
+        }
+
+        [TestMethod]
+        public void Decidir_NiAlmacenNiTienda_SoloConsulta_ConElMotivoVerdadero()
+        {
+            var direccion = new ContextoUsuarioFicticio { EsDireccion = true };
+            foreach (string codigo in new[] { "SDC", "PRV", "EXT", "AMZ", "IF" })
+            {
+                DecisionAlmacenFicticio d = ReglasAlmacenesFicticios.Decidir(direccion, codigo, DUENOS);
+                Assert.IsTrue(d.PuedeVer, codigo);
+                Assert.IsFalse(d.PuedeTraspasar, codigo);
+                Assert.IsNull(d.AlmacenPropio, codigo);
+                StringAssert.Contains(d.MotivoNoPuedeTraspasar, "las tiendas (contra la suya)", codigo);
+                StringAssert.Contains(d.MotivoNoPuedeTraspasar, "usted solo puede consultarlo", codigo);
+                Assert.IsFalse(d.MotivoNoPuedeTraspasar.Contains("solo lo hacen los de Almacén"), codigo + ": ya no es verdad");
+            }
+            StringAssert.Contains(ReglasAlmacenesFicticios.Decidir(direccion, "AMZ", DUENOS).MotivoNoPuedeTraspasar, "la tienda online");
+            // un vendedor con su ficticio lo ve, pero no lo mueve
+            DecisionAlmacenFicticio suyo = ReglasAlmacenesFicticios.Decidir(Vendedor("Israel", "IF"), "IF", DUENOS);
+            Assert.IsTrue(suyo.PuedeVer);
+            Assert.IsFalse(suyo.PuedeTraspasar);
         }
 
         [TestMethod]
@@ -152,14 +205,14 @@ namespace NestoAPI.Tests.Infrastructure.AlmacenesFicticios
             Assert.IsTrue(amz.PuedeTraspasar);
             Assert.AreEqual("ALG", amz.AlmacenPropio);
             Assert.IsFalse(ReglasAlmacenesFicticios.Decidir(online, "IF", DUENOS).PuedeVer, "la tienda online solo ve AMZ");
-            Assert.IsFalse(ReglasAlmacenesFicticios.Decidir(new ContextoUsuarioFicticio { EsTiendas = true, AlmacenTienda = "REI" }, "AMZ", DUENOS).PuedeTraspasar);
+            Assert.IsFalse(ReglasAlmacenesFicticios.Decidir(online, "SDC", DUENOS).PuedeTraspasar, "la tienda online solo mueve AMZ");
         }
 
         [TestMethod]
-        public void Decidir_LosQueNoSonDeNadieSonDeConsultaSalvoAlmacen()
+        public void Decidir_LosQueNoSonDeNadieSonDeConsultaSalvoAlmacenYTiendas()
         {
             Assert.AreEqual(TipoAlmacenFicticio.Otro, ReglasAlmacenesFicticios.Tipo("SDC", DUENOS));
-            DecisionAlmacenFicticio d = ReglasAlmacenesFicticios.Decidir(new ContextoUsuarioFicticio { EsTiendas = true, AlmacenTienda = "REI" }, "SDC", DUENOS);
+            DecisionAlmacenFicticio d = ReglasAlmacenesFicticios.Decidir(new ContextoUsuarioFicticio { EsInformatica = true }, "SDC", DUENOS);
             Assert.IsTrue(d.PuedeVer);
             Assert.IsFalse(d.PuedeTraspasar);
         }
@@ -555,13 +608,29 @@ namespace NestoAPI.Tests.Infrastructure.AlmacenesFicticios
         }
 
         [TestMethod]
-        public async Task Traspasar_PrvDesdeLaTienda_403()
+        public async Task Traspasar_PrvDesdeLaTienda_ContraLaSuya_Sugerencia1663()
         {
+            // Antes era 403 («solo Almacén»); desde la sugerencia 1663 la tienda mete y saca en cualquier ficticio contra la suya
             A.CallTo(() => repositorio.LeerParametroPropio("Paloma", "AlmacénPedidoVta")).Returns(Task.FromResult("REI"));
             TraspasoAlmacenFicticioDTO peticion = Peticion();
             peticion.AlmacenFicticio = "PRV";
-            NestoBusinessException ex = await Lanza(() => Servicio().Traspasar(peticion, false, Usuario("Paloma", "Tiendas")));
+
+            ResultadoTraspasoFicticioDTO r = await Servicio().Traspasar(peticion, false, Usuario("Paloma", "Tiendas"));
+
+            Assert.AreEqual("REI", r.AlmacenPropio);
+            A.CallTo(() => transaccion.Contabilizar(81344, A<IReadOnlyList<LineaMovimientoTraspaso>>.That.Matches(l =>
+                l[0].Almacen == "REI" && l[0].Cantidad == -3 && l[1].Almacen == "PRV" && l[1].Cantidad == 3), A<string>._)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repositorio.LeerHuecosLibres(A<string>._, A<IEnumerable<string>>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Traspasar_PrvQuienNoEsNiAlmacenNiTienda_403()
+        {
+            TraspasoAlmacenFicticioDTO peticion = Peticion();
+            peticion.AlmacenFicticio = "PRV";
+            NestoBusinessException ex = await Lanza(() => Servicio().Traspasar(peticion, false, Usuario("Carlos", "Dirección")));
             Assert.AreEqual(HttpStatusCode.Forbidden, ex.StatusCode);
+            StringAssert.Contains(ex.Message, "las tiendas (contra la suya)");
         }
 
         [TestMethod]
