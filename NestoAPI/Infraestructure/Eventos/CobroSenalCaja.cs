@@ -113,6 +113,51 @@ namespace NestoAPI.Infraestructure.Eventos
         internal const string PARAMETRO_DELEGACION = "DelegaciónDefecto";
         internal const string PARAMETRO_FORMA_VENTA = "FormaVentaDefecto";
 
+        /// <summary>
+        /// La caja del cobro: la que manda Cajas y, si no viene, la de los parámetros del usuario (como la ventana de Cajas:
+        /// CajaDefecto en efectivo, CuentaBancoTarjeta con tarjeta o transferencia; diario «_Caja» en Administración y Dirección, el
+        /// del parámetro DiarioCaja en las tiendas). La cuenta tiene que ser de tesorería (57…) y tiene que haber diario. La comparten
+        /// el cobro de la señal y el pago de un efecto liquidado (Carlos 11/12/26).
+        /// </summary>
+        public static CajaCobroSenal CajaDelUsuario(string cuentaPedida, string diarioPedido, string delegacionPedida, string formaVentaPedida,
+            FormaPagoInscripcionEvento forma, string empresa, IPrincipal usuario, Func<string, string, string, string> parametroUsuario = null)
+        {
+            string sinDominio = PermisosEventos.SinDominio(usuario?.Identity?.Name);
+            bool administracion = PermisosEventos.EsDireccion(usuario) || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.ADMINISTRACION);
+            Func<string, string, string, string> parametro = parametroUsuario
+                ?? ((e, u, clave) => u == null ? null : Controllers.ParametrosUsuarioController.LeerParametro(e, u, clave));
+            string Leer(string clave) => LimpiarTexto(parametro(empresa, sinDominio, clave));
+
+            string cuenta = LimpiarTexto(cuentaPedida)
+                ?? Leer(forma == FormaPagoInscripcionEvento.Efectivo ? PARAMETRO_CAJA : PARAMETRO_CUENTA_TARJETA);
+            if (string.IsNullOrEmpty(cuenta) || !cuenta.StartsWith(PREFIJO_TESORERIA, StringComparison.Ordinal))
+            {
+                throw new NestoBusinessException(string.IsNullOrEmpty(cuenta)
+                    ? "No tiene cuenta de caja para cobrar (parámetro CajaDefecto o CuentaBancoTarjeta): pida a Administración que se la ponga."
+                    : $"La cuenta {cuenta} no es de tesorería (57…): elija la caja o el banco del cobro.");
+            }
+            string diario = LimpiarTexto(diarioPedido) ?? (administracion ? DIARIO_CAJA_ADMINISTRACION : Leer(PARAMETRO_DIARIO));
+            if (string.IsNullOrEmpty(diario))
+            {
+                throw new NestoBusinessException("No tiene diario de caja (parámetro DiarioCaja): pida a Administración que se lo ponga para poder cobrar.");
+            }
+            return new CajaCobroSenal
+            {
+                Cuenta = cuenta,
+                Diario = diario,
+                Delegacion = LimpiarTexto(delegacionPedida) ?? Leer(PARAMETRO_DELEGACION),
+                FormaVenta = LimpiarTexto(formaVentaPedida) ?? Leer(PARAMETRO_FORMA_VENTA),
+                // Como en Cajas: «… a Reina» en los apuntes de las tiendas, no en los de Administración
+                AQuien = administracion ? null : sinDominio
+            };
+        }
+
+        private static string LimpiarTexto(string valor)
+        {
+            string limpio = valor?.Trim();
+            return string.IsNullOrEmpty(limpio) ? null : limpio;
+        }
+
         private static readonly CultureInfo es = CultureInfo.GetCultureInfo("es-ES");
 
         /// <summary>EFC/TAR/TRN (Cajas) o Efectivo/Tarjeta/Transferencia. Null con cualquier otra.</summary>
@@ -764,36 +809,8 @@ namespace NestoAPI.Infraestructure.Eventos
         /// CajaDefecto en efectivo, CuentaBancoTarjeta con tarjeta o transferencia; diario «_Caja» en Administración).
         /// </summary>
         private CajaCobroSenal CajaDelUsuario(CobrarSenalCajaDTO peticion, FormaPagoInscripcionEvento forma, string empresa, IPrincipal usuario)
-        {
-            string sinDominio = PermisosEventos.SinDominio(usuario?.Identity?.Name);
-            bool administracion = PermisosEventos.EsDireccion(usuario) || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.ADMINISTRACION);
-            Func<string, string, string, string> parametro = ParametroUsuario
-                ?? ((e, u, clave) => u == null ? null : Controllers.ParametrosUsuarioController.LeerParametro(e, u, clave));
-            string Leer(string clave) => Limpiar(parametro(empresa, sinDominio, clave));
-
-            string cuenta = Limpiar(peticion.CuentaCobro)
-                ?? Leer(forma == FormaPagoInscripcionEvento.Efectivo ? ReglasCobroSenalCaja.PARAMETRO_CAJA : ReglasCobroSenalCaja.PARAMETRO_CUENTA_TARJETA);
-            if (string.IsNullOrEmpty(cuenta) || !cuenta.StartsWith(ReglasCobroSenalCaja.PREFIJO_TESORERIA, StringComparison.Ordinal))
-            {
-                throw new NestoBusinessException(string.IsNullOrEmpty(cuenta)
-                    ? "No tiene cuenta de caja para cobrar (parámetro CajaDefecto o CuentaBancoTarjeta): pida a Administración que se la ponga."
-                    : $"La cuenta {cuenta} no es de tesorería (57…): elija la caja o el banco del cobro.");
-            }
-            string diario = Limpiar(peticion.Diario) ?? (administracion ? ReglasCobroSenalCaja.DIARIO_CAJA_ADMINISTRACION : Leer(ReglasCobroSenalCaja.PARAMETRO_DIARIO));
-            if (string.IsNullOrEmpty(diario))
-            {
-                throw new NestoBusinessException("No tiene diario de caja (parámetro DiarioCaja): pida a Administración que se lo ponga para poder cobrar.");
-            }
-            return new CajaCobroSenal
-            {
-                Cuenta = cuenta,
-                Diario = diario,
-                Delegacion = Limpiar(peticion.Delegacion) ?? Leer(ReglasCobroSenalCaja.PARAMETRO_DELEGACION),
-                FormaVenta = Limpiar(peticion.FormaVenta) ?? Leer(ReglasCobroSenalCaja.PARAMETRO_FORMA_VENTA),
-                // Como en Cajas: «… a Reina» en los apuntes de las tiendas, no en los de Administración
-                AQuien = administracion ? null : sinDominio
-            };
-        }
+            => ReglasCobroSenalCaja.CajaDelUsuario(peticion.CuentaCobro, peticion.Diario, peticion.Delegacion, peticion.FormaVenta, forma, empresa,
+                usuario, ParametroUsuario);
 
         private async Task<ResultadoCobroSenalCajaDTO> ComponerResultadoCobro(EventoInscripcion inscripcion, Evento evento, RegistroCobroSenalCaja registro,
             decimal importe, string forma, string cuenta)

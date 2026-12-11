@@ -1004,3 +1004,35 @@ el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservad
   `FormaPago`, `Remesa`, `FechaGiro`, `Estrategia` («ReciboGirado» | «Defecto»), `YaDevuelto`, `ReservaViva`, `GastosPrevistos` (3,00 en un
   recibo girado sin devolver, 0 en los demás) y `FechaLimiteDevolucion` (solo recibo girado: giro + N laborables).
 - Tests: `EfectosLiquidadosTests` (estrategias, laborables, parámetro, meses, servicio con doble, 503, permisos, la consulta).
+
+### Corte A2: el cobro reservado a un efecto liquidado (11/12/26)
+
+- **POST `api/Cobros/EfectoLiquidado`** (cualquier empleado autenticado, como Cajas). Cuerpo `CobroEfectoLiquidadoDTO`: `Empresa` (opcional:
+  si no viene se busca el Nº Orden en la 1 y luego en la 3), `Cliente` (si viene y no es el del efecto, 400), `Contacto` (no se usa: manda el
+  del efecto), `NumOrdenEfecto`, `Importe`, `FechaCobro` (hoy si no viene), `FormaPago` (EFC/TAR/TRN o Efectivo/Tarjeta/Transferencia;
+  efectivo si no viene), `CuentaCobro`, `Diario`, `Delegacion`, `FormaVenta` (opcionales), `ConceptoAdicional`, `Clave` (Guid,
+  obligatoria), `Confirmar`, `Ensayo` (**true por defecto**).
+- La caja, con LA MISMA regla que el cobro de la señal (`ReglasCobroSenalCaja.CajaDelUsuario`, extraída de `CobroSenalCaja` para
+  compartirla): cuenta de la petición o, si no viene, `CajaDefecto` en efectivo y `CuentaBancoTarjeta` con tarjeta o transferencia; tiene
+  que empezar por 57 (400 «no es de tesorería»). Diario de la petición o, si no viene, `_Caja` en Administración y Dirección y el parámetro
+  `DiarioCaja` en los demás (400 si no tiene). Delegación y forma de venta de la petición, de los parámetros del usuario o, si no, las del
+  efecto. «… a Reina» en los conceptos de las tiendas, como Cajas. OJO: el cobro normal de Cajas (POST api/PreContabilidades) no valida
+  nada de esto en la API (lo hace la ventana); estas son las validaciones que ya tenía la API para cobrar en Cajas (la señal).
+- Apuntes (`ConstructorApuntesEfectoLiquidado`): HABER al cliente, tipo 3, en la empresa del efecto, con SU documento y efecto, sin
+  `Liquidado` (queda pendiente −importe); DEBE a la cuenta de cobro. Conceptos ≤ 50: «Pago recibo NV2619417/1 pdte devol. (+3,00 gtos)»
+  (recibo girado) o «Pago NV2619417/1 ya liquidado (reservado)» (por defecto); el texto largo va a `CobrosReservados.Detalle`.
+- Gastos = cobrado − efecto. 409 (formato de error de siempre, `details.puedeConfirmar`): `EFECTO_NO_LIQUIDADO` (tiene pendiente: cobro
+  normal), `EFECTO_YA_DEVUELTO` (no confirmable: cobrar el impagado), `COBRO_YA_RESERVADO` (ya hay reserva viva; también si otra persona
+  graba a la vez), `COBRO_IMPORTE_NO_CUADRA` (menos que el efecto: no confirmable; más que efecto + gastos previstos: confirmable),
+  `COBRO_REPETIDO` (mismo cliente e importe en 30 minutos con otra clave; confirmable). 404 si no existe el efecto. Un cobro paga UN efecto.
+- De verdad (`Ensayo = false`): `RepositorioEfectosLiquidadosSql.Registrar` en `UnidadDeTrabajo.TodoONadaAsync` con `sp_getapplock` por
+  efecto, clave repetida → devuelve el cobro de antes (`YaEstaba = true`), contabiliza con el núcleo de siempre (CrearLineas +
+  prdContabilizar por empresa y diario), busca el apunte de pago del asiento e inserta la reserva; postcondición: el apunte tiene pendiente
+  −importe y la reserva existe.
+- Respuesta `ResultadoCobroEfectoLiquidadoDTO`: `Ensayo`, `Estrategia`, `Concepto`, `Documento`, `Efecto`, `ImporteEfecto`, `ImporteGastos`,
+  `Lineas[]` (Empresa, TipoCuenta, Cuenta, Contacto, Concepto, Debe, Haber, Documento, Efecto, Diario, FormaPago), `Asiento`,
+  `NumOrdenCobro`, `ReservaId`, `FechaLimiteAviso`, `YaEstaba`, `Mensaje` (de usted).
+- La estrategia por defecto, al grabar de verdad, deja en ELMAH «[Efecto liquidado sin estrategia]» con cliente, documento, efecto, forma
+  de pago y tipo del efecto, importe, forma de cobro y usuario (para ver qué casos hay). No se «adoptan» cobros a cuenta ya hechos.
+- Tests: `EfectosLiquidadosCobroTests` (apuntes que cuadran y conceptos ≤ 50, ensayo, de verdad, tarjeta y diarios de tienda y
+  Administración, cuenta no de tesorería, idempotencia y clave a la vez, cada 409, ELMAH de la de por defecto).

@@ -1181,6 +1181,8 @@
     <Compile Include="Infraestructure\Cobros\EfectosLiquidados\ReglasEfectosLiquidados.cs" />
     <Compile Include="Infraestructure\Cobros\EfectosLiquidados\RepositorioEfectosLiquidados.cs" />
     <Compile Include="Infraestructure\Cobros\EfectosLiquidados\ServicioCobroEfectoLiquidado.cs" />
+    <Compile Include="Infraestructure\Cobros\EfectosLiquidados\RepositorioEfectosLiquidados.Cobro.cs" />
+    <Compile Include="Infraestructure\Cobros\EfectosLiquidados\ServicioCobroEfectoLiquidado.Cobro.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AdelantoFechaEntrega.cs" />
     <Compile Include="Infraestructure\Agencias\ImpresorasAgencia.cs" />
     <Compile Include="Infraestructure\Clientes\ConsultasClientePrincipal.cs" />
