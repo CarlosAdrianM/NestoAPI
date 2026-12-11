@@ -199,6 +199,16 @@ RETURN 1";
         [TestMethod]
         public void CopiaPrincipal_FallaElSegundoGuardado_NoQuedaNiLaCuentaNiLasPersonas() => Escenario(nameof(CopiaPrincipal_FallaElSegundoGuardado_NoQuedaNiLaCuentaNiLasPersonas));
 
+        // Crear y contabilizar un diario con su propio contexto (ServicioExtractoProducto.CrearLineasYContabilizarDiario)
+        [TestMethod]
+        public void ExtractoProducto_Bien_ContabilizaYDevuelveLoDelProcedimiento() => Escenario(nameof(ExtractoProducto_Bien_ContabilizaYDevuelveLoDelProcedimiento));
+
+        [TestMethod]
+        public void ExtractoProducto_FallaElProcedimiento_RelanzaYNoQuedanLasLineas() => Escenario(nameof(ExtractoProducto_FallaElProcedimiento_RelanzaYNoQuedanLasLineas));
+
+        [TestMethod]
+        public void ExtractoProducto_DevuelveCeroSinLanzar_DevuelveCeroYNoQuedanLasLineas() => Escenario(nameof(ExtractoProducto_DevuelveCeroSinLanzar_DevuelveCeroYNoQuedanLasLineas));
+
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
         {
@@ -709,5 +719,48 @@ RETURN 1";
             UnaRegistradaQueEmpieza("[Todo o nada] Copiar los datos del principal al contacto 1 del cliente 42143 deshecho");
         }
 
+        // ---- Crear y contabilizar un diario ----
+
+        private static List<PreExtrProducto> Lineas() => new List<PreExtrProducto>
+        {
+            new PreExtrProducto
+            {
+                Empresa = EMPRESA, Diario = "_ErrRepo", Número = "17404", Fecha = DateTime.Now, Almacén = "ALG", Grupo = "COS", Cantidad = -1,
+                Delegación = "ALG", Forma_Venta = "VAR", Asiento_Automático = true, Estado = 0, NºTraspaso = 7, Texto = "Prueba",
+                Usuario = "NUEVAVISION\\Carlos", Fecha_Modificación = DateTime.Now
+            }
+        };
+
+        private ServicioExtractoProducto ServicioExtracto() => new ServicioExtractoProducto { CrearContexto = Contexto };
+
+        private async Task ExtractoProducto_Bien_ContabilizaYDevuelveLoDelProcedimiento()
+        {
+            int r = await ServicioExtracto().CrearLineasYContabilizarDiario(Lineas()).ConfigureAwait(false);
+
+            Assert.AreEqual(1, r);
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"));
+            Assert.AreEqual(0, registradas.Count);
+        }
+
+        private async Task ExtractoProducto_FallaElProcedimiento_RelanzaYNoQuedanLasLineas()
+        {
+            Fallar("prdExtrProducto");
+
+            Exception ex = await Assert.ThrowsExceptionAsync<Exception>(() => ServicioExtracto().CrearLineasYContabilizarDiario(Lineas())).ConfigureAwait(false);
+
+            StringAssert.Contains(ex.Message, "No se han podido insertar los productos en la tabla ubicaciones");
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"), "Las líneas guardadas antes del procedimiento no se quedan");
+            UnaRegistradaQueEmpieza("[Todo o nada] Crear y contabilizar el diario _ErrRepo deshecho");
+        }
+
+        private async Task ExtractoProducto_DevuelveCeroSinLanzar_DevuelveCeroYNoQuedanLasLineas()
+        {
+            Fallar("prdExtrProducto devuelve 0");
+
+            int r = await ServicioExtracto().CrearLineasYContabilizarDiario(Lineas()).ConfigureAwait(false);
+
+            Assert.AreEqual(0, r, "Como antes: se devuelve lo que devolvió el procedimiento");
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"), "Y se deshace, como antes");
+        }
     }
 }

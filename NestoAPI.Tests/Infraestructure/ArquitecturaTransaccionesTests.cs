@@ -52,7 +52,6 @@ namespace NestoAPI.Tests.Infraestructure
                 "Infraestructure/Eventos/CursosPlantilla.cs",
                 "Infraestructure/Eventos/FacturacionCursoEvento.cs",
                 "Infraestructure/Eventos/ServicioEventos.cs",
-                "Infraestructure/ExtractosProducto/ServicioExtractoProducto.cs",
                 "Infraestructure/Facturas/Agrupacion/PersistenciaMovimientoLineasSql.cs",
                 "Infraestructure/GestorClientes.cs",
                 "Infraestructure/IndicadoresStock/RepositorioIndicadoresStock.cs",

@@ -149,28 +149,52 @@ namespace NestoAPI.Infraestructure.ExtractosProducto
             }
         }
 
+        /// <summary>Incidencia 1629 (capa 2): el contexto de las sobrecargas que abren el suyo. Los tests lo cambian por uno contra LocalDB.</summary>
+        internal Func<NVEntities> CrearContexto { get; set; } = () => new NVEntities();
+
+        /// <summary>El procedimiento no ha contabilizado (devuelve ≤ 0) sin lanzar: se deshace todo y se devuelve lo que devolvió.</summary>
+        private sealed class NoContabilizadoException : Exception
+        {
+            public NoContabilizadoException(int resultado, string diario)
+                : base($"prdExtrProducto no ha contabilizado el diario {diario?.Trim()} (devuelve {resultado}).")
+            {
+                Resultado = resultado;
+            }
+
+            public int Resultado { get; }
+        }
+
+        internal const string SQL_PENDIENTES_DEL_DIARIO = @"
+            SELECT COUNT(*) FROM dbo.PreExtrProducto WHERE Empresa = @p0 AND Diario = @p1 AND Estado >= 0";
+
         public async Task<int> CrearLineasYContabilizarDiario(List<PreExtrProducto> lineas)
         {
-            using (var db = new NVEntities())
-            using (DbContextTransaction transaccion = db.Database.BeginTransaction())
+            // Incidencia 1629 (capa 2): por el núcleo «todo o nada» (antes, BeginTransaction). El contrato no cambia: si el procedimiento
+            // devuelve ≤ 0 se deshace y se devuelve ese valor; si lanza, se deshace y se relanza. Además: postcondición (prdExtrProducto
+            // contabiliza el diario entero, así que no puede quedar nada suyo en PreExtrProducto) y lo deshecho queda en ELMAH.
+            string empresa = lineas[0].Empresa;
+            string diario = lineas[0].Diario;
+            using (NVEntities db = CrearContexto())
             {
                 try
                 {
-                    int resultado = await CrearLineasYContabilizarDiario(lineas, db).ConfigureAwait(false);
-                    if (resultado > 0)
+                    return await UnidadDeTrabajo.TodoONadaAsync(db, $"Crear y contabilizar el diario {diario?.Trim()}", async u =>
                     {
-                        transaccion.Commit();
-                    }
-                    else
+                        int resultado = await CrearLineasYContabilizarDiario(lineas, db).ConfigureAwait(false);
+                        if (resultado <= 0)
+                        {
+                            throw new NoContabilizadoException(resultado, diario);
+                        }
+                        return resultado;
+                    }, postcondicion: async () =>
                     {
-                        transaccion.RollbackSeguro();
-                    }
-                    return resultado;
+                        int pendientes = (await db.Database.SqlQuery<int>(SQL_PENDIENTES_DEL_DIARIO, empresa, diario).ToListAsync().ConfigureAwait(false)).Single();
+                        return pendientes > 0 ? $"{pendientes} línea(s) del diario {diario?.Trim()} se han quedado sin contabilizar en PreExtrProducto." : null;
+                    }).ConfigureAwait(false);
                 }
-                catch (Exception)
+                catch (NoContabilizadoException ex)
                 {
-                    transaccion.RollbackSeguro();
-                    throw;
+                    return ex.Resultado;
                 }
             }
         }
