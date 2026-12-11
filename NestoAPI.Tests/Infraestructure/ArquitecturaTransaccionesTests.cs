@@ -94,7 +94,6 @@ namespace NestoAPI.Tests.Infraestructure
                 "Infraestructure/Reposiciones/DiferenciasReposicionSql.cs",
                 "Infraestructure/Reposiciones/DiscusionesDiferenciasReposicionSql.cs",
                 "Infraestructure/Reposiciones/PreparacionReposicion.cs",
-                "Infraestructure/ServicioGestorClientes.cs",
                 "Infraestructure/Sincronizacion/OfertasTienda/RepositorioAudienciaOferta.cs",
                 "Infraestructure/Stocks/Tendencias/RepositorioDecisionesPropuestasStockSql.cs",
                 "Infraestructure/Traspasos/ServicioTraspasoEmpresa.cs",

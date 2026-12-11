@@ -806,7 +806,7 @@ namespace NestoAPI.Infraestructure
                 empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO;
             }
 
-            using (NVEntities db = new NVEntities())
+            using (NVEntities db = CrearContextoCopiaPrincipal())
             {
                 List<Cliente> fichas = await db.Clientes
                     .Where(c => c.Empresa == empresa && c.Nº_Cliente == cliente)
@@ -841,7 +841,9 @@ namespace NestoAPI.Infraestructure
                 // insertan las filas nuevas y solo después la ficha apunta a una que YA existe.
                 // Las dos en la misma transacción: si fallara la segunda, un CCC creado y sin
                 // asignar dejaría al contacto igual de manco que antes, pero sin avisar.
-                using (DbContextTransaction transaccion = db.Database.BeginTransaction())
+                // Incidencia 1629 (capa 2): por el núcleo «todo o nada» (antes, BeginTransaction): igual de atómico, deja en ELMAH lo
+                // deshecho y comprueba dentro de la transacción que el destino quedó con sus cuentas y con el CCC asignado.
+                await UnidadDeTrabajo.TodoONadaAsync(db, $"Copiar los datos del principal al contacto {contactoDestino?.Trim()} del cliente {cliente?.Trim()}", async u =>
                 {
                     _ = await db.SaveChangesAsync().ConfigureAwait(false);
 
@@ -852,12 +854,41 @@ namespace NestoAPI.Infraestructure
                         destino.Fecha_Modificación = DateTime.Now;
                         _ = await db.SaveChangesAsync().ConfigureAwait(false);
                     }
-
-                    transaccion.Commit();
-                }
+                }, postcondicion: async () => MotivoCopiaNoQuedoEscrita(resultado,
+                    await db.Database.SqlQuery<string>(SQL_CCC_DESTINO, destino.Empresa, destino.Nº_Cliente, destino.Contacto).FirstOrDefaultAsync().ConfigureAwait(false),
+                    await db.Database.SqlQuery<string>(SQL_CCCS_DEL_DESTINO, destino.Empresa, destino.Nº_Cliente, destino.Contacto).ToListAsync().ConfigureAwait(false)))
+                    .ConfigureAwait(false);
 
                 return resultado;
             }
+        }
+
+        /// <summary>Incidencia 1629 (capa 2): el contexto de <see cref="CopiarDatosDelPrincipal"/>. Los tests lo cambian por uno contra LocalDB.</summary>
+        internal Func<NVEntities> CrearContextoCopiaPrincipal { get; set; } = () => new NVEntities();
+
+        internal const string SQL_CCC_DESTINO = @"
+            SELECT RTRIM(CCC) FROM dbo.Clientes WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND Contacto = @p2";
+
+        internal const string SQL_CCCS_DEL_DESTINO = @"
+            SELECT RTRIM([Número]) FROM dbo.CCC WHERE Empresa = @p0 AND Cliente = @p1 AND Contacto = @p2";
+
+        /// <summary>
+        /// Incidencia 1629 (capa 2): la postcondición de la copia, leída dentro de la transacción. Las cuentas copiadas tienen que estar en el
+        /// destino y, si se le asignaba una, su CCC tiene que ser esa. Null si está bien; si no, el motivo (de usted). Pura.
+        /// </summary>
+        internal static string MotivoCopiaNoQuedoEscrita(ResultadoCopiaDatosPrincipal resultado, string cccDelDestino, IEnumerable<string> cccsDelDestino)
+        {
+            var hay = new HashSet<string>((cccsDelDestino ?? Enumerable.Empty<string>()).Where(c => c != null).Select(c => c.Trim()), StringComparer.OrdinalIgnoreCase);
+            List<string> faltan = (resultado?.NuevosCccs ?? new List<CCC>()).Select(c => c.Número?.Trim()).Where(n => n != null && !hay.Contains(n)).ToList();
+            if (faltan.Any())
+            {
+                return $"no han quedado las cuentas {string.Join(", ", faltan)} en el contacto. Vuelva a intentarlo.";
+            }
+            if (resultado?.CccAsignado != null && !string.Equals(cccDelDestino?.Trim(), resultado.CccAsignado.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return $"el contacto no ha quedado con la cuenta {resultado.CccAsignado.Trim()}. Vuelva a intentarlo.";
+            }
+            return null;
         }
 
         /// <summary>

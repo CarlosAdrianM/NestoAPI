@@ -192,6 +192,13 @@ RETURN 1";
         [TestMethod]
         public void PropagarNif_FallaElRastro_SiguenSinNif() => Escenario(nameof(PropagarNif_FallaElRastro_SiguenSinNif));
 
+        // Copiar los datos del principal (ServicioGestorClientes.CopiarDatosDelPrincipal)
+        [TestMethod]
+        public void CopiaPrincipal_Bien_CopiaCuentasYPersonasYAsignaElCcc() => Escenario(nameof(CopiaPrincipal_Bien_CopiaCuentasYPersonasYAsignaElCcc));
+
+        [TestMethod]
+        public void CopiaPrincipal_FallaElSegundoGuardado_NoQuedaNiLaCuentaNiLasPersonas() => Escenario(nameof(CopiaPrincipal_FallaElSegundoGuardado_NoQuedaNiLaCuentaNiLasPersonas));
+
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
         {
@@ -248,6 +255,23 @@ RETURN 1";
             StringAssert.StartsWith(ReglaDireccionFacturacion.MotivoSiguenSinNif(new[] { "1", "2" }), "los contactos 1, 2 siguen sin NIF");
         }
 
+        [TestMethod]
+        public void CopiaPrincipal_CuentasYAsignadaEnSuSitio_SinMotivo()
+        {
+            var r = new ResultadoCopiaDatosPrincipal { CccAsignado = "1" };
+            r.NuevosCccs.Add(new CCC { Número = "1  " });
+            Assert.IsNull(ServicioGestorClientes.MotivoCopiaNoQuedoEscrita(r, "1  ", new[] { "1" }));
+            Assert.IsNull(ServicioGestorClientes.MotivoCopiaNoQuedoEscrita(new ResultadoCopiaDatosPrincipal(), null, new string[0]), "Nada que copiar");
+        }
+
+        [TestMethod]
+        public void CopiaPrincipal_FaltaUnaCuentaOLaAsignada_Motivo()
+        {
+            var r = new ResultadoCopiaDatosPrincipal { CccAsignado = "1" };
+            r.NuevosCccs.Add(new CCC { Número = "1" });
+            Assert.AreEqual("no han quedado las cuentas 1 en el contacto. Vuelva a intentarlo.", ServicioGestorClientes.MotivoCopiaNoQuedoEscrita(r, "1", new string[0]));
+            Assert.AreEqual("el contacto no ha quedado con la cuenta 1. Vuelva a intentarlo.", ServicioGestorClientes.MotivoCopiaNoQuedoEscrita(r, null, new[] { "1" }));
+        }
     }
 
     /// <summary>
@@ -640,6 +664,49 @@ RETURN 1";
 
             Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Clientes WHERE Contacto = '1' AND [CIF/NIF] IS NULL"));
             UnaRegistradaQueEmpieza("[Todo o nada] Copiar el NIF a los contactos del cliente 42143 deshecho");
+        }
+
+        // ---- Copiar los datos del principal ----
+
+        private void PrincipalConCuentaYPersona()
+        {
+            Ficha("0", principal: true, ccc: "1");
+            Ficha("1", principal: false);
+            Sql("INSERT INTO dbo.CCC (Empresa, Cliente, Contacto, [Número], Pais, DC_IBAN, Entidad, Oficina, DC, [Nº Cuenta], Estado, Secuencia, Usuario) " +
+                "VALUES (@p0, @p1, '0', '1', 'ES', '21', '0049', '2605', '95', '1234567890', 1, 'RCUR', 'prueba')", EMPRESA, CLIENTE);
+            Sql("INSERT INTO dbo.PersonasContactoCliente (Empresa, NºCliente, Contacto, [Número], Nombre, Cargo, CorreoElectrónico, Usuario) " +
+                "VALUES (@p0, @p1, '0', '1', 'LA DUEÑA', 22, 'facturas@peluqueria.com', 'prueba')", EMPRESA, CLIENTE);
+        }
+
+        private ServicioGestorClientes ServicioClientes() => new ServicioGestorClientes { CrearContextoCopiaPrincipal = Contexto };
+
+        private async Task CopiaPrincipal_Bien_CopiaCuentasYPersonasYAsignaElCcc()
+        {
+            PrincipalConCuentaYPersona();
+
+            ResultadoCopiaDatosPrincipal r = await ServicioClientes().CopiarDatosDelPrincipal(EMPRESA, CLIENTE, "1", "NUEVAVISION\\Carlos").ConfigureAwait(false);
+
+            Assert.IsNull(r.Error, r.Error);
+            Assert.AreEqual(1, r.CccsCopiados);
+            Assert.AreEqual(1, r.PersonasCopiadas);
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.CCC WHERE Contacto = '1'"));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.PersonasContactoCliente WHERE Contacto = '1'"));
+            Assert.AreEqual(r.CccAsignado, ((string)Valor("SELECT CCC FROM dbo.Clientes WHERE Contacto = '1'"))?.Trim());
+            Assert.AreEqual(0, registradas.Count);
+        }
+
+        private async Task CopiaPrincipal_FallaElSegundoGuardado_NoQuedaNiLaCuentaNiLasPersonas()
+        {
+            PrincipalConCuentaYPersona();
+            Fallar("Clientes");
+
+            _ = await Assert.ThrowsExceptionAsync<System.Data.Entity.Infrastructure.DbUpdateException>(() =>
+                ServicioClientes().CopiarDatosDelPrincipal(EMPRESA, CLIENTE, "1", "NUEVAVISION\\Carlos")).ConfigureAwait(false);
+
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.CCC WHERE Contacto = '1'"), "La cuenta del primer guardado se ha deshecho");
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PersonasContactoCliente WHERE Contacto = '1'"));
+            Assert.IsNull(Valor("SELECT CCC FROM dbo.Clientes WHERE Contacto = '1'"));
+            UnaRegistradaQueEmpieza("[Todo o nada] Copiar los datos del principal al contacto 1 del cliente 42143 deshecho");
         }
 
     }
