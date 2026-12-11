@@ -1142,6 +1142,27 @@ Caso: el cliente llama a su vendedora y esta le manda un enlace de pago con tarj
 - Para Nesto y NestoApp: en el enlace de pago, si la vendedora elige un recibo ya liquidado de `GET api/Cobros/EfectosLiquidados`, mandar
   `"EfectoLiquidado": <id>` (sin `Efectos` ni `ExtractoClienteId`) y el importe del recibo (o con los gastos).
 
+#### Importe de más en el enlace de un recibo ya liquidado: confirmar (11/12/26)
+
+Decisión de Carlos: hasta hoy, al crear el enlace se llamaba al núcleo con `Confirmar = true` y un importe por encima del recibo más los
+gastos previstos se creaba sin preguntar. Ahora:
+- **`POST api/Pagos`** con `EfectoLiquidado` y un importe > recibo + gastos previstos, **sin** confirmación → **409 `COBRO_IMPORTE_NO_CUADRA`**
+  (el filtro global: `{ error: { code, message, details: { puedeConfirmar: true, importeRecibo, gastosPrevistos, importe, maximo } } }`,
+  `maximo` = recibo + gastos previstos, `importe` = el pedido). No se crea nada.
+- Campo nuevo aditivo en `SolicitudPagoTPV`: **`Confirmar`** (bool, por defecto false), el MISMO nombre que el núcleo de Cajas
+  (`CobroEfectoLiquidadoDTO.Confirmar`). Con `"Confirmar": true` se crea. Solo actúa con `EfectoLiquidado`; en los demás enlaces no hace nada.
+- Por debajo del recibo sigue siendo 409 `COBRO_IMPORTE_NO_CUADRA` con `puedeConfirmar = false` (también confirmando). Ahora lleva el mismo
+  desglose.
+- Cómo: `CobroEfectoLiquidadoDTO.ConfirmarImporte` (interno, `JsonIgnore`): si tiene valor decide el importe de más en lugar de `Confirmar`.
+  El enlace sigue mandando `Confirmar = true` (el `COBRO_REPETIDO` no aplica al enlace: la idempotencia va por la clave del pago) y
+  `ConfirmarImporte = SolicitudPagoTPV.Confirmar` al crear (`ReglaEnlaceEfectoLiquidado.Peticion(..., confirmarImporte)`); al COBRAR
+  (Redsys ya lo cobró) siempre true. El POST de Cajas no cambia (no manda `ConfirmarImporte`), salvo que su 409 lleva también el desglose.
+- Solo NestoPago (enlace TPV virtual); los cobros de tarjeta del fichero (Paygold) no se tocan.
+- **Para Nesto**: ante 409 `COBRO_IMPORTE_NO_CUADRA` con `details.puedeConfirmar = true`, enseñar `error.message` (de usted, ya dice
+  «Si es correcto, confírmelo») y el desglose; si acepta, repetir el mismo POST con `"Confirmar": true`.
+- Tests: `EnlaceEfectoLiquidadoTests` (`Crear_SinConfirmar_…`, `Crear_ConConfirmar_…`, `Crear_ImporteDeMasSinConfirmar_409ConfirmableDelNucleo`)
+  y `EfectosLiquidadosCobroTests` (`…El409LlevaElDesglose`, `CobrarConCaja_ConfirmarSinConfirmarImporte_…`, `…PorDebajoDelReciboSigueSinSerConfirmable`).
+
 ### El céntimo del prepago y el extracto de la tienda siempre a cero (novedad 1659, 11/12/26)
 
 El 31517 (`Constantes.ClientesEspeciales.TIENDA_ONLINE`) es el cliente de las facturas simplificadas de la tienda: todo al contado, nunca

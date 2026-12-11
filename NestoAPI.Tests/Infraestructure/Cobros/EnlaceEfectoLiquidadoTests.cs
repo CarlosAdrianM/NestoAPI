@@ -88,6 +88,7 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
             Assert.AreEqual("39346", p.Cliente);
             Assert.IsFalse(p.Ensayo);
             Assert.IsTrue(p.Confirmar, "Redsys ya lo ha cobrado: no hay a quién preguntar");
+            Assert.AreEqual(true, p.ConfirmarImporte, "al cobrar, el importe ya se confirmó al crear el enlace");
             Assert.AreEqual(ReglaEnlaceEfectoLiquidado.Clave(Pago()), p.Clave);
             Assert.AreEqual("TAR", p.FormaPago);
             Assert.AreEqual(CUENTA, llamadas[0].Caja.Cuenta);
@@ -170,6 +171,47 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
             Assert.IsTrue(llamadas[0].Peticion.Ensayo);
             Assert.IsFalse(llamadas[0].AdmitirYaDevuelto);
             Assert.AreEqual("Pago recibo NV2619417/1", ReglaEnlaceEfectoLiquidado.Descripcion(r));
+        }
+
+        /// <summary>Carlos 11/12/26: el importe de más ya no se crea sin preguntar.</summary>
+        [TestMethod]
+        public async Task Crear_SinConfirmar_ElNucleoCompruebaElImporteDeMas()
+        {
+            ServicioPagos servicio = Servicio();
+            _ = await servicio.ComprobarEfectoLiquidadoDelEnlace(Solicitud(), new List<EfectoAPagar>());
+            Assert.AreEqual(false, llamadas[0].Peticion.ConfirmarImporte);
+            Assert.IsTrue(llamadas[0].Peticion.Confirmar, "el COBRO_REPETIDO no aplica al enlace");
+        }
+
+        [TestMethod]
+        public async Task Crear_ConConfirmar_ElImporteDeMasPasa()
+        {
+            ServicioPagos servicio = Servicio();
+            SolicitudPagoTPV s = Solicitud();
+            s.Confirmar = true;
+            _ = await servicio.ComprobarEfectoLiquidadoDelEnlace(s, new List<EfectoAPagar>());
+            Assert.AreEqual(true, llamadas[0].Peticion.ConfirmarImporte);
+        }
+
+        [TestMethod]
+        public async Task Crear_ImporteDeMasSinConfirmar_409ConfirmableDelNucleo()
+        {
+            ServicioPagos servicio = Servicio(nucleo: p =>
+            {
+                ServicioCobroEfectoLiquidado.ComprobarImporte(new EfectoLiquidadoLeido { Documento = "NV2619417", Efecto = "1", Importe = 121M }, p.Importe,
+                    ReglasEfectosLiquidados.GASTOS_DEVOLUCION_PREVISTOS, p.ConfirmarImporte ?? p.Confirmar);
+                return new ResultadoCobroEfectoLiquidadoDTO { Documento = "NV2619417", Efecto = "1", Ensayo = true };
+            });
+            SolicitudPagoTPV s = Solicitud();
+            s.Importe = 200M;
+            NestoBusinessException ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => servicio.ComprobarEfectoLiquidadoDelEnlace(s, new List<EfectoAPagar>()));
+            Assert.AreEqual(CodigosCobroEfectoLiquidado.COBRO_IMPORTE_NO_CUADRA, ex.GetErrorCode());
+            Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
+            Assert.AreEqual(true, ex.Context.AdditionalData["puedeConfirmar"]);
+            Assert.AreEqual(200M, ex.Context.AdditionalData["importe"]);
+
+            s.Confirmar = true;
+            Assert.IsNotNull(await servicio.ComprobarEfectoLiquidadoDelEnlace(s, new List<EfectoAPagar>()));
         }
 
         [TestMethod]

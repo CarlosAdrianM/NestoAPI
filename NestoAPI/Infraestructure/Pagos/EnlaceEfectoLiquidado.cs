@@ -114,7 +114,12 @@ namespace NestoAPI.Infraestructure.Pagos
         }
 
         /// <summary>La petición al núcleo (<see cref="ServicioCobroEfectoLiquidado"/>) para el cobro del enlace.</summary>
-        public static CobroEfectoLiquidadoDTO Peticion(PagoTPV pago, int numOrdenEfecto, bool ensayo) => new CobroEfectoLiquidadoDTO
+        /// <param name="confirmarImporte">
+        /// Carlos 11/12/26: al CREAR el enlace, el importe por encima de recibo + gastos previstos solo con la confirmación explícita de quien
+        /// lo crea (<see cref="SolicitudPagoTPV.Confirmar"/>; sin ella, 409 COBRO_IMPORTE_NO_CUADRA confirmable con el desglose). Al COBRARLO
+        /// (Redsys ya lo ha cobrado) siempre true: ya se confirmó al crearlo y el dinero hay que apuntarlo.
+        /// </param>
+        public static CobroEfectoLiquidadoDTO Peticion(PagoTPV pago, int numOrdenEfecto, bool ensayo, bool confirmarImporte = true) => new CobroEfectoLiquidadoDTO
         {
             Empresa = pago.Empresa?.Trim(),
             Cliente = pago.Cliente?.Trim(),
@@ -127,9 +132,10 @@ namespace NestoAPI.Infraestructure.Pagos
             FormaVenta = pago.FormaVenta,
             ConceptoAdicional = null,
             Clave = Clave(pago),
-            // Redsys ya lo ha cobrado (o, al crear el enlace, el importe lo pone quien lo crea): no hay a quién preguntar. Por debajo del
-            // efecto sigue siendo 409 (no confirmable) y al crear el enlace no se deja.
+            // COBRO_REPETIDO no aplica al enlace (la idempotencia va por la clave del pago). El importe de más, según confirmarImporte. Por
+            // debajo del efecto sigue siendo 409 (no confirmable) y al crear el enlace no se deja.
             Confirmar = true,
+            ConfirmarImporte = confirmarImporte,
             Ensayo = ensayo
         };
 

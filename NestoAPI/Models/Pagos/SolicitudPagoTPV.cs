@@ -67,6 +67,14 @@ namespace NestoAPI.Models.Pagos
         /// </summary>
         public int? EfectoLiquidado { get; set; }
 
+        /// <summary>
+        /// Carlos 11/12/26, aditivo y solo con <see cref="EfectoLiquidado"/>: confirma un importe por encima del recibo más los gastos previstos
+        /// de la devolución. Sin él (false), ese caso da 409 COBRO_IMPORTE_NO_CUADRA con details.puedeConfirmar = true y el desglose
+        /// (importeRecibo, gastosPrevistos, importe, maximo); se repite el POST con Confirmar = true. El mismo nombre que el núcleo de Cajas
+        /// (POST api/Cobros/EfectoLiquidado). Por debajo del recibo no es confirmable. En los demás enlaces no hace nada.
+        /// </summary>
+        public bool Confirmar { get; set; }
+
         // Campos legacy para compatibilidad con pago individual sin Efectos
         public int? ExtractoClienteId { get; set; }
         public string Documento { get; set; }

@@ -292,6 +292,43 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
         }
 
         [TestMethod]
+        public async Task Cobrar_MasQueEfectoYGastos_El409LlevaElDesglose()
+        {
+            NestoBusinessException ex = await Falla(() => new Montaje(Recibo()).Servicio.Cobrar(Peticion(importe: 130M), TIENDA), "COBRO_IMPORTE_NO_CUADRA", true);
+            Assert.AreEqual(121M, ex.Context.AdditionalData["importeRecibo"]);
+            Assert.AreEqual(ReglasEfectosLiquidados.GASTOS_DEVOLUCION_PREVISTOS, ex.Context.AdditionalData["gastosPrevistos"]);
+            Assert.AreEqual(130M, ex.Context.AdditionalData["importe"]);
+            Assert.AreEqual(121M + ReglasEfectosLiquidados.GASTOS_DEVOLUCION_PREVISTOS, ex.Context.AdditionalData["maximo"]);
+        }
+
+        /// <summary>A6 (Carlos 11/12/26): el enlace confirma el COBRO_REPETIDO por su cuenta, pero el importe de más solo con ConfirmarImporte.</summary>
+        [TestMethod]
+        public async Task CobrarConCaja_ConfirmarSinConfirmarImporte_ElImporteDeMasSigueSiendo409()
+        {
+            var m = new Montaje(Recibo());
+            var caja = new NestoAPI.Infraestructure.Eventos.CajaCobroSenal { Cuenta = "57200013", Diario = "_CobrosTPV", Delegacion = "ALG", FormaVenta = "WEB", AQuien = "" };
+            CobroEfectoLiquidadoDTO p = Peticion(importe: 130M, ensayo: true);
+            p.Confirmar = true;
+            p.ConfirmarImporte = false;
+            _ = await Falla(() => m.Servicio.CobrarConCaja(p, () => caja, "TAR", "Vendedora"), "COBRO_IMPORTE_NO_CUADRA", true);
+
+            p.ConfirmarImporte = true;
+            ResultadoCobroEfectoLiquidadoDTO r = await m.Servicio.CobrarConCaja(p, () => caja, "TAR", "Vendedora");
+            Assert.IsTrue(r.Ensayo);
+        }
+
+        [TestMethod]
+        public async Task CobrarConCaja_ConfirmarImporte_PorDebajoDelReciboSigueSinSerConfirmable()
+        {
+            var m = new Montaje(Recibo());
+            var caja = new NestoAPI.Infraestructure.Eventos.CajaCobroSenal { Cuenta = "57200013", Diario = "_CobrosTPV", Delegacion = "ALG", FormaVenta = "WEB", AQuien = "" };
+            CobroEfectoLiquidadoDTO p = Peticion(importe: 100M, ensayo: true);
+            p.Confirmar = true;
+            p.ConfirmarImporte = true;
+            _ = await Falla(() => m.Servicio.CobrarConCaja(p, () => caja, "TAR", "Vendedora"), "COBRO_IMPORTE_NO_CUADRA", false);
+        }
+
+        [TestMethod]
         public async Task Cobrar_ElEfectoJusto_SinGastos()
         {
             ResultadoCobroEfectoLiquidadoDTO r = await new Montaje(Recibo()).Servicio.Cobrar(Peticion(importe: 121M, ensayo: true), TIENDA);

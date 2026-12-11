@@ -36,6 +36,13 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         public Guid Clave { get; set; }
         /// <summary>Confirma los 409 confirmables (COBRO_REPETIDO y COBRO_IMPORTE_NO_CUADRA por encima).</summary>
         public bool Confirmar { get; set; }
+        /// <summary>
+        /// Solo por código (no viaja en el JSON): si tiene valor, decide el COBRO_IMPORTE_NO_CUADRA por encima en vez de <see cref="Confirmar"/>.
+        /// El enlace de pago de un recibo ya liquidado (A6, 11/12/26) confirma el COBRO_REPETIDO por su cuenta pero el importe de más solo
+        /// con la confirmación explícita de quien crea el enlace (<c>SolicitudPagoTPV.Confirmar</c>).
+        /// </summary>
+        [Newtonsoft.Json.JsonIgnore]
+        internal bool? ConfirmarImporte { get; set; }
         /// <summary>Por defecto true: calcula y valida sin grabar nada.</summary>
         public bool Ensayo { get; set; } = true;
     }
@@ -217,7 +224,7 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
             EfectoLiquidadoLeido efecto = await LeerEfectoDeLaPeticion(peticion, empresa, admitirYaDevuelto).ConfigureAwait(false);
             IEstrategiaEfectoLiquidado estrategia = SelectorEstrategiaEfectoLiquidado.Elegir(estrategias, efecto);
             decimal importe = Math.Round(peticion.Importe, 2, MidpointRounding.AwayFromZero);
-            ComprobarImporte(efecto, importe, estrategia.GastosPrevistos(efecto), peticion.Confirmar);
+            ComprobarImporte(efecto, importe, estrategia.GastosPrevistos(efecto), peticion.ConfirmarImporte ?? peticion.Confirmar);
             DateTime momento = ahora();
             if (!peticion.Confirmar)
             {
@@ -338,7 +345,10 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         private static string YaReservado(string referencia)
             => $"El {referencia} ya tiene un cobro reservado: no se puede pagar dos veces. Si el primero no era correcto, pida a Administración que lo libere.";
 
-        /// <summary>Como mucho el efecto más los gastos previstos (confirmable), nunca menos que el efecto: un cobro paga UN efecto entero.</summary>
+        /// <summary>
+        /// Como mucho el efecto más los gastos previstos (confirmable), nunca menos que el efecto: un cobro paga UN efecto entero. El 409
+        /// lleva el desglose en details (11/12/26): importeRecibo, gastosPrevistos, importe (el pedido) y maximo.
+        /// </summary>
         internal static void ComprobarImporte(EfectoLiquidadoLeido efecto, decimal importe, decimal gastosPrevistos, bool confirmar)
         {
             string referencia = ReglasEfectosLiquidados.Referencia(efecto.Documento, efecto.Efecto);
@@ -346,7 +356,7 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
             {
                 throw Conflicto(CodigosCobroEfectoLiquidado.COBRO_IMPORTE_NO_CUADRA,
                     $"El {referencia} es de {ReglasEfectosLiquidados.Importe(efecto.Importe)} € y se cobran {ReglasEfectosLiquidados.Importe(importe)} €: " +
-                    "un cobro tiene que pagar el efecto entero.", false);
+                    "un cobro tiene que pagar el efecto entero.", false, efecto.Importe, gastosPrevistos, importe);
             }
             decimal maximo = efecto.Importe + gastosPrevistos;
             if (importe > maximo && !confirmar)
@@ -354,7 +364,7 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
                 throw Conflicto(CodigosCobroEfectoLiquidado.COBRO_IMPORTE_NO_CUADRA,
                     $"El {referencia} es de {ReglasEfectosLiquidados.Importe(efecto.Importe)} €" +
                     (gastosPrevistos > 0 ? $" (más {ReglasEfectosLiquidados.Importe(gastosPrevistos)} € de gastos si lo devuelven)" : string.Empty) +
-                    $" y se cobran {ReglasEfectosLiquidados.Importe(importe)} €. Si es correcto, confírmelo.", true);
+                    $" y se cobran {ReglasEfectosLiquidados.Importe(importe)} €. Si es correcto, confírmelo.", true, efecto.Importe, gastosPrevistos, importe);
             }
         }
 
@@ -376,6 +386,15 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         internal static NestoBusinessException Conflicto(string codigo, string mensaje, bool puedeConfirmar)
             => new NestoBusinessException(mensaje, new ErrorContext { ErrorCode = codigo }.WithData("puedeConfirmar", puedeConfirmar))
             { StatusCode = HttpStatusCode.Conflict };
+
+        /// <summary>El 409 COBRO_IMPORTE_NO_CUADRA con su desglose.</summary>
+        private static NestoBusinessException Conflicto(string codigo, string mensaje, bool puedeConfirmar, decimal importeRecibo, decimal gastosPrevistos, decimal importe)
+        {
+            NestoBusinessException ex = Conflicto(codigo, mensaje, puedeConfirmar);
+            _ = ex.Context.WithData("importeRecibo", importeRecibo).WithData("gastosPrevistos", gastosPrevistos).WithData("importe", importe)
+                .WithData("maximo", importeRecibo + gastosPrevistos);
+            return ex;
+        }
 
         internal static ResultadoCobroEfectoLiquidadoDTO DeLoAnterior(CobroReservadoDTO r) => new ResultadoCobroEfectoLiquidadoDTO
         {

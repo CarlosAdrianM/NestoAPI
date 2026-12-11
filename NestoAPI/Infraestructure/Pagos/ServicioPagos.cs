@@ -1355,7 +1355,8 @@ namespace NestoAPI.Infraestructure.Pagos
                 Delegacion = solicitud.Delegacion,
                 FormaVenta = solicitud.FormaVenta
             };
-            CobroEfectoLiquidadoDTO peticion = ReglaEnlaceEfectoLiquidado.Peticion(provisional, solicitud.EfectoLiquidado.Value, ensayo: true);
+            CobroEfectoLiquidadoDTO peticion = ReglaEnlaceEfectoLiquidado.Peticion(provisional, solicitud.EfectoLiquidado.Value, ensayo: true,
+                confirmarImporte: solicitud.Confirmar);
             peticion.Clave = Guid.NewGuid();
             // Al crear el enlace el recibo devuelto NO vale (409 EFECTO_YA_DEVUELTO): entonces el enlace es del impagado, como siempre.
             return await NucleoEfectoLiquidado(peticion, ReglaEnlaceEfectoLiquidado.Caja(provisional, CuentaBancoTarjeta(provisional.Empresa)),
