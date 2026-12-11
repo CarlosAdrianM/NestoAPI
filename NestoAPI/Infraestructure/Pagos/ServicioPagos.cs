@@ -1,5 +1,8 @@
 ﻿using NestoAPI.Infraestructure.Contabilidad;
 using NestoAPI.Infraestructure.Clientes.AccesoApp;
+using NestoAPI.Infraestructure.Cobros.EfectosLiquidados;
+using NestoAPI.Infraestructure.Eventos;
+using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.Notificaciones;
 using NestoAPI.Models;
 using NestoAPI.Models.Pagos;
@@ -101,6 +104,12 @@ namespace NestoAPI.Infraestructure.Pagos
             // concepto real (con el genérico no hay forma de saber qué pagó el cliente).
             solicitud.Descripcion = FormateadorConcepto.Normalizar(solicitud.Descripcion);
             List<EfectoAPagar> efectos = NormalizarEfectos(solicitud);
+            // A6 (11/12/26): el enlace que paga un recibo ya liquidado se comprueba con el MISMO núcleo que Cajas (en ensayo) antes de crearlo
+            ResultadoCobroEfectoLiquidadoDTO ensayoEfectoLiquidado = await ComprobarEfectoLiquidadoDelEnlace(solicitud, efectos).ConfigureAwait(false);
+            if (ensayoEfectoLiquidado != null && FormateadorConcepto.EsGenericoOVacio(solicitud.Descripcion))
+            {
+                solicitud.Descripcion = FormateadorConcepto.Normalizar(ReglaEnlaceEfectoLiquidado.Descripcion(ensayoEfectoLiquidado));
+            }
             if (!efectos.Any() && FormateadorConcepto.EsGenericoOVacio(solicitud.Descripcion))
             {
                 throw new ArgumentException(
@@ -179,8 +188,8 @@ namespace NestoAPI.Infraestructure.Pagos
                     ExtractoClienteId = solicitud.ExtractoClienteId,
                     Documento = solicitud.Pedido.HasValue
                         ? solicitud.Pedido.Value.ToString()
-                        : solicitud.Documento,
-                    Efecto = solicitud.Efecto,
+                        : ensayoEfectoLiquidado?.Documento ?? solicitud.Documento,
+                    Efecto = ensayoEfectoLiquidado != null ? ensayoEfectoLiquidado.Efecto : solicitud.Efecto,
                     Vendedor = solicitud.Vendedor,
                     FormaVenta = solicitud.FormaVenta,
                     Delegacion = solicitud.Delegacion,
@@ -197,6 +206,10 @@ namespace NestoAPI.Infraestructure.Pagos
 
                 // NestoAPI#849: el pedido del enlace, guardado (si es seguro) para no tener que adivinarlo del concepto.
                 int? pedidoGuardado = await GuardarPedidoDelEnlace(pago, solicitud).ConfigureAwait(false);
+                if (ensayoEfectoLiquidado != null)
+                {
+                    await GuardarEfectoLiquidadoEnlace(pago.Id, solicitud.EfectoLiquidado.Value).ConfigureAwait(false);
+                }
 
                 foreach (var efecto in efectos)
                 {
@@ -1232,6 +1245,12 @@ namespace NestoAPI.Infraestructure.Pagos
             }
             else
             {
+                // A6 (11/12/26): el enlace que paga un recibo ya liquidado se reserva a ese recibo (antes que el prepago y que a cuenta)
+                ResultadoContabilizacionCobro reservado = await CobrarEnlaceEfectoLiquidado(pago).ConfigureAwait(false);
+                if (reservado != null)
+                {
+                    return reservado;
+                }
                 // NestoAPI#849 (corte 2, 01/12/26): el enlace de un pedido sin facturar, al prepago de ese pedido (con el interruptor)
                 (int? pedidoPrepago, int? pedidoRelacionado) = await DecidirPrepagoDelEnlace(pago, db).ConfigureAwait(false);
                 if (pedidoPrepago.HasValue)
@@ -1243,6 +1262,181 @@ namespace NestoAPI.Infraestructure.Pagos
                 resultado.PedidoRelacionado = pedidoRelacionado ?? resultado.PedidoRelacionado;
                 return resultado;
             }
+        }
+
+        // ---------- A6 (Carlos 11/12/26): enlace de pago de un efecto ya liquidado ----------
+
+        /// <summary>A6: id del PagoTPV → el efecto ya liquidado que paga (PagosTPV.EfectoLiquidado). Sustituible en tests.</summary>
+        internal Func<int, int?> LeerEfectoLiquidadoEnlace { get; set; } = id =>
+        {
+            using (var db = new NVEntities())
+            {
+                return ColumnaEfectoLiquidadoPagosTPV.De(db, id);
+            }
+        };
+
+        /// <summary>A6: ¿está la columna PagosTPV.EfectoLiquidado? Sustituible en tests.</summary>
+        internal Func<bool> HayColumnaEfectoLiquidado { get; set; } = () =>
+        {
+            using (var db = new NVEntities())
+            {
+                return ColumnaEfectoLiquidadoPagosTPV.Existe(db);
+            }
+        };
+
+        /// <summary>A6: (id del PagoTPV, nº de orden del efecto) → guardado. Sustituible en tests.</summary>
+        internal Func<int, int, Task<bool>> GuardarEfectoLiquidadoEnlaceEnBd { get; set; } = async (id, numOrden) =>
+        {
+            using (var db = new NVEntities())
+            {
+                return await ColumnaEfectoLiquidadoPagosTPV.Guardar(db, id, numOrden).ConfigureAwait(false);
+            }
+        };
+
+        /// <summary>
+        /// A6: EL núcleo de Cajas (<see cref="ServicioCobroEfectoLiquidado.CobrarConCaja"/>) con la caja del TPV virtual: (petición, caja,
+        /// usuario, admitir el recibo ya devuelto). Sustituible en tests.
+        /// </summary>
+        internal Func<CobroEfectoLiquidadoDTO, CajaCobroSenal, string, bool, Task<ResultadoCobroEfectoLiquidadoDTO>> NucleoEfectoLiquidado { get; set; } =
+            async (peticion, caja, usuario, admitirYaDevuelto) =>
+            {
+                using (var db = new NVEntities())
+                {
+                    return await ServicioCobroEfectoLiquidado.Crear(db)
+                        .CobrarConCaja(peticion, () => caja, Constantes.FormasPago.TARJETA, usuario, admitirYaDevuelto).ConfigureAwait(false);
+                }
+            };
+
+        /// <summary>A6: liquidar ya las reservas cuyo recibo se ha devuelto (por Hangfire, lo diferido siempre). Sustituible en tests.</summary>
+        internal Action EncolarLiquidacionReservas { get; set; } = () =>
+            _ = Hangfire.BackgroundJob.Enqueue(() => ServicioLiquidarCobrosReservados.EjecutarJob());
+
+        /// <summary>A6: dónde se apunta lo que no se ha podido reservar (null = ELMAH). Sustituible en tests.</summary>
+        internal Action<Exception> RegistrarEfectoLiquidadoEnlace { get; set; }
+
+        private void RegistrarA6(Exception ex)
+        {
+            if (RegistrarEfectoLiquidadoEnlace != null)
+            {
+                RegistrarEfectoLiquidadoEnlace(ex);
+            }
+            else
+            {
+                ElmahHelper.Log(ex, "Sistema (enlaces de pago)");
+            }
+        }
+
+        /// <summary>
+        /// A6: al crear el enlace con <see cref="SolicitudPagoTPV.EfectoLiquidado"/>, lo comprueba el núcleo en ensayo (existe, es del
+        /// cliente, está liquidado y sin devolver, sin otra reserva viva y el importe cubre el efecto). null si no lo lleva.
+        /// </summary>
+        internal async Task<ResultadoCobroEfectoLiquidadoDTO> ComprobarEfectoLiquidadoDelEnlace(SolicitudPagoTPV solicitud, List<EfectoAPagar> efectos)
+        {
+            if (solicitud?.EfectoLiquidado == null)
+            {
+                return null;
+            }
+            string motivo = ReglaEnlaceEfectoLiquidado.MotivoNoAdmitido(solicitud, efectos, solicitud.Pedido.HasValue || solicitud.EsCarritoApp);
+            if (motivo != null)
+            {
+                throw new ArgumentException(motivo);
+            }
+            if (!HayColumnaEfectoLiquidado())
+            {
+                throw new NestoBusinessException($"Falta lanzar {ColumnaEfectoLiquidadoPagosTPV.SCRIPT}: todavía no se puede mandar un enlace que pague un recibo ya liquidado.",
+                    new ErrorContext { ErrorCode = ReglasEfectosLiquidados.CODIGO_SIN_TABLA }) { StatusCode = System.Net.HttpStatusCode.ServiceUnavailable };
+            }
+            var provisional = new PagoTPV
+            {
+                Empresa = solicitud.Empresa ?? Empresas.EMPRESA_POR_DEFECTO,
+                Cliente = solicitud.Cliente,
+                Contacto = solicitud.Contacto,
+                Importe = solicitud.Importe,
+                Delegacion = solicitud.Delegacion,
+                FormaVenta = solicitud.FormaVenta
+            };
+            CobroEfectoLiquidadoDTO peticion = ReglaEnlaceEfectoLiquidado.Peticion(provisional, solicitud.EfectoLiquidado.Value, ensayo: true);
+            peticion.Clave = Guid.NewGuid();
+            // Al crear el enlace el recibo devuelto NO vale (409 EFECTO_YA_DEVUELTO): entonces el enlace es del impagado, como siempre.
+            return await NucleoEfectoLiquidado(peticion, ReglaEnlaceEfectoLiquidado.Caja(provisional, CuentaBancoTarjeta(provisional.Empresa)),
+                null, false).ConfigureAwait(false);
+        }
+
+        private string CuentaBancoTarjeta(string empresa)
+            => _lectorParametros.LeerParametro(empresa?.Trim() ?? Empresas.EMPRESA_POR_DEFECTO, "(defecto)", Parametros.Claves.CuentaBancoTarjeta);
+
+        private async Task GuardarEfectoLiquidadoEnlace(int idPago, int numOrdenEfecto)
+        {
+            bool guardado = false;
+            Exception error = null;
+            try
+            {
+                guardado = await GuardarEfectoLiquidadoEnlaceEnBd(idPago, numOrdenEfecto).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            if (!guardado)
+            {
+                RegistrarA6(new Exception($"{ServicioLiquidarCobrosReservados.PREFIJO} No se ha podido guardar en el enlace {idPago} el efecto ya liquidado " +
+                    $"{numOrdenEfecto}: si se paga, irá a cuenta como siempre. Revíselo.", error));
+            }
+        }
+
+        /// <summary>
+        /// A6: el cobro de un enlace que paga un recibo ya liquidado, por EL núcleo de Cajas con la clave derivada del pago (la notificación
+        /// y el reintento dan la misma: lo de antes, sin apuntarlo dos veces). Si el recibo ya se había devuelto, se reserva igual y se
+        /// encola la liquidación con el impagado y sus gastos. Si el núcleo no lo admite (ya no está liquidado, otro cobro reservado, el
+        /// importe no llega…), ELMAH «[Cobros reservados]» y null: se contabiliza como siempre (a cuenta). null también si no lo lleva.
+        /// Lo que no es de negocio (BD, interbloqueo) lanza, para el reintento.
+        /// </summary>
+        internal async Task<ResultadoContabilizacionCobro> CobrarEnlaceEfectoLiquidado(PagoTPV pago)
+        {
+            if (pago == null || pago.Id <= 0 || string.IsNullOrWhiteSpace(pago.Cliente))
+            {
+                return null;
+            }
+            int? numOrden = LeerEfectoLiquidadoEnlace(pago.Id);
+            if (!numOrden.HasValue)
+            {
+                return null;
+            }
+            string cuenta = CuentaBancoTarjeta(pago.Empresa);
+            if (string.IsNullOrWhiteSpace(cuenta))
+            {
+                return null;
+            }
+            ResultadoCobroEfectoLiquidadoDTO cobro;
+            try
+            {
+                cobro = await NucleoEfectoLiquidado(ReglaEnlaceEfectoLiquidado.Peticion(pago, numOrden.Value, ensayo: false),
+                    ReglaEnlaceEfectoLiquidado.Caja(pago, cuenta), string.IsNullOrWhiteSpace(pago.Usuario) ? "NestoAPI" : pago.Usuario, true).ConfigureAwait(false);
+            }
+            catch (NestoBusinessException ex)
+            {
+                RegistrarA6(new Exception($"{ServicioLiquidarCobrosReservados.PREFIJO} El enlace {pago.NumeroOrden} (cliente {pago.Cliente?.Trim()}) pagaba el " +
+                    $"efecto ya liquidado {numOrden.Value} y no se ha podido reservar: {ex.Message} Se ha contabilizado como siempre (a cuenta).", ex));
+                return null;
+            }
+            if (cobro.YaDevuelto)
+            {
+                try
+                {
+                    EncolarLiquidacionReservas();
+                }
+                catch (Exception ex)
+                {
+                    RegistrarA6(new Exception($"{ServicioLiquidarCobrosReservados.PREFIJO} No se ha podido encolar la liquidación del cobro del enlace " +
+                        $"{pago.NumeroOrden}: la hará el job de las 8:40.", ex));
+                }
+            }
+            return new ResultadoContabilizacionCobro
+            {
+                Donde = DondeContabilizadoCobro.ReservadoEfecto,
+                EfectoReservado = ReglasEfectosLiquidados.Referencia(cobro.Documento, cobro.Efecto),
+                EfectoYaDevuelto = cobro.YaDevuelto
+            };
         }
 
         /// <summary>NestoAPI#849 (corte 2): lo que hace falta del pedido guardado en el enlace. Sustituible en tests.</summary>
@@ -2935,6 +3129,8 @@ namespace NestoAPI.Infraestructure.Pagos
 
             // NestoAPI#849 (01/12/26): el enlace nuevo es del mismo pedido que el denegado (las columnas están fuera del EDMX)
             _ = await ColumnaPedidoPagosTPV.CopiarDe(db, pagoDenegado.Id, nuevoPago.Id).ConfigureAwait(false);
+            // A6 (11/12/26): y paga el mismo recibo ya liquidado
+            _ = await ColumnaEfectoLiquidadoPagosTPV.CopiarDe(db, pagoDenegado.Id, nuevoPago.Id).ConfigureAwait(false);
 
             // Duplicar efectos
             if (pagoDenegado.PagosTPV_Efectos != null)

@@ -1093,3 +1093,33 @@ el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservad
   apuntes con reserva viva (una lectura más con `LectorCobrosReservadosSaldo`).
 - Tests: `CobrosReservadosSaldoTests` (reserva viva entera de su efecto aunque nombre un pedido, liberada libre, sin reservas como antes,
   reconocer el apunte, la consulta, las dos invariantes) y dos en `ExtractosClienteControllerTests` (reservadoA, y sin negativos ni se mira).
+
+### Corte A6: el enlace de pago de un recibo ya liquidado (11/12/26)
+
+Caso: el cliente llama a su vendedora y esta le manda un enlace de pago con tarjeta para un recibo girado que sabe que vendrá devuelto.
+
+- **`POST api/Pagos`**: campo nuevo, opcional y aditivo **`EfectoLiquidado`** (int, el Nº Orden del recibo en ExtractoCliente). NO se
+  reutiliza `ExtractoClienteId`: ese acaba en `Liquidado` del apunte (prdContabilizar intentaría liquidar un efecto sin pendiente) y la
+  regla del prepago (#849), el reintento y la auditoría lo leen como «paga efectos». Se guarda en la columna nueva
+  `PagosTPV.EfectoLiquidado` (fuera del EDMX, `Scripts/CobrosReservados_PagosTPV.sql`, SIN LANZAR, después de `CobrosReservados.sql`;
+  `ColumnaEfectoLiquidadoPagosTPV`), y el enlace que se regenera tras un pago denegado lo hereda.
+- Al crear el enlace: 400 si no lleva cliente, es un cobro de la app o lleva además `Efectos`/`ExtractoClienteId`; 503
+  `COBROS_RESERVADOS_SIN_TABLA` sin la columna o sin la tabla; y lo comprueba EL núcleo de Cajas en ensayo (`CobrarConCaja` con
+  `Confirmar = true`): sus 404/409 tal cual (`EFECTO_NO_LIQUIDADO`, `EFECTO_YA_DEVUELTO` —entonces el enlace es del impagado, como
+  siempre—, `COBRO_YA_RESERVADO`, `COBRO_IMPORTE_NO_CUADRA` por debajo del efecto). Por encima del efecto (con gastos) se admite. Con el
+  concepto vacío o genérico, la descripción pasa a ser «Pago recibo NV2619417/1»; `Documento`/`Efecto` del PagoTPV son los del recibo.
+- Al cobrar (`ServicioPagos.AplicarCobroSegunDestino`, el mismo camino de la notificación y del reintento, antes del prepago #849 y del «a
+  cuenta»): `CobrarEnlaceEfectoLiquidado` llama a EL núcleo (`ServicioCobroEfectoLiquidado.CobrarConCaja`, misma estrategia, reserva y
+  ELMAH por defecto) con la cuenta `CuentaBancoTarjeta`, diario `_CobrosTPV`, forma TAR, usuario = quien creó el enlace y **clave =
+  MD5("PagoTPV:{Id}:{NumeroOrden}")** (`ReglaEnlaceEfectoLiquidado.Clave`): la notificación y los reintentos dan la misma y devuelve lo de
+  antes. Si el recibo ya se había devuelto al pagar, el núcleo (con `admitirYaDevuelto`) reserva igual, `YaDevuelto = true` y se encola
+  por Hangfire la liquidación de A3 contra el impagado y sus gastos. Si el núcleo no lo admite (409 de negocio: ya no está liquidado, otra
+  reserva viva…) → ELMAH «[Cobros reservados] El enlace …» y a cuenta como siempre; un fallo que no es de negocio lanza (reintento).
+- Correo «Cobro NestoPago realizado», fila «Contabilizado»: `DondeContabilizadoCobro.ReservadoEfecto` → «En el extracto del cliente,
+  reservado al recibo NV2619417/1 (ya liquidado; se liquidará cuando llegue su devolución)» o «…, que ya se había devuelto: se liquida con
+  el impagado y sus gastos».
+- Tests: `EnlaceEfectoLiquidadoTests` (núcleo con su clave y caja, sin «a cuenta»; clave determinista; ya devuelto encola; el núcleo dice
+  que no → ELMAH y a cuenta; fallo técnico lanza; sin el campo como siempre; al crear: ensayo, 400, 503, 409) y
+  `CobrarConCaja_AdmitiendoYaDevuelto_ElEnlace_SeReservaIgualYLoDice`.
+- Para Nesto y NestoApp: en el enlace de pago, si la vendedora elige un recibo ya liquidado de `GET api/Cobros/EfectosLiquidados`, mandar
+  `"EfectoLiquidado": <id>` (sin `Efectos` ni `ExtractoClienteId`) y el importe del recibo (o con los gastos).

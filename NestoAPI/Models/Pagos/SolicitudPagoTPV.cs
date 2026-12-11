@@ -59,6 +59,14 @@ namespace NestoAPI.Models.Pagos
         [Newtonsoft.Json.JsonIgnore]
         public bool EsCarritoApp { get; set; }
 
+        /// <summary>
+        /// Pago de un efecto ya liquidado, corte A6 (Carlos 11/12/26): el nº de orden (ExtractoCliente.Nº Orden) de un recibo YA LIQUIDADO
+        /// (girado en remesa) que el cliente paga porque sabe que vendrá devuelto. Opcional y aditivo. Con él, el cobro NO va a cuenta:
+        /// se reserva a ese recibo con el mismo núcleo que Cajas (POST api/Cobros/EfectoLiquidado) y, si cuando paga ya ha llegado la
+        /// devolución, se liquida con el impagado y sus gastos. No se combina con Efectos ni ExtractoClienteId (400).
+        /// </summary>
+        public int? EfectoLiquidado { get; set; }
+
         // Campos legacy para compatibilidad con pago individual sin Efectos
         public int? ExtractoClienteId { get; set; }
         public string Documento { get; set; }

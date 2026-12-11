@@ -71,6 +71,11 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         public DateTime? FechaLimiteAviso { get; set; }
         /// <summary>true si la clave ya estaba: es el cobro de antes, no se ha vuelto a contabilizar.</summary>
         public bool YaEstaba { get; set; }
+        /// <summary>
+        /// A6 (enlace de pago): el recibo ya se había devuelto cuando se cobró; la reserva se liquida enseguida con el impagado y sus gastos
+        /// (Hangfire). En el POST de Cajas siempre false (allí es un 409 EFECTO_YA_DEVUELTO).
+        /// </summary>
+        public bool YaDevuelto { get; set; }
         /// <summary>De usted, para enseñarlo tal cual.</summary>
         public string Mensaje { get; set; }
     }
@@ -181,8 +186,12 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         /// EL núcleo del cobro (lo usan Cajas y, en A6, el enlace de pago): valida, planea con la estrategia y, si no es ensayo, graba el
         /// cobro y la reserva en una unidad de trabajo. La misma clave devuelve lo de antes.
         /// </summary>
+        /// <param name="admitirYaDevuelto">
+        /// A6: el enlace de pago ya está cobrado en Redsys y el dinero hay que apuntarlo: si el recibo se ha devuelto mientras tanto, se
+        /// reserva igual y <see cref="ResultadoCobroEfectoLiquidadoDTO.YaDevuelto"/> avisa para liquidarlo con el impagado.
+        /// </param>
         internal async Task<ResultadoCobroEfectoLiquidadoDTO> CobrarConCaja(CobroEfectoLiquidadoDTO peticion, Func<CajaCobroSenal> leerCaja, string formaPago,
-            string usuario)
+            string usuario, bool admitirYaDevuelto = false)
         {
             if (peticion.Clave == Guid.Empty)
             {
@@ -205,7 +214,7 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
             }
 
             string empresa = string.IsNullOrWhiteSpace(peticion.Empresa) ? null : peticion.Empresa.Trim();
-            EfectoLiquidadoLeido efecto = await LeerEfectoDeLaPeticion(peticion, empresa).ConfigureAwait(false);
+            EfectoLiquidadoLeido efecto = await LeerEfectoDeLaPeticion(peticion, empresa, admitirYaDevuelto).ConfigureAwait(false);
             IEstrategiaEfectoLiquidado estrategia = SelectorEstrategiaEfectoLiquidado.Elegir(estrategias, efecto);
             decimal importe = Math.Round(peticion.Importe, 2, MidpointRounding.AwayFromZero);
             ComprobarImporte(efecto, importe, estrategia.GastosPrevistos(efecto), peticion.Confirmar);
@@ -230,7 +239,8 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
                 ImporteEfecto = plan.ImporteEfecto,
                 ImporteGastos = plan.ImporteGastos,
                 Lineas = lineas.Select(ConstructorApuntesEfectoLiquidado.Dto).ToList(),
-                FechaLimiteAviso = plan.FechaLimiteAviso
+                FechaLimiteAviso = plan.FechaLimiteAviso,
+                YaDevuelto = efecto.YaDevuelto
             };
             string referencia = ReglasEfectosLiquidados.Referencia(efecto.Documento, efecto.Efecto);
             if (peticion.Ensayo)
@@ -288,7 +298,7 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
             return resultado;
         }
 
-        private async Task<EfectoLiquidadoLeido> LeerEfectoDeLaPeticion(CobroEfectoLiquidadoDTO peticion, string empresa)
+        private async Task<EfectoLiquidadoLeido> LeerEfectoDeLaPeticion(CobroEfectoLiquidadoDTO peticion, string empresa, bool admitirYaDevuelto)
         {
             EfectoLiquidadoLeido efecto = null;
             foreach (string e in empresa != null ? new[] { empresa } : ReglasEfectosLiquidados.EMPRESAS)
@@ -313,7 +323,7 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
                 throw Conflicto(CodigosCobroEfectoLiquidado.EFECTO_NO_LIQUIDADO,
                     $"El {referencia} todavía está pendiente ({ReglasEfectosLiquidados.Importe(efecto.ImportePdte)} €): cóbrelo como un cobro normal, liquidándolo.", false);
             }
-            if (efecto.YaDevuelto)
+            if (efecto.YaDevuelto && !admitirYaDevuelto)
             {
                 throw Conflicto(CodigosCobroEfectoLiquidado.EFECTO_YA_DEVUELTO,
                     $"El {referencia} ya se ha devuelto: cobre el impagado y sus gastos como un cobro normal, liquidándolos.", false);

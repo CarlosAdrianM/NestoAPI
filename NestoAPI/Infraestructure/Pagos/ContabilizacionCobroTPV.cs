@@ -14,7 +14,9 @@ namespace NestoAPI.Infraestructure.Pagos
         /// <summary>En el extracto del cliente, liquidando efectos (los del enlace o los de la factura del pedido, #824).</summary>
         ExtractoLiquidandoEfectos,
         /// <summary>Como prepago de un pedido (el de la app, #436, o el del enlace de un pedido sin facturar, #849).</summary>
-        PrepagoPedido
+        PrepagoPedido,
+        /// <summary>A6 (11/12/26): en el extracto del cliente, reservado a un recibo ya liquidado (dbo.CobrosReservados).</summary>
+        ReservadoEfecto
     }
 
     /// <summary>
@@ -28,6 +30,10 @@ namespace NestoAPI.Infraestructure.Pagos
         public int? PedidoPrepago { get; set; }
         /// <summary>El pedido relacionado con el enlace (el guardado, PedidoRelacionado, o el del concepto en los enlaces antiguos), si se conoce.</summary>
         public int? PedidoRelacionado { get; set; }
+        /// <summary>A6: el recibo («NV2619417/1») al que ha quedado reservado (con <see cref="DondeContabilizadoCobro.ReservadoEfecto"/>).</summary>
+        public string EfectoReservado { get; set; }
+        /// <summary>A6: el recibo ya se había devuelto al cobrar: se liquida con el impagado y sus gastos (Hangfire).</summary>
+        public bool EfectoYaDevuelto { get; set; }
     }
 
     /// <summary>
@@ -39,6 +45,7 @@ namespace NestoAPI.Infraestructure.Pagos
         public const string EXTRACTO_A_CUENTA = "En el extracto del cliente, como cobro a cuenta";
         public const string EXTRACTO_LIQUIDANDO = "En el extracto del cliente, liquidando los efectos cobrados";
         public const string PREPAGO_PEDIDO = "Como prepago del pedido";
+        public const string RESERVADO_EFECTO = "En el extracto del cliente, reservado al recibo";
         public const string REINTENTO_PROGRAMADO = "Todavía sin contabilizar: se reintentará automáticamente (a los 5, 15 y 60 minutos)";
         public const string REVISAR_A_MANO = "Sin contabilizar: revíselo a mano";
 
@@ -68,6 +75,10 @@ namespace NestoAPI.Infraestructure.Pagos
                         : EXTRACTO_A_CUENTA;
                 case DondeContabilizadoCobro.ExtractoLiquidandoEfectos:
                     return EXTRACTO_LIQUIDANDO;
+                case DondeContabilizadoCobro.ReservadoEfecto:
+                    return resultado.EfectoYaDevuelto
+                        ? $"{RESERVADO_EFECTO} {resultado.EfectoReservado}, que ya se había devuelto: se liquida con el impagado y sus gastos"
+                        : $"{RESERVADO_EFECTO} {resultado.EfectoReservado} (ya liquidado; se liquidará cuando llegue su devolución)";
                 case DondeContabilizadoCobro.SinContabilizar:
                     return REVISAR_A_MANO;
                 default:

@@ -236,6 +236,19 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
         }
 
         [TestMethod]
+        public async Task CobrarConCaja_AdmitiendoYaDevuelto_ElEnlace_SeReservaIgualYLoDice()
+        {
+            var m = new Montaje(Recibo(devuelto: true));
+            CobroEfectoLiquidadoDTO p = Peticion();
+            p.Confirmar = true;
+            var caja = new NestoAPI.Infraestructure.Eventos.CajaCobroSenal { Cuenta = "57200013", Diario = "_CobrosTPV", Delegacion = "ALG", FormaVenta = "WEB", AQuien = "" };
+            ResultadoCobroEfectoLiquidadoDTO r = await m.Servicio.CobrarConCaja(p, () => caja, "TAR", "Vendedora", admitirYaDevuelto: true);
+            Assert.IsTrue(r.YaDevuelto);
+            Assert.IsNotNull(r.ReservaId);
+            Assert.AreEqual(1, m.Repo.Contabilizados.Count);
+        }
+
+        [TestMethod]
         public async Task Cobrar_YaDevuelto_409NoConfirmable()
         {
             var m = new Montaje(Recibo(devuelto: true));
