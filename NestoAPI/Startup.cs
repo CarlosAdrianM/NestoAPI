@@ -810,19 +810,11 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'amazon-rotacion-credenciales' configurado (diario a las 7:00)");
 
-            // Diario a las 6:30: registra en ComparativaAgenciaSombra qué envíos reales habría ganado
-            // cada agencia SOMBRA (p.ej. CTT) y a qué coste, para evaluar si negociar con ella. No
-            // hace nada si no hay agencias sombra (AgenciasTransporte.EsSombra = 1).
-            RecurringJob.AddOrUpdate(
-                "comparativa-agencia-sombra",
-                () => ComparativaAgenciaSombraJobsService.ProcesarComparativaDiaria(),
-                "30 6 * * *", // Cron: todos los días a las 6:45
-                new RecurringJobOptions
-                {
-                    TimeZone = TimeZoneInfo.Local
-                }
-            );
-            Console.WriteLine("✅ Job recurrente 'comparativa-agencia-sombra' configurado (diario a las 6:30)");
+            // Carlos 14/12/26: RETIRADO el job diario 'comparativa-agencia-sombra' (6:30). Registraba en ComparativaAgenciaSombra qué
+            // envíos habría ganado cada agencia SOMBRA (AgenciasTransporte.EsSombra = 1, p. ej. CTT) y desde octubre ya no queda
+            // ninguna: corría en vacío. Se quita de Hangfire; el servicio (ComparativaAgenciaSombraJobsService), la tabla y el
+            // backfill bajo demanda (AgenciasTarifasController) se quedan por si vuelve a haber una agencia sombra.
+            RecurringJob.RemoveIfExists("comparativa-agencia-sombra");
 
             // NestoAPI#552 (fase 1, sombra): diario a las 6:45 compara las peticiones a GLS de AYER que mandó Nesto
             // con las que construiría la API. Solo lee; solo escribe en ELMAH si alguna no coincide.

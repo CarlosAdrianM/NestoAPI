@@ -135,6 +135,32 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.IsNotNull(fila.CosteSombra);
         }
 
+        // Carlos 14/12/26: el job diario corría en vacío desde octubre (ya no hay agencias sombra). Se retira de Hangfire en el arranque
+        // (RemoveIfExists, para que desaparezca del servidor), pero el servicio y el backfill bajo demanda se quedan.
+        [TestMethod]
+        public void Startup_ElJobDiarioSeRetira_YElServicioSeQueda()
+        {
+            string carpeta = AppDomain.CurrentDomain.BaseDirectory;
+            string startup = null;
+            while (!string.IsNullOrEmpty(carpeta) && startup == null)
+            {
+                string candidato = System.IO.Path.Combine(carpeta, "NestoAPI", "Startup.cs");
+                startup = System.IO.File.Exists(candidato) ? candidato : null;
+                carpeta = System.IO.Path.GetDirectoryName(carpeta);
+            }
+            if (startup == null)
+            {
+                Assert.Inconclusive("No se encuentra Startup.cs desde la carpeta de los tests");
+            }
+            string fuente = System.IO.File.ReadAllText(startup);
+
+            StringAssert.Contains(fuente, "RecurringJob.RemoveIfExists(\"comparativa-agencia-sombra\")");
+            Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(fuente, @"AddOrUpdate\(\s*""comparativa-agencia-sombra"""),
+                "El job ya no se da de alta");
+            Assert.IsFalse(fuente.Contains("ComparativaAgenciaSombraJobsService.ProcesarComparativaDiaria"), "Nadie lo programa");
+            Assert.IsNotNull(typeof(ComparativaAgenciaSombraJobsService).GetMethod(nameof(ComparativaAgenciaSombraJobsService.RegistrarComparativas)));
+        }
+
         // Fake de DbSet en memoria, solo síncrono (el job no usa async), con enumeración perezosa
         // para soportar múltiples recorridos y reflejar los Add.
         private static DbSet<T> FakeSet<T>(List<T> data) where T : class

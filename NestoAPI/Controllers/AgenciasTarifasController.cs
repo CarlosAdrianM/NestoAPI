@@ -212,7 +212,8 @@ namespace NestoAPI.Controllers
         // POST: api/Agencias/ComparativaSombra/Recalcular?dias=30
         // Rellena ComparativaAgenciaSombra con los envíos reales de los últimos N días (idempotente):
         // qué agencia SOMBRA habría ganado cada envío y a qué coste vs la agencia usada. Para backfill
-        // histórico bajo demanda; el job nocturno 'comparativa-agencia-sombra' hace lo mismo a diario.
+        // histórico bajo demanda. El job nocturno 'comparativa-agencia-sombra' se retiró el 14/12/26 (no quedan agencias sombra):
+        // si vuelve a haber una, esta llamada es la forma de rellenar la comparativa.
         [HttpPost]
         [Authorize]
         [Route("api/Agencias/ComparativaSombra/Recalcular")]
