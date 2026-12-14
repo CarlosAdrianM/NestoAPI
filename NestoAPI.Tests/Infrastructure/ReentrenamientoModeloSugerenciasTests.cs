@@ -239,8 +239,9 @@ namespace NestoAPI.Tests.Infrastructure
                 "{\"PasaPuerta\": true, \"P3\": 0.261, \"P3Reglas\": 0.12, \"Corte\": \"2026-06-01T00:00:00\", \"UltimaInstantanea\": \"2026-08-01T00:00:00\"}");
             _ = A.CallTo(() => evaluacion.SinEstado).Returns(new ResultadoRanking { Modelo = "sin estado", P3 = 0.149, Ndcg3 = 0.17 });
 
-            // Carlos 14/12/26: el modelo en uso vio hasta 08/2026 (no vio nada desde 10/2026) y el examen empieza en 07/2026: sin examen
-            Assert.AreEqual(EstadoEntrenamientoSugerencias.SinExamen, Servicio().Ejecutar(false, "job mensual"));
+            // Carlos 14/12/26: el modelo en uso vio hasta 08/2026 (no vio nada desde 10/2026) y el examen empieza en 07/2026: sin examen,
+            // decide la puerta anterior (gana a reglas-1 y 15,3 % frente a 14,9 % sin las features nuevas): se promueve
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.Pasaria, Servicio().Ejecutar(false, "job mensual"));
 
             string informe = File.ReadAllText(almacen.RutaInforme("20261114_0230"));
             StringAssert.StartsWith(informe, "INFORME");
@@ -250,12 +251,22 @@ namespace NestoAPI.Tests.Infrastructure
                 "El json de antes no dice la diversidad: se midió con ella");
             StringAssert.Contains(informe, "| Este sin el estado (features v1, misma partición) | 1 | esta | sin | 14,9 %");
             StringAssert.Contains(informe, "se midieron con la diversidad (este, sin ella, como Calcular)");
-            ComprobarAviso("se queda el que estaba", "ya vio los meses del examen", "faltan 5 meses");
+            StringAssert.Contains(informe, "**Promovido por la puerta anterior, sin examen** — se promueve por la puerta anterior, sin examen");
+            StringAssert.Contains(informe, "Mientras no haya examen suficiente, decide la puerta anterior");
+            ComprobarAviso("promovido", "por la puerta anterior, sin examen", "ya vio los meses del examen", "faltan 5 meses", "que la cumple",
+                "Las sugerencias ya lo usan");
             A.CallTo(() => evaluacion.MedirModeloGuardado(A<string>._, A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => evaluacion.FijarDecision(A<DecisionPuerta>.That.Matches(d => d.Pasa && d.Motivo.Contains("por la puerta anterior, sin examen"))))
+                .MustHaveHappenedOnceExactly();
             MetadatosModelo meta = JsonConvert.DeserializeObject<MetadatosModelo>(File.ReadAllText(almacen.RutaMetadatos("20261114_0230")));
             Assert.IsTrue(File.Exists(almacen.RutaModelo("20261114_0230")), "se guarda para poder mirarlo");
             var fila = FilaApuntada();
-            Assert.AreEqual(NestoAPI.Infraestructure.Modelos.ResultadosEntrenamiento.SIN_EXAMEN, fila.Resultado);
+            Assert.AreEqual(NestoAPI.Infraestructure.Modelos.ResultadosEntrenamiento.PROMOVIDO, fila.Resultado);
+            Assert.IsTrue(fila.ModeloActivo);
+            StringAssert.StartsWith(fila.Motivo, "se promueve por la puerta anterior, sin examen");
+            StringAssert.Contains(fila.Detalle, "\"TipoDecision\":\"PuertaAnteriorSinExamen\"");
+            StringAssert.Contains(fila.Detalle, "\"PorPuertaAnterior\":true");
+            StringAssert.Contains(fila.Detalle, "\"Paso\":\"puerta anterior, sin examen\"");
             Assert.AreEqual(new DateTime(2026, 10, 1), fila.CorteActivo);
             Assert.AreEqual(new DateTime(2026, 7, 1), fila.CorteExamen);
             Assert.IsNull(fila.ValorActivo);
@@ -320,16 +331,39 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
-        public void Ejecutar_SinExamenPorSesiones_UmbralDelWebConfig()
+        public void Ejecutar_SinExamenPorSesiones_UmbralDelWebConfig_DecideLaPuertaAnterior()
         {
             Decide(true);
             ModeloEnUso(new DateTime(2026, 1, 1), new DateTime(2026, 3, 14));
             parametros[OpcionesExamenSugerencias.CLAVE_MIN_SESIONES_EXAMEN] = "3000";
 
-            Assert.AreEqual(EstadoEntrenamientoSugerencias.SinExamen, Servicio().Ejecutar(false, "job mensual"));
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.Pasaria, Servicio().Ejecutar(false, "job mensual"));
 
-            ComprobarAviso("se queda el que estaba", "2.400 sesiones (5.000 positivos)", "hacen falta 3.000 sesiones");
+            ComprobarAviso("promovido", "por la puerta anterior, sin examen", "2.400 sesiones (5.000 positivos)", "hacen falta 3.000 sesiones");
             A.CallTo(() => evaluacion.MedirModeloGuardado(A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void Ejecutar_SinExamen_LaPuertaAnteriorNoLaCumple_NoSePromueveYLoDiceEnTodasPartes()
+        {
+            Decide(true);
+            ModeloEnUso(new DateTime(2026, 1, 1), new DateTime(2026, 3, 14));
+            parametros[OpcionesExamenSugerencias.CLAVE_MIN_SESIONES_EXAMEN] = "3000";
+            // Pierde 1 punto de P@3 frente al mismo modelo sin las features nuevas: la puerta de antes no lo dejaba pasar
+            _ = A.CallTo(() => evaluacion.SinEstado).Returns(new ResultadoRanking { Modelo = "sin estado", P3 = 0.163, Ndcg3 = 0.17 });
+
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, Servicio().Ejecutar(false, "job mensual"));
+
+            ComprobarAviso("no promovido", "no se promueve por la puerta anterior, sin examen", "que NO la cumple", "sin las features nuevas",
+                "Las sugerencias siguen con el que estaba");
+            A.CallTo(() => evaluacion.FijarDecision(A<DecisionPuerta>.That.Matches(d => !d.Pasa && d.Motivo.Contains("por la puerta anterior, sin examen"))))
+                .MustHaveHappenedOnceExactly();
+            string informe = File.ReadAllText(almacen.RutaInforme("20261114_0230"));
+            StringAssert.Contains(informe, "**No promovido por la puerta anterior, sin examen**");
+            var fila = FilaApuntada();
+            Assert.AreEqual(NestoAPI.Infraestructure.Modelos.ResultadosEntrenamiento.NO_PROMOVIDO, fila.Resultado);
+            StringAssert.Contains(fila.Detalle, "\"TipoDecision\":\"PuertaAnteriorSinExamen\"");
+            StringAssert.Contains(fila.Detalle, "hacen falta 3.000 sesiones");
         }
 
         [TestMethod]

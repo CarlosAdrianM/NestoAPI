@@ -332,7 +332,8 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 almacen.Escribir(almacen.RutaReadme(sufijo), evaluacion.Readme(rutaModelo, COMO_ENTRENAR));
 
                 EstadoEntrenamientoSugerencias estado = examen.Estado;
-                Apuntar($"Terminado: {(estado == EstadoEntrenamientoSugerencias.Pasaria ? "se promueve" : estado == EstadoEntrenamientoSugerencias.SinExamen ? "sin examen, no se promueve" : "no se promueve")}.");
+                Apuntar($"Terminado: {(estado == EstadoEntrenamientoSugerencias.Pasaria ? "se promueve" : estado == EstadoEntrenamientoSugerencias.SinExamen ? "sin examen, no se promueve" : "no se promueve")}" +
+                    $"{(examen.PorPuertaAnterior ? " (por la puerta anterior, sin examen)" : string.Empty)}.");
                 Avisar(TextoAviso(estado, examen.Motivo, evaluacion.Modelo, evaluacion.Reglas, rutaInforme, examen.Comparacion));
                 _ = registro.Apuntar(FilaRegistro(estado, examen.Motivo, origen, inicio, ahora(), evaluacion, anterior, rutaModelo, examen, opcionesExamen));
                 return estado;
@@ -406,7 +407,9 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                     Anterior = anterior?.Item1,
                     AnteriorP3EnSuValidacion = anterior == null ? null : Valor(anterior.Item2.P3),
                     Paso = examen?.Paso,
-                    TipoDecision = examen?.Tipo?.ToString(),
+                    TipoDecision = examen?.TipoDecision,
+                    PorPuertaAnterior = examen?.PorPuertaAnterior,
+                    MotivoSinExamen = examen?.MotivoSinExamen,
                     MesesAprendizaje = examen?.MesesAprendizaje,
                     DiasActivo = examen?.DiasActivo,
                     Umbrales = opcionesExamen,
@@ -436,7 +439,10 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 () => evaluacion.MedirModeloGuardado(Path.Combine(almacen.Carpeta, fichero), $"Modelo en uso ({fichero})"),
                 evaluacion.PositivosValidacion,
                 DiasActivo(anterior, inicio),
-                opciones);
+                opciones,
+                // Carlos 14/12/26: mientras no haya examen suficiente, decide la puerta de antes
+                PuertaExamenSugerencias.PuertaAnterior(evaluacion.DecisionReglas ?? evaluacion.Decision, evaluacion.Modelo, evaluacion.Reglas,
+                    evaluacion.SinEstado, new OpcionesEntrenamiento().MinimaMejoraP3));
         }
 
         /// <summary>Días desde que se entrenó el modelo en uso: la Fecha de su json o, si no la tiene, la del nombre del fichero.</summary>
@@ -465,7 +471,8 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
             var sb = new StringBuilder();
             sb.AppendLine("## Examen contra el modelo en uso (Carlos, 14/12/26)");
             sb.AppendLine();
-            sb.AppendLine($"**{(examen.Promover ? "Promovido" : examen.Estado == EstadoEntrenamientoSugerencias.SinExamen ? "Sin examen" : "No promovido")}** — {examen.Motivo}.");
+            string titulo = examen.Promover ? "Promovido" : examen.Estado == EstadoEntrenamientoSugerencias.SinExamen ? "Sin examen" : "No promovido";
+            sb.AppendLine($"**{titulo}{(examen.PorPuertaAnterior ? " por la puerta anterior, sin examen" : string.Empty)}** — {examen.Motivo}.");
             sb.AppendLine();
             sb.AppendLine($"- Modelo en uso: {(ficheroActivo == null ? "ninguno" : $"`{ficheroActivo}`")}" +
                 (examen.CorteActivo == null ? "" : $", sin ver nada desde {examen.CorteActivo.Value:MM/yyyy}") +
@@ -483,7 +490,8 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
             sb.AppendLine($"- Regla: primero, ganar a reglas-1 (condición mínima). Sin modelo en uso, basta con eso. Con él, hace falta un examen que no " +
                 $"haya visto, con al menos {Meses(op.MinMesesAprendizaje)} de datos nuevos aprendidos y {op.MinSesionesExamen.ToString("N0", es)} sesiones; " +
                 $"se promueve si GANA (P@3 mayor y la NDCG@3 no baja más de {op.MaxBajadaNdcg.ToString("0.000", es)}) o si EMPATA (|ΔP@3| ≤ " +
-                $"{(op.MaxBajadaP3 * 100).ToString("0.0", es)} puntos) con un modelo en uso de más de {op.DiasRefresco} días; nunca si bajan las dos.");
+                $"{(op.MaxBajadaP3 * 100).ToString("0.0", es)} puntos) con un modelo en uso de más de {op.DiasRefresco} días; nunca si bajan las dos. " +
+                $"Mientras no haya examen suficiente, decide la puerta anterior ({PuertaExamenSugerencias.TEXTO_PUERTA_ANTERIOR}).");
             return sb.ToString();
         }
 

@@ -10,7 +10,7 @@ facturacion-contabilidad.md, plazos en compras.md, tiempos de parada en reparto-
 |---|---|---|---|---|
 | `llamadas` | Llamadas sugeridas (Rapports) | sábados 2:30, job `reentrenar-modelo-llamadas` | **examen acumulado** (abajo) | dbo.ModelosEntrenamientos |
 | `llamadas-subgrupo` | Llamadas sugeridas por subgrupo | el mismo job, después del general | examen acumulado; sin modelo propio, contra el general con el subgrupo pisado y tiene que GANAR | dbo.ModelosEntrenamientos |
-| `sugerencias-productos` | Modelo 1 de sugerencias (propensión) | segundo sábado del mes, 2:30 | ganar a reglas-1 (condición mínima) y **examen contra el modelo en uso** con la misma puerta que llamadas (P@3 y NDCG@3; abajo) | dbo.ModelosEntrenamientos |
+| `sugerencias-productos` | Modelo 1 de sugerencias (propensión) | segundo sábado del mes, 2:30 | ganar a reglas-1 (condición mínima) y **examen contra el modelo en uso** con la misma puerta que llamadas (P@3 y NDCG@3; abajo); sin examen suficiente, **la puerta anterior** | dbo.ModelosEntrenamientos |
 | `aceptacion-sugerencias` | Modelo 2 (aceptación ✓/✗) | domingos 3:30 | la suya (ProcesoAceptacion), frente al orden de hoy (P1) y al bayesiano | dbo.ModelosEntrenamientos |
 | `impagados-remesas` | Probabilidad de devolución (#896) | domingos 4:40 | la suya, con el activo medido la misma noche | dbo.RemesasModeloEntrenamientos |
 | `plazos-proveedores` | Plazos de proveedores (#853) | todas las noches 4:10 | la suya, con el activo medido la misma noche | dbo.PlazosProveedoresModeloEntrenamientos |
@@ -68,26 +68,40 @@ comparaba solo con reglas-1 y con «sin las features nuevas» (misma partición)
 - **Orden** (`PuertaExamenSugerencias`, en la API): (1) la condición mínima de siempre, ganar a reglas-1 por 2 puntos de P@3 con la NDCG@3
   no peor y con historial de estados (si no, nunca); (2) sin modelo en uso, basta con ella: el primero tiene que ganar a las reglas, que es
   lo que se hace hoy; (3) sin corte del modelo en uso, no; (4) **examen suficiente**: el examen no lo vio (Corte ≥ C), el candidato aprendió
-  al menos 1 mes que él no vio y hay 1.000 sesiones con algún positivo; si no, `SinExamen` («faltan N meses»); (5) la puerta común con la
+  al menos 1 mes que él no vio y hay 1.000 sesiones con algún positivo; si no, decide la **puerta anterior** (abajo); (5) la puerta común con la
   **P@3** de principal (gana si sube; empate si |ΔP@3| ≤ 0,5 puntos) y la **NDCG@3** de secundaria (no puede bajar más de 0,010): gana →
   sí; empate con un modelo en uso de más de 90 días → sí (refresco); empate con uno más nuevo → no; bajan las dos → nunca.
-- **«Sin las features nuevas» ya no decide**: se mide igual y sale en el informe (tabla, «Frente al modelo anterior») y en el Detalle del
-  registro, como dato.
+- **«Sin las features nuevas» ya no decide cuando hay examen**: se mide igual y sale en el informe (tabla, «Frente al modelo anterior») y en
+  el Detalle del registro, como dato.
+- **Mientras no hay examen suficiente, decide la puerta anterior (Carlos, 14/12/26, tarde).** Con los valores por defecto no habría examen
+  hasta el 12/06/2027 y ningún modelo nuevo entraría en medio año. En el paso (4), por meses o por sesiones, se promueve o no según la
+  puerta que había antes de 05e9574e (`PuertaExamenSugerencias.PuertaAnterior`, exactamente la de antes): la condición mínima del proceso
+  (ganar a reglas-1 por 2 puntos de P@3, NDCG@3 no peor, con el historial de estados) y `PuertaCalidad.Decidir` con «sin las features
+  nuevas» (no perder más de 0,5 puntos de P@3 frente a él). Queda `Pasaria`/`NoPasaria` con `PorPuertaAnterior` y se dice en todas partes:
+  motivo «se promueve por la puerta anterior, sin examen: todavía no hay examen suficiente (… faltan N meses) y, mientras, decide la puerta
+  anterior (…), que la cumple: …» (o «no se promueve … que NO la cumple: …»), el mismo motivo en el json (PasaPuerta), README e informe
+  (cabecera «**Promovido por la puerta anterior, sin examen**» y la regla), el aviso de la campana y dbo.ModelosEntrenamientos (Resultado
+  `Promovido`/`NoPromovido`, sin valores nuevos; en el Detalle `Paso` «puerta anterior, sin examen», `TipoDecision` «PuertaAnteriorSinExamen»,
+  `PorPuertaAnterior` y `MotivoSinExamen`). Con examen manda el examen (la anterior no cuenta: «nunca si bajan las dos» sigue); sin corte del
+  modelo en uso, sin la condición mínima o sin poder medir el activo, como antes (no). `SinExamen` solo sale si no se le da la puerta
+  anterior (no pasa en el job). Solo sugerencias; llamadas no se toca.
 - **Calendario con el modelo en uso de hoy.** Se entrena una vez al mes y cada promoción deja un modelo que vio hasta dos meses antes de la
   validación de su ventana, así que el examen tarda: con un modelo en uso entrenado el 12/12/26 (instantáneas hasta 10/2026, C = 12/2026)
-  los entrenamientos de enero a mayo de 2027 salen `SinExamen` (se guardan, no se promueven; el aviso dice cuántos meses faltan) y el
+  los entrenamientos de enero a mayo de 2027 no tienen examen (deciden por la puerta anterior; el aviso dice cuántos meses faltan) y el
   **primer examen es el del 12/06/2027** (validación 02-04/2027, el candidato aprendió 12/2026). Con `ModeloSugerencias:MinMesesAprendizaje`
   = 0 sería en abril. Por eso el refresco es a 90 días y no a 28: cuando llega el examen el modelo en uso siempre tiene más de 90.
 - El aviso: «Modelo de sugerencias: promovido: se promueve porque GANA: … activo NDCG@3 0,175 · candidato 0,180; activo P@3 14,0 % ·
-  candidato 15,3 %; examen: 2.400 sesiones (5.000 positivos) desde el 01/07/2026.» Sin examen: «se queda el que estaba: no se promueve:
-  todavía no hay examen suficiente: … faltan 5 meses». El informe lleva la sección «Examen contra el modelo en uso».
+  candidato 15,3 %; examen: 2.400 sesiones (5.000 positivos) desde el 01/07/2026.» Sin examen: «promovido: se promueve por la puerta
+  anterior, sin examen: todavía no hay examen suficiente (… faltan 5 meses) y, mientras, decide la puerta anterior (…), que la cumple: …».
+  El informe lleva la sección «Examen contra el modelo en uso».
 - Parámetros (appSettings; sin ellos, los de `OpcionesExamenSugerencias`): `ModeloSugerencias:MinMesesAprendizaje` (1),
   `ModeloSugerencias:MinSesionesExamen` (1.000: con ella el error típico de la P@3 es de ~1 punto), `ModeloSugerencias:MaxBajadaP3` (0,005,
   la tolerancia del empate, la misma que se toleraba frente a «sin las features nuevas»), `ModeloSugerencias:MaxBajadaNdcg` (0,010),
   `ModeloSugerencias:DiasRefresco` (90).
 - La consola ModeloSugerenciasProductos no hace el examen: con el núcleo nuevo su decisión es solo la condición mínima (no se ha tocado ni
   ejecutado). Código: `NestoAPI/Infraestructure/SugerenciasProductos/PuertaExamenSugerencias.cs` (puro) y el job; tests:
-  `PuertaExamenSugerenciasTests` y `ReentrenamientoModeloSugerenciasTests`.
+  `PuertaExamenSugerenciasTests` (también la puerta anterior: cumple, no cumple, con examen no cuenta, solo sin examen) y
+  `ReentrenamientoModeloSugerenciasTests`.
 
 ## Registro único: dbo.ModelosEntrenamientos
 
@@ -97,7 +111,8 @@ Modelo, en la misma transacción), CorteActivo, CorteExamen, EjemplosEntrenamien
 ValorActivo, ValorCandidato, MetricaSecundaria, ValorActivo2, ValorCandidato2, ValorReferencia, Version, Segundos y Detalle (JSON).
 
 - Llamadas y subgrupo: AUC y P@20 del examen (activo y candidato); el Detalle lleva el tipo de decisión, las dos mitades y los umbrales.
-- Sugerencias: «pasaría» = Promovido (Calcular usa el último zip que pasa); `SinExamen` cuando todavía no hay examen. P@3 y NDCG@3 del
+- Sugerencias: «pasaría» = Promovido (Calcular usa el último zip que pasa); sin examen todavía, `Promovido`/`NoPromovido` por la puerta
+  anterior con `TipoDecision` «PuertaAnteriorSinExamen» en el Detalle (`SinExamen` ya no sale del job). P@3 y NDCG@3 del
   candidato; referencia reglas-1. Con examen (desde el 14/12/26), el «activo» es el modelo en uso medido en el MISMO examen, con
   CorteActivo, CorteExamen y PositivosExamen; sin examen, vacío. En el Detalle, el paso y el tipo de decisión, los meses aprendidos, los días
   del modelo en uso, los umbrales, «sin el estado» y la P@3 del anterior en su validación.

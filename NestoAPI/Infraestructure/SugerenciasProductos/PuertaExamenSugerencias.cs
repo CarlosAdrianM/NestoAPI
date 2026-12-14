@@ -62,7 +62,10 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
     /// <summary>Lo que ha decidido la puerta del modelo de sugerencias y con qué examen.</summary>
     public sealed class ExamenSugerencias
     {
-        /// <summary>Pasaria (se promueve), NoPasaria o SinExamen.</summary>
+        /// <summary>
+        /// Pasaria (se promueve), NoPasaria o SinExamen (este último, solo si no se le dio la puerta anterior). Carlos 14/12/26: sin examen
+        /// suficiente decide la puerta anterior y queda Pasaria/NoPasaria con <see cref="PorPuertaAnterior"/>.
+        /// </summary>
         public EstadoEntrenamientoSugerencias Estado { get; set; }
         /// <summary>El tipo de la puerta común; null si no se llegó a ella (condición mínima, primer modelo, corte desconocido, error al medir).</summary>
         public Examen.TipoDecisionExamen? Tipo { get; set; }
@@ -83,6 +86,17 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         public ResultadoRanking Candidato { get; set; }
         public int SesionesExamen => Candidato?.Sesiones ?? 0;
         public int PositivosExamen { get; set; }
+        /// <summary>
+        /// Carlos 14/12/26: true si todavía no había examen suficiente y lo ha decidido la PUERTA ANTERIOR (la de antes del 14/12/26: ganar a
+        /// reglas-1 y no perder más de medio punto de P@3 frente a «sin las features nuevas»).
+        /// </summary>
+        public bool PorPuertaAnterior { get; set; }
+        /// <summary>Por qué no hay examen todavía (con «faltan N meses» o las sesiones); null si lo hubo o no se llegó a mirarlo.</summary>
+        public string MotivoSinExamen { get; set; }
+        /// <summary>El tipo de decisión para el registro: el de la puerta común, «PuertaAnteriorSinExamen» o null.</summary>
+        public string TipoDecision => PorPuertaAnterior ? TIPO_PUERTA_ANTERIOR : Tipo?.ToString();
+        public const string TIPO_PUERTA_ANTERIOR = "PuertaAnteriorSinExamen";
+        public const string PASO_PUERTA_ANTERIOR = "puerta anterior, sin examen";
     }
 
     /// <summary>
@@ -99,6 +113,9 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
     /// tiene que ganar a las reglas, que es lo que se hace hoy); (3) sin saber el corte del modelo en uso, no se promueve a ciegas; (4) sin
     /// examen suficiente, SinExamen: se queda el que está y el examen se acumula; (5) la puerta común con la P@3 (top-3 como lo da la API) de
     /// principal y la NDCG@3 de secundaria. «Sin las features nuevas» ya no decide: es un dato del informe.</para>
+    /// <para>Carlos 14/12/26 (después): con los valores por defecto no habría examen hasta el 12/06/2027 y ningún modelo nuevo entraría en medio
+    /// año. Mientras no haya examen suficiente (paso 4, por meses o por sesiones), decide la PUERTA ANTERIOR (<see cref="PuertaAnterior"/>) y
+    /// se promueve o no según ella, diciéndolo en el motivo («por la puerta anterior, sin examen»). Con examen, manda el examen.</para>
     /// </summary>
     public static class PuertaExamenSugerencias
     {
@@ -148,9 +165,11 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         /// al examen; si lanza, no se promueve a ciegas.</param>
         /// <param name="positivosExamen">Positivos de las sesiones del examen.</param>
         /// <param name="diasActivo">Días desde que se entrenó el modelo en uso.</param>
+        /// <param name="puertaAnterior">Carlos 14/12/26: la puerta de antes (<see cref="PuertaAnterior"/>), que decide mientras no hay examen
+        /// suficiente. Null: sin examen, SinExamen (no se promueve), como el 14/12/26 por la mañana.</param>
         public static ExamenSugerencias Decidir(DecisionPuerta reglas, ResultadoRanking candidato, bool hayActivo, string ficheroActivo,
             DateTime? corteActivo, DateTime corteExamen, DateTime ultimaEntrenamiento, Func<ResultadoRanking> medirActivo,
-            int positivosExamen, int? diasActivo, OpcionesExamenSugerencias op)
+            int positivosExamen, int? diasActivo, OpcionesExamenSugerencias op, DecisionPuerta puertaAnterior = null)
         {
             op = op ?? new OpcionesExamenSugerencias();
             var r = new ExamenSugerencias
@@ -188,15 +207,13 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 string porque = r.CorteExamen < corteActivo.Value
                     ? $"{modeloEnUso} ya vio los meses del examen (desde el {r.CorteExamen:MM/yyyy}; él no vio nada hasta el {corteActivo.Value:MM/yyyy})"
                     : $"el candidato solo ha aprendido {MesesTexto(r.MesesAprendizaje)} que {modeloEnUso} no vio y hace falta {MesesTexto(op.MinMesesAprendizaje)}";
-                return Fijar(r, EstadoEntrenamientoSugerencias.SinExamen, "sin examen",
-                    $"no se promueve: todavía no hay examen suficiente: {porque}; faltan {MesesTexto(faltan)} (cada mes entra uno nuevo en el examen)");
+                return SinExamen(r, $"{porque}; faltan {MesesTexto(faltan)} (cada mes entra uno nuevo en el examen)", puertaAnterior);
             }
             int sesiones = candidato?.Sesiones ?? 0;
             if (sesiones < op.MinSesionesExamen)
             {
-                return Fijar(r, EstadoEntrenamientoSugerencias.SinExamen, "sin examen",
-                    $"no se promueve: todavía no hay examen suficiente: {Casos(sesiones, positivosExamen)} desde el {r.CorteExamen:dd/MM/yyyy} " +
-                    $"y hacen falta {op.MinSesionesExamen.ToString("N0", Es)} sesiones");
+                return SinExamen(r, $"{Casos(sesiones, positivosExamen)} desde el {r.CorteExamen:dd/MM/yyyy} " +
+                    $"y hacen falta {op.MinSesionesExamen.ToString("N0", Es)} sesiones", puertaAnterior);
             }
             ResultadoRanking activo = null;
             string errorActivo = null;
@@ -233,6 +250,49 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
             r.Paso = "examen";
             r.Motivo = decision.Motivo;
             return r;
+        }
+
+        /// <summary>
+        /// Sin examen suficiente: sin la puerta anterior, SinExamen (no se promueve); con ella, lo que diga ella, y el motivo lo dice:
+        /// «se promueve por la puerta anterior, sin examen: …» / «no se promueve por la puerta anterior, sin examen: …».
+        /// </summary>
+        private static ExamenSugerencias SinExamen(ExamenSugerencias r, string porque, DecisionPuerta puertaAnterior)
+        {
+            r.MotivoSinExamen = porque;
+            if (puertaAnterior == null)
+            {
+                return Fijar(r, EstadoEntrenamientoSugerencias.SinExamen, "sin examen", $"no se promueve: todavía no hay examen suficiente: {porque}");
+            }
+            r.PorPuertaAnterior = true;
+            return puertaAnterior.Pasa
+                ? Fijar(r, EstadoEntrenamientoSugerencias.Pasaria, ExamenSugerencias.PASO_PUERTA_ANTERIOR,
+                    $"se promueve por la puerta anterior, sin examen: todavía no hay examen suficiente ({porque}) y, mientras, decide la puerta " +
+                    $"anterior ({TEXTO_PUERTA_ANTERIOR}), que la cumple: {puertaAnterior.Motivo}")
+                : Fijar(r, EstadoEntrenamientoSugerencias.NoPasaria, ExamenSugerencias.PASO_PUERTA_ANTERIOR,
+                    $"no se promueve por la puerta anterior, sin examen: todavía no hay examen suficiente ({porque}) y, mientras, decide la puerta " +
+                    $"anterior ({TEXTO_PUERTA_ANTERIOR}), que NO la cumple: {puertaAnterior.Motivo}");
+        }
+
+        public const string TEXTO_PUERTA_ANTERIOR = "ganar a reglas-1 y no perder más de medio punto de P@3 frente a «sin las features nuevas»";
+
+        /// <summary>
+        /// Carlos 14/12/26: la puerta que había antes del examen (hasta 05e9574e), exactamente: la condición mínima del proceso (ganar a reglas-1
+        /// por <paramref name="minimaMejoraP3"/> con la NDCG@3 no peor y con el historial de estados; <paramref name="reglas"/>) y, si la cumple,
+        /// <see cref="PuertaCalidad.Decidir"/> con «sin las features nuevas» (no perder más de <see cref="PuertaCalidad.MAXIMA_PERDIDA_FRENTE_ANTERIOR"/>
+        /// de P@3 frente a él). Pura.
+        /// </summary>
+        public static DecisionPuerta PuertaAnterior(DecisionPuerta reglas, ResultadoRanking modelo, ResultadoRanking reglasRanking, ResultadoRanking sinEstado,
+            double minimaMejoraP3)
+        {
+            if (reglas == null || !reglas.Pasa)
+            {
+                return reglas ?? new DecisionPuerta(false, "sin métricas");
+            }
+            if (modelo == null || reglasRanking == null)
+            {
+                return new DecisionPuerta(false, "sin las métricas del modelo o de reglas-1");
+            }
+            return PuertaCalidad.Decidir(modelo, reglasRanking, minimaMejoraP3, sinEstado);
         }
 
         /// <summary>«2.400 sesiones (3.100 positivos)».</summary>

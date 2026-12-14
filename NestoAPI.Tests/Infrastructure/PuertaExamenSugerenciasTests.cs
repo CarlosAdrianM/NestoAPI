@@ -186,6 +186,99 @@ namespace NestoAPI.Tests.Infrastructure
             StringAssert.Contains(r.Motivo, "columnas distintas");
         }
 
+        // ---------- Carlos 14/12/26: sin examen suficiente, decide la puerta anterior ----------
+
+        private static readonly DecisionPuerta CumpleLaAnterior = new DecisionPuerta(true, "P@3 12,1 % (reglas-1) → 15,3 %, P@3 sin las features nuevas 14,9 %");
+        private static readonly DecisionPuerta NoCumpleLaAnterior = new DecisionPuerta(false, "la P@3 es peor que la del modelo sin las features nuevas (16,0 %) por más de 0,5 puntos");
+
+        private static ExamenSugerencias DecidirConAnterior(DecisionPuerta anterior, ResultadoRanking candidato, ResultadoRanking activo, DateTime? corte = null,
+            DateTime? ultima = null, List<int> medidas = null, DecisionPuerta reglas = null, DateTime? corteActivo = null, bool sinCorte = false)
+            => PuertaExamenSugerencias.Decidir(reglas ?? GanaAReglas, candidato, true, "modelo_sugerencias_productos_20261212_0230.zip",
+                sinCorte ? (DateTime?)null : corteActivo ?? CorteActivo, corte ?? Corte, ultima ?? UltimaEntrenamiento,
+                () => { medidas?.Add(1); return activo; }, 5000, 30, new OpcionesExamenSugerencias(), anterior);
+
+        [TestMethod]
+        public void SinExamenPorMeses_LaPuertaAnteriorLaCumple_SePromueveYLoDice()
+        {
+            var medidas = new List<int>();
+            ExamenSugerencias r = DecidirConAnterior(CumpleLaAnterior, R(0.2, 0.3), R(0.1, 0.1), corte: new DateTime(2026, 10, 1), ultima: new DateTime(2026, 8, 1), medidas: medidas);
+
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.Pasaria, r.Estado);
+            Assert.IsTrue(r.Promover);
+            Assert.IsTrue(r.PorPuertaAnterior);
+            Assert.IsFalse(r.HuboExamen);
+            Assert.AreEqual(ExamenSugerencias.PASO_PUERTA_ANTERIOR, r.Paso);
+            Assert.AreEqual(ExamenSugerencias.TIPO_PUERTA_ANTERIOR, r.TipoDecision);
+            StringAssert.StartsWith(r.Motivo, "se promueve por la puerta anterior, sin examen: todavía no hay examen suficiente");
+            StringAssert.Contains(r.Motivo, "faltan 4 meses");
+            StringAssert.Contains(r.Motivo, "que la cumple: P@3 12,1 %");
+            StringAssert.Contains(r.MotivoSinExamen, "ya vio los meses del examen");
+            Assert.AreEqual(0, medidas.Count, "sin examen no se carga el modelo en uso");
+        }
+
+        [TestMethod]
+        public void SinExamenPorSesiones_LaPuertaAnteriorNoLaCumple_NoSePromueveYLoDice()
+        {
+            ExamenSugerencias r = DecidirConAnterior(NoCumpleLaAnterior, R(0.2, 0.3, sesiones: 800), R(0.1, 0.1));
+
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, r.Estado);
+            Assert.IsTrue(r.PorPuertaAnterior);
+            StringAssert.StartsWith(r.Motivo, "no se promueve por la puerta anterior, sin examen");
+            StringAssert.Contains(r.Motivo, "hacen falta 1.000 sesiones");
+            StringAssert.Contains(r.Motivo, "que NO la cumple: la P@3 es peor que la del modelo sin las features nuevas");
+        }
+
+        [TestMethod]
+        public void ConExamen_MandaElExamen_LaPuertaAnteriorNoCuenta()
+        {
+            ExamenSugerencias gana = DecidirConAnterior(NoCumpleLaAnterior, R(0.153, 0.18), R(0.140, 0.175));
+            ExamenSugerencias bajanLasDos = DecidirConAnterior(CumpleLaAnterior, R(0.150, 0.18), R(0.155, 0.185));
+
+            Assert.IsTrue(gana.HuboExamen);
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.Pasaria, gana.Estado);
+            Assert.IsFalse(gana.PorPuertaAnterior);
+            Assert.AreEqual("Gana", gana.TipoDecision);
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, bajanLasDos.Estado, "nunca si bajan las dos, aunque la anterior la cumpla");
+            Assert.IsFalse(bajanLasDos.PorPuertaAnterior);
+        }
+
+        [TestMethod]
+        public void LaPuertaAnteriorSoloCuentaSinExamen_NoSinCorteNiSinCondicionMinimaNiSinMedirElActivo()
+        {
+            ExamenSugerencias sinCorte = DecidirConAnterior(CumpleLaAnterior, R(0.2, 0.3), R(0.1, 0.1), sinCorte: true);
+            ExamenSugerencias sinCondicion = DecidirConAnterior(CumpleLaAnterior, R(0.2, 0.3), R(0.1, 0.1), reglas: new DecisionPuerta(false, "no gana"),
+                corte: new DateTime(2026, 10, 1), ultima: new DateTime(2026, 8, 1));
+            ExamenSugerencias sinMedir = DecidirConAnterior(CumpleLaAnterior, R(0.2, 0.3), null);
+
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, sinCorte.Estado);
+            Assert.IsFalse(sinCorte.PorPuertaAnterior);
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, sinCondicion.Estado);
+            Assert.IsFalse(sinCondicion.PorPuertaAnterior);
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, sinMedir.Estado);
+            StringAssert.Contains(sinMedir.Motivo, "a ciegas");
+        }
+
+        [TestMethod]
+        public void PuertaAnterior_LaDeAntesDel14DeDiciembre()
+        {
+            ResultadoRanking modelo = R(0.153, 0.18);
+            ResultadoRanking reglas = R(0.121, 0.15);
+            var cumpleReglas = new DecisionPuerta(true, "gana a reglas-1");
+
+            DecisionPuerta pasa = PuertaExamenSugerencias.PuertaAnterior(cumpleReglas, modelo, reglas, R(0.155, 0.17), 0.02);
+            DecisionPuerta pierdeFrenteASinEstado = PuertaExamenSugerencias.PuertaAnterior(cumpleReglas, modelo, reglas, R(0.160, 0.17), 0.02);
+            var sinHistorial = new DecisionPuerta(false, "sin el historial de estados del cliente");
+            DecisionPuerta noCumpleReglas = PuertaExamenSugerencias.PuertaAnterior(sinHistorial, modelo, reglas, R(0.1, 0.1), 0.02);
+            DecisionPuerta sinEstadoSinMedir = PuertaExamenSugerencias.PuertaAnterior(cumpleReglas, modelo, reglas, null, 0.02);
+
+            Assert.IsTrue(pasa.Pasa, "pierde 0,2 puntos frente a «sin las features nuevas»: dentro del medio punto");
+            Assert.IsFalse(pierdeFrenteASinEstado.Pasa);
+            StringAssert.Contains(pierdeFrenteASinEstado.Motivo, "sin las features nuevas");
+            Assert.AreSame(sinHistorial, noCumpleReglas, "la condición mínima con el historial de estados, tal cual");
+            Assert.IsTrue(sinEstadoSinMedir.Pasa);
+            Assert.IsFalse(PuertaExamenSugerencias.PuertaAnterior(cumpleReglas, null, reglas, null, 0.02).Pasa);
+        }
+
         [TestMethod]
         public void CorteDe_UltimaInstantaneaMasDosMeses_OLaVentanaDeSuFecha()
         {
