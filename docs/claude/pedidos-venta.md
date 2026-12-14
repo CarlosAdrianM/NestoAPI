@@ -13,6 +13,11 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   factura o procesadas (-2), envíos en curso o más (las etiquetas pendientes se siguen borrando), CUALQUIER fila de prepago o lo cobrado con enlaces (`LectorEnlacesPagoPedido`).
   409 `PEDIDO_NO_SE_PUEDE_BORRAR` con todos los motivos en una frase y qué hacer; si no se puede leer (`LectorBorrarPedidoVentaSql`, una consulta + enlaces), 503 y nada
   borrado. Va ANTES del 409 de las inscripciones (#732). Los borrados internos (anular recogida #855, traspaso entre empresas) no pasan por aquí.
+- **Enlace de pago cobrado o pendiente (Carlos 14/12/26)**: la misma regla impide borrar (y, por el 409 `PEDIDO_SIN_LINEAS` del PUT, dejar
+  sin líneas) un pedido con un enlace «Autorizado» («tiene un cobro por enlace de pago de X €. Devuélvalo o páselo a otro pedido antes.»; antes
+  «X € cobrados con un enlace de pago») o «Pendiente» («tiene un enlace de pago pendiente de X €. Anúlelo antes.»), de la misma lectura de
+  enlaces; `details` añade `enlacesPendientes` e `importeEnlacesPendientes`. Casos y los demás cierres: docs/claude/prepagos.md, «Cobro de un
+  enlace en un pedido vacío: cómo se cierra».
 - **Prepagos que suman 0 tampoco (decisión de Carlos, 02/12/26)**: antes miraba la SUMA y con +50 y −50 dejaba borrar, perdiendo las dos filas. Ahora
   cualquier fila de `Prepagos` impide borrar: mismo 409 `PEDIDO_NO_SE_PUEDE_BORRAR` (`details` lleva además `numeroPrepagos`). Textos: uno con importe,
   «tiene un prepago de 84,80 €. Devuélvalo o páselo a otro pedido antes.»; varios, «tiene 3 cobros apuntados (prepagos) que suman 30,00 €. Devuélvalo…»;
@@ -1035,7 +1040,8 @@ guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido
 
 - `ServicioBorrarPedidoVenta.BorrarCabeceraVacia(empresa, numero, operacion)`: si el pedido no tiene NINGUNA línea y `ReglaBorrarPedidoVenta`
   lo permite, borra sus etiquetas pendientes y la cabecera por SQL (`DELETE … AND NOT EXISTS (líneas)`) dentro de la transacción que haya
-  (TodoONada se une). Con prepago, enlace cobrado, envío… se queda (lo recoge el vigilante «pedido-vacio-con-cobro»). Si algo falla, a ELMAH
+  (TodoONada se une). Con prepago, enlace cobrado o pendiente (14/12/26; los pendientes con el pedido guardado ya han seguido a las líneas
+  con `TrasladoPrepagos`), envío… se queda (lo recoge el vigilante «pedido-vacio-con-cobro»). Si algo falla, a ELMAH
   «[Pedido sin líneas #538]» y se queda: nunca tumba la unión ni la agrupación.
 - **Unir** (`GestorPedidosVenta.PersistirUnion` → `BorrarAmpliacionSiQuedaVacia`): después de `TrasladarPrepagosAlUnir`, en el mismo
   TransactionScope. Solo ampliaciones que ya existían (número ≠ 0) y de la misma empresa.

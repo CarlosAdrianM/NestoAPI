@@ -195,3 +195,58 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   en silencio, como siempre); no se ha tocado.
 - Tests: `FechaCobroPrepagosTests` (MotivoFacturado y MotivoFechaCobroPrepagoFacturadoAlModificar) en la API; `PrepagoFechaCobroTests`
   (PedidoVentaTests) en Nesto.
+
+## Cobro de un enlace en un pedido vacío: cómo se cierra (Carlos 14/12/26)
+- Por qué (Carlos): que NO pueda volver a quedar un cobro colgado de un pedido vacío. La invariante `pedido-vacio-con-cobro` sacaba cuatro
+  cabeceras sin líneas con un enlace de pago (PagosTPV) «Autorizado». Qué pasó en cada una:
+  - **927599 y 927600** (02/10): la vendedora cobró los dos enlaces, creó otro pedido (927619) con las líneas y vació los dos anteriores con
+    un PUT de la API (`Lineas: []`).
+  - **926042** (11/09): las líneas se pasaron al 926037 a las 13:27 y a las 13:33 otra persona CREÓ el enlace nombrando el 926042, ya vacío;
+    se cobró a las 14:12.
+  - **931624** (25/11): cobrado el enlace, alguien borró las líneas fuera de la API (Nesto viejo, deducción; el rastro de borrados existe solo
+    desde el 11/12, ver «Un pedido con cobro no se queda sin líneas» arriba).
+  En los cuatro el cobro SÍ está contabilizado (apunte «Pago TPV …» en ExtractoCliente, TipoApunte 3, Nº Documento = los 10 últimos del
+  NumeroOrden) y en tres liquidado: falsas alarmas. Desde el 04/12/26 los enlaces con pedido van al prepago del pedido (#849).
+- Los cinco cierres:
+  1. **No se crea un enlace a nombre de un pedido vacío** (caso 926042): `POST api/Pagos` con `PedidoRelacionado` de un pedido que no existe
+     o no tiene NINGUNA línea (de ningún estado) → 400 de usted ANTES de crear nada: «El pedido N no tiene líneas: no se puede crear un
+     enlace de pago a su nombre. Compruebe si sus líneas se han pasado a otro pedido.» (o «… no existe …»). Regla pura
+     `ReglaEnlacePedidoSinLineas` (`Infraestructure/Pagos/EnlacesPagoPedido.cs`) y UNA lectura (la cabecera con el recuento de sus líneas,
+     `ServicioPagos.LineasPedidoEnlace`). Sin `PedidoRelacionado` (el pedido solo en el concepto), en los cobros de la app (`Pedido`/carrito)
+     y en el enlace de un recibo ya liquidado (`EfectoLiquidado`, A6) no cambia nada. OJO, cambio de comportamiento: un `PedidoRelacionado`
+     que NO EXISTE antes creaba el enlace con el aviso `PEDIDO_NO_GUARDADO`; ahora es 400. El de otro cliente con líneas sigue igual (aviso).
+  2. **El enlace PENDIENTE sigue a las líneas** (como el prepago, medida 1): `TrasladoPrepagos.SiQuedaSinLineas` (unir pedidos y motor de
+     agrupación de P.O./fin de mes, los únicos que lo llaman) pasa también al destino los enlaces de PagosTPV de TPV virtual en estado
+     «Pendiente» con el pedido guardado (`EmpresaPedido`/`Pedido`, #849, fuera del EDMX: sin las columnas, nada) cuando el origen se queda
+     sin líneas vivas. Regla pura `ReglaEnlacesSiguenLineas`. Solo cambia `PagosTPV.Pedido` (la Descripcion y la empresa no se tocan) y solo si
+     sigue pendiente; rastro en `Modificaciones` (Tabla «PagosTPV»: Anterior = id, orden, pedido, importe, descripción; Nuevo = destino y
+     motivo) en la MISMA transacción. Cuando el cliente lo paga, el cobro lee el pedido guardado, que ya es el destino, y va a su prepago con
+     el concepto «Enlace pago pedido {destino} {orden}» (la idempotencia por empresa + concepto no cambia: la orden lo hace único). Los
+     enlaces sin el pedido guardado (anteriores a #849) no se mueven: se quedan, y el cierre 3 impide borrar esa cabecera.
+  3. **Ni borrar el pedido ni dejarlo sin líneas con un enlace** (casos 927599/927600): LA MISMA `ReglaBorrarPedidoVenta` (DELETE, 409
+     `PEDIDO_SIN_LINEAS` del PUT con `puedeBorrarse`/`motivo`, y la cabecera vacía al unir o agrupar) impide ya con un enlace «Autorizado»
+     («tiene un cobro por enlace de pago de X €. Devuélvalo o páselo a otro pedido antes.») y AHORA también con uno «Pendiente» («tiene un
+     enlace de pago pendiente de X €. Anúlelo antes.»). Los dos salen de la MISMA lectura de los enlaces del pedido
+     (`LectorEnlacesPagoPedido.Leer`), sin consulta nueva. Datos aditivos en el 409: `enlacesPendientes`, `importeEnlacesPendientes`.
+  4. **Aviso el mismo día si un cobro llega a un pedido vacío** (caso 931624): al contabilizarse el cobro de un enlace con pedido guardado que
+     existe sin NINGUNA línea, «[Cobro de pedido vacío]» en ELMAH con pedido, cliente, importe y orden (`ReglaCobroPedidoVacio`,
+     `ServicioPagos.AvisarSiCobroDePedidoVacio`). La contabilización NO cambia (va a cuenta del cliente: «nada por facturar») y el aviso nunca
+     rompe el cobro (try/catch propio). Solo con el interruptor `Pagos.EnlacesPedidoAlPrepago` en Sombra o encendido (lo está, «1»): apagado no
+     se lee el pedido. Un pedido que ya NO EXISTE no avisa (decisión tomada al implementarlo: «vacío» = la cabecera sigue ahí).
+  5. **La invariante solo saca lo que de verdad está mal**: el enlace con su apunte «Pago TPV» liquidado o con su prepago ya no sale; con el
+     apunte pendiente sale «cobro contabilizado sin liquidar: X €» y sin nada, «sin contabilizar» (detalle en docs/claude/plataforma-avisos.md).
+- Huecos que quedan (sin cerrar, a decidir):
+  - **Nesto viejo y SQL directo** pueden seguir vaciando un pedido cobrado: lo cubre el disparador `trgLinPedidoVtaBorradas` (novedad 1658,
+    en Sombra hasta que se ponga en Bloqueo) y la invariante.
+  - **Traspaso a la empresa espejo** (`ServicioTraspasoEmpresa`): si el origen se queda vacío y no tiene prepagos, BORRA la cabecera aunque
+    tenga un enlace pendiente con el pedido guardado (su regla `ReglaTraspasoConPrepagos` solo mira Prepagos); si el cliente paga después, el
+    cobro va a cuenta (pedido que no existe) y no avisa. No se ha tocado (otra empresa: moverlo no es seguro).
+  - **Enlace creado SIN `PedidoRelacionado`, con el pedido solo en el concepto** («Pedido N» o «Pago pedido N …»): el cierre 1 NO lo
+    comprueba (Carlos: «no cambies nada cuando no llega pedido»). Nesto ya manda `PedidoRelacionado` (`PedidoVentaService.vb` y
+    `PlantillaVentaService.vb`, visto en su código el 14/12/26); NestoApp no (no aparece en su código), ni los enlaces escritos a mano, así
+    que el caso 926042 podría repetirse por esos caminos. Lo demás sí lo ve: `GuardarPedidoDelEnlace` guarda en la columna el pedido del concepto si existe y es del cliente,
+    así que el enlace sigue a las líneas (2), impide borrar (3), avisa al cobrarse (4) y lo ve la invariante (5). A decidir: aplicar la
+    misma comprobación al pedido que se saca del concepto.
+  - Enlaces muy antiguos sin el pedido en la columna (sin relleno): solo los ve el cierre 3 (lee también por el concepto).
+- Tests: `EnlacePagoPedidoVacioTests` (1 y 4), `PrepagosSiguenLineasTests` (Enlaces_*) y `CaminosTodoONadaLocalDbTests.EnlacePendiente_*` contra
+  LocalDB (2), `ReglaBorrarPedidoVentaTests` y `PedidoSinLineasTests` (3), `InvariantesTests` e `InvariantesLocalDbTests` (5).

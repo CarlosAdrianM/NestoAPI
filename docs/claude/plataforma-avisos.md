@@ -251,7 +251,7 @@ antes de pasar a Avisos.
 | `cobro-tpv-rendido` | Cobros | 10/12/26 | Rastro del reintento de cobro TPV con «Se rinde» en Modificaciones (Tabla PagosTPV) de los últimos 30 días. Sigue saliendo aunque alguien lo apunte a mano (no se puede saber sin repetir la regla de `ReglaReintentoCobroTPV.Resolver`) |
 | `pedido-sin-lineas` | Pedidos | 10/12/26 | CabPedidoVta sin LinPedidoVta ni Prepagos, tocada hace más de 2 h |
 | `prepagos-huerfanos` | Cobros | 01/11/26 | REUTILIZA `ConsultaPrepagosHuerfanos` (no SQL propio, no se duplica); el aviso sigue siendo el del job de las 7:20 |
-| `pedido-vacio-con-cobro` | Pedidos | 01/09/26 | CabPedidoVta sin LinPedidoVta, tocada hace más de 2 h, con alguna fila en Prepagos (Empresa, Pedido) sin Factura o un enlace de PagosTPV (EmpresaPedido, Pedido) con Estado «Autorizado»; el detalle da los importes y el NumeroOrden. Novedad 1658 (11/12/26) |
+| `pedido-vacio-con-cobro` | Pedidos | 01/09/26 | CabPedidoVta sin LinPedidoVta, tocada hace más de 2 h, con alguna fila en Prepagos (Empresa, Pedido) sin Factura o un enlace de PagosTPV (EmpresaPedido, Pedido) con Estado «Autorizado»; el detalle da los importes y el NumeroOrden. Novedad 1658 (11/12/26). Desde el 14/12/26 el enlace cobrado NO sale si su apunte «Pago TPV» (ExtractoCliente, TipoApunte 3, [Nº Documento] = RIGHT(RTRIM(NumeroOrden), 10)) está liquidado o si su cobro es un prepago (orden en el concepto); con pendiente dice «cobro contabilizado sin liquidar: X €» y sin nada «sin contabilizar» |
 | `rectificativa-pendiente-sin-vincular` | Facturas | 01/12/26 | RectificativaPendiente cuya línea de LinPedidoVta ya está facturada (estado 4, factura desde el arranque, 30 min de margen): `VincularRectificativaPendiente` no pasó la vinculación o no borró la pendiente (el detalle dice cuál). Las copias facturan en NV y `rectificativa-sin-vinculacion` (RV/RC) no las ve. Capa 2, 11/12/26; `InvariantesLocalDbTests` la ejecuta contra LocalDB |
 | `extracto-tienda-con-pendiente` | Cobros | 13/11/26 | ExtractoCliente del cliente genérico de la tienda online (`Constantes.ClientesEspeciales.TIENDA_ONLINE`, 31517) con ImportePdte ≠ 0 y `[Fecha Modificación]` de hace más de un día; arranca con #860. Novedad 1659 (11/12/26): ver «El céntimo del prepago» en facturacion-contabilidad.md |
 
@@ -262,6 +262,18 @@ antes de pasar a Avisos.
   enlaces de PagosTPV cobrados y mira desde septiembre. `pedido-sin-lineas` sigue siendo la de las cabeceras vacías SIN prepago.
 - Las columnas `PagosTPV.EmpresaPedido`/`Pedido` están fuera del EDMX (#849): si en una BD no existen, la invariante sale «NO SE PUDO MEDIR» y
   las demás siguen. Entra sola en la medición nocturna «z1» (mide todo el catálogo).
+- **Afinada el 14/12/26 (Carlos)**: los cuatro casos que sacaba (927599 y 927600, 926042, 931624) eran falsas alarmas: el cobro estaba
+  contabilizado («Pago TPV …» en ExtractoCliente) y, en tres, liquidado. Ahora, por cada enlace «Autorizado» de la cabecera vacía:
+  - apunte en ExtractoCliente de la MISMA empresa y cliente del pago (`e.Empresa = t.Empresa AND e.[Número] = t.Cliente`), `TipoApunte = '3'`
+    y `[Nº Documento] = RIGHT(RTRIM(t.NumeroOrden), 10)` (lo que escribe `ServicioPagos.ContabilizarCobro`) con todo su `ImportePdte` a 0
+    (`SUM(ABS(...)) = 0`) → NO sale;
+  - prepago con la orden en el `ConceptoAdicional` (el cobro fue al prepago, #849; si está en esta cabecera ya sale como prepago, y si está en
+    otro pedido es que siguió a las líneas) → NO sale (decisión tomada al implementarlo: es el mismo dinero, ya contado donde están las líneas);
+  - apunte con pendiente → sale con «cobro contabilizado sin liquidar: X €» (X = el valor absoluto del pendiente);
+  - ni apunte ni prepago → sale con «sin contabilizar».
+  El prepago sin facturar de la cabecera vacía sigue saliendo igual. Probada contra LocalDB con las tablas del SSDL
+  (`InvariantesLocalDbTests.PedidoVacioConCobro_*`). Lo que la cierra por delante: docs/claude/prepagos.md, «Cobro de un enlace en un pedido
+  vacío: cómo se cierra».
 
 - **Fuera, por no poder calibrarlas sin datos**: albarán de ruta propia sin ExtractoRuta (depende del tipo de ruta, de si es FDM o NRM —el
   ExtractoRuta va por albarán o por factura— y de si es agencia; sin ver datos daría falsos positivos). Candidatas para cuando se pueda mirar

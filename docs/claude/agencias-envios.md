@@ -220,3 +220,13 @@ nuevos siempre `{ Message, Codigo }` (`CodigosCircuitoDevoluciones`). Código: `
   `CierreManualEnvio` va por su propio endpoint y no pasa por la regla.
 - Tests: `ReglaTramitarAManoConReembolsoTests`, `PutEnviosAgenciaReembolsoTests` (TramitarAMano_*) y `ModificarDatosReenvioAgenciaTests`
   (TramitarAMano_*).
+
+### Comparativa con agencias sombra: job retirado (Carlos 14/12/26)
+- El job de Hangfire `comparativa-agencia-sombra` (diario a las 6:30) registraba en `ComparativaAgenciaSombra` qué envíos reales habría ganado
+  cada agencia SOMBRA (`AgenciasTransporte.EsSombra = 1`, p. ej. CTT antes de entrar) y a qué coste. Desde octubre no queda ninguna agencia
+  sombra y corría en vacío: se ha quitado su alta del arranque y `Startup` hace `RecurringJob.RemoveIfExists("comparativa-agencia-sombra")`
+  (el patrón de los jobs retirados) para que desaparezca del servidor al publicar.
+- Se quedan, por si vuelve a haber una agencia sombra: el servicio `ComparativaAgenciaSombraJobsService`, la tabla y el backfill bajo demanda
+  `POST api/Agencias/ComparativaSombra/Recalcular?dias=30` (`AgenciasTarifasController`). Para volver a tenerlo a diario, deshacer el cambio
+  de `Startup.cs`.
+- Test: `ComparativaAgenciaSombraJobsServiceTests.Startup_ElJobDiarioSeRetira_YElServicioSeQueda` (lee `Startup.cs`).

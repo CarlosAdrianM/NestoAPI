@@ -903,6 +903,9 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
     siendo TPVVirtual (correo previo, reintentos…). Se guarda solo si existe y es del cliente; si no, el enlace se crea igual, sin pedido
     (NO cae al concepto) y la respuesta trae el aviso `PedidoNoGuardado` («No se ha podido asociar el pedido N al enlace (no existe o no es
     de este cliente): el enlace se ha creado igual, sin pedido.»). Sin él, como siempre (concepto). Con él, el concepto puede ser libre.
+    **Desde el 14/12/26** un `PedidoRelacionado` que NO EXISTE o SIN NINGUNA LÍNEA es 400 y no se crea el enlace (`ReglaEnlacePedidoSinLineas`,
+    caso 926042); el aviso `PedidoNoGuardado` queda para el pedido de otro cliente. Ver docs/claude/prepagos.md, «Cobro de un enlace en un
+    pedido vacío: cómo se cierra».
   - El enlace que se regenera tras un pago denegado hereda el pedido del original (`ColumnaPedidoPagosTPV.CopiarDe`).
   - Miran primero la columna (el concepto, de respaldo): los avisos al crear el enlace (#679), el aviso de cobro con el envío en reparto
     con reembolso (`AvisarSiElEnvioVaContraReembolso` y `AvisoCobroEnlaceConReembolso.LeerDeBd`), la factura que liquida el enlace de un
