@@ -399,7 +399,9 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
 
             public ReentrenamientoModeloLlamadasJobsService Servicio()
                 => new ReentrenamientoModeloLlamadasJobsService(Entrenador, Almacen, Notificaciones, () => new DateTime(2026, 11, 7, 2, 30, 0),
-                    c => Parametros.TryGetValue(c, out string v) ? v : null, () => { }, Errores.Add, AlmacenSubgrupo);
+                    c => Parametros.TryGetValue(c, out string v) ? v : null, () => { }, Errores.Add, AlmacenSubgrupo, Registro);
+            public List<NestoAPI.Infraestructure.Modelos.FilaEntrenamientoModelo> Registradas = new List<NestoAPI.Infraestructure.Modelos.FilaEntrenamientoModelo>();
+            public NestoAPI.Infraestructure.Modelos.IRegistroEntrenamientosModelos Registro = A.Fake<NestoAPI.Infraestructure.Modelos.IRegistroEntrenamientosModelos>();
 
             public List<string> Avisos()
                 => Fake.GetCalls(Notificaciones).Select(c => ((NotificacionPushDTO)c.Arguments[2]).Cuerpo).ToList();
@@ -418,12 +420,15 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             foreach ((IEvaluacionModeloLlamadas e, bool promueve, string nombre) in new[] { (j.General, generalPromueve, "general"), (j.Subgrupo, subgrupoPromueve, "subgrupo") })
             {
                 _ = A.CallTo(() => e.Decision).Returns(new DecisionPuerta(promueve, $"motivo {nombre}"));
+                _ = A.CallTo(() => e.DatosSuficientes).Returns(true);
                 _ = A.CallTo(() => e.Comparacion).Returns($"comparación {nombre}");
                 _ = A.CallTo(() => e.Readme(A<string>._, A<string>._)).ReturnsLazily((string r, string res) => $"README {nombre} {res}");
                 _ = A.CallTo(() => e.Metadatos(A<DateTime>._, A<string>._)).ReturnsLazily((DateTime f, string o) =>
                     new MetadatosModelo { Fecha = f, ContactosHasta = new DateTime(2026, 10, 30), Origen = o });
                 _ = A.CallTo(() => e.EntrenarFinalYGuardar(A<string>._)).Invokes((string ruta) => File.WriteAllText(ruta, nombre));
             }
+            _ = A.CallTo(() => j.Registro.Apuntar(A<NestoAPI.Infraestructure.Modelos.FilaEntrenamientoModelo>._))
+                .Invokes((NestoAPI.Infraestructure.Modelos.FilaEntrenamientoModelo f) => j.Registradas.Add(f)).Returns(true);
             return j;
         }
 
@@ -444,9 +449,14 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             Assert.AreEqual("job mensual", j.AlmacenSubgrupo.LeerMetadatos().Origen);
             List<string> avisos = j.Avisos();
             Assert.AreEqual(2, avisos.Count);
-            StringAssert.StartsWith(avisos[0], "Modelo de llamadas: no promovido (motivo general)");
-            StringAssert.StartsWith(avisos[1], "Modelo de llamadas por subgrupo: promovido (comparación subgrupo). En sombra: la API no lo usa hasta poner ModeloLlamadas:Subgrupo:Activo = true");
+            StringAssert.StartsWith(avisos[0], "Modelo de llamadas: no promovido: motivo general");
+            StringAssert.StartsWith(avisos[1], "Modelo de llamadas por subgrupo: promovido: motivo subgrupo. En sombra: la API no lo usa hasta poner ModeloLlamadas:Subgrupo:Activo = true");
             Assert.AreEqual(0, j.Errores.Count);
+            Assert.IsNull(j.OpcionesSubgrupo.FechaActivo, "sin modelo por subgrupo no hay nada que refrescar: el primero tiene que ganar");
+            CollectionAssert.AreEqual(new[] { "llamadas", "llamadas-subgrupo" }, j.Registradas.Select(f => f.Modelo).ToList());
+            Assert.AreEqual("NoPromovido", j.Registradas[0].Resultado);
+            Assert.AreEqual("Promovido", j.Registradas[1].Resultado);
+            Assert.IsTrue(j.Registradas[1].ModeloActivo);
         }
 
         [TestMethod]
@@ -464,7 +474,8 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             Assert.AreEqual(new DateTime(2026, 10, 1), j.OpcionesSubgrupo.CorteActual);
             Assert.AreEqual("subgrupo viejo", File.ReadAllText(j.AlmacenSubgrupo.RutaModelo));
             Assert.AreEqual("README subgrupo no pasa", File.ReadAllText(j.AlmacenSubgrupo.RutaUltimoInforme));
-            StringAssert.StartsWith(j.Avisos()[1], "Modelo de llamadas por subgrupo: no promovido (motivo subgrupo). Se queda el que había.");
+            StringAssert.StartsWith(j.Avisos()[1], "Modelo de llamadas por subgrupo: no promovido: motivo subgrupo. Se queda el que había.");
+            Assert.IsNotNull(j.OpcionesSubgrupo.FechaActivo, "con modelo por subgrupo, su fecha (para el refresco con empate)");
         }
 
         [TestMethod]
@@ -515,7 +526,7 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             Assert.AreEqual(EstadoReentrenamiento.Pasaria, j.Servicio().Ejecutar(simular: true, "a mano"));
 
             Assert.IsFalse(File.Exists(j.AlmacenSubgrupo.RutaModelo));
-            StringAssert.StartsWith(j.Avisos()[1], "Modelo de llamadas por subgrupo: simulación, pasaría la puerta (motivo subgrupo)");
+            StringAssert.StartsWith(j.Avisos()[1], "Modelo de llamadas por subgrupo: simulación, pasaría la puerta: motivo subgrupo");
         }
 
         [TestMethod]

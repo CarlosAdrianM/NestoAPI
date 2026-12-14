@@ -1772,6 +1772,30 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'reentrenar-modelo-llamadas' configurado (todos los sábados a las 2:30)");
 
+            // Carlos, 14/12/26: la nota REAL de los modelos por semana cerrada (solo lee las tablas de negocio y escribe en
+            // dbo.ModelosNotaSemanal; sin la tabla no hace nada) y el boletín de los lunes (campana a los de ModeloLlamadas:UsuariosAviso y,
+            // con Modelos.BoletinCorreo, correo). Una vez por semana; docs/claude/modelos-ia.md.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Modelos.NotaSemanalModelosJobsService.ID_JOB,
+                () => Infraestructure.Modelos.NotaSemanalModelosJobsService.Ejecutar(),
+                Infraestructure.Modelos.NotaSemanalModelosJobsService.CRON, // Cron: los lunes a las 6:50
+                new RecurringJobOptions
+                {
+                    TimeZone = Infraestructure.Clientes.Embudo.EmbudoBloqueDiarioJobsService.ZonaMadrid()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'modelos-nota-semanal' configurado (lunes a las 6:50)");
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Modelos.BoletinModelosJobsService.ID_JOB,
+                () => Infraestructure.Modelos.BoletinModelosJobsService.Ejecutar(),
+                Infraestructure.Modelos.BoletinModelosJobsService.CRON, // Cron: los lunes a las 8:35
+                new RecurringJobOptions
+                {
+                    TimeZone = Infraestructure.Clientes.Embudo.EmbudoBloqueDiarioJobsService.ZonaMadrid()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'modelos-boletin' configurado (lunes a las 8:35)");
+
             // NestoAPI#671 (corte 2d): entrenamiento mensual del modelo de sugerencias de productos. SEGUNDO sábado de cada mes a
             // las 02:30 (el primero es el de llamadas): corre todos los sábados y el job sale si no es del 8 al 14. Misma cola
             // «entrenamiento» (servidor de un hilo, arriba). Guarda zip, json, README e informe con la fecha en

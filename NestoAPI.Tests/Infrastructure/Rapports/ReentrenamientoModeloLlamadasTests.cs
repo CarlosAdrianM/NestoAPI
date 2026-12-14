@@ -4,6 +4,7 @@ using ModeloLlamadaPedido.Datos;
 using ModeloLlamadaPedido.Evaluacion;
 using ModeloLlamadaPedido.Reentrenamiento;
 using NestoAPI.Controllers;
+using NestoAPI.Infraestructure.Modelos;
 using NestoAPI.Infraestructure.Notificaciones;
 using NestoAPI.Infraestructure.Rapports;
 using NestoAPI.Models;
@@ -33,6 +34,8 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
         private IServicioNotificacionesPush notificaciones;
         private List<Exception> errores;
         private Dictionary<string, string> parametros;
+        private List<FilaEntrenamientoModelo> registradas;
+        private IRegistroEntrenamientosModelos registro;
         private static readonly DateTime Ahora = new DateTime(2026, 11, 7, 2, 30, 0); // primer sábado de noviembre
 
         [TestInitialize]
@@ -49,6 +52,12 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             notificaciones = A.Fake<IServicioNotificacionesPush>();
             errores = new List<Exception>();
             parametros = new Dictionary<string, string>();
+            registradas = new List<FilaEntrenamientoModelo>();
+            registro = A.Fake<IRegistroEntrenamientosModelos>();
+            _ = A.CallTo(() => registro.Apuntar(A<FilaEntrenamientoModelo>._)).Invokes((FilaEntrenamientoModelo f) => registradas.Add(f)).Returns(true);
+            _ = A.CallTo(() => evaluacion.DatosSuficientes).Returns(true);
+            _ = A.CallTo(() => evaluacion.Contactos).Returns(250000);
+            _ = A.CallTo(() => evaluacion.Examen).Returns(new ResultadoExamen { K = 20, Decision = new DecisionExamen(TipoDecisionExamen.Gana, "gana") });
             _ = A.CallTo(() => entrenador.Evaluar(A<OpcionesReentrenamiento>._, A<DateTime>._)).Returns(evaluacion);
             // NestoAPI#618: tras el general se entrena el de subgrupo; aquí no pasa (sus casos, en ModeloSubgrupoTests).
             IEvaluacionModeloLlamadas subgrupo = A.Fake<IEvaluacionModeloLlamadas>();
@@ -81,7 +90,7 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
 
         private ReentrenamientoModeloLlamadasJobsService Servicio(Action asegurarNativo = null)
             => new ReentrenamientoModeloLlamadasJobsService(entrenador, almacen, notificaciones, () => Ahora,
-                clave => parametros.TryGetValue(clave, out string v) ? v : null, asegurarNativo ?? (() => { }), errores.Add);
+                clave => parametros.TryGetValue(clave, out string v) ? v : null, asegurarNativo ?? (() => { }), errores.Add, registro: registro);
 
         private void Decide(bool promover, string motivo = "P@20 60,0 % → 62,0 %, AUC 0,740 → 0,750")
             => A.CallTo(() => evaluacion.Decision).Returns(new DecisionPuerta(promover, motivo));
@@ -207,7 +216,12 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             Assert.AreEqual("deploy", File.ReadAllText(almacen.RutaAnterior));
             Assert.AreEqual("job mensual", almacen.LeerMetadatos().Origen);
             Assert.IsTrue(File.Exists(almacen.RutaUltimoInforme));
-            ComprobarAviso("Modelo de llamadas: promovido (P@20 60,0 % → 62,0 %, AUC 0,740 → 0,750)");
+            ComprobarAviso("Modelo de llamadas: promovido: P@20 60,0 % → 62,0 %, AUC 0,740 → 0,750");
+            FilaEntrenamientoModelo fila = registradas.Single(f => f.Modelo == ClavesModelos.LLAMADAS);
+            Assert.AreEqual(ResultadosEntrenamiento.PROMOVIDO, fila.Resultado);
+            Assert.IsTrue(fila.ModeloActivo);
+            Assert.AreEqual("job mensual", fila.Origen);
+            Assert.AreEqual(250000, fila.EjemplosEntrenamiento);
             Assert.AreEqual(0, errores.Count);
             Assert.AreEqual(0, Directory.GetFiles(carpeta, "*.tmp").Length);
         }
@@ -224,7 +238,9 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             Assert.AreEqual(rutaDeploy, almacen.RutaModeloActivo);
             A.CallTo(() => evaluacion.EntrenarFinalYGuardar(A<string>._)).MustNotHaveHappened();
             Assert.AreEqual("README no pasa", File.ReadAllText(almacen.RutaUltimoInforme));
-            ComprobarAviso("Modelo de llamadas: no promovido (la P@20 baja 3,0 puntos");
+            ComprobarAviso("Modelo de llamadas: no promovido: la P@20 baja 3,0 puntos");
+            Assert.AreEqual(ResultadosEntrenamiento.NO_PROMOVIDO, registradas.Single(f => f.Modelo == ClavesModelos.LLAMADAS).Resultado);
+            Assert.IsFalse(registradas.Single(f => f.Modelo == ClavesModelos.LLAMADAS).ModeloActivo);
             ComprobarAviso("El de producción no se toca");
             Assert.AreEqual(0, errores.Count);
         }
@@ -240,6 +256,7 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             Assert.IsFalse(File.Exists(almacen.RutaModelo));
             A.CallTo(() => evaluacion.EntrenarFinalYGuardar(A<string>._)).MustNotHaveHappened();
             ComprobarAviso("Modelo de llamadas: simulación, pasaría la puerta");
+            Assert.AreEqual(0, registradas.Count, "las simulaciones no se apuntan en el registro");
         }
 
         [TestMethod]
@@ -249,7 +266,7 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
 
             Assert.AreEqual(EstadoReentrenamiento.NoPromovido, Servicio().Ejecutar(simular: true, "a mano"));
 
-            ComprobarAviso("Modelo de llamadas: simulación, no promovido (el AUC baja");
+            ComprobarAviso("Modelo de llamadas: simulación, no promovido: el AUC baja");
         }
 
         [TestMethod]
@@ -264,6 +281,71 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             StringAssert.Contains(errores[0].Message, "tiempo de espera agotado");
             ComprobarAviso("Modelo de llamadas: error (tiempo de espera agotado)");
             Assert.IsFalse(File.Exists(almacen.RutaModelo));
+            Assert.AreEqual(ResultadosEntrenamiento.ERROR, registradas.Single(f => f.Modelo == ClavesModelos.LLAMADAS).Resultado);
+        }
+
+        [TestMethod]
+        public void Ejecutar_SinExamenSuficiente_SeQuedaElQueEstabaYLoApuntaComoSinExamen()
+        {
+            // Carlos, 14/12/26: con un activo de hace una semana todavía no hay examen
+            string motivo = "todavía no hay examen suficiente: 1.500 contactos (60 positivos) desde el 04/12/2026, que el modelo activo no vio; " +
+                "hacen falta 28 días (14 para aprender y 14 para examinar): faltan 21 días";
+            _ = A.CallTo(() => evaluacion.Examen).Returns(new ResultadoExamen { K = 20, Decision = new DecisionExamen(TipoDecisionExamen.SinExamen, motivo) });
+            Decide(false, motivo);
+
+            EstadoReentrenamiento estado = Servicio().Ejecutar(simular: false, "job semanal");
+
+            Assert.AreEqual(EstadoReentrenamiento.SinExamen, estado);
+            Assert.IsFalse(File.Exists(almacen.RutaModelo));
+            A.CallTo(() => evaluacion.EntrenarFinalYGuardar(A<string>._)).MustNotHaveHappened();
+            ComprobarAviso("Modelo de llamadas: se queda el que estaba: todavía no hay examen suficiente");
+            ComprobarAviso("faltan 21 días");
+            FilaEntrenamientoModelo fila = registradas.Single(f => f.Modelo == ClavesModelos.LLAMADAS);
+            Assert.AreEqual(ResultadosEntrenamiento.SIN_EXAMEN, fila.Resultado);
+            Assert.AreEqual(motivo, fila.Motivo);
+            Assert.IsFalse(fila.ModeloActivo);
+        }
+
+        [TestMethod]
+        public void Ejecutar_SinDatos_LoApuntaComoDatosInsuficientes()
+        {
+            _ = A.CallTo(() => evaluacion.DatosSuficientes).Returns(false);
+            Decide(false, "no hay datos suficientes para entrenar y validar");
+
+            Assert.AreEqual(EstadoReentrenamiento.DatosInsuficientes, Servicio().Ejecutar(simular: false, "job semanal"));
+            ComprobarAviso("Modelo de llamadas: no hay datos suficientes para entrenar y validar (no hay datos");
+            Assert.AreEqual(ResultadosEntrenamiento.DATOS_INSUFICIENTES, registradas.Single(f => f.Modelo == ClavesModelos.LLAMADAS).Resultado);
+        }
+
+        [TestMethod]
+        public void FilaRegistro_ConExamen_LlevaLosCortesYLasDosMetricas()
+        {
+            var periodo = new PeriodoExamen(new DateTime(2026, 12, 4), new DateTime(2026, 12, 18), new DateTime(2027, 1, 1));
+            var examen = new ResultadoExamen
+            {
+                Periodo = periodo,
+                Examen = new ConteoExamen(1200, 55),
+                K = 20,
+                Activo = new MetricasPuerta(0.457, 0.717),
+                Candidato = new MetricasPuerta(0.467, 0.714),
+                Decision = new DecisionExamen(TipoDecisionExamen.EmpateRefresco, "empatan")
+            };
+            _ = A.CallTo(() => evaluacion.Examen).Returns(examen);
+
+            FilaEntrenamientoModelo fila = ReentrenamientoModeloLlamadasJobsService.FilaRegistro(ClavesModelos.LLAMADAS, "job semanal",
+                EstadoReentrenamiento.Promovido, "empatan", true, evaluacion, new OpcionesReentrenamiento { DiasRefresco = 28 }, Ahora, 3600, "ruta");
+
+            Assert.AreEqual(new DateTime(2026, 12, 4), fila.CorteActivo);
+            Assert.AreEqual(new DateTime(2026, 12, 18), fila.CorteExamen);
+            Assert.AreEqual(1200, fila.EjemplosExamen);
+            Assert.AreEqual(55, fila.PositivosExamen);
+            Assert.AreEqual("AUC", fila.MetricaPrincipal);
+            Assert.AreEqual(0.717, fila.ValorActivo.Value, 1e-9);
+            Assert.AreEqual(0.714, fila.ValorCandidato.Value, 1e-9);
+            Assert.AreEqual("P@20", fila.MetricaSecundaria);
+            Assert.AreEqual(0.467, fila.ValorCandidato2.Value, 1e-9);
+            Assert.AreEqual(3600, fila.Segundos);
+            StringAssert.Contains(fila.Detalle, "EmpateRefresco");
         }
 
         [TestMethod]
@@ -316,12 +398,23 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
             Assert.AreEqual(rutaDeploy, porDefecto.ModeloActual);
             Assert.AreEqual(PuertaCalidad.MAX_BAJADA_PRECISION_POR_DEFECTO, porDefecto.MaxBajadaPrecision, 1e-9);
             Assert.AreEqual(PuertaCalidad.MAX_BAJADA_AUC_POR_DEFECTO, porDefecto.MaxBajadaAuc, 1e-9);
+            Assert.AreEqual(PuertaExamen.MIN_CONTACTOS_POR_DEFECTO, porDefecto.MinContactosExamen);
+            Assert.AreEqual(PuertaExamen.MIN_POSITIVOS_POR_DEFECTO, porDefecto.MinPositivosExamen);
+            Assert.AreEqual(PuertaExamen.DIAS_REFRESCO_POR_DEFECTO, porDefecto.DiasRefresco);
+            Assert.IsNotNull(porDefecto.FechaActivo, "el del deploy: la fecha del fichero");
 
             parametros[ReentrenamientoModeloLlamadasJobsService.CLAVE_MAX_BAJADA_PRECISION] = "2,5";
             parametros[ReentrenamientoModeloLlamadasJobsService.CLAVE_MAX_BAJADA_AUC] = "0.005";
             OpcionesReentrenamiento configuradas = Servicio().Opciones();
             Assert.AreEqual(0.025, configuradas.MaxBajadaPrecision, 1e-9);
             Assert.AreEqual(0.005, configuradas.MaxBajadaAuc, 1e-9);
+            parametros[ReentrenamientoModeloLlamadasJobsService.CLAVE_MIN_CONTACTOS] = "500";
+            parametros[ReentrenamientoModeloLlamadasJobsService.CLAVE_MIN_POSITIVOS] = " 40 ";
+            parametros[ReentrenamientoModeloLlamadasJobsService.CLAVE_DIAS_REFRESCO] = "nunca";
+            OpcionesReentrenamiento examen = Servicio().Opciones();
+            Assert.AreEqual(500, examen.MinContactosExamen);
+            Assert.AreEqual(40, examen.MinPositivosExamen);
+            Assert.AreEqual(PuertaExamen.DIAS_REFRESCO_POR_DEFECTO, examen.DiasRefresco, "un valor que no es número: el de por defecto");
 
             parametros[ReentrenamientoModeloLlamadasJobsService.CLAVE_MAX_BAJADA_PRECISION] = "mucho";
             Assert.AreEqual(PuertaCalidad.MAX_BAJADA_PRECISION_POR_DEFECTO, Servicio().Opciones().MaxBajadaPrecision, 1e-9);
@@ -355,7 +448,7 @@ namespace NestoAPI.Tests.Infrastructure.Rapports
 
             Assert.IsTrue(proceso.DatosSuficientes);
             Assert.IsFalse(proceso.Decision.Promover, "sin modelo actual no se promueve nunca");
-            Assert.AreEqual("no hay modelo actual con el que comparar", proceso.Decision.Motivo);
+            Assert.AreEqual(TipoDecisionExamen.SinModeloActivo, proceso.Examen.Decision.Tipo);
             Assert.IsFalse(double.IsNaN(proceso.Nuevo.Auc));
 
             string ruta = Path.Combine(Path.GetTempPath(), "NestoAPI619_" + Guid.NewGuid().ToString("N") + ".zip");

@@ -528,7 +528,7 @@ namespace NestoAPI.Tests.Infrastructure
 
         private ReentrenamientoModeloAceptacionJobsService Job(Func<List<MostradaAceptacion>> leer, DateTime ahora, IServicioNotificacionesPush notificaciones, List<Exception> errores)
             => new ReentrenamientoModeloAceptacionJobsService(leer, new AlmacenModeloSugerencias(carpeta), notificaciones, () => ahora,
-                _ => null, () => { }, errores.Add);
+                _ => null, () => { }, errores.Add, registro: A.Fake<NestoAPI.Infraestructure.Modelos.IRegistroEntrenamientosModelos>());
 
         [TestMethod]
         public void Job_EsDomingoDeMadrugada_EnLaColaDeEntrenamiento()
@@ -587,7 +587,8 @@ namespace NestoAPI.Tests.Infrastructure
             var errores = new List<Exception>();
             List<MostradaAceptacion> datos = Sinteticos(500);
             var job = new ReentrenamientoModeloAceptacionJobsService(() => datos, new AlmacenModeloSugerencias(carpeta), notificaciones,
-                () => new DateTime(2026, 11, 1, 3, 30, 0), _ => null, () => CargadorLightGbmNativo.Asegurar(), errores.Add);
+                () => new DateTime(2026, 11, 1, 3, 30, 0), _ => null, () => CargadorLightGbmNativo.Asegurar(), errores.Add,
+                registro: A.Fake<NestoAPI.Infraestructure.Modelos.IRegistroEntrenamientosModelos>());
 
             EstadoEntrenamientoAceptacion e = job.Ejecutar(false, "test");
 

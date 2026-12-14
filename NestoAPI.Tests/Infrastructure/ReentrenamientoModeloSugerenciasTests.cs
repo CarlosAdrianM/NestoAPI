@@ -82,7 +82,7 @@ namespace NestoAPI.Tests.Infrastructure
         private ReentrenamientoModeloSugerenciasJobsService Servicio(Action asegurarNativo = null, IEntrenadorModeloSugerencias otro = null)
             => new ReentrenamientoModeloSugerenciasJobsService(otro ?? entrenador, almacen, notificaciones, () => ahora,
                 clave => parametros.TryGetValue(clave, out string v) ? v : null, asegurarNativo ?? (() => { }), errores.Add,
-                () => memoriaLiberada++);
+                () => memoriaLiberada++, A.Fake<NestoAPI.Infraestructure.Modelos.IRegistroEntrenamientosModelos>());
 
         private void Decide(bool pasa, string motivo = "P@3 12,1 % → 15,3 % (+3,2 puntos), NDCG@3 no peor")
             => A.CallTo(() => evaluacion.Decision).Returns(new DecisionPuerta(pasa, motivo));

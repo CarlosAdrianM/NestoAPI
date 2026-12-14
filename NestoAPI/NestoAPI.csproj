@@ -905,6 +905,7 @@
     <Compile Include="Controllers\InformesController.CuentaExplotacionSedes.cs" />
     <Compile Include="Controllers\ServirJuntoController.cs" />
     <Compile Include="Controllers\ErroresController.cs" />
+    <Compile Include="Controllers\ModelosController.cs" />
     <Compile Include="Controllers\NotificacionesController.cs" />
     <Compile Include="Controllers\EscanerRemotoController.cs" />
     <Compile Include="Controllers\GlobosController.cs" />
@@ -1577,6 +1578,9 @@
     <Compile Include="Infraestructure\SugerenciasProductos\MotorSugerenciasProductos.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\PredictorSugerenciasProductos.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\RankingAceptacionSugerencias.cs" />
+    <Compile Include="Infraestructure\Modelos\BoletinModelos.cs" />
+    <Compile Include="Infraestructure\Modelos\NotaSemanalModelos.cs" />
+    <Compile Include="Infraestructure\Modelos\RegistroEntrenamientosModelos.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\ReentrenamientoModeloAceptacionJobsService.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\ReentrenamientoModeloSugerenciasJobsService.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\RepositorioSugerenciasProductos.cs" />

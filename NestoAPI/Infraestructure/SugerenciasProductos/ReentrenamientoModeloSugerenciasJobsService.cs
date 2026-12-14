@@ -18,6 +18,8 @@ using System.Linq;
 using System.Runtime;
 using System.Text;
 
+using NestoAPI.Infraestructure.Modelos;
+
 namespace NestoAPI.Infraestructure.SugerenciasProductos
 {
     /// <summary>NestoAPI#671 (corte 2d): lo que hace falta del núcleo para un entrenamiento (sustituible en los tests).</summary>
@@ -187,6 +189,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         private readonly Action asegurarNativo;
         private readonly Action<Exception> registrarError;
         private readonly Action liberarMemoria;
+        private readonly IRegistroEntrenamientosModelos registro;
 
         public ReentrenamientoModeloSugerenciasJobsService() : this(null)
         {
@@ -194,7 +197,8 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
 
         internal ReentrenamientoModeloSugerenciasJobsService(IEntrenadorModeloSugerencias entrenador, AlmacenModeloSugerencias almacen = null,
             IServicioNotificacionesPush notificaciones = null, Func<DateTime> ahora = null, Func<string, string> leerParametro = null,
-            Action asegurarNativo = null, Action<Exception> registrarError = null, Action liberarMemoria = null)
+            Action asegurarNativo = null, Action<Exception> registrarError = null, Action liberarMemoria = null,
+            IRegistroEntrenamientosModelos registro = null)
         {
             this.entrenador = entrenador ?? new EntrenadorModeloSugerencias();
             this.almacen = almacen ?? AlmacenModeloSugerencias.Produccion();
@@ -204,6 +208,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
             this.asegurarNativo = asegurarNativo ?? (() => _ = CargadorLightGbmNativo.Asegurar());
             this.registrarError = registrarError ?? ElmahHelper.Log;
             this.liberarMemoria = liberarMemoria ?? LiberarMemoria;
+            this.registro = registro ?? RegistroEntrenamientosModelos.Produccion();
         }
 
         /// <summary>Punto de entrada del job recurrente (todos los sábados; solo hace algo el segundo del mes de madrugada).</summary>
@@ -286,6 +291,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 if (!evaluacion.DatosSuficientes)
                 {
                     Avisar(TextoAviso(EstadoEntrenamientoSugerencias.DatosInsuficientes, evaluacion.Decision?.Motivo, null, null, rutaInforme));
+                    _ = registro.Apuntar(FilaRegistro(EstadoEntrenamientoSugerencias.DatosInsuficientes, evaluacion.Decision?.Motivo, origen, inicio, ahora(), evaluacion, anterior, rutaInforme));
                     return EstadoEntrenamientoSugerencias.DatosInsuficientes;
                 }
 
@@ -301,6 +307,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 Apuntar($"Terminado: {(estado == EstadoEntrenamientoSugerencias.Pasaria ? "pasaría" : "no pasaría")} la puerta.");
                 Avisar(TextoAviso(estado, evaluacion.Decision?.Motivo, evaluacion.Modelo, evaluacion.Reglas, rutaInforme)
                     + (anterior == null ? string.Empty : $" Modelo anterior ({anterior.Item1}): P@3 {Pct(anterior.Item2.P3)} en su validación."));
+                _ = registro.Apuntar(FilaRegistro(estado, evaluacion.Decision?.Motivo, origen, inicio, ahora(), evaluacion, anterior, rutaModelo));
                 return estado;
             }
             catch (Exception ex)
@@ -308,6 +315,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 Apuntar($"ERROR: {ex}");
                 registrarError(new Exception($"[Modelo de sugerencias] Error en el entrenamiento ({origen}): {ex.Message}", ex));
                 Avisar(TextoAviso(EstadoEntrenamientoSugerencias.Error, ex.Message, null, null, null));
+                _ = registro.Apuntar(FilaRegistro(EstadoEntrenamientoSugerencias.Error, ex.Message, origen, inicio, ahora(), null, null, null));
                 return EstadoEntrenamientoSugerencias.Error;
             }
             finally
@@ -323,6 +331,52 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 liberarMemoria();
             }
         }
+
+        /// <summary>
+        /// Carlos, 14/12/26: la fila de dbo.ModelosEntrenamientos. «Pasaría» es Promovido (Calcular usa solo el último zip que pasa la
+        /// puerta). La métrica principal es la P@3 con la diversidad (referencia: reglas-1) y la secundaria el NDCG@3; el «activo» se deja
+        /// vacío porque sus métricas son de OTRA validación (no comparables): van en el Detalle con las de «sin el estado» (features v1).
+        /// </summary>
+        internal static FilaEntrenamientoModelo FilaRegistro(EstadoEntrenamientoSugerencias estado, string motivo, string origen, DateTime inicio, DateTime fin,
+            IEvaluacionModeloSugerencias evaluacion, Tuple<string, MetadatosModelo> anterior, string ruta)
+        {
+            string resultado;
+            switch (estado)
+            {
+                case EstadoEntrenamientoSugerencias.Pasaria: resultado = ResultadosEntrenamiento.PROMOVIDO; break;
+                case EstadoEntrenamientoSugerencias.NoPasaria: resultado = ResultadosEntrenamiento.NO_PROMOVIDO; break;
+                case EstadoEntrenamientoSugerencias.DatosInsuficientes: resultado = ResultadosEntrenamiento.DATOS_INSUFICIENTES; break;
+                default: resultado = ResultadosEntrenamiento.ERROR; break;
+            }
+            return new FilaEntrenamientoModelo
+            {
+                Fecha = inicio,
+                Modelo = ClavesModelos.SUGERENCIAS,
+                Origen = origen,
+                Resultado = resultado,
+                Motivo = motivo,
+                ModeloActivo = estado == EstadoEntrenamientoSugerencias.Pasaria,
+                EjemplosExamen = evaluacion?.Modelo?.Sesiones,
+                MetricaPrincipal = "P@3",
+                ValorCandidato = Valor(evaluacion?.Modelo?.P3),
+                ValorReferencia = Valor(evaluacion?.Reglas?.P3),
+                MetricaSecundaria = "NDCG@3",
+                ValorCandidato2 = Valor(evaluacion?.Modelo?.Ndcg3),
+                Version = AlmacenModeloSugerencias.Sufijo(inicio),
+                Segundos = (int)Math.Max(0, (fin - inicio).TotalSeconds),
+                Detalle = JsonConvert.SerializeObject(new
+                {
+                    SinEstadoP3 = Valor(evaluacion?.SinEstado?.P3),
+                    SinEstadoNdcg3 = Valor(evaluacion?.SinEstado?.Ndcg3),
+                    ReglasNdcg3 = Valor(evaluacion?.Reglas?.Ndcg3),
+                    Anterior = anterior?.Item1,
+                    AnteriorP3EnSuValidacion = anterior == null ? null : Valor(anterior.Item2.P3),
+                    Ruta = ruta
+                })
+            };
+        }
+
+        private static double? Valor(double? v) => v == null || double.IsNaN(v.Value) || double.IsInfinity(v.Value) ? (double?)null : Math.Round(v.Value, 6);
 
         /// <summary>NestoAPI#683: el último modelo que pasa la puerta en la carpeta (sea de la versión de features que sea) y su json; null si no hay.</summary>
         private Tuple<string, MetadatosModelo> ModeloAnterior()

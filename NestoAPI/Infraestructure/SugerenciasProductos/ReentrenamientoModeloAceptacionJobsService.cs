@@ -1,6 +1,7 @@
 using Hangfire;
 using ModeloSugerenciasProductos.Aceptacion;
 using NestoAPI.Controllers;
+using NestoAPI.Infraestructure.Modelos;
 using NestoAPI.Infraestructure.Notificaciones;
 using NestoAPI.Infraestructure.Rapports;
 using NestoAPI.Models;
@@ -53,6 +54,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         private readonly Action asegurarNativo;
         private readonly Action<Exception> registrarError;
         private readonly OpcionesAceptacion opciones;
+        private readonly IRegistroEntrenamientosModelos registro;
 
         public ReentrenamientoModeloAceptacionJobsService() : this(null)
         {
@@ -60,7 +62,8 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
 
         internal ReentrenamientoModeloAceptacionJobsService(Func<List<MostradaAceptacion>> leer, AlmacenModeloSugerencias almacen = null,
             IServicioNotificacionesPush notificaciones = null, Func<DateTime> ahora = null, Func<string, string> leerParametro = null,
-            Action asegurarNativo = null, Action<Exception> registrarError = null, OpcionesAceptacion opciones = null)
+            Action asegurarNativo = null, Action<Exception> registrarError = null, OpcionesAceptacion opciones = null,
+            IRegistroEntrenamientosModelos registro = null)
         {
             this.leer = leer ?? (() => SugerenciasAceptacionSql.LeerEntrenamiento(ConfigurationManager.ConnectionStrings["NestoConnection"].ConnectionString));
             this.almacen = almacen ?? AlmacenModeloSugerencias.Produccion();
@@ -70,6 +73,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
             this.asegurarNativo = asegurarNativo ?? (() => _ = CargadorLightGbmNativo.Asegurar());
             this.registrarError = registrarError ?? ElmahHelper.Log;
             this.opciones = opciones ?? new OpcionesAceptacion();
+            this.registro = registro ?? RegistroEntrenamientosModelos.Produccion();
         }
 
         [Queue(COLA)]
@@ -105,6 +109,8 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 if (!proceso.DatosSuficientes)
                 {
                     Apuntar($"No se entrena: {proceso.Umbral.Motivo}.");
+                    _ = registro.Apuntar(FilaRegistro(EstadoEntrenamientoAceptacion.DatosInsuficientes, proceso.Umbral.Motivo, origen, inicio, ahora(),
+                        proceso.Metadatos(inicio, origen, rutaInforme)));
                     return EstadoEntrenamientoAceptacion.DatosInsuficientes;
                 }
 
@@ -115,6 +121,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 EstadoEntrenamientoAceptacion estado = proceso.Decision.Pasa ? EstadoEntrenamientoAceptacion.Pasa : EstadoEntrenamientoAceptacion.NoPasa;
                 Apuntar($"Terminado: {(proceso.Decision.Pasa ? "pasa" : "no pasa")} la puerta.");
                 Avisar(TextoAviso(estado, proceso.Decision.Motivo, rutaInforme, RankingAceptacionSugerencias.LeerModo(leerParametro)));
+                _ = registro.Apuntar(FilaRegistro(estado, proceso.Decision.Motivo, origen, inicio, ahora(), proceso.Metadatos(inicio, origen, rutaModelo)));
                 return estado;
             }
             catch (Exception ex)
@@ -122,6 +129,7 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 Apuntar($"ERROR: {ex}");
                 registrarError(new Exception($"[Modelo de aceptación] Error en el entrenamiento ({origen}): {ex.Message}", ex));
                 Avisar(TextoAviso(EstadoEntrenamientoAceptacion.Error, ex.Message, null, ModoRankingAceptacion.Sombra));
+                _ = registro.Apuntar(FilaRegistro(EstadoEntrenamientoAceptacion.Error, ex.Message, origen, inicio, ahora(), null));
                 return EstadoEntrenamientoAceptacion.Error;
             }
             finally
@@ -135,6 +143,47 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                     // El log es una ayuda.
                 }
             }
+        }
+
+        /// <summary>
+        /// Carlos, 14/12/26: la fila de dbo.ModelosEntrenamientos. «Pasa» es Promovido (la sombra y, en modo Activo, el orden usan el último
+        /// que pasa). Principal: AUC del modelo 2 frente al P1 de hoy (el «activo» de verdad: lo que ordena hoy); secundaria: la precisión de
+        /// la primera sugerencia; referencia: el bayesiano.
+        /// </summary>
+        internal static FilaEntrenamientoModelo FilaRegistro(EstadoEntrenamientoAceptacion estado, string motivo, string origen, DateTime inicio, DateTime fin,
+            MetadatosModeloAceptacion meta)
+        {
+            string resultado;
+            switch (estado)
+            {
+                case EstadoEntrenamientoAceptacion.Pasa: resultado = ResultadosEntrenamiento.PROMOVIDO; break;
+                case EstadoEntrenamientoAceptacion.NoPasa: resultado = ResultadosEntrenamiento.NO_PROMOVIDO; break;
+                case EstadoEntrenamientoAceptacion.DatosInsuficientes: resultado = ResultadosEntrenamiento.DATOS_INSUFICIENTES; break;
+                default: resultado = ResultadosEntrenamiento.ERROR; break;
+            }
+            return new FilaEntrenamientoModelo
+            {
+                Fecha = inicio,
+                Modelo = ClavesModelos.ACEPTACION,
+                Origen = origen,
+                Resultado = resultado,
+                Motivo = motivo,
+                ModeloActivo = estado == EstadoEntrenamientoAceptacion.Pasa,
+                CorteExamen = meta?.Corte,
+                EjemplosEntrenamiento = meta?.FilasEntrenamiento,
+                EjemplosExamen = meta?.FilasValidacion,
+                PositivosExamen = meta?.PositivosValidacion,
+                MetricaPrincipal = "AUC",
+                ValorActivo = meta?.AucActual,
+                ValorCandidato = meta?.Auc,
+                MetricaSecundaria = "Precisión de la primera",
+                ValorActivo2 = meta?.PrecisionPrimeraActual,
+                ValorCandidato2 = meta?.PrecisionPrimera,
+                ValorReferencia = meta?.AucBayes,
+                Version = AlmacenModeloSugerencias.Sufijo(inicio),
+                Segundos = (int)Math.Max(0, (fin - inicio).TotalSeconds),
+                Detalle = meta == null ? null : JsonConvert.SerializeObject(new { meta.Respondidas, meta.Anadidos, meta.Vendedores, meta.SenalesDebiles, meta.Fichero })
+            };
         }
 
         internal static string TextoAviso(EstadoEntrenamientoAceptacion estado, string motivo, string rutaInforme, ModoRankingAceptacion modo)

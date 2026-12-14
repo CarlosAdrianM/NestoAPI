@@ -104,6 +104,21 @@ namespace NestoAPI.Infraestructure.Rapports
             return activo == null ? (DateTime?)null : VentanaReentrenamiento.CorteDesdeFechaModelo(File.GetLastWriteTime(activo));
         }
 
+        /// <summary>
+        /// Carlos, 14/12/26 (refresco con empate): cuándo se promovió el modelo activo, de sus metadatos o, si no los tiene (el del deploy),
+        /// la fecha del fichero. Null si no hay modelo.
+        /// </summary>
+        public DateTime? FechaModeloActivo()
+        {
+            MetadatosModelo meta = LeerMetadatos();
+            if (meta != null && meta.Fecha > DateTime.MinValue)
+            {
+                return meta.Fecha;
+            }
+            string activo = RutaModeloActivo;
+            return activo == null ? (DateTime?)null : File.GetLastWriteTime(activo);
+        }
+
         /// <summary>Un temporal en la MISMA carpeta (File.Replace solo es atómico dentro del mismo volumen).</summary>
         public string NuevaRutaTemporal()
         {
