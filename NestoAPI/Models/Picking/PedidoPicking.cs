@@ -378,12 +378,14 @@ namespace NestoAPI.Models.Picking
             // Novedad 1658: a un pedido solo se le reserva hasta el total de sus líneas; el resto del apunte es libre.
             bool esteMismo = extracto.PedidoReservado == Id;
             string alPedido = esteMismo ? "a este pedido" : $"al pedido {extracto.PedidoReservado}";
-            string tope = extracto.TotalPedidoReservado.HasValue ? $" (sus líneas suman {extracto.TotalPedidoReservado:0.00})" : string.Empty;
+            // Novedad 1676: el tope es lo que le falta por cubrir; la traza dice de dónde sale (o que no se sabe y vale el total).
+            string tope = !string.IsNullOrEmpty(extracto.TopePedidoReservado) ? $" ({extracto.TopePedidoReservado})"
+                : extracto.TotalPedidoReservado.HasValue ? $" (sus líneas suman {extracto.TotalPedidoReservado:0.00})" : string.Empty;
             decimal reservado = ClasificadorSaldoAFavor.ParteReservada(extracto);
             decimal libre = ClasificadorSaldoAFavor.ParteLibre(extracto);
             if (libre == 0)
             {
-                return $"reservado {alPedido}";
+                return $"reservado {alPedido}{tope}";
             }
             return reservado == 0
                 ? $"libre: nombra {(esteMismo ? "este pedido" : $"el pedido {extracto.PedidoReservado}")}, que no tiene nada por cubrir{tope}"

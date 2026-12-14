@@ -54,16 +54,25 @@ namespace NestoAPI.Models.Picking
             List<string> referencias = ClasificadorSaldoAFavor.FacturasCandidatas(extractos).ToList();
             // Novedad 1658 (Carlos 11/12/26): en la misma consulta, el total de las líneas (con IVA) de cada pedido: es el tope de
             // lo que se le reserva. Una cabecera vacía (el 931624 del 39346) da 0 y su pago queda libre.
-            List<KeyValuePair<int, decimal>> filas = numeros.Count == 0 ? new List<KeyValuePair<int, decimal>>()
+            // Novedad 1676 (Carlos 14/12/26): en esa misma consulta, lo sin facturar (Estado -1 a 2), los prepagos sin facturar de
+            // esa cabecera y si tiene líneas facturadas: el tope es lo que le falta por cubrir, no el total de sus líneas.
+            int pendiente = Constantes.EstadosLineaVenta.PENDIENTE;
+            int albaran = Constantes.EstadosLineaVenta.ALBARAN;
+            int factura = Constantes.EstadosLineaVenta.FACTURA;
+            List<FilaCoberturaPedido> filas = numeros.Count == 0 ? new List<FilaCoberturaPedido>()
                 : db.CabPedidoVtas.Where(c => c.Nº_Cliente == cliente && numeros.Contains(c.Número))
-                    .Select(c => new
+                    .Select(c => new FilaCoberturaPedido
                     {
-                        c.Número,
-                        Total = db.LinPedidoVtas.Where(l => l.Empresa == c.Empresa && l.Número == c.Número).Sum(l => (decimal?)l.Total) ?? 0
+                        Pedido = c.Número,
+                        TotalLineas = db.LinPedidoVtas.Where(l => l.Empresa == c.Empresa && l.Número == c.Número).Sum(l => (decimal?)l.Total) ?? 0,
+                        SinFacturar = db.LinPedidoVtas.Where(l => l.Empresa == c.Empresa && l.Número == c.Número && l.Estado >= pendiente && l.Estado <= albaran)
+                            .Sum(l => (decimal?)l.Total) ?? 0,
+                        PrepagosSinFacturar = db.Prepagos.Where(p => p.Empresa == c.Empresa && p.Pedido == c.Número && p.Factura == null)
+                            .Sum(p => (decimal?)p.Importe) ?? 0,
+                        TieneLineasFacturadas = db.LinPedidoVtas.Any(l => l.Empresa == c.Empresa && l.Número == c.Número && l.Estado >= factura)
                     })
-                    .ToList()
-                    .Select(c => new KeyValuePair<int, decimal>(c.Número, c.Total))
                     .ToList();
+            List<KeyValuePair<int, string>> facturasPorPedido = FacturasDeLosPedidos(cliente, filas);
             List<string> facturas = referencias.Count == 0 ? new List<string>()
                 : db.CabsFacturasVtas.Where(f => f.Nº_Cliente == cliente && referencias.Contains(f.Número))
                     .Select(f => f.Número).Distinct().ToList();
@@ -71,7 +80,45 @@ namespace NestoAPI.Models.Picking
             List<CobroReservadoSaldo> reservados = ClasificadorSaldoAFavor.SaldosAFavor(extractos).Any()
                 ? Infraestructure.Cobros.EfectosLiquidados.LectorCobrosReservadosSaldo.Leer(db, new[] { cliente })
                 : new List<CobroReservadoSaldo>();
-            ClasificadorSaldoAFavor.Clasificar(extractos, ClasificadorSaldoAFavor.TotalesPorPedido(filas), facturas, reservados);
+            ClasificadorSaldoAFavor.Clasificar(extractos, ClasificadorSaldoAFavor.Coberturas(filas, facturasPorPedido), facturas, reservados);
+        }
+
+        /// <summary>
+        /// Novedad 1676: las facturas de los pedidos nombrados que tienen líneas facturadas, en UNA lectura corta (ninguna si no hay).
+        /// Lo pendiente de cobro de cada factura sale de los apuntes del cliente que ya están en memoria. Si la lectura falla, null:
+        /// esos pedidos reservan hasta el total de sus líneas (lo conservador) y la traza lo dice; el fallo va a ELMAH.
+        /// </summary>
+        private List<KeyValuePair<int, string>> FacturasDeLosPedidos(string cliente, List<FilaCoberturaPedido> filas)
+        {
+            List<int> conFacturadas = filas.Where(f => f.TieneLineasFacturadas).Select(f => f.Pedido).Distinct().ToList();
+            if (conFacturadas.Count == 0)
+            {
+                return new List<KeyValuePair<int, string>>();
+            }
+            int factura = Constantes.EstadosLineaVenta.FACTURA;
+            try
+            {
+                return db.LinPedidoVtas
+                    .Where(l => l.Nº_Cliente == cliente && conFacturadas.Contains(l.Número) && l.Estado >= factura && l.Nº_Factura != null)
+                    .Select(l => new { l.Número, l.Nº_Factura })
+                    .Distinct()
+                    .ToList()
+                    .Select(l => new KeyValuePair<int, string>(l.Número, l.Nº_Factura))
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    Elmah.ErrorLog.GetDefault(null)?.Log(new Elmah.Error(new Exception(
+                        $"[Picking: saldo a favor] No se pudieron leer las facturas de los pedidos {string.Join(", ", conFacturadas)} del cliente {cliente?.Trim()}: se reserva hasta el total de sus líneas.", ex)));
+                }
+                catch
+                {
+                    // Sin ELMAH (tests o sin contexto): no se para el picking.
+                }
+                return null;
+            }
         }
 
         /// <summary>

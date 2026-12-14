@@ -1564,6 +1564,178 @@ namespace NestoAPI.Tests.Models.Picking
 
         #endregion
 
+        #region Novedad 1676: a un pedido solo se le reserva lo que aún le falta por cubrir
+
+        private const string CONCEPTO_TPV_931083 = "Pago TPV Pago pedido 931083 de Nueva Visión";
+
+        private static FilaCoberturaPedido Fila(int pedido, decimal total, decimal sinFacturar, decimal prepagos = 0, bool facturadas = false)
+            => new FilaCoberturaPedido { Pedido = pedido, TotalLineas = total, SinFacturar = sinFacturar, PrepagosSinFacturar = prepagos, TieneLineasFacturadas = facturadas };
+
+        private static ExtractoClienteDTO Deuda(string factura, decimal pendiente, int id = 1)
+            => new ExtractoClienteDTO { id = id, importePendiente = pendiente, estado = "NRM", documento = factura + "  ", vencimiento = DateTime.Today.AddDays(30) };
+
+        /// <summary>El 4312: los apuntes clasificados con las coberturas que leería el rellenador y <paramref name="prepago"/> en el pedido que se prepara.</summary>
+        private static IRellenadorPrepagosService Rellenador4312(List<CoberturaPedidoNombrado> coberturas, decimal prepago, params ExtractoClienteDTO[] extractos)
+        {
+            IRellenadorPrepagosService rellenador = A.Fake<IRellenadorPrepagosService>();
+            A.CallTo(() => rellenador.Prepagos(A<int>.Ignored)).Returns(new List<PrepagoDTO> { new PrepagoDTO { Importe = prepago } });
+            var lista = extractos.ToList();
+            ClasificadorSaldoAFavor.Clasificar(lista, coberturas, new List<string>());
+            A.CallTo(() => rellenador.ExtractosPendientes(A<int>.Ignored)).Returns(lista);
+            A.CallTo(() => rellenador.PedidosPrepagoEnPicking(A<int>.Ignored)).Returns(new List<PedidoPrepagoEnPickingDTO>());
+            return rellenador;
+        }
+
+        // Regresión novedad 1676 (14/12/26): el 933066 del 4312 (149,06 €, 125,35 de prepago) se retuvo «por prepago» teniendo 23,71 a
+        // favor: lo que sobró de pagar el 931083, que ya estaba facturado entero (NV2618932, 134,32) y cobrado (pendiente 0).
+        [TestMethod]
+        public void PedidoPicking_SaldoAFavor_Caso933066_SobranteDeUnPedidoFacturadoYCobrado_EsLibreYElPedidoSale()
+        {
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(
+                new[] { Fila(931083, 134.32M, 0M, facturadas: true), Fila(933066, 149.06M, 149.06M, prepagos: 125.35M) },
+                new[] { new KeyValuePair<int, string>(931083, "NV2618932") });
+            // La factura está cobrada entera: su apunte no viene (el rellenador solo lee ImportePdte != 0)
+            IRellenadorPrepagosService rellenador = Rellenador4312(coberturas, 125.35M,
+                new ExtractoClienteDTO { id = 7001, importePendiente = -23.71M, estado = "NRM", concepto = CONCEPTO_TPV_931083 });
+            PedidoPicking pedido933066 = PedidoPre42004(rellenador, 933066, 149.06M);
+
+            Assert.IsTrue(PasadaDePicking(pedido933066)[933066]);
+            Assert.IsFalse(pedido933066.RetenidoPorPrepago);
+            Assert.AreEqual(149.06M, pedido933066.ImporteDisponiblePrepago);
+            ExtractoClienteDTO saldo = rellenador.ExtractosPendientes(933066).Single();
+            Assert.AreEqual(931083, saldo.PedidoReservado, "Sigue diciendo qué pedido nombra, para la traza");
+            Assert.AreEqual(0M, saldo.FaltaPorCubrirPedidoReservado);
+            Assert.IsTrue(ClasificadorSaldoAFavor.EsLibre(saldo));
+            string traza = pedido933066.TextoDesgloseRetencion();
+            StringAssert.Contains(traza, $"SaldoAFavorLibre={23.71M:0.00}");
+            StringAssert.Contains(traza, $"SaldoReservadoAOtros={0M:0.00}");
+            StringAssert.Contains(traza, $"libre: nombra el pedido 931083, que no tiene nada por cubrir (le falta por cubrir {0M:0.00}");
+            StringAssert.Contains(traza, $"sus líneas suman {134.32M:0.00}");
+        }
+
+        // La regla de la novedad 1658 (solo el total de las líneas) lo retenía: es el fallo que se arregla.
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_Caso933066_ConSoloElTotalDeLasLineas_SeguiriaReservado()
+        {
+            var saldo = ACuenta(23.71M, CONCEPTO_TPV_931083);
+            ClasificadorSaldoAFavor.Clasificar(new List<ExtractoClienteDTO> { saldo }, new Dictionary<int, decimal> { { 931083, 134.32M } }, new List<string>());
+
+            Assert.AreEqual(23.71M, saldo.ImporteReservado);
+            Assert.IsNull(saldo.FaltaPorCubrirPedidoReservado);
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_PedidoAMedioFacturar_ReservaSoloLoSinFacturar()
+        {
+            // 200 de líneas: 120 facturados (NV2600001, cobrada) y 80 sin facturar; pago de 100 → 80 reservados y 20 libres
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(
+                new[] { Fila(931083, 200M, 80M, facturadas: true) }, new[] { new KeyValuePair<int, string>(931083, "NV2600001") });
+            var pago = ACuenta(100M, CONCEPTO_TPV_931083);
+            var extractos = new List<ExtractoClienteDTO> { pago };
+
+            ClasificadorSaldoAFavor.Clasificar(extractos, coberturas, new List<string>());
+
+            Assert.AreEqual(80M, pago.FaltaPorCubrirPedidoReservado);
+            Assert.AreEqual(80M, ClasificadorSaldoAFavor.ReservadoA(extractos, 931083));
+            Assert.AreEqual(20M, ClasificadorSaldoAFavor.Libre(extractos));
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_PedidoFacturadoConLaFacturaPendiente_ReservaLoPendiente()
+        {
+            // El 931083 facturado entero y la factura SIN cobrar (134,32): el pago de 158,03 le reserva 134,32 y sobran 23,71 libres
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(
+                new[] { Fila(931083, 134.32M, 0M, facturadas: true) }, new[] { new KeyValuePair<int, string>(931083, "NV2618932") });
+            var pago = ACuenta(158.03M, CONCEPTO_TPV_931083);
+            var extractos = new List<ExtractoClienteDTO> { Deuda("NV2618932", 134.32M), pago, Deuda("NV2699999", 50M, id: 2) };
+
+            ClasificadorSaldoAFavor.Clasificar(extractos, coberturas, new List<string>());
+
+            Assert.AreEqual(134.32M, pago.FaltaPorCubrirPedidoReservado, "Solo cuenta la factura del pedido, no las demás deudas");
+            Assert.AreEqual(134.32M, ClasificadorSaldoAFavor.ReservadoA(extractos, 931083));
+            Assert.AreEqual(23.71M, ClasificadorSaldoAFavor.Libre(extractos));
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_PedidoSinLineas_ConCoberturas_TodoLibre()
+        {
+            // Caso 932837 / 931624 (novedad 1658) por el camino nuevo
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(new[] { Fila(931624, 0M, 0M) }, new List<KeyValuePair<int, string>>());
+            var pago = ACuenta(95.59M, CONCEPTO_TPV_931624);
+            var extractos = new List<ExtractoClienteDTO> { pago };
+
+            ClasificadorSaldoAFavor.Clasificar(extractos, coberturas, new List<string>());
+
+            Assert.AreEqual(931624, pago.PedidoReservado);
+            Assert.AreEqual(0M, ClasificadorSaldoAFavor.ReservadoA(extractos, 931624));
+            Assert.AreEqual(95.59M, ClasificadorSaldoAFavor.Libre(extractos));
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_VariosSaldosAlMismoPedido_LoQueLeFaltaSeRepartePorNumeroDeOrden()
+        {
+            // 80 sin facturar con 30 de prepago: le faltan 50
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(new[] { Fila(931083, 80M, 80M, prepagos: 30M) }, null);
+            var segundo = new ExtractoClienteDTO { id = 20, importePendiente = -30M, concepto = "Pago pedido 931083" };
+            var primero = new ExtractoClienteDTO { id = 10, importePendiente = -40M, concepto = "Pago pedido 931083" };
+            var extractos = new List<ExtractoClienteDTO> { segundo, primero };
+
+            ClasificadorSaldoAFavor.Clasificar(extractos, coberturas, new List<string>());
+
+            Assert.AreEqual(40M, primero.ImporteReservado, "El de nº de orden menor, entero");
+            Assert.AreEqual(10M, segundo.ImporteReservado, "El siguiente, hasta lo que le falta");
+            Assert.AreEqual(50M, ClasificadorSaldoAFavor.ReservadoA(extractos, 931083));
+            Assert.AreEqual(20M, ClasificadorSaldoAFavor.Libre(extractos));
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_PrepagosDeMas_NoPaganLaFacturaYaHecha()
+        {
+            // 50 sin facturar con 80 de prepago (sobran 30) y una factura del pedido pendiente de 30: le faltan 30, no 0
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(
+                new[] { Fila(931083, 120M, 50M, prepagos: 80M, facturadas: true) }, new[] { new KeyValuePair<int, string>(931083, "NV2600001") });
+            var pago = ACuenta(100M, "Pago pedido 931083");
+            var extractos = new List<ExtractoClienteDTO> { Deuda("nv2600001", 30M), pago };
+
+            ClasificadorSaldoAFavor.Clasificar(extractos, coberturas, new List<string>());
+
+            Assert.AreEqual(30M, pago.FaltaPorCubrirPedidoReservado);
+            Assert.AreEqual(30M, ClasificadorSaldoAFavor.ReservadoA(extractos, 931083));
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_LecturaDeFacturasFallida_ReservaHastaElTotalYLaTrazaLoDice()
+        {
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(
+                new[] { Fila(931083, 134.32M, 0M, facturadas: true), Fila(933066, 149.06M, 149.06M, prepagos: 125.35M) }, null);
+            IRellenadorPrepagosService rellenador = Rellenador4312(coberturas, 125.35M, ACuenta(23.71M, CONCEPTO_TPV_931083));
+            PedidoPicking pedido933066 = PedidoPre42004(rellenador, 933066, 149.06M);
+
+            Assert.IsFalse(PasadaDePicking(pedido933066)[933066], "Sin saber lo que le falta, lo conservador: como con la novedad 1658");
+            ExtractoClienteDTO saldo = rellenador.ExtractosPendientes(933066).Single();
+            Assert.IsNull(saldo.FaltaPorCubrirPedidoReservado);
+            Assert.AreEqual(23.71M, saldo.ImporteReservado);
+            StringAssert.Contains(pedido933066.TextoDesgloseRetencion(), "no se pudo leer lo que le falta por cubrir");
+            Assert.IsTrue(coberturas.Single(c => c.Pedido == 933066).Conocida, "El que no tiene líneas facturadas no necesita la lectura");
+        }
+
+        [TestMethod]
+        public void ClasificadorSaldoAFavor_Coberturas_SumaLasEmpresasYJuntaLasFacturas()
+        {
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(
+                new[] { Fila(930000, 40M, 10M, prepagos: 5M, facturadas: true), Fila(930000, 35M, 35M, prepagos: 0M) },
+                new[] { new KeyValuePair<int, string>(930000, "NV1 "), new KeyValuePair<int, string>(930000, "NV1"), new KeyValuePair<int, string>(930000, "NV3") });
+
+            CoberturaPedidoNombrado c = coberturas.Single();
+            Assert.AreEqual(75M, c.TotalLineas);
+            Assert.AreEqual(45M, c.SinFacturar);
+            Assert.AreEqual(5M, c.PrepagosSinFacturar);
+            CollectionAssert.AreEquivalent(new[] { "NV1", "NV3" }, c.Facturas);
+            Assert.AreEqual(0, ClasificadorSaldoAFavor.Coberturas(null, null).Count);
+        }
+
+        #endregion
+
         [TestMethod]
         public void PedidoPicking_SaldoAFavor_LosQueNoSonPrepago_NoCambian()
         {

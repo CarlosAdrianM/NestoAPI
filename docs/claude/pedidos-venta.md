@@ -329,7 +329,37 @@ vez en vez de cambiar la cantidad). Regla pura `Infraestructure/PedidosVenta/Reg
   dice «reservado al pedido N», «X reservado al pedido N (sus líneas suman T) y Y libre» o «libre: nombra el pedido N, que no tiene nada por
   cubrir (sus líneas suman 0,00)».
 - Límite conocido (decisión de Carlos): el tope NO resta los prepagos del propio pedido nombrado; si ese pedido ya está pagado por Prepagos,
-  su saldo a favor se le sigue reservando hasta el total de sus líneas.
+  su saldo a favor se le sigue reservando hasta el total de sus líneas. **Superado por la novedad 1676 (14/12/26), abajo.**
+
+## A un pedido solo se le reserva lo que aún le falta por cubrir (novedad 1676, 14/12/26)
+- Caso: el 933066 del 4312 (149,06 €, 125,35 de prepago) se retuvo «por prepago» con 23,71 a favor («Pago TPV Pago pedido 931083…»). El
+  931083 ya estaba facturado entero (NV2618932, 134,32) y COBRADO (pendiente 0): la clienta pagó 158,03 en dos pagos y sobraron 23,71. Con la
+  regla de la 1658 (tope = total de las líneas, 134,32) el sobrante se quedaba reservado a un pedido que ya no debía nada.
+- Regla (Carlos 14/12/26): a un pedido nombrado se le reserva como mucho lo que AÚN LE FALTA POR CUBRIR =
+  max(0, sin facturar − sus prepagos sin facturar) + lo pendiente de cobro de sus facturas. Sin facturar = `LinPedidoVta.Total` de Estado
+  -1 a 2 (presupuestos y notas de entrega no cuentan); pendiente de las facturas = los apuntes de deuda (ImportePdte > 0, empresas de la
+  deuda) del cliente cuyo Nº Documento es una factura de sus líneas. Facturado y cobrado entero = 0 = todo libre. Sin líneas = 0 (932837 /
+  931624 sigue igual). Varios saldos al mismo pedido: lo que le falta se reparte por nº de orden, como en la 1658.
+- Prepagos del propio pedido: SÍ se descuentan, pero solo de lo sin facturar. Al facturar, el prepago se queda en la factura, así que un
+  prepago de más no paga una factura ya hecha (50 sin facturar, 80 de prepago y 30 pendientes de una factura → le faltan 30, no 0).
+- Una factura de varios pedidos (fin de mes) cuenta entera en cada uno: se reserva de más, nunca de menos.
+- Si no se sabe lo que le falta (falla la lectura de las facturas), lo conservador: hasta el total de sus líneas, como en la 1658, y
+  «[Picking: saldo a favor] No se pudieron leer…» en ELMAH.
+- Dónde: `ClasificadorSaldoAFavor.Clasificar(extractos, coberturas, facturas, cobrosReservados)` (puro), `CoberturaPedidoNombrado`
+  (TotalLineas, SinFacturar, PrepagosSinFacturar, Facturas; `Conocida`), `FaltaPorCubrir`, `PendienteFacturas` y `Coberturas(filas,
+  facturasPorPedido)` (suma las cabeceras de la 1 y la espejo; facturas null = no se sabe para los que tienen líneas facturadas). La
+  sobrecarga con un diccionario de totales sigue siendo la regla de la 1658 (solo tests). En el DTO, `FaltaPorCubrirPedidoReservado` y
+  `TopePedidoReservado` (texto para la traza).
+- Consultas: la de los pedidos nombrados es LA MISMA, con tres subconsultas más por cabecera (sin facturar, prepagos sin facturar de esa
+  empresa y si tiene líneas facturadas); y UNA lectura corta más por cliente, las facturas (distintas) de los pedidos con líneas facturadas,
+  solo si hay alguno (`RellenadorPrepagosService.FacturasDeLosPedidos`). Lo pendiente de cada factura sale de los apuntes ya leídos.
+- Traza «[Picking: retenido por prepago]»: igual que en la 1658 (`SaldoReservadoAOtros`, `SaldoAFavorLibre`, «X reservado al pedido N (…) y Y
+  libre», «libre: nombra el pedido N, que no tiene nada por cubrir (…)»), y el paréntesis dice ahora «le falta por cubrir F: sin facturar S,
+  prepagos R, facturas pendientes de cobro P; sus líneas suman T» o «sus líneas suman T; no se pudo leer lo que le falta por cubrir, se
+  reserva hasta el total». También en «reservado al pedido N (…)» cuando no sobra nada.
+- Otros consumidores: `ReservadoA` en `ConsumidoPorOtrosPedidos` (pickings anteriores) usa ya el tope nuevo. NO cambian: `reservadoA` de GET
+  api/ExtractosCliente (solo cobros reservados de dbo.CobrosReservados, `LectorCobrosReservadosSaldo`), remesas (`ClientesConNegativos`, el
+  mismo lector) e invariantes (SQL propio): ninguno usa `PedidoReservado` ni el clasificador.
 
 ### Pago a plazos de un pedido ya creado, con cualquier financiera (NestoAPI#864, 13/11/26; continuación de #663)
 - Un empleado (Nesto) o un vendedor (NestoApp) pasa el pedido y el CLIENTE termina la financiación de ese pedido en la app (push) o con

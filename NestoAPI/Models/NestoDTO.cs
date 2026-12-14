@@ -297,6 +297,12 @@ namespace NestoAPI.Models
         public decimal ImporteReservado { get; set; }
         /// <summary>Novedad 1658: el total de las líneas de <see cref="PedidoReservado"/> (el tope), para explicarlo en la traza.</summary>
         public decimal? TotalPedidoReservado { get; set; }
+        /// <summary>Novedad 1676 (Carlos 14/12/26): lo que a <see cref="PedidoReservado"/> aún le falta por cubrir (sin facturar −
+        /// prepagos + facturas pendientes de cobro), que es el tope de lo reservado; null si no se sabe (tope = total de las líneas).
+        /// Solo lo rellena el picking.</summary>
+        public decimal? FaltaPorCubrirPedidoReservado { get; set; }
+        /// <summary>Novedad 1676: de dónde sale el tope, para la traza del picking. Solo lo rellena el picking.</summary>
+        public string TopePedidoReservado { get; set; }
         /// <summary>Pago de un efecto liquidado (Carlos 11/12/26): este cobro está reservado (dbo.CobrosReservados, reserva viva) al efecto
         /// «NV2619417/1»: no es saldo libre ni cubre pedidos. Null si no. Lo rellenan el picking y GET api/ExtractosCliente?cliente=.</summary>
         public string reservadoA { get; set; }

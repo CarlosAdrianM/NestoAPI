@@ -75,22 +75,42 @@ namespace NestoAPI.Models.Picking
         /// (<paramref name="totalesPorPedido"/>: pedido del cliente → suma de Total de LinPedidoVta, con IVA). Si varios saldos lo
         /// nombran, el tope es para la suma de todos y se reparte por nº de orden del extracto (<see cref="ExtractoClienteDTO.id"/>);
         /// lo que sobra de cada apunte es saldo LIBRE. Un pedido sin líneas reserva 0: su pago es todo libre (caso 932837 / 931624).
-        /// Los prepagos del pedido NO se restan del tope (límite conocido, para que quede simple).</para>
+        /// Con solo los totales no se sabe lo que le falta (novedad 1676): el tope es el total de las líneas. El picking usa la
+        /// sobrecarga con <see cref="CoberturaPedidoNombrado"/>, que reserva solo lo que le falta por cubrir.</para>
         /// </summary>
         public static void Clasificar(IEnumerable<ExtractoClienteDTO> extractos, IDictionary<int, decimal> totalesPorPedido, ICollection<string> facturasDelCliente,
             IEnumerable<CobroReservadoSaldo> cobrosReservados = null)
+            => Clasificar(extractos, (totalesPorPedido ?? new Dictionary<int, decimal>())
+                    .Select(t => new CoberturaPedidoNombrado { Pedido = t.Key, TotalLineas = t.Value }),
+                facturasDelCliente, cobrosReservados);
+
+        /// <summary>
+        /// Novedad 1676 (Carlos 14/12/26): a un pedido se le reserva como mucho lo que AÚN LE FALTA POR CUBRIR
+        /// (<see cref="FaltaPorCubrir"/>): lo que tiene sin facturar menos sus prepagos sin facturar, más lo pendiente de cobro de
+        /// sus facturas (los apuntes de deuda de <paramref name="extractos"/> cuyo documento es una de ellas). Facturado y cobrado
+        /// entero = 0: el saldo que lo nombra es todo LIBRE (caso 931083 / 933066 del 4312). Sin líneas = 0 (caso 932837 / 931624).
+        /// Si lo que le falta no se sabe (<see cref="CoberturaPedidoNombrado.Conocida"/> false: lectura que falló), el tope es el
+        /// total de sus líneas, como en la novedad 1658, y la traza lo dice. El reparto entre varios saldos que lo nombran no cambia.
+        /// </summary>
+        public static void Clasificar(IEnumerable<ExtractoClienteDTO> extractos, IEnumerable<CoberturaPedidoNombrado> coberturas, ICollection<string> facturasDelCliente,
+            IEnumerable<CobroReservadoSaldo> cobrosReservados = null)
         {
+            List<ExtractoClienteDTO> todos = (extractos ?? Enumerable.Empty<ExtractoClienteDTO>()).Where(e => e != null).ToList();
             List<CobroReservadoSaldo> reservados = (cobrosReservados ?? Enumerable.Empty<CobroReservadoSaldo>()).Where(r => r != null).ToList();
-            var totales = totalesPorPedido ?? new Dictionary<int, decimal>();
+            Dictionary<int, CoberturaPedidoNombrado> porPedido = (coberturas ?? Enumerable.Empty<CoberturaPedidoNombrado>())
+                .Where(c => c != null).GroupBy(c => c.Pedido).ToDictionary(g => g.Key, g => g.First());
+            var totales = porPedido;
             var facturas = new HashSet<string>((facturasDelCliente ?? new List<string>())
                 .Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim().ToUpperInvariant()));
-            List<ExtractoClienteDTO> saldos = SaldosAFavor(extractos).ToList();
+            List<ExtractoClienteDTO> saldos = SaldosAFavor(todos).ToList();
             foreach (ExtractoClienteDTO extracto in saldos)
             {
                 extracto.PedidoReservado = null;
                 extracto.FacturaReservada = null;
                 extracto.ImporteReservado = 0;
                 extracto.TotalPedidoReservado = null;
+                extracto.FaltaPorCubrirPedidoReservado = null;
+                extracto.TopePedidoReservado = null;
                 extracto.reservadoA = null;
                 // Pago de un efecto liquidado (Carlos 11/12/26): el cobro reservado a un efecto es entero de ese efecto (como una factura):
                 // ni cubre pedidos ni es libre. Liberado ya no viene aquí: vuelve a ser libre.
@@ -114,19 +134,105 @@ namespace NestoAPI.Models.Picking
                 extracto.FacturaReservada = Referencias(extracto.concepto).FirstOrDefault(f => facturas.Contains(f) && f != propio);
             }
 
-            // Novedad 1658: el tope de cada pedido, repartido por nº de orden entre los apuntes que lo nombran
+            // Novedad 1658: el tope de cada pedido, repartido por nº de orden entre los apuntes que lo nombran.
+            // Novedad 1676: el tope es lo que le falta por cubrir (o el total de sus líneas si eso no se sabe).
             foreach (IGrouping<int, ExtractoClienteDTO> grupo in saldos.Where(e => e.PedidoReservado.HasValue).GroupBy(e => e.PedidoReservado.Value))
             {
-                decimal total = totales[grupo.Key];
-                decimal quedaPorReservar = Math.Max(0, total);
+                CoberturaPedidoNombrado cobertura = totales[grupo.Key];
+                decimal? falta = FaltaPorCubrir(cobertura, todos);
+                decimal tope = falta ?? cobertura.TotalLineas;
+                decimal quedaPorReservar = Math.Max(0, tope);
+                string textoTope = TextoTope(cobertura, todos);
                 foreach (ExtractoClienteDTO extracto in grupo.OrderBy(e => e.id))
                 {
                     decimal importe = -extracto.importePendiente;
                     extracto.ImporteReservado = Math.Min(importe, quedaPorReservar);
-                    extracto.TotalPedidoReservado = total == decimal.MaxValue ? (decimal?)null : total;
+                    extracto.TotalPedidoReservado = cobertura.TotalLineas == decimal.MaxValue ? (decimal?)null : cobertura.TotalLineas;
+                    extracto.FaltaPorCubrirPedidoReservado = falta;
+                    extracto.TopePedidoReservado = textoTope;
                     quedaPorReservar -= extracto.ImporteReservado;
                 }
             }
+        }
+
+        /// <summary>
+        /// Novedad 1676: lo pendiente de cobro de las facturas del pedido: la suma de los apuntes de deuda (ImportePdte &gt; 0) de
+        /// <paramref name="extractos"/> cuyo nº de documento es una de <see cref="CoberturaPedidoNombrado.Facturas"/>. Una factura
+        /// de varios pedidos cuenta entera en cada uno (se reserva de más, nunca de menos).
+        /// </summary>
+        public static decimal PendienteFacturas(CoberturaPedidoNombrado cobertura, IEnumerable<ExtractoClienteDTO> extractos)
+        {
+            if (cobertura?.Facturas == null || cobertura.Facturas.Count == 0)
+            {
+                return 0;
+            }
+            var facturas = new HashSet<string>(cobertura.Facturas.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim().ToUpperInvariant()));
+            return (extractos ?? Enumerable.Empty<ExtractoClienteDTO>())
+                .Where(e => e != null && e.importePendiente > 0 && !string.IsNullOrWhiteSpace(e.documento)
+                    && facturas.Contains(e.documento.Trim().ToUpperInvariant()))
+                .Sum(e => e.importePendiente);
+        }
+
+        /// <summary>
+        /// Novedad 1676 (Carlos 14/12/26): lo que al pedido AÚN le falta por cubrir = max(0, sin facturar − sus prepagos sin
+        /// facturar) + lo pendiente de cobro de sus facturas. Los prepagos solo se descuentan de lo sin facturar: al facturar se
+        /// quedan en la factura, así que nunca pagan una factura ya hecha. Null si no se sabe (lectura que falló): el llamador
+        /// usa entonces el total de las líneas.
+        /// </summary>
+        public static decimal? FaltaPorCubrir(CoberturaPedidoNombrado cobertura, IEnumerable<ExtractoClienteDTO> extractos)
+        {
+            if (cobertura == null || !cobertura.Conocida)
+            {
+                return null;
+            }
+            return Math.Max(0, cobertura.SinFacturar.Value - cobertura.PrepagosSinFacturar) + PendienteFacturas(cobertura, extractos);
+        }
+
+        /// <summary>Para la traza: de dónde sale el tope («le falta por cubrir F: …; sus líneas suman T» o el total si no se sabe).</summary>
+        internal static string TextoTope(CoberturaPedidoNombrado cobertura, IEnumerable<ExtractoClienteDTO> extractos)
+        {
+            if (cobertura == null || cobertura.TotalLineas == decimal.MaxValue)
+            {
+                return null;
+            }
+            decimal? falta = FaltaPorCubrir(cobertura, extractos);
+            if (!falta.HasValue)
+            {
+                // Facturas null = la lectura falló (Coberturas); sin más datos (solo totales) es el texto de la novedad 1658.
+                return $"sus líneas suman {cobertura.TotalLineas:0.00}"
+                    + (cobertura.Facturas == null ? "; no se pudo leer lo que le falta por cubrir, se reserva hasta el total" : string.Empty);
+            }
+            return $"le falta por cubrir {falta.Value:0.00}: sin facturar {cobertura.SinFacturar.Value:0.00}, prepagos {cobertura.PrepagosSinFacturar:0.00}, "
+                + $"facturas pendientes de cobro {PendienteFacturas(cobertura, extractos):0.00}; sus líneas suman {cobertura.TotalLineas:0.00}";
+        }
+
+        /// <summary>
+        /// Novedad 1676: las coberturas de los pedidos nombrados, de las filas de UNA consulta (una por cabecera: la 1 y la espejo
+        /// se suman) y de sus facturas (<paramref name="facturasPorPedido"/>, otra lectura corta; null = no se pudo leer: los
+        /// pedidos con líneas facturadas quedan sin saber lo que les falta y reservan hasta el total, como antes).
+        /// </summary>
+        public static List<CoberturaPedidoNombrado> Coberturas(IEnumerable<FilaCoberturaPedido> filas, IEnumerable<KeyValuePair<int, string>> facturasPorPedido)
+        {
+            List<KeyValuePair<int, string>> facturas = facturasPorPedido?.ToList();
+            return (filas ?? Enumerable.Empty<FilaCoberturaPedido>())
+                .Where(f => f != null)
+                .GroupBy(f => f.Pedido)
+                .Select(g =>
+                {
+                    bool conFacturadas = g.Any(f => f.TieneLineasFacturadas);
+                    bool seSabe = !conFacturadas || facturas != null;
+                    return new CoberturaPedidoNombrado
+                    {
+                        Pedido = g.Key,
+                        TotalLineas = g.Sum(f => f.TotalLineas),
+                        SinFacturar = seSabe ? g.Sum(f => f.SinFacturar) : (decimal?)null,
+                        PrepagosSinFacturar = g.Sum(f => f.PrepagosSinFacturar),
+                        Facturas = !seSabe ? null
+                            : (facturas ?? new List<KeyValuePair<int, string>>()).Where(f => f.Key == g.Key && !string.IsNullOrWhiteSpace(f.Value))
+                                .Select(f => f.Value.Trim()).Distinct().ToList()
+                    };
+                })
+                .ToList();
         }
 
         /// <summary>
@@ -160,7 +266,7 @@ namespace NestoAPI.Models.Picking
         public static bool EsLibre(ExtractoClienteDTO extracto)
             => extracto != null && ParteReservada(extracto) == 0;
 
-        /// <summary>El saldo a favor reservado a ese pedido (positivo; como mucho el total de sus líneas).</summary>
+        /// <summary>El saldo a favor reservado a ese pedido (positivo; como mucho lo que le falta por cubrir, novedad 1676).</summary>
         public static decimal ReservadoA(IEnumerable<ExtractoClienteDTO> extractos, int pedido)
             => SaldosAFavor(extractos).Where(e => e.PedidoReservado == pedido).Sum(ParteReservada);
 
@@ -171,6 +277,34 @@ namespace NestoAPI.Models.Picking
         /// <summary>El saldo a favor libre (sin documento del cliente o lo que sobra del tope de su pedido; positivo).</summary>
         public static decimal Libre(IEnumerable<ExtractoClienteDTO> extractos)
             => SaldosAFavor(extractos).Sum(ParteLibre);
+    }
+
+    /// <summary>
+    /// Novedad 1676: lo que se sabe de un pedido nombrado por un saldo a favor para calcular lo que le falta por cubrir.
+    /// </summary>
+    public class CoberturaPedidoNombrado
+    {
+        public int Pedido { get; set; }
+        /// <summary>Suma de Total de todas sus líneas, con IVA (el tope de la novedad 1658, el de reserva cuando no se sabe más).</summary>
+        public decimal TotalLineas { get; set; }
+        /// <summary>Suma de Total de sus líneas pendientes, en curso o en albarán (Estado -1 a 2), con IVA. Null = no se sabe.</summary>
+        public decimal? SinFacturar { get; set; }
+        /// <summary>Sus prepagos sin facturar (Prepagos.Factura null).</summary>
+        public decimal PrepagosSinFacturar { get; set; }
+        /// <summary>Las facturas de sus líneas facturadas. Null = no se sabe (lectura que falló).</summary>
+        public List<string> Facturas { get; set; } = new List<string>();
+        /// <summary>Se sabe lo que le falta: se conoce lo sin facturar y la lista de sus facturas.</summary>
+        public bool Conocida => SinFacturar.HasValue && Facturas != null;
+    }
+
+    /// <summary>Novedad 1676: una fila de la consulta de los pedidos nombrados (una por cabecera: empresa 1 y espejo van aparte).</summary>
+    public class FilaCoberturaPedido
+    {
+        public int Pedido { get; set; }
+        public decimal TotalLineas { get; set; }
+        public decimal SinFacturar { get; set; }
+        public decimal PrepagosSinFacturar { get; set; }
+        public bool TieneLineasFacturadas { get; set; }
     }
 
     /// <summary>Un cobro reservado vivo (dbo.CobrosReservados) del cliente: el apunte de pago y el efecto al que está reservado.</summary>
