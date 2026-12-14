@@ -1,5 +1,6 @@
 ﻿using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.AlbaranesVenta;
+using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.Facturas;
 using NestoAPI.Models.Facturas;
 using System.Collections.Generic;
@@ -91,8 +92,11 @@ namespace NestoAPI.Controllers
             }
             catch (System.Exception ex)
             {
-                ElmahHelper.Log(ex); // 28/09/26: InternalServerError se salta el GlobalExceptionFilter
-                return InternalServerError(ex);
+                ElmahHelper.Log(ex); // 28/09/26: InternalServerError se salta el GlobalExceptionFilter. El texto completo, aquí.
+                // Novedad 1678 (14/12/26): al usuario, sin el ruido del procedimiento («recuento de transacciones…», «Correo (Id.:
+                // …) en cola», líneas repetidas) y, si es stock negativo, una frase con los productos. Mismo 500 y misma forma del
+                // JSON (ExceptionMessage), sin la cadena de InnerException que Nesto pegaría línea a línea.
+                return InternalServerError(new System.Exception(MensajesErrorSql.MensajeAlbaranVenta(pedido, ex)));
             }
         }
     }

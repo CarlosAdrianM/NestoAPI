@@ -231,8 +231,9 @@ namespace NestoAPI.Infraestructure.Contabilidad
 
         internal static string ComponerMensajeSinRuidoDeTransacciones(IEnumerable<KeyValuePair<int, string>> errores)
         {
+            // Novedad 1678: el ruido lo decide EL núcleo (MensajesErrorSql): además del 266/3902/3903, el «Correo (Id.: N) en cola».
             List<string> negocio = errores
-                .Where(e => e.Key != 266 && e.Key != 3902 && e.Key != 3903)
+                .Where(e => !NestoAPI.Infraestructure.Exceptions.MensajesErrorSql.EsRuido(e.Key, e.Value))
                 .Select(e => e.Value?.Trim())
                 .Where(m => !string.IsNullOrEmpty(m))
                 .Distinct()

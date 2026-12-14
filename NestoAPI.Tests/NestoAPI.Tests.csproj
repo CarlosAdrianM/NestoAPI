@@ -1219,6 +1219,7 @@
     <Compile Include="Infrastructure\ServicioExtractoProductoTests.cs" />
     <Compile Include="Infrastructure\AlbaranFaltasAriadnaTests.cs" />
     <Compile Include="Infrastructure\GestorAlbaranesVentaTests.cs" />
+    <Compile Include="Infrastructure\MensajesErrorSqlTests.cs" />
     <Compile Include="Infrastructure\GestorPedidosVentaTests.cs" />
     <Compile Include="Infrastructure\Domiciliaciones\GestorDomiciliacionesTests.cs" />
     <Compile Include="Infrastructure\Rectificativas\GestorCopiaPedidosTests.cs" />

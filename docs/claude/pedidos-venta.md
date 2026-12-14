@@ -1091,3 +1091,27 @@ guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido
   `PlantillaVentasController.ConsultaUltimasVentas` (una sola consulta, sin N+1). Sigue con `[CerradoAClientesTienda]` (NestoAPI#190), sin cambios.
 - Tests: `UltimasVentasProductoClienteTests` (en `PlantillaVentasControllerTests.cs`): campos de siempre y nuevos, abonos y `soloVentas`,
   `maximo` y su tope, filtro, nombres del JSON, parámetros opcionales y el filtro de clientes de la tienda.
+
+## Crear el albarán sin stock: mensaje limpio al usuario (novedad 1678, 14/12/26)
+
+- **Caso**: en una tienda, «Crear albarán y factura» del 1/933144 con el 45655 sin stock. `prdCrearAlbaránVta` aborta con el RAISERROR de
+  `prdComprobarStockNegativo` y el `SqlException` trae, además, el «recuento de transacciones…» dos veces (266), el «Correo (Id.: 501888) en
+  cola.» de sp_send_dbmail y el mismo producto dicho dos veces. Nesto pega `ExceptionMessage` + cada `InnerException` línea a línea: salían
+  nueve líneas para decir una cosa.
+- **Ahora** (`POST api/AlbaranesVenta/CrearAlbaran`, el de «Crear albarán» y «Crear albarán y factura» de Nesto): el mismo 500 y la misma
+  forma del JSON (`InternalServerError`, `ExceptionMessage`), pero con UNA excepción sin `InnerException` y su texto limpio:
+  - stock negativo con los productos nombrados → «No se puede crear el albarán del pedido 933144: el producto 45655 (CALENTADOR PISTOLAS DOBLE
+    CON REGULADOR) se quedaría en stock negativo.» (varios: «los productos A (…), B y C (…) se quedarían…»; la descripción, de la línea que la
+    trae);
+  - cualquier otro error → la cadena de mensajes sin las líneas de ruido ni las repetidas.
+  - ELMAH sigue recibiendo la excepción ENTERA, antes de limpiar.
+- **Sin almacén ni pista de «Pagar todo y servir lo que falta»**: el texto del SP no dice el almacén y el servicio no tiene leído si el
+  pedido es de tienda con lo que falta; saberlo pedía una consulta nueva y se decidió no ponerlo (si se quiere, sería leer la cabecera y las
+  líneas con `Recoger` en el catch, solo cuando falla).
+- **EL núcleo**: `Infraestructure/Exceptions/MensajesErrorSql` (puro): `EsRuido(numero, mensaje)` (266/3902/3903, «recuento de transacciones
+  después de EXECUTE» / «Transaction count after EXECUTE» y la línea entera «Correo (Id.: N) en cola» / «Mail (Id: N) queued»),
+  `Limpiar`/`LineasUtiles` (sin ruido y sin repetidas, mismas palabras sin mirar espacios ni mayúsculas), `TextoDeLaCadena`,
+  `ProductosEnStockNegativo` y `MensajeAlbaranVenta`. `ContabilidadService.ComponerMensajeSinRuidoDeTransacciones` (#296, prdContabilizar,
+  liquidar, prdExtrProducto) usa el mismo `EsRuido`: también deja fuera el «Correo … en cola».
+- Tests: `MensajesErrorSqlTests` (el texto literal del 933144, varios productos, otro error, inglés, contabilidad y el controller: mismo
+  `ExceptionResult` sin `InnerException`; los errores de negocio siguen tal cual).

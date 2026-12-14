@@ -1252,6 +1252,7 @@
     <Compile Include="Infraestructure\GestorSincronizacion.cs" />
     <Compile Include="Infraestructure\GestorComisiones.cs" />
     <Compile Include="Infraestructure\Exceptions\ErrorContext.cs" />
+    <Compile Include="Infraestructure\Exceptions\MensajesErrorSql.cs" />
     <Compile Include="Infraestructure\Exceptions\NestoBusinessException.cs" />
     <Compile Include="Infraestructure\Exceptions\FacturacionException.cs" />
     <Compile Include="Infraestructure\Exceptions\PedidoInvalidoException.cs" />
