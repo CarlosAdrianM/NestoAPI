@@ -397,16 +397,32 @@ ORDER BY c.[Fecha Modificación]",
        RTRIM(c.Empresa) + '|' + CAST(c.[Número] AS varchar(20)) AS Referencia,
        'Pedido ' + CAST(c.[Número] AS varchar(20)) + ' (empresa ' + RTRIM(c.Empresa) + ') del cliente ' + RTRIM(ISNULL(c.[Nº Cliente], '')) +
        ' sin líneas' + ISNULL(', prepagos sin facturar ' + CONVERT(varchar(30), pp.Importe) + ' € (' + CAST(pp.Filas AS varchar(10)) + ')', '') +
-       ISNULL(', cobrado con enlace ' + CONVERT(varchar(30), tpv.Importe) + ' € (' + CAST(tpv.Enlaces AS varchar(10)) + ', orden ' + RTRIM(tpv.Orden) + ')', '') +
+       ISNULL(', cobrado con enlace ' + CONVERT(varchar(30), tpv.Importe) + ' € (' + CAST(tpv.Enlaces AS varchar(10)) + ', orden ' + RTRIM(tpv.Orden) + ')' +
+              CASE WHEN tpv.ConApunte > 0 THEN ', cobro contabilizado sin liquidar: ' + CONVERT(varchar(30), tpv.PendienteApunte) + ' €' ELSE '' END +
+              CASE WHEN tpv.SinContabilizar > 0 THEN ', sin contabilizar' ELSE '' END, '') +
        ', modificado el ' + CONVERT(varchar(16), c.[Fecha Modificación], 120) + ' (' + RTRIM(ISNULL(c.Usuario, '')) + ')' AS Detalle
 FROM dbo.CabPedidoVta c WITH (NOLOCK)
 OUTER APPLY (SELECT SUM(p.Importe) AS Importe, COUNT(*) AS Filas
              FROM dbo.Prepagos p WITH (NOLOCK)
              WHERE p.Empresa = c.Empresa AND p.Pedido = c.[Número] AND p.Factura IS NULL
              HAVING COUNT(*) > 0) pp
-OUTER APPLY (SELECT SUM(t.Importe) AS Importe, COUNT(*) AS Enlaces, MIN(t.NumeroOrden) AS Orden
+OUTER APPLY (SELECT SUM(t.Importe) AS Importe, COUNT(*) AS Enlaces, MIN(t.NumeroOrden) AS Orden,
+                    SUM(CASE WHEN ex.Apuntes IS NOT NULL THEN 1 ELSE 0 END) AS ConApunte,
+                    SUM(ISNULL(ex.Pendiente, 0)) AS PendienteApunte,
+                    SUM(CASE WHEN ex.Apuntes IS NULL THEN 1 ELSE 0 END) AS SinContabilizar
              FROM dbo.PagosTPV t WITH (NOLOCK)
+             -- el apunte «Pago TPV» del cobro en el extracto del cliente: TipoApunte 3 y Nº Documento = los 10 últimos de la orden
+             OUTER APPLY (SELECT COUNT(*) AS Apuntes, ABS(SUM(e.ImportePdte)) AS Pendiente, SUM(ABS(e.ImportePdte)) AS PendienteAbs
+                          FROM dbo.ExtractoCliente e WITH (NOLOCK)
+                          WHERE e.Empresa = t.Empresa AND e.[Número] = t.Cliente AND e.TipoApunte = '{Constantes.TiposExtractoCliente.PAGO}'
+                            AND e.[Nº Documento] = RIGHT(RTRIM(t.NumeroOrden), 10)
+                          HAVING COUNT(*) > 0) ex
              WHERE t.EmpresaPedido = c.Empresa AND t.Pedido = c.[Número] AND t.Estado = '{Constantes.EstadosPagoTPV.AUTORIZADO}'
+               -- cobrado y contabilizado con su apunte liquidado: no es una alarma (Carlos 14/12/26)
+               AND NOT (ex.Apuntes IS NOT NULL AND ex.PendienteAbs = 0)
+               -- el cobro es un prepago (#849) en este pedido (ya sale en «pp») o en el pedido al que siguió a las líneas
+               AND NOT EXISTS (SELECT 1 FROM dbo.Prepagos p2 WITH (NOLOCK)
+                               WHERE p2.Empresa = t.EmpresaPedido AND p2.ConceptoAdicional LIKE '%' + RTRIM(t.NumeroOrden) + '%')
              HAVING COUNT(*) > 0) tpv
 WHERE c.Fecha >= @Desde
   AND c.[Fecha Modificación] < DATEADD(hour, -{HORAS_MARGEN_PEDIDO_SIN_LINEAS}, @Ahora)
@@ -415,7 +431,9 @@ WHERE c.Fecha >= @Desde
 ORDER BY c.[Fecha Modificación]",
                     QueHacer = "El cliente ha pagado un pedido que ya no tiene nada (novedad 1658: el pago del 931624 hizo retener el 932837 en el picking). " +
                         "Pase el prepago al pedido donde fueron sus líneas o devuélvalo (Administración); si el dinero era de otro pedido del cliente, " +
-                        "muévalo allí. No borre la cabecera hasta que el cobro esté resuelto."
+                        "muévalo allí. No borre la cabecera hasta que el cobro esté resuelto. Un enlace cobrado cuyo apunte «Pago TPV» ya está " +
+                        "liquidado no sale (Carlos 14/12/26); si dice «cobro contabilizado sin liquidar», el dinero está a cuenta del cliente: " +
+                        "liquídelo con la factura de las líneas; si dice «sin contabilizar», no hay ni apunte ni prepago de ese cobro: Administración."
                 },
                 new Invariante
                 {

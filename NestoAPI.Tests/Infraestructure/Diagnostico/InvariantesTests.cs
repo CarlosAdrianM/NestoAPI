@@ -54,6 +54,22 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
             StringAssert.Contains(i.Sql, "c.Fecha >= @Desde");
         }
 
+        // Carlos 14/12/26: los cuatro casos de la invariante eran falsas alarmas (cobro contabilizado y, en tres, liquidado). El enlace cobrado
+        // sale solo si su apunte «Pago TPV» tiene pendiente o si no hay ni apunte ni prepago de su orden. Contra SQL: InvariantesLocalDbTests.
+        [TestMethod]
+        public void Catalogo_PedidoVacioConCobro_ElEnlaceConApunteLiquidadoNoSale()
+        {
+            Invariante i = CatalogoInvariantes.Crear().Single(x => x.Clave == "pedido-vacio-con-cobro");
+
+            StringAssert.Contains(i.Sql, "FROM dbo.ExtractoCliente e WITH (NOLOCK)");
+            StringAssert.Contains(i.Sql, "e.Empresa = t.Empresa AND e.[Número] = t.Cliente AND e.TipoApunte = '3'");
+            StringAssert.Contains(i.Sql, "e.[Nº Documento] = RIGHT(RTRIM(t.NumeroOrden), 10)");
+            StringAssert.Contains(i.Sql, "AND NOT (ex.Apuntes IS NOT NULL AND ex.PendienteAbs = 0)");
+            StringAssert.Contains(i.Sql, "FROM dbo.Prepagos p2 WITH (NOLOCK)");
+            StringAssert.Contains(i.Sql, "cobro contabilizado sin liquidar: ");
+            StringAssert.Contains(i.Sql, "sin contabilizar");
+        }
+
         // Incidencia 1629, capa 2 (11/12/26): el «a medias» de la vinculación de una copia facturada después (no va en una transacción).
         [TestMethod]
         public void Catalogo_RectificativaPendienteSinVincular_LineaFacturadaConSuFilaPendiente()

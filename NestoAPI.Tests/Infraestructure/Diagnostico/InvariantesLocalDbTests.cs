@@ -29,10 +29,12 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
                 baseDatos = "NestoApiTest_Invariantes_" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 Ejecutar("master", $"CREATE DATABASE [{baseDatos}]");
                 System.Xml.Linq.XDocument ssdl = EsquemaDesdeSsdl.Leer();
-                foreach (string tabla in new[] { "CabFacturaVta", "LinPedidoVta", "LinFacturaVtaRectificacion" })
+                foreach (string tabla in new[] { "CabFacturaVta", "LinPedidoVta", "LinFacturaVtaRectificacion", "CabPedidoVta", "Prepagos", "PagosTPV", "ExtractoCliente" })
                 {
                     Ejecutar(baseDatos, EsquemaDesdeSsdl.CrearTabla(ssdl, tabla));
                 }
+                // Fuera del EDMX: el pedido guardado en el enlace (Scripts/Issue849_PagosTPV_Pedido.sql)
+                Ejecutar(baseDatos, "ALTER TABLE dbo.PagosTPV ADD EmpresaPedido nvarchar(2) NULL, Pedido int NULL");
                 // Fuera del EDMX: la de Scripts/Issue87_RectificativaPendiente.sql
                 Ejecutar(baseDatos, @"CREATE TABLE dbo.RectificativaPendiente (Empresa char(3) NOT NULL, NumeroPedido int NOT NULL, NumeroLinea int NOT NULL,
                     FacturaOriginalNumero varchar(20) NOT NULL, FacturaOriginalLinea int NOT NULL, CantidadRectificada decimal(18, 6) NOT NULL,
@@ -121,6 +123,55 @@ INSERT INTO dbo.LinFacturaVtaRectificacion (Empresa, NumeroFactura, NumeroLinea,
             string sinVincular = filas.Single(f => f.Referencia == "1|900|1").Detalle;
             Assert.AreEqual("Pedido 900, línea 1: facturada en la NV2600100 del 10/12/2026 y sin vincular a la NV2500777 (línea 3)", sinVincular);
             StringAssert.EndsWith(filas.Single(f => f.Referencia == "1|900|2").Detalle, "(la vinculación sí está: falta borrar la pendiente)");
+        }
+
+        /// <summary>
+        /// Carlos 14/12/26: «pedido-vacio-con-cobro» ya no saca el enlace cobrado cuyo apunte «Pago TPV» está liquidado (TipoApunte 3, Nº Documento
+        /// = los 10 últimos de la orden, ImportePdte 0) ni el que es un prepago (en otro pedido: siguió a las líneas). Con pendiente sale y lo
+        /// dice; sin apunte ni prepago, «sin contabilizar». El prepago sin facturar de una cabecera vacía sigue saliendo como siempre.
+        /// </summary>
+        [TestMethod]
+        public void PedidoVacioConCobro_ElEnlaceLiquidadoNoSale_ConPendienteYSinContabilizarSi()
+        {
+            if (motivoSinProbar != null)
+            {
+                Assert.Inconclusive(motivoSinProbar);
+            }
+            Ejecutar(baseDatos, @"
+INSERT INTO dbo.CabPedidoVta (Empresa, [Número], [Nº Cliente], Contacto, Fecha, [Fecha Modificación], Usuario) VALUES
+    ('1', 927599, '30001', '0', '20261002', '20261002 10:00', 'vendedora'),
+    ('1', 927600, '30001', '0', '20261002', '20261002 10:00', 'vendedora'),
+    ('1', 931624, '30002', '0', '20261125', '20261125 10:00', 'vendedora'),
+    ('1', 926042, '30003', '0', '20260911', '20260911 13:27', 'vendedora'),
+    ('1', 932000, '30004', '0', '20261201', '20261201 10:00', 'vendedora'),
+    ('1', 932001, '30005', '0', '20261201', '20261201 10:00', 'vendedora');
+SET IDENTITY_INSERT dbo.LinPedidoVta ON;
+INSERT INTO dbo.LinPedidoVta (Empresa, [Número], [Nº Orden], Estado) VALUES ('1', 932001, 50, -1);
+SET IDENTITY_INSERT dbo.LinPedidoVta OFF;
+INSERT INTO dbo.PagosTPV (NumeroOrden, Tipo, Empresa, Cliente, Importe, Estado, FechaCreacion, EmpresaPedido, Pedido) VALUES
+    ('AB0000927599', 'TPVVirtual', '1', '30001', 100, 'Autorizado', '20261002', '1', 927599),
+    ('AB0000927600', 'TPVVirtual', '1', '30001', 50, 'Autorizado', '20261002', '1', 927600),
+    ('AB0000931624', 'TPVVirtual', '1', '30002', 95.59, 'Autorizado', '20261125', '1', 931624),
+    ('AB0000926042', 'TPVVirtual', '1', '30003', 70, 'Autorizado', '20260911', '1', 926042),
+    ('AB0000932001', 'TPVVirtual', '1', '30005', 20, 'Autorizado', '20261201', '1', 932001);
+INSERT INTO dbo.ExtractoCliente (Empresa, [Número], Contacto, Fecha, TipoApunte, [Nº Documento], Importe, ImportePdte, Usuario) VALUES
+    ('1', '30001', '0', '20261002', '3', '0000927599', -100, 0, 'NestoAPI'),
+    ('1', '30001', '0', '20261002', '3', '0000927600', -50, -50, 'NestoAPI');
+INSERT INTO dbo.Prepagos (Empresa, Pedido, Importe, CuentaContable, ConceptoAdicional, Usuario) VALUES
+    ('1', 926037, 70, '57200013', 'Enlace pago pedido 926042 AB0000926042', 'NestoAPI'),
+    ('1', 932000, 30, '57200013', 'Transferencia', 'Aida');");
+
+            List<(int Total, string Referencia, string Detalle)> filas = Medir("pedido-vacio-con-cobro");
+
+            CollectionAssert.AreEquivalent(new[] { "1|927600", "1|931624", "1|932000" }, filas.Select(f => f.Referencia).ToList(),
+                "Ni el liquidado (927599), ni el que es un prepago del pedido donde fueron las líneas (926042), ni el que tiene líneas (932001)");
+            string conPendiente = filas.Single(f => f.Referencia == "1|927600").Detalle;
+            StringAssert.Contains(conPendiente, "cobro contabilizado sin liquidar: 50.00 €");
+            Assert.IsFalse(conPendiente.Contains("sin contabilizar,"), conPendiente);
+            StringAssert.Contains(filas.Single(f => f.Referencia == "1|931624").Detalle, "cobrado con enlace 95.59 € (1, orden AB0000931624), sin contabilizar");
+            string soloPrepago = filas.Single(f => f.Referencia == "1|932000").Detalle;
+            StringAssert.Contains(soloPrepago, "prepagos sin facturar 30.00 € (1)");
+            Assert.IsFalse(soloPrepago.Contains("enlace"), soloPrepago);
         }
     }
 }
