@@ -7,6 +7,7 @@ using NestoAPI.Models;
 using NestoAPI.Models.Pagos;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace NestoAPI.Tests.Infrastructure.Pagos
@@ -43,6 +44,11 @@ namespace NestoAPI.Tests.Infrastructure.Pagos
         }
 
         private static (ServicioPagos Servicio, List<(string Empresa, int Pedido)> Leidos) ServicioCreacion(int? lineas)
+            => ServicioCreacion(lineas, null, out _);
+
+        /// <param name="lineasDelConcepto">Lo que devuelve la lectura del pedido del concepto (null = no existe o es de otro cliente).</param>
+        private static (ServicioPagos Servicio, List<(string Empresa, int Pedido)> Leidos) ServicioCreacion(int? lineas, int? lineasDelConcepto,
+            out List<(string Empresa, string Cliente, int Pedido)> leidosConcepto)
         {
             var redsys = A.Fake<IRedsysService>();
             // Si la comprobación deja pasar, el enlace seguiría a Redsys: aquí se para para no tocar la BD.
@@ -52,6 +58,9 @@ namespace NestoAPI.Tests.Infrastructure.Pagos
                 A.Fake<IServicioCorreoElectronico>(), A.Fake<ILogService>(), A.Fake<ITarjetaClienteStore>());
             var leidos = new List<(string, int)>();
             servicio.LineasPedidoEnlace = (empresa, pedido) => { leidos.Add((empresa, pedido)); return Task.FromResult(lineas); };
+            var concepto = new List<(string, string, int)>();
+            servicio.LineasPedidoDelConceptoEnlace = (empresa, cliente, pedido) => { concepto.Add((empresa, cliente, pedido)); return Task.FromResult(lineasDelConcepto); };
+            leidosConcepto = concepto;
             return (servicio, leidos);
         }
 
@@ -96,14 +105,89 @@ namespace NestoAPI.Tests.Infrastructure.Pagos
             Assert.AreEqual(1, leidos.Count);
         }
 
+        // ---------- Carlos 14/12/26: sin PedidoRelacionado, el pedido del concepto ----------
+
         [TestMethod]
-        public async Task Crear_SinPedidoRelacionado_NoSeLeeNadaYSigueComoSiempre()
+        public void ReglaConcepto_ExisteDelClienteYVacio_400()
         {
-            (ServicioPagos servicio, List<(string Empresa, int Pedido)> leidos) = ServicioCreacion(0);
+            StringAssert.StartsWith(ReglaEnlacePedidoSinLineas.MotivoPedidoDelConcepto(926042, 0), "El pedido 926042 del concepto no tiene líneas");
+        }
 
-            _ = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => servicio.IniciarPago(Enlace(null), "vendedora"));
+        [TestMethod]
+        public void ReglaConcepto_ConLineasNoExisteODeOtroCliente_NoBloquea()
+        {
+            Assert.IsNull(ReglaEnlacePedidoSinLineas.MotivoPedidoDelConcepto(926037, 2), "con líneas");
+            Assert.IsNull(ReglaEnlacePedidoSinLineas.MotivoPedidoDelConcepto(999999, null), "no existe o es de otro cliente: puede ser otro número del texto");
+        }
 
-            Assert.AreEqual(0, leidos.Count, "sin PedidoRelacionado no cambia nada (el concepto no se comprueba)");
+        [TestMethod]
+        public async Task Crear_SinPedidoRelacionado_PedidoDelConceptoDelClienteYVacio_400()
+        {
+            (ServicioPagos servicio, List<(string Empresa, int Pedido)> leidos) = ServicioCreacion(3, 0, out var concepto);
+
+            ArgumentException ex = await Assert.ThrowsExceptionAsync<ArgumentException>(() => servicio.IniciarPago(Enlace(null), "vendedora"));
+
+            StringAssert.Contains(ex.Message, "El pedido 926042 del concepto no tiene líneas");
+            Assert.AreEqual(("1", "40222", 926042), concepto.Single());
+            Assert.AreEqual(0, leidos.Count, "la lectura de PedidoRelacionado no se usa");
+        }
+
+        [TestMethod]
+        public async Task Crear_SinPedidoRelacionado_PedidoDelConceptoConLineas_SigueComoSiempre()
+        {
+            (ServicioPagos servicio, _) = ServicioCreacion(null, 4, out var concepto);
+
+            InvalidOperationException ex = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => servicio.IniciarPago(Enlace(null), "vendedora"));
+
+            Assert.AreEqual("sigue a Redsys", ex.Message);
+            Assert.AreEqual(1, concepto.Count);
+        }
+
+        [TestMethod]
+        public async Task Crear_SinPedidoRelacionado_PedidoDelConceptoQueNoExisteODeOtroCliente_SigueComoSiempre()
+        {
+            // La lectura devuelve null tanto si no existe como si es de otro cliente: el número puede ser cualquier otro del texto.
+            (ServicioPagos servicio, _) = ServicioCreacion(null, null, out var concepto);
+
+            InvalidOperationException ex = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => servicio.IniciarPago(Enlace(null), "vendedora"));
+
+            Assert.AreEqual("sigue a Redsys", ex.Message);
+            Assert.AreEqual(1, concepto.Count);
+        }
+
+        [TestMethod]
+        public async Task Crear_SinPedidoEnElConcepto_NoSeLeeNada()
+        {
+            (ServicioPagos servicio, List<(string Empresa, int Pedido)> leidos) = ServicioCreacion(0, 0, out var concepto);
+            SolicitudPagoTPV sinPedido = Enlace(null);
+            sinPedido.Descripcion = "Pago señal curso quiromasaje";
+
+            _ = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => servicio.IniciarPago(sinPedido, "vendedora"));
+
+            Assert.AreEqual(0, leidos.Count);
+            Assert.AreEqual(0, concepto.Count, "sin pedido deducible no cambia nada");
+        }
+
+        [TestMethod]
+        public async Task Crear_ConPedidoRelacionado_NoMiraElConcepto()
+        {
+            (ServicioPagos servicio, _) = ServicioCreacion(3, 0, out var concepto);
+
+            _ = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => servicio.IniciarPago(Enlace(926037), "vendedora"));
+
+            Assert.AreEqual(0, concepto.Count);
+        }
+
+        [TestMethod]
+        public async Task Crear_CobroDeLaApp_NoMiraElConcepto()
+        {
+            (ServicioPagos servicio, _) = ServicioCreacion(0, 0, out var concepto);
+            SolicitudPagoTPV app = Enlace(null);
+            app.Pedido = 926042;
+
+            _ = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => servicio.IniciarPago(app, "tienda"));
+
+            Assert.AreEqual(0, concepto.Count);
         }
 
         [TestMethod]

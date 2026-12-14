@@ -1,5 +1,7 @@
-﻿using NestoAPI.Infraestructure.PedidosVenta;
+﻿using NestoAPI.Infraestructure.Pagos;
+using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Models;
+using NestoAPI.Models.Pagos;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -599,8 +601,29 @@ namespace NestoAPI.Infraestructure.Traspasos
                             List<PrepagoPendientePedido> prepagosOrigen = lineasRestantesOrigen == 0
                                 ? await LeerPrepagosPendientesAsync(connection, transaction.UnderlyingTransaction, empresaOrigen.Trim(), numeroPedido)
                                 : new List<PrepagoPendientePedido>();
+                            // Carlos 14/12/26: tampoco con un enlace de pago pendiente o cobrado (la lectura de siempre, con el contexto y la
+                            // transacción del traspaso). Si no se pueden leer, la cabecera se conserva: vacía no hace daño; borrada, sí.
+                            bool enlacesLeidos = true;
+                            List<EnlacePagoPedido> enlacesOrigen = new List<EnlacePagoPedido>();
+                            if (lineasRestantesOrigen == 0)
+                            {
+                                try
+                                {
+                                    enlacesOrigen = LectorEnlacesPagoPedido.Leer(db, empresaOrigen.Trim(), numeroPedido);
+                                }
+                                catch (Exception exEnlaces)
+                                {
+                                    enlacesLeidos = false;
+                                    ElmahHelper.Log(new Exception($"[Traspaso a la empresa espejo] No se han podido leer los enlaces de pago del pedido {numeroPedido}: " +
+                                        $"la cabecera vacía se conserva. {exEnlaces.Message}", exEnlaces), "Sistema (traspaso)");
+                                }
+                            }
 
-                            if (lineasRestantesOrigen == 0 && !ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(lineasRestantesOrigen, prepagosOrigen))
+                            if (lineasRestantesOrigen == 0 && !enlacesLeidos)
+                            {
+                                System.Diagnostics.Debug.WriteLine($"  ⚠ Cabecera de origen sin líneas y sin poder leer sus enlaces de pago: se conserva");
+                            }
+                            else if (lineasRestantesOrigen == 0 && !ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(lineasRestantesOrigen, prepagosOrigen, enlacesOrigen))
                             {
                                 string usuarioRastro = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
                                 foreach (PrepagoPendientePedido prepago in ReglaTraspasoConPrepagos.PrepagosPendientes(prepagosOrigen))
@@ -615,8 +638,20 @@ namespace NestoAPI.Infraestructure.Traspasos
                                         new SqlParameter("@usuario", (object)usuarioRastro ?? DBNull.Value)
                                     );
                                 }
-                                resultado.Avisos.Add(ReglaTraspasoConPrepagos.Aviso(numeroPedido, prepagosOrigen));
-                                System.Diagnostics.Debug.WriteLine($"  ⚠ Cabecera de origen sin líneas pero con prepagos sin facturar: se conserva");
+                                foreach (EnlacePagoPedido enlace in ReglaTraspasoConPrepagos.EnlacesQueRetienen(enlacesOrigen))
+                                {
+                                    _ = await ExecuteSqlCommandAsync(
+                                        connection,
+                                        transaction.UnderlyingTransaction,
+                                        TrasladoPrepagos.SQL_RASTRO,
+                                        new SqlParameter("@tabla", ReglaEnlacesSiguenLineas.TABLA_RASTRO),
+                                        new SqlParameter("@anterior", ReglaTraspasoConPrepagos.RastroAnteriorEnlace(enlace, empresaOrigen, numeroPedido)),
+                                        new SqlParameter("@nuevo", ReglaTraspasoConPrepagos.RastroNuevoEnlace(numeroPedido, empresaDestino)),
+                                        new SqlParameter("@usuario", (object)usuarioRastro ?? DBNull.Value)
+                                    );
+                                }
+                                resultado.Avisos.Add(ReglaTraspasoConPrepagos.Aviso(numeroPedido, prepagosOrigen, enlacesOrigen));
+                                System.Diagnostics.Debug.WriteLine($"  ⚠ Cabecera de origen sin líneas pero con prepagos sin facturar o enlaces de pago: se conserva");
                             }
                             else if (lineasRestantesOrigen == 0)
                             {

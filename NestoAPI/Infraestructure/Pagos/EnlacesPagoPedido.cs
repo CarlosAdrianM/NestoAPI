@@ -302,6 +302,51 @@ namespace NestoAPI.Infraestructure.Pagos
                 : $"El pedido {pedido} no tiene líneas: no se puede crear un enlace de pago a su nombre. Compruebe si sus líneas se han pasado a otro pedido.";
         }
 
+        /// <summary>
+        /// Carlos 14/12/26: la misma regla con el pedido que se saca del CONCEPTO (el enlace sin <see cref="SolicitudPagoTPV.PedidoRelacionado"/>).
+        /// Aquí el número puede ser cualquier otro escrito en el texto, así que SOLO bloquea cuando el pedido existe, es del cliente del enlace y
+        /// no tiene NINGUNA línea. <paramref name="lineasSiEsDelCliente"/> null = no existe, es de otro cliente o no se ha podido leer: no se
+        /// bloquea.
+        /// </summary>
+        public static string MotivoPedidoDelConcepto(int pedido, int? lineasSiEsDelCliente)
+        {
+            if (pedido <= 0 || !lineasSiEsDelCliente.HasValue || lineasSiEsDelCliente.Value > 0)
+            {
+                return null;
+            }
+            return $"El pedido {pedido} del concepto no tiene líneas: no se puede crear un enlace de pago a su nombre. " +
+                "Compruebe si sus líneas se han pasado a otro pedido y ponga ese número en el concepto.";
+        }
+
+        /// <summary>
+        /// Carlos 14/12/26: cuántas líneas tiene el pedido si existe y es de ese cliente; null si no existe, es de otro cliente o falla la lectura
+        /// (nunca lanza: ante la duda, no se bloquea). UNA consulta (cabecera del cliente con el recuento de sus líneas).
+        /// </summary>
+        public static async Task<int?> LeerLineasDelCliente(string empresa, string cliente, int pedido)
+        {
+            try
+            {
+                using (var db = new NVEntities())
+                {
+                    db.Configuration.LazyLoadingEnabled = false;
+                    db.Configuration.ProxyCreationEnabled = false;
+                    string empresaPedido = empresa?.Trim();
+                    string clientePedido = cliente?.Trim();
+                    var cabecera = await db.CabPedidoVtas.AsNoTracking()
+                        .Where(c => c.Empresa == empresaPedido && c.Número == pedido && c.Nº_Cliente == clientePedido)
+                        .Select(c => new { Lineas = db.LinPedidoVtas.Count(l => l.Empresa == c.Empresa && l.Número == c.Número) })
+                        .FirstOrDefaultAsync().ConfigureAwait(false);
+                    return cabecera?.Lineas;
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Enlaces de pago] No se han podido leer las líneas del pedido {pedido} del concepto: {ex.Message}", ex),
+                    "Sistema (enlaces de pago)");
+                return null;
+            }
+        }
+
         /// <summary>Cuántas líneas tiene el pedido, o null si no existe. UNA consulta (cabecera con el recuento de sus líneas).</summary>
         public static async Task<int?> LeerLineas(string empresa, int pedido)
         {

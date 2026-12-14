@@ -50,7 +50,8 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
     Administración lo ve al día siguiente en el vigilante (medida 2) como «SinLineas»: OJO, sus «posibles destinos» son de la misma
     empresa, así que el pedido traspasado (en la espejo) no sale ahí. Con el disparador opcional de la medida 3, el traspaso ya no falla
     por un prepago automático sin facturar (no se borra). PENDIENTE de decidir con Administración: mover el prepago a la espejo (cuenta y
-    asiento) o aplicarlo de otra forma. Tests: `ReglaTraspasoConPrepagosTests`.
+    asiento) o aplicarlo de otra forma. Desde el 14/12/26, lo mismo con un enlace de pago «Pendiente» o «Autorizado» del pedido (cierre 6
+    de «Cobro de un enlace en un pedido vacío», abajo). Tests: `ReglaTraspasoConPrepagosTests`.
   - **Nesto viejo** y los procedimientos de la BD (`prdAgruparAlbaranesVta` del fin de mes de Nesto viejo, capado #898) mueven líneas sin
     pasar por la API: los cubre solo el vigilante (medida 2).
 - Tests: `PrepagosSiguenLineasTests`.
@@ -207,7 +208,7 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
     desde el 11/12, ver «Un pedido con cobro no se queda sin líneas» arriba).
   En los cuatro el cobro SÍ está contabilizado (apunte «Pago TPV …» en ExtractoCliente, TipoApunte 3, Nº Documento = los 10 últimos del
   NumeroOrden) y en tres liquidado: falsas alarmas. Desde el 04/12/26 los enlaces con pedido van al prepago del pedido (#849).
-- Los cinco cierres:
+- Los cierres (1-5 el 14/12/26 por la mañana; 6 y 7, el segundo corte del mismo día):
   1. **No se crea un enlace a nombre de un pedido vacío** (caso 926042): `POST api/Pagos` con `PedidoRelacionado` de un pedido que no existe
      o no tiene NINGUNA línea (de ningún estado) → 400 de usted ANTES de crear nada: «El pedido N no tiene líneas: no se puede crear un
      enlace de pago a su nombre. Compruebe si sus líneas se han pasado a otro pedido.» (o «… no existe …»). Regla pura
@@ -235,18 +236,36 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
      se lee el pedido. Un pedido que ya NO EXISTE no avisa (decisión tomada al implementarlo: «vacío» = la cabecera sigue ahí).
   5. **La invariante solo saca lo que de verdad está mal**: el enlace con su apunte «Pago TPV» liquidado o con su prepago ya no sale; con el
      apunte pendiente sale «cobro contabilizado sin liquidar: X €» y sin nada, «sin contabilizar» (detalle en docs/claude/plataforma-avisos.md).
+  6. **El traspaso a la empresa espejo no borra una cabecera con enlace** (Carlos 14/12/26, segundo corte): `ServicioTraspasoEmpresa`, cuando
+     el origen se queda sin líneas, lee sus enlaces con LA lectura de siempre (`LectorEnlacesPagoPedido.Leer`: pedido guardado y concepto,
+     con el contexto y la transacción del traspaso) y `ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(lineas, prepagos, enlaces)` no deja
+     borrarla con un enlace «Pendiente» ni con uno «Autorizado» (anulados o denegados, sí). Igual que el prepago: la cabecera se queda VACÍA
+     con su enlace, que NO se mueve a la espejo (mismo criterio y misma decisión pendiente con Administración); rastro en `Modificaciones`
+     por enlace (Tabla «PagosTPV», Anterior = id, empresa, pedido, importe, estado, descripción; Nuevo = mismo pedido,
+     `LineasTraspasadasAEmpresa` y `MOTIVO_ENLACE`) y aviso de usted en `ResultadoTraspasoEmpresa.Avisos`, p. ej. «El pedido 930000 tenía un
+     enlace de pago pendiente de 95,59 € que no se ha traspasado a la otra empresa: el pedido original se conserva vacío con él. Si el
+     cliente paga el enlace, el cobro irá a ese pedido vacío, no al traspasado. Avise a Administración.» (con prepagos y cobros juntos, «…
+     un cobro por adelantado de 50,00 € y un cobro por enlace de pago de 30,00 € que no se han traspasado…»; solo prepagos, el texto de
+     siempre). Si el enlace pendiente se paga después, el cobro va al prepago de ese pedido vacío (#849): lo ven el aviso «[Cobro de pedido
+     vacío]» (4), el vigilante de huérfanos y la invariante. Si los enlaces no se pueden leer, la cabecera se CONSERVA (vacía no hace daño;
+     borrada, sí) y va a ELMAH «[Traspaso a la empresa espejo] …». Decisión tomada al implementarlo: un enlace cobrado hace tiempo (antes
+     de #849, a cuenta) también conserva la cabecera, como pidió Carlos; esas cabeceras vacías las saca la invariante solo si el cobro no
+     está liquidado.
+  7. **Enlace sin `PedidoRelacionado`: la misma comprobación con el pedido del concepto** (Carlos 14/12/26, segundo corte): `POST api/Pagos`
+     de un enlace (TPV virtual; no los cobros de la app, no `EfectoLiquidado`) sin `PedidoRelacionado` saca el pedido del concepto con
+     `EnlacesPagoPedido.PedidoDelConcepto` (el mismo que luego guarda `GuardarPedidoDelEnlace`) y, SOLO si ese pedido existe, es DEL MISMO
+     CLIENTE del enlace y no tiene NINGUNA línea, 400 de usted antes de crear nada: «El pedido N del concepto no tiene líneas: no se puede
+     crear un enlace de pago a su nombre. Compruebe si sus líneas se han pasado a otro pedido y ponga ese número en el concepto.»
+     (`ReglaEnlacePedidoSinLineas.MotivoPedidoDelConcepto`). Si no existe o es de otro cliente, NO se bloquea (el número puede ser cualquier
+     otro escrito en el texto) y, a diferencia del cierre 1, tampoco hay 400 por «no existe». UNA consulta (`LeerLineasDelCliente`: la
+     cabecera de ese cliente con el recuento de sus líneas); si falla, ELMAH y no se bloquea. Sin pedido en el concepto, nada cambia.
 - Huecos que quedan (sin cerrar, a decidir):
   - **Nesto viejo y SQL directo** pueden seguir vaciando un pedido cobrado: lo cubre el disparador `trgLinPedidoVtaBorradas` (novedad 1658,
     en Sombra hasta que se ponga en Bloqueo) y la invariante.
-  - **Traspaso a la empresa espejo** (`ServicioTraspasoEmpresa`): si el origen se queda vacío y no tiene prepagos, BORRA la cabecera aunque
-    tenga un enlace pendiente con el pedido guardado (su regla `ReglaTraspasoConPrepagos` solo mira Prepagos); si el cliente paga después, el
-    cobro va a cuenta (pedido que no existe) y no avisa. No se ha tocado (otra empresa: moverlo no es seguro).
-  - **Enlace creado SIN `PedidoRelacionado`, con el pedido solo en el concepto** («Pedido N» o «Pago pedido N …»): el cierre 1 NO lo
-    comprueba (Carlos: «no cambies nada cuando no llega pedido»). Nesto ya manda `PedidoRelacionado` (`PedidoVentaService.vb` y
-    `PlantillaVentaService.vb`, visto en su código el 14/12/26); NestoApp no (no aparece en su código), ni los enlaces escritos a mano, así
-    que el caso 926042 podría repetirse por esos caminos. Lo demás sí lo ve: `GuardarPedidoDelEnlace` guarda en la columna el pedido del concepto si existe y es del cliente,
-    así que el enlace sigue a las líneas (2), impide borrar (3), avisa al cobrarse (4) y lo ve la invariante (5). A decidir: aplicar la
-    misma comprobación al pedido que se saca del concepto.
-  - Enlaces muy antiguos sin el pedido en la columna (sin relleno): solo los ve el cierre 3 (lee también por el concepto).
-- Tests: `EnlacePagoPedidoVacioTests` (1 y 4), `PrepagosSiguenLineasTests` (Enlaces_*) y `CaminosTodoONadaLocalDbTests.EnlacePendiente_*` contra
-  LocalDB (2), `ReglaBorrarPedidoVentaTests` y `PedidoSinLineasTests` (3), `InvariantesTests` e `InvariantesLocalDbTests` (5).
+  - **Mover el prepago o el enlace a la empresa espejo** en el traspaso: sigue pendiente de decidir con Administración (cuenta y asiento de la
+    otra empresa); hoy se quedan en la cabecera vacía del origen (cierre 6).
+  - Enlaces muy antiguos sin el pedido en la columna (sin relleno): solo los ven el cierre 3 y el 6 (leen también por el concepto).
+- Tests: `EnlacePagoPedidoVacioTests` (1, 4 y 7), `PrepagosSiguenLineasTests` (Enlaces_*) y `CaminosTodoONadaLocalDbTests.EnlacePendiente_*` contra
+  LocalDB (2), `ReglaBorrarPedidoVentaTests` y `PedidoSinLineasTests` (3), `InvariantesTests` e `InvariantesLocalDbTests` (5),
+  `ReglaTraspasoConPrepagosTests` (6: la regla, el aviso, el rastro y, sobre el fuente, que el servicio lee los enlaces antes del DELETE; el
+  traspaso entero no se puede probar sin la BD real).

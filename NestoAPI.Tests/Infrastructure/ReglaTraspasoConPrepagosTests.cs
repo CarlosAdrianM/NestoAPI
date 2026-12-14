@@ -2,6 +2,9 @@ using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Infraestructure.Traspasos;
+using NestoAPI.Models;
+using NestoAPI.Models.Pagos;
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
@@ -94,6 +97,86 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsTrue(delete > regla, "El DELETE de la cabecera debe ir después de la regla");
             Assert.AreEqual(1, System.Text.RegularExpressions.Regex.Matches(fuente, "DELETE FROM CabPedidoVta").Count);
             StringAssert.Contains(fuente, "TrasladoPrepagos.SQL_PREPAGOS_PENDIENTES");
+        }
+
+        // ---------- Carlos 14/12/26: enlaces de pago (hueco del traspaso) ----------
+
+        private static EnlacePagoPedido Enlace(string estado, decimal importe, int id = 10) =>
+            new EnlacePagoPedido { Id = id, Estado = estado, Importe = importe, Pedido = 930000, Descripcion = "PAGO PEDIDO 930000", FechaCreacion = new DateTime(2026, 12, 10) };
+
+        [TestMethod]
+        public void SePuedeBorrarLaCabecera_SinPrepagosNiEnlaces_Si()
+        {
+            Assert.IsTrue(ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(0, null, null));
+            Assert.IsTrue(ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(0, null, new List<EnlacePagoPedido>()));
+        }
+
+        [TestMethod]
+        public void SePuedeBorrarLaCabecera_ConEnlacePendiente_No()
+        {
+            // Antes se borraba: si el cliente pagaba después, el cobro iba a cuenta de un pedido que ya no existía, sin aviso.
+            Assert.IsFalse(ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(0, null, new[] { Enlace(Constantes.EstadosPagoTPV.PENDIENTE, 95.59m) }));
+        }
+
+        [TestMethod]
+        public void SePuedeBorrarLaCabecera_ConEnlaceCobrado_No()
+        {
+            Assert.IsFalse(ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(0, null, new[] { Enlace(Constantes.EstadosPagoTPV.AUTORIZADO, 95.59m) }));
+        }
+
+        [TestMethod]
+        public void SePuedeBorrarLaCabecera_ConEnlaceAnulado_Si()
+        {
+            Assert.IsTrue(ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(0, null, new[] { Enlace(Constantes.EstadosPagoTPV.CANCELADO, 95.59m) }));
+        }
+
+        [TestMethod]
+        public void Aviso_EnlacePendiente_DiceAdondeIraElCobro()
+        {
+            string aviso = ReglaTraspasoConPrepagos.Aviso(930000, null, new[] { Enlace(Constantes.EstadosPagoTPV.PENDIENTE, 95.59m) });
+            Assert.AreEqual("El pedido 930000 tenía un enlace de pago pendiente de 95,59 € que no se ha traspasado a la otra empresa: " +
+                "el pedido original se conserva vacío con él. Si el cliente paga el enlace, el cobro irá a ese pedido vacío, no al traspasado. " +
+                "Avise a Administración.", aviso);
+        }
+
+        [TestMethod]
+        public void Aviso_EnlaceCobradoYPrepago_LosDiceLosDos()
+        {
+            string aviso = ReglaTraspasoConPrepagos.Aviso(930000, new[] { Prepago(50m) }, new[] { Enlace(Constantes.EstadosPagoTPV.AUTORIZADO, 30m) });
+            Assert.AreEqual("El pedido 930000 tenía un cobro por adelantado de 50,00 € y un cobro por enlace de pago de 30,00 € que no se han " +
+                "traspasado a la otra empresa: el pedido original se conserva vacío con ellos. Avise a Administración.", aviso);
+        }
+
+        [TestMethod]
+        public void Aviso_SoloPrepagos_ElTextoDeSiempre()
+        {
+            Assert.AreEqual(ReglaTraspasoConPrepagos.Aviso(930000, new[] { Prepago(1234.5m) }),
+                ReglaTraspasoConPrepagos.Aviso(930000, new[] { Prepago(1234.5m) }, new[] { Enlace(Constantes.EstadosPagoTPV.CANCELADO, 1m) }));
+        }
+
+        [TestMethod]
+        public void RastroEnlace_LlevaElEnlaceYLaEmpresaDestino()
+        {
+            string anterior = ReglaTraspasoConPrepagos.RastroAnteriorEnlace(Enlace(Constantes.EstadosPagoTPV.PENDIENTE, 95.59m, 8001), "1 ", 930000);
+            StringAssert.Contains(anterior, "\"Id\":8001");
+            StringAssert.Contains(anterior, "\"Estado\":\"Pendiente\"");
+            StringAssert.Contains(anterior, "\"Empresa\":\"1\"");
+            string nuevo = ReglaTraspasoConPrepagos.RastroNuevoEnlace(930000, "3");
+            StringAssert.Contains(nuevo, "\"LineasTraspasadasAEmpresa\":\"3\"");
+            StringAssert.Contains(nuevo, ReglaTraspasoConPrepagos.MOTIVO_ENLACE);
+        }
+
+        [TestMethod]
+        public void ServicioTraspaso_MiraLosEnlacesConLaLecturaDeSiempreAntesDeBorrar()
+        {
+            string fuente = System.IO.File.ReadAllText(BuscarFuente());
+            int lectura = fuente.IndexOf("LectorEnlacesPagoPedido.Leer(db,");
+            int regla = fuente.IndexOf("ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(lineasRestantesOrigen, prepagosOrigen, enlacesOrigen)");
+            int delete = fuente.IndexOf("DELETE FROM CabPedidoVta");
+            Assert.IsTrue(lectura > 0, "lee los enlaces con LectorEnlacesPagoPedido.Leer");
+            Assert.IsTrue(regla > lectura, "la regla recibe los enlaces");
+            Assert.IsTrue(delete > regla, "el DELETE va después de la regla con los enlaces");
+            StringAssert.Contains(fuente, "ReglaTraspasoConPrepagos.Aviso(numeroPedido, prepagosOrigen, enlacesOrigen)");
         }
 
         [TestMethod]

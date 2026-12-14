@@ -62,6 +62,12 @@ namespace NestoAPI.Infraestructure.Pagos
         /// </summary>
         internal Func<string, int, Task<int?>> LineasPedidoEnlace { get; set; } = ReglaEnlacePedidoSinLineas.LeerLineas;
 
+        /// <summary>
+        /// Carlos 14/12/26: (empresa, cliente, pedido) → cuántas líneas tiene el pedido SI EXISTE Y ES DE ESE CLIENTE; null si no existe, es de
+        /// otro cliente o no se puede leer. Para el pedido que se saca del concepto (sin PedidoRelacionado). Una consulta. Sustituible en tests.
+        /// </summary>
+        internal Func<string, string, int, Task<int?>> LineasPedidoDelConceptoEnlace { get; set; } = ReglaEnlacePedidoSinLineas.LeerLineasDelCliente;
+
         /// <summary>NestoAPI#849: (id del PagoTPV, empresa, pedido) → lo guarda en el enlace (sin la columna, nada). Sustituible en tests.</summary>
         internal Func<int, string, int, Task<bool>> GuardarPedidoEnlace { get; set; } = GuardarPedidoEnlaceEnBD;
 
@@ -162,6 +168,23 @@ namespace NestoAPI.Infraestructure.Pagos
                 if (motivoPedido != null)
                 {
                     throw new ArgumentException(motivoPedido);
+                }
+            }
+            // Carlos 14/12/26: sin PedidoRelacionado (NestoApp, enlaces escritos a mano), la misma comprobación con el pedido que se saca del
+            // concepto, el mismo que guardará GuardarPedidoDelEnlace. Solo si ese número es un pedido que EXISTE y es DEL CLIENTE del enlace:
+            // si no, puede ser cualquier otro número escrito en el texto y no se bloquea nada.
+            else if (!esCobroDeLaApp && solicitud.EfectoLiquidado == null && !string.IsNullOrWhiteSpace(solicitud.Cliente))
+            {
+                int? pedidoConcepto = EnlacesPagoPedido.PedidoDelConcepto(solicitud.Descripcion);
+                if (pedidoConcepto.HasValue)
+                {
+                    string empresaPedido = (solicitud.Empresa ?? Empresas.EMPRESA_POR_DEFECTO).Trim();
+                    int? lineasPedido = await LineasPedidoDelConceptoEnlace(empresaPedido, solicitud.Cliente.Trim(), pedidoConcepto.Value).ConfigureAwait(false);
+                    string motivoPedido = ReglaEnlacePedidoSinLineas.MotivoPedidoDelConcepto(pedidoConcepto.Value, lineasPedido);
+                    if (motivoPedido != null)
+                    {
+                        throw new ArgumentException(motivoPedido);
+                    }
                 }
             }
 
