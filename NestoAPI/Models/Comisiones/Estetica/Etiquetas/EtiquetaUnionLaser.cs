@@ -40,12 +40,16 @@ namespace NestoAPI.Models.Comisiones.Estetica
         }
         public override decimal LeerVentaMes(string vendedor, int anno, int mes, bool incluirAlbaranes, bool incluirPicking)
         {
-            const decimal PORCENTAJE_BASE_IMPONIBLE_RENTING = .75M;
             DateTime fechaDesde = VendedorComisionAnual.FechaDesde(anno, mes);
             DateTime fechaHasta = VendedorComisionAnual.FechaHasta(anno, mes);
 
             CrearConsultaRenting(vendedor, incluirAlbaranes, fechaDesde, fechaHasta);
-            decimal ventaRenting = consultaRenting.Select(l => (decimal)l.PrecioTarifa * PORCENTAJE_BASE_IMPONIBLE_RENTING).DefaultIfEmpty().Sum();
+            // Carlos 14/12/26: el abono de una factura de renting RESTA (antes sumaba: la Hidra 7 de DV, facturada, abonada
+            // y vuelta a facturar en feb-mar de 2026, comisionó tres veces). Se traen las pocas líneas y decide la regla pura.
+            decimal ventaRenting = consultaRenting
+                .Select(l => new { l.PrecioTarifa, l.Cantidad })
+                .ToList()
+                .Sum(l => VentaRentingDeLaLinea(l.PrecioTarifa, l.Cantidad));
 
             CrearConsulta(vendedor, fechaDesde);
             decimal venta = _servicioComisiones.CalcularVentaFiltrada(incluirAlbaranes, fechaDesde, fechaHasta, ref consulta, incluirPicking);
@@ -70,6 +74,19 @@ namespace NestoAPI.Models.Comisiones.Estetica
             }
 
             return _servicioComisiones.ConsultaVentaFiltrada(incluirAlbaranes, fechaDesde, fechaHasta, ref consulta, incluirPicking);
+        }
+
+        internal const decimal PORCENTAJE_BASE_IMPONIBLE_RENTING = .75M;
+
+        /// <summary>
+        /// Lo que una línea de una factura de renting aporta a la venta de Unión Láser: el 75 % de su precio de tarifa
+        /// (no su base imponible), en negativo si la línea es un abono (cantidad negativa). Sin tarifa, nada.
+        /// La cantidad solo da el signo: no multiplica (igual que antes de este cambio).
+        /// </summary>
+        internal static decimal VentaRentingDeLaLinea(decimal? precioTarifa, short? cantidad)
+        {
+            decimal venta = (precioTarifa ?? 0M) * PORCENTAJE_BASE_IMPONIBLE_RENTING;
+            return cantidad < 0 ? -venta : venta;
         }
 
         private Expression<Func<vstLinPedidoVtaComisione, bool>> PredicadoFiltro()
