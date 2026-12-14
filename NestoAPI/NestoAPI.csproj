@@ -920,6 +920,7 @@
     <Compile Include="Controllers\RolesController.cs" />
     <Compile Include="Controllers\SeEstaVendiendoController.cs" />
     <Compile Include="Controllers\SeguimientosClientesController.cs" />
+    <Compile Include="Controllers\SeguimientosClientesController.ContactoDeTrabajo.cs" />
     <Compile Include="Controllers\SolicitudAltaClienteController.cs" />
     <Compile Include="Infraestructure\AlbaranesVenta\ServicioAlbaranesVenta.cs" />
     <Compile Include="Controllers\ValuesController.cs" />
@@ -1603,6 +1604,7 @@
     <Compile Include="Infraestructure\IndicadoresStock\IndicadoresStockModelos.cs" />
     <Compile Include="Infraestructure\IndicadoresStock\RepositorioIndicadoresStock.cs" />
     <Compile Include="Infraestructure\Rapports\GestorRapports.cs" />
+    <Compile Include="Infraestructure\Rapports\ContactoDeTrabajo.cs" />
     <Compile Include="Infraestructure\Rapports\RapportsFiltrados.cs" />
     <Compile Include="Infraestructure\Rapports\ResumenRapportsCliente.cs" />
     <Compile Include="Infraestructure\Rapports\IServicioRapports.cs" />

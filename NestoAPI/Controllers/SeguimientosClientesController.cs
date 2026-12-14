@@ -22,7 +22,7 @@ using System.Web.Http.Description;
 
 namespace NestoAPI.Controllers
 {
-    public class SeguimientosClientesController : ApiController
+    public partial class SeguimientosClientesController : ApiController
     {
         private readonly NVEntities db = new NVEntities();
         private readonly IServicioCorreoElectronico _servicioCorreoElectronico;

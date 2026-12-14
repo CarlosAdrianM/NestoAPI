@@ -553,9 +553,48 @@ rapports no se toca.
   defecto. «Sí» → `QuitarDeMiListadoConOtrosContactos` con la lista; «No», sin más contactos o si la consulta falla (o la API publicada
   no lo tiene) → como hoy, sin avisar. Con los 7 funciona sin cambios (salen en la lista y se mandan igual), pero la pregunta dice
   «¿Quiere quitarlos también de su listado?»: para que diga qué se hará con cada uno, Nesto debería leer `SoloVendedor`/`QueSeHara` en
-  `OtroContactoDejarDeVisitar` y añadirlo a `Descripcion` (pendiente en Nesto).
+  `OtroContactoDejarDeVisitar` y añadirlo a `Descripcion` (hecho en Nesto el 14/12/26: « — {QueSeHara}» al final de los que tienen
+  `SoloVendedor`).
 - **NestoApp** tiene la misma casilla («Quitar de mi listado» en `rapport.component`) y sigue quitando solo el contacto del rapport: si
   se quiere lo mismo allí, issue en NestoApp (lo decide Carlos).
 - Tests: `DejarDeVisitarOtrosContactosTests` (regla, servicio, controller, el 7 solo con el vendedor y regresión del 39617 con el gestor
   de verdad y el 0 en estado 7, como era) y
   `QuitarOtrosContactosTests` (Nesto). Sin prueba contra LocalDB del guardado (un solo SaveChanges dentro del núcleo).
+
+## Rapports: el contacto de trabajo al registrar (sugerencia 1610, 14/12/26)
+
+Caso: el jefe de ventas cuenta que los vendedores abren la ficha o el rapport desde un contacto cualquiera del cliente (el de facturación,
+por ejemplo) y el rapport se queda en ese contacto, no en el que de verdad trabajan (el mismo caso del 39617: rapport en el 1, el que
+llevaba el vendedor era el 0). Decisión de Carlos (04/12/26): al REGISTRAR un rapport nuevo, antes de guardar, se buscan los contactos
+«de trabajo» y se propone, se pregunta o se avisa. Nunca se cambia solo.
+
+- **«De trabajo»** (`ReglaContactoDeTrabajo`, pura): depende del VENDEDOR del usuario del token (`ServicioPermisosPedido.Usuario`: claim
+  «Vendedor» de NestoApp o parámetro «Vendedor» propio de Nesto) y de su `Vendedores.Estado`, lo mismo que ya usaba la sugerencia 582
+  (`ContactoTelefonicoPrimero.EsVendedorTelefonico`): 0 (presencial, el equipo de calle) → contactos en estado 0 (`VISITA_PRESENCIAL`);
+  9 (telefónico) → contactos en estado 9 (`VISITA_TELEFONICA`). Sin vendedor (Administración, Dirección…), «NV», peluquería (4), mini (2)
+  u otro → **Nada**, se guarda donde esté, como antes. No se mira EquiposVenta: el estado del vendedor ya dice calle o teléfono. Los
+  contactos con estado negativo (anulados) nunca se ofrecen. Todos los contactos de ese estado de la ficha, sea cual sea su vendedor.
+- **Qué se hace**: el actual ya es de trabajo (o uno de ellos) → `Nada`; uno solo y distinto → `Proponer` («Este rapport se va a
+  registrar en el contacto 0 — NOMBRE, Dirección, Población. ¿Es correcto?»); varios → `Elegir`; ninguno → `Avisar` («Este cliente no
+  tiene ningún contacto en estado 0 (visita presencial). ¿Quiere registrar el rapport en el contacto 1 — … (estado 7), desde el que ha
+  empezado?»).
+- **API (aditivo, solo lectura)**: `GET api/SeguimientosClientes/ContactoDeTrabajo?empresa=&cliente=&contacto=` (`[Authorize]`) → 200
+  `{ Accion: "Nada"|"Proponer"|"Elegir"|"Avisar", Contactos: [{ Contacto, Nombre, Direccion, Estado, Vendedor }], ContactoActual,
+  EstadoDeTrabajo, Mensaje }` (`Direccion` = «Dirección, Población»; `Vendedor` el de la ficha de ese contacto, para que Nesto haga bien
+  «Quitar de mi listado» si el rapport cambia de contacto). 400 si falta un parámetro; 404 si el cliente o el contacto no existen (solo
+  se sabe si el usuario es vendedor de calle o teléfono: si no, `Nada` sin ir a la BD). UNA consulta: los contactos del cliente con el
+  estado del vendedor en una subconsulta (`ServicioContactoDeTrabajo.LeerDeBD`). El guardado del rapport NO cambia: Nesto manda el
+  contacto elegido como siempre. Acción en `SeguimientosClientesController.ContactoDeTrabajo.cs` (el controller pasa a `partial`).
+- **Nesto** (`RapportViewModel.ElegirContactoDeTrabajoAsync`, solo con `Id = 0`): Proponer → «¿Es correcto?» (Sí = al propuesto; No =
+  «¿Quiere registrarlo en el contacto 1, desde el que ha empezado?», con No por defecto: No = no se guarda); Elegir → lista
+  «Contacto 0 · Nombre (Dirección)» y se escribe el número (con el primero propuesto; el actual también vale; cancelar no guarda; uno
+  que no está en la lista, error y no se guarda); Avisar → Sí guarda en el actual, No no guarda. No guardar no pierde lo escrito. Si la
+  API falla, tarda más de 5 s o es la publicada antes (no lo tiene) → se guarda como hoy, sin mensaje, y el fallo va a ELMAH
+  («[Rapport: contacto de trabajo, sugerencia 1610]»). Si ya se ha preguntado por el contacto, no se repite la pregunta del estado 7
+  (Nesto#548). Al cambiar de contacto: `rapport.Contacto` (que ahora avisa del cambio, para que el selector lo enseñe), el vendedor de
+  estética = el del contacto elegido y el de peluquería vacío (no se sabe hasta que el selector relea la ficha; vacío no toca peluquería).
+  Rapports ya guardados, automáticos o de otros caminos: no se pregunta.
+- **NestoApp** registra rapports con su propio formulario y no pregunta: si se quiere lo mismo allí, issue en NestoApp (lo decide Carlos).
+- Tests: `ContactoDeTrabajoTests` (API: regla calle/teléfono/no vendedor, uno, varios, ninguno, ya es de trabajo, anulados; servicio con
+  el usuario del token; controller 400/404/[Authorize]/enrutado) y `ContactoDeTrabajoTests` de RapportsTests (Nesto). La consulta de
+  `LeerDeBD` no tiene prueba contra la BD.
