@@ -223,6 +223,44 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             StringAssert.Contains(ex.Message, "Tampoco se puede borrar: tiene un prepago de 95,59 €");
         }
 
+        // Carlos 14/12/26 (927599/927600: se vaciaron con un PUT después de cobrar los enlaces): con un enlace cobrado o pendiente, el PUT
+        // que deja el pedido sin líneas dice que tampoco se puede borrar, con el motivo de cada caso.
+        [TestMethod]
+        public async Task Put_SeQuedaSinLineasConEnlaceCobradoOPendiente_409ConSuMotivo()
+        {
+            CabPedidoVta cab = Cabecera(Linea(1));
+            PedidosVentaController cobrado = Controller(cab, new DatosBorrarPedidoVenta { CobradoPorEnlaces = 95.59M });
+
+            var exCobrado = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => cobrado.ComprobarPedidoSinLineas(Put(Dto(cab.LinPedidoVtas.First(), 0)), cab));
+
+            Assert.AreEqual(ReglaPedidoSinLineas.ERROR_CODE, exCobrado.GetErrorCode());
+            Assert.AreEqual(false, exCobrado.Context.AdditionalData["puedeBorrarse"]);
+            StringAssert.Contains(exCobrado.Message, "tiene un cobro por enlace de pago de 95,59 €");
+
+            CabPedidoVta cab2 = Cabecera(Linea(1));
+            PedidosVentaController pendiente = Controller(cab2, new DatosBorrarPedidoVenta { EnlacesPendientes = 1, ImporteEnlacesPendientes = 40M });
+
+            var exPendiente = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => pendiente.ComprobarPedidoSinLineas(Put(Dto(cab2.LinPedidoVtas.First(), 0)), cab2));
+
+            Assert.AreEqual(false, exPendiente.Context.AdditionalData["puedeBorrarse"]);
+            StringAssert.Contains(exPendiente.Message, "tiene un enlace de pago pendiente de 40,00 €. Anúlelo antes.");
+        }
+
+        [TestMethod]
+        public async Task Put_ConBorrarYEnlacePendiente_409NoSePuedeBorrar()
+        {
+            CabPedidoVta cab = Cabecera(Linea(1));
+            PedidosVentaController controller = Controller(cab, new DatosBorrarPedidoVenta { EnlacesPendientes = 1, ImporteEnlacesPendientes = 40M });
+            PedidoVentaDTO put = Put(Dto(cab.LinPedidoVtas.First(), 0));
+            put.SiQuedaSinLineas = "Borrar";
+
+            var ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => controller.ComprobarPedidoSinLineas(put, cab));
+
+            Assert.AreEqual(ReglaBorrarPedidoVenta.ERROR_CODE, ex.GetErrorCode());
+            StringAssert.Contains(ex.Message, "enlace de pago pendiente");
+            Assert.AreEqual(0, borrados.Count);
+        }
+
         [TestMethod]
         public async Task Put_ConBorrar_BorraPorElCaminoDelDelete()
         {
@@ -272,7 +310,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             var ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => controller.ComprobarPedidoSinLineas(put, cab));
 
             Assert.AreEqual(ReglaBorrarPedidoVenta.ERROR_CODE, ex.GetErrorCode());
-            StringAssert.Contains(ex.Message, "cobrados con un enlace de pago");
+            StringAssert.Contains(ex.Message, "tiene un cobro por enlace de pago de 95,59 €");
             Assert.AreEqual(0, borrados.Count);
         }
 
@@ -373,6 +411,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
 
             Assert.IsFalse(await GestorPedidosVenta.BorrarAmpliacionSiQuedaVacia(ServicioVacio(0, new DatosBorrarPedidoVenta { NumeroPrepagos = 1, ImportePrepagos = 10 }, borradas), original, ampliacion));
             Assert.IsFalse(await GestorPedidosVenta.BorrarAmpliacionSiQuedaVacia(ServicioVacio(0, new DatosBorrarPedidoVenta { CobradoPorEnlaces = 10 }, borradas), original, ampliacion));
+            // Carlos 14/12/26: un enlace pendiente que no ha seguido a las líneas (sin el pedido guardado) tampoco deja borrarla
+            Assert.IsFalse(await GestorPedidosVenta.BorrarAmpliacionSiQuedaVacia(ServicioVacio(0, new DatosBorrarPedidoVenta { EnlacesPendientes = 1, ImporteEnlacesPendientes = 10 }, borradas), original, ampliacion));
             Assert.IsFalse(await GestorPedidosVenta.BorrarAmpliacionSiQuedaVacia(ServicioVacio(1, null, borradas), original, ampliacion));
             Assert.IsFalse(await GestorPedidosVenta.BorrarAmpliacionSiQuedaVacia(ServicioVacio(0, null, borradas), original, new PedidoVentaDTO { empresa = "1", numero = 0 }));
             Assert.IsFalse(await GestorPedidosVenta.BorrarAmpliacionSiQuedaVacia(ServicioVacio(0, null, borradas), original, new PedidoVentaDTO { empresa = "3", numero = 2 }));

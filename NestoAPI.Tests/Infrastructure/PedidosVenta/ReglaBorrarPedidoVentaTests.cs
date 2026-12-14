@@ -55,7 +55,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
         {
             Assert.AreEqual("El pedido 931007 no se puede borrar: tiene un prepago de 84,80 €. Devuélvalo o páselo a otro pedido antes.",
                 Motivo(new DatosBorrarPedidoVenta { NumeroPrepagos = 1, ImportePrepagos = 84.80M }));
-            Assert.AreEqual("El pedido 931007 no se puede borrar: tiene 50,00 € cobrados con un enlace de pago. Devuélvalo o páselo a otro pedido antes.",
+            Assert.AreEqual("El pedido 931007 no se puede borrar: tiene un cobro por enlace de pago de 50,00 €. Devuélvalo o páselo a otro pedido antes.",
                 Motivo(new DatosBorrarPedidoVenta { CobradoPorEnlaces = 50 }));
             Assert.AreEqual("El pedido 931007 no se puede borrar: tiene 3 cobros apuntados (prepagos) que suman 30,00 €. Devuélvalo o páselo a otro pedido antes.",
                 Motivo(new DatosBorrarPedidoVenta { NumeroPrepagos = 3, ImportePrepagos = 30M }));
@@ -78,6 +78,58 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             StringAssert.Contains(Motivo(new DatosBorrarPedidoVenta { NumeroPrepagos = 1, ImportePrepagos = 0 }), "tiene 1 cobro apuntado (prepago) que suma 0,00 €");
         }
 
+        /// <summary>
+        /// Carlos 14/12/26 (cobro de un enlace en un pedido vacío): un enlace PENDIENTE también impide borrar el pedido (y, por la misma regla,
+        /// dejarlo sin líneas con el PUT): si el cliente lo paga después, el cobro se queda colgado de un pedido que ya no está.
+        /// </summary>
+        [TestMethod]
+        public void EnlacePendiente_NoSePuedeBorrar_AnuleloAntes()
+        {
+            Assert.AreEqual("El pedido 931007 no se puede borrar: tiene un enlace de pago pendiente de 95,59 €. Anúlelo antes.",
+                Motivo(new DatosBorrarPedidoVenta { EnlacesPendientes = 1, ImporteEnlacesPendientes = 95.59M }));
+            Assert.AreEqual("El pedido 931007 no se puede borrar: tiene 2 enlaces de pago pendientes que suman 100,00 €. Anúlelos antes.",
+                Motivo(new DatosBorrarPedidoVenta { EnlacesPendientes = 2, ImporteEnlacesPendientes = 100M }));
+            Assert.AreEqual("tiene un enlace de pago pendiente de 95,59 €. Anúlelo antes.",
+                ReglaBorrarPedidoVenta.CausasYQueHacer(new DatosBorrarPedidoVenta { EnlacesPendientes = 1, ImporteEnlacesPendientes = 95.59M }),
+                "el 409 PEDIDO_SIN_LINEAS del PUT lo dice con la misma frase");
+        }
+
+        [TestMethod]
+        public void EnlaceCobradoYPendiente_DosMotivosDistintos()
+        {
+            var datos = new DatosBorrarPedidoVenta { CobradoPorEnlaces = 95.59M, EnlacesPendientes = 1, ImporteEnlacesPendientes = 20M };
+
+            Assert.AreEqual("El pedido 931007 no se puede borrar: tiene un cobro por enlace de pago de 95,59 € y tiene un enlace de pago pendiente de 20,00 €. " +
+                "Devuélvalo o páselo a otro pedido antes. Anúlelo antes.", Motivo(datos));
+            NestoBusinessException error = ReglaBorrarPedidoVenta.Error("1", PEDIDO, datos);
+            Assert.AreEqual(ReglaBorrarPedidoVenta.ERROR_CODE, error.GetErrorCode());
+        }
+
+        [TestMethod]
+        public void Lector_CobradosYPendientesDeLaMismaLecturaDeEnlaces()
+        {
+            string ruta = System.IO.Path.Combine(BuscarRaiz(), "NestoAPI", "Infraestructure", "PedidosVenta", "ReglaBorrarPedidoVenta.cs");
+            string fuente = System.IO.File.ReadAllText(ruta);
+
+            Assert.AreEqual(1, System.Text.RegularExpressions.Regex.Matches(fuente, @"LectorEnlacesPagoPedido\.Leer\(").Count, "una sola lectura de enlaces");
+            StringAssert.Contains(fuente, "EnlacesPendientes = pendientes.Count");
+        }
+
+        private static string BuscarRaiz()
+        {
+            string carpeta = System.AppDomain.CurrentDomain.BaseDirectory;
+            while (!string.IsNullOrEmpty(carpeta))
+            {
+                if (System.IO.File.Exists(System.IO.Path.Combine(carpeta, "NestoAPI", "Infraestructure", "PedidosVenta", "ReglaBorrarPedidoVenta.cs")))
+                {
+                    return carpeta;
+                }
+                carpeta = System.IO.Path.GetDirectoryName(carpeta);
+            }
+            Assert.Inconclusive("No se encuentra el código fuente desde la carpeta de los tests");
+            return null;
+        }
+
         [TestMethod]
         public void VariosMotivos_TodosEnUnaFrase()
         {
@@ -89,7 +141,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             };
 
             Assert.AreEqual("El pedido 931007 no se puede borrar: tiene líneas en el picking 100139, tiene el envío 251237 tramitado, tiene un prepago de 84,80 € " +
-                "y tiene 10,00 € cobrados con un enlace de pago. Anule antes el picking. Anule antes el envío (o pídaselo a Almacén). Devuélvalo o páselo a otro pedido antes.",
+                "y tiene un cobro por enlace de pago de 10,00 €. Anule antes el picking. Anule antes el envío (o pídaselo a Almacén). Devuélvalo o páselo a otro pedido antes.",
                 Motivo(datos));
             NestoBusinessException error = ReglaBorrarPedidoVenta.Error("1", PEDIDO, datos);
             Assert.AreEqual(HttpStatusCode.Conflict, error.StatusCode);

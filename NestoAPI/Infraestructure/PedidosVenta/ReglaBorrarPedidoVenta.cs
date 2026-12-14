@@ -1,5 +1,6 @@
 using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.Pagos;
+using NestoAPI.Models.Pagos;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -37,6 +38,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public decimal ImportePrepagos { get; set; }
         /// <summary>Lo cobrado con enlaces de pago del pedido (<see cref="EnlacesPagoPedido.ImporteAutorizado"/>; los pendientes no cuentan).</summary>
         public decimal CobradoPorEnlaces { get; set; }
+        /// <summary>
+        /// Carlos 14/12/26: enlaces de pago del pedido en estado «Pendiente» (sin caducar: un enlace no caduca y el cliente lo puede pagar
+        /// cuando quiera) y su importe. Salen de la MISMA lectura que <see cref="CobradoPorEnlaces"/>.
+        /// </summary>
+        public int EnlacesPendientes { get; set; }
+        public decimal ImporteEnlacesPendientes { get; set; }
     }
 
     /// <summary>
@@ -44,7 +51,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// grupo): un pedido de venta NO se puede borrar si tiene (a) líneas con picking, en albarán o factura, o ya procesadas como nota de
     /// entrega/recogida (-2); (b) un envío en curso o más (las etiquetas pendientes no impiden: se borran con el pedido); (c) CUALQUIER fila de
     /// prepago, aunque sumen 0 (decisión de Carlos 02/12/26: con +50 y −50 se borraba y se perdían las dos filas, que son la constancia de lo
-    /// cobrado y devuelto), o algo cobrado con un enlace de pago. Un pago a plazos solo solicitado no impide (se cancela al borrar, como siempre).
+    /// cobrado y devuelto), o algo cobrado con un enlace de pago; (d, Carlos 14/12/26) un enlace de pago «Pendiente» (anúlelo antes: si no, el
+    /// cliente lo paga y el cobro se queda colgado de un pedido que ya no está). Es la misma regla del 409 PEDIDO_SIN_LINEAS del PUT (#538) y
+    /// del borrado de la cabecera vacía al unir o agrupar. Un pago a plazos solo solicitado no impide (se cancela al borrar, como siempre).
     /// Una ampliación en preparación pendiente o una retención por falta solo existen con el picking hecho: ya las cubre (a). PURA.
     /// </summary>
     public static class ReglaBorrarPedidoVenta
@@ -131,7 +140,16 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             if (datos.CobradoPorEnlaces >= 0.005M)
             {
-                motivos.Add(($"tiene {Euros(datos.CobradoPorEnlaces)} cobrados con un enlace de pago", DINERO));
+                // Carlos 14/12/26: con el dinero cobrado por enlace, ni borrar ni quedarse sin líneas (927599/927600 se vaciaron con un PUT)
+                motivos.Add(($"tiene un cobro por enlace de pago de {Euros(datos.CobradoPorEnlaces)}", DINERO));
+            }
+            if (datos.EnlacesPendientes > 0)
+            {
+                // Carlos 14/12/26: un enlace pendiente se puede pagar en cualquier momento; si el pedido ya no está, el cobro queda colgado
+                motivos.Add((datos.EnlacesPendientes == 1
+                    ? $"tiene un enlace de pago pendiente de {Euros(datos.ImporteEnlacesPendientes)}"
+                    : $"tiene {datos.EnlacesPendientes} enlaces de pago pendientes que suman {Euros(datos.ImporteEnlacesPendientes)}",
+                    datos.EnlacesPendientes == 1 ? "Anúlelo antes." : "Anúlelos antes."));
             }
             return motivos;
         }
@@ -149,7 +167,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     .WithData("envios", datos.Envios)
                     .WithData("numeroPrepagos", datos.NumeroPrepagos)
                     .WithData("importePrepagos", datos.ImportePrepagos)
-                    .WithData("cobradoPorEnlaces", datos.CobradoPorEnlaces))
+                    .WithData("cobradoPorEnlaces", datos.CobradoPorEnlaces)
+                    .WithData("enlacesPendientes", datos.EnlacesPendientes)
+                    .WithData("importeEnlacesPendientes", datos.ImporteEnlacesPendientes))
             { StatusCode = HttpStatusCode.Conflict };
         }
 
@@ -224,6 +244,9 @@ WHERE p.Empresa = @empresa AND p.Pedido = @pedido HAVING COUNT(*) > 0";
                 new SqlParameter("@empresa", System.Data.SqlDbType.Char, 3) { Value = empresa?.Trim() ?? Constantes.Empresas.EMPRESA_POR_DEFECTO },
                 new SqlParameter("@pedido", System.Data.SqlDbType.Int) { Value = pedido }).ToListAsync().ConfigureAwait(true);
             Fila prepagos = filas.FirstOrDefault(f => f.Tipo == "R");
+            // Carlos 14/12/26: cobrados y pendientes, de la MISMA lectura de los enlaces del pedido (la de siempre)
+            List<EnlacePagoPedido> enlaces = LectorEnlacesPagoPedido.Leer(db, empresa?.Trim(), pedido);
+            List<EnlacePagoPedido> pendientes = enlaces.Where(EnlacesPagoPedido.EstaPendiente).ToList();
             return new DatosBorrarPedidoVenta
             {
                 Pickings = filas.Where(f => f.Tipo == "P" && f.Numero.HasValue).Select(f => f.Numero.Value).ToList(),
@@ -233,7 +256,9 @@ WHERE p.Empresa = @empresa AND p.Pedido = @pedido HAVING COUNT(*) > 0";
                 Envios = filas.Where(f => f.Tipo == "E" && f.Numero.HasValue).Select(f => new EnvioBorrarPedidoVenta { Numero = f.Numero.Value, Estado = f.Cuantos }).ToList(),
                 NumeroPrepagos = prepagos?.Cuantos ?? 0,
                 ImportePrepagos = prepagos?.Importe ?? 0,
-                CobradoPorEnlaces = EnlacesPagoPedido.ImporteAutorizado(LectorEnlacesPagoPedido.Leer(db, empresa?.Trim(), pedido))
+                CobradoPorEnlaces = EnlacesPagoPedido.ImporteAutorizado(enlaces),
+                EnlacesPendientes = pendientes.Count,
+                ImporteEnlacesPendientes = pendientes.Sum(e => e.Importe)
             };
         }
     }
