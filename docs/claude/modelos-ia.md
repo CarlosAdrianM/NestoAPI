@@ -1,0 +1,118 @@
+# Modelos de IA: puertas, registro, nota real y boletín
+
+Los siete modelos que entrena NestoAPI, cómo decide cada uno si el nuevo sustituye al que está en uso (su «puerta»), dónde queda apuntado
+cada entrenamiento, cómo se mide lo que de verdad aciertan y el boletín de los lunes. Lo de cada área sigue en su fichero (impagados en
+facturacion-contabilidad.md, plazos en compras.md, tiempos de parada en reparto-propio.md); aquí, lo común.
+
+## Los siete modelos y su puerta (14/12/26)
+
+| Clave (registro) | Modelo | Cuándo entrena | Puerta | Dónde se apunta |
+|---|---|---|---|---|
+| `llamadas` | Llamadas sugeridas (Rapports) | sábados 2:30, job `reentrenar-modelo-llamadas` | **examen acumulado** (abajo) | dbo.ModelosEntrenamientos |
+| `llamadas-subgrupo` | Llamadas sugeridas por subgrupo | el mismo job, después del general | examen acumulado; sin modelo propio, contra el general con el subgrupo pisado y tiene que GANAR | dbo.ModelosEntrenamientos |
+| `sugerencias-productos` | Modelo 1 de sugerencias (propensión) | segundo sábado del mes, 2:30 | P@3 gana a reglas-1 por 2 puntos, NDCG no peor y no más de 0,5 puntos por debajo de «sin las features nuevas» | dbo.ModelosEntrenamientos |
+| `aceptacion-sugerencias` | Modelo 2 (aceptación ✓/✗) | domingos 3:30 | la suya (ProcesoAceptacion), frente al orden de hoy (P1) y al bayesiano | dbo.ModelosEntrenamientos |
+| `impagados-remesas` | Probabilidad de devolución (#896) | domingos 4:40 | la suya, con el activo medido la misma noche | dbo.RemesasModeloEntrenamientos |
+| `plazos-proveedores` | Plazos de proveedores (#853) | todas las noches 4:10 | la suya, con el activo medido la misma noche | dbo.PlazosProveedoresModeloEntrenamientos |
+| `tiempos-parada` | Tiempos de parada del reparto (#881) | todas las noches 4:25 | la suya, con el activo medido la misma noche | dbo.RepartoTiemposModeloEntrenamientos |
+
+Todos entrenan fuera de horario (cola «entrenamiento» de Hangfire, un hilo) y avisan en la campana de Nesto en cada ejecución.
+
+## Puerta del modelo de llamadas: examen acumulado (Carlos, 14/12/26)
+
+Carlos: «cada semana tenemos que conseguir mejores modelos, no peores». Antes el candidato se entrenaba con el MISMO corte que el activo
+(veían casi lo mismo: la diferencia era ruido) y se comparaban con una semana; con «el AUC no puede bajar» se rechazaban candidatos
+iguales y con 0,005 de tolerancia se aceptaban peores por ruido.
+
+- C = primer día que el activo no vio (sus metadatos, `ContactosHasta`; el del deploy, la fecha del fichero − 8 días). H = fin de la ventana
+  (hoy − 8 días, para que las etiquetas de 7 días estén cerradas). [C, H) se parte por la mitad en M (la mitad de más, al examen).
+- El **candidato de examen** aprende con todo lo anterior a M (con el hueco de 7 días: `ConstructorDataset.Particion`), así que ha visto
+  [C, M), que el activo no vio. Los dos se examinan SOLO con [M, H), que no ha visto ninguno.
+- **Examen suficiente** (`PuertaExamen.Suficiencia`): 14 días en cada mitad, y en el examen 300 contactos y 30 positivos. Si no:
+  `SinExamen`, el activo sigue y, como su corte no se mueve, el examen se acumula semana a semana. Motivo: «todavía no hay examen suficiente:
+  1.500 contactos (60 positivos) desde el 04/12/2026, que el modelo activo no vio; hacen falta 28 días (14 para aprender y 14 para examinar):
+  faltan 21 días».
+- **Con examen** (`PuertaExamen.Decidir`), en este orden: bajan el AUC y la P@20 a la vez → nunca (`BajanLasDos`); la P@20 baja más de 1
+  punto → no (`BajaPrecision`); el AUC sube → se promueve (`Gana`); |ΔAUC| ≤ 0,005 → **empate**: se promueve solo si el activo tiene MÁS
+  de 28 días (`EmpateRefresco`: lleva datos más recientes), si no, no (`EmpateActivoReciente`); el AUC baja más de 0,005 → no (`BajaAuc`).
+  Sin modelo propio que refrescar (el primer modelo por subgrupo) el empate no basta: tiene que ganar.
+- Al promover, el modelo que se guarda es el entrenado con TODO (como siempre), con los mismos metadatos; el anterior queda en
+  `modelo_llamadas_anterior.zip` y `simular=true` sigue sin tocar nada.
+- Ejemplo con números: activo P@20 45,7 % · candidato 46,7 %; activo AUC 0,717 · candidato 0,714 → ΔAUC −0,003 (dentro de 0,005), P@20
+  +1,0 punto: empatan. Con el activo de 35 días se promueve para refrescar; con uno de 7 días, no. Si fuera candidato 45,5 % y 0,716 (bajan
+  las dos), nunca.
+- El aviso: «Modelo de llamadas: promovido: se promueve porque GANA: …; activo P@20 45,7 % · candidato 46,7 %; activo AUC 0,717 · candidato
+  0,714; examen: 1.850 contactos (420 positivos) desde el 18/12/2026». Sin examen: «se queda el que estaba: todavía no hay examen…».
+- Calendario con el activo del 12/12/26 (corte 04/12): 19/12 → faltan 21 días; 26/12 → 14; 02/01 → 7; **09/01/2027 primer examen
+  posible** ([04/12, 18/12) para aprender, [18/12, 01/01) para examinar), siempre que en esas dos semanas de Navidad haya 300 contactos y
+  30 positivos; si no, el 16/01 con lo acumulado.
+- Parámetros (appSettings; sin ellos, los del núcleo): `ModeloLlamadas:MaxBajadaAuc` (0,005, ahora la tolerancia del EMPATE),
+  `ModeloLlamadas:MaxBajadaPrecision` (1 punto), `ModeloLlamadas:MinContactosExamen` (300), `ModeloLlamadas:MinPositivosExamen` (30),
+  `ModeloLlamadas:DiasRefresco` (28). Las mitades de 14 días son constante del núcleo (`PuertaExamen.MIN_DIAS_POR_DEFECTO`).
+- Código: `ModeloLlamadaPedido.Nucleo/Evaluacion/PuertaExamen.cs` (puro) y `Reentrenamiento/ExamenAcumulado.cs` (común al general y al de
+  subgrupo); `PuertaCalidad` no se toca porque la usa la consola ModeloLlamadaPedido. Tests: `PuertaExamenTests`.
+
+## Registro único: dbo.ModelosEntrenamientos
+
+Una fila por entrenamiento (no las simulaciones) de los cuatro modelos sin tabla propia. Columnas: Fecha, Modelo (clave estable), Origen,
+Resultado (`Promovido` / `NoPromovido` / `SinExamen` / `DatosInsuficientes` / `Error`, sin CHECK), Motivo, ModeloActivo (una fila a 1 por
+Modelo, en la misma transacción), CorteActivo, CorteExamen, EjemplosEntrenamiento, EjemplosExamen, PositivosExamen, MetricaPrincipal,
+ValorActivo, ValorCandidato, MetricaSecundaria, ValorActivo2, ValorCandidato2, ValorReferencia, Version, Segundos y Detalle (JSON).
+
+- Llamadas y subgrupo: AUC y P@20 del examen (activo y candidato); el Detalle lleva el tipo de decisión, las dos mitades y los umbrales.
+- Sugerencias: «pasaría» = Promovido (Calcular usa el último zip que pasa). P@3 y NDCG@3 del candidato; referencia reglas-1. El «activo» va
+  vacío: sus métricas son de OTRA validación; en el Detalle, «sin el estado» y la P@3 del anterior en su validación.
+- Aceptación: «pasa» = Promovido. AUC del modelo 2 frente al P1 de hoy (el activo de verdad), precisión de la primera, referencia el
+  bayesiano.
+- `RegistroEntrenamientosModelos.Apuntar` nunca lanza: sin la tabla, ELMAH UNA vez («Todavía no existe dbo.ModelosEntrenamientos») y sigue;
+  el aviso de la campana sale igual y en el momento.
+
+## Nota real por semana: dbo.ModelosNotaSemanal
+
+Lo que predijo cada modelo frente a lo que pasó, por semana cerrada (Modelo, Semana = lunes, Metrica, Valor, Casos, Positivos). Job
+`modelos-nota-semanal`, lunes 6:50 (Madrid): una consulta por modelo, solo lectura con NOLOCK; idempotente (solo las semanas cerradas que
+faltan de las últimas 12; las que no tienen ningún caso se reintentan). Un modelo que falla no para a los demás.
+
+| Modelo | De dónde | Métricas | Madurez |
+|---|---|---|---|
+| llamadas | SugerenciasContacto atendidas con Probabilidad > 0 y PedidoEn7Dias | AUC, P@20 por vendedor (≥ 20 contactos) | 9 días |
+| impagados | RemesasPrediccionesImpago con Probabilidad y Devuelto | AUC | 46 días |
+| plazos | vPedidosCompraEnviosError (FechaModelo frente al primer albarán) | error medio en días, % que llega tarde | 1 día |
+| sugerencias | SugerenciasProductosMostradas «m1-…» sin exploración, con respuesta o pedido | acierto (añadida o en el pedido), AUC | 7 días |
+| aceptación | SugerenciasProductosSombra «m2-…» con respuesta ✓/✗ | AUC | 2 días |
+
+Sin nota real (y qué haría falta):
+- **Llamadas por subgrupo**: no se guarda qué subgrupo eligió el vendedor ni la probabilidad del modelo por subgrupo (la de
+  SugerenciasContacto puede ser la del subgrupo si se eligió, sin decirlo); haría falta apuntar ambos y si el pedido de los 7 días incluyó
+  ese subgrupo.
+- **Tiempos de parada**: los minutos previstos que se guardan de cada parada son los de la regla; haría falta guardar también los del modelo.
+
+## Boletín de los lunes
+
+Job `modelos-boletin`, lunes 8:35 (Madrid), una vez por semana (dbo.Modificaciones, Tabla «ModelosBoletin», Anterior «Semana yyyy-MM-dd»):
+UN aviso en la campana a `ModeloLlamadas:UsuariosAviso` (por defecto Carlos) y, si ParametrosUsuario «(defecto)» `Modelos.BoletinCorreo`
+tiene direcciones (separadas por «;»), un correo desde nesto@. Arriba: «Esta semana: 1 promovido, 4 se quedan como estaban, 2 sin datos
+suficientes» (sin datos = SinExamen, DatosInsuficientes o sin nada apuntado; los que no entrenaron esta semana «se quedan como estaban»;
+los errores, aparte). Por modelo: último entrenamiento y resultado, el motivo en una frase, desde cuándo está en uso el activo (la última
+fila activa; en llamadas, si no hay, la fecha del fichero), lo que falta de examen y la nota real de las últimas 4 semanas con su tendencia
+(mejora / empeora / estable; en el error, subir es empeorar). Impagados, plazos y tiempos se leen de sus tablas tal cual (activo =
+Promovido, sin métrica = sin datos).
+
+- `GET api/Modelos/Resumen`: lo mismo en JSON. `POST api/Modelos/Boletin/Ensayo?correo=…@nuevavision.es`: solo a quien lo pide (su campana
+  y, si lo da, ese correo); no cuenta como el de la semana. Los dos, solo Dirección e Informática (403 «Solo Dirección o Informática pueden
+  ver el estado de los modelos.»).
+
+## Script (sin lanzar)
+
+`Scripts/ModelosEntrenamientos.sql`: las dos tablas, sus GRANT a `[NUEVAVISION\RDS2016$]` y `Modelos.BoletinCorreo` = '' en «(defecto)».
+Idempotente; da igual antes o después de publicar. Sin él, todo funciona como antes (el registro avisa una vez en ELMAH, la nota no
+calcula y el boletín sale con «sin entrenamientos apuntados» en los cuatro modelos nuevos).
+
+## Sugerencias: qué es «sin las features nuevas» (14/12/26)
+
+Las features nuevas son las de la versión 2 (NestoAPI#683): el estado del cliente y cuánto compran los clientes en ese estado
+(EstadoCliente, ClientesEstado12Meses, ProporcionEstado12Meses, ProporcionFamiliaEstado12Meses, IndiceEstado, IndiceFamiliaEstado). «Sin las
+features nuevas» es el MISMO LightGBM entrenado con las features de la versión 1 en la MISMA partición y medido igual (top 3 con la
+diversidad de la API); la puerta falla si el modelo pierde más de 0,5 puntos de P@3 frente a él. Es una ablación del día que se añadieron
+las features, no una comparación con el modelo en uso: no dice si el nuevo es mejor que el activo. Pendiente de decisión de Carlos (no se
+ha cambiado nada).
