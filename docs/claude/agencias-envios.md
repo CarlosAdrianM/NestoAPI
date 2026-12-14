@@ -230,3 +230,13 @@ nuevos siempre `{ Message, Codigo }` (`CodigosCircuitoDevoluciones`). Código: `
   `POST api/Agencias/ComparativaSombra/Recalcular?dias=30` (`AgenciasTarifasController`). Para volver a tenerlo a diario, deshacer el cambio
   de `Startup.cs`.
 - Test: `ComparativaAgenciaSombraJobsServiceTests.Startup_ElJobDiarioSeRetira_YElServicioSeQueda` (lee `Startup.cs`).
+
+## El reenvío de GLS no saca etiqueta al volver la caja (incidencia 1680, 14/12/26)
+
+Caso: Alfredo marcó «ha vuelto» el 251667 (GLS, «Reenviar») y salió una pegatina del reenvío 252192, que seguía en Pendientes sin
+tramitar. La imprimía la API (`EtiquetaDelReenvio` con `imprimirEtiqueta=true` y `Agencias:GlsTramitarPorApi` encendido), no Nesto.
+
+Desde hoy, en `EnviosAgenciasController.EtiquetaDelReenvio`: si el reenvío es de GLS (`AgenciasGls.Es`), no se imprime nada aunque se
+pida (Nesto ya no la pide desde `da7906d0`; Ariadna sí), con o sin el interruptor. Queda `ReenvioPendienteDeEtiqueta` y
+`MotivoSinEtiqueta` = `MOTIVO_GLS_SIN_ETIQUETA_AL_VOLVER` («con GLS la etiqueta sale al tramitar el envío en Agencias › Pendientes.»).
+Las demás agencias, igual que antes. Tests: `EtiquetaReenvioHaVueltoTests` (Incidencia1680_*).

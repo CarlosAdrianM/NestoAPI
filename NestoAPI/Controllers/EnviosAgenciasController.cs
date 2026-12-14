@@ -3323,6 +3323,8 @@ namespace NestoAPI.Controllers
         /// imprimirla (ReenvioPendienteDeEtiqueta) y, con <paramref name="imprimir"/>, tramitarla e imprimirla ya. El fallo de la etiqueta no
         /// deshace el «ha vuelto»: queda en MotivoSinEtiqueta (y en ELMAH si es una excepción). Rehace el Mensaje.
         /// </summary>
+        internal const string MOTIVO_GLS_SIN_ETIQUETA_AL_VOLVER = "con GLS la etiqueta sale al tramitar el envío en Agencias › Pendientes.";
+
         internal async Task EtiquetaDelReenvio(ResultadoHaVuelto resultado, bool imprimir, string impresora)
         {
             EnvioHaVueltoDTO dto = resultado?.Tipo == TipoResultadoHaVuelto.Correcto ? resultado.Envio : null;
@@ -3350,6 +3352,13 @@ namespace NestoAPI.Controllers
                 };
                 if (!imprimir)
                 {
+                    return;
+                }
+                // Incidencia 1680 (Alfredo, Carlos 14/12/26): con GLS la etiqueta NO sale al volver la caja, la pida quien la pida
+                // (Nesto ya no la pide; Ariadna sí). Salía una pegatina y el reenvío seguía en Pendientes: sale al tramitarlo.
+                if (AgenciasGls.Es(nuevo.Agencia))
+                {
+                    dto.MotivoSinEtiqueta = MOTIVO_GLS_SIN_ETIQUETA_AL_VOLVER;
                     return;
                 }
                 var (hecho, motivo, enImpresora) = await (ImprimirEtiquetaReenvio ?? ImprimirEtiquetaReenvioEnElServidor)(nuevo,

@@ -1,0 +1,87 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-14",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Rapport nuevo: propone el contacto con el que usted trabaja",
+      "Descripcion": "Al registrar un rapport, si el contacto elegido no es de los que usted lleva (visita presencial o teléfono, según su equipo) y el cliente tiene otro que sí, Nesto pregunta si lo registra en ese. Si hay varios, deja elegir; si no hay ninguno, avisa antes de guardar. Lo pidió Alberto Sancho.",
+      "Perfiles": [
+        "Vendedores"
+      ],
+      "SugerenciaId": 1610
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pedidos: el pedido nuevo o modificado se abre en la pestaña «Pedidos» que ya tenía",
+      "Descripcion": "Al grabar un pedido desde la plantilla (nuevo, modificado o ampliado) ya no se abre otra pestaña de «Pedidos» si tiene una abierta: el pedido aparece en esa. Lo pidió Lidia.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas"
+      ],
+      "SugerenciaId": 1677
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "«Quitar de mi listado»: pregunta por los demás contactos del cliente",
+      "Descripcion": "Al quitar un cliente de su listado desde un rapport, si la ficha tiene más contactos suyos, Nesto pregunta cuáles quiere quitar también y dice qué se hará con cada uno. Nunca los quita solos.",
+      "Perfiles": [
+        "Vendedores"
+      ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Crear albarán sin stock: el mensaje dice qué producto falta",
+      "Descripcion": "Si al crear el albarán (o el albarán y la factura) un producto se quedaría en stock negativo, el mensaje lo dice con claridad: «No se puede crear el albarán del pedido N: el producto X (…) se quedaría en stock negativo.», sin el texto técnico de antes. Lo avisó Paloma.",
+      "Perfiles": [
+        "Tiendas",
+        "Almacén"
+      ],
+      "SugerenciaId": 1678
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Devueltos: el reenvío de GLS ya no saca una etiqueta al volver la caja",
+      "Descripcion": "Al marcar que ha vuelto la caja de un envío de GLS con «Reenviar», ya no sale una pegatina del reenvío: queda en Agencias › Pendientes y su etiqueta sale al tramitarlo, como cualquier otro envío de GLS. Lo pidió Alfredo.",
+      "Perfiles": [
+        "Almacén"
+      ],
+      "SugerenciaId": 1680
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Error al entrar en «Pedidos» cuando el último pedido se había pasado a la otra empresa",
+      "Descripcion": "Si el último pedido que usted creó se había traspasado a la otra empresa, al entrar en «Pedidos» salía un error cada vez. Ahora se abre el pedido donde está. Lo avisó Alberto Sancho.",
+      "SugerenciaId": 1674
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Almacenes ficticios: «Comprobar» se enciende con la primera línea",
+      "Descripcion": "Al meter o sacar productos de un almacén ficticio, los botones «Comprobar» y «Confirmar» se quedaban apagados hasta añadir una segunda línea. Ya se encienden con la primera. Lo avisó Paloma.",
+      "Perfiles": [
+        "Tiendas",
+        "Almacén"
+      ],
+      "SugerenciaId": 1675
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Picking: un saldo a favor que nombra un pedido ya facturado y cobrado no retiene otros pedidos",
+      "Descripcion": "Un pedido pagado por adelantado se quedaba sin salir porque el cliente tenía un saldo a favor que nombraba otro pedido ya facturado y cobrado, y ese saldo se daba por reservado. Ahora solo se reserva lo que a ese pedido le falta de verdad por cubrir; el resto queda libre. Lo avisó María José.",
+      "Perfiles": [
+        "Almacén",
+        "Administración"
+      ],
+      "SugerenciaId": 1676
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Amazon FBA: pedidos intracomunitarios sin IVA que no pasaban a Nesto",
+      "Descripcion": "Al pasar a Nesto un pedido de Amazon FBA exento (cabecera «EX»), daba error porque las líneas iban también con «EX». Ahora las líneas van con «G21», como se han metido siempre. Lo avisó Enrique.",
+      "Perfiles": [
+        "Administración"
+      ],
+      "SugerenciaId": 1679
+    }
+  ]
+}

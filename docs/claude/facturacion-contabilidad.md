@@ -1258,3 +1258,19 @@ Lo que NO se ha tocado, y por qué:
 - Club (`RepositorioClubSql`): ya usa la empresa y la espejo. Remesas (`SelectorEfectosCobrables`): se gira por empresa.
 - Tests: en cada sitio, uno con un apunte en la 4 que NO cuenta y otro en la 3 que SÍ (`EmpresasDeLaDeudaTests`, `PlazosPagoControllerTests`,
   `ExtractosClienteControllerTests`, `SelectorAvisosFacturasVencidasTests`, `GuardiaAnulacionClienteTests`).
+
+## Comisiones: abono de un renting y cuotas de curso sin grupo (14/12/26)
+
+Salió al cuadrar el estudio de comisiones (dic-25 a nov-26) con la venta facturada, vendedor a vendedor. Solo hacia delante: Carlos
+decidió no regularizar nada de lo pasado.
+
+- **Renting** (`EtiquetaUnionLaser`): las facturas de `RentingFacturas` comisionan el 75 % del precio de tarifa de cada línea, no la
+  base. No miraba el signo y un abono sumaba (DV: Hidra 7 en NV2602585, abonada en NV2603660, refacturada en NV2603951: tres veces).
+  Regla pura `VentaRentingDeLaLinea(precioTarifa, cantidad)`: cantidad negativa resta; la cantidad solo da el signo. Las líneas
+  regaladas a 0 € dentro de un renting siguen comisionando sobre su tarifa (sin decidir).
+- **Cuotas de curso** (cuenta 70500001): la vista `vstLinPedidoVtaComisiones` hace INNER JOIN con `GruposProducto`, así que una línea
+  sin grupo no existe para las comisiones. `prdCrearFacturaVta` ponía la familia «Cursos» (10/04/26) solo si ya traía el grupo CUR.
+  `Scripts/Comisiones_CuotasCursoSinGrupo_prdCrearFacturaVta.sql` (lanzado el 14/12/26): sin grupo y con vendedor distinto de NV →
+  CUR / Cursos. Las de vendedor NV (cursos subvencionados) no se tocan.
+- Lo demás del descuadre es por diseño: renting al 75 % de tarifa, familias que no comisionan (EstadoFamilia ≠ 0), y portes y
+  comisiones de reembolso (sin grupo).

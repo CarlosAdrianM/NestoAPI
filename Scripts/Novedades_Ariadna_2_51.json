@@ -1,0 +1,12 @@
+{
+  "Ambito": "Ariadna",
+  "Fecha": "2026-12-14",
+  "Novedades": [
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Reparto: «Ir» lleva a la dirección escrita del cliente",
+      "Descripcion": "En las paradas de clientes, «Ir» y «Ruta completa» abren el mapa con la dirección escrita (calle, código postal y población) en lugar de un punto aproximado, que a veces dejaba lejos del sitio. En las sedes sigue yendo al punto exacto. Lo avisó Miguel.",
+      "SugerenciaId": 1358
+    }
+  ]
+}

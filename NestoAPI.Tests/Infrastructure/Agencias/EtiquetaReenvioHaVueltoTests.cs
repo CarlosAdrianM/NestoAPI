@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -178,6 +178,25 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             StringAssert.Contains(respuesta.Mensaje, "Etiqueta de su reenvío 250950 impresa en Zebra 2");
         }
 
+        // Incidencia 1680 (Alfredo, 14/12/26): con GLS no sale pegatina al volver la caja, aunque se pida y con el interruptor encendido.
+        [TestMethod]
+        public async Task Incidencia1680_HaVuelto_ReenvioDeGls_AunquePidaLaEtiqueta_NoLaImprime()
+        {
+            var impresas = new List<(int, string)>();
+            EnviosAgenciasController controller = Controlador(Reenvio(), Constantes.Agencias.AGENCIA_GLS, impresas);
+            controller.GlsTramitarPorApi = () => true;
+
+            IHttpActionResult r = await controller.HaVuelto(ORIGEN, imprimirEtiqueta: true);
+
+            EnvioHaVueltoDTO respuesta = ((OkNegotiatedContentResult<EnvioHaVueltoDTO>)r).Content;
+            Assert.AreEqual(0, impresas.Count, "Con GLS no se imprime nada al volver la caja");
+            Assert.IsFalse(respuesta.EtiquetaImpresa);
+            Assert.AreEqual(EnviosAgenciasController.MOTIVO_GLS_SIN_ETIQUETA_AL_VOLVER, respuesta.MotivoSinEtiqueta);
+            Assert.IsNotNull(respuesta.ReenvioPendienteDeEtiqueta, "El reenvío sigue esperando su etiqueta");
+            Assert.AreEqual(NUEVO, respuesta.ReenvioPendienteDeEtiqueta.Envio);
+            StringAssert.Contains(respuesta.Mensaje, "con GLS la etiqueta sale al tramitar el envío");
+        }
+
         [TestMethod]
         public async Task HaVuelto_SinPedirla_NoImprime_PeroTraeLoQueHaceFalta()
         {
@@ -209,7 +228,8 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
 
             EnvioHaVueltoDTO respuesta = ((OkNegotiatedContentResult<EnvioHaVueltoDTO>)r).Content;
             Assert.IsFalse(respuesta.EtiquetaImpresa);
-            StringAssert.Contains(respuesta.MotivoSinEtiqueta, "se imprime desde Nesto");
+            // Incidencia 1680 (14/12/26): con GLS ya no se llega al camino de impresión; el motivo es el de GLS, con o sin interruptor.
+            Assert.AreEqual(EnviosAgenciasController.MOTIVO_GLS_SIN_ETIQUETA_AL_VOLVER, respuesta.MotivoSinEtiqueta);
             Assert.IsTrue(respuesta.ReenvioPendienteDeEtiqueta.EtiquetaEnNesto);
         }
 
