@@ -20,7 +20,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
 {
     /// <summary>NestoAPI#918: club Oro y Platino, corte 1 (base) y corte 4 (avisos).</summary>
     [TestClass]
-    public class ClubTests
+    public partial class ClubTests
     {
         private static readonly ParametrosClub P = new ParametrosClub { Activo = true };
 
@@ -406,7 +406,47 @@ namespace NestoAPI.Tests.Infrastructure.Club
             public List<string> LeerRastros(string tabla, DateTime desde) => Rastros;
             public void Apuntar(string tabla, string clave, string detalle, string usuario) => Apuntes.Add((tabla, clave));
             public DateTime? LeerImpagadoSinLiquidar(string empresa, IEnumerable<string> fichas, DateTime desde) { LecturasImpagado++; return Impagado; }
-            public ResultadoCambioClub AplicarCambio(CambioClub cambio) { UltimoCambio = cambio; return RespuestaCambio; }
+            public int? LanzarEnPropuesta;
+            public List<CambioClub> Cambios = new List<CambioClub>();
+            public ResultadoCambioClub AplicarCambio(CambioClub cambio)
+            {
+                if (LanzarEnPropuesta.HasValue && cambio.PropuestaId == LanzarEnPropuesta)
+                {
+                    throw new InvalidOperationException("Se ha caído la conexión");
+                }
+                UltimoCambio = cambio;
+                Cambios.Add(cambio);
+                return RespuestaCambio;
+            }
+
+            // 14/12/26: la pantalla de Nesto
+            public DatosClientasClub Datos = new DatosClientasClub();
+            public bool LanzarAlLeerDatos;
+            public int LecturasDatos;
+            public List<string> ClientesLeidos = new List<string>();
+            public List<string> VendedoresLeidos = new List<string>();
+            public DesgloseComprasClub Desglose = new DesgloseComprasClub { Existe = true };
+            public bool LanzarAlLeerDesglose;
+            public int LecturasDesglose;
+            public List<string> FichasDesglose;
+            public (DateTime Desde, DateTime DesdeImpagados, DateTime Hasta) PeriodoDesglose;
+
+            public DatosClientasClub LeerDatosClientas(string empresa, IReadOnlyCollection<string> clientes, IReadOnlyCollection<string> vendedores)
+            {
+                LecturasDatos++;
+                ClientesLeidos = clientes.ToList();
+                VendedoresLeidos = vendedores.ToList();
+                return LanzarAlLeerDatos ? throw new InvalidOperationException("sin BD") : Datos;
+            }
+
+            public DesgloseComprasClub LeerDesgloseCompras(string empresa, string cliente, IReadOnlyCollection<string> fichas, DateTime desdeCompras,
+                DateTime desdeImpagados, DateTime hasta)
+            {
+                LecturasDesglose++;
+                FichasDesglose = fichas.ToList();
+                PeriodoDesglose = (desdeCompras, desdeImpagados, hasta);
+                return LanzarAlLeerDesglose ? throw new InvalidOperationException("sin BD") : Desglose;
+            }
         }
 
         private static readonly DateTime HOY = new DateTime(2027, 2, 10, 9, 0, 0);

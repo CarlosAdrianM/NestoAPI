@@ -906,6 +906,48 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // w3/w4. Pantalla del club en Nesto (NestoAPI#918, 14/12/26): la población y el nombre del vendedor de las clientas de los listados (una
+            // lectura por llamada) y el desglose de compras de una clienta (una ida por el índice de cliente). Solo lectura; con los miembros y la
+            // clienta de más fichas de la última foto o, sin foto, con El Edén.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "w3. Club Oro y Platino: población y vendedor de las clientas de los listados (pantalla de Nesto)",
+                Camino = "RepositorioClubSql.LeerDatosClientas (GET api/Club/Miembros y Propuestas)",
+                Ejecutar = () =>
+                {
+                    Club.RepositorioClubSql repo = Club.RepositorioClubSql.DesdeConfiguracion();
+                    Club.FotoClub foto = repo.ExistenTablas() ? repo.LeerUltimaFoto(Constantes.Empresas.EMPRESA_POR_DEFECTO) : null;
+                    List<string> clientes = foto?.Filas.OrderByDescending(f => f.Compras12Meses).Take(Club.RepositorioClubSql.TROZO_DATOS).Select(f => f.Cliente).ToList()
+                        ?? new List<string> { Constantes.ClientesEspeciales.EL_EDEN };
+                    List<string> vendedores = foto?.Filas.Select(f => f.Vendedor).Where(v => !string.IsNullOrWhiteSpace(v)).Distinct().ToList() ?? new List<string>();
+                    Club.DatosClientasClub datos = repo.LeerDatosClientas(Constantes.Empresas.EMPRESA_POR_DEFECTO, clientes, vendedores);
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = datos.Poblaciones.Count + datos.NombresVendedor.Count,
+                        Detalle = $"{clientes.Count} clientas y {vendedores.Count} vendedores pedidos."
+                    });
+                }
+            });
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "w4. Club Oro y Platino: desglose de compras de una clienta (12 meses por mes y ficha, aparatos e impagados)",
+                Camino = "RepositorioClubSql.LeerDesgloseCompras (GET api/Club/Clientes/{empresa}/{cliente}/Compras)",
+                Ejecutar = () =>
+                {
+                    Club.RepositorioClubSql repo = Club.RepositorioClubSql.DesdeConfiguracion();
+                    Club.FotoClub foto = repo.ExistenTablas() ? repo.LeerUltimaFoto(Constantes.Empresas.EMPRESA_POR_DEFECTO) : null;
+                    List<string> fichas = foto?.Filas.OrderByDescending(f => f.Fichas.Count).Select(f => f.Fichas).FirstOrDefault()
+                        ?? new List<string> { Constantes.ClientesEspeciales.EL_EDEN };
+                    (DateTime desde, DateTime hasta) = Club.ReglaPeriodoClub.Compras(hoy);
+                    Club.DesgloseComprasClub d = repo.LeerDesgloseCompras(Constantes.Empresas.EMPRESA_POR_DEFECTO, fichas[0], fichas, desde, hasta.AddMonths(-24), hasta);
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = d.Compras.Count + d.Impagados.Count,
+                        Detalle = $"Fichas {string.Join(", ", fichas)}: {d.Compras.Sum(c => c.Compras)} € que cuentan, {d.Compras.Sum(c => c.Aparatos)} € de aparatos, {d.Impagados.Count} impagado(s)."
+                    });
+                }
+            });
+
             // x. Documentos de proveedor (Carlos 10/12/26): el estado de la tabla, el listado de un pedido y la búsqueda por la clave de anclaje.
             // Solo lectura, con un pedido y un proveedor que no existen.
             lista.Add(new ConsultaAMedir

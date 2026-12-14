@@ -282,8 +282,7 @@ namespace NestoAPI.Infraestructure.Club
                 return new ResultadoFotoClubDTO { Fecha = momento, Mensaje = MENSAJE_SIN_TABLAS };
             }
             ParametrosClub p = ParametrosClub.Desde(repo.LeerParametros(emp));
-            DateTime hasta = momento.Date;
-            DateTime desde = hasta.AddMonths(-ParametrosClub.MESES_COMPRAS);
+            (DateTime desde, DateTime hasta) = ReglaPeriodoClub.Compras(momento);
             List<CifraFichaClub> cifras = repo.LeerCifras(emp, desde, hasta.AddMonths(-p.MesesImpagados), hasta);
             List<MiembroClub> miembros = repo.LeerMiembros(emp);
             IReadOnlyDictionary<string, string> enlaces;
@@ -418,6 +417,7 @@ namespace NestoAPI.Infraestructure.Club
                 FotoFecha = e.Foto?.Fecha,
                 Vigente = ReglaVigenciaClub.Vigente(e.Parametros, hoy),
                 MotivoNoVigente = ReglaVigenciaClub.MotivoNoVigente(e.Parametros, hoy),
+                VigenteDesde = e.Parametros.FechaVigor.Date,
                 MinimoPlatino = e.Parametros.MinimoPlatino,
                 MinimoOro = e.Parametros.MinimoOro,
                 Platino = e.Miembros.Values.Count(m => m.Nivel == NivelClub.Platino),
@@ -479,8 +479,12 @@ namespace NestoAPI.Infraestructure.Club
             dto.DiasImpagado = ReglaNivelClub.DiasImpagado(fila?.ImpagadoMasAntiguo, hoy);
         }
 
-        /// <summary>Las propuestas pendientes, las candidatas que ya llegan y las «cerca de Oro», con los mismos filtros que los miembros.</summary>
-        public ListadoPropuestasClubDTO Propuestas(string empresa, Func<string, bool> visible, string aprobador)
+        /// <summary>
+        /// Las propuestas pendientes, las candidatas que ya llegan y las «cerca de Oro», con los mismos filtros que los miembros. Con
+        /// <paramref name="usuario"/> (14/12/26), cada propuesta lleva PuedeAprobarla por <see cref="ReglaPermisosClub.PuedeAprobar"/> con los
+        /// parámetros de la caché (sin consultas por fila); el nombre del vendedor sale de la foto si es el mismo vendedor.
+        /// </summary>
+        public ListadoPropuestasClubDTO Propuestas(string empresa, Func<string, bool> visible, string aprobador, string usuario = null, bool esDireccion = false)
         {
             string emp = Empresa(empresa);
             EstadoClub e = Estado(emp);
@@ -490,6 +494,9 @@ namespace NestoAPI.Infraestructure.Club
             {
                 Empresa = emp,
                 FotoFecha = e.Foto?.Fecha,
+                Vigente = ReglaVigenciaClub.Vigente(e.Parametros, hoy),
+                MotivoNoVigente = ReglaVigenciaClub.MotivoNoVigente(e.Parametros, hoy),
+                VigenteDesde = e.Parametros.FechaVigor.Date,
                 Aviso = !e.HayTablas ? MENSAJE_SIN_TABLAS : e.Foto == null ? MENSAJE_SIN_FOTO : null
             };
             if (!e.HayTablas)
@@ -500,7 +507,17 @@ namespace NestoAPI.Infraestructure.Club
             var conPropuesta = new HashSet<string>(pendientes.Select(x => x.Cliente?.Trim()).Where(x => x != null), StringComparer.OrdinalIgnoreCase);
             listado.Pendientes = pendientes
                 .Where(x => (visible == null || visible(x.Vendedor)) && (grupo == null || x.Aprobador == grupo))
-                .Select(PropuestaClubDTO.De).ToList();
+                .Select(x =>
+                {
+                    PropuestaClubDTO dto = PropuestaClubDTO.De(x);
+                    dto.PuedeAprobarla = ReglaPermisosClub.PuedeAprobar(usuario, esDireccion, x.Aprobador, e.Parametros);
+                    if (e.PorTitular.TryGetValue(x.Cliente?.Trim() ?? string.Empty, out FotoClientaClub fila)
+                        && string.Equals(fila.Vendedor?.Trim(), x.Vendedor?.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        dto.NombreVendedor = fila.NombreVendedor;
+                    }
+                    return dto;
+                }).ToList();
             foreach (FotoClientaClub f in (e.Foto?.Filas ?? new List<FotoClientaClub>()).OrderByDescending(f => f.Compras12Meses))
             {
                 if (e.Miembros.ContainsKey(f.Cliente) || (visible != null && !visible(f.Vendedor)) || (grupo != null && f.Aprobador != grupo))
@@ -527,6 +544,178 @@ namespace NestoAPI.Infraestructure.Club
                 (cerca ? listado.CercaDeOro : listado.Candidatas).Add(dto);
             }
             return listado;
+        }
+
+        // ------------------------------------------------------------------------------------------------ PANTALLA DE NESTO (14/12/26)
+
+        /// <summary>
+        /// Población de las clientas y nombre del vendedor que falte, en UNA lectura por llamada (nunca por fila). Nunca lanza: si falla, el
+        /// listado sale igual sin población (ELMAH como mucho cada 10 minutos).
+        /// </summary>
+        public void CompletarDatos(string empresa, IEnumerable<ClientaClubDTO> clientas, IEnumerable<PropuestaClubDTO> propuestas)
+        {
+            List<ClientaClubDTO> c = (clientas ?? Enumerable.Empty<ClientaClubDTO>()).Where(x => x != null).ToList();
+            List<PropuestaClubDTO> p = (propuestas ?? Enumerable.Empty<PropuestaClubDTO>()).Where(x => x != null).ToList();
+            List<string> clientes = c.Select(x => x.Cliente).Concat(p.Select(x => x.Cliente)).Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            List<string> vendedores = c.Where(x => string.IsNullOrWhiteSpace(x.NombreVendedor)).Select(x => x.Vendedor)
+                .Concat(p.Where(x => string.IsNullOrWhiteSpace(x.NombreVendedor)).Select(x => x.Vendedor))
+                .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!clientes.Any() && !vendedores.Any())
+            {
+                return;
+            }
+            DatosClientasClub datos;
+            try
+            {
+                datos = repositorio().LeerDatosClientas(Empresa(empresa), clientes, vendedores) ?? new DatosClientasClub();
+            }
+            catch (Exception ex)
+            {
+                Registrar("No se han podido leer las poblaciones de las clientas (el listado sale sin ellas)", ex);
+                return;
+            }
+            string Poblacion(string cliente) => cliente != null && datos.Poblaciones != null
+                && datos.Poblaciones.TryGetValue(cliente.Trim(), out string pob) && !string.IsNullOrWhiteSpace(pob) ? pob.Trim() : null;
+            string NombreVendedor(string vendedor) => vendedor != null && datos.NombresVendedor != null
+                && datos.NombresVendedor.TryGetValue(vendedor.Trim(), out string nombre) && !string.IsNullOrWhiteSpace(nombre) ? nombre.Trim() : null;
+            foreach (ClientaClubDTO x in c)
+            {
+                x.Poblacion = Poblacion(x.Cliente) ?? x.Poblacion;
+                x.NombreVendedor = string.IsNullOrWhiteSpace(x.NombreVendedor) ? NombreVendedor(x.Vendedor) : x.NombreVendedor;
+            }
+            foreach (PropuestaClubDTO x in p)
+            {
+                x.Poblacion = Poblacion(x.Cliente) ?? x.Poblacion;
+                x.NombreVendedor = string.IsNullOrWhiteSpace(x.NombreVendedor) ? NombreVendedor(x.Vendedor) : x.NombreVendedor;
+            }
+        }
+
+        public const string MENSAJE_COMPRAS_SIN_PERMISO = "No tiene permiso para ver las compras de esta clienta del club.";
+
+        /// <summary>
+        /// El desglose de compras de una clienta (GET api/Club/Clientes/{empresa}/{cliente}/Compras): lo que cuenta para el club en los 12
+        /// meses (el mismo periodo que la foto de esta noche), por mes y por ficha, los aparatos aparte y los impagados que cuentan, con
+        /// LAS MISMAS condiciones que la foto (<see cref="RepositorioClubSql.FILTRO_LINEAS_COMPRAS"/>…). Las fichas: las de la clienta en la
+        /// última foto; si no está, su grupo de equivalentes. <paramref name="visible"/> filtra por su vendedor (null = todo). Una consulta
+        /// (más la de los enlaces si la clienta no está en la foto). Funciona con el club apagado y sin las tablas del club.
+        /// </summary>
+        public ComprasClientaClubDTO Compras(string empresa, string cliente, Func<string, bool> visible)
+        {
+            string emp = Empresa(empresa);
+            string ficha = cliente?.Trim();
+            if (string.IsNullOrEmpty(ficha))
+            {
+                return new ComprasClientaClubDTO { Http = 400, Aviso = "Indique el cliente." };
+            }
+            if (ReglaExclusionClub.Excluida(ficha))
+            {
+                return new ComprasClientaClubDTO { Http = 400, Empresa = emp, Cliente = ficha, Aviso = $"El cliente {ficha} no puede ser clienta del club (cliente ficticio o interno)." };
+            }
+            EstadoClub e = Estado(emp);
+            DateTime momento = ahora();
+            (DateTime desde, DateTime hasta) = ReglaPeriodoClub.Compras(momento);
+            DateTime desdeImpagados = hasta.AddMonths(-e.Parametros.MesesImpagados);
+            string titular = Titular(e, ficha);
+            e.PorTitular.TryGetValue(titular, out FotoClientaClub fila);
+            List<string> fichas;
+            if (fila != null)
+            {
+                fichas = new[] { titular }.Concat(fila.Fichas ?? new List<string>()).Concat(new[] { ficha }).ToList();
+            }
+            else
+            {
+                List<string> grupo;
+                try
+                {
+                    grupo = ReglaClientesEquivalentes.Grupo(ficha, leerEnlaces(emp) ?? new Dictionary<string, string>())
+                        .Where(g => !ReglaExclusionClub.Excluida(g)).ToList();
+                }
+                catch (Exception ex)
+                {
+                    Registrar("No se han podido leer las fichas equivalentes del desglose (solo la ficha pedida)", ex);
+                    grupo = new List<string>();
+                }
+                grupo.Add(ficha);
+                titular = ReglaTitularClub.Elegir(grupo, e.Miembros.Keys.ToList()) ?? ficha;
+                fichas = new[] { titular }.Concat(grupo).ToList();
+            }
+            fichas = fichas.Select(f => f?.Trim()).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            DesgloseComprasClub desglose;
+            try
+            {
+                desglose = repositorio().LeerDesgloseCompras(emp, ficha, fichas, desde, desdeImpagados, hasta) ?? new DesgloseComprasClub();
+            }
+            catch (Exception ex)
+            {
+                Registrar("No se ha podido leer el desglose de compras de una clienta", ex, siempre: true);
+                return new ComprasClientaClubDTO { Http = 503, Empresa = emp, Cliente = ficha, Aviso = "No se han podido leer las compras de la clienta. Inténtelo de nuevo en unos minutos." };
+            }
+            if (!desglose.Existe)
+            {
+                return new ComprasClientaClubDTO { Http = 404, Empresa = emp, Cliente = ficha, Aviso = $"No existe el cliente {ficha}." };
+            }
+            string vendedor = fila?.Vendedor ?? desglose.Vendedor;
+            if (visible != null && !visible(vendedor))
+            {
+                return new ComprasClientaClubDTO { Http = 403, Empresa = emp, Cliente = ficha, Aviso = MENSAJE_COMPRAS_SIN_PERMISO };
+            }
+            e.Miembros.TryGetValue(titular, out MiembroClub miembro);
+            ComprasClientaClubDTO dto = ReglaDesgloseComprasClub.Construir(desglose, fichas, titular, desde, hasta, e.Parametros, fila, miembro);
+            dto.Empresa = emp;
+            dto.Cliente = ficha;
+            dto.Vigente = ReglaVigenciaClub.Vigente(e.Parametros, momento.Date);
+            dto.MotivoNoVigente = ReglaVigenciaClub.MotivoNoVigente(e.Parametros, momento.Date);
+            dto.VigenteDesde = e.Parametros.FechaVigor.Date;
+            dto.FotoFecha = e.Foto?.Fecha;
+            dto.FotoCompras12Meses = e.Foto == null ? (decimal?)null : fila?.Compras12Meses ?? 0m;
+            dto.Aviso = !e.HayTablas ? MENSAJE_SIN_TABLAS + " Las compras se calculan igual; sin foto para comparar."
+                : e.Foto == null ? MENSAJE_SIN_FOTO : null;
+            return dto;
+        }
+
+        /// <summary>
+        /// Varias propuestas en una llamada (POST api/Club/Propuestas/Aprobar|Rechazar): CADA UNA por el mismo camino que la individual
+        /// (<see cref="Aprobar"/> / <see cref="Rechazar"/>: permisos, transacción, tope y rastro); una que falla (o lanza) no impide las demás.
+        /// En ensayo cada una se comprueba sola: dos excepciones que caben por separado pueden no caber juntas (el de verdad da 409 a la segunda).
+        /// La validación de la petición (ids, tope, motivo) es de <see cref="ReglaLoteClub"/>.
+        /// </summary>
+        public ResultadoLoteClubDTO ResolverLote(IEnumerable<int> ids, string usuario, string motivo, bool aprobar, bool ensayo, bool esDireccion)
+        {
+            var resultado = new ResultadoLoteClubDTO { Ensayo = ensayo, Accion = aprobar ? ReglaLoteClub.APROBAR : ReglaLoteClub.RECHAZAR };
+            foreach (int id in (ids ?? Enumerable.Empty<int>()).Distinct())
+            {
+                ResultadoCambioClubDTO uno;
+                try
+                {
+                    uno = aprobar ? Aprobar(id, usuario, ensayo, esDireccion) : Rechazar(id, usuario, motivo, ensayo, esDireccion);
+                }
+                catch (Exception ex)
+                {
+                    Registrar($"No se ha podido {(aprobar ? "aprobar" : "rechazar")} la propuesta {id} en un lote", ex, siempre: true);
+                    uno = ResultadoCambioClubDTO.Error(500, ResultadoLoteClubDTO.ERROR,
+                        $"No se ha podido {(aprobar ? "aprobar" : "rechazar")} la propuesta {id}: {ex.Message}");
+                    uno.Ensayo = ensayo;
+                }
+                resultado.Resultados.Add(new ResultadoLotePropuestaClubDTO
+                {
+                    Id = id,
+                    Hecho = uno.Hecho,
+                    Correcto = uno.Http == 200,
+                    Http = uno.Http,
+                    Codigo = uno.Codigo,
+                    Mensaje = uno.Mensaje,
+                    Cliente = uno.Cliente,
+                    NivelAnterior = uno.NivelAnterior,
+                    NivelNuevo = uno.NivelNuevo,
+                    Excepcion = uno.Excepcion
+                });
+            }
+            resultado.Total = resultado.Resultados.Count;
+            resultado.Correctas = resultado.Resultados.Count(x => x.Correcto);
+            resultado.Fallidas = resultado.Total - resultado.Correctas;
+            resultado.Mensaje = ReglaLoteClub.Texto(resultado);
+            return resultado;
         }
 
         /// <summary>El nivel de un cliente (cualquiera de sus fichas) para Nesto, NestoApp y la app de clientes. Antes de la vigencia, solo eso.</summary>
@@ -712,7 +901,7 @@ namespace NestoAPI.Infraestructure.Club
                 return ResultadoCambioClubDTO.Error(404, ResultadoCambioClubDTO.NO_EXISTE, $"No existe la propuesta {id}.");
             }
             ParametrosClub parametros = ParametrosClub.Desde(repo.LeerParametros(p.Empresa));
-            if (!esDireccion && !ReglaPermisosClub.EsAprobador(usuario, p.Aprobador, parametros))
+            if (!ReglaPermisosClub.PuedeAprobar(usuario, esDireccion, p.Aprobador, parametros))
             {
                 return ResultadoCambioClubDTO.Error(403, ResultadoCambioClubDTO.SIN_PERMISO, ReglaPermisosClub.MensajeSinAprobador(p.Aprobador, parametros));
             }
@@ -753,7 +942,7 @@ namespace NestoAPI.Infraestructure.Club
                 return ResultadoCambioClubDTO.Error(409, ResultadoCambioClubDTO.SIN_FOTO, foto == null ? MENSAJE_SIN_FOTO
                     : $"El cliente {ficha} no tiene compras ni impagados en el último cálculo del club ({foto.Fecha:dd/MM/yyyy}): no se puede hacer una excepción sin cifras.");
             }
-            if (!esDireccion && !ReglaPermisosClub.EsAprobador(usuario, clienta.Aprobador, parametros))
+            if (!ReglaPermisosClub.PuedeAprobar(usuario, esDireccion, clienta.Aprobador, parametros))
             {
                 return ResultadoCambioClubDTO.Error(403, ResultadoCambioClubDTO.SIN_PERMISO, ReglaPermisosClub.MensajeSinAprobador(clienta.Aprobador, parametros));
             }

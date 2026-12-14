@@ -347,4 +347,37 @@ namespace NestoAPI.Infraestructure.Club
 
         public static NivelVigenteClub Sin(string motivo) => new NivelVigenteClub { Nivel = NivelClub.Ninguno, Motivo = motivo };
     }
+
+    /// <summary>14/12/26: lo que lee <see cref="IRepositorioClub.LeerDatosClientas"/> (claves sin espacios, sin distinguir mayúsculas).</summary>
+    public class DatosClientasClub
+    {
+        public Dictionary<string, string> Poblaciones { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> NombresVendedor { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>14/12/26: lo que lee <see cref="IRepositorioClub.LeerDesgloseCompras"/> de una clienta.</summary>
+    public class DesgloseComprasClub
+    {
+        /// <summary>La ficha pedida existe (tiene algún contacto).</summary>
+        public bool Existe { get; set; }
+        public string Nombre { get; set; }
+        public string Vendedor { get; set; }
+        public string NombreVendedor { get; set; }
+        public short? EstadoVendedor { get; set; }
+        public string Poblacion { get; set; }
+        public List<CompraMesFichaClub> Compras { get; set; } = new List<CompraMesFichaClub>();
+        public List<ImpagadoClubDTO> Impagados { get; set; } = new List<ImpagadoClubDTO>();
+    }
+
+    public class CompraMesFichaClub
+    {
+        public string Cliente { get; set; }
+        public int Anio { get; set; }
+        public int Mes { get; set; }
+        /// <summary>Lo que cuenta (sin aparatos).</summary>
+        public decimal Compras { get; set; }
+        /// <summary>Lo excluido: las líneas del grupo de aparatos.</summary>
+        public decimal Aparatos { get; set; }
+    }
 }
+

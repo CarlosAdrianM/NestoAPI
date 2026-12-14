@@ -419,6 +419,74 @@ inscriben Platino desde 72 h antes y Oro desde 48 h antes, apuntando el benefici
 - ¿«Dijo que no podrá ir» con tiempo cuenta como falta? Hoy solo cuenta «No asistió» de la lista de asistencia.
 - Si anula la inscripción, el beneficio queda apuntado (sin importe). Propuesta: anularlo al anular la inscripción.
 
+## La pantalla de Nesto: lo que le faltaba de la API (NestoAPI#918 corte 3, 14/12/26)
+Nesto ya tiene la pantalla «Club Oro y Platino» (Nesto 1b37d19a: `Modulos\Cliente\ClubOroPlatinoService.cs` y `ClubOroPlatinoViewModel.cs`).
+Todo ADITIVO: ningún campo ni endpoint de antes cambia de forma ni de significado (también los usan la tienda y NestoApp). Funciona con el
+club APAGADO y sin tablas, como lo de antes. Código en `Infraestructure/Club/PantallaClub.cs` (reglas puras y el Excel) más
+`ServicioClub` (`CompletarDatos`, `Compras`, `ResolverLote`) y `ClubController`; tests en `NestoAPI.Tests/Infrastructure/Club/PantallaClubTests.cs`
+(partial de `ClubTests`, con su `RepoFalso`).
+
+- **UNA regla del visto bueno**: `ReglaPermisosClub.PuedeAprobar(usuario, esDireccion, grupo, parámetros)` = Dirección siempre; el resto,
+  solo si está en la lista de ese grupo (Informática como cualquiera). La usan Aprobar, Rechazar, Excepciones (antes estaba escrita dos
+  veces en `ServicioClub`), los lotes, `GET api/Club/PuedeAprobar` y el `PuedeAprobarla` de cada propuesta.
+- **`GET api/Club/PuedeAprobar?empresa=1`** (`[Authorize]`; TNV 403) → `PermisoAprobarClubDTO` {`PuedeAprobar`, `Equipos` (["Calle"],
+  ["Telefono"] o los dos para Dirección: los nombres del código, `Telefono` sin tilde), `EsDireccionOInformatica`, `Motivo` (de usted, null
+  si puede: «Usted no puede dar el visto bueno a las propuestas del club: solo Alberto (clientas de vendedores de calle), Manuel (clientas
+  de vendedor telefónico) y Dirección.»; para Informática fuera de la lista, «Informática ve el club, pero no da el visto bueno salvo que
+  esté en la lista: …»; sin listas, «todavía no hay nadie en las listas …, así que solo Dirección»)}. Con los parámetros de la caché del club
+  (`ReglaPermisosClub.Permiso`). No mira `Club.Activo`: la lista inicial se aprueba antes de encender.
+- **`GET api/Club/Propuestas`**, aditivo: arriba `Vigente`, `MotivoNoVigente` y `VigenteDesde` (como los miembros); en cada pendiente
+  `PuedeAprobarla` (bool, la regla de arriba con los parámetros en caché: sin consultas por fila; en el resultado de `POST api/Club/Revision`
+  va a false), `NombreVendedor` (de la foto si la clienta tiene allí el MISMO vendedor; si no, de la lectura de abajo) y `Poblacion`. Las
+  candidatas y «cerca de Oro» también llevan `Poblacion`.
+- **`GET api/Club/Miembros`**, aditivo: `Poblacion` en cada miembro (en `ClientaClubDTO`, así que también en candidatas) y `VigenteDesde`.
+- **Población y nombre de vendedor**: UNA lectura por llamada (`ServicioClub.CompletarDatos` → `RepositorioClubSql.LeerDatosClientas`, una ida
+  por trozo de 500: `SQL_POBLACIONES` = población del contacto principal de cada titular, `ORDER BY ClientePrincipal DESC, Contacto` como la
+  foto, y `SQL_NOMBRES_VENDEDOR` solo para los vendedores cuyo nombre falta). Si falla, el listado sale igual sin población (ELMAH como
+  mucho cada 10 min). Solo en los dos GET y el Excel (no en la carga de la tienda ni en los avisos). Medición nocturna «w3».
+- **`GET api/Club/Clientes/{empresa}/{cliente}/Compras`** (`[Authorize]`; mismos permisos de ver que el resto: quien ve todo, el vendedor
+  sus clientas, el jefe las de su equipo; TNV 403) → `ComprasClientaClubDTO` {`Empresa`, `Cliente` (la ficha pedida), `Titular`, `Nombre`,
+  `Poblacion`, `Vendedor`, `NombreVendedor`, `Aprobador`, `Vigente`, `MotivoNoVigente`, `VigenteDesde`, `NivelActual` (el del registro, null si
+  no es miembro), `NivelPorCompras`, `MinimoPlatino`, `MinimoOro`, `Desde`, `Hasta` (ayer: hoy no cuenta, como la foto), `Compras12Meses`,
+  `AparatosExcluidos`, `Meses` [{`Anio`, `Mes`, `Compras`, `Aparatos`, `Parcial`}] (los 13 meses naturales que toca el periodo, el primero y el
+  último parciales), `Fichas` [{`Cliente`, `EsTitular`, `Compras`, `Aparatos`, `Impagados`}], `Impagados` [{`Empresa`, `Cliente`, `Fecha`,
+  `Importe`, `Pendiente`, `SinLiquidar`, `Documento`, `Concepto`}] (los de `Club.MesesImpagados`, del más reciente, hasta 500), `MesesImpagados`,
+  `ImpagadosSinLiquidar`, `ImpagadosSalida`, `FotoFecha`, `FotoCompras12Meses` (lo que dice la foto de la noche, para comparar), `Aviso`}.
+  400 sin cliente o con un cliente que nunca es del club (`ReglaExclusionClub`), 404 «No existe el cliente N.», 403, 503 si falla la lectura.
+  - **El MISMO núcleo que la foto**: las condiciones son ahora constantes compartidas de `RepositorioClubSql` (`FILTRO_LINEAS_COMPRAS`,
+    `NO_ES_APARATO`, `FILTRO_IMPAGADOS`) con las que se construyen `SQL_CIFRAS` (sin cambiar lo que hace) y `SQL_DESGLOSE`; y el periodo,
+    `ReglaPeriodoClub.Compras` (lo usa también `CalcularFoto`). Un test comprueba que los dos SQL llevan los tres trozos.
+  - Fichas: las de la clienta en la última foto (titular primero); si no está en la foto, su grupo de equivalentes (`ReglaClientesEquivalentes`,
+    una lectura de los enlaces) con el titular de `ReglaTitularClub`. Una ida con tres resultados (contacto principal de la ficha pedida, compras
+    y aparatos por ficha y mes, impagados), por el índice de cliente, hasta 50 fichas. Funciona con el club apagado y sin las tablas del club
+    (sin foto con que comparar, lo dice `Aviso`). Medición nocturna «w4».
+- **`POST api/Club/Propuestas/Aprobar`** {`Ids`, `Ensayo`} y **`POST api/Club/Propuestas/Rechazar`** {`Ids`, `Motivo`, `Ensayo`} (`[Authorize]`;
+  TNV 403) → `ResultadoLoteClubDTO` {`Ensayo`, `Accion` (Aprobar/Rechazar), `Total`, `Correctas`, `Fallidas`, `Mensaje`, `Resultados` [{`Id`,
+  `Hecho`, `Correcto`, `Http`, `Codigo`, `Mensaje`, `Cliente`, `NivelAnterior`, `NivelNuevo`, `Excepcion`}]}. `Ensayo` por defecto TRUE (sin el
+  campo no se guarda nada), como Excepciones y Revisión; las individuales siguen con su `ensayo=false` de siempre. Cada propuesta por
+  `ServicioClub.Aprobar`/`Rechazar` (el mismo camino: permisos, transacción, tope y rastro); una que falla, o lanza (código `ERROR`, ELMAH),
+  no impide las demás. `Hecho` = guardado (en ensayo siempre false, como la individual); `Correcto` = la individual habría dado 200. Ids
+  repetidos, una vez. 400: sin Ids, más de 200 distintos («Como mucho 200 propuestas por llamada (ha mandado 201).»), un id ≤ 0, rechazar sin
+  motivo. En ensayo cada una se comprueba sola: dos excepciones que caben por separado pueden no caber juntas (el de verdad da 409
+  `TOPE_EXCEPCIONES` a la segunda). Cada propuesta hace sus 3 lecturas y su transacción (no se parte la lógica).
+- **`GET api/Club/Miembros/Excel?empresa=1&aprobador=&vendedor=`**: el mismo listado que `GET api/Club/Miembros` (mismos filtros, permisos y
+  vaciado antes de la vigencia para los vendedores; el mismo método privado `LeerMiembros`), en .xlsx con ClosedXML como los demás `…/Excel`
+  (`GeneradorExcelMiembrosClub`, la forma de `GeneradorExcelPendientesEntregar`): hoja «Miembros» (Cliente, Fichas, Nombre, Población,
+  Vendedor, Nombre vendedor, Aprueba, Nivel, Desde, Aprobado por, Excepción, Motivo, Compras 12 meses, Mínimo, %, Falta, % que falta, Umbral de
+  salida, Zona de aviso, Bajo el umbral, Impagados, Sin liquidar, Días impagado, Suspendida, Siguiente nivel, Falta para subir, Sin foto) y
+  hoja «Resumen»; fichero `ClubOroPlatino_Miembros_yyyyMMdd.xlsx`. 403 con el texto en el cuerpo.
+
+### Para Nesto: lo que la pantalla puede usar ya
+1. `GET api/Club/PuedeAprobar` al abrir: enseñar o no los botones de aprobar/rechazar/excepción y, si no puede, el `Motivo`.
+2. `PuedeAprobarla` en cada propuesta: habilitar los botones por fila (y filtrar «las mías» sin pedir `aprobador=`).
+3. `Poblacion` en propuestas y miembros, y `NombreVendedor` en las propuestas (`PropuestaClubModel` aún no los tiene).
+4. `Vigente`/`MotivoNoVigente`/`VigenteDesde` en el GET de propuestas: el aviso de arriba sin pedir también los miembros.
+5. `GET api/Club/Clientes/{empresa}/{cliente}/Compras` para el detalle de una clienta (por mes, fichas, aparatos aparte, impagados).
+6. `POST api/Club/Propuestas/Aprobar|Rechazar` con selección múltiple: primero con `Ensayo` true para enseñar qué pasaría, luego `false`.
+7. `GET api/Club/Miembros/Excel` para el botón «Exportar».
+
+No verificado: las consultas nuevas contra la BD real (las tablas del club aún no existen; las mide la medición nocturna, «w3» y «w4»).
+
 ## Pendiente (otros cortes)
 2 portes: encender `Club.CondonacionPortes` cuando se cierren sus dudas (hecho el 11/12/26, apagado), 3 Nesto (ficha y pantalla de aprobación), 5
 eventos, 6 cursos, 7 TNV, 8 indicadores, 9 febrero. Todos deben preguntar SOLO a `IServicioClub.NivelVigente`.

@@ -38,6 +38,47 @@ namespace NestoAPI.Infraestructure.Club
         public static List<string> GruposQueAprueba(string usuario, ParametrosClub p) =>
             new[] { AprobadoresClub.CALLE, AprobadoresClub.TELEFONO }.Where(g => EsAprobador(usuario, g, p)).ToList();
 
+        /// <summary>
+        /// LA REGLA del visto bueno (aprobar, rechazar y hacer excepciones) de una clienta de ese grupo: Dirección siempre (Carlos, 09/12/26);
+        /// el resto, solo si está en la lista de ese grupo (Informática, como cualquiera). La usan Aprobar, Rechazar, Excepciones, los lotes,
+        /// GET api/Club/PuedeAprobar y el PuedeAprobarla de cada propuesta (14/12/26).
+        /// </summary>
+        public static bool PuedeAprobar(string usuario, bool esDireccion, string grupo, ParametrosClub p) =>
+            esDireccion || EsAprobador(usuario, grupo, p);
+
+        /// <summary>Los dos grupos, en el orden de siempre.</summary>
+        public static readonly IReadOnlyList<string> GRUPOS = new[] { AprobadoresClub.CALLE, AprobadoresClub.TELEFONO };
+
+        /// <summary>GET api/Club/PuedeAprobar (14/12/26): qué grupos puede aprobar el usuario con <see cref="PuedeAprobar"/> y, si ninguno, por qué.</summary>
+        public static PermisoAprobarClubDTO Permiso(string usuario, bool esDireccion, bool esGestor, ParametrosClub p)
+        {
+            List<string> equipos = GRUPOS.Where(g => PuedeAprobar(usuario, esDireccion, g, p)).ToList();
+            var dto = new PermisoAprobarClubDTO
+            {
+                PuedeAprobar = equipos.Any(),
+                Equipos = equipos,
+                EsDireccionOInformatica = esGestor
+            };
+            if (dto.PuedeAprobar)
+            {
+                return dto;
+            }
+            List<string> calle = p?.AprobadoresCalle ?? new List<string>();
+            List<string> telefono = p?.AprobadoresTelefono ?? new List<string>();
+            List<string> partes = new[]
+            {
+                calle.Any() ? $"{string.Join(" o ", calle)} (clientas de vendedores de calle)" : null,
+                telefono.Any() ? $"{string.Join(" o ", telefono)} (clientas de vendedor telefónico)" : null
+            }.Where(x => x != null).ToList();
+            string quienes = !partes.Any()
+                ? "todavía no hay nadie en las listas (faltan Club.AprobadoresCalle y Club.AprobadoresTelefono en ParametrosUsuario «(defecto)»), así que solo Dirección"
+                : "solo " + string.Join(", ", partes) + " y Dirección";
+            dto.Motivo = esGestor
+                ? $"Informática ve el club, pero no da el visto bueno salvo que esté en la lista: {quienes}."
+                : $"Usted no puede dar el visto bueno a las propuestas del club: {quienes}.";
+            return dto;
+        }
+
         public static string MensajeSinAprobador(string grupo, ParametrosClub p)
         {
             string clave = AprobadoresClub.Normalizar(grupo) == AprobadoresClub.TELEFONO

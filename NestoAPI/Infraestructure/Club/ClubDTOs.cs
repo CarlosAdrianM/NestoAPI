@@ -18,6 +18,11 @@ namespace NestoAPI.Infraestructure.Club
         public int Impagados { get; set; }
         public int ImpagadosSinLiquidar { get; set; }
         public int? DiasImpagado { get; set; }
+        /// <summary>
+        /// Aditivo (14/12/26, pantalla de Nesto): la población del contacto principal de la titular. Una lectura por llamada (nunca por
+        /// fila) en GET api/Club/Miembros, Propuestas (candidatas) y el Excel; null si no se ha podido leer.
+        /// </summary>
+        public string Poblacion { get; set; }
     }
 
     public class MiembroClubDTO : ClientaClubDTO
@@ -53,6 +58,8 @@ namespace NestoAPI.Infraestructure.Club
         public DateTime? FotoFecha { get; set; }
         public bool Vigente { get; set; }
         public string MotivoNoVigente { get; set; }
+        /// <summary>Aditivo (14/12/26): la fecha de entrada en vigor (Club.FechaVigor).</summary>
+        public DateTime VigenteDesde { get; set; }
         public decimal MinimoPlatino { get; set; }
         public decimal MinimoOro { get; set; }
         public int Platino { get; set; }
@@ -88,6 +95,15 @@ namespace NestoAPI.Infraestructure.Club
         public string Motivo { get; set; }
         /// <summary>Texto de usted para la pantalla: «Pasar a Platino: 5.230,00 € en 12 meses (mínimo 5.000,00 €)».</summary>
         public string Texto { get; set; }
+        /// <summary>Aditivo (14/12/26): el nombre del vendedor (de la foto si es el mismo vendedor; si no, de la lectura de la llamada).</summary>
+        public string NombreVendedor { get; set; }
+        /// <summary>Aditivo (14/12/26): la población del contacto principal de la clienta (una lectura por llamada; null si no se ha podido leer).</summary>
+        public string Poblacion { get; set; }
+        /// <summary>
+        /// Aditivo (14/12/26): el usuario del token puede aprobarla o rechazarla (<see cref="ReglaPermisosClub.PuedeAprobar"/>, la misma regla
+        /// que Aprobar/Rechazar). Solo se calcula en GET api/Club/Propuestas; en el resultado de una revisión va a false.
+        /// </summary>
+        public bool PuedeAprobarla { get; set; }
 
         public static PropuestaClubDTO De(PropuestaClub p) => p == null ? null : new PropuestaClubDTO
         {
@@ -131,6 +147,11 @@ namespace NestoAPI.Infraestructure.Club
     {
         public string Empresa { get; set; }
         public DateTime? FotoFecha { get; set; }
+        /// <summary>Aditivo (14/12/26), como en los miembros: encendido (Club.Activo = 1) y desde la fecha de entrada en vigor.</summary>
+        public bool Vigente { get; set; }
+        public string MotivoNoVigente { get; set; }
+        /// <summary>Aditivo (14/12/26): la fecha de entrada en vigor (Club.FechaVigor).</summary>
+        public DateTime VigenteDesde { get; set; }
         public List<PropuestaClubDTO> Pendientes { get; set; } = new List<PropuestaClubDTO>();
         /// <summary>No miembros que ya llegan a un mínimo según la última foto (entrarán en la próxima revisión, o ya tienen propuesta).</summary>
         public List<CandidataClubDTO> Candidatas { get; set; } = new List<CandidataClubDTO>();
@@ -263,5 +284,136 @@ namespace NestoAPI.Infraestructure.Club
         public string JobId { get; set; }
         public bool Programado { get; set; }
         public string Mensaje { get; set; }
+    }
+
+    /// <summary>GET api/Club/PuedeAprobar (14/12/26): lo que puede aprobar el usuario del token (<see cref="ReglaPermisosClub.Permiso"/>).</summary>
+    public class PermisoAprobarClubDTO
+    {
+        public bool PuedeAprobar { get; set; }
+        /// <summary>Los grupos que puede aprobar, con los nombres del código: «Calle» y/o «Telefono» (Dirección, los dos).</summary>
+        public List<string> Equipos { get; set; } = new List<string>();
+        public bool EsDireccionOInformatica { get; set; }
+        /// <summary>Por qué no puede (de usted); null si puede.</summary>
+        public string Motivo { get; set; }
+    }
+
+    /// <summary>POST api/Club/Propuestas/Aprobar y …/Rechazar (14/12/26): varias propuestas en una llamada.</summary>
+    public class PeticionLoteClubDTO
+    {
+        public List<int> Ids { get; set; } = new List<int>();
+        /// <summary>Obligatorio al rechazar (el mismo para todas).</summary>
+        public string Motivo { get; set; }
+        /// <summary>Por defecto (null) true: no se guarda nada, como Excepciones y Revision.</summary>
+        public bool? Ensayo { get; set; }
+    }
+
+    public class ResultadoLotePropuestaClubDTO
+    {
+        public int Id { get; set; }
+        /// <summary>Guardado de verdad (en ensayo siempre false, como en la individual).</summary>
+        public bool Hecho { get; set; }
+        /// <summary>Aditivo: se ha hecho o, en ensayo, se podría hacer (la individual habría contestado 200).</summary>
+        public bool Correcto { get; set; }
+        /// <summary>El código HTTP que habría dado la individual (200, 403, 404, 409, 503…).</summary>
+        public int Http { get; set; }
+        public string Codigo { get; set; }
+        public string Mensaje { get; set; }
+        public string Cliente { get; set; }
+        public string NivelAnterior { get; set; }
+        public string NivelNuevo { get; set; }
+        public bool Excepcion { get; set; }
+    }
+
+    public class ResultadoLoteClubDTO
+    {
+        public const string ERROR = "ERROR";
+        public const int MAXIMO_IDS = 200;
+
+        public bool Ensayo { get; set; }
+        /// <summary>«Aprobar» o «Rechazar».</summary>
+        public string Accion { get; set; }
+        public int Total { get; set; }
+        public int Correctas { get; set; }
+        public int Fallidas { get; set; }
+        public List<ResultadoLotePropuestaClubDTO> Resultados { get; set; } = new List<ResultadoLotePropuestaClubDTO>();
+        public string Mensaje { get; set; }
+    }
+
+    /// <summary>GET api/Club/Clientes/{empresa}/{cliente}/Compras (14/12/26): lo que cuenta para el club de una clienta, por mes y por ficha.</summary>
+    public class ComprasClientaClubDTO
+    {
+        [JsonIgnore]
+        public int Http { get; set; } = 200;
+        public string Empresa { get; set; }
+        /// <summary>La ficha que se ha pedido.</summary>
+        public string Cliente { get; set; }
+        /// <summary>El número con que la clienta está (o estaría) en el club.</summary>
+        public string Titular { get; set; }
+        public string Nombre { get; set; }
+        public string Poblacion { get; set; }
+        public string Vendedor { get; set; }
+        public string NombreVendedor { get; set; }
+        public string Aprobador { get; set; }
+        public bool Vigente { get; set; }
+        public string MotivoNoVigente { get; set; }
+        public DateTime VigenteDesde { get; set; }
+        /// <summary>El nivel que tiene hoy en el registro (null si no es miembro), con o sin el club en vigor.</summary>
+        public string NivelActual { get; set; }
+        /// <summary>El nivel al que llegan estas compras (null si a ninguno).</summary>
+        public string NivelPorCompras { get; set; }
+        public decimal MinimoPlatino { get; set; }
+        public decimal MinimoOro { get; set; }
+        /// <summary>Primer día que cuenta.</summary>
+        public DateTime Desde { get; set; }
+        /// <summary>Último día que cuenta (ayer: hoy no cuenta, como en la foto).</summary>
+        public DateTime Hasta { get; set; }
+        /// <summary>Lo que cuenta: base imponible de las líneas de producto facturadas sin aparatos (abonos y rectificativas restan).</summary>
+        public decimal Compras12Meses { get; set; }
+        /// <summary>Lo excluido aparte: las líneas de aparatos (grupo APA) del mismo periodo.</summary>
+        public decimal AparatosExcluidos { get; set; }
+        public List<MesComprasClubDTO> Meses { get; set; } = new List<MesComprasClubDTO>();
+        /// <summary>Todas las fichas que suman (la titular y sus equivalentes), con lo suyo.</summary>
+        public List<FichaComprasClubDTO> Fichas { get; set; } = new List<FichaComprasClubDTO>();
+        /// <summary>Los impagados que cuentan (los de los últimos Club.MesesImpagados meses), del más reciente al más antiguo.</summary>
+        public List<ImpagadoClubDTO> Impagados { get; set; } = new List<ImpagadoClubDTO>();
+        public int MesesImpagados { get; set; }
+        public int ImpagadosSinLiquidar { get; set; }
+        /// <summary>Con este número o más se propone la salida.</summary>
+        public int ImpagadosSalida { get; set; }
+        /// <summary>Lo que dice la última foto (para comparar: la foto es de la noche y esto, de ahora).</summary>
+        public DateTime? FotoFecha { get; set; }
+        public decimal? FotoCompras12Meses { get; set; }
+        public string Aviso { get; set; }
+    }
+
+    public class MesComprasClubDTO
+    {
+        public int Anio { get; set; }
+        public int Mes { get; set; }
+        public decimal Compras { get; set; }
+        public decimal Aparatos { get; set; }
+        /// <summary>El primer y el último mes del periodo solo cuentan en parte.</summary>
+        public bool Parcial { get; set; }
+    }
+
+    public class FichaComprasClubDTO
+    {
+        public string Cliente { get; set; }
+        public bool EsTitular { get; set; }
+        public decimal Compras { get; set; }
+        public decimal Aparatos { get; set; }
+        public int Impagados { get; set; }
+    }
+
+    public class ImpagadoClubDTO
+    {
+        public string Empresa { get; set; }
+        public string Cliente { get; set; }
+        public DateTime Fecha { get; set; }
+        public decimal Importe { get; set; }
+        public decimal Pendiente { get; set; }
+        public bool SinLiquidar { get; set; }
+        public string Documento { get; set; }
+        public string Concepto { get; set; }
     }
 }

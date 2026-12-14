@@ -69,6 +69,18 @@ namespace NestoAPI.Infraestructure.Club
         /// <summary>El impagado sin liquidar más antiguo de esas fichas en los últimos <paramref name="desde"/> (null si no hay).</summary>
         DateTime? LeerImpagadoSinLiquidar(string empresa, IEnumerable<string> fichas, DateTime desde);
         ResultadoCambioClub AplicarCambio(CambioClub cambio);
+        /// <summary>
+        /// 14/12/26 (pantalla de Nesto): la población del contacto principal de unos clientes y el nombre de unos vendedores, en UNA ida
+        /// por trozo de 500 (una por llamada en la práctica). Nunca por fila.
+        /// </summary>
+        DatosClientasClub LeerDatosClientas(string empresa, IReadOnlyCollection<string> clientes, IReadOnlyCollection<string> vendedores);
+        /// <summary>
+        /// 14/12/26: el desglose de compras e impagados de UNA clienta (sus fichas), con LAS MISMAS definiciones que la foto
+        /// (<see cref="RepositorioClubSql.FILTRO_LINEAS_COMPRAS"/>, <see cref="RepositorioClubSql.NO_ES_APARATO"/> y
+        /// <see cref="RepositorioClubSql.FILTRO_IMPAGADOS"/>), en una ida por el índice de cliente.
+        /// </summary>
+        DesgloseComprasClub LeerDesgloseCompras(string empresa, string cliente, IReadOnlyCollection<string> fichas, DateTime desdeCompras,
+            DateTime desdeImpagados, DateTime hasta);
     }
 
     public class RepositorioClubSql : IRepositorioClub
@@ -86,6 +98,20 @@ namespace NestoAPI.Infraestructure.Club
         internal const string SQL_PARAMETROS = @"SELECT RTRIM(Clave) AS Clave, RTRIM(ISNULL(Valor, '')) AS Valor FROM ParametrosUsuario WITH (NOLOCK)
 WHERE Empresa = @empresa AND Usuario = '(defecto)' AND Clave LIKE 'Club.%'";
 
+        // ---------------------------------------------------------------- LAS DEFINICIONES del club (un solo sitio, 14/12/26)
+        // La foto nocturna (SQL_CIFRAS) y el desglose de una clienta (SQL_DESGLOSE) se construyen con estos trozos: lo que cuenta es lo mismo.
+
+        /// <summary>Las líneas que pueden contar como compras: de PRODUCTO, facturadas, por Fecha Factura en [@desdeCompras, @hasta), empresa y espejo.</summary>
+        internal const string FILTRO_LINEAS_COMPRAS = @"l.Empresa IN (@empresa, @espejo) AND l.Estado >= 4 AND l.TipoLinea = 1
+  AND l.[Fecha Factura] >= @desdeCompras AND l.[Fecha Factura] < @hasta";
+
+        /// <summary>Las que cuentan: sin el grupo de aparatos (las que no, se excluyen y el desglose las enseña aparte).</summary>
+        internal const string NO_ES_APARATO = "(l.Grupo IS NULL OR l.Grupo <> @grupoAparatos)";
+
+        /// <summary>Los impagados: TipoApunte 4 con importe y concepto que no es de gastos, por Fecha en [@desdeImpagados, @hasta), empresa y espejo.</summary>
+        internal const string FILTRO_IMPAGADOS = @"e.Empresa IN (@empresa, @espejo) AND e.TipoApunte = '4' AND e.Importe > 0
+  AND ISNULL(e.Concepto, '') NOT LIKE 'Gastos Impagado%' AND e.Fecha >= @desdeImpagados AND e.Fecha < @hasta";
+
         /// <summary>
         /// Compras = base imponible de las líneas de PRODUCTO facturadas (Estado ≥ 4, por Fecha Factura) en la empresa y en la espejo, sin el
         /// grupo de aparatos (<see cref="Constantes.Productos.GRUPO_APARATOS"/>); las de abonos y rectificativas van en negativo y restan.
@@ -99,17 +125,15 @@ CREATE TABLE #c (Cliente varchar(10) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY K
 INSERT INTO #c (Cliente, Compras)
 SELECT RTRIM(l.[Nº Cliente]), CAST(SUM(l.[Base Imponible]) AS decimal(18, 2))
 FROM LinPedidoVta l WITH (NOLOCK)
-WHERE l.Empresa IN (@empresa, @espejo) AND l.Estado >= 4 AND l.TipoLinea = 1
-  AND l.[Fecha Factura] >= @desdeCompras AND l.[Fecha Factura] < @hasta
-  AND (l.Grupo IS NULL OR l.Grupo <> @grupoAparatos)
+WHERE " + FILTRO_LINEAS_COMPRAS + @"
+  AND " + NO_ES_APARATO + @"
 GROUP BY RTRIM(l.[Nº Cliente]);
 
 CREATE TABLE #i (Cliente varchar(10) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY, Impagados int NOT NULL, SinLiquidar int NOT NULL, MasAntiguo datetime NULL);
 INSERT INTO #i (Cliente, Impagados, SinLiquidar, MasAntiguo)
 SELECT RTRIM(e.[Número]), COUNT(*), SUM(CASE WHEN e.ImportePdte <> 0 THEN 1 ELSE 0 END), MIN(CASE WHEN e.ImportePdte <> 0 THEN e.Fecha END)
 FROM ExtractoCliente e WITH (NOLOCK)
-WHERE e.Empresa IN (@empresa, @espejo) AND e.TipoApunte = '4' AND e.Importe > 0
-  AND ISNULL(e.Concepto, '') NOT LIKE 'Gastos Impagado%' AND e.Fecha >= @desdeImpagados AND e.Fecha < @hasta
+WHERE " + FILTRO_IMPAGADOS + @"
 GROUP BY RTRIM(e.[Número]);
 
 CREATE TABLE #t (Cliente varchar(10) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY);
@@ -132,6 +156,46 @@ LEFT JOIN Vendedores v WITH (NOLOCK) ON v.Empresa = @empresa AND v.[Número] = f
 DROP TABLE #c;
 DROP TABLE #i;
 DROP TABLE #t;";
+
+        /// <summary>
+        /// 14/12/26: el desglose de UNA clienta, en una ida con tres resultados: (1) el contacto principal de la ficha pedida (si no existe, no
+        /// hay fila), (2) compras y aparatos por ficha y mes con las MISMAS condiciones que la foto, (3) los impagados que cuentan, del más
+        /// reciente al más antiguo. Las fichas (@f0…@fN) las pone el código; por el índice de cliente.
+        /// </summary>
+        internal const string SQL_DESGLOSE = @"SET NOCOUNT ON;
+SELECT TOP 1 RTRIM(cl.Nombre) AS Nombre, RTRIM(cl.Vendedor) AS Vendedor, RTRIM(v.[Descripción]) AS NombreVendedor, v.Estado AS EstadoVendedor,
+       RTRIM(cl.[Población]) AS Poblacion
+FROM Clientes cl WITH (NOLOCK)
+LEFT JOIN Vendedores v WITH (NOLOCK) ON v.Empresa = cl.Empresa AND v.[Número] = cl.Vendedor
+WHERE cl.Empresa = @empresa AND cl.[Nº Cliente] = @cliente
+ORDER BY cl.ClientePrincipal DESC, cl.Contacto;
+
+SELECT RTRIM(l.[Nº Cliente]) AS Cliente, YEAR(l.[Fecha Factura]) AS Anio, MONTH(l.[Fecha Factura]) AS Mes,
+       CAST(SUM(CASE WHEN " + NO_ES_APARATO + @" THEN l.[Base Imponible] ELSE 0 END) AS decimal(18, 2)) AS Compras,
+       CAST(SUM(CASE WHEN " + NO_ES_APARATO + @" THEN 0 ELSE l.[Base Imponible] END) AS decimal(18, 2)) AS Aparatos
+FROM LinPedidoVta l WITH (NOLOCK)
+WHERE l.[Nº Cliente] IN ({0}) AND " + FILTRO_LINEAS_COMPRAS + @"
+GROUP BY RTRIM(l.[Nº Cliente]), YEAR(l.[Fecha Factura]), MONTH(l.[Fecha Factura]);
+
+SELECT TOP (500) RTRIM(e.Empresa) AS Empresa, RTRIM(e.[Número]) AS Cliente, e.Fecha, e.Importe, e.ImportePdte, RTRIM(e.[Nº Documento]) AS Documento,
+       RTRIM(e.Concepto) AS Concepto
+FROM ExtractoCliente e WITH (NOLOCK)
+WHERE e.[Número] IN ({0}) AND " + FILTRO_IMPAGADOS + @"
+ORDER BY e.Fecha DESC;";
+
+        /// <summary>Como el impagado sin liquidar: una clienta con más fichas que esto es un dato roto.</summary>
+        internal const int MAXIMO_FICHAS_DESGLOSE = 50;
+        /// <summary>Trozo de la lectura de poblaciones y vendedores (parámetros por consulta, lejos del límite de 2.100).</summary>
+        internal const int TROZO_DATOS = 500;
+
+        /// <summary>14/12/26: la población del contacto principal de cada cliente (@c0…). Por el índice de cliente.</summary>
+        internal const string SQL_POBLACIONES = @"SELECT x.Cliente, p.Poblacion FROM (VALUES {0}) x(Cliente)
+OUTER APPLY (SELECT TOP 1 RTRIM(cl.[Población]) AS Poblacion FROM Clientes cl WITH (NOLOCK)
+             WHERE cl.Empresa = @empresa AND cl.[Nº Cliente] = x.Cliente ORDER BY cl.ClientePrincipal DESC, cl.Contacto) p;";
+
+        /// <summary>14/12/26: el nombre de cada vendedor (@v0…).</summary>
+        internal const string SQL_NOMBRES_VENDEDOR = @"SELECT RTRIM([Número]) AS Vendedor, RTRIM([Descripción]) AS Nombre FROM Vendedores WITH (NOLOCK)
+WHERE Empresa = @empresa AND [Número] IN ({0});";
 
         /// <summary>El impagado sin liquidar más antiguo de las fichas de UNA clienta (por el índice de cliente del extracto). Los parámetros @f0…@fN, los pone el código.</summary>
         internal const string SQL_IMPAGADO_SIN_LIQUIDAR = @"SELECT MIN(e.Fecha) FROM ExtractoCliente e WITH (NOLOCK)
@@ -605,6 +669,147 @@ WHERE Id = @id AND Estado = 'Pendiente'";
                 object valor = comando.ExecuteScalar();
                 return valor == null || valor == DBNull.Value ? (DateTime?)null : Convert.ToDateTime(valor, CultureInfo.InvariantCulture);
             }
+        }
+
+        public DatosClientasClub LeerDatosClientas(string empresa, IReadOnlyCollection<string> clientes, IReadOnlyCollection<string> vendedores)
+        {
+            var datos = new DatosClientasClub();
+            List<string> listaClientes = Limpia(clientes);
+            List<string> listaVendedores = Limpia(vendedores);
+            if (!listaClientes.Any() && !listaVendedores.Any())
+            {
+                return datos;
+            }
+            using (SqlConnection conexion = Abrir())
+            {
+                for (int inicio = 0; inicio < Math.Max(listaClientes.Count, listaVendedores.Count); inicio += TROZO_DATOS)
+                {
+                    List<string> trozoClientes = listaClientes.Skip(inicio).Take(TROZO_DATOS).ToList();
+                    List<string> trozoVendedores = listaVendedores.Skip(inicio).Take(TROZO_DATOS).ToList();
+                    using (SqlCommand comando = Comando(conexion, SqlDatosClientas(trozoClientes.Count, trozoVendedores.Count)))
+                    {
+                        comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = empresa;
+                        for (int i = 0; i < trozoClientes.Count; i++)
+                        {
+                            comando.Parameters.Add("@c" + i.ToString(CultureInfo.InvariantCulture), SqlDbType.Char, 10).Value = trozoClientes[i];
+                        }
+                        for (int i = 0; i < trozoVendedores.Count; i++)
+                        {
+                            comando.Parameters.Add("@v" + i.ToString(CultureInfo.InvariantCulture), SqlDbType.VarChar, 10).Value = trozoVendedores[i];
+                        }
+                        using (SqlDataReader r = comando.ExecuteReader())
+                        {
+                            if (trozoClientes.Any())
+                            {
+                                while (r.Read())
+                                {
+                                    string cliente = Cadena(r, "Cliente");
+                                    if (!string.IsNullOrEmpty(cliente))
+                                    {
+                                        datos.Poblaciones[cliente] = Cadena(r, "Poblacion");
+                                    }
+                                }
+                                _ = r.NextResult();
+                            }
+                            if (trozoVendedores.Any())
+                            {
+                                while (r.Read())
+                                {
+                                    string vendedor = Cadena(r, "Vendedor");
+                                    if (!string.IsNullOrEmpty(vendedor))
+                                    {
+                                        datos.NombresVendedor[vendedor] = Cadena(r, "Nombre");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return datos;
+        }
+
+        /// <summary>El SQL de un trozo: las poblaciones de <paramref name="clientes"/> y los nombres de <paramref name="vendedores"/> (lo que haya).</summary>
+        internal static string SqlDatosClientas(int clientes, int vendedores) =>
+            (clientes > 0 ? string.Format(CultureInfo.InvariantCulture, SQL_POBLACIONES,
+                string.Join(", ", Enumerable.Range(0, clientes).Select(i => "(@c" + i.ToString(CultureInfo.InvariantCulture) + ")"))) : string.Empty)
+            + (clientes > 0 && vendedores > 0 ? Environment.NewLine : string.Empty)
+            + (vendedores > 0 ? string.Format(CultureInfo.InvariantCulture, SQL_NOMBRES_VENDEDOR,
+                string.Join(", ", Enumerable.Range(0, vendedores).Select(i => "@v" + i.ToString(CultureInfo.InvariantCulture)))) : string.Empty);
+
+        private static List<string> Limpia(IEnumerable<string> valores) =>
+            (valores ?? Enumerable.Empty<string>()).Select(v => v?.Trim()).Where(v => !string.IsNullOrEmpty(v))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        /// <summary>El SQL del desglose con <paramref name="fichas"/> parámetros @f0…</summary>
+        internal static string SqlDesglose(int fichas) => string.Format(CultureInfo.InvariantCulture, SQL_DESGLOSE,
+            string.Join(", ", Enumerable.Range(0, Math.Max(1, fichas)).Select(i => "@f" + i.ToString(CultureInfo.InvariantCulture))));
+
+        public DesgloseComprasClub LeerDesgloseCompras(string empresa, string cliente, IReadOnlyCollection<string> fichas, DateTime desdeCompras,
+            DateTime desdeImpagados, DateTime hasta)
+        {
+            List<string> lista = Limpia(new[] { cliente }.Concat(fichas ?? new List<string>())).Take(MAXIMO_FICHAS_DESGLOSE).ToList();
+            var desglose = new DesgloseComprasClub();
+            using (SqlConnection conexion = Abrir())
+            using (SqlCommand comando = Comando(conexion, SqlDesglose(lista.Count)))
+            {
+                comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = empresa;
+                comando.Parameters.Add("@espejo", SqlDbType.Char, 3).Value = Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO;
+                comando.Parameters.Add("@cliente", SqlDbType.Char, 10).Value = cliente?.Trim() ?? string.Empty;
+                comando.Parameters.Add("@desdeCompras", SqlDbType.DateTime).Value = desdeCompras;
+                comando.Parameters.Add("@desdeImpagados", SqlDbType.DateTime).Value = desdeImpagados;
+                comando.Parameters.Add("@hasta", SqlDbType.DateTime).Value = hasta;
+                comando.Parameters.Add("@grupoAparatos", SqlDbType.Char, 3).Value = Constantes.Productos.GRUPO_APARATOS;
+                for (int i = 0; i < Math.Max(1, lista.Count); i++)
+                {
+                    comando.Parameters.Add("@f" + i.ToString(CultureInfo.InvariantCulture), SqlDbType.Char, 10).Value = i < lista.Count ? lista[i] : string.Empty;
+                }
+                using (SqlDataReader r = comando.ExecuteReader())
+                {
+                    if (r.Read())
+                    {
+                        desglose.Existe = true;
+                        desglose.Nombre = Cadena(r, "Nombre");
+                        desglose.Vendedor = Cadena(r, "Vendedor");
+                        desglose.NombreVendedor = Cadena(r, "NombreVendedor");
+                        desglose.EstadoVendedor = Corto(r, "EstadoVendedor");
+                        desglose.Poblacion = Cadena(r, "Poblacion");
+                    }
+                    if (r.NextResult())
+                    {
+                        while (r.Read())
+                        {
+                            desglose.Compras.Add(new CompraMesFichaClub
+                            {
+                                Cliente = Cadena(r, "Cliente"),
+                                Anio = Convert.ToInt32(r["Anio"], CultureInfo.InvariantCulture),
+                                Mes = Convert.ToInt32(r["Mes"], CultureInfo.InvariantCulture),
+                                Compras = Convert.ToDecimal(r["Compras"], CultureInfo.InvariantCulture),
+                                Aparatos = Convert.ToDecimal(r["Aparatos"], CultureInfo.InvariantCulture)
+                            });
+                        }
+                    }
+                    if (r.NextResult())
+                    {
+                        while (r.Read())
+                        {
+                            decimal pendiente = r["ImportePdte"] == DBNull.Value ? 0m : Convert.ToDecimal(r["ImportePdte"], CultureInfo.InvariantCulture);
+                            desglose.Impagados.Add(new ImpagadoClubDTO
+                            {
+                                Empresa = Cadena(r, "Empresa"),
+                                Cliente = Cadena(r, "Cliente"),
+                                Fecha = Convert.ToDateTime(r["Fecha"], CultureInfo.InvariantCulture),
+                                Importe = Convert.ToDecimal(r["Importe"], CultureInfo.InvariantCulture),
+                                Pendiente = pendiente,
+                                SinLiquidar = pendiente != 0m,
+                                Documento = Cadena(r, "Documento"),
+                                Concepto = Cadena(r, "Concepto")
+                            });
+                        }
+                    }
+                }
+            }
+            return desglose;
         }
 
         public ResultadoCambioClub AplicarCambio(CambioClub c)

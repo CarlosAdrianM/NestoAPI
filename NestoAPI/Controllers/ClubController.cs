@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using System.Web.Http;
@@ -129,15 +130,25 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(ListadoMiembrosClubDTO))]
         public async Task<IHttpActionResult> GetMiembros(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO, string aprobador = null, string vendedor = null)
         {
+            (ListadoMiembrosClubDTO listado, string prohibido) = await LeerMiembros(empresa, aprobador, vendedor).ConfigureAwait(false);
+            return prohibido != null ? Content(HttpStatusCode.Forbidden, prohibido) : (IHttpActionResult)Ok(listado);
+        }
+
+        /// <summary>
+        /// GET api/Club/Miembros y su Excel: el listado con los filtros y permisos de siempre y, desde el 14/12/26, la población de cada
+        /// clienta (una lectura por llamada). Devuelve el texto del 403 si no puede.
+        /// </summary>
+        private async Task<(ListadoMiembrosClubDTO Listado, string Prohibido)> LeerMiembros(string empresa, string aprobador, string vendedor)
+        {
             empresa = Empresa(empresa);
             if (ClienteDelToken != null)
             {
-                return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
+                return (null, MENSAJE_CLIENTE_TIENDA);
             }
             (Func<string, bool> filtro, bool prohibido) = await Filtro(empresa, vendedor).ConfigureAwait(false);
             if (prohibido)
             {
-                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO);
+                return (null, MENSAJE_SIN_PERMISO);
             }
             ListadoMiembrosClubDTO listado = servicio.Miembros(empresa, filtro, aprobador);
             if (!VeTodo(empresa) && !listado.Vigente)
@@ -145,7 +156,64 @@ namespace NestoAPI.Controllers
                 // Antes de la entrada en vigor (o con el club apagado) los vendedores no ven a nadie como miembro.
                 listado.Miembros.Clear();
             }
-            return Ok(listado);
+            servicio.CompletarDatos(empresa, listado.Miembros, null);
+            return (listado, null);
+        }
+
+        // GET api/Club/Miembros/Excel?empresa=1&aprobador=Calle&vendedor=
+        /// <summary>14/12/26: el mismo listado que GET api/Club/Miembros (mismos filtros y permisos) en Excel (.xlsx).</summary>
+        [HttpGet]
+        [Route("api/Club/Miembros/Excel")]
+        public async Task<HttpResponseMessage> GetMiembrosExcel(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO, string aprobador = null, string vendedor = null)
+        {
+            (ListadoMiembrosClubDTO listado, string prohibido) = await LeerMiembros(empresa, aprobador, vendedor).ConfigureAwait(false);
+            if (prohibido != null)
+            {
+                return new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(prohibido) };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new GeneradorExcelMiembrosClub().GenerarExcel(listado, ahoraMadrid().Date)
+            };
+        }
+
+        // GET api/Club/PuedeAprobar?empresa=1
+        /// <summary>
+        /// 14/12/26: qué puede aprobar el usuario del token, con LA MISMA regla que Aprobar/Rechazar/Excepciones
+        /// (<see cref="ReglaPermisosClub.PuedeAprobar"/>): Dirección, los dos grupos; el resto, los de su lista. Motivo de usted si no puede.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/PuedeAprobar")]
+        [ResponseType(typeof(PermisoAprobarClubDTO))]
+        public IHttpActionResult GetPuedeAprobar(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (ClienteDelToken != null)
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
+            }
+            return Ok(ReglaPermisosClub.Permiso(Usuario, ReglaPermisosClub.EsDireccion(User), ReglaPermisosClub.EsGestor(User),
+                servicio.Parametros(Empresa(empresa))));
+        }
+
+        // GET api/Club/Clientes/1/12345/Compras
+        /// <summary>
+        /// 14/12/26: el desglose de lo que cuenta para el club de una clienta (12 meses por mes y por ficha, aparatos aparte, impagados que
+        /// cuentan), con las mismas definiciones que la foto. Mismos permisos de ver que el resto del club (quien ve todo; un vendedor, sus
+        /// clientas; un jefe, las de su equipo). 400, 403, 404, 503.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/Clientes/{empresa}/{cliente}/Compras")]
+        [ResponseType(typeof(ComprasClientaClubDTO))]
+        public async Task<IHttpActionResult> GetComprasCliente(string empresa, string cliente)
+        {
+            empresa = Empresa(empresa);
+            if (ClienteDelToken != null)
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
+            }
+            Func<string, bool> filtro = (await Filtro(empresa, null).ConfigureAwait(false)).Filtro;
+            ComprasClientaClubDTO r = servicio.Compras(empresa, cliente, filtro);
+            return r.Http == 200 ? Ok(r) : (IHttpActionResult)Content((HttpStatusCode)r.Http, r.Aviso);
         }
 
         // GET api/Club/Propuestas?empresa=1&aprobador=Telefono&vendedor=
@@ -164,7 +232,40 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO);
             }
-            return Ok(servicio.Propuestas(empresa, filtro, aprobador));
+            ListadoPropuestasClubDTO listado = servicio.Propuestas(empresa, filtro, aprobador, Usuario, ReglaPermisosClub.EsDireccion(User));
+            servicio.CompletarDatos(empresa, listado.Candidatas.Concat(listado.CercaDeOro), listado.Pendientes);
+            return Ok(listado);
+        }
+
+        // POST api/Club/Propuestas/Aprobar   { "Ids": [15, 16], "Ensayo": false }
+        /// <summary>
+        /// 14/12/26: aprobar varias propuestas en una llamada, cada una por el mismo camino que la individual; una que falla no impide las
+        /// demás. Ensayo por defecto (sin «Ensayo»: no se guarda nada). Como mucho 200 Ids (400). Resultado por propuesta.
+        /// </summary>
+        [HttpPost]
+        [Route("api/Club/Propuestas/Aprobar")]
+        [ResponseType(typeof(ResultadoLoteClubDTO))]
+        public IHttpActionResult PostAprobarVarias([FromBody] PeticionLoteClubDTO peticion) => Lote(peticion, aprobar: true);
+
+        // POST api/Club/Propuestas/Rechazar   { "Ids": [15, 16], "Motivo": "…", "Ensayo": false }
+        /// <summary>14/12/26: rechazar varias propuestas en una llamada (con el mismo motivo), como <see cref="PostAprobarVarias"/>.</summary>
+        [HttpPost]
+        [Route("api/Club/Propuestas/Rechazar")]
+        [ResponseType(typeof(ResultadoLoteClubDTO))]
+        public IHttpActionResult PostRechazarVarias([FromBody] PeticionLoteClubDTO peticion) => Lote(peticion, aprobar: false);
+
+        private IHttpActionResult Lote(PeticionLoteClubDTO peticion, bool aprobar)
+        {
+            if (ClienteDelToken != null)
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
+            }
+            string error = ReglaLoteClub.Validar(peticion, aprobar);
+            if (error != null)
+            {
+                return BadRequest(error);
+            }
+            return Ok(servicio.ResolverLote(peticion.Ids, Usuario, peticion.Motivo, aprobar, peticion.Ensayo ?? true, ReglaPermisosClub.EsDireccion(User)));
         }
 
         // POST api/Club/Propuestas/15/Aprobar?ensayo=false
