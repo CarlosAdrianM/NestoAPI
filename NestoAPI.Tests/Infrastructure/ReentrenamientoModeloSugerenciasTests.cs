@@ -38,6 +38,7 @@ namespace NestoAPI.Tests.Infrastructure
         private List<Exception> errores;
         private Dictionary<string, string> parametros;
         private int memoriaLiberada;
+        private NestoAPI.Infraestructure.Modelos.IRegistroEntrenamientosModelos registro;
         private DateTime ahora;
         private static readonly DateTime SegundoSabado = new DateTime(2026, 11, 14, 2, 30, 0);
 
@@ -55,7 +56,13 @@ namespace NestoAPI.Tests.Infrastructure
             ahora = SegundoSabado;
             _ = A.CallTo(() => entrenador.Evaluar(A<OpcionesEntrenamiento>._, A<DateTime>._, A<Action<string>>._)).Returns(evaluacion);
             _ = A.CallTo(() => evaluacion.DatosSuficientes).Returns(true);
-            _ = A.CallTo(() => evaluacion.Modelo).Returns(new ResultadoRanking { Modelo = "m", P3 = 0.153, R3 = 0.21, Ndcg3 = 0.18, AlMenos1 = 0.35 });
+            _ = A.CallTo(() => evaluacion.Modelo).Returns(new ResultadoRanking { Modelo = "m", Sesiones = 2400, P3 = 0.153, R3 = 0.21, Ndcg3 = 0.18, AlMenos1 = 0.35 });
+            // Carlos 14/12/26: la ventana del 14/11/26 (validación 07-09/2026, el candidato aprende hasta 05/2026) y el tamaño del examen
+            _ = A.CallTo(() => evaluacion.CorteValidacion).Returns(new DateTime(2026, 7, 1));
+            _ = A.CallTo(() => evaluacion.UltimaInstantaneaEntrenamiento).Returns(new DateTime(2026, 5, 1));
+            _ = A.CallTo(() => evaluacion.PositivosValidacion).Returns(5000);
+            _ = A.CallTo(() => evaluacion.FijarDecision(A<DecisionPuerta>._)).Invokes((DecisionPuerta d) => A.CallTo(() => evaluacion.Decision).Returns(d));
+            registro = A.Fake<NestoAPI.Infraestructure.Modelos.IRegistroEntrenamientosModelos>();
             _ = A.CallTo(() => evaluacion.Reglas).Returns(new ResultadoRanking { Modelo = "reglas-1", P3 = 0.121, Ndcg3 = 0.15 });
             _ = A.CallTo(() => evaluacion.InformeMetricas()).Returns("INFORME");
             _ = A.CallTo(() => evaluacion.Readme(A<string>._, A<string>._)).ReturnsLazily((string r, string c) => "README " + Path.GetFileName(r));
@@ -82,10 +89,28 @@ namespace NestoAPI.Tests.Infrastructure
         private ReentrenamientoModeloSugerenciasJobsService Servicio(Action asegurarNativo = null, IEntrenadorModeloSugerencias otro = null)
             => new ReentrenamientoModeloSugerenciasJobsService(otro ?? entrenador, almacen, notificaciones, () => ahora,
                 clave => parametros.TryGetValue(clave, out string v) ? v : null, asegurarNativo ?? (() => { }), errores.Add,
-                () => memoriaLiberada++, A.Fake<NestoAPI.Infraestructure.Modelos.IRegistroEntrenamientosModelos>());
+                () => memoriaLiberada++, registro);
 
+        /// <summary>La condición mínima frente a reglas-1 (la del proceso al evaluar: Decision y DecisionReglas).</summary>
         private void Decide(bool pasa, string motivo = "P@3 12,1 % → 15,3 % (+3,2 puntos), NDCG@3 no peor")
-            => A.CallTo(() => evaluacion.Decision).Returns(new DecisionPuerta(pasa, motivo));
+        {
+            _ = A.CallTo(() => evaluacion.Decision).Returns(new DecisionPuerta(pasa, motivo));
+            _ = A.CallTo(() => evaluacion.DecisionReglas).Returns(new DecisionPuerta(pasa, motivo));
+        }
+
+        /// <summary>Un modelo en uso en la carpeta (zip + json con PasaPuerta) entrenado con instantáneas hasta <paramref name="ultimaInstantanea"/>.</summary>
+        private void ModeloEnUso(DateTime ultimaInstantanea, DateTime fecha, string sufijo = "20261020_2330")
+        {
+            _ = Directory.CreateDirectory(carpeta);
+            File.WriteAllText(Path.Combine(carpeta, $"modelo_sugerencias_productos_{sufijo}.zip"), "zip");
+            File.WriteAllText(Path.Combine(carpeta, $"modelo_sugerencias_productos_{sufijo}.json"), JsonConvert.SerializeObject(new MetadatosModelo
+            {
+                PasaPuerta = true, P3 = 0.261, P3Reglas = 0.12, Corte = ultimaInstantanea.AddMonths(-2), UltimaInstantanea = ultimaInstantanea, Fecha = fecha
+            }));
+        }
+
+        private NestoAPI.Infraestructure.Modelos.FilaEntrenamientoModelo FilaApuntada()
+            => (NestoAPI.Infraestructure.Modelos.FilaEntrenamientoModelo)Fake.GetCalls(registro).Single().Arguments[0];
 
         private void ComprobarAviso(params string[] contiene)
             => A.CallTo(() => notificaciones.GuardarEnBuzonDeUsuario("NUEVAVISION\\Carlos", Constantes.Aplicaciones.NESTO,
@@ -189,19 +214,23 @@ namespace NestoAPI.Tests.Infrastructure
                 SegundoSabado.Date, A<Action<string>>._)).MustHaveHappenedOnceExactly();
             string sufijo = "20261114_0230";
             Assert.AreEqual("zip", File.ReadAllText(almacen.RutaModelo(sufijo)));
-            Assert.AreEqual("INFORME", File.ReadAllText(almacen.RutaInforme(sufijo)));
+            string informe = File.ReadAllText(almacen.RutaInforme(sufijo));
+            StringAssert.StartsWith(informe, "INFORME");
+            StringAssert.Contains(informe, "**Promovido** — se promueve: no hay modelo en uso");
+            StringAssert.Contains(informe, "- Modelo en uso: ninguno.");
             Assert.AreEqual("README modelo_sugerencias_productos_20261114_0230.zip", File.ReadAllText(almacen.RutaReadme(sufijo)));
             MetadatosModelo meta = JsonConvert.DeserializeObject<MetadatosModelo>(File.ReadAllText(almacen.RutaMetadatos(sufijo)));
             Assert.AreEqual("job mensual", meta.Origen);
             Assert.IsTrue(File.Exists(almacen.RutaLog(sufijo)));
             Assert.AreEqual(5, Directory.GetFiles(carpeta, "*", SearchOption.AllDirectories).Length, "zip, json, README, informe y log; nada más (nada «activo»)");
-            ComprobarAviso("PASARÍA", "Las sugerencias ya lo usan", "P@3 15,3 %", "reglas-1 12,1 %", "NDCG@3 0,180", almacen.RutaInforme(sufijo));
+            ComprobarAviso("promovido", "no hay modelo en uso", "Las sugerencias ya lo usan", "P@3 15,3 %", "reglas-1 12,1 %", "NDCG@3 0,180", almacen.RutaInforme(sufijo));
+            Assert.IsTrue(meta.PasaPuerta);
             Assert.AreEqual(0, errores.Count);
             Assert.AreEqual(1, memoriaLiberada);
         }
 
         [TestMethod]
-        public void Ejecutar_ConUnModeloAnterior_ElInformeYElAvisoLoComparan()
+        public void Ejecutar_ConUnModeloAnterior_ElInformeLoCompara()
         {
             Decide(true);
             _ = Directory.CreateDirectory(carpeta);
@@ -210,16 +239,97 @@ namespace NestoAPI.Tests.Infrastructure
                 "{\"PasaPuerta\": true, \"P3\": 0.261, \"P3Reglas\": 0.12, \"Corte\": \"2026-06-01T00:00:00\", \"UltimaInstantanea\": \"2026-08-01T00:00:00\"}");
             _ = A.CallTo(() => evaluacion.SinEstado).Returns(new ResultadoRanking { Modelo = "sin estado", P3 = 0.149, Ndcg3 = 0.17 });
 
-            Assert.AreEqual(EstadoEntrenamientoSugerencias.Pasaria, Servicio().Ejecutar(false, "job mensual"));
+            // Carlos 14/12/26: el modelo en uso vio hasta 08/2026 (no vio nada desde 10/2026) y el examen empieza en 07/2026: sin examen
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.SinExamen, Servicio().Ejecutar(false, "job mensual"));
 
             string informe = File.ReadAllText(almacen.RutaInforme("20261114_0230"));
             StringAssert.StartsWith(informe, "INFORME");
+            StringAssert.Contains(informe, "## Examen contra el modelo en uso");
             StringAssert.Contains(informe, "## Frente al modelo anterior (NestoAPI#683)");
             StringAssert.Contains(informe, "| Anterior: `modelo_sugerencias_productos_20261020_2330.zip` | 1 | 06/2026 – 08/2026 | con | 26,1 % | 12,0 %",
                 "El json de antes no dice la diversidad: se midió con ella");
             StringAssert.Contains(informe, "| Este sin el estado (features v1, misma partición) | 1 | esta | sin | 14,9 %");
             StringAssert.Contains(informe, "se midieron con la diversidad (este, sin ella, como Calcular)");
-            ComprobarAviso("PASARÍA", "Modelo anterior (modelo_sugerencias_productos_20261020_2330.zip): P@3 26,1 %");
+            ComprobarAviso("se queda el que estaba", "ya vio los meses del examen", "faltan 5 meses");
+            A.CallTo(() => evaluacion.MedirModeloGuardado(A<string>._, A<string>._)).MustNotHaveHappened();
+            MetadatosModelo meta = JsonConvert.DeserializeObject<MetadatosModelo>(File.ReadAllText(almacen.RutaMetadatos("20261114_0230")));
+            Assert.IsTrue(File.Exists(almacen.RutaModelo("20261114_0230")), "se guarda para poder mirarlo");
+            var fila = FilaApuntada();
+            Assert.AreEqual(NestoAPI.Infraestructure.Modelos.ResultadosEntrenamiento.SIN_EXAMEN, fila.Resultado);
+            Assert.AreEqual(new DateTime(2026, 10, 1), fila.CorteActivo);
+            Assert.AreEqual(new DateTime(2026, 7, 1), fila.CorteExamen);
+            Assert.IsNull(fila.ValorActivo);
+        }
+
+        [TestMethod]
+        public void Ejecutar_ConExamen_GanaElCandidato_SePromueveYLoDiceConLosDos()
+        {
+            Decide(true);
+            ModeloEnUso(new DateTime(2026, 1, 1), new DateTime(2026, 3, 14)); // no vio nada desde 03/2026
+            _ = A.CallTo(() => evaluacion.MedirModeloGuardado(A<string>._, A<string>._))
+                .Returns(new ResultadoRanking { Modelo = "en uso", Sesiones = 2400, P3 = 0.140, Ndcg3 = 0.175 });
+
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.Pasaria, Servicio().Ejecutar(false, "job mensual"));
+
+            A.CallTo(() => evaluacion.MedirModeloGuardado(Path.Combine(carpeta, "modelo_sugerencias_productos_20261020_2330.zip"), A<string>._))
+                .MustHaveHappenedOnceExactly();
+            ComprobarAviso("promovido", "GANA", "activo P@3 14,0 % · candidato 15,3 %", "activo NDCG@3 0,175 · candidato 0,180",
+                "examen: 2.400 sesiones (5.000 positivos) desde el 01/07/2026");
+            A.CallTo(() => evaluacion.FijarDecision(A<DecisionPuerta>.That.Matches(d => d.Pasa && d.Motivo.Contains("GANA")))).MustHaveHappenedOnceExactly();
+            MetadatosModelo meta = JsonConvert.DeserializeObject<MetadatosModelo>(File.ReadAllText(almacen.RutaMetadatos("20261114_0230")));
+            Assert.IsTrue(meta.PasaPuerta);
+            var fila = FilaApuntada();
+            Assert.AreEqual(NestoAPI.Infraestructure.Modelos.ResultadosEntrenamiento.PROMOVIDO, fila.Resultado);
+            Assert.AreEqual(0.14, fila.ValorActivo);
+            Assert.AreEqual(0.153, fila.ValorCandidato);
+            Assert.AreEqual(0.175, fila.ValorActivo2);
+            Assert.AreEqual(0.18, fila.ValorCandidato2);
+            Assert.AreEqual(2400, fila.EjemplosExamen);
+            Assert.AreEqual(5000, fila.PositivosExamen);
+            Assert.AreEqual(new DateTime(2026, 3, 1), fila.CorteActivo);
+            StringAssert.Contains(fila.Detalle, "\"TipoDecision\":\"Gana\"");
+            StringAssert.Contains(fila.Detalle, "\"MesesAprendizaje\":3");
+        }
+
+        [TestMethod]
+        public void Ejecutar_ConExamen_BajanLasDos_NoSePromueveYElJsonLoDice()
+        {
+            Decide(true);
+            ModeloEnUso(new DateTime(2026, 1, 1), new DateTime(2026, 3, 14));
+            _ = A.CallTo(() => evaluacion.MedirModeloGuardado(A<string>._, A<string>._))
+                .Returns(new ResultadoRanking { Modelo = "en uso", Sesiones = 2400, P3 = 0.155, Ndcg3 = 0.185 });
+
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, Servicio().Ejecutar(false, "job mensual"));
+
+            ComprobarAviso("no promovido", "baja en las dos métricas", "Las sugerencias siguen con el que estaba");
+            A.CallTo(() => evaluacion.FijarDecision(A<DecisionPuerta>.That.Matches(d => !d.Pasa))).MustHaveHappenedOnceExactly();
+            Assert.AreEqual(NestoAPI.Infraestructure.Modelos.ResultadosEntrenamiento.NO_PROMOVIDO, FilaApuntada().Resultado);
+        }
+
+        [TestMethod]
+        public void Ejecutar_ConExamen_NoSePuedeMedirElModeloEnUso_NoSePromueveACiegas()
+        {
+            Decide(true);
+            ModeloEnUso(new DateTime(2026, 1, 1), new DateTime(2026, 3, 14));
+            _ = A.CallTo(() => evaluacion.MedirModeloGuardado(A<string>._, A<string>._)).Throws(new InvalidDataException("zip roto"));
+
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, Servicio().Ejecutar(false, "job mensual"));
+
+            ComprobarAviso("no promovido", "no se ha podido medir", "zip roto", "a ciegas");
+            Assert.AreEqual(0, errores.Count, "no es un error del entrenamiento");
+        }
+
+        [TestMethod]
+        public void Ejecutar_SinExamenPorSesiones_UmbralDelWebConfig()
+        {
+            Decide(true);
+            ModeloEnUso(new DateTime(2026, 1, 1), new DateTime(2026, 3, 14));
+            parametros[OpcionesExamenSugerencias.CLAVE_MIN_SESIONES_EXAMEN] = "3000";
+
+            Assert.AreEqual(EstadoEntrenamientoSugerencias.SinExamen, Servicio().Ejecutar(false, "job mensual"));
+
+            ComprobarAviso("se queda el que estaba", "2.400 sesiones (5.000 positivos)", "hacen falta 3.000 sesiones");
+            A.CallTo(() => evaluacion.MedirModeloGuardado(A<string>._, A<string>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
@@ -230,7 +340,7 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual(EstadoEntrenamientoSugerencias.NoPasaria, Servicio().Ejecutar(false, "job mensual"));
 
             Assert.IsTrue(File.Exists(almacen.RutaModelo("20261114_0230")), "se guarda para poder mirarlo");
-            ComprobarAviso("NO pasaría", "hacen falta 2");
+            ComprobarAviso("no promovido", "no gana a reglas-1", "hacen falta 2");
         }
 
         [TestMethod]
@@ -281,7 +391,7 @@ namespace NestoAPI.Tests.Infrastructure
 
             Assert.AreEqual(EstadoEntrenamientoSugerencias.Pasaria, Servicio().Ejecutar(false, "job mensual"));
             Assert.AreEqual(1, errores.Count);
-            StringAssert.Contains(errores[0].Message, "PASARÍA");
+            StringAssert.Contains(errores[0].Message, "promovido");
         }
 
         [TestMethod]
@@ -428,6 +538,7 @@ namespace NestoAPI.Tests.Infrastructure
             StringAssert.EndsWith(cargada, "lib_lightgbm.dll");
 
             var real = A.Fake<IEntrenadorModeloSugerencias>();
+            IEvaluacionModeloSugerencias evaluada = null;
             _ = A.CallTo(() => real.Evaluar(A<OpcionesEntrenamiento>._, A<DateTime>._, A<Action<string>>._))
                 .ReturnsLazily((OpcionesEntrenamiento op, DateTime hoy, Action<string> log) =>
                 {
@@ -435,7 +546,8 @@ namespace NestoAPI.Tests.Infrastructure
                     Assert.AreEqual(36, op.Meses);
                     var ligeras = new OpcionesEntrenamiento { Iteraciones = 40, MinimoEjemplosPorHoja = 10, EvaluarLambdaRank = false };
                     VentanaEntrenamiento v = VentanaEntrenamiento.Calcular(hoy, ligeras);
-                    return new EntrenadorModeloSugerencias.Evaluacion(ProcesoEntrenamiento.Evaluar(DatosSinteticos(v.DatosDesde, v.DatosHasta), ligeras, hoy, log));
+                    evaluada = new EntrenadorModeloSugerencias.Evaluacion(ProcesoEntrenamiento.Evaluar(DatosSinteticos(v.DatosDesde, v.DatosHasta), ligeras, hoy, log));
+                    return evaluada;
                 });
 
             EstadoEntrenamientoSugerencias estado = Servicio(asegurarNativo: () => CargadorLightGbmNativo.Asegurar(), otro: real).Ejecutar(false, "test");
@@ -452,6 +564,11 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsTrue(meta.P3.HasValue);
             StringAssert.Contains(File.ReadAllText(almacen.RutaInforme(sufijo)), "| reglas-1 |");
             StringAssert.Contains(File.ReadAllText(almacen.RutaReadme(sufijo)), "entrenar-modelo-sugerencias");
+
+            // Carlos 14/12/26: el examen carga un zip guardado y lo mide en la misma validación (aquí, el que se acaba de guardar)
+            ResultadoRanking medido = evaluada.MedirModeloGuardado(zip, "Modelo en uso (prueba)");
+            Assert.IsTrue(medido.Sesiones > 0 && !double.IsNaN(medido.P3) && !double.IsNaN(medido.Ndcg3), $"{medido.Sesiones} sesiones, P@3 {medido.P3}");
+            Assert.AreEqual(evaluada.Modelo.Sesiones, medido.Sesiones, "las mismas sesiones que el candidato");
         }
 
         /// <summary>

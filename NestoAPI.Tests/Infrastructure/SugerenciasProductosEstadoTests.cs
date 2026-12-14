@@ -448,7 +448,10 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsNotNull(con.SinEstado);
             // La puerta mide el modelo como lo ve el vendedor (sin diversidad); la otra variante queda como informativa
             ResultadoRanking informativo = con.Resultados.Single(r => r.Modelo == ProcesoEntrenamiento.MODELO_OTRA_DIVERSIDAD);
-            Assert.AreEqual(PuertaCalidad.Decidir(con.Modelo, con.Reglas, ligeras.MinimaMejoraP3, con.SinEstado).Pasa, con.Decision.Pasa);
+            // Carlos 14/12/26: «sin las features nuevas» ya no decide (es un dato); la del proceso es la condición mínima frente a reglas-1
+            Assert.AreEqual(PuertaCalidad.Decidir(con.Modelo, con.Reglas, ligeras.MinimaMejoraP3).Pasa, con.Decision.Pasa);
+            Assert.AreEqual(con.Decision, con.DecisionReglas);
+            Assert.IsFalse(con.Decision.Motivo.Contains("sin las features nuevas"));
             Assert.AreNotEqual(informativo.P3, con.Modelo.P3, "Con datos de prueba la diversidad cambia el top-3");
             Assert.IsFalse(con.Metadatos(hoy, "test", null).Diversidad.Value);
             MetadatosModelo meta = con.Metadatos(hoy, "test", null);

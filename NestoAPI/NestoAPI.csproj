@@ -1582,6 +1582,7 @@
     <Compile Include="Infraestructure\Modelos\NotaSemanalModelos.cs" />
     <Compile Include="Infraestructure\Modelos\RegistroEntrenamientosModelos.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\ReentrenamientoModeloAceptacionJobsService.cs" />
+    <Compile Include="Infraestructure\SugerenciasProductos\PuertaExamenSugerencias.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\ReentrenamientoModeloSugerenciasJobsService.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\RepositorioSugerenciasProductos.cs" />
     <Compile Include="Infraestructure\SugerenciasProductos\ServicioSugerenciasProductos.cs" />

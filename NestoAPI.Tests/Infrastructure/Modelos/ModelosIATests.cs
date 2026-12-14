@@ -104,11 +104,13 @@ namespace NestoAPI.Tests.Infrastructure.Modelos
             Assert.AreEqual("P@3", f.MetricaPrincipal);
             Assert.AreEqual(0.31, f.ValorCandidato.Value, 1e-9);
             Assert.AreEqual(0.28, f.ValorReferencia.Value, 1e-9);
-            Assert.IsNull(f.ValorActivo, "las métricas del anterior son de otra validación: no se comparan");
+            Assert.IsNull(f.ValorActivo, "sin examen no hay modelo en uso medido en la misma validación");
             Assert.AreEqual(2400, f.Segundos);
             StringAssert.Contains(f.Detalle, "SinEstadoP3");
             Assert.AreEqual(ResultadosEntrenamiento.NO_PROMOVIDO,
                 ReentrenamientoModeloSugerenciasJobsService.FilaRegistro(EstadoEntrenamientoSugerencias.NoPasaria, "no", "x", Lunes, Lunes, e, null, null).Resultado);
+            Assert.AreEqual(ResultadosEntrenamiento.SIN_EXAMEN,
+                ReentrenamientoModeloSugerenciasJobsService.FilaRegistro(EstadoEntrenamientoSugerencias.SinExamen, "faltan", "x", Lunes, Lunes, e, null, null).Resultado);
             Assert.AreEqual(ResultadosEntrenamiento.ERROR,
                 ReentrenamientoModeloSugerenciasJobsService.FilaRegistro(EstadoEntrenamientoSugerencias.Error, "falla", "x", Lunes, Lunes, null, null, null).Resultado);
         }

@@ -10,7 +10,7 @@ facturacion-contabilidad.md, plazos en compras.md, tiempos de parada en reparto-
 |---|---|---|---|---|
 | `llamadas` | Llamadas sugeridas (Rapports) | sábados 2:30, job `reentrenar-modelo-llamadas` | **examen acumulado** (abajo) | dbo.ModelosEntrenamientos |
 | `llamadas-subgrupo` | Llamadas sugeridas por subgrupo | el mismo job, después del general | examen acumulado; sin modelo propio, contra el general con el subgrupo pisado y tiene que GANAR | dbo.ModelosEntrenamientos |
-| `sugerencias-productos` | Modelo 1 de sugerencias (propensión) | segundo sábado del mes, 2:30 | P@3 gana a reglas-1 por 2 puntos, NDCG no peor y no más de 0,5 puntos por debajo de «sin las features nuevas» | dbo.ModelosEntrenamientos |
+| `sugerencias-productos` | Modelo 1 de sugerencias (propensión) | segundo sábado del mes, 2:30 | ganar a reglas-1 (condición mínima) y **examen contra el modelo en uso** con la misma puerta que llamadas (P@3 y NDCG@3; abajo) | dbo.ModelosEntrenamientos |
 | `aceptacion-sugerencias` | Modelo 2 (aceptación ✓/✗) | domingos 3:30 | la suya (ProcesoAceptacion), frente al orden de hoy (P1) y al bayesiano | dbo.ModelosEntrenamientos |
 | `impagados-remesas` | Probabilidad de devolución (#896) | domingos 4:40 | la suya, con el activo medido la misma noche | dbo.RemesasModeloEntrenamientos |
 | `plazos-proveedores` | Plazos de proveedores (#853) | todas las noches 4:10 | la suya, con el activo medido la misma noche | dbo.PlazosProveedoresModeloEntrenamientos |
@@ -52,6 +52,43 @@ iguales y con 0,005 de tolerancia se aceptaban peores por ruido.
 - Código: `ModeloLlamadaPedido.Nucleo/Evaluacion/PuertaExamen.cs` (puro) y `Reentrenamiento/ExamenAcumulado.cs` (común al general y al de
   subgrupo); `PuertaCalidad` no se toca porque la usa la consola ModeloLlamadaPedido. Tests: `PuertaExamenTests`.
 
+## Puerta del modelo de sugerencias: examen contra el modelo en uso (Carlos, 14/12/26)
+
+El mismo principio que llamadas: el candidato se compara con el modelo EN USO con datos que ninguno de los dos vio, y la misma decisión
+(`PuertaExamen.Decidir`, generalizada con los nombres de las métricas en `DescripcionExamen`; los textos de llamadas no cambian). Antes se
+comparaba solo con reglas-1 y con «sin las features nuevas» (misma partición): nada decía si el nuevo era mejor que el que estaba.
+
+- **Dónde se parte, sin leer la BD dos veces.** El modelo en uso (el último zip con PasaPuerta) se entrenó con las instantáneas hasta su
+  `UltimaInstantanea` (json), con etiquetas hasta el mes siguiente: su corte C es ese mes + 2 (si el json no la tiene, la ventana del día
+  que se entrenó por `DatosHasta`/`Fecha`; sin nada, no se promueve a ciegas). El **candidato de examen** es el que el entrenamiento ya
+  mide (instantáneas hasta Corte − 2) y el **examen**, su validación de siempre (Corte y los dos meses siguientes, como da el top-3 la API).
+  El modelo en uso se carga (`ProcesoEntrenamiento.MedirModeloGuardado`) y se mide en esas mismas sesiones; sale en el informe como «Modelo
+  en uso (…)». Partir por la mitad, como llamadas, obligaría a construir otro dataset de 36 meses (el job más pesado, el doble de tiempo y
+  memoria) para ganar dos meses: no compensa. El zip que se guarda sigue siendo el entrenado con TODO.
+- **Orden** (`PuertaExamenSugerencias`, en la API): (1) la condición mínima de siempre, ganar a reglas-1 por 2 puntos de P@3 con la NDCG@3
+  no peor y con historial de estados (si no, nunca); (2) sin modelo en uso, basta con ella: el primero tiene que ganar a las reglas, que es
+  lo que se hace hoy; (3) sin corte del modelo en uso, no; (4) **examen suficiente**: el examen no lo vio (Corte ≥ C), el candidato aprendió
+  al menos 1 mes que él no vio y hay 1.000 sesiones con algún positivo; si no, `SinExamen` («faltan N meses»); (5) la puerta común con la
+  **P@3** de principal (gana si sube; empate si |ΔP@3| ≤ 0,5 puntos) y la **NDCG@3** de secundaria (no puede bajar más de 0,010): gana →
+  sí; empate con un modelo en uso de más de 90 días → sí (refresco); empate con uno más nuevo → no; bajan las dos → nunca.
+- **«Sin las features nuevas» ya no decide**: se mide igual y sale en el informe (tabla, «Frente al modelo anterior») y en el Detalle del
+  registro, como dato.
+- **Calendario con el modelo en uso de hoy.** Se entrena una vez al mes y cada promoción deja un modelo que vio hasta dos meses antes de la
+  validación de su ventana, así que el examen tarda: con un modelo en uso entrenado el 12/12/26 (instantáneas hasta 10/2026, C = 12/2026)
+  los entrenamientos de enero a mayo de 2027 salen `SinExamen` (se guardan, no se promueven; el aviso dice cuántos meses faltan) y el
+  **primer examen es el del 12/06/2027** (validación 02-04/2027, el candidato aprendió 12/2026). Con `ModeloSugerencias:MinMesesAprendizaje`
+  = 0 sería en abril. Por eso el refresco es a 90 días y no a 28: cuando llega el examen el modelo en uso siempre tiene más de 90.
+- El aviso: «Modelo de sugerencias: promovido: se promueve porque GANA: … activo NDCG@3 0,175 · candidato 0,180; activo P@3 14,0 % ·
+  candidato 15,3 %; examen: 2.400 sesiones (5.000 positivos) desde el 01/07/2026.» Sin examen: «se queda el que estaba: no se promueve:
+  todavía no hay examen suficiente: … faltan 5 meses». El informe lleva la sección «Examen contra el modelo en uso».
+- Parámetros (appSettings; sin ellos, los de `OpcionesExamenSugerencias`): `ModeloSugerencias:MinMesesAprendizaje` (1),
+  `ModeloSugerencias:MinSesionesExamen` (1.000: con ella el error típico de la P@3 es de ~1 punto), `ModeloSugerencias:MaxBajadaP3` (0,005,
+  la tolerancia del empate, la misma que se toleraba frente a «sin las features nuevas»), `ModeloSugerencias:MaxBajadaNdcg` (0,010),
+  `ModeloSugerencias:DiasRefresco` (90).
+- La consola ModeloSugerenciasProductos no hace el examen: con el núcleo nuevo su decisión es solo la condición mínima (no se ha tocado ni
+  ejecutado). Código: `NestoAPI/Infraestructure/SugerenciasProductos/PuertaExamenSugerencias.cs` (puro) y el job; tests:
+  `PuertaExamenSugerenciasTests` y `ReentrenamientoModeloSugerenciasTests`.
+
 ## Registro único: dbo.ModelosEntrenamientos
 
 Una fila por entrenamiento (no las simulaciones) de los cuatro modelos sin tabla propia. Columnas: Fecha, Modelo (clave estable), Origen,
@@ -60,8 +97,10 @@ Modelo, en la misma transacción), CorteActivo, CorteExamen, EjemplosEntrenamien
 ValorActivo, ValorCandidato, MetricaSecundaria, ValorActivo2, ValorCandidato2, ValorReferencia, Version, Segundos y Detalle (JSON).
 
 - Llamadas y subgrupo: AUC y P@20 del examen (activo y candidato); el Detalle lleva el tipo de decisión, las dos mitades y los umbrales.
-- Sugerencias: «pasaría» = Promovido (Calcular usa el último zip que pasa). P@3 y NDCG@3 del candidato; referencia reglas-1. El «activo» va
-  vacío: sus métricas son de OTRA validación; en el Detalle, «sin el estado» y la P@3 del anterior en su validación.
+- Sugerencias: «pasaría» = Promovido (Calcular usa el último zip que pasa); `SinExamen` cuando todavía no hay examen. P@3 y NDCG@3 del
+  candidato; referencia reglas-1. Con examen (desde el 14/12/26), el «activo» es el modelo en uso medido en el MISMO examen, con
+  CorteActivo, CorteExamen y PositivosExamen; sin examen, vacío. En el Detalle, el paso y el tipo de decisión, los meses aprendidos, los días
+  del modelo en uso, los umbrales, «sin el estado» y la P@3 del anterior en su validación.
 - Aceptación: «pasa» = Promovido. AUC del modelo 2 frente al P1 de hoy (el activo de verdad), precisión de la primera, referencia el
   bayesiano.
 - `RegistroEntrenamientosModelos.Apuntar` nunca lanza: sin la tabla, ELMAH UNA vez («Todavía no existe dbo.ModelosEntrenamientos») y sigue;
@@ -113,6 +152,6 @@ calcula y el boletín sale con «sin entrenamientos apuntados» en los cuatro mo
 Las features nuevas son las de la versión 2 (NestoAPI#683): el estado del cliente y cuánto compran los clientes en ese estado
 (EstadoCliente, ClientesEstado12Meses, ProporcionEstado12Meses, ProporcionFamiliaEstado12Meses, IndiceEstado, IndiceFamiliaEstado). «Sin las
 features nuevas» es el MISMO LightGBM entrenado con las features de la versión 1 en la MISMA partición y medido igual (top 3 con la
-diversidad de la API); la puerta falla si el modelo pierde más de 0,5 puntos de P@3 frente a él. Es una ablación del día que se añadieron
-las features, no una comparación con el modelo en uso: no dice si el nuevo es mejor que el activo. Pendiente de decisión de Carlos (no se
-ha cambiado nada).
+diversidad de la API). Es una ablación del día que se añadieron las features, no una comparación con el modelo en uso: no dice si el nuevo
+es mejor que el activo. Decisión de Carlos (14/12/26): deja de decidir y queda como dato del informe y del registro; decide el examen contra
+el modelo en uso (arriba).

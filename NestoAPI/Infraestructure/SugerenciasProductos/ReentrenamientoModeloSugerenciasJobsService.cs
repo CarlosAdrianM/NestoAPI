@@ -39,6 +39,18 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         ResultadoRanking Reglas { get; }
         /// <summary>NestoAPI#683: el mismo modelo con las features de la versión 1 (misma partición); null si no hay.</summary>
         ResultadoRanking SinEstado { get; }
+        /// <summary>Carlos 14/12/26: la condición mínima frente a reglas-1 (la de siempre, sin «sin las features nuevas»).</summary>
+        DecisionPuerta DecisionReglas { get; }
+        /// <summary>Carlos 14/12/26: la primera instantánea de validación (el examen empieza aquí).</summary>
+        DateTime CorteValidacion { get; }
+        /// <summary>Carlos 14/12/26: la última instantánea con la que aprende el candidato de examen.</summary>
+        DateTime UltimaInstantaneaEntrenamiento { get; }
+        /// <summary>Carlos 14/12/26: positivos de las sesiones de validación.</summary>
+        int PositivosValidacion { get; }
+        /// <summary>Carlos 14/12/26: mide un zip guardado (el modelo en uso) en la misma validación. Lanza si no puede.</summary>
+        ResultadoRanking MedirModeloGuardado(string ruta, string nombre);
+        /// <summary>Carlos 14/12/26: la decisión final (la del examen): la que va al json, al README y al informe.</summary>
+        void FijarDecision(DecisionPuerta decision);
         string InformeMetricas();
         void EntrenarFinalYGuardar(string ruta);
         string Readme(string rutaModelo, string comoEntrenar);
@@ -76,6 +88,14 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
             public ResultadoRanking Modelo => proceso.Modelo;
             public ResultadoRanking Reglas => proceso.Reglas;
             public ResultadoRanking SinEstado => proceso.SinEstado;
+            public DecisionPuerta DecisionReglas => proceso.DecisionReglas;
+            public DateTime CorteValidacion => proceso.Ventana.Corte;
+            public DateTime UltimaInstantaneaEntrenamiento => proceso.Ventana.InstantaneasEntrenamiento.Count > 0
+                ? proceso.Ventana.InstantaneasEntrenamiento[proceso.Ventana.InstantaneasEntrenamiento.Count - 1]
+                : proceso.Ventana.Corte.AddMonths(-2);
+            public int PositivosValidacion => proceso.PositivosValidacion;
+            public ResultadoRanking MedirModeloGuardado(string ruta, string nombre) => proceso.MedirModeloGuardado(ruta, nombre);
+            public void FijarDecision(DecisionPuerta decision) => proceso.FijarDecision(decision);
             public string InformeMetricas() => proceso.InformeMetricas();
             public void EntrenarFinalYGuardar(string ruta) => _ = proceso.EntrenarFinalYGuardar(ruta);
             public string Readme(string rutaModelo, string comoEntrenar) => proceso.Readme(rutaModelo, comoEntrenar);
@@ -92,7 +112,12 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         DatosInsuficientes,
         /// <summary>De lunes a viernes de 7:00 a 21:00 y sin forzar: no se entrena.</summary>
         EnHorario,
-        Error
+        Error,
+        /// <summary>
+        /// Carlos 14/12/26: entrenado y guardado, pero todavía no hay examen con datos que el modelo en uso no haya visto: no se promueve y
+        /// el examen se acumula (cada mes entra uno nuevo).
+        /// </summary>
+        SinExamen
     }
 
     /// <summary>
@@ -282,18 +307,23 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 IEvaluacionModeloSugerencias evaluacion = entrenador.Evaluar(new OpcionesEntrenamiento(), inicio.Date, Apuntar);
 
                 string rutaInforme = almacen.RutaInforme(sufijo);
-                string comparacion = anterior == null ? null : ComparacionAnterior(evaluacion.Modelo, evaluacion.Reglas, evaluacion.SinEstado, anterior.Item1, anterior.Item2);
-                almacen.Escribir(rutaInforme, evaluacion.InformeMetricas() + (comparacion == null ? string.Empty : Environment.NewLine + comparacion));
-                if (comparacion != null)
-                {
-                    Apuntar(comparacion);
-                }
                 if (!evaluacion.DatosSuficientes)
                 {
+                    almacen.Escribir(rutaInforme, evaluacion.InformeMetricas());
                     Avisar(TextoAviso(EstadoEntrenamientoSugerencias.DatosInsuficientes, evaluacion.Decision?.Motivo, null, null, rutaInforme));
                     _ = registro.Apuntar(FilaRegistro(EstadoEntrenamientoSugerencias.DatosInsuficientes, evaluacion.Decision?.Motivo, origen, inicio, ahora(), evaluacion, anterior, rutaInforme));
                     return EstadoEntrenamientoSugerencias.DatosInsuficientes;
                 }
+
+                // Carlos 14/12/26: la decisión es la del examen contra el modelo en uso (PuertaExamenSugerencias); va al json, README e informe
+                OpcionesExamenSugerencias opcionesExamen = OpcionesExamenSugerencias.Leer(leerParametro);
+                ExamenSugerencias examen = Examinar(evaluacion, anterior, inicio, opcionesExamen);
+                evaluacion.FijarDecision(new DecisionPuerta(examen.Promover, examen.Motivo + (examen.Comparacion == null ? string.Empty : $"; {examen.Comparacion}")));
+                Apuntar($"Examen: {examen.Motivo}{(examen.Comparacion == null ? string.Empty : $" ({examen.Comparacion})")}.");
+
+                string comparacion = anterior == null ? null : ComparacionAnterior(evaluacion.Modelo, evaluacion.Reglas, evaluacion.SinEstado, anterior.Item1, anterior.Item2);
+                almacen.Escribir(rutaInforme, evaluacion.InformeMetricas() + Environment.NewLine + SeccionExamen(examen, anterior?.Item1, opcionesExamen)
+                    + (comparacion == null ? string.Empty : Environment.NewLine + comparacion));
 
                 string rutaModelo = almacen.RutaModelo(sufijo);
                 evaluacion.EntrenarFinalYGuardar(rutaModelo);
@@ -301,13 +331,10 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                     JsonConvert.SerializeObject(evaluacion.Metadatos(ahora(), origen, rutaModelo), Formatting.Indented), bom: false);
                 almacen.Escribir(almacen.RutaReadme(sufijo), evaluacion.Readme(rutaModelo, COMO_ENTRENAR));
 
-                EstadoEntrenamientoSugerencias estado = evaluacion.Decision != null && evaluacion.Decision.Pasa
-                    ? EstadoEntrenamientoSugerencias.Pasaria
-                    : EstadoEntrenamientoSugerencias.NoPasaria;
-                Apuntar($"Terminado: {(estado == EstadoEntrenamientoSugerencias.Pasaria ? "pasaría" : "no pasaría")} la puerta.");
-                Avisar(TextoAviso(estado, evaluacion.Decision?.Motivo, evaluacion.Modelo, evaluacion.Reglas, rutaInforme)
-                    + (anterior == null ? string.Empty : $" Modelo anterior ({anterior.Item1}): P@3 {Pct(anterior.Item2.P3)} en su validación."));
-                _ = registro.Apuntar(FilaRegistro(estado, evaluacion.Decision?.Motivo, origen, inicio, ahora(), evaluacion, anterior, rutaModelo));
+                EstadoEntrenamientoSugerencias estado = examen.Estado;
+                Apuntar($"Terminado: {(estado == EstadoEntrenamientoSugerencias.Pasaria ? "se promueve" : estado == EstadoEntrenamientoSugerencias.SinExamen ? "sin examen, no se promueve" : "no se promueve")}.");
+                Avisar(TextoAviso(estado, examen.Motivo, evaluacion.Modelo, evaluacion.Reglas, rutaInforme, examen.Comparacion));
+                _ = registro.Apuntar(FilaRegistro(estado, examen.Motivo, origen, inicio, ahora(), evaluacion, anterior, rutaModelo, examen, opcionesExamen));
                 return estado;
             }
             catch (Exception ex)
@@ -334,17 +361,19 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
 
         /// <summary>
         /// Carlos, 14/12/26: la fila de dbo.ModelosEntrenamientos. «Pasaría» es Promovido (Calcular usa solo el último zip que pasa la
-        /// puerta). La métrica principal es la P@3 con la diversidad (referencia: reglas-1) y la secundaria el NDCG@3; el «activo» se deja
-        /// vacío porque sus métricas son de OTRA validación (no comparables): van en el Detalle con las de «sin el estado» (features v1).
+        /// puerta). La métrica principal es la P@3 (top-3 como lo da la API; referencia: reglas-1) y la secundaria el NDCG@3. Con examen, el
+        /// «activo» es el modelo en uso medido en el MISMO examen (comparable); sin él, vacío. «Sin el estado» (features v1) va en el Detalle.
         /// </summary>
         internal static FilaEntrenamientoModelo FilaRegistro(EstadoEntrenamientoSugerencias estado, string motivo, string origen, DateTime inicio, DateTime fin,
-            IEvaluacionModeloSugerencias evaluacion, Tuple<string, MetadatosModelo> anterior, string ruta)
+            IEvaluacionModeloSugerencias evaluacion, Tuple<string, MetadatosModelo> anterior, string ruta,
+            ExamenSugerencias examen = null, OpcionesExamenSugerencias opcionesExamen = null)
         {
             string resultado;
             switch (estado)
             {
                 case EstadoEntrenamientoSugerencias.Pasaria: resultado = ResultadosEntrenamiento.PROMOVIDO; break;
                 case EstadoEntrenamientoSugerencias.NoPasaria: resultado = ResultadosEntrenamiento.NO_PROMOVIDO; break;
+                case EstadoEntrenamientoSugerencias.SinExamen: resultado = ResultadosEntrenamiento.SIN_EXAMEN; break;
                 case EstadoEntrenamientoSugerencias.DatosInsuficientes: resultado = ResultadosEntrenamiento.DATOS_INSUFICIENTES; break;
                 default: resultado = ResultadosEntrenamiento.ERROR; break;
             }
@@ -356,11 +385,16 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                 Resultado = resultado,
                 Motivo = motivo,
                 ModeloActivo = estado == EstadoEntrenamientoSugerencias.Pasaria,
+                CorteActivo = examen?.CorteActivo,
+                CorteExamen = examen?.CorteExamen,
                 EjemplosExamen = evaluacion?.Modelo?.Sesiones,
+                PositivosExamen = examen?.PositivosExamen,
                 MetricaPrincipal = "P@3",
+                ValorActivo = Valor(examen?.Activo?.P3),
                 ValorCandidato = Valor(evaluacion?.Modelo?.P3),
                 ValorReferencia = Valor(evaluacion?.Reglas?.P3),
                 MetricaSecundaria = "NDCG@3",
+                ValorActivo2 = Valor(examen?.Activo?.Ndcg3),
                 ValorCandidato2 = Valor(evaluacion?.Modelo?.Ndcg3),
                 Version = AlmacenModeloSugerencias.Sufijo(inicio),
                 Segundos = (int)Math.Max(0, (fin - inicio).TotalSeconds),
@@ -371,12 +405,89 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
                     ReglasNdcg3 = Valor(evaluacion?.Reglas?.Ndcg3),
                     Anterior = anterior?.Item1,
                     AnteriorP3EnSuValidacion = anterior == null ? null : Valor(anterior.Item2.P3),
+                    Paso = examen?.Paso,
+                    TipoDecision = examen?.Tipo?.ToString(),
+                    MesesAprendizaje = examen?.MesesAprendizaje,
+                    DiasActivo = examen?.DiasActivo,
+                    Umbrales = opcionesExamen,
                     Ruta = ruta
                 })
             };
         }
 
         private static double? Valor(double? v) => v == null || double.IsNaN(v.Value) || double.IsInfinity(v.Value) ? (double?)null : Math.Round(v.Value, 6);
+
+        /// <summary>
+        /// Carlos, 14/12/26: el examen contra el modelo en uso (<see cref="PuertaExamenSugerencias"/>). El modelo en uso solo se carga y se
+        /// mide si se llega al examen (cuesta puntuar toda la validación).
+        /// </summary>
+        internal ExamenSugerencias Examinar(IEvaluacionModeloSugerencias evaluacion, Tuple<string, MetadatosModelo> anterior, DateTime inicio,
+            OpcionesExamenSugerencias opciones)
+        {
+            string fichero = anterior?.Item1;
+            return PuertaExamenSugerencias.Decidir(
+                evaluacion.DecisionReglas ?? evaluacion.Decision,
+                evaluacion.Modelo,
+                anterior != null,
+                fichero,
+                PuertaExamenSugerencias.CorteDe(anterior?.Item2),
+                evaluacion.CorteValidacion,
+                evaluacion.UltimaInstantaneaEntrenamiento,
+                () => evaluacion.MedirModeloGuardado(Path.Combine(almacen.Carpeta, fichero), $"Modelo en uso ({fichero})"),
+                evaluacion.PositivosValidacion,
+                DiasActivo(anterior, inicio),
+                opciones);
+        }
+
+        /// <summary>Días desde que se entrenó el modelo en uso: la Fecha de su json o, si no la tiene, la del nombre del fichero.</summary>
+        internal static int? DiasActivo(Tuple<string, MetadatosModelo> anterior, DateTime hoy)
+        {
+            if (anterior == null)
+            {
+                return null;
+            }
+            DateTime fecha = anterior.Item2?.Fecha ?? default;
+            if (fecha == default)
+            {
+                string nombre = Path.GetFileNameWithoutExtension(anterior.Item1 ?? string.Empty);
+                string sufijo = nombre.Length >= 13 ? nombre.Substring(nombre.Length - 13) : string.Empty;
+                if (!DateTime.TryParseExact(sufijo, "yyyyMMdd_HHmm", CultureInfo.InvariantCulture, DateTimeStyles.None, out fecha))
+                {
+                    return null;
+                }
+            }
+            return Math.Max(0, (hoy.Date - fecha.Date).Days);
+        }
+
+        /// <summary>Carlos, 14/12/26: la sección del informe con el examen contra el modelo en uso.</summary>
+        internal static string SeccionExamen(ExamenSugerencias examen, string ficheroActivo, OpcionesExamenSugerencias op)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("## Examen contra el modelo en uso (Carlos, 14/12/26)");
+            sb.AppendLine();
+            sb.AppendLine($"**{(examen.Promover ? "Promovido" : examen.Estado == EstadoEntrenamientoSugerencias.SinExamen ? "Sin examen" : "No promovido")}** — {examen.Motivo}.");
+            sb.AppendLine();
+            sb.AppendLine($"- Modelo en uso: {(ficheroActivo == null ? "ninguno" : $"`{ficheroActivo}`")}" +
+                (examen.CorteActivo == null ? "" : $", sin ver nada desde {examen.CorteActivo.Value:MM/yyyy}") +
+                (examen.DiasActivo == null ? "" : $", entrenado hace {examen.DiasActivo} días") + ".");
+            if (ficheroActivo != null)
+            {
+                sb.AppendLine($"- Examen: la validación de esta ventana, desde {examen.CorteExamen:MM/yyyy}: {PuertaExamenSugerencias.Casos(examen.SesionesExamen, examen.PositivosExamen)}; " +
+                    $"el candidato de examen ha aprendido {Meses(examen.MesesAprendizaje)} que el modelo en uso no vio.");
+            }
+            if (examen.Comparacion != null)
+            {
+                sb.AppendLine($"- {examen.Comparacion}.");
+            }
+            CultureInfo es = CultureInfo.GetCultureInfo("es-ES");
+            sb.AppendLine($"- Regla: primero, ganar a reglas-1 (condición mínima). Sin modelo en uso, basta con eso. Con él, hace falta un examen que no " +
+                $"haya visto, con al menos {Meses(op.MinMesesAprendizaje)} de datos nuevos aprendidos y {op.MinSesionesExamen.ToString("N0", es)} sesiones; " +
+                $"se promueve si GANA (P@3 mayor y la NDCG@3 no baja más de {op.MaxBajadaNdcg.ToString("0.000", es)}) o si EMPATA (|ΔP@3| ≤ " +
+                $"{(op.MaxBajadaP3 * 100).ToString("0.0", es)} puntos) con un modelo en uso de más de {op.DiasRefresco} días; nunca si bajan las dos.");
+            return sb.ToString();
+        }
+
+        private static string Meses(int n) => n == 1 ? "1 mes" : $"{n} meses";
 
         /// <summary>NestoAPI#683: el último modelo que pasa la puerta en la carpeta (sea de la versión de features que sea) y su json; null si no hay.</summary>
         private Tuple<string, MetadatosModelo> ModeloAnterior()
@@ -438,14 +549,19 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
             GC.Collect();
         }
 
-        internal static string TextoAviso(EstadoEntrenamientoSugerencias estado, string motivo, ResultadoRanking modelo, ResultadoRanking reglas, string rutaInforme)
+        /// <param name="comparacion">Carlos 14/12/26: «activo P@3 … · candidato …; activo NDCG@3 … · candidato …; examen: …» (null sin examen).</param>
+        internal static string TextoAviso(EstadoEntrenamientoSugerencias estado, string motivo, ResultadoRanking modelo, ResultadoRanking reglas, string rutaInforme,
+            string comparacion = null)
         {
+            string examen = comparacion == null ? string.Empty : $" {comparacion}.";
             switch (estado)
             {
                 case EstadoEntrenamientoSugerencias.Pasaria:
-                    return $"Modelo de sugerencias: entrenado, PASARÍA la puerta ({motivo}). {Metricas(modelo, reglas)} Las sugerencias ya lo usan (para volver a las reglas: parámetro ModeloSugerenciasActivo = 0 en «(defecto)»). Informe: {rutaInforme}";
+                    return $"Modelo de sugerencias: promovido: {motivo}.{examen} {Metricas(modelo, reglas)} Las sugerencias ya lo usan (para volver a las reglas: parámetro ModeloSugerenciasActivo = 0 en «(defecto)»). Informe: {rutaInforme}";
                 case EstadoEntrenamientoSugerencias.NoPasaria:
-                    return $"Modelo de sugerencias: entrenado, NO pasaría la puerta ({motivo}). {Metricas(modelo, reglas)} Las sugerencias siguen con el último que la pasó (o con las reglas). Informe: {rutaInforme}";
+                    return $"Modelo de sugerencias: no promovido: {motivo}.{examen} {Metricas(modelo, reglas)} Las sugerencias siguen con el que estaba (o con las reglas). Informe: {rutaInforme}";
+                case EstadoEntrenamientoSugerencias.SinExamen:
+                    return $"Modelo de sugerencias: se queda el que estaba: {motivo}. {Metricas(modelo, reglas)} Informe: {rutaInforme}";
                 case EstadoEntrenamientoSugerencias.DatosInsuficientes:
                     return $"Modelo de sugerencias: no hay datos suficientes para entrenar y validar. Informe: {rutaInforme}";
                 case EstadoEntrenamientoSugerencias.EnHorario:

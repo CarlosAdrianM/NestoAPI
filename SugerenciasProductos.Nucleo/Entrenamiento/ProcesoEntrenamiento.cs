@@ -16,7 +16,8 @@ namespace ModeloSugerenciasProductos.Entrenamiento;
 /// <item>En la validación, P@3, R@3, NDCG@3 y «al menos 1» del top-3 como lo ve el vendedor (NestoAPI#683: con o sin la
 /// diversidad según <see cref="Diversidad.APLICAR"/>), frente a reglas-1, popularidad del perfil
 /// y afinidad sola, desglosadas en habituales, ocasionales y nuevos.</item>
-/// <item>Puerta: ganar a reglas-1 en P@3 por ≥ 2 puntos con NDCG@3 no peor.</item>
+/// <item>Condición mínima: ganar a reglas-1 en P@3 por ≥ 2 puntos con NDCG@3 no peor. Carlos 14/12/26: la decisión de promover es la del
+/// examen contra el modelo en uso (API, <see cref="MedirModeloGuardado"/> + <see cref="FijarDecision"/>).</item>
 /// <item><see cref="EntrenarFinalYGuardar"/>: el zip se entrena con TODO (entrenamiento + validación).</item>
 /// </list>
 /// </summary>
@@ -59,7 +60,15 @@ public sealed class ProcesoEntrenamiento
     public string? MotivoSinHistorialEstados { get; }
     /// <summary>NestoAPI#683: el primer cambio de estado apuntado (antes de él, el estado es aproximado).</summary>
     public DateTime? PrimerCambioEstado { get; }
+    /// <summary>
+    /// La decisión final (la que va al json como PasaPuerta). Al evaluar, la condición mínima frente a reglas-1 (<see cref="DecisionReglas"/>);
+    /// la API la sustituye con <see cref="FijarDecision"/> tras el examen contra el modelo en uso (Carlos 14/12/26).
+    /// </summary>
     public DecisionPuerta Decision { get; private set; } = new(false, "");
+    /// <summary>Carlos 14/12/26: la condición mínima: ganar a reglas-1 en P@3 por <see cref="OpcionesEntrenamiento.MinimaMejoraP3"/> con la NDCG@3 no peor.</summary>
+    public DecisionPuerta DecisionReglas { get; private set; } = new(false, "");
+    /// <summary>Positivos de las sesiones de validación (el tamaño del examen junto con <see cref="ResultadoRanking.Sesiones"/>).</summary>
+    public int PositivosValidacion => Dataset.Validacion.Sum(s => s.Positivos.Count);
     public int FilasEntrenamiento => Dataset.Entrenamiento.Sum(s => s.Filas.Count);
     public int FilasValidacion => Dataset.Validacion.Sum(s => s.Filas.Count);
     public int Positivos => Dataset.Todas.Sum(s => s.Filas.Count(f => f.Label));
@@ -179,12 +188,15 @@ public sealed class ProcesoEntrenamiento
             ResultadosPorEstado.Add(new(segmento.Key, tops.Select(t => Metricas.Evaluar(t.Key, sesiones, t.Value)).ToList()));
         }
 
-        Decision = PuertaCalidad.Decidir(Modelo!, Reglas!, Opciones.MinimaMejoraP3, SinEstado);
+        // Carlos 14/12/26: aquí solo la CONDICIÓN MÍNIMA (ganar a reglas-1). «Sin las features nuevas» deja de decidir: se mide y sale en el
+        // informe como dato. Lo que decide si se promueve es el examen contra el modelo en uso (la API: PuertaExamenSugerencias + FijarDecision).
+        Decision = PuertaCalidad.Decidir(Modelo!, Reglas!, Opciones.MinimaMejoraP3);
         if (!HistorialEstados)
         {
             Decision = new DecisionPuerta(false, $"sin el historial de estados del cliente (SeguimientoCambiosEstadoCliente: {MotivoSinHistorialEstados}) " +
                 $"el estado de cada instantánea sería el de hoy y habría fuga; {Decision.Motivo}");
         }
+        DecisionReglas = Decision;
         _log("");
         _log($"Validación ({Ventana.Corte:MM/yyyy} – {Ventana.InstantaneasValidacion.LastOrDefault():MM/yyyy}), top-3 {(Diversidad.APLICAR ? "con" : "sin")} la diversidad, como lo ve el vendedor:");
         _log(Informe.Tabla(Resultados));
@@ -192,8 +204,39 @@ public sealed class ProcesoEntrenamiento
         _log(Informe.TablaSegmentos(Resultados));
         _log("P@3 por estado del cliente (sesiones con algún positivo entre paréntesis):");
         _log(Informe.TablaEstados(ModelosPorEstado, ResultadosPorEstado));
-        _log($"Puerta: {(Decision.Pasa ? "PASA" : "NO PASA")} — {Decision.Motivo}.");
+        _log($"Condición mínima frente a reglas-1: {(Decision.Pasa ? "PASA" : "NO PASA")} — {Decision.Motivo}.");
         _log($"Evaluación terminada en {reloj.Elapsed.TotalSeconds:0.0} s.");
+    }
+
+    /// <summary>
+    /// Carlos 14/12/26: mide un modelo YA GUARDADO (el que está en uso) sobre la MISMA validación y como lo ve el vendedor (top-3 con
+    /// <see cref="Diversidad.TopComoLaApi"/>), igual que <see cref="Modelo"/>. Lo añade a <see cref="Resultados"/> con <paramref name="nombre"/>
+    /// para que salga en el informe. Lanza si el zip no se puede cargar o puntuar (quien llama decide qué hacer).
+    /// </summary>
+    public ResultadoRanking MedirModeloGuardado(string ruta, string nombre)
+    {
+        if (!DatosSuficientes) throw new InvalidOperationException("No hay validación con la que medir el modelo guardado");
+        List<FilaEntrenamiento> validacion = Dataset.Validacion.SelectMany(s => s.Filas).ToList();
+        ITransformer guardado = Entrenador.Cargar(_ml, ruta);
+        List<float> p = Entrenador.Probabilidades(_ml, guardado, validacion);
+        if (p.Count != validacion.Count) throw new InvalidOperationException($"El modelo {Path.GetFileName(ruta)} ha puntuado {p.Count} filas de {validacion.Count}");
+        Dictionary<FilaEntrenamiento, float> puntuacion = new(ReferenceEqualityComparer.Instancia);
+        for (int i = 0; i < validacion.Count; i++) puntuacion[validacion[i]] = p[i];
+        ResultadoRanking r = Metricas.Evaluar(nombre, Dataset.Validacion, s => Diversidad.TopComoLaApi(s.Filas, f => puntuacion[f]));
+        Resultados.RemoveAll(x => x.Modelo == nombre);
+        Resultados.Insert(Math.Min(1, Resultados.Count), r);
+        _log($"Modelo guardado {Path.GetFileName(ruta)} medido en la misma validación: P@3 {Informe.Pct(r.P3)}, NDCG@3 {Informe.Num(r.Ndcg3, "0.000")}.");
+        return r;
+    }
+
+    /// <summary>
+    /// Carlos 14/12/26: la decisión final, la del examen contra el modelo en uso (la calcula la API). Es la que va al json (PasaPuerta), al
+    /// README y al informe.
+    /// </summary>
+    public void FijarDecision(DecisionPuerta decision)
+    {
+        Decision = decision ?? throw new ArgumentNullException(nameof(decision));
+        _log($"Decisión final: {(decision.Pasa ? "PASA" : "NO PASA")} — {decision.Motivo}.");
     }
 
     /// <summary>
@@ -231,8 +274,9 @@ public sealed class ProcesoEntrenamiento
         sb.AppendLine();
         sb.AppendLine($"**{(Decision.Pasa ? "PASA" : "NO PASA")}** — {Decision.Motivo}.");
         sb.AppendLine();
-        sb.AppendLine($"Regla: ganar a reglas-1 en P@3 por al menos {Informe.Num(Opciones.MinimaMejoraP3 * 100, "0.#")} puntos, con la NDCG@3 no peor, " +
-                      $"y no perder más de {Informe.Num(PuertaCalidad.MAXIMA_PERDIDA_FRENTE_ANTERIOR * 100, "0.0#")} puntos de P@3 frente al mismo modelo sin las features nuevas (NestoAPI#683). " +
+        sb.AppendLine($"Condición mínima: ganar a reglas-1 en P@3 por al menos {Informe.Num(Opciones.MinimaMejoraP3 * 100, "0.#")} puntos, con la NDCG@3 no peor " +
+                      $"({(DecisionReglas.Pasa ? "la cumple" : "NO la cumple")}). Desde el 14/12/26 decide el examen contra el modelo en uso, con datos que ninguno de los dos " +
+                      "ha visto (lo hace el job de la API; sin él, como en la consola, solo cuenta la condición mínima). «Sin el estado» (features v1) es solo un dato. " +
                       $"Versión de las features: {ModeloSugerenciaEntrada.VERSION_FEATURES}.");
         sb.AppendLine();
         if (!DatosSuficientes)

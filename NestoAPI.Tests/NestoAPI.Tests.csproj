@@ -856,6 +856,7 @@
     <Compile Include="Infrastructure\UsuarioContextInfoInterceptorTests.cs" />
     <Compile Include="Infrastructure\SeguimientoEnviosJobsServiceTests.cs" />
     <Compile Include="Infrastructure\AvisadorIncidenciasEnvioTests.cs" />
+    <Compile Include="Infrastructure\PuertaExamenSugerenciasTests.cs" />
     <Compile Include="Infrastructure\ReentrenamientoModeloSugerenciasTests.cs" />
     <Compile Include="Infrastructure\SugerenciasProductosTests.cs" />
     <Compile Include="Infrastructure\InformeUsoSugerenciasProductosTests.cs" />

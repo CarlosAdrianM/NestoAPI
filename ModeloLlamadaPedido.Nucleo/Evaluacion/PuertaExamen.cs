@@ -61,6 +61,37 @@ public sealed class OpcionesPuertaExamen
     public int DiasRefresco { get; set; } = PuertaExamen.DIAS_REFRESCO_POR_DEFECTO;
 }
 
+/// <summary>Una métrica de la puerta: su nombre, su artículo («el AUC», «la P@3») y si es una fracción que se lee en puntos (× 100).</summary>
+public sealed record MetricaExamen(string Nombre, string Articulo, bool EnPuntos)
+{
+    /// <summary>«AUC +0,008» o «P@20 −1,0 puntos».</summary>
+    internal string Diferencia(double d)
+        => EnPuntos ? $"{Nombre} {PuertaExamen.Signo(d * 100, "0.0")} puntos" : $"{Nombre} {PuertaExamen.Signo(d, "0.000")}";
+
+    /// <summary>Una bajada o una tolerancia sin el nombre: «2,7 puntos» / «0,017». <paramref name="conUnidad"/>: false = «1,0» (sin «puntos»).</summary>
+    internal string Magnitud(double v, bool conUnidad = true)
+        => EnPuntos ? Informe.Num(v * 100, "0.0") + (conUnidad ? " puntos" : "") : Informe.Num(v, "0.000");
+
+    /// <summary>El valor de un modelo: «45,7 %» o «0,717».</summary>
+    internal string Valor(double v) => EnPuntos ? Informe.Pct(v) : Informe.Num(v, "0.000");
+}
+
+/// <summary>
+/// Carlos, 14/12/26: cómo se llaman las dos métricas de la puerta y los casos del examen. La puerta es la misma para todos los modelos que la
+/// usan (llamadas y sugerencias de productos); cambian los nombres. La PRINCIPAL decide ganar o empatar (en <see cref="MetricasPuerta.Auc"/>);
+/// la SECUNDARIA tiene su tolerancia (en <see cref="MetricasPuerta.PrecisionK"/>).
+/// </summary>
+public sealed class DescripcionExamen
+{
+    public MetricaExamen Principal { get; set; } = new("AUC", "el", false);
+    public MetricaExamen Secundaria { get; set; } = new("P@20", "la", true);
+    public string CasoSingular { get; set; } = "contacto";
+    public string CasoPlural { get; set; } = "contactos";
+
+    /// <summary>La del modelo de llamadas: AUC y P@k, contactos.</summary>
+    public static DescripcionExamen Llamadas(int k) => new() { Secundaria = new MetricaExamen($"P@{k}", "la", true) };
+}
+
 public sealed record DecisionExamen(TipoDecisionExamen Tipo, string Motivo)
 {
     public bool Promover => Tipo == TipoDecisionExamen.Gana || Tipo == TipoDecisionExamen.EmpateRefresco;
@@ -132,16 +163,26 @@ public static class PuertaExamen
     /// pisado): entonces el empate no basta, tiene que ganar.
     /// </summary>
     public static DecisionExamen Decidir(MetricasPuerta? activo, MetricasPuerta candidato, int? diasActivo, int k, OpcionesPuertaExamen op)
+        => Decidir(activo, candidato, diasActivo, op, DescripcionExamen.Llamadas(k));
+
+    /// <summary>
+    /// Carlos, 14/12/26: la misma decisión con otros nombres de métricas (sugerencias de productos: P@3 la principal y NDCG@3 la secundaria).
+    /// La principal va en <see cref="MetricasPuerta.Auc"/> y su tolerancia del empate es <see cref="OpcionesPuertaExamen.MaxBajadaAuc"/>; la
+    /// secundaria va en <see cref="MetricasPuerta.PrecisionK"/> con <see cref="OpcionesPuertaExamen.MaxBajadaPrecision"/>.
+    /// </summary>
+    public static DecisionExamen Decidir(MetricasPuerta? activo, MetricasPuerta candidato, int? diasActivo, OpcionesPuertaExamen op, DescripcionExamen nombres)
     {
+        MetricaExamen m1 = nombres.Principal;
+        MetricaExamen m2 = nombres.Secundaria;
         if (activo == null)
             return new DecisionExamen(TipoDecisionExamen.SinModeloActivo, "no hay modelo activo con el que comparar: no se promueve a ciegas");
         if (double.IsNaN(activo.Auc) || double.IsNaN(activo.PrecisionK) || double.IsNaN(candidato.Auc) || double.IsNaN(candidato.PrecisionK))
-            return new DecisionExamen(TipoDecisionExamen.SinMetricas, $"no se pueden calcular el AUC o la P@{k} de los dos modelos en el examen");
+            return new DecisionExamen(TipoDecisionExamen.SinMetricas, $"no se pueden calcular {m1.Articulo} {m1.Nombre} o {m2.Articulo} {m2.Nombre} de los dos modelos en el examen");
 
         double dAuc = candidato.Auc - activo.Auc;
         double dP = candidato.PrecisionK - activo.PrecisionK;
-        string auc = $"AUC {Signo(dAuc, "0.000")}";
-        string p = $"P@{k} {Signo(dP * 100, "0.0")} puntos";
+        string auc = m1.Diferencia(dAuc);
+        string p = m2.Diferencia(dP);
 
         if (dAuc < -EPSILON && dP < -EPSILON)
             return new DecisionExamen(TipoDecisionExamen.BajanLasDos,
@@ -150,15 +191,15 @@ public static class PuertaExamen
         bool precisionDentro = dP >= -op.MaxBajadaPrecision - EPSILON;
         if (!precisionDentro)
             return new DecisionExamen(TipoDecisionExamen.BajaPrecision,
-                $"no se promueve: la P@{k} del candidato baja {Num(-dP * 100, "0.0")} puntos y solo se tolera {Num(op.MaxBajadaPrecision * 100, "0.0")} ({auc})");
+                $"no se promueve: {m2.Articulo} {m2.Nombre} del candidato baja {m2.Magnitud(-dP)} y solo se tolera {m2.Magnitud(op.MaxBajadaPrecision, conUnidad: false)} ({auc})");
 
         if (dAuc > EPSILON)
             return new DecisionExamen(TipoDecisionExamen.Gana,
-                $"se promueve porque GANA: el candidato sube el AUC ({auc}) y la P@{k} no baja más de lo tolerado ({p})");
+                $"se promueve porque GANA: el candidato sube {m1.Articulo} {m1.Nombre} ({auc}) y {m2.Articulo} {m2.Nombre} no baja más de lo tolerado ({p})");
 
         if (Math.Abs(dAuc) <= op.MaxBajadaAuc + EPSILON)
         {
-            string empate = $"empatan ({auc}, dentro de la tolerancia de {Num(op.MaxBajadaAuc, "0.000")}; {p})";
+            string empate = $"empatan ({auc}, dentro de la tolerancia de {m1.Magnitud(op.MaxBajadaAuc)}; {p})";
             if (diasActivo == null)
                 return new DecisionExamen(TipoDecisionExamen.EmpateActivoReciente,
                     $"no se promueve: {empate} y no hay modelo propio que refrescar: el primero tiene que ganar a lo que se hace hoy");
@@ -170,7 +211,7 @@ public static class PuertaExamen
         }
 
         return new DecisionExamen(TipoDecisionExamen.BajaAuc,
-            $"no se promueve: el AUC del candidato baja {Num(-dAuc, "0.000")}, más que la tolerancia del empate ({Num(op.MaxBajadaAuc, "0.000")}; {p})");
+            $"no se promueve: {m1.Articulo} {m1.Nombre} del candidato baja {m1.Magnitud(-dAuc)}, más que la tolerancia del empate ({m1.Magnitud(op.MaxBajadaAuc)}; {p})");
     }
 
     /// <summary>
@@ -178,21 +219,28 @@ public static class PuertaExamen
     /// candidato 0,714; examen: 1.850 contactos (420 positivos) desde el 18/12/2026».
     /// </summary>
     public static string Comparacion(MetricasPuerta? activo, MetricasPuerta candidato, int k, PeriodoExamen? periodo, ConteoExamen? examen)
+        => Comparacion(activo, candidato, DescripcionExamen.Llamadas(k), periodo?.Mitad, examen);
+
+    /// <summary>Carlos, 14/12/26: la misma, con los nombres de <paramref name="nombres"/>; primero la secundaria y después la principal.</summary>
+    public static string Comparacion(MetricasPuerta? activo, MetricasPuerta candidato, DescripcionExamen nombres, DateTime? desde, ConteoExamen? examen)
     {
-        string texto = $"activo P@{k} {(activo == null ? "—" : Informe.Pct(activo.PrecisionK))} · candidato {Informe.Pct(candidato.PrecisionK)}; " +
-                       $"activo AUC {(activo == null ? "—" : Informe.Num(activo.Auc, "0.000"))} · candidato {Informe.Num(candidato.Auc, "0.000")}";
-        if (periodo != null && examen != null)
-            texto += $"; examen: {Contactos(examen)} desde el {periodo.Mitad:dd/MM/yyyy}";
+        MetricaExamen m1 = nombres.Principal;
+        MetricaExamen m2 = nombres.Secundaria;
+        string texto = $"activo {m2.Nombre} {(activo == null ? "—" : m2.Valor(activo.PrecisionK))} · candidato {m2.Valor(candidato.PrecisionK)}; " +
+                       $"activo {m1.Nombre} {(activo == null ? "—" : m1.Valor(activo.Auc))} · candidato {m1.Valor(candidato.Auc)}";
+        if (desde != null && examen != null)
+            texto += $"; examen: {Casos(examen, nombres)} desde el {desde:dd/MM/yyyy}";
         return texto;
     }
 
     /// <summary>«1.850 contactos (420 positivos)».</summary>
-    public static string Contactos(ConteoExamen c)
-        => $"{c.Contactos.ToString("N0", Es)} {(c.Contactos == 1 ? "contacto" : "contactos")} ({c.Positivos.ToString("N0", Es)} {(c.Positivos == 1 ? "positivo" : "positivos")})";
+    public static string Contactos(ConteoExamen c) => Casos(c, new DescripcionExamen());
+
+    /// <summary>Carlos, 14/12/26: «1.850 contactos (420 positivos)» o «2.400 sesiones (3.100 positivos)», según <paramref name="nombres"/>.</summary>
+    public static string Casos(ConteoExamen c, DescripcionExamen nombres)
+        => $"{c.Contactos.ToString("N0", Es)} {(c.Contactos == 1 ? nombres.CasoSingular : nombres.CasoPlural)} ({c.Positivos.ToString("N0", Es)} {(c.Positivos == 1 ? "positivo" : "positivos")})";
 
     private static string Dias(int n) => n == 1 ? "1 día" : $"{n} días";
 
-    private static string Num(double v, string formato) => Informe.Num(v, formato);
-
-    private static string Signo(double v, string formato) => (v >= 0 ? "+" : "−") + Math.Abs(v).ToString(formato, Es);
+    internal static string Signo(double v, string formato) => (v >= 0 ? "+" : "−") + Math.Abs(v).ToString(formato, Es);
 }
