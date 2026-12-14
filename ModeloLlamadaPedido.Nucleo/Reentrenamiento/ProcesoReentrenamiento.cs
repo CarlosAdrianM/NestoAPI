@@ -15,8 +15,9 @@ namespace ModeloLlamadaPedido.Reentrenamiento;
 /// <item>Dataset (una fila por contacto) y partición temporal: validación = los últimos <c>MesesValidacion</c> meses.</item>
 /// <item>Modelo nuevo entrenado con la parte de entrenamiento y comparado en la validación con el de producción (puntuado con
 /// <see cref="ModeloContactoEntrada"/>, como la API) y con las bases (informativo: ahí el actual juega en casa).</item>
-/// <item>Puerta de calidad JUSTA: solo con los contactos que el modelo actual no vio (desde <c>CorteActual</c>) y con un
-/// candidato entrenado con ese mismo corte; los dos fuera de muestra y con datos hasta la misma fecha.</item>
+/// <item>Puerta (Carlos, 14/12/26): EXAMEN ACUMULADO (<see cref="ExamenAcumulado"/>, <see cref="PuertaExamen"/>). Lo que el activo
+/// no vio, [C, H), se parte en M: el candidato de examen aprende con lo anterior a M y los dos se examinan con [M, H). Sin examen
+/// suficiente no se promueve (y el examen se acumula).</item>
 /// <item><see cref="EntrenarFinalYGuardar"/>: el modelo que se guarda se reentrena con TODO el dataset.</item>
 /// </list>
 /// </summary>
@@ -28,6 +29,7 @@ public sealed class ProcesoReentrenamiento : IResultadoReentrenamiento
     private readonly List<FilaEntrenamiento> _entrenamiento;
     private readonly List<FilaEntrenamiento> _validacion;
     private readonly Action<string> _log;
+    private readonly DateTime _hoy;
 
     public DateTime Desde { get; }
     public DateTime Hasta { get; }
@@ -51,14 +53,17 @@ public sealed class ProcesoReentrenamiento : IResultadoReentrenamiento
     public MetricasPuerta Nuevo { get; private set; } = new(double.NaN, double.NaN);
     public MetricasPuerta? Actual { get; private set; }
     public DecisionPuerta Decision { get; private set; } = new(false, "");
-    /// <summary>«P@20 62,4 % → 63,0 %, AUC 0,792 → 0,795».</summary>
-    public string Comparacion => PuertaCalidad.Comparacion(Actual, Nuevo, _op.K);
+    /// <summary>Carlos, 14/12/26: la puerta del examen acumulado.</summary>
+    public ResultadoExamen Examen { get; private set; } = new();
+    /// <summary>«activo P@20 45,7 % · candidato 46,7 %; activo AUC 0,717 · candidato 0,714; examen: …» ("" si no hubo examen).</summary>
+    public string Comparacion => Examen.Comparacion;
     public OpcionesReentrenamiento Opciones => _op;
 
     private ProcesoReentrenamiento(DatosCrudos datos, OpcionesReentrenamiento op, DateTime hoy, Action<string>? log)
     {
         _op = op;
         _log = log ?? (_ => { });
+        _hoy = hoy.Date;
         _ml = Entrenador.CrearContexto();
         (Desde, Hasta, Corte) = VentanaReentrenamiento.Calcular(hoy, op.Completo, op.Meses, op.MesesValidacion);
         _filas = ConstructorDataset.Construir(datos, Desde, Hasta, op.Completo ? null : op.Vendedor).Filas;
@@ -90,6 +95,7 @@ public sealed class ProcesoReentrenamiento : IResultadoReentrenamiento
         {
             DatosSuficientes = false;
             Decision = new DecisionPuerta(false, "no hay datos suficientes para entrenar y validar");
+            Examen = new ResultadoExamen { K = _op.K, Decision = new DecisionExamen(TipoDecisionExamen.SinMetricas, Decision.Motivo) };
             _log("No hay datos suficientes para entrenar y validar.");
             return;
         }
@@ -147,57 +153,40 @@ public sealed class ProcesoReentrenamiento : IResultadoReentrenamiento
         _log("Calibración (el motor de la API usa p ≥ 0,6 para la prioridad Máxima):");
         _log(TablaCalibracion);
 
-        // Puerta: el modelo actual se entrenó con todo lo anterior a su fecha, así que en la validación de arriba juega en
-        // casa. La comparación justa es solo con los contactos que NO vio (desde su corte), y el candidato de la puerta se
-        // entrena con ese mismo corte. Lo que se mide es si el proceso de hoy (código + datos) es al menos tan bueno como
-        // el que está en producción.
-        DateTime corteActual = _op.CorteActual ?? DateTime.MinValue;
-        CortePuerta = corteActual > Corte ? corteActual.Date : Corte;
-        if (actual == null || CortePuerta == Corte)
-        {
-            Nuevo = new(filaNuevo!.Precision.Media, filaNuevo.Auc);
-            if (filaActual != null) Actual = new(filaActual.Precision.Media, filaActual.Auc);
-            if (actual != null) _log($"El modelo actual se entrenó con contactos anteriores al {corteActual:dd/MM/yyyy}: la puerta usa la validación de arriba.");
-        }
-        else
-        {
-            PuertaConContactosNoVistos = true;
-            (List<int> iEntPuerta, List<int> iValPuerta) = ConstructorDataset.Particion(_filas, CortePuerta);
-            List<FilaEntrenamiento> entPuerta = iEntPuerta.Select(i => _filas[i]).ToList();
-            List<FilaEntrenamiento> valPuerta = iValPuerta.Select(i => _filas[i]).ToList();
-            List<bool> etiquetasPuerta = valPuerta.Select(f => f.Label).ToList();
-            if (valPuerta.Count > 0 && entPuerta.Any(f => f.Label) && entPuerta.Any(f => !f.Label))
+        // Puerta (Carlos, 14/12/26): EXAMEN ACUMULADO Y CON DATOS NUEVOS DE VERDAD. El periodo que el activo no vio, [C, H), se
+        // parte por la mitad en M; el candidato de examen aprende con lo anterior a M (ha visto [C, M), que el activo no vio) y
+        // los dos se examinan SOLO con [M, H), que ninguno ha visto. Antes el candidato se entrenaba con el MISMO corte que el
+        // activo (veían casi lo mismo: la diferencia era ruido) y se comparaba con una semana.
+        Examen = ExamenAcumulado.Ejecutar(_filas, Hasta, actual == null ? null : _op.CorteActual ?? Corte, _op, ExamenAcumulado.Contar,
+            (entrenamiento, examen) =>
             {
-                Entrenador.AsignarPesos(entPuerta, _op.Pesos);
-                ITransformer candidato = Entrenador.Entrenar(_ml, entPuerta, _op.Trainer, _op.Pesos);
-                List<float> pn = Entrenador.Probabilidades(_ml, candidato, valPuerta);
-                List<float> pa = Entrenador.Probabilidades(_ml, actual, valPuerta);
-                var filasPuerta = new List<FilaInforme>
-                {
-                    new($"Nuevo {_op.Trainer}{(_op.Pesos ? " (pesos)" : "")}", Metricas.Auc(pn, etiquetasPuerta), Metricas.PrecisionEnK(valPuerta, pn, _op.K), Metricas.Calibracion(pn, etiquetasPuerta)),
-                    new(filaActual!.Modelo, Metricas.Auc(pa, etiquetasPuerta), Metricas.PrecisionEnK(valPuerta, pa, _op.K), Metricas.Calibracion(pa, etiquetasPuerta))
-                };
-                Nuevo = new(filasPuerta[0].Precision.Media, filasPuerta[0].Auc);
-                Actual = new(filasPuerta[1].Precision.Media, filasPuerta[1].Auc);
-                TablaPuerta = $"Contactos desde el {CortePuerta:dd/MM/yyyy} (el modelo actual no los vio al entrenar): {valPuerta.Count} " +
-                              $"({valPuerta.Count(f => f.Label)} +); candidato entrenado con {entPuerta.Count} contactos anteriores.{Environment.NewLine}{Environment.NewLine}" +
-                              Informe.Tabla(filasPuerta, _op.K);
-            }
-            else
-            {
-                Nuevo = new(double.NaN, double.NaN);
-                Actual = new(double.NaN, double.NaN);
-                TablaPuerta = $"Contactos desde el {CortePuerta:dd/MM/yyyy} (el modelo actual no los vio al entrenar): {valPuerta.Count}; no hay datos para comparar.";
-            }
-            _log("Puerta de calidad, solo con contactos que el modelo actual no vio:");
-            _log(TablaPuerta);
-        }
-
-        DecisionPuerta decision = PuertaCalidad.Decidir(HayModeloActual ? Actual : null, Nuevo, _op.K, _op.MaxBajadaPrecision, _op.MaxBajadaAuc);
-        if (PuertaConContactosNoVistos)
-            decision = decision with { Motivo = $"{decision.Motivo} (con los contactos desde el {CortePuerta:dd/MM/yyyy}, que el modelo actual no vio)" };
-        Decision = decision;
+                Entrenador.AsignarPesos(entrenamiento, _op.Pesos);
+                ITransformer candidato = Entrenador.Entrenar(_ml, entrenamiento, _op.Trainer, _op.Pesos);
+                return Entrenador.Probabilidades(_ml, candidato, examen);
+            },
+            actual == null ? null : examen => Entrenador.Probabilidades(_ml, actual, examen),
+            DiasActivo(_op.FechaActivo, _hoy), $"Candidato {_op.Trainer}{(_op.Pesos ? " (pesos)" : "")}", filaActual?.Modelo ?? "Activo", _log);
+        AplicarExamen(filaNuevo, filaActual);
         _log($"Evaluación terminada en {reloj.Elapsed.TotalSeconds:0.0} s.");
+    }
+
+    /// <summary>Días del activo el día del reentrenamiento (null si no se sabe cuándo se promovió).</summary>
+    internal static int? DiasActivo(DateTime? fechaActivo, DateTime hoy)
+        => fechaActivo == null ? null : Math.Max(0, (hoy.Date - fechaActivo.Value.Date).Days);
+
+    /// <summary>
+    /// Las propiedades de siempre (las usa la consola) a partir del examen. Sin examen, <see cref="Nuevo"/> y <see cref="Actual"/> son
+    /// las de la validación de siempre (informativas: no deciden nada).
+    /// </summary>
+    private void AplicarExamen(FilaInforme? filaNuevo, FilaInforme? filaActual)
+    {
+        Nuevo = Examen.Decision.HuboExamen || filaNuevo == null ? Examen.Candidato : new MetricasPuerta(filaNuevo.Precision.Media, filaNuevo.Auc);
+        Actual = Examen.Decision.HuboExamen ? Examen.Activo
+            : filaActual == null ? null : new MetricasPuerta(filaActual.Precision.Media, filaActual.Auc);
+        PuertaConContactosNoVistos = Examen.Decision.HuboExamen;
+        CortePuerta = Examen.Periodo?.Mitad ?? Corte;
+        TablaPuerta = Examen.Tabla;
+        Decision = new DecisionPuerta(Examen.Decision.Promover, Examen.MotivoCompleto);
     }
 
     /// <summary>
@@ -219,6 +208,16 @@ public sealed class ProcesoReentrenamiento : IResultadoReentrenamiento
         return prueba;
     }
 
+    /// <summary>La regla de la puerta en el README (la misma para el general y el de subgrupo).</summary>
+    internal static string ReglaPuertaTexto(OpcionesReentrenamiento op)
+        => $"- Regla: lo que el modelo activo no vio (desde su corte C hasta el fin de la ventana H) se parte por la mitad en M. El candidato de " +
+           $"examen aprende con lo anterior a M y los dos se examinan SOLO con [M, H), que ninguno ha visto. Hace falta un examen suficiente: " +
+           $"{op.MinDiasExamen} días en cada mitad, {op.MinContactosExamen} contactos y {op.MinPositivosExamen} positivos en el examen; si no, " +
+           $"no se promueve y el examen se acumula semana a semana. Con examen, se promueve si GANA (AUC mayor y la P@{op.K} no baja más de " +
+           $"{Informe.Num(op.MaxBajadaPrecision * 100, "0.0")} puntos) o si EMPATA (AUC dentro de ±{Informe.Num(op.MaxBajadaAuc, "0.000")} y la P@{op.K} " +
+           $"dentro de su tolerancia) y el activo tiene más de {op.DiasRefresco} días. Nunca si bajan las dos métricas a la vez. El modelo que se " +
+           "guarda al promover es el entrenado con TODO el dataset.";
+
     /// <param name="rutaModelo">Zip guardado (null si no se guardó).</param>
     /// <param name="resultado">Lo que se hizo con la decisión («pasa», «no pasa», «pasa (simulación…)»); null si no se aplicó la puerta.</param>
     /// <param name="comoReentrenar">Sección final con cómo lanzarlo (cada llamante pone la suya).</param>
@@ -236,13 +235,10 @@ public sealed class ProcesoReentrenamiento : IResultadoReentrenamiento
         sb.AppendLine();
         if (resultado != null)
         {
-            sb.AppendLine("## Puerta de calidad");
+            sb.AppendLine("## Puerta de calidad (examen acumulado, 14/12/26)");
             sb.AppendLine();
             sb.AppendLine($"- Resultado: **{resultado}** — {Decision.Motivo}.");
-            sb.AppendLine($"- Regla: la P@{_op.K} media no puede bajar más de {Informe.Num(_op.MaxBajadaPrecision * 100, "0.0")} puntos y el AUC " +
-                          (_op.MaxBajadaAuc <= 0 ? "no puede bajar." : $"no puede bajar más de {Informe.Num(_op.MaxBajadaAuc, "0.000")}."));
-            sb.AppendLine("- Se compara solo con los contactos que el modelo actual no vio al entrenar (desde la fecha del modelo " +
-                          "menos 8 días), con un candidato entrenado con ese mismo corte. Si el actual es anterior a la validación, se usa la validación.");
+            sb.AppendLine(ReglaPuertaTexto(_op));
             sb.AppendLine();
             if (TablaPuerta.Length > 0)
             {

@@ -33,7 +33,32 @@ public sealed class OpcionesReentrenamiento
     public DateTime? CorteActual { get; set; }
     /// <summary>Fracción: 0,01 = 1 punto de precision@k.</summary>
     public double MaxBajadaPrecision { get; set; } = PuertaCalidad.MAX_BAJADA_PRECISION_POR_DEFECTO;
+    /// <summary>Carlos, 14/12/26: desde el examen acumulado es la tolerancia del EMPATE en AUC (|ΔAUC| ≤ esto).</summary>
     public double MaxBajadaAuc { get; set; } = PuertaCalidad.MAX_BAJADA_AUC_POR_DEFECTO;
+    /// <summary>Examen acumulado (14/12/26): días mínimos de cada mitad del periodo que el activo no vio.</summary>
+    public int MinDiasExamen { get; set; } = PuertaExamen.MIN_DIAS_POR_DEFECTO;
+    /// <summary>Examen acumulado: positivos mínimos en el examen.</summary>
+    public int MinPositivosExamen { get; set; } = PuertaExamen.MIN_POSITIVOS_POR_DEFECTO;
+    /// <summary>Examen acumulado: contactos mínimos en el examen.</summary>
+    public int MinContactosExamen { get; set; } = PuertaExamen.MIN_CONTACTOS_POR_DEFECTO;
+    /// <summary>Examen acumulado: con empate, se refresca si el activo tiene más de estos días.</summary>
+    public int DiasRefresco { get; set; } = PuertaExamen.DIAS_REFRESCO_POR_DEFECTO;
+    /// <summary>
+    /// Cuándo se promovió el modelo activo (para el refresco con empate). Null = no hay modelo propio que refrescar (el primero por
+    /// subgrupo frente al general con el subgrupo pisado, o la consola sin metadatos): con empate no se promueve.
+    /// </summary>
+    public DateTime? FechaActivo { get; set; }
+
+    /// <summary>Los umbrales de <see cref="PuertaExamen"/>.</summary>
+    public OpcionesPuertaExamen Puerta() => new()
+    {
+        MinDias = MinDiasExamen,
+        MinPositivos = MinPositivosExamen,
+        MinContactos = MinContactosExamen,
+        MaxBajadaPrecision = MaxBajadaPrecision,
+        MaxBajadaAuc = MaxBajadaAuc,
+        DiasRefresco = DiasRefresco
+    };
 
     public string Alcance => Completo ? "COMPLETO (todos los vendedores)" : $"MUESTRA {Vendedor}, {Meses} meses";
 }

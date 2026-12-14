@@ -15,8 +15,8 @@ namespace ModeloLlamadaPedido.Reentrenamiento;
 /// <item>Dataset por contacto y subgrupo (<see cref="ConstructorDatasetSubgrupo"/>); validación = los últimos <c>MesesValidacion</c> meses.</item>
 /// <item>Con qué se compara («actual»): el modelo por subgrupo de producción si existe; si no, LO QUE SE HACE HOY, el modelo
 /// general con el subgrupo pisando GrupoSubgrupoMasVendido. Así el primero solo entra si gana a eso.</item>
-/// <item>Puerta justa: solo con los contactos que el actual no vio (desde <c>CorteActual</c>) y un candidato entrenado con
-/// ese corte. P@20 por vendedor, mes y subgrupo (la lista que ve el vendedor al elegir un subgrupo).</item>
+/// <item>Puerta (Carlos, 14/12/26): el examen acumulado del general (<see cref="ExamenAcumulado"/>). P@20 por vendedor, mes y
+/// subgrupo (la lista que ve el vendedor al elegir un subgrupo).</item>
 /// <item>Informativas: el «interino» de la issue, P(pedido) × (pedidos con el subgrupo en 12 m + 0,5) / (pedidos 12 m + 1), y
 /// «pedidos con el subgrupo en 12 m».</item>
 /// </list>
@@ -29,6 +29,7 @@ public sealed class ProcesoReentrenamientoSubgrupo : IResultadoReentrenamiento
     private readonly List<FilaEntrenamientoSubgrupo> _entrenamiento;
     private readonly List<FilaEntrenamientoSubgrupo> _validacion;
     private readonly Action<string> _log;
+    private readonly DateTime _hoy;
 
     public DateTime Desde { get; }
     public DateTime Hasta { get; }
@@ -49,13 +50,17 @@ public sealed class ProcesoReentrenamientoSubgrupo : IResultadoReentrenamiento
     public MetricasPuerta Nuevo { get; private set; } = new(double.NaN, double.NaN);
     public MetricasPuerta? Actual { get; private set; }
     public DecisionPuerta Decision { get; private set; } = new(false, "");
-    public string Comparacion => PuertaCalidad.Comparacion(Actual, Nuevo, _op.K);
+    /// <summary>Carlos, 14/12/26: la puerta del examen acumulado.</summary>
+    public ResultadoExamen Examen { get; private set; } = new();
+    /// <summary>«activo P@20 … · candidato …; activo AUC … · candidato …; examen: …» ("" si no hubo examen).</summary>
+    public string Comparacion => Examen.Comparacion;
     public OpcionesReentrenamiento Opciones => _op;
 
     private ProcesoReentrenamientoSubgrupo(DatosCrudos datos, OpcionesReentrenamiento op, DateTime hoy, Action<string>? log)
     {
         _op = op;
         _log = log ?? (_ => { });
+        _hoy = hoy.Date;
         _ml = Entrenador.CrearContexto();
         (Desde, Hasta, Corte) = VentanaReentrenamiento.Calcular(hoy, op.Completo, op.Meses, op.MesesValidacion);
         _filas = ConstructorDatasetSubgrupo.Construir(datos, Desde, Hasta, op.Completo ? null : op.Vendedor);
@@ -92,6 +97,7 @@ public sealed class ProcesoReentrenamientoSubgrupo : IResultadoReentrenamiento
         {
             DatosSuficientes = false;
             Decision = new DecisionPuerta(false, "no hay datos suficientes para entrenar y validar el modelo por subgrupo");
+            Examen = new ResultadoExamen { K = _op.K, Decision = new DecisionExamen(TipoDecisionExamen.SinMetricas, Decision.Motivo) };
             _log("No hay datos suficientes para entrenar y validar el modelo por subgrupo.");
             return;
         }
@@ -142,48 +148,29 @@ public sealed class ProcesoReentrenamientoSubgrupo : IResultadoReentrenamiento
         _log($"Validación por subgrupo ({Corte:dd/MM/yyyy} – {Hasta.AddDays(-1):dd/MM/yyyy}), precision@{_op.K} por vendedor, mes y subgrupo:");
         _log(Tabla);
 
-        DateTime corteActual = _op.CorteActual ?? DateTime.MinValue;
-        CortePuerta = corteActual > Corte ? corteActual.Date : Corte;
-        if (puntuarActual == null || CortePuerta == Corte)
-        {
-            Nuevo = new(filaNuevo.Precision.Media, filaNuevo.Auc);
-            if (filaActual != null) Actual = new(filaActual.Precision.Media, filaActual.Auc);
-        }
-        else
-        {
-            PuertaConContactosNoVistos = true;
-            (List<int> iEnt, List<int> iVal) = ConstructorDataset.Particion(_filas, CortePuerta);
-            List<FilaEntrenamientoSubgrupo> entPuerta = iEnt.Select(i => _filas[i]).ToList();
-            List<FilaEntrenamientoSubgrupo> valPuerta = iVal.Select(i => _filas[i]).ToList();
-            if (valPuerta.Count > 0 && Entrenable(entPuerta))
+        // Puerta (Carlos, 14/12/26): el mismo examen acumulado que el general. Con modelo por subgrupo, contra él y con su corte; sin él,
+        // contra lo que se hace hoy (el general con el subgrupo pisado) y con el corte del general; entonces no hay modelo propio que
+        // «refrescar» (FechaActivo null) y el primero tiene que GANAR, no le basta empatar.
+        Examen = ExamenAcumulado.Ejecutar(_filas, Hasta, puntuarActual == null ? null : _op.CorteActual ?? Corte, _op, ExamenAcumulado.Contar,
+            (entrenamiento, examen) =>
             {
-                EntrenadorSubgrupo.AsignarPesos(entPuerta, _op.Pesos);
-                ITransformer candidato = EntrenadorSubgrupo.Entrenar(_ml, entPuerta, _op.Trainer, _op.Pesos);
-                var filasPuerta = new List<FilaInforme>
-                {
-                    Fila(NombreNuevo, valPuerta, EntrenadorSubgrupo.Probabilidades(_ml, candidato, valPuerta)),
-                    Fila(filaActual!.Modelo, valPuerta, puntuarActual(valPuerta))
-                };
-                Nuevo = new(filasPuerta[0].Precision.Media, filasPuerta[0].Auc);
-                Actual = new(filasPuerta[1].Precision.Media, filasPuerta[1].Auc);
-                TablaPuerta = $"Contactos desde el {CortePuerta:dd/MM/yyyy} (el actual no los vio al entrenar): {valPuerta.Count} filas " +
-                              $"({valPuerta.Count(f => f.Label)} +); candidato entrenado con {entPuerta.Count} filas anteriores.{Environment.NewLine}{Environment.NewLine}" +
-                              Informe.Tabla(filasPuerta, _op.K);
-            }
-            else
-            {
-                Nuevo = new(double.NaN, double.NaN);
-                Actual = new(double.NaN, double.NaN);
-                TablaPuerta = $"Contactos desde el {CortePuerta:dd/MM/yyyy} (el actual no los vio al entrenar): {valPuerta.Count} filas; no hay datos para comparar.";
-            }
-            _log("Puerta del modelo por subgrupo, solo con contactos que el actual no vio:");
-            _log(TablaPuerta);
-        }
-
-        DecisionPuerta decision = PuertaCalidad.Decidir(HayModeloActual ? Actual : null, Nuevo, _op.K, _op.MaxBajadaPrecision, _op.MaxBajadaAuc);
+                EntrenadorSubgrupo.AsignarPesos(entrenamiento, _op.Pesos);
+                ITransformer candidato = EntrenadorSubgrupo.Entrenar(_ml, entrenamiento, _op.Trainer, _op.Pesos);
+                return EntrenadorSubgrupo.Probabilidades(_ml, candidato, examen);
+            },
+            puntuarActual == null ? null : examen => puntuarActual(examen),
+            ProcesoReentrenamiento.DiasActivo(_op.FechaActivo, _hoy), NombreNuevo.Replace("Nuevo", "Candidato"), filaActual?.Modelo ?? "Activo", _log);
+        // Sin examen, las de la validación de siempre (informativas: no deciden nada).
+        Nuevo = Examen.Decision.HuboExamen ? Examen.Candidato : new MetricasPuerta(filaNuevo.Precision.Media, filaNuevo.Auc);
+        Actual = Examen.Decision.HuboExamen ? Examen.Activo
+            : filaActual == null ? null : new MetricasPuerta(filaActual.Precision.Media, filaActual.Auc);
+        PuertaConContactosNoVistos = Examen.Decision.HuboExamen;
+        CortePuerta = Examen.Periodo?.Mitad ?? Corte;
+        TablaPuerta = Examen.Tabla;
+        string motivo = Examen.MotivoCompleto;
         if (HayModeloActual)
-            decision = decision with { Motivo = $"{decision.Motivo} (contra el {Comparado}{(PuertaConContactosNoVistos ? $", con los contactos desde el {CortePuerta:dd/MM/yyyy}, que no vio" : "")})" };
-        Decision = decision;
+            motivo = $"{motivo} (contra el {Comparado})";
+        Decision = new DecisionPuerta(Examen.Decision.Promover, motivo);
         _log($"Evaluación por subgrupo terminada en {reloj.Elapsed.TotalSeconds:0.0} s.");
     }
 
@@ -221,12 +208,12 @@ public sealed class ProcesoReentrenamientoSubgrupo : IResultadoReentrenamiento
         sb.AppendLine();
         if (resultado != null)
         {
-            sb.AppendLine("## Puerta de calidad");
+            sb.AppendLine("## Puerta de calidad (examen acumulado, 14/12/26)");
             sb.AppendLine();
             sb.AppendLine($"- Resultado: **{resultado}** — {Decision.Motivo}.");
-            sb.AppendLine($"- Regla: la P@{_op.K} media (por vendedor, mes y subgrupo) no puede bajar más de {Informe.Num(_op.MaxBajadaPrecision * 100, "0.0")} puntos y el AUC " +
-                          (_op.MaxBajadaAuc <= 0 ? "no puede bajar." : $"no puede bajar más de {Informe.Num(_op.MaxBajadaAuc, "0.000")}."));
-            sb.AppendLine("- Mientras no haya modelo por subgrupo, se compara con lo que se hace hoy (modelo general con el subgrupo pisado).");
+            sb.AppendLine(ProcesoReentrenamiento.ReglaPuertaTexto(_op) + $" La P@{_op.K} es por vendedor, mes y subgrupo.");
+            sb.AppendLine("- Mientras no haya modelo por subgrupo, se compara con lo que se hace hoy (modelo general con el subgrupo pisado) y con el corte " +
+                          "del general; entonces empatar no basta: el primero tiene que ganar.");
             sb.AppendLine();
             if (TablaPuerta.Length > 0)
             {

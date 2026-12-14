@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="ModeloLlamadaPedido.Tests" />
+    <InternalsVisibleTo Include="NestoAPI.Tests" />
   </ItemGroup>
 
 </Project>

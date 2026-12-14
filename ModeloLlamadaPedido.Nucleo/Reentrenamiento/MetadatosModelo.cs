@@ -63,4 +63,6 @@ public interface IResultadoReentrenamiento
     MetricasPuerta? Actual { get; }
     MetricasPuerta Nuevo { get; }
     DecisionPuerta Decision { get; }
+    /// <summary>Carlos, 14/12/26: la puerta del examen acumulado (periodo, conteos, métricas y decisión).</summary>
+    ResultadoExamen Examen { get; }
 }
