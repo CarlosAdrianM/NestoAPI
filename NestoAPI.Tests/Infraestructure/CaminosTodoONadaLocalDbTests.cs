@@ -39,7 +39,7 @@ namespace NestoAPI.Tests.Infraestructure
 
         /// <summary>Las tablas del EDMX que tocan los caminos migrados (nombre del EntitySet del SSDL).</summary>
         internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
-            "DiariosProducto", "ContadoresGlobales" };
+            "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -109,6 +109,8 @@ namespace NestoAPI.Tests.Infraestructure
         {
             yield return "CREATE TABLE dbo.Almacenes (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, ControlUbicaciones bit NOT NULL)";
             yield return "CREATE TABLE dbo.FallosProvocados (Que nvarchar(100) NOT NULL)";
+            // NestoAPI#849: el pedido guardado en el enlace, fuera del EDMX (Scripts/Issue849_PagosTPV_Pedido.sql)
+            yield return "ALTER TABLE dbo.PagosTPV ADD EmpresaPedido nvarchar(2) NULL, Pedido int NULL";
             yield return @"CREATE TRIGGER dbo.trgPruebaModificaciones ON dbo.Modificaciones AFTER INSERT AS
 IF EXISTS (SELECT 1 FROM dbo.FallosProvocados WHERE Que = 'Modificaciones') RAISERROR('Fallo provocado al apuntar el rastro', 16, 1)";
             // «Clientes»: el UPDATE falla. «Clientes revierte»: el UPDATE no falla pero lo deja como estaba (para la postcondición).
@@ -240,6 +242,16 @@ RETURN 1";
 
         [TestMethod]
         public void PromesaRiesgo_TransaccionAmbienteCompletada_SeProgramaUnaVez() => Escenario(nameof(PromesaRiesgo_TransaccionAmbienteCompletada_SeProgramaUnaVez));
+
+        // Carlos 14/12/26: el enlace PENDIENTE sigue a las líneas (TrasladoPrepagos.SiQuedaSinLineas) y su cobro posterior va al destino
+        [TestMethod]
+        public void EnlacePendiente_OrigenVacio_PasaAlDestinoConRastro_YSuCobroVaAlDestino() => Escenario(nameof(EnlacePendiente_OrigenVacio_PasaAlDestinoConRastro_YSuCobroVaAlDestino));
+
+        [TestMethod]
+        public void EnlacePendiente_OrigenConLineasVivas_SeQueda() => Escenario(nameof(EnlacePendiente_OrigenConLineasVivas_SeQueda));
+
+        [TestMethod]
+        public void EnlacePendiente_TransaccionDeshecha_NoSeMueveNada() => Escenario(nameof(EnlacePendiente_TransaccionDeshecha_NoSeMueveNada));
 
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
@@ -973,5 +985,78 @@ RETURN 1";
             }
             UnoProgramadoDelDiario();
         });
+
+        // ---- Carlos 14/12/26: el enlace pendiente sigue a las líneas ----
+
+        private const int ORIGEN = 926042;
+        private const int DESTINO = 926037;
+
+        private void PedidosDelEnlace(bool origenConLineaViva)
+        {
+            Sql("INSERT INTO dbo.CabPedidoVta (Empresa, [Número], [Nº Cliente], Contacto) VALUES (@p0, @p1, @p2, '0'), (@p0, @p3, @p2, '0')",
+                EMPRESA, ORIGEN, CLIENTE, DESTINO);
+            Sql("SET IDENTITY_INSERT dbo.LinPedidoVta ON; " +
+                "INSERT INTO dbo.LinPedidoVta (Empresa, [Número], [Nº Orden], Estado, Total) VALUES (@p0, @p1, 1, -1, 200), (@p0, @p2, 2, @p3, 50); " +
+                "SET IDENTITY_INSERT dbo.LinPedidoVta OFF;", EMPRESA, DESTINO, ORIGEN, origenConLineaViva ? -1 : 4);
+            // Uno pendiente (sigue a las líneas) y uno cobrado (no: va por su prepago o por el extracto)
+            Sql("INSERT INTO dbo.PagosTPV (NumeroOrden, Tipo, Empresa, Cliente, Importe, Estado, FechaCreacion, Descripcion, EmpresaPedido, Pedido) VALUES " +
+                "('A1B2C3D4E5F6', 'TPVVirtual', @p0, @p1, 95.59, 'Pendiente', GETDATE(), 'PAGO PEDIDO 926042', @p0, @p2), " +
+                "('B1B2C3D4E5F6', 'TPVVirtual', @p0, @p1, 10, 'Autorizado', GETDATE(), 'PAGO PEDIDO 926042', @p0, @p2)", EMPRESA, CLIENTE, ORIGEN);
+        }
+
+        private int PedidoDelEnlace(string orden) => Contar("SELECT Pedido FROM dbo.PagosTPV WHERE NumeroOrden = @p0", orden);
+
+        private async Task EnlacePendiente_OrigenVacio_PasaAlDestinoConRastro_YSuCobroVaAlDestino()
+        {
+            PedidosDelEnlace(origenConLineaViva: false); // la del origen está facturada: no cuenta como viva
+            using (NVEntities db = Contexto())
+            {
+                using (System.Data.Entity.DbContextTransaction tx = db.Database.BeginTransaction())
+                {
+                    _ = TrasladoPrepagos.SiQuedaSinLineas(db, EMPRESA, ORIGEN, DESTINO, "prueba", TrasladoPrepagos.MOTIVO_AGRUPAR);
+                    tx.Commit();
+                }
+                Assert.AreEqual(DESTINO, PedidoDelEnlace("A1B2C3D4E5F6"), "el pendiente sigue a las líneas");
+                Assert.AreEqual(ORIGEN, PedidoDelEnlace("B1B2C3D4E5F6"), "el cobrado no se mueve");
+                Assert.AreEqual("PAGO PEDIDO 926042", ((string)Valor("SELECT Descripcion FROM dbo.PagosTPV WHERE NumeroOrden = 'A1B2C3D4E5F6'"))?.Trim(), "la descripción no se toca");
+                Assert.AreEqual(1, Rastros("PagosTPV"));
+                StringAssert.Contains((string)Valor("SELECT Anterior FROM dbo.Modificaciones WHERE Tabla = 'PagosTPV'"), "A1B2C3D4E5F6");
+
+                // El cliente paga después: el cobro (#849) lee el pedido guardado, que ya es el destino, y va a su prepago
+                int id = Contar("SELECT Id FROM dbo.PagosTPV WHERE NumeroOrden = 'A1B2C3D4E5F6'");
+                var pago = new PagoTPV { Id = id, Tipo = "TPVVirtual", Empresa = EMPRESA, Cliente = CLIENTE, Importe = 95.59m, NumeroOrden = "A1B2C3D4E5F6", PagosTPV_Efectos = new List<PagoTPV_Efecto>() };
+                NestoAPI.Infraestructure.Pagos.DatosPedidoCobroEnlace datos = await NestoAPI.Infraestructure.Pagos.LectorPedidoCobroEnlace.Leer(pago, db).ConfigureAwait(false);
+                NestoAPI.Infraestructure.Pagos.DecisionCobroEnlace decision = NestoAPI.Infraestructure.Pagos.ReglaCobroEnlaceAlPrepago.Decidir(pago, datos);
+                Assert.AreEqual(DESTINO, datos.Pedido);
+                Assert.IsTrue(decision.AlPrepago, decision.Motivo);
+                Assert.AreEqual(DESTINO, decision.Pedido);
+            }
+        }
+
+        private void EnlacePendiente_OrigenConLineasVivas_SeQueda()
+        {
+            PedidosDelEnlace(origenConLineaViva: true);
+            using (NVEntities db = Contexto())
+            using (System.Data.Entity.DbContextTransaction tx = db.Database.BeginTransaction())
+            {
+                _ = TrasladoPrepagos.SiQuedaSinLineas(db, EMPRESA, ORIGEN, DESTINO, "prueba", TrasladoPrepagos.MOTIVO_UNIR);
+                tx.Commit();
+            }
+            Assert.AreEqual(ORIGEN, PedidoDelEnlace("A1B2C3D4E5F6"));
+            Assert.AreEqual(0, Rastros("PagosTPV"));
+        }
+
+        private void EnlacePendiente_TransaccionDeshecha_NoSeMueveNada()
+        {
+            PedidosDelEnlace(origenConLineaViva: false);
+            using (NVEntities db = Contexto())
+            using (System.Data.Entity.DbContextTransaction tx = db.Database.BeginTransaction())
+            {
+                _ = TrasladoPrepagos.SiQuedaSinLineas(db, EMPRESA, ORIGEN, DESTINO, "prueba", TrasladoPrepagos.MOTIVO_UNIR);
+                tx.Rollback();
+            }
+            Assert.AreEqual(ORIGEN, PedidoDelEnlace("A1B2C3D4E5F6"), "va en la transacción de quien llama");
+            Assert.AreEqual(0, Rastros("PagosTPV"));
+        }
     }
 }

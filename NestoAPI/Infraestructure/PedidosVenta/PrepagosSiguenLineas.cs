@@ -91,11 +91,69 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         });
     }
 
+    /// <summary>Carlos 14/12/26: un enlace de pago PENDIENTE con el pedido guardado (PagosTPV.EmpresaPedido/Pedido, #849, fuera del EDMX).</summary>
+    public class EnlacePendientePedido
+    {
+        public int Id { get; set; }
+        public string Empresa { get; set; }
+        public int Pedido { get; set; }
+        public decimal Importe { get; set; }
+        public string NumeroOrden { get; set; }
+        public string Tipo { get; set; }
+        public string Estado { get; set; }
+        public string Descripcion { get; set; }
+    }
+
+    /// <summary>
+    /// Carlos 14/12/26 (cobro de un enlace en un pedido vacío; caso 926042): EL ENLACE PENDIENTE SIGUE A LAS LÍNEAS, igual que el prepago
+    /// (<see cref="ReglaPrepagosSiguenLineas"/>). Cuando una operación deja el pedido de ORIGEN sin ninguna línea viva, sus enlaces de pago
+    /// (TPV virtual) en estado «Pendiente» con el pedido guardado pasan al pedido de DESTINO: si el cliente los paga después, el cobro va al
+    /// pedido donde están las líneas (al prepago de ese pedido, #849) y no a una cabecera muerta. La Descripcion del enlace NO se toca (es el
+    /// concepto que ve el cliente y el que acaba en su extracto). Los enlaces sin el pedido guardado (anteriores a #849, solo con el número en
+    /// el concepto) no se pueden mover sin tocar la descripción: se quedan, y la regla de borrar impide borrar esa cabecera. PURA.
+    /// </summary>
+    public static class ReglaEnlacesSiguenLineas
+    {
+        public const string TABLA_RASTRO = "PagosTPV";
+
+        public static bool EsPendiente(EnlacePendientePedido enlace) =>
+            enlace != null
+            && string.Equals(enlace.Estado?.Trim(), Constantes.EstadosPagoTPV.PENDIENTE, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(enlace.Tipo?.Trim(), Constantes.TiposPagoTPV.TPV_VIRTUAL, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Los enlaces que hay que pasar al destino: ninguno si el origen conserva líneas vivas o es el mismo pedido; si no, los pendientes.</summary>
+        public static List<EnlacePendientePedido> QueMover(int lineasVivasOrigen, IEnumerable<EnlacePendientePedido> enlacesOrigen, int pedidoOrigen, int pedidoDestino)
+        {
+            if (lineasVivasOrigen > 0 || pedidoOrigen == pedidoDestino || pedidoDestino <= 0)
+            {
+                return new List<EnlacePendientePedido>();
+            }
+            return (enlacesOrigen ?? Enumerable.Empty<EnlacePendientePedido>()).Where(EsPendiente).ToList();
+        }
+
+        /// <summary>El «Anterior» del rastro en Modificaciones (Tabla «PagosTPV»): el enlace tal como estaba.</summary>
+        public static string RastroAnterior(EnlacePendientePedido enlace) => JsonConvert.SerializeObject(new
+        {
+            Proceso = "El enlace pendiente sigue a las líneas (Carlos 14/12/26)",
+            enlace.Id,
+            Orden = enlace.NumeroOrden?.Trim(),
+            Empresa = enlace.Empresa?.Trim(),
+            enlace.Pedido,
+            enlace.Importe,
+            Descripcion = enlace.Descripcion?.Trim()
+        });
+
+        /// <summary>El «Nuevo» del rastro: a qué pedido va y por qué.</summary>
+        public static string RastroNuevo(int pedidoDestino, string motivo) => ReglaPrepagosSiguenLineas.RastroNuevo(pedidoDestino, motivo);
+    }
+
     /// <summary>
     /// Medida 1: mueve en la BD los prepagos de un pedido que se ha quedado sin líneas vivas al pedido al que se fueron, con el MISMO
     /// contexto de quien llama (dentro de su transacción: un TransactionScope como UnirPedidos o el DbContextTransaction del motor de
     /// agrupación) y con rastro en Modificaciones. Mover = cambiar <c>Prepagos.Pedido</c>; el concepto NO se toca (la idempotencia de
     /// los cobros busca por él). Misma empresa siempre: el traspaso a la empresa espejo no pasa por aquí.
+    /// <para>Carlos 14/12/26: también los enlaces de pago PENDIENTES con el pedido guardado (<see cref="ReglaEnlacesSiguenLineas"/>), con su
+    /// rastro (Tabla «PagosTPV»), en la misma transacción. Todos los que llaman (unir y agrupar) lo heredan.</para>
     /// </summary>
     public static class TrasladoPrepagos
     {
@@ -111,6 +169,17 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         internal const string SQL_RASTRO =
             "INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@tabla, @anterior, @nuevo, @usuario)";
+
+        /// <summary>Carlos 14/12/26: los enlaces pendientes con el pedido guardado (columnas de #849, fuera del EDMX).</summary>
+        internal const string SQL_ENLACES_PENDIENTES =
+            "SELECT Id, RTRIM(EmpresaPedido) AS Empresa, Pedido, Importe, NumeroOrden, Tipo, Estado, Descripcion FROM dbo.PagosTPV " +
+            "WHERE EmpresaPedido = @empresa AND Pedido = @pedido AND Estado = '" + Constantes.EstadosPagoTPV.PENDIENTE + "' AND Tipo = '" +
+            Constantes.TiposPagoTPV.TPV_VIRTUAL + "'";
+
+        /// <summary>Solo el pedido: ni la empresa, ni la descripción, ni el estado (si ya no está pendiente, no se mueve).</summary>
+        internal const string SQL_MOVER_ENLACE =
+            "UPDATE dbo.PagosTPV SET Pedido = @destino WHERE Id = @id AND EmpresaPedido = @empresa AND Pedido = @origen AND Estado = '" +
+            Constantes.EstadosPagoTPV.PENDIENTE + "'";
 
         public const string MOTIVO_UNIR = "Unir pedidos";
         public const string MOTIVO_AGRUPAR = "Agrupación de albaranes (P.O. o fin de mes)";
@@ -130,7 +199,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     new SqlParameter("@empresa", empresa),
                     new SqlParameter("@pedido", origen))
                 .ToList();
-            if (!prepagos.Any())
+            // Carlos 14/12/26: también los enlaces de pago pendientes del pedido (sin las columnas de #849, ninguno)
+            List<EnlacePendientePedido> enlaces = Pagos.ColumnaPedidoPagosTPV.Existe(db)
+                ? db.Database.SqlQuery<EnlacePendientePedido>(SQL_ENLACES_PENDIENTES,
+                        new SqlParameter("@empresa", empresa),
+                        new SqlParameter("@pedido", origen))
+                    .ToList()
+                : new List<EnlacePendientePedido>();
+            if (!prepagos.Any() && !enlaces.Any())
             {
                 return prepagos; // lo normal: nada que leer más
             }
@@ -138,8 +214,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     new SqlParameter("@empresa", empresa),
                     new SqlParameter("@pedido", origen))
                 .FirstOrDefault();
-            List<PrepagoPendientePedido> mover = ReglaPrepagosSiguenLineas.QueMover(lineasVivas, prepagos, origen, destino);
             string usuarioRastro = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
+            MoverEnlaces(db, empresa, origen, destino, ReglaEnlacesSiguenLineas.QueMover(lineasVivas, enlaces, origen, destino), usuarioRastro, motivo);
+            List<PrepagoPendientePedido> mover = ReglaPrepagosSiguenLineas.QueMover(lineasVivas, prepagos, origen, destino);
             var movidos = new List<PrepagoPendientePedido>();
             foreach (PrepagoPendientePedido prepago in mover)
             {
@@ -158,6 +235,35 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     new SqlParameter("@nuevo", ReglaPrepagosSiguenLineas.RastroNuevo(destino, motivo)),
                     new SqlParameter("@usuario", usuarioRastro));
                 movidos.Add(prepago);
+            }
+            return movidos;
+        }
+
+        /// <summary>
+        /// Carlos 14/12/26: pasa al destino los enlaces pendientes que ha decidido <see cref="ReglaEnlacesSiguenLineas"/>, con rastro en
+        /// Modificaciones (Tabla «PagosTPV»), en la misma transacción que quien llama. Devuelve los movidos. Lanza si falla la BD.
+        /// </summary>
+        internal static List<EnlacePendientePedido> MoverEnlaces(NVEntities db, string empresa, int origen, int destino,
+            IEnumerable<EnlacePendientePedido> mover, string usuarioRastro, string motivo)
+        {
+            var movidos = new List<EnlacePendientePedido>();
+            foreach (EnlacePendientePedido enlace in mover ?? Enumerable.Empty<EnlacePendientePedido>())
+            {
+                int filas = db.Database.ExecuteSqlCommand(SQL_MOVER_ENLACE,
+                    new SqlParameter("@destino", destino),
+                    new SqlParameter("@id", enlace.Id),
+                    new SqlParameter("@empresa", empresa),
+                    new SqlParameter("@origen", origen));
+                if (filas == 0)
+                {
+                    continue; // lo han pagado o anulado a la vez: ya no es pendiente
+                }
+                _ = db.Database.ExecuteSqlCommand(SQL_RASTRO,
+                    new SqlParameter("@tabla", ReglaEnlacesSiguenLineas.TABLA_RASTRO),
+                    new SqlParameter("@anterior", ReglaEnlacesSiguenLineas.RastroAnterior(enlace)),
+                    new SqlParameter("@nuevo", ReglaEnlacesSiguenLineas.RastroNuevo(destino, motivo)),
+                    new SqlParameter("@usuario", usuarioRastro));
+                movidos.Add(enlace);
             }
             return movidos;
         }

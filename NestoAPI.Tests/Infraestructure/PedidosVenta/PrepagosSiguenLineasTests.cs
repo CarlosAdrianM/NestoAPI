@@ -111,6 +111,90 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             StringAssert.Contains(TrasladoPrepagos.SQL_LINEAS_VIVAS, "Estado BETWEEN -1 AND 2");
         }
 
+        // ---------- Carlos 14/12/26: el enlace PENDIENTE sigue a las líneas (caso 926042) ----------
+
+        private static EnlacePendientePedido Enlace(int id, string estado = Constantes.EstadosPagoTPV.PENDIENTE, string tipo = Constantes.TiposPagoTPV.TPV_VIRTUAL) =>
+            new EnlacePendientePedido
+            {
+                Id = id,
+                Empresa = "1",
+                Pedido = 926042,
+                Importe = 95.59m,
+                NumeroOrden = "A1B2C3D4E5F6",
+                Tipo = tipo,
+                Estado = estado,
+                Descripcion = "PAGO PEDIDO 926042"
+            };
+
+        [TestMethod]
+        public void Enlaces_OrigenSinLineasVivas_PasanLosPendientes()
+        {
+            var enlaces = new[] { Enlace(1), Enlace(2, Constantes.EstadosPagoTPV.AUTORIZADO), Enlace(3, "Denegado"), Enlace(4, tipo: Constantes.TiposPagoTPV.PEDIDO_APP) };
+
+            List<EnlacePendientePedido> mover = ReglaEnlacesSiguenLineas.QueMover(0, enlaces, 926042, 926037);
+
+            CollectionAssert.AreEqual(new[] { 1 }, mover.Select(e => e.Id).ToList(), "Solo los enlaces (TPV virtual) pendientes; el cobrado va por su prepago");
+        }
+
+        [TestMethod]
+        public void Enlaces_OrigenConLineasVivasOMismoPedido_SeQuedan()
+        {
+            Assert.AreEqual(0, ReglaEnlacesSiguenLineas.QueMover(1, new[] { Enlace(1) }, 926042, 926037).Count);
+            Assert.AreEqual(0, ReglaEnlacesSiguenLineas.QueMover(0, new[] { Enlace(1) }, 926042, 926042).Count);
+            Assert.AreEqual(0, ReglaEnlacesSiguenLineas.QueMover(0, new[] { Enlace(1) }, 926042, 0).Count);
+            Assert.AreEqual(0, ReglaEnlacesSiguenLineas.QueMover(0, null, 926042, 926037).Count);
+        }
+
+        [TestMethod]
+        public void Enlaces_RastroEnPagosTPV_ConOrdenPedidoYDescripcion()
+        {
+            string anterior = ReglaEnlacesSiguenLineas.RastroAnterior(Enlace(7));
+            string nuevo = ReglaEnlacesSiguenLineas.RastroNuevo(926037, TrasladoPrepagos.MOTIVO_UNIR);
+
+            Assert.AreEqual("PagosTPV", ReglaEnlacesSiguenLineas.TABLA_RASTRO);
+            StringAssert.Contains(anterior, "\"Pedido\":926042");
+            StringAssert.Contains(anterior, "A1B2C3D4E5F6");
+            StringAssert.Contains(anterior, "PAGO PEDIDO 926042");
+            StringAssert.Contains(nuevo, "\"Pedido\":926037");
+            StringAssert.Contains(nuevo, "Unir pedidos");
+        }
+
+        [TestMethod]
+        public void Enlaces_SqlMover_SoloElPedido_NiDescripcionNiEmpresa_YSoloSiSiguePendiente()
+        {
+            StringAssert.Contains(TrasladoPrepagos.SQL_MOVER_ENLACE, "SET Pedido = @destino WHERE");
+            Assert.IsFalse(TrasladoPrepagos.SQL_MOVER_ENLACE.Contains("Descripcion"), "La descripción del enlace no se toca");
+            Assert.IsFalse(TrasladoPrepagos.SQL_MOVER_ENLACE.Contains("SET EmpresaPedido"));
+            StringAssert.Contains(TrasladoPrepagos.SQL_MOVER_ENLACE, "Estado = 'Pendiente'");
+            StringAssert.Contains(TrasladoPrepagos.SQL_ENLACES_PENDIENTES, "EmpresaPedido = @empresa AND Pedido = @pedido AND Estado = 'Pendiente' AND Tipo = 'TPVVirtual'");
+        }
+
+        /// <summary>
+        /// Lo que pasa cuando el cliente paga DESPUÉS el enlace que ha seguido a las líneas: el pedido guardado ya es el destino, así que LA
+        /// REGLA del cobro (#849) lo manda al prepago del destino, con el concepto del destino y la orden (la idempotencia por empresa +
+        /// concepto sigue igual: la orden lo hace único).
+        /// </summary>
+        [TestMethod]
+        public void Enlaces_ElCobroPosteriorVaAlPrepagoDelDestino()
+        {
+            var pago = new PagoTPV { Tipo = Constantes.TiposPagoTPV.TPV_VIRTUAL, Cliente = "40222", Importe = 95.59m, NumeroOrden = "A1B2C3D4E5F6" };
+            var datosTrasMover = new NestoAPI.Infraestructure.Pagos.DatosPedidoCobroEnlace
+            {
+                Pedido = 926037, // lo que lee LectorPedidoCobroEnlace de PagosTPV.Pedido tras el traslado
+                Empresa = "1",
+                PedidoExiste = true,
+                ClientePedido = "40222",
+                EstadosLineas = new List<short> { Constantes.EstadosLineaVenta.PENDIENTE },
+                TotalSinFacturar = 200m
+            };
+
+            NestoAPI.Infraestructure.Pagos.DecisionCobroEnlace decision = NestoAPI.Infraestructure.Pagos.ReglaCobroEnlaceAlPrepago.Decidir(pago, datosTrasMover);
+
+            Assert.IsTrue(decision.AlPrepago);
+            Assert.AreEqual(926037, decision.Pedido);
+            Assert.AreEqual("Enlace pago pedido 926037 A1B2C3D4E5F6", NestoAPI.Infraestructure.Pagos.ReglaCobroEnlaceAlPrepago.ConceptoPrepago(decision.Pedido.Value, pago.NumeroOrden));
+        }
+
         [TestMethod]
         public void TrasladarPrepagosAlUnir_AmpliacionNuevaOEmpresasDistintas_NoHaceNada()
         {
