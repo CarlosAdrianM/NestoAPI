@@ -42,8 +42,15 @@ namespace NestoAPI.Infraestructure.Clientes
             this.gestor = gestor;
             LeerFichas = LeerFichasDeLaBaseDeDatos;
             BuscarSeguido = BuscarSeguidoEnElContexto;
+            Cargar = CargarDeLaBaseDeDatos;
             Guardar = GuardarTodoONada;
         }
+
+        /// <summary>
+        /// Un contacto con su fila de peluquería, si el contexto aún no lo sigue (DejarDeVisitar ya carga los demás contactos, así que en la
+        /// práctica no hace falta). Sustituible en los tests.
+        /// </summary>
+        internal Func<string, string, string, Task<Cliente>> Cargar { get; set; }
 
         /// <summary>Todos los contactos del cliente (una consulta, sin seguimiento). Sustituible en los tests.</summary>
         internal Func<string, string, Task<List<FichaContactoDejarDeVisitar>>> LeerFichas { get; set; }
@@ -90,9 +97,22 @@ namespace NestoAPI.Infraestructure.Clientes
             var modificados = new List<Cliente>();
             // El del rapport, exactamente como siempre.
             modificados.AddRange(await gestor.DejarDeVisitar(db, peticion, peticion.Contacto).ConfigureAwait(false) ?? new List<Cliente>());
+            Cliente rapportTratado = modificados.LastOrDefault(c => MismoContacto(c?.Contacto, peticion.Contacto));
 
             foreach (string otro in otros)
             {
+                if (ReglaOtrosContactosDejarDeVisitar.EsSoloVendedor(ReglaOtrosContactosDejarDeVisitar.Buscar(fichas, otro)))
+                {
+                    // Estado 7 (comisiona sin visita): SOLO el vendedor que le ha quedado al del rapport; el estado no se toca.
+                    Cliente contacto7 = modificados.LastOrDefault(c => MismoContacto(c?.Contacto, otro))
+                        ?? BuscarSeguido(peticion.Empresa, peticion.Cliente, otro)
+                        ?? await Cargar(peticion.Empresa, peticion.Cliente, otro).ConfigureAwait(false);
+                    if (ReglaOtrosContactosDejarDeVisitar.AplicarSoloVendedor(contacto7, rapportTratado, vendedor, peticion.Usuario))
+                    {
+                        modificados.Add(contacto7);
+                    }
+                    continue;
+                }
                 // Con la ficha como esté AHORA: el tratamiento de un contacto anterior puede haberla movido ya.
                 Cliente seguido = modificados.LastOrDefault(c => MismoContacto(c?.Contacto, otro)) ?? BuscarSeguido(peticion.Empresa, peticion.Cliente, otro);
                 FichaContactoDejarDeVisitar actual = seguido != null
@@ -138,6 +158,12 @@ namespace NestoAPI.Infraestructure.Clientes
             return db.ChangeTracker.Entries<Cliente>()
                 .Select(e => e.Entity)
                 .FirstOrDefault(c => MismoContacto(c.Empresa, empresa) && MismoContacto(c.Nº_Cliente, cliente) && MismoContacto(c.Contacto, contacto));
+        }
+
+        private Task<Cliente> CargarDeLaBaseDeDatos(string empresa, string cliente, string contacto)
+        {
+            return db.Clientes.Include(c => c.VendedoresClienteGrupoProductoes)
+                .SingleOrDefaultAsync(c => c.Empresa == empresa && c.Nº_Cliente == cliente && c.Contacto == contacto);
         }
 
         private Task GuardarTodoONada(string operacion, List<Cliente> modificados)

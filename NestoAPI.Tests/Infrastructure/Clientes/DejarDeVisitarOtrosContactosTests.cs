@@ -79,7 +79,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
         }
 
         [TestMethod]
-        public void OtrosDelVendedor_SinAnuladosNiEstado7()
+        public void OtrosDelVendedor_SinAnulados_YConLosDeEstado7()
         {
             var fichas = new List<FichaContactoDejarDeVisitar>
             {
@@ -92,7 +92,8 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
 
             List<string> otros = ReglaOtrosContactosDejarDeVisitar.OtrosDelVendedor(fichas, "1", DANIEL).Select(f => f.Contacto).ToList();
 
-            CollectionAssert.AreEqual(new[] { "3" }, otros);
+            // Carlos 14/12/26: los de estado 7 sí se ofrecen (solo con el cambio de vendedor); los anulados y sin estado, no.
+            CollectionAssert.AreEqual(new[] { "2", "3" }, otros);
         }
 
         [TestMethod]
@@ -141,6 +142,22 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
         }
 
         [TestMethod]
+        public void MotivoNoSePuede_ContactoEnEstado7DelMismoVendedor_SePuede_YAnulado_No()
+        {
+            var fichas = new List<FichaContactoDejarDeVisitar>
+            {
+                Ficha("0", DANIEL, estado: Constantes.Clientes.Estados.COMISIONA_SIN_VISITA),
+                Ficha("1", DANIEL),
+                Ficha("2", DANIEL, estado: -1)
+            };
+
+            Assert.IsNull(ReglaOtrosContactosDejarDeVisitar.MotivoNoSePuede(fichas, Peticion(), new[] { "0" }));
+            string anulado = ReglaOtrosContactosDejarDeVisitar.MotivoNoSePuede(fichas, Peticion(), new[] { "2" });
+            StringAssert.Contains(anulado, "está anulado");
+            Assert.IsFalse(anulado.Contains("estado 7"), anulado);
+        }
+
+        [TestMethod]
         public void MotivoNoSePuede_PeticionQueNoQuitaANadie_400()
         {
             var fichas = new List<FichaContactoDejarDeVisitar> { Ficha("0", DANIEL), Ficha("1", DANIEL) };
@@ -177,7 +194,73 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             Assert.AreEqual("0", dto.Contacto);
             Assert.AreEqual("Centro 0", dto.Nombre);
             Assert.AreEqual("Calle 0, Madrid", dto.Direccion);
+            Assert.IsFalse(dto.SoloVendedor);
+            Assert.AreEqual(ReglaOtrosContactosDejarDeVisitar.TEXTO_MISMO_TRATAMIENTO, dto.QueSeHara);
             Assert.AreEqual("Madrid", ReglaOtrosContactosDejarDeVisitar.DireccionCorta(new FichaContactoDejarDeVisitar { Poblacion = " Madrid " }));
+        }
+
+        [TestMethod]
+        public void ADto_Estado7_SoloVendedorYQueSeHara()
+        {
+            OtroContactoDejarDeVisitarDTO dto = ReglaOtrosContactosDejarDeVisitar.ADto(Ficha("0", DANIEL, estado: Constantes.Clientes.Estados.COMISIONA_SIN_VISITA));
+
+            Assert.IsTrue(dto.SoloVendedor);
+            StringAssert.Contains(dto.QueSeHara, "solo se le cambia el vendedor");
+            StringAssert.Contains(dto.QueSeHara, "su estado no se toca");
+        }
+
+        private static Cliente Entidad(string contacto, string vendedor, short estado, string peluqueria = null)
+        {
+            var cliente = new Cliente { Empresa = EMPRESA, Nº_Cliente = CLIENTE, Contacto = contacto, Vendedor = vendedor, Estado = estado, Usuario = "antes",
+                VendedoresClienteGrupoProductoes = new List<VendedorClienteGrupoProducto>() };
+            if (peluqueria != null)
+            {
+                cliente.VendedoresClienteGrupoProductoes.Add(new VendedorClienteGrupoProducto { GrupoProducto = Constantes.Productos.GRUPO_PELUQUERIA, Vendedor = peluqueria, Estado = 3, Usuario = "antes" });
+            }
+            return cliente;
+        }
+
+        [TestMethod]
+        public void AplicarSoloVendedor_Estetica_ElVendedorDelRapportYNadaMas()
+        {
+            Cliente contacto7 = Entidad("0", DANIEL, Constantes.Clientes.Estados.COMISIONA_SIN_VISITA);
+            Cliente rapport = Entidad("1", TELEFONICO, Constantes.Clientes.Estados.VISITA_TELEFONICA);
+
+            Assert.IsTrue(ReglaOtrosContactosDejarDeVisitar.AplicarSoloVendedor(contacto7, rapport, DANIEL, "dlopez"));
+
+            Assert.AreEqual(TELEFONICO, contacto7.Vendedor);
+            Assert.AreEqual(Constantes.Clientes.Estados.COMISIONA_SIN_VISITA, contacto7.Estado, "el estado no se toca");
+            Assert.AreEqual("dlopez", contacto7.Usuario);
+            Assert.AreEqual(0, contacto7.VendedoresClienteGrupoProductoes.Count, "no se crea la fila de peluquería");
+        }
+
+        [TestMethod]
+        public void AplicarSoloVendedor_Peluqueria_LaFilaPELConElDelRapport_SinTocarSuEstado()
+        {
+            Cliente contacto7 = Entidad("2", "OTRO", Constantes.Clientes.Estados.COMISIONA_SIN_VISITA, peluqueria: DANIEL);
+            Cliente rapport = Entidad("1", "OTRO", 0, peluqueria: Constantes.Vendedores.VENDEDOR_GENERAL);
+
+            Assert.IsTrue(ReglaOtrosContactosDejarDeVisitar.AplicarSoloVendedor(contacto7, rapport, DANIEL, "dlopez"));
+
+            Assert.AreEqual("OTRO", contacto7.Vendedor, "la ficha la lleva otro: no se toca");
+            VendedorClienteGrupoProducto pel = contacto7.VendedoresClienteGrupoProductoes.Single();
+            Assert.AreEqual(Constantes.Vendedores.VENDEDOR_GENERAL, pel.Vendedor);
+            Assert.AreEqual((short)3, pel.Estado);
+            Assert.AreEqual(Constantes.Clientes.Estados.COMISIONA_SIN_VISITA, contacto7.Estado);
+        }
+
+        [TestMethod]
+        public void AplicarSoloVendedor_QueYaNoEsSuyoOElMismoVendedor_NoCambiaNada()
+        {
+            Cliente deOtro = Entidad("0", "OTRO", Constantes.Clientes.Estados.COMISIONA_SIN_VISITA);
+            Cliente rapportQueSigueConDaniel = Entidad("1", DANIEL, Constantes.Clientes.Estados.VISITA_TELEFONICA);
+            Cliente suyo = Entidad("0", DANIEL, Constantes.Clientes.Estados.COMISIONA_SIN_VISITA);
+
+            Assert.IsFalse(ReglaOtrosContactosDejarDeVisitar.AplicarSoloVendedor(deOtro, Entidad("1", TELEFONICO, 9), DANIEL, "dlopez"));
+            Assert.IsFalse(ReglaOtrosContactosDejarDeVisitar.AplicarSoloVendedor(suyo, rapportQueSigueConDaniel, DANIEL, "dlopez"));
+            Assert.IsFalse(ReglaOtrosContactosDejarDeVisitar.AplicarSoloVendedor(suyo, null, DANIEL, "dlopez"));
+            Assert.AreEqual("antes", suyo.Usuario);
+            Assert.AreEqual("OTRO", deOtro.Vendedor);
         }
 
         // ---------- Servicio ----------
@@ -191,6 +274,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             {
                 LeerFichas = (e, c) => Task.FromResult(fichas),
                 BuscarSeguido = (e, c, k) => null,
+                Cargar = (e, c, k) => Task.FromResult<Cliente>(null),
                 Guardar = (operacion, modificados) => { guardados.Add(modificados.ToList()); return Task.CompletedTask; }
             };
             return (servicio, gestor, guardados);
@@ -285,12 +369,51 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             Assert.AreEqual("Calle 0, Madrid", otros[0].Direccion);
         }
 
+        [TestMethod]
+        public async Task Servicio_ContactoEnEstado7_SoloElVendedorDelRapport_SinPasarloPorElTratamiento()
+        {
+            var fichas = new List<FichaContactoDejarDeVisitar> { Ficha("0", DANIEL, estado: Constantes.Clientes.Estados.COMISIONA_SIN_VISITA), Ficha("1", DANIEL), Ficha("2", DANIEL) };
+            var (servicio, gestor, guardados) = CrearServicio(fichas);
+            Cliente contacto0 = Entidad("0", DANIEL, Constantes.Clientes.Estados.COMISIONA_SIN_VISITA);
+            servicio.BuscarSeguido = (e, c, k) => k == "0" ? contacto0 : null;
+            A.CallTo(() => gestor.DejarDeVisitar(A<NVEntities>._, A<ClienteCrear>._, A<string>._))
+                .ReturnsLazily((NVEntities db, ClienteCrear c, string seguimiento) =>
+                    Task.FromResult(new List<Cliente> { Entidad(c.Contacto, TELEFONICO, Constantes.Clientes.Estados.VISITA_TELEFONICA) }));
+
+            List<Cliente> modificados = await servicio.DejarDeVisitarConOtros(Peticion(otros: new[] { "0", "2" }));
+
+            A.CallTo(() => gestor.DejarDeVisitar(A<NVEntities>._, A<ClienteCrear>.That.Matches(c => c.Contacto == "0"), A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => gestor.DejarDeVisitar(A<NVEntities>._, A<ClienteCrear>.That.Matches(c => c.Contacto == "2"), A<string>._)).MustHaveHappenedOnceExactly();
+            Assert.AreEqual(TELEFONICO, contacto0.Vendedor);
+            Assert.AreEqual(Constantes.Clientes.Estados.COMISIONA_SIN_VISITA, contacto0.Estado);
+            Assert.AreEqual(1, guardados.Count, "todo en una escritura");
+            CollectionAssert.AreEqual(new[] { "1", "0", "2" }, guardados[0].Select(c => c.Contacto).ToList());
+            Assert.AreEqual(3, modificados.Count);
+        }
+
+        [TestMethod]
+        public async Task Servicio_ContactoEnEstado7QueNoSigueElContexto_SeCarga()
+        {
+            var fichas = new List<FichaContactoDejarDeVisitar> { Ficha("0", DANIEL, estado: Constantes.Clientes.Estados.COMISIONA_SIN_VISITA), Ficha("1", DANIEL) };
+            var (servicio, gestor, guardados) = CrearServicio(fichas);
+            Cliente contacto0 = Entidad("0", DANIEL, Constantes.Clientes.Estados.COMISIONA_SIN_VISITA);
+            servicio.Cargar = (e, c, k) => Task.FromResult(k == "0" ? contacto0 : null);
+            A.CallTo(() => gestor.DejarDeVisitar(A<NVEntities>._, A<ClienteCrear>._, A<string>._))
+                .Returns(Task.FromResult(new List<Cliente> { Entidad("1", TELEFONICO, Constantes.Clientes.Estados.VISITA_TELEFONICA) }));
+
+            _ = await servicio.DejarDeVisitarConOtros(Peticion(otros: "0"));
+
+            Assert.AreEqual(TELEFONICO, contacto0.Vendedor);
+            Assert.IsTrue(guardados[0].Contains(contacto0));
+        }
+
         // ---------- Regresión del caso 39617: el gestor de verdad ----------
 
         [TestMethod]
-        public async Task Caso39617_DanielQuitaElContacto1_YConfirmaElContacto0_LosDosDejanDeSerSuyos()
+        public async Task Caso39617_DanielQuitaElContacto1_YConfirmaElContacto0EnEstado7_LosDosDejanDeSerSuyos()
         {
-            var contacto0 = new Cliente { Empresa = EMPRESA, Nº_Cliente = CLIENTE, Contacto = "0", Vendedor = DANIEL, Estado = 0, VendedoresClienteGrupoProductoes = new List<VendedorClienteGrupoProducto>() };
+            // El caso real: el 0 estaba en estado 7 (comisiona sin visita) con Daniel (presencial). DejarDeVisitar no lo mueve.
+            var contacto0 = new Cliente { Empresa = EMPRESA, Nº_Cliente = CLIENTE, Contacto = "0", Vendedor = DANIEL, Estado = Constantes.Clientes.Estados.COMISIONA_SIN_VISITA, VendedoresClienteGrupoProductoes = new List<VendedorClienteGrupoProducto>() };
             var contacto1 = new Cliente { Empresa = EMPRESA, Nº_Cliente = CLIENTE, Contacto = "1", Vendedor = DANIEL, Estado = 0, VendedoresClienteGrupoProductoes = new List<VendedorClienteGrupoProducto>() };
             IServicioGestorClientes servicioGestor = A.Fake<IServicioGestorClientes>();
             A.CallTo(() => servicioGestor.Hoy()).Returns(new DateTime(2026, 12, 11, 10, 0, 0));
@@ -312,14 +435,17 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             contacto1.Vendedor = DANIEL;
             contacto1.Estado = 0;
             var (servicio, _, guardados) = CrearServicio(fichas, gestor);
+            servicio.BuscarSeguido = (e, c, k) => k == "0" ? contacto0 : null; // DejarDeVisitar ya lo ha cargado (BuscarContactos)
             List<OtroContactoDejarDeVisitarDTO> preguntados = await servicio.OtrosContactos(EMPRESA, CLIENTE, "1", DANIEL);
-            CollectionAssert.AreEqual(new[] { "0" }, preguntados.Select(p => p.Contacto).ToList());
+            CollectionAssert.AreEqual(new[] { "0" }, preguntados.Select(p => p.Contacto).ToList(), "Carlos 14/12/26: ahora SÍ se pregunta por el 0");
+            Assert.IsTrue(preguntados[0].SoloVendedor);
 
             _ = await servicio.DejarDeVisitarConOtros(Peticion(otros: "0"));
 
             Assert.AreEqual(TELEFONICO, contacto1.Vendedor);
-            Assert.AreEqual(TELEFONICO, contacto0.Vendedor);
-            Assert.AreEqual(Constantes.Clientes.Estados.VISITA_TELEFONICA, contacto0.Estado);
+            Assert.AreEqual(TELEFONICO, contacto0.Vendedor, "el mismo vendedor que le queda al del rapport");
+            Assert.AreEqual(Constantes.Clientes.Estados.COMISIONA_SIN_VISITA, contacto0.Estado, "solo el vendedor: sigue en 7");
+            Assert.AreEqual("dlopez", contacto0.Usuario);
             Assert.AreEqual(1, guardados.Count);
             Assert.IsTrue(guardados[0].Contains(contacto0) && guardados[0].Contains(contacto1));
         }

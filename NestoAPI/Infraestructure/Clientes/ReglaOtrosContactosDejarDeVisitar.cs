@@ -29,6 +29,14 @@ namespace NestoAPI.Infraestructure.Clientes
         public string Nombre { get; set; }
         /// <summary>«Dirección, Población» (la que haya).</summary>
         public string Direccion { get; set; }
+        /// <summary>
+        /// Sugerencia 752 (Carlos 14/12/26), aditivo: true si el contacto está en estado 7 (comisiona sin visita) y, al confirmarlo, SOLO
+        /// se le cambia el vendedor (el mismo que se le pone al del rapport), sin tocar su estado ni lo demás. False: el mismo tratamiento
+        /// que el del rapport.
+        /// </summary>
+        public bool SoloVendedor { get; set; }
+        /// <summary>Lo que se le hará al confirmarlo, de usted, para enseñarlo tal cual.</summary>
+        public string QueSeHara { get; set; }
     }
 
     /// <summary>
@@ -38,8 +46,10 @@ namespace NestoAPI.Infraestructure.Clientes
     /// <para>«Suyo» es lo mismo que decide Nesto (y NestoApp) para el contacto del rapport: el vendedor de la ficha (estética) o el del grupo de
     /// peluquería es el que se quita. En la petición eso llega como VendedorEstetica/VendedorPeluqueria = «NV» (el que se lo quita), así
     /// que el vendedor se deduce del contacto del rapport.</para>
-    /// <para>No se ofrecen los contactos anulados (estado negativo) ni los de estado 7 (comisiona sin visita): no están en ningún listado de
-    /// visitas, el propio DejarDeVisitar ya mueve los del vendedor telefónico y pasarlos por él los volvería visitables (estado 9).</para>
+    /// <para>No se ofrecen los contactos anulados (estado negativo). Los de estado 7 (comisiona sin visita) SÍ (Carlos 14/12/26, el 0 del
+    /// 39617 estaba en 7): no están en ningún listado de visitas y pasarlos por DejarDeVisitar los volvería visitables (estado 9), así que a
+    /// esos SOLO se les cambia el vendedor, el mismo que se le pone al del rapport, como ya hace DejarDeVisitar con los 7 del vendedor
+    /// telefónico (<see cref="AplicarSoloVendedor"/>); su estado no se toca.</para>
     /// Pura.
     /// </summary>
     public static class ReglaOtrosContactosDejarDeVisitar
@@ -61,12 +71,21 @@ namespace NestoAPI.Infraestructure.Clientes
 
         public static bool EsSuyo(FichaContactoDejarDeVisitar ficha, string vendedor) => LlevaEstetica(ficha, vendedor) || LlevaPeluqueria(ficha, vendedor);
 
-        private static bool EsQuitable(FichaContactoDejarDeVisitar ficha)
+        /// <summary>Se puede ofrecer: no anulado (estado 0 o más). Los de estado 7 también, solo con el cambio de vendedor.</summary>
+        private static bool EsOfrecible(FichaContactoDejarDeVisitar ficha)
         {
             return ficha?.Estado != null
-                && ficha.Estado >= Constantes.Clientes.Estados.VISITA_PRESENCIAL
-                && ficha.Estado != Constantes.Clientes.Estados.COMISIONA_SIN_VISITA;
+                && ficha.Estado >= Constantes.Clientes.Estados.VISITA_PRESENCIAL;
         }
+
+        /// <summary>Estado 7 (comisiona sin visita): solo se le cambia el vendedor.</summary>
+        public static bool EsSoloVendedor(FichaContactoDejarDeVisitar ficha)
+        {
+            return ficha?.Estado == Constantes.Clientes.Estados.COMISIONA_SIN_VISITA;
+        }
+
+        public const string TEXTO_MISMO_TRATAMIENTO = "Se quita de su listado, como el contacto del rapport.";
+        public const string TEXTO_SOLO_VENDEDOR = "Está en estado 7 (comisiona sin visita): solo se le cambia el vendedor, como al del rapport; su estado no se toca.";
 
         public static FichaContactoDejarDeVisitar Buscar(IEnumerable<FichaContactoDejarDeVisitar> fichas, string contacto)
         {
@@ -97,7 +116,7 @@ namespace NestoAPI.Infraestructure.Clientes
 
         /// <summary>
         /// Los OTROS contactos del cliente que lleva <paramref name="vendedor"/>, solo si también lleva el del rapport (si no, el PUT no
-        /// quitaría nada y no hay nada que preguntar). Sin anulados ni estado 7. En el orden de contacto.
+        /// quitaría nada y no hay nada que preguntar). Sin anulados; los de estado 7, sí (solo el vendedor). En el orden de contacto.
         /// </summary>
         public static List<FichaContactoDejarDeVisitar> OtrosDelVendedor(IEnumerable<FichaContactoDejarDeVisitar> fichas, string contactoRapport, string vendedor)
         {
@@ -108,7 +127,7 @@ namespace NestoAPI.Infraestructure.Clientes
             }
             return todas
                 .Where(f => !string.Equals(f.Contacto?.Trim(), contactoRapport?.Trim(), StringComparison.OrdinalIgnoreCase))
-                .Where(EsQuitable)
+                .Where(EsOfrecible)
                 .Where(f => EsSuyo(f, vendedor))
                 .OrderBy(f => f.Contacto?.Trim(), StringComparer.Ordinal)
                 .ToList();
@@ -150,8 +169,8 @@ namespace NestoAPI.Infraestructure.Clientes
             }
             string lista = string.Join(", ", noSuyos);
             return noSuyos.Count == 1
-                ? $"El contacto {lista} del cliente {cliente} no se puede quitar a la vez: no existe, está anulado o en estado 7, o no lo lleva el vendedor {vendedor}. No se ha quitado nada."
-                : $"Los contactos {lista} del cliente {cliente} no se pueden quitar a la vez: no existen, están anulados o en estado 7, o no los lleva el vendedor {vendedor}. No se ha quitado nada.";
+                ? $"El contacto {lista} del cliente {cliente} no se puede quitar a la vez: no existe, está anulado o no lo lleva el vendedor {vendedor}. No se ha quitado nada."
+                : $"Los contactos {lista} del cliente {cliente} no se pueden quitar a la vez: no existen, están anulados o no los lleva el vendedor {vendedor}. No se ha quitado nada.";
         }
 
         /// <summary>
@@ -196,8 +215,53 @@ namespace NestoAPI.Infraestructure.Clientes
             {
                 Contacto = ficha.Contacto?.Trim(),
                 Nombre = ficha.Nombre?.Trim(),
-                Direccion = DireccionCorta(ficha)
+                Direccion = DireccionCorta(ficha),
+                SoloVendedor = EsSoloVendedor(ficha),
+                QueSeHara = EsSoloVendedor(ficha) ? TEXTO_SOLO_VENDEDOR : TEXTO_MISMO_TRATAMIENTO
             };
+        }
+
+        /// <summary>El vendedor de peluquería (grupo PEL) de una entidad; null si no tiene la fila.</summary>
+        public static VendedorClienteGrupoProducto FilaPeluqueria(Cliente cliente)
+        {
+            return cliente?.VendedoresClienteGrupoProductoes?
+                .FirstOrDefault(v => string.Equals(v.GrupoProducto?.Trim(), Constantes.Productos.GRUPO_PELUQUERIA, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Sugerencia 752 (Carlos 14/12/26): a un contacto en estado 7 que lleva <paramref name="vendedor"/>, SOLO el cambio de vendedor: donde
+        /// lo lleva en la ficha (estética), el vendedor que le ha quedado al del rapport tras su tratamiento; donde lo lleva en peluquería (y
+        /// tiene la fila), el de peluquería que le ha quedado al del rapport. Ni su estado, ni el de su fila de peluquería, ni nada más; el
+        /// usuario, sí (como en DejarDeVisitar). No crea filas de peluquería. True si ha cambiado algo.
+        /// </summary>
+        public static bool AplicarSoloVendedor(Cliente contacto, Cliente rapportTratado, string vendedor, string usuario)
+        {
+            if (contacto == null || rapportTratado == null)
+            {
+                return false;
+            }
+            FichaContactoDejarDeVisitar ficha = FichaDe(contacto);
+            bool cambiado = false;
+            string nuevoEstetica = rapportTratado.Vendedor?.Trim();
+            if (LlevaEstetica(ficha, vendedor) && !string.IsNullOrWhiteSpace(nuevoEstetica) && !MismoVendedor(contacto.Vendedor, nuevoEstetica))
+            {
+                contacto.Vendedor = nuevoEstetica;
+                cambiado = true;
+            }
+            VendedorClienteGrupoProducto filaContacto = FilaPeluqueria(contacto);
+            string nuevoPeluqueria = FilaPeluqueria(rapportTratado)?.Vendedor?.Trim();
+            if (filaContacto != null && LlevaPeluqueria(ficha, vendedor) && !string.IsNullOrWhiteSpace(nuevoPeluqueria)
+                && !MismoVendedor(filaContacto.Vendedor, nuevoPeluqueria))
+            {
+                filaContacto.Vendedor = nuevoPeluqueria;
+                filaContacto.Usuario = usuario;
+                cambiado = true;
+            }
+            if (cambiado)
+            {
+                contacto.Usuario = usuario;
+            }
+            return cambiado;
         }
 
         /// <summary>La ficha de una entidad (la que ya ha tocado el tratamiento de otro contacto en la misma petición).</summary>
