@@ -279,6 +279,46 @@ namespace NestoAPI.Infraestructure.Pagos
         }
     }
 
+    /// <summary>
+    /// Carlos 14/12/26 (cobro de un enlace en un pedido vacío; caso 926042: las líneas se pasaron al 926037 a las 13:27 y a las 13:33 se creó
+    /// el enlace nombrando el 926042, ya vacío): LA REGLA (pura) de si se puede crear un enlace de pago a nombre de un pedido
+    /// (<see cref="SolicitudPagoTPV.PedidoRelacionado"/>). No, si el pedido no existe o no tiene NINGUNA línea (de ningún estado).
+    /// </summary>
+    public static class ReglaEnlacePedidoSinLineas
+    {
+        /// <summary>El 400 de usted, o null si se puede crear. <paramref name="lineas"/> null = el pedido no existe.</summary>
+        public static string MotivoNoSePuedeCrear(int pedido, int? lineas)
+        {
+            if (pedido <= 0)
+            {
+                return null;
+            }
+            if (!lineas.HasValue)
+            {
+                return $"El pedido {pedido} no existe: no se puede crear un enlace de pago a su nombre. Compruebe el número del pedido.";
+            }
+            return lineas.Value > 0
+                ? null
+                : $"El pedido {pedido} no tiene líneas: no se puede crear un enlace de pago a su nombre. Compruebe si sus líneas se han pasado a otro pedido.";
+        }
+
+        /// <summary>Cuántas líneas tiene el pedido, o null si no existe. UNA consulta (cabecera con el recuento de sus líneas).</summary>
+        public static async Task<int?> LeerLineas(string empresa, int pedido)
+        {
+            using (var db = new NVEntities())
+            {
+                db.Configuration.LazyLoadingEnabled = false;
+                db.Configuration.ProxyCreationEnabled = false;
+                string empresaPedido = empresa?.Trim();
+                var cabecera = await db.CabPedidoVtas.AsNoTracking()
+                    .Where(c => c.Empresa == empresaPedido && c.Número == pedido)
+                    .Select(c => new { Lineas = db.LinPedidoVtas.Count(l => l.Empresa == c.Empresa && l.Número == c.Número) })
+                    .FirstOrDefaultAsync().ConfigureAwait(false);
+                return cabecera?.Lineas;
+            }
+        }
+    }
+
     /// <summary>NestoAPI#679, punto 2: lo que hace falta saber del pedido para avisar al generar un enlace de pago.</summary>
     public class DatosPedidoEnlacePago
     {

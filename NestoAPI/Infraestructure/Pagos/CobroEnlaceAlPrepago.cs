@@ -148,6 +148,34 @@ namespace NestoAPI.Infraestructure.Pagos
         }
     }
 
+    /// <summary>
+    /// Carlos 14/12/26 (cobro de un enlace en un pedido vacío; casos 927599/927600, 926042 y 931624): LA REGLA (pura) de cuándo el cobro de un
+    /// enlace llega a un pedido que existe pero no tiene NINGUNA línea, y el texto para ELMAH. Solo avisa: la contabilización no cambia.
+    /// </summary>
+    public static class ReglaCobroPedidoVacio
+    {
+        public const string PREFIJO = "[Cobro de pedido vacío]";
+
+        /// <summary>¿El pedido guardado en el enlace existe y no tiene ninguna línea (de ningún estado)?</summary>
+        public static bool EsPedidoVacio(DatosPedidoCobroEnlace datos)
+            => datos != null && datos.Pedido.HasValue && datos.Pedido.Value > 0 && datos.PedidoExiste
+            && (datos.EstadosLineas == null || datos.EstadosLineas.Count == 0);
+
+        /// <summary>La línea de ELMAH (pedido, cliente, importe y orden del pago), o null si el pedido no está vacío.</summary>
+        public static string Texto(PagoTPV pago, DatosPedidoCobroEnlace datos)
+        {
+            if (pago == null || !EsPedidoVacio(datos))
+            {
+                return null;
+            }
+            return string.Format(CultureInfo.GetCultureInfo("es-ES"),
+                "{0} Se ha cobrado el enlace {1} (orden {2}) de {3:N2} € del cliente {4} a nombre del pedido {5} (empresa {6}), que no tiene " +
+                "ninguna línea. El cobro se contabiliza igual (a cuenta del cliente); mire hoy a qué pedido se fueron sus líneas o si hay que devolverlo.",
+                PREFIJO, pago.Id, pago.NumeroOrden?.Trim(), pago.Importe, pago.Cliente?.Trim(), datos.Pedido.Value,
+                datos.Empresa?.Trim() ?? pago.Empresa?.Trim());
+        }
+    }
+
     /// <summary>NestoAPI#849 (corte 2): la lectura de BD para <see cref="ReglaCobroEnlaceAlPrepago"/>.</summary>
     public static class LectorPedidoCobroEnlace
     {

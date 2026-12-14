@@ -56,6 +56,12 @@ namespace NestoAPI.Infraestructure.Pagos
         /// <summary>NestoAPI#849: (empresa, cliente, pedido) → el pedido existe y es de ese cliente. Sustituible en tests.</summary>
         internal Func<string, string, int, Task<bool>> PedidoEsDelCliente { get; set; } = PedidoExisteYEsDelCliente;
 
+        /// <summary>
+        /// Carlos 14/12/26: (empresa, pedido) → cuántas líneas tiene el pedido (de cualquier estado), o null si el pedido no existe. Una sola
+        /// consulta. Sustituible en tests.
+        /// </summary>
+        internal Func<string, int, Task<int?>> LineasPedidoEnlace { get; set; } = ReglaEnlacePedidoSinLineas.LeerLineas;
+
         /// <summary>NestoAPI#849: (id del PagoTPV, empresa, pedido) → lo guarda en el enlace (sin la columna, nada). Sustituible en tests.</summary>
         internal Func<int, string, int, Task<bool>> GuardarPedidoEnlace { get; set; } = GuardarPedidoEnlaceEnBD;
 
@@ -145,6 +151,19 @@ namespace NestoAPI.Infraestructure.Pagos
             // pasarela se abre en el momento: ni correo previo, ni contabilizacion contra el
             // extracto, ni reintentos automaticos.
             bool esCobroDeLaApp = solicitud.Pedido.HasValue || solicitud.EsCarritoApp;
+
+            // Carlos 14/12/26 (926042: el enlace se creó nombrando un pedido cuyas líneas ya se habían pasado al 926037): un enlace de
+            // pago no se crea a nombre de un pedido que no existe o no tiene ninguna línea. El enlace de un recibo ya liquidado (A6) no se toca.
+            if (!esCobroDeLaApp && solicitud.EfectoLiquidado == null && solicitud.PedidoRelacionado.HasValue && solicitud.PedidoRelacionado.Value > 0)
+            {
+                string empresaPedido = (solicitud.Empresa ?? Empresas.EMPRESA_POR_DEFECTO).Trim();
+                int? lineasPedido = await LineasPedidoEnlace(empresaPedido, solicitud.PedidoRelacionado.Value).ConfigureAwait(false);
+                string motivoPedido = ReglaEnlacePedidoSinLineas.MotivoNoSePuedeCrear(solicitud.PedidoRelacionado.Value, lineasPedido);
+                if (motivoPedido != null)
+                {
+                    throw new ArgumentException(motivoPedido);
+                }
+            }
 
             // NestoAPI#178: en los cobros de pedidos de la app se pide a Redsys que tokenice la
             // tarjeta. El objetivo es que el cliente la meta UNA vez: cada pedido cobrado sin
@@ -1485,6 +1504,7 @@ namespace NestoAPI.Infraestructure.Pagos
                     return (null, null);
                 }
                 DatosPedidoCobroEnlace datos = await LeerPedidoCobroEnlace(pago, db).ConfigureAwait(false);
+                AvisarSiCobroDePedidoVacio(pago, datos);
                 DecisionCobroEnlace decision = ReglaCobroEnlaceAlPrepago.Decidir(pago, datos);
                 relacionado = decision.Pedido;
                 if (!decision.AlPrepago)
@@ -1503,6 +1523,34 @@ namespace NestoAPI.Infraestructure.Pagos
                 _logService.LogError($"[Enlace de pago #849] No se ha podido decidir si el cobro {pago.NumeroOrden} va al prepago de su pedido: " +
                     $"va al extracto, como siempre. {ex.Message}", ex);
                 return (null, relacionado);
+            }
+        }
+
+        /// <summary>
+        /// Carlos 14/12/26 (cobro de un enlace en un pedido vacío): si el pedido guardado en el enlace existe pero no tiene NINGUNA línea al
+        /// cobrarse, una línea en ELMAH con el prefijo <see cref="ReglaCobroPedidoVacio.PREFIJO"/> para verlo ese mismo día. La contabilización
+        /// no cambia (va al extracto, a cuenta, como decide <see cref="ReglaCobroEnlaceAlPrepago"/>). Nunca lanza.
+        /// </summary>
+        internal void AvisarSiCobroDePedidoVacio(PagoTPV pago, DatosPedidoCobroEnlace datos)
+        {
+            try
+            {
+                string texto = ReglaCobroPedidoVacio.Texto(pago, datos);
+                if (texto != null)
+                {
+                    _logService?.LogError(texto);
+                }
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    _logService?.LogError($"{ReglaCobroPedidoVacio.PREFIJO} No se ha podido avisar del cobro {pago?.NumeroOrden}: {ex.Message}", ex);
+                }
+                catch
+                {
+                    // nunca rompe el cobro
+                }
             }
         }
 
