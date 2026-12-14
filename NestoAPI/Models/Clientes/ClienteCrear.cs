@@ -115,6 +115,13 @@ namespace NestoAPI.Models.Clientes
         /// <summary>NestoAPI#716: texto libre que acompaña al motivo (200 caracteres como mucho). Opcional.</summary>
         public string ComentarioCambioEstado { get; set; }
         /// <summary>
+        /// Sugerencia 752 (Carlos 14/12/26): en PUT api/Clientes/DejarDeVisitar, OTROS contactos del mismo cliente que el usuario ha
+        /// confirmado quitar también (los que da GET api/Clientes/DejarDeVisitar/OtrosContactos). A cada uno, el mismo tratamiento que al del
+        /// rapport, todo en una transacción; si alguno no es del mismo cliente o no lo lleva el mismo vendedor, 400 y no se quita nada.
+        /// Null o vacía = solo el contacto del rapport, como siempre.
+        /// </summary>
+        public List<string> OtrosContactos { get; set; }
+        /// <summary>
         /// NestoAPI#716: en el POST (alta), desde qué aplicación se da de alta (Clientes.AplicacionAlta, 20 caracteres).
         /// Opcional: si no viene, la API lo deduce de cómo se autenticó quien llama (Nesto, NestoApp, TiendaOnline).
         /// </summary>

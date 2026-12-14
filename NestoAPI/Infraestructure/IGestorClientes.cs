@@ -21,6 +21,12 @@ namespace NestoAPI.Infraestructure
         Task<Cliente> PrepararClienteCrear(ClienteCrear clienteCrear, NVEntities db);
         Task<Cliente> PrepararClienteModificar(ClienteCrear clienteModificar, NVEntities db);
         Task<List<Cliente>> DejarDeVisitar(NVEntities db, ClienteCrear cliente);
+        /// <summary>
+        /// Sugerencia 752: igual, pero el texto del seguimiento («solo estética», «pasar a nulo»…) se lee del contacto
+        /// <paramref name="contactoSeguimiento"/> (el del rapport) y no del propio contacto: al quitar otros contactos de la ficha, el
+        /// vendedor lo ha escrito en el rapport de uno solo.
+        /// </summary>
+        Task<List<Cliente>> DejarDeVisitar(NVEntities db, ClienteCrear cliente, string contactoSeguimiento);
         Task<List<ClienteProbabilidadVenta>> BuscarClientesPorProbabilidadVenta(string vendedor, int numeroClientes, string tipoInteraccion, string subgrupo = "");
         Task<Cliente> ModificarCliente(ClienteCrear clienteCrear, NVEntities db);
         Task<Cliente> CrearCliente(ClienteCrear clienteCrear, NVEntities db);

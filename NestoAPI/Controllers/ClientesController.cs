@@ -1354,13 +1354,23 @@ namespace NestoAPI.Controllers
 
             try
             {
-                List<Cliente> clientesDB = await _gestorClientes.DejarDeVisitar(db, cliente);
-                foreach (Cliente clienteDB in clientesDB)
+                List<Cliente> clientesDB;
+                if (PideOtrosContactos(cliente))
                 {
-                    db.Entry(clienteDB).State = System.Data.Entity.EntityState.Modified;
+                    // Sugerencia 752: el usuario ha confirmado quitar también otros contactos de la ficha: validación, mismo tratamiento y
+                    // todo o nada en el servicio (ClientesController.DejarDeVisitar.cs).
+                    clientesDB = await ServicioDejarDeVisitar.DejarDeVisitarConOtros(cliente);
                 }
+                else
+                {
+                    clientesDB = await _gestorClientes.DejarDeVisitar(db, cliente);
+                    foreach (Cliente clienteDB in clientesDB)
+                    {
+                        db.Entry(clienteDB).State = System.Data.Entity.EntityState.Modified;
+                    }
 
-                _ = await db.SaveChangesAsync();
+                    _ = await db.SaveChangesAsync();
+                }
 
                 // NestoAPI#716: solo casa con las fichas cuyo estado acaba de cambiar (fila reciente del trigger).
                 _ = RegistroMotivoCambioEstado.AnotarVarios(db, clientesDB,

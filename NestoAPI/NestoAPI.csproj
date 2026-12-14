@@ -592,6 +592,7 @@
     <Compile Include="Controllers\ClientesController.ClienteAnterior.cs" />
     <Compile Include="Controllers\ClientesController.Condiciones.cs" />
     <Compile Include="Controllers\ClientesController.DireccionFacturacion.cs" />
+    <Compile Include="Controllers\ClientesController.DejarDeVisitar.cs" />
     <Compile Include="Controllers\ClientesController.Equivalentes.cs" />
     <Compile Include="Controllers\ClientesController.Origen.cs" />
     <Compile Include="Controllers\ClientesController.CambioFiscal.cs" />
@@ -1220,6 +1221,8 @@
     <Compile Include="Infraestructure\Clientes\NombreFiscalPlaceholder.cs" />
     <Compile Include="Infraestructure\Clientes\CodigoPostalNoExisteException.cs" />
     <Compile Include="Infraestructure\Clientes\GuardiaAnulacionCliente.cs" />
+    <Compile Include="Infraestructure\Clientes\ReglaOtrosContactosDejarDeVisitar.cs" />
+    <Compile Include="Infraestructure\Clientes\ServicioDejarDeVisitar.cs" />
     <Compile Include="Infraestructure\Clientes\CambioDiasEnServirConPicking.cs" />
     <Compile Include="Infraestructure\Clientes\PoliticaPersonasContacto.cs" />
     <Compile Include="Infraestructure\Clientes\PoliticaEmpleadosCliente.cs" />

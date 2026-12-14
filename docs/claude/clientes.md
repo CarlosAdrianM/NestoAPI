@@ -507,3 +507,38 @@ de todos los vendedores», que se recuerda por usuario.
   porque no es un permiso, lo decide la API); fila «(defecto)» = «0» con `Scripts/Sugerencia1628_RapportsVerTodosLosVendedores.sql`
   (SIN LANZAR; sin la fila sale desmarcado). Al cambiarla se vuelve a buscar. Con la API anterior (o si no se puede saber), como antes.
 - Medición nocturna «y» (`CatalogoMedicionConsultas`). Tests: `RapportsFiltradosTests` (API) y `RapportsFiltradosAlcanceTests` (Nesto).
+
+## «Quitar de mi listado» con más contactos de la misma ficha (sugerencia 752, 14/12/26)
+
+Caso: el 11/12/26 Daniel marcó «Quitar de mi listado» en un rapport del contacto 1 del 39617; `PUT api/Clientes/DejarDeVisitar` solo
+quita el CONTACTO del rapport y el contacto 0 se quedó con él (después el resumen de rapports decía «rapport a un cliente de otro
+vendedor»). Decisión de Carlos (14/12/26): los demás contactos NO se quitan solos; se PREGUNTA y lo confirma el usuario. El resumen de
+rapports no se toca.
+
+- **Quién es «suyo»**: lo mismo que deciden Nesto y NestoApp para el contacto del rapport: el vendedor de la ficha (estética) o el del
+  grupo de peluquería (`VendedoresClienteGrupoProducto`, PEL). En el PUT eso llega como `VendedorEstetica`/`VendedorPeluqueria` = «NV»
+  (marca quién se lo quita), así que la API deduce el vendedor del contacto del rapport (`ReglaOtrosContactosDejarDeVisitar.VendedorQueSeLoQuita`).
+  No se ofrecen los anulados ni los de estado 7 (comisiona sin visita): no están en ningún listado, el propio DejarDeVisitar ya mueve
+  los del telefónico y pasarlos por él los volvería visitables (9). Si el vendedor no lleva el del rapport, lista vacía (el PUT no quitaría nada).
+- **API (aditivo)**:
+  - `GET api/Clientes/DejarDeVisitar/OtrosContactos?empresa=&cliente=&contacto=&vendedor=` (`[Authorize]`) → 200
+    `[{ Contacto, Nombre, Direccion }]` («Dirección, Población»), en orden de contacto; vacía si no hay más. 400 si falta un parámetro,
+    404 si el contacto del rapport no existe.
+  - `PUT api/Clientes/DejarDeVisitar` acepta `OtrosContactos: ["0", …]` en el `ClienteCrear`. Sin él (o vacía, o solo blancos), el
+    camino de siempre, línea a línea igual (NestoApp, TNV y el Nesto publicado no cambian; el PUT sigue sin `[Authorize]`, como estaba).
+    Con él, `ServicioDejarDeVisitar.DejarDeVisitarConOtros`: valida con la ficha tal como la vio el usuario (cada contacto pedido tiene
+    que ser del mismo cliente, no anulado ni en estado 7 y llevarlo el mismo vendedor; si no, 400 de usted que dice cuáles, «No se ha
+    quitado nada»), aplica EL tratamiento de siempre (`GestorClientes.DejarDeVisitar`) primero al del rapport y luego a cada otro con
+    «NV» solo donde ESE contacto lo lleva (lo que calcularía Nesto si el rapport fuese suyo), con la ficha como esté en ese momento
+    (si el tratamiento anterior ya lo movió, no se trata dos veces), y guarda todo en UNA unidad de trabajo
+    (`UnidadDeTrabajo.TodoONadaAsync`): todo o nada. El texto del seguimiento («solo estética», «pasar a nulo»…) se lee del rapport
+    (`IGestorClientes.DejarDeVisitar(db, cliente, contactoSeguimiento)`), no del último rapport de cada otro contacto. 204 como siempre;
+    el motivo de #716 se anota en todas las fichas cuyo estado cambia.
+- **Nesto** (`RapportViewModel.PreguntarOtrosContactosAsync`): al guardar con «Quitar de mi listado», tras el motivo, consulta el GET
+  con el vendedor del usuario; si hay más contactos, los lista («Contacto 0 · Nombre (Dirección)») y pregunta de usted, con «No» por
+  defecto. «Sí» → `QuitarDeMiListadoConOtrosContactos` con la lista; «No», sin más contactos o si la consulta falla (o la API publicada
+  no lo tiene) → como hoy, sin avisar.
+- **NestoApp** tiene la misma casilla («Quitar de mi listado» en `rapport.component`) y sigue quitando solo el contacto del rapport: si
+  se quiere lo mismo allí, issue en NestoApp (lo decide Carlos).
+- Tests: `DejarDeVisitarOtrosContactosTests` (regla, servicio, controller y regresión del 39617 con el gestor de verdad) y
+  `QuitarOtrosContactosTests` (Nesto). Sin prueba contra LocalDB del guardado (un solo SaveChanges dentro del núcleo).

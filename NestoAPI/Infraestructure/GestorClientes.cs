@@ -1257,7 +1257,12 @@ namespace NestoAPI.Infraestructure
             return await servicio.BuscarClientePorEmail(email);
         }
 
-        public async Task<List<Cliente>> DejarDeVisitar(NVEntities db, ClienteCrear cliente)
+        public Task<List<Cliente>> DejarDeVisitar(NVEntities db, ClienteCrear cliente)
+        {
+            return DejarDeVisitar(db, cliente, cliente?.Contacto);
+        }
+
+        public async Task<List<Cliente>> DejarDeVisitar(NVEntities db, ClienteCrear cliente, string contactoSeguimiento)
         {
             // En el parámetro "cliente" es donde marcamos el cambio:
             // - Si vendedorEstetica es NV es el vendedor de estética el que se lo quita
@@ -1306,7 +1311,7 @@ namespace NestoAPI.Infraestructure
             if (cliente.VendedorEstetica == Constantes.Vendedores.VENDEDOR_GENERAL && clienteDB.Vendedor != Constantes.Vendedores.VENDEDOR_GENERAL && clienteDB.Estado == Constantes.Clientes.Estados.VISITA_TELEFONICA)
             {
                 nuevoVendedor = Constantes.Vendedores.VENDEDOR_GENERAL;
-                SeguimientoCliente seguimiento = await servicio.BuscarSeguimiento(cliente.Empresa, cliente.Cliente, cliente.Contacto).ConfigureAwait(false);
+                SeguimientoCliente seguimiento = await servicio.BuscarSeguimiento(cliente.Empresa, cliente.Cliente, contactoSeguimiento ?? cliente.Contacto).ConfigureAwait(false);
                 if (seguimiento != null && !string.IsNullOrEmpty(seguimiento.Comentarios))
                 {
                     bool soloEstetica = CultureInfo.InvariantCulture.CompareInfo.IndexOf(seguimiento.Comentarios, "solo estetica", CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;

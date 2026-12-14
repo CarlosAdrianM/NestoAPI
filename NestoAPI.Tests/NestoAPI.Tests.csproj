@@ -729,6 +729,7 @@
     <Compile Include="Infrastructure\GestorClientesTests.cs" />
     <Compile Include="Infrastructure\Clientes\GuardiaAnulacionClienteTests.cs" />
     <Compile Include="Infrastructure\Clientes\DatosParaModelos716Tests.cs" />
+    <Compile Include="Infrastructure\Clientes\DejarDeVisitarOtrosContactosTests.cs" />
     <Compile Include="Infrastructure\Clientes\ContactoTelefonicoPrimeroTests.cs" />
     <Compile Include="Infrastructure\Clientes\CambioDiasEnServirConPickingTests.cs" />
     <Compile Include="Infrastructure\GestorEnviosAgenciaTests.cs" />
