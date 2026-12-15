@@ -2009,7 +2009,7 @@ namespace NestoAPI.Infraestructure
                         Partidas = grupo.ToList()
                     });
             }
-            foreach (var grupo in desglose.Where(p => p.Origen == PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA)
+            foreach (var grupo in desglose.Where(p => p.Origen == PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA && !p.VaHaciaTienda)
                 .GroupBy(p => new { p.Tienda, p.LlegaAAlgete, p.PuedeSalirEl }))
             {
                 string tienda = EscaparHtml(Infraestructure.PedidosVenta.CalculadoraFechaEntregaAgencia.NombreAlmacen(grupo.Key.Tienda));
@@ -2023,6 +2023,25 @@ namespace NestoAPI.Infraestructure
                 {
                     Cabecera = $"Reposición {tienda} &rarr; Algete{Parentesis(llegada, salida == null ? null : salida + sinCalendario, enTiendas)}",
                     Etiqueta = EtiquetaDe(grupo.First()),
+                    Partidas = grupo.ToList()
+                });
+            }
+            // Incidencia 1688 (pedido 933092): lo que va de camino A una tienda y tiene que volver a Algete (fecha aproximada, nunca «ya está en nuestras tiendas»)
+            foreach (var grupo in desglose.Where(p => p.VaHaciaTienda).GroupBy(p => new { p.Tienda, p.TraspasoHaciaTienda, p.LlegaAAlgete, p.PuedeSalirEl }))
+            {
+                PartidaFechaEntregaAgenciaDTO p = grupo.First();
+                string tienda = EscaparHtml(Infraestructure.PedidosVenta.CalculadoraFechaEntregaAgencia.NombreAlmacen(grupo.Key.Tienda));
+                string llegada = grupo.Key.LlegaAAlgete.HasValue
+                    ? $"vuelve a Algete el {DiaCorreo(grupo.Key.LlegaAAlgete.Value)} hacia las {grupo.Key.LlegaAAlgete.Value.ToString("HH:mm", castellano)}"
+                    : null;
+                string sinCalendario = grupo.Key.PuedeSalirEl.HasValue ? string.Empty : $" ({EscaparHtml(p.MotivoSinFecha)})";
+                string salida = PuedeSalir(p);
+                string reposicion = grupo.Key.TraspasoHaciaTienda.HasValue ? $" en la reposición {grupo.Key.TraspasoHaciaTienda.Value}" : string.Empty;
+                bloques.Add(new BloqueDesglose
+                {
+                    Cabecera = $"Va camino de {tienda}{reposicion} y tiene que volver a Algete" +
+                        Parentesis(llegada, salida == null ? null : salida + sinCalendario, Infraestructure.PedidosVenta.TextosCertezaFechaEntrega.Calificativo(p)),
+                    Etiqueta = EtiquetaDe(p),
                     Partidas = grupo.ToList()
                 });
             }

@@ -26,6 +26,22 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public const string TEXTO_EN_TIENDAS = "ya está en nuestras tiendas";
         public const string TEXTO_APROXIMADA = "fecha aproximada, aún sin seguimiento de la agencia";
         public const string TEXTO_ORIENTATIVA = "orientativo, no es un compromiso";
+        /// <summary>Incidencia 1688: lo que va de camino a una tienda y tiene que volver a Algete (dos viajes): fecha aproximada.</summary>
+        public const string TEXTO_HACIA_TIENDA = "fecha aproximada: tiene que llegar a la tienda y volver a Algete";
+
+        /// <summary>
+        /// Incidencia 1688 (pedido 933092, 15/12/26): de dónde sale lo que va de camino A una tienda, sin la fecha: «va camino de Reina en la
+        /// reposición 81866 y tiene que volver a Algete con la siguiente reposición». La misma frase para el motivo del motor, el correo, la
+        /// promesa en riesgo y «Dónde está lo que falta».
+        /// </summary>
+        public static string HaciaTienda(PartidaFechaEntregaAgenciaDTO p, bool plural)
+        {
+            string tienda = CalculadoraFechaEntregaAgencia.NombreAlmacen(p?.Tienda) ?? "una tienda";
+            string reposicion = p?.TraspasoHaciaTienda != null ? $" en la reposición {p.TraspasoHaciaTienda.Value}" : string.Empty;
+            return plural
+                ? $"van camino de {tienda}{reposicion} y tienen que volver a Algete con la siguiente reposición"
+                : $"va camino de {tienda}{reposicion} y tiene que volver a Algete con la siguiente reposición";
+        }
 
         /// <summary>
         /// Pedido 931105 (19/11/26): la fecha que se da es posterior a la que daría la mercancía PORQUE el pedido tiene una fecha de
@@ -52,6 +68,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     // NestoAPI#606 (packs montables): con los componentes en Algete, segura; si espera uno, la certeza de ese componente
                     PartidaFechaEntregaAgenciaDTO componente = MontajeKits.ComoComponente(p);
                     return componente == null ? PartidaFechaEntregaAgenciaDTO.CERTEZA_SEGURA : Certeza(componente);
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA when p.VaHaciaTienda:
+                    // Incidencia 1688: aún tiene que llegar a la tienda y volver; depende de dos viajes y de que la tienda la reciba a tiempo
+                    return p.PuedeSalirEl.HasValue ? PartidaFechaEntregaAgenciaDTO.CERTEZA_APROXIMADA : Orientativa(p);
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA:
                     return p.PuedeSalirEl.HasValue ? PartidaFechaEntregaAgenciaDTO.CERTEZA_CASI_SEGURA : Orientativa(p);
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_EN_CAMINO:
@@ -135,6 +154,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             switch (p.Origen)
             {
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA when p.VaHaciaTienda:
+                    return TEXTO_HACIA_TIENDA;
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA:
                     return TEXTO_CASI_SEGURA + ": " + TEXTO_EN_TIENDAS;
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_EN_CAMINO:

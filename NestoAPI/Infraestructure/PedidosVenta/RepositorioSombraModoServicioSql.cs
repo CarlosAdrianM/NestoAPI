@@ -63,14 +63,18 @@ GROUP BY p.Número";
         /// entrada en Algete (diario PendRepo2) hasta que se recibe.
         /// <para>Pedido 932041 (03/12/26): y cuándo se terminó (la Fecha de la entrada en Algete, la que pone Terminar: SQL_ASIGNAR_TRASPASO de
         /// PreparacionReposicion y Nesto viejo), para <see cref="ReglaReposicionDeCamino"/>.</para>
+        /// <para>Incidencia 1688 (pedido 933092, 15/12/26): la MISMA consulta ya no se queda solo con las que entran en Algete: devuelve el almacén
+        /// de la entrada (5.ª columna) y el código reparte: ALG → <see cref="DatosSombraModoServicio.EnCaminoAAlgete"/>, REI/ALC →
+        /// <see cref="DatosSombraModoServicio.EnCaminoATiendas"/> (lo que Algete manda a una tienda, que antes se daba por «de camino a Algete»).
+        /// Mide lo mismo que antes (neto por empresa, traspaso y producto &gt; 0 = terminada y sin recibir), para cualquier destino.</para>
         /// </summary>
         internal const string SQL_EN_CAMINO_A_ALGETE = @"
 SELECT RTRIM(p.Número), p.NºTraspaso, RTRIM(MAX(CASE WHEN p.Cantidad > 0 THEN p.[Delegación] END)), SUM(CAST(p.Cantidad AS int)),
-       MAX(CASE WHEN p.Cantidad > 0 THEN p.Fecha END)
+       MAX(CASE WHEN p.Cantidad > 0 THEN p.Fecha END), RTRIM(MAX(CASE WHEN p.Cantidad > 0 THEN p.[Almacén] END))
 FROM PreExtrProducto p WITH (NOLOCK)
 WHERE p.Empresa IN (@empresa, @espejo) AND p.Número IN ({0}) AND p.NºTraspaso > 0
 GROUP BY p.Empresa, p.Número, p.NºTraspaso
-HAVING SUM(CAST(p.Cantidad AS int)) > 0 AND MAX(CASE WHEN p.Cantidad > 0 THEN p.[Almacén] END) = '" + Constantes.Almacenes.ALGETE + @"'";
+HAVING SUM(CAST(p.Cantidad AS int)) > 0";
 
         internal const string SQL_ESTADOS = @"
 SELECT RTRIM(p.Número), p.Estado, RTRIM(p.Nombre)
@@ -238,14 +242,8 @@ VALUES (@origen, @empresa, @pedido, @esPresupuesto, @cliente, @contacto, @usuari
                     {
                         if (!lector.IsDBNull(1))
                         {
-                            datos.EnCaminoAAlgete.Add(new ReposicionEnCaminoAlgete
-                            {
-                                Producto = Cadena(lector, 0),
-                                Traspaso = Convert.ToInt32(lector.GetValue(1)),
-                                Tienda = Cadena(lector, 2),
-                                Unidades = lector.GetInt32(3),
-                                Terminada = lector.IsDBNull(4) ? (DateTime?)null : lector.GetDateTime(4)
-                            });
+                            AnadirEnCamino(datos, Cadena(lector, 0), Convert.ToInt32(lector.GetValue(1)), Cadena(lector, 2), lector.GetInt32(3),
+                                lector.IsDBNull(4) ? (DateTime?)null : lector.GetDateTime(4), Cadena(lector, 5));
                         }
                     });
                 }
@@ -274,6 +272,40 @@ VALUES (@origen, @empresa, @pedido, @esPresupuesto, @cliente, @contacto, @usuari
                 AnadirCompras(datos, compras, DateTime.Today, ConfirmacionesPedidoCompra.Actuales);
             }
             return datos;
+        }
+
+        /// <summary>
+        /// Una fila de SQL_EN_CAMINO_A_ALGETE a los datos, según el almacén de la entrada (incidencia 1688): Algete (o sin almacén, como antes
+        /// del 15/12/26) → <see cref="DatosSombraModoServicio.EnCaminoAAlgete"/>; una tienda (REI, ALC) →
+        /// <see cref="DatosSombraModoServicio.EnCaminoATiendas"/>; cualquier otro almacén, a ninguna (no es de las sedes: no se sabe situar). Pura.
+        /// </summary>
+        internal static void AnadirEnCamino(DatosSombraModoServicio datos, string producto, int traspaso, string delegacion, int unidades,
+            DateTime? terminada, string almacenEntrada)
+        {
+            string destino = almacenEntrada?.Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(destino) || destino == Constantes.Almacenes.ALGETE)
+            {
+                datos.EnCaminoAAlgete.Add(new ReposicionEnCaminoAlgete
+                {
+                    Producto = producto,
+                    Traspaso = traspaso,
+                    Tienda = delegacion,
+                    Unidades = unidades,
+                    Terminada = terminada
+                });
+            }
+            else if (RepartidorStockFechaEntregaAgencia.TIENDAS.Contains(destino))
+            {
+                datos.EnCaminoATiendas.Add(new ReposicionHaciaTienda
+                {
+                    Producto = producto,
+                    Traspaso = traspaso,
+                    Origen = delegacion,
+                    Tienda = destino,
+                    Unidades = unidades,
+                    Terminada = terminada
+                });
+            }
         }
 
         /// <summary>

@@ -45,6 +45,30 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// extracto (salida sin contabilizar) suma cero y no está aquí. Solo con <see cref="RepositorioSombraModoServicioSql.LeerDatosConKits"/>.
         /// </summary>
         public List<ReposicionEnCaminoAlgete> EnCaminoAAlgete { get; } = new List<ReposicionEnCaminoAlgete>();
+        /// <summary>
+        /// Incidencia 1688 (pedido 933092, 15/12/26): lo que va de camino A UNA TIENDA (REI, ALC) en una reposición ya terminada: misma lectura
+        /// que <see cref="EnCaminoAAlgete"/> (una sola consulta, SQL_EN_CAMINO_A_ALGETE), con la entrada en la tienda. Cuenta en el disponible de
+        /// todas las sedes (PendienteReposicion), pero NO está en Algete ni en la tienda todavía: tiene que llegar a la tienda y volver a Algete
+        /// con su reposición. Solo con <see cref="RepositorioSombraModoServicioSql.LeerDatosConKits"/>.
+        /// </summary>
+        public List<ReposicionHaciaTienda> EnCaminoATiendas { get; } = new List<ReposicionHaciaTienda>();
+    }
+
+    /// <summary>
+    /// Incidencia 1688 (pedido 933092): unidades de un producto que van de camino a una tienda en una reposición ya terminada y sin recibir
+    /// (Algete → Reina, por ejemplo). Para salir por agencia tienen que llegar a la tienda y volver a Algete con la siguiente reposición.
+    /// </summary>
+    public class ReposicionHaciaTienda
+    {
+        public string Producto { get; set; }
+        public int Traspaso { get; set; }
+        /// <summary>De dónde sale (PreExtrProducto.Delegación de la entrada: ALG, u otra tienda). Null si no se sabe.</summary>
+        public string Origen { get; set; }
+        /// <summary>La tienda a la que va (PreExtrProducto.Almacén de la entrada: REI, ALC).</summary>
+        public string Tienda { get; set; }
+        public int Unidades { get; set; }
+        /// <summary>Cuándo se terminó (PreExtrProducto.Fecha de la entrada). Null = no se sabe.</summary>
+        public DateTime? Terminada { get; set; }
     }
 
     /// <summary>Promesa en riesgo (pedido 930942): unidades de un producto que vienen de camino a Algete en una reposición ya terminada.</summary>

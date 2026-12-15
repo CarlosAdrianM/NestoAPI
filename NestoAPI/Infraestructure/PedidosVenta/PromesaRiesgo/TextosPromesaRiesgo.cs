@@ -407,6 +407,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             string s = plural ? "s" : string.Empty;
             switch (p.Origen)
             {
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA when p.VaHaciaTienda:
+                    // Incidencia 1688 (pedido 933092): va camino de la tienda y tiene que volver a Algete
+                    return TextosCertezaFechaEntrega.HaciaTienda(p, plural);
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA:
                     string tienda = CalculadoraFechaEntregaAgencia.NombreAlmacen(p.Tienda?.Trim());
                     return p.PuedeSalirEl.HasValue ? $"viene{n} de {tienda}" : $"está{n} en {tienda}, sin fecha de reposición";
@@ -423,6 +426,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         return $"el proveedor tenía que traerlo{s} {ElDia(p.FechaPrevistaProveedor.Value, hoy)} y aún no ha llegado";
                     }
                     return $"llega{n} {ElDia(p.FechaPrevistaProveedor.Value, hoy)} del proveedor";
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_SIN_STOCK when p.MotivoSinFecha == CalculadoraFechaEntregaAgencia.MOTIVO_TRASPASO_SIN_SITUAR:
+                    // Incidencia 1688: no se inventa una fecha
+                    return CalculadoraFechaEntregaAgencia.MOTIVO_TRASPASO_SIN_SITUAR + ", sin fecha";
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_SIN_STOCK:
                     if (!string.IsNullOrWhiteSpace(p.ComponenteQueFalta))
                     {
@@ -454,6 +460,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             string Con(string texto, DateTime? dia) => dia.HasValue ? $"{texto} ({DiaCorto(dia.Value, hoy)})" : texto;
             switch (p.Origen)
             {
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA when p.VaHaciaTienda:
+                    // Incidencia 1688: corto, «va camino de Reina y vuelve (17/12)»
+                    string destino = CalculadoraFechaEntregaAgencia.NombreAlmacen(p.Tienda?.Trim());
+                    return Con(plural ? $"van camino de {destino} y vuelven" : $"va camino de {destino} y vuelve", p.LlegaAAlgete ?? p.PuedeSalirEl);
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA:
                     string tienda = CalculadoraFechaEntregaAgencia.NombreAlmacen(p.Tienda?.Trim());
                     return p.PuedeSalirEl.HasValue ? Con($"viene{n} de {tienda}", p.LlegaAAlgete ?? p.PuedeSalirEl) : $"está{n} en {tienda}, sin fecha";
@@ -467,6 +477,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         return "del proveedor, sin fecha";
                     }
                     return p.LlegadaSupuesta.HasValue ? "del proveedor, con retraso" : Con("del proveedor", p.FechaPrevistaProveedor);
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_SIN_STOCK when p.MotivoSinFecha == CalculadoraFechaEntregaAgencia.MOTIVO_TRASPASO_SIN_SITUAR:
+                    return "en un traspaso sin situar, sin fecha";
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_SIN_STOCK:
                     if (!string.IsNullOrWhiteSpace(p.ComponenteQueFalta))
                     {

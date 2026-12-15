@@ -300,6 +300,10 @@ WHERE l.Empresa = @p0 AND l.Número = @p1";
             {
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_EN_CAMINO:
                     return $"{V(plural, "viene", "vienen")} {CalculadoraFechaEntregaAgencia.DeCamino(p)}{TextoSeguimiento(seguimiento, hoy)}";
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA when p.VaHaciaTienda:
+                    // Incidencia 1688 (pedido 933092): aún no está en la tienda
+                    return TextosCertezaFechaEntrega.HaciaTienda(p, plural) +
+                        (p.LlegaAAlgete.HasValue ? $", que suele llegar a Algete {ElDiaYHora(p.LlegaAAlgete.Value, hoy)}" : string.Empty);
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA:
                     string tienda = CalculadoraFechaEntregaAgencia.NombreAlmacen(p.Tienda) ?? "una tienda";
                     return $"{V(plural, "está", "están")} en {tienda} y {V(plural, "vendrá", "vendrán")} en la próxima reposición" +

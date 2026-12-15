@@ -151,7 +151,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 return 0;
             }
             int cubiertas = Math.Max(0, l.EnAlgete) + (l.DeKits?.Values.Sum() ?? 0) + (l.EnTiendas?.Values.Sum() ?? 0)
-                + Math.Max(0, l.EnCaminoDeTiendas) + Math.Max(0, l.DelProveedor)
+                + Math.Max(0, l.EnCaminoDeTiendas) + (l.HaciaTiendas?.Sum(r => Math.Max(0, r?.Unidades ?? 0)) ?? 0) + Math.Max(0, l.DelProveedor)
                 + Math.Max(0, l.Montaje) + Math.Max(0, l.MontajeConComponentes);
             return Math.Max(0, l.Cantidad - cubiertas);
         }

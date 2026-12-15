@@ -41,6 +41,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// vienen (para decir «viene de camino en la reposición 81463 de Alcobendas»). El resto de <see cref="EnCaminoDeTiendas"/>, sin dato.
         /// </summary>
         public List<ReposicionEnCaminoAlgete> EnCaminoReposiciones { get; set; } = new List<ReposicionEnCaminoAlgete>();
+        /// <summary>
+        /// Incidencia 1688 (pedido 933092, 15/12/26): unidades que van de camino A una tienda (Algete → Reina) en una reposición terminada: salen
+        /// como lo de esa tienda (<see cref="PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA"/>), con la siguiente reposición tienda → Algete
+        /// POSTERIOR a su llegada a la tienda. Antes iban en <see cref="EnCaminoDeTiendas"/> y salían «el laborable siguiente».
+        /// </summary>
+        public List<ReposicionHaciaTienda> HaciaTiendas { get; set; } = new List<ReposicionHaciaTienda>();
         /// <summary>Unidades de un pedido a proveedor enviado (LinPedidoCmp) con su fecha prevista.</summary>
         public int DelProveedor { get; set; }
         public DateTime? FechaProveedor { get; set; }
@@ -450,7 +456,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     x.Lote.Origen, x.Lote.Producto, x.Lote.Tienda, x.Lote.Kit, x.PuedeSalirEl, x.Lote.LlegaAAlgete, x.Lote.FechaProveedor, x.Lote.LlegadaSupuesta,
                     x.Lote.PedidoProveedor, x.Lote.MotivoSinFecha, x.Lote.ANota, x.Lote.ConSeguimientoAgencia, x.Lote.AgenciaSeguimiento, x.Lote.FechaOrientativa,
                     x.Lote.PedidoProveedorOrientativo, x.Lote.FechaPrevistaOrientativa, x.Lote.ComponenteQueFalta, x.Lote.NombreComponente, x.Lote.OrigenComponente,
-                    x.Lote.TraspasoEnCamino, x.Lote.TiendaEnCamino
+                    x.Lote.TraspasoEnCamino, x.Lote.TiendaEnCamino, x.Lote.TraspasoHaciaTienda, x.Lote.LlegaATienda
                 })
                 .Select(g => new PartidaFechaEntregaAgenciaDTO
                 {
@@ -475,7 +481,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     NombreComponente = g.Key.NombreComponente,
                     OrigenComponente = g.Key.OrigenComponente,
                     TraspasoEnCamino = g.Key.TraspasoEnCamino,
-                    TiendaEnCamino = g.Key.TiendaEnCamino
+                    TiendaEnCamino = g.Key.TiendaEnCamino,
+                    TraspasoHaciaTienda = g.Key.TraspasoHaciaTienda,
+                    LlegaATienda = g.Key.LlegaATienda
                 })
                 .Select(p =>
                 {
@@ -610,11 +618,34 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     lote.TiendaEnCamino = reposicion.Tienda?.Trim().ToUpperInvariant();
                     lotes.Add(lote);
                 }
+                // Incidencia 1688 (pedido 933092): lo que va de camino A una tienda llega a la tienda y vuelve a Algete con la siguiente
+                // reposición de esa tienda cuyo cierre es posterior a su llegada.
+                foreach (ReposicionHaciaTienda haciaTienda in (linea.HaciaTiendas ?? new List<ReposicionHaciaTienda>()).Where(r => r != null && r.Unidades > 0))
+                {
+                    int unidades = Tomar(haciaTienda.Unidades);
+                    if (unidades <= 0)
+                    {
+                        continue;
+                    }
+                    string codigo = haciaTienda.Tienda?.Trim().ToUpperInvariant();
+                    DateTime llegaATienda = LlegadaATienda(haciaTienda, entrada);
+                    ProximaReposicionDTO vuelta = calculadoraReposicion.Calcular(CalendarioConHorasAprendidas(entrada), codigo, Constantes.Almacenes.ALGETE,
+                        entrada.HoraCorte, llegaATienda, entrada.Empresa);
+                    DateTime? sale = vuelta?.PedidoSaleEl.Date;
+                    Lote lote = Nuevo(unidades, sale, ORIGEN_TIENDA, codigo,
+                        sale.HasValue ? null : $"va camino de {NombreAlmacen(codigo)} y no hay calendario de reposición desde {NombreAlmacen(codigo)}");
+                    lote.DeTienda = true;
+                    lote.LlegaAAlgete = vuelta?.LlegaEl;
+                    lote.TraspasoHaciaTienda = haciaTienda.Traspaso;
+                    lote.LlegaATienda = llegaATienda;
+                    lotes.Add(lote);
+                }
+                // Incidencia 1688: lo que cuenta en el disponible pero no se sabe en qué reposición viene ni a dónde va NO tiene fecha (antes,
+                // «el laborable siguiente» sin saber de dónde: una fecha inventada que se presentaba como prácticamente segura).
                 int enCamino = Tomar(linea.EnCaminoDeTiendas - enCaminoConDato);
                 if (enCamino > 0)
                 {
-                    Lote lote = Nuevo(enCamino, SiguienteLaborable(hoy), ORIGEN_EN_CAMINO);
-                    lote.DeTienda = true;
+                    Lote lote = Nuevo(enCamino, null, ORIGEN_SIN_STOCK, sinFecha: MOTIVO_TRASPASO_SIN_SITUAR);
                     lotes.Add(lote);
                 }
                 int proveedor = Tomar(linea.DelProveedor);
@@ -834,7 +865,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 {
                     l.Origen, l.Producto, l.Tienda, l.Kit, l.Disponible, l.FechaProveedor, l.LlegadaSupuesta, l.MotivoSinFecha, l.PedidoProveedor,
                     l.ConSeguimientoAgencia, l.AgenciaSeguimiento, l.FechaOrientativa, l.PedidoProveedorOrientativo, l.FechaPrevistaOrientativa,
-                    l.ComponenteQueFalta, l.NombreComponente, l.OrigenComponente, l.LlegaAAlgete, l.TraspasoEnCamino, l.TiendaEnCamino
+                    l.ComponenteQueFalta, l.NombreComponente, l.OrigenComponente, l.LlegaAAlgete, l.TraspasoEnCamino, l.TiendaEnCamino,
+                    l.TraspasoHaciaTienda, l.LlegaATienda
                 })
                 .Select(g => new
                 {
@@ -862,7 +894,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         NombreComponente = g.Key.NombreComponente,
                         OrigenComponente = g.Key.OrigenComponente,
                         TraspasoEnCamino = g.Key.TraspasoEnCamino,
-                        TiendaEnCamino = g.Key.TiendaEnCamino
+                        TiendaEnCamino = g.Key.TiendaEnCamino,
+                        TraspasoHaciaTienda = g.Key.TraspasoHaciaTienda,
+                        LlegaATienda = g.Key.LlegaATienda
                     }
                 })
                 .ToList();
@@ -886,6 +920,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         frases.Add($"{cuantas} se monta{n} en Algete cuando llegue {MontajeKits.Componente(g.Partida)}, que " +
                             $"{MontajeKits.LlegadaComponente(g.Partida, DiaCortoHoy)}: puede{n} salir el {Dia(g.Disponible.Value, hoy)}" +
                             (calificativo == null ? "." : $" ({calificativo})."));
+                        break;
+                    case ORIGEN_TIENDA when g.Partida.VaHaciaTienda:
+                        // Incidencia 1688 (pedido 933092): va camino de la tienda y tiene que volver a Algete
+                        frases.Add($"{cuantas} {TextosCertezaFechaEntrega.HaciaTienda(g.Partida, g.Unidades != 1)}: puede{n} salir el {Dia(g.Disponible.Value, hoy)} " +
+                            $"({TextosCertezaFechaEntrega.Calificativo(g.Partida)}).");
                         break;
                     case ORIGEN_TIENDA:
                         frases.Add($"{cuantas} en {NombreAlmacen(g.Tienda)}: llega{n} con la reposición y puede{n} salir el {Dia(g.Disponible.Value, hoy)} " +
@@ -1040,6 +1079,48 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             return ReglaReposicionDeCamino.SaleEl(entrada.Ahora, reposicion.Terminada, HoraLlegada, entrada.HoraCorte, EsLaborable);
         }
 
+        /// <summary>
+        /// Incidencia 1688: por qué no tiene fecha lo que cuenta en el disponible de las sedes (PendienteReposicion) pero no viene a Algete ni va
+        /// a una tienda en ninguna reposición conocida (un traspaso a otro almacén, o datos que no cuadran). No se inventa una fecha.
+        /// </summary>
+        public const string MOTIVO_TRASPASO_SIN_SITUAR = "está en un traspaso entre almacenes que no sabemos situar";
+
+        /// <summary>
+        /// Incidencia 1688 (pedido 933092): cuándo llega a la tienda lo que va de camino hacia ella: el primer viaje de su ruta (origen → tienda,
+        /// misma empresa; con las horas aprendidas, las excepciones #867 y los días sin furgoneta #841) que llega DESPUÉS de terminarse la
+        /// reposición; nunca antes de ahora (si ya debería haber llegado y no se ha recibido, puede llegar en cualquier momento). Sin terminación,
+        /// sin origen o sin viaje en 14 días: ahora (lo más pronto posible; la vuelta a Algete sigue siendo la del calendario de la tienda).
+        /// </summary>
+        private DateTime LlegadaATienda(ReposicionHaciaTienda reposicion, EntradaFechaEntregaAgencia entrada)
+        {
+            DateTime ahora = entrada.Ahora;
+            string origen = reposicion.Origen?.Trim().ToUpperInvariant();
+            string tienda = reposicion.Tienda?.Trim().ToUpperInvariant();
+            if (!reposicion.Terminada.HasValue || string.IsNullOrEmpty(origen) || string.IsNullOrEmpty(tienda))
+            {
+                return ahora;
+            }
+            string empresa = string.IsNullOrWhiteSpace(entrada.Empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : entrada.Empresa.Trim();
+            DateTime terminada = reposicion.Terminada.Value;
+            IEnumerable<ReposicionCalendario> calendario = CalendarioConHorasAprendidas(entrada);
+            for (int i = 0; i <= DIAS_BUSQUEDA_LLEGADA_TIENDA; i++)
+            {
+                DateTime dia = terminada.Date.AddDays(i);
+                List<DateTime> viajes = calculadoraReposicion.CortesQueLleganElDia(calendario, dia)
+                    .Where(c => c.Origen == origen && c.Destino == tienda && c.Empresa == empresa && c.Llegada > terminada)
+                    .Select(c => c.Llegada)
+                    .ToList();
+                if (viajes.Any())
+                {
+                    DateTime llegada = viajes.Min();
+                    return llegada > ahora ? llegada : ahora;
+                }
+            }
+            return ahora;
+        }
+
+        private const int DIAS_BUSQUEDA_LLEGADA_TIENDA = 14;
+
         /// <summary>Carlos (03/12/26): el calendario con las horas aprendidas (<see cref="HorasLlegadaReposiciones.Aplicar"/>); sin ellas, el de siempre.</summary>
         private static IEnumerable<ReposicionCalendario> CalendarioConHorasAprendidas(EntradaFechaEntregaAgencia entrada)
         {
@@ -1089,6 +1170,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             /// <summary>Solo <see cref="ORIGEN_EN_CAMINO"/> (pedido 930942): la reposición en la que viene y la tienda de la que salió.</summary>
             public int? TraspasoEnCamino { get; set; }
             public string TiendaEnCamino { get; set; }
+            /// <summary>Incidencia 1688: solo <see cref="ORIGEN_TIENDA"/> de lo que va de camino A la tienda: su reposición y cuándo llega a la tienda.</summary>
+            public int? TraspasoHaciaTienda { get; set; }
+            public DateTime? LlegaATienda { get; set; }
             public string MotivoSinFecha { get; set; }
             /// <summary>NestoAPI#853: solo del proveedor: su pedido tiene seguimiento de la agencia vigente.</summary>
             public bool ConSeguimientoAgencia { get; set; }

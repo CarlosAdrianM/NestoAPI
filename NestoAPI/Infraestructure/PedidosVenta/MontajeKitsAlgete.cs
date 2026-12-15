@@ -178,6 +178,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             switch (c.Origen)
             {
+                case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA when c.VaHaciaTienda:
+                    return TextosCertezaFechaEntrega.HaciaTienda(c, false);
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_TIENDA:
                     return $"viene de {CalculadoraFechaEntregaAgencia.NombreAlmacen(c.Tienda)} con la reposición";
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_EN_CAMINO:

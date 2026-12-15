@@ -142,6 +142,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         paraTiendas -= unidades;
                     }
                 }
+                // Incidencia 1688 (pedido 933092, 15/12/26): lo que va de camino A una tienda (Algete → Reina) no está «de camino a Algete»:
+                // tiene que llegar a la tienda y volver con su reposición. Solo lo que la tienda no necesita para lo suyo.
+                List<ReposicionHaciaTienda> haciaTiendas = TomarHaciaTiendas(datos, producto, tiendas, ref paraTiendas);
+                // Lo que queda no se sabe situar (no viene a Algete ni va a una tienda): el motor lo deja sin fecha.
                 int enCamino = paraTiendas;
                 int delProveedor = causas.EnCamino;
                 string motivoSinFecha = causas.SobrePedido > 0
@@ -227,6 +231,24 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         if (unidades > 0)
                         {
                             repartida.EnTiendas[porTienda[i].Key] = unidades;
+                        }
+                    }
+                    for (int i = 0; i < haciaTiendas.Count && resto > 0; i++)
+                    {
+                        int bolsa = haciaTiendas[i].Unidades;
+                        int unidades = Tomar(ref bolsa);
+                        haciaTiendas[i].Unidades = bolsa;
+                        if (unidades > 0)
+                        {
+                            repartida.HaciaTiendas.Add(new ReposicionHaciaTienda
+                            {
+                                Producto = producto,
+                                Traspaso = haciaTiendas[i].Traspaso,
+                                Origen = haciaTiendas[i].Origen,
+                                Tienda = haciaTiendas[i].Tienda,
+                                Unidades = unidades,
+                                Terminada = haciaTiendas[i].Terminada
+                            });
                         }
                     }
                     repartida.EnCaminoDeTiendas = deReposiciones + Tomar(ref enCamino);
@@ -426,6 +448,67 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     Unidades = paraEste,
                     Terminada = reposicion.Terminada
                 });
+            }
+            return tomadas;
+        }
+
+        /// <summary>
+        /// Incidencia 1688 (pedido 933092, 15/12/26): de lo que hay que traer de fuera de Algete y no está libre en las tiendas
+        /// (<paramref name="paraTiendas"/>), lo que va de camino A una tienda en una reposición terminada (<see cref="DatosSombraModoServicio.EnCaminoATiendas"/>),
+        /// tienda a tienda en el orden dado y por traspaso. De cada tienda, solo lo que no necesita para lo suyo: libres con lo que le llega
+        /// (stock + de camino − sus pendientes) menos las libres que ya tenía (esas ya se han cogido). Descuenta lo cubierto. Puro: no toca
+        /// <paramref name="datos"/>.
+        /// </summary>
+        internal static List<ReposicionHaciaTienda> TomarHaciaTiendas(DatosSombraModoServicio datos, string producto, IEnumerable<string> tiendas,
+            ref int paraTiendas)
+        {
+            var tomadas = new List<ReposicionHaciaTienda>();
+            if (paraTiendas <= 0 || datos?.EnCaminoATiendas == null || !datos.EnCaminoATiendas.Any())
+            {
+                return tomadas;
+            }
+            string claveProducto = ResumenStocksProductos.Clave(producto);
+            foreach (string tienda in tiendas ?? TIENDAS)
+            {
+                if (paraTiendas <= 0)
+                {
+                    break;
+                }
+                string codigo = tienda?.Trim().ToUpperInvariant();
+                List<ReposicionHaciaTienda> deLaTienda = datos.EnCaminoATiendas
+                    .Where(r => r != null && r.Unidades > 0 && ResumenStocksProductos.Clave(r.Producto) == claveProducto
+                        && string.Equals(r.Tienda?.Trim(), codigo, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(r => r.Traspaso)
+                    .ToList();
+                if (!deLaTienda.Any())
+                {
+                    continue;
+                }
+                string clave = ResumenStocksProductos.Clave(producto, codigo);
+                int stock = ResumenStocksProductos.Valor(datos.Resumen.StockAlmacen, clave);
+                int pendientes = ResumenStocksProductos.Valor(datos.Resumen.PendienteEntregarAlmacen, clave);
+                int libresConCamino = Math.Max(0, stock + deLaTienda.Sum(r => r.Unidades) - pendientes);
+                int libresAntes = Math.Max(0, stock - pendientes);
+                int libres = Math.Min(paraTiendas, libresConCamino - libresAntes);
+                foreach (ReposicionHaciaTienda reposicion in deLaTienda)
+                {
+                    if (libres <= 0)
+                    {
+                        break;
+                    }
+                    int unidades = Math.Min(libres, reposicion.Unidades);
+                    libres -= unidades;
+                    paraTiendas -= unidades;
+                    tomadas.Add(new ReposicionHaciaTienda
+                    {
+                        Producto = reposicion.Producto?.Trim(),
+                        Traspaso = reposicion.Traspaso,
+                        Origen = reposicion.Origen?.Trim(),
+                        Tienda = codigo,
+                        Unidades = unidades,
+                        Terminada = reposicion.Terminada
+                    });
+                }
             }
             return tomadas;
         }

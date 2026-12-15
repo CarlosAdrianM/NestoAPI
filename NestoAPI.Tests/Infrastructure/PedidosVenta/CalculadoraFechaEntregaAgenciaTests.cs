@@ -741,13 +741,28 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
         }
 
         [TestMethod]
-        public void EnCaminoDesdeUnaTienda_SaleElLaborableSiguiente()
+        public void EnCaminoDesdeUnaTienda_ConSuReposicion_SaleElLaborableSiguiente()
+        {
+            var b = new LineaFechaEntregaAgencia
+            {
+                Producto = "B", Cantidad = 1, BaseImponible = 10, EnCaminoDeTiendas = 1,
+                EnCaminoReposiciones = new List<ReposicionEnCaminoAlgete> { new ReposicionEnCaminoAlgete { Producto = "B", Traspaso = 1, Tienda = "ALC", Unidades = 1 } }
+            };
+
+            ResultadoFechaEntregaAgencia resultado = Calcular("2026-10-13 10:30:00", 1, 1, LineaA(), b);
+
+            Assert.AreEqual(new DateTime(2026, 10, 14), resultado.EntregaCompleta);
+        }
+
+        /// <summary>Incidencia 1688 (15/12/26): sin saber en qué reposición viene a Algete, ya no se inventa «el laborable siguiente».</summary>
+        [TestMethod]
+        public void EnCaminoSinReposicionConocida_SinFecha()
         {
             var b = new LineaFechaEntregaAgencia { Producto = "B", Cantidad = 1, BaseImponible = 10, EnCaminoDeTiendas = 1 };
 
             ResultadoFechaEntregaAgencia resultado = Calcular("2026-10-13 10:30:00", 1, 1, LineaA(), b);
 
-            Assert.AreEqual(new DateTime(2026, 10, 14), resultado.EntregaCompleta);
+            Assert.IsNull(resultado.EntregaCompleta);
         }
 
         /// <summary>
@@ -775,6 +790,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             StockSombra(despues, "A", "ALG", 5);
             StockSombra(despues, "B", "ALC", 0);
             ResumenStocksProductos.Sumar(despues.Resumen.PendienteReposicion, ResumenStocksProductos.Clave("B"), 1);
+            // Incidencia 1688: la lectura de lo que está de camino (SQL_EN_CAMINO_A_ALGETE) la ve entrar en Algete desde Alcobendas
+            RepositorioSombraModoServicioSql.AnadirEnCamino(despues, "B", 1, "ALC", 1, null, "ALG");
 
             ResultadoFechaEntregaAgencia sinPuntual = CalcularDesdeDatos(ahora, pedido, antes);
             ResultadoFechaEntregaAgencia conPuntual = CalcularDesdeDatos(ahora, pedido, despues);

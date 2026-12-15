@@ -113,6 +113,17 @@ namespace NestoAPI.Models.PedidosVenta
         public int? TraspasoEnCamino { get; set; }
         /// <summary>Solo <see cref="ORIGEN_EN_CAMINO"/>: la tienda de la que salió (REI, ALC). No es <see cref="Tienda"/>: no se reserva nada en ella.</summary>
         public string TiendaEnCamino { get; set; }
+        /// <summary>
+        /// Incidencia 1688 (pedido 933092, 15/12/26): solo <see cref="ORIGEN_TIENDA"/> de unidades que AÚN NO están en la tienda: van de camino
+        /// hacia ella en esta reposición (NºTraspaso; Algete → Reina, por ejemplo) y tienen que volver a Algete con la siguiente reposición de la
+        /// tienda (<see cref="LlegaAAlgete"/>). Null = ya están en la tienda. Aditivo.
+        /// </summary>
+        public int? TraspasoHaciaTienda { get; set; }
+        /// <summary>Incidencia 1688: con <see cref="TraspasoHaciaTienda"/>, cuándo calculamos que llegan a la tienda. Aditivo.</summary>
+        public DateTime? LlegaATienda { get; set; }
+        /// <summary>Incidencia 1688: de la tienda, pero aún de camino hacia ella (<see cref="TraspasoHaciaTienda"/>).</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public bool VaHaciaTienda => Origen == ORIGEN_TIENDA && TraspasoHaciaTienda.HasValue;
         /// <summary>Primer día en que puede salir a la agencia. Null = sin fecha.</summary>
         public DateTime? PuedeSalirEl { get; set; }
         /// <summary>Solo <see cref="ORIGEN_PROVEEDOR"/>: la fecha prevista del pedido a proveedor.</summary>

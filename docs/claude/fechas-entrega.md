@@ -290,3 +290,40 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   Carlos) y la «Próxima compra» del picking (`GestorPicking.ComprasPendientes`, interna de almacén). Sí en «Próxima entrada» (#869, compras.md) y en
   los avisos de vencidas (#865). Tests: `PedidoCompraViejoTests` (el 931890 con el motor de verdad: los cuatro juntos «Todo el pedido: … lunes
   14/12/2026»; el control con el 213727 de hace 3 meses da el texto de producción).
+
+### Lo que va de camino A una tienda no «viene de camino» (incidencia 1688, pedido 933092, 15/12/26)
+- Caso: lunes 14/12 a las 10:18, del 38172 había 1 ud. en Algete reservada para el 933086 y las reposiciones 81866 Algete → Reina y 81865
+  Algete → Alcobendas cargadas y sin recibir. `RepartidorStockFechaEntregaAgencia.Repartir` daba el resto (`enCamino`, lo que cuenta en el
+  disponible de las sedes por `PendienteReposicion` y no está libre en ninguna tienda) por «ya viene de camino» y el motor le ponía el laborable
+  siguiente: el correo prometió el martes 15 «prácticamente segura». De verdad llegó a Reina a las 13:12 y salió el jueves 17.
+- `ORIGEN_EN_CAMINO` solo con una reposición CONOCIDA hacia Algete (`EnCaminoReposiciones`). La lectura es la MISMA consulta
+  (`SQL_EN_CAMINO_A_ALGETE`): ya no filtra la entrada en ALG y devuelve el almacén de la entrada; `RepositorioSombraModoServicioSql.AnadirEnCamino`
+  (pura) reparte: ALG (o sin almacén) → `EnCaminoAAlgete`, REI/ALC → `EnCaminoATiendas` (`ReposicionHaciaTienda`: traspaso, origen, tienda,
+  unidades, terminada), otro almacén → a ninguna. Mide lo de siempre: neto de PreExtrProducto por empresa + traspaso + producto > 0 (reposición
+  terminada y sin recibir), ahora para cualquier destino. Una fila más por cada traspaso hacia una tienda; ninguna consulta nueva.
+- Lo que va hacia una tienda (`RepartidorStockFechaEntregaAgencia.TomarHaciaTiendas`, pura, tras las libres de las tiendas y en el mismo orden de
+  tiendas): solo lo que la tienda NO necesita = max(0, stock + lo que le llega − sus pendientes) − sus libres de antes. Va en
+  `LineaFechaEntregaAgencia.HaciaTiendas` y el motor lo pinta como `ORIGEN_TIENDA` de esa tienda con `TraspasoHaciaTienda` y `LlegaATienda`
+  (aditivos en la partida; `VaHaciaTienda` = Tienda + traspaso, sin serializar):
+  - Llegada a la tienda (`CalculadoraFechaEntregaAgencia.LlegadaATienda`): el primer viaje de su ruta (origen → tienda, misma empresa, con
+    `CortesQueLleganElDia`: horas aprendidas, excepciones #867 y días sin furgoneta) que llega DESPUÉS de su terminación; nunca antes de ahora.
+    Sin terminación, sin origen o sin viaje en 14 días: ahora.
+  - Vuelta: `CalculadoraFechaReposicion.Calcular(tienda → ALG, ahora = llegada a la tienda)`, la primera reposición cuyo cierre es posterior a la
+    llegada (la de ese día que ya cerró no la lleva). Sin calendario: sin fecha con el motivo.
+  - Certeza «Aproximada» (no «Prácticamente segura»: son dos viajes y la tienda tiene que recibirla a tiempo); calificativo
+    `TEXTO_HACIA_TIENDA` y frase única `TextosCertezaFechaEntrega.HaciaTienda`: «va camino de Reina en la reposición 81866 y tiene que volver a
+    Algete con la siguiente reposición». La usan el motivo del motor, el correo del pedido (bloque propio «Va camino de Reina … y tiene que volver a
+    Algete», nunca «ya está en nuestras tiendas»), la promesa en riesgo (`FraseLarga`; `FraseCorta` «va camino de Reina y vuelve (16/12)»),
+    «Dónde está lo que falta» y el componente de un pack (`MontajeKits.LlegadaComponente`). Por ser aproximada, `VieneEnLaReposicion` no espera
+    por ella antes de avisar. Color de la línea (`TieneQueVenir`), fotos (`INTERNO`) y la reserva en la tienda (`ReservasEnTiendas`) la tratan como
+    cualquier partida de esa tienda: es allí donde hay que guardarla.
+- Lo que no se sabe situar (sigue contando en el disponible pero no viene a Algete ni va libre a una tienda: un traspaso a un almacén que no es de
+  las sedes, o datos que no cuadran) ya NO tiene fecha inventada: partida `ORIGEN_SIN_STOCK` con `MOTIVO_TRASPASO_SIN_SITUAR` («está en un
+  traspaso entre almacenes que no sabemos situar»), sin orientativa; la promesa en riesgo lo trata como cualquier falta sin fecha (avisa). Lo mismo si
+  alguien pasa `EnCaminoDeTiendas` sin `EnCaminoReposiciones` (solo tests).
+- Tests: `Incidencia1688HaciaTiendaTests` (el caso de punta a punta con el calendario de Scripts/Issue577_CalendarioRutasAlgeteTiendas.sql y cierre
+  de las tiendas a las 9:00 → jueves 17/12; sin el arreglo, «martes 15/12 (fecha prácticamente segura)», comprobado), Alcobendas libre → miércoles,
+  lo que la tienda necesita no es libre, traspaso a otro almacén sin fecha, lectura repartida y textos. Supuestos del caso en el test: la 81866 se
+  terminó el viernes 11/12 por la tarde y la de Alcobendas era para un pedido de Alcobendas (si no, Alcobendas, que vuelve cada día, daría el
+  miércoles). `CalculadoraFechaEntregaAgenciaTests`: el «en camino» sin reposición conocida pasa a sin fecha; la puntual de la sugerencia 581
+  lleva su fila de camino.
