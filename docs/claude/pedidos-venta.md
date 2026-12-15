@@ -1200,3 +1200,34 @@ guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido
 - Quién lo usa: Nesto (botón «Copiar datos de transferencia» del detalle del pedido, `DatosTransferenciaPedido.vb`; hoy SOLO se
   habilita con forma TRN y plazos PRE o CONTADO, `EsPrepagoPorTransferencia`, así que con E1/30 Nesto aún no enseña el botón). NestoApp
   no lo usa. La plantilla de venta de Nesto solo mira si es transferencia.
+
+## «Ampliar en» con presupuestos en la plantilla (sugerencia 1693 de Marta, 15/12/26)
+
+Problema: «Ampliar en» de la plantilla solo enseñaba pedidos (líneas -1..1), así que un presupuesto no se podía ampliar y se creaba otro.
+Y si se ampliaba un PEDIDO con la plantilla en modo presupuesto, las líneas -3 de la ampliación no se movían (`MoverLineasAmpliacionAPedidoOriginal`
+solo movía -1..1): se perdían y la respuesta era un 200. **Decisión de Carlos**: al crear un presupuesto se enseñan SOLO presupuestos; al
+crear un pedido, SOLO pedidos. La parte de Nesto la hace otro agente.
+
+- **Contrato, aditivo**: `GET api/PlantillaVentas/PedidosPendientesDetalle?empresa=&cliente=&presupuestos=true` → solo presupuestos vivos,
+  con sus líneas en presupuesto (número, base y entrega de esas), del más reciente al más antiguo (por número) y como mucho
+  `MAXIMO_PRESUPUESTOS_PLANTILLA` (= `NUMERO_PRESUPUESTOS_MOSTRADOS`, 50). `GET api/PlantillaVentas/PedidosPendientes?empresa=&clientePendientes=&presupuestos=true`
+  (NestoApp) → los mismos números y en el mismo orden. Sin el parámetro o con false: los mismos pedidos de siempre. `EsPresupuesto` nuevo en
+  `PedidoPendientePlantillaDTO`. Las dos acciones siguen con `[CerradoAClientesTienda]` (403 al cliente de la tienda). Una consulta por llamada.
+- **Qué es un presupuesto vivo**: la regla de siempre, `TransicionPresupuesto.EsPresupuestoVivo` (líneas editables —-3, -1, 1 sin picking—,
+  alguna y todas en -3). Para que ninguno salga en las dos listas sin tocar la de pedidos, la de presupuestos es
+  `EsPresupuestoVivoParaPlantilla` = vivo **y sin ninguna línea entre -1 y 1**; su traducción a SQL es `LineasPresupuestosVivos`
+  (EXISTS correlados; test de equivalencia en memoria y contra LocalDB en `PresupuestosPlantillaLocalDbTests`).
+- **Documento con líneas -3 y también en curso**: con las en curso CON picking (el «pasar a presupuesto» de #193 las deja así) es presupuesto
+  vivo, pero sale solo en la lista de PEDIDOS (como siempre), con `EsPresupuesto = true` y las líneas/base de -1..1. Con las en curso SIN
+  picking es una mezcla de datos viejos: no es presupuesto vivo, sale en la de pedidos con `EsPresupuesto = false`.
+- **Unir** (`GestorPedidosVenta.UnirPedidos` → `PutPedidoVenta`), comprobado:
+  - Presupuesto sobre presupuesto (plantilla o dos que ya existen): ahora se mueven también las líneas -3 de la ampliación; sus portes y su
+    reembolso no (se calculan en el PUT del original, que ya cuenta los -3 como vivos: `GestorPortes.LlevaPortesVivos`). El DTO original
+    (`LeerPedido`) lleva `EsPresupuesto = true`: el PUT no lo toma por «aceptar presupuesto» (`Decidir`), las nuevas nacen en -3
+    (`EstadoLineaNueva`), sin picking, sin fecha prometida, sin `AmpliacionPedidoEnPreparacion`, sin los avisos que los presupuestos se saltan
+    (regalos sin stock, muestras de tienda, «Su pedido») y el correo dice «Presupuesto». La validación de precios es la misma que al crear un
+    presupuesto (el POST también valida los presupuestos). Dos que ya existen: la ampliación queda vacía y se borra (#538 B3).
+  - **Presupuesto sobre pedido**: antes, con la plantilla, las líneas se perdían con un 200; entre dos que ya existían no pasaba nada.
+    Ahora `ComprobarPresupuestoAlUnir` lanza `NestoBusinessException` («El pedido N no es un presupuesto…») antes de tocar nada. Cambio
+    de comportamiento para Nesto/NestoApp publicados: un error claro en vez de perder líneas.
+  - **Pedido sobre presupuesto**: como siempre, las líneas pasan a presupuesto (-3). No se ha cambiado.

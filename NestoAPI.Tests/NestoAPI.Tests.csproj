@@ -1114,6 +1114,8 @@
     <Compile Include="Infrastructure\PedidosVenta\PorcentajesIvaLineaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\RecogeEnTiendaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\SelectorAlmacenTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\PresupuestosPlantillaLocalDbTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\PresupuestosPlantillaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\TransicionPresupuestoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\SerieSegunLineasTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ModoServicioRecogidaTiendaTests.cs" />

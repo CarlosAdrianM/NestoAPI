@@ -29,5 +29,11 @@ namespace NestoAPI.Models.PedidosVenta
         /// <see cref="Constantes.Pedidos.DIAS_AVISO_FECHA_ENTREGA_LEJANA"/> días), hasta que se conviertan al modo 5.
         /// </summary>
         public bool Retenido { get; set; }
+        /// <summary>
+        /// Sugerencia 1693 (15/12/26), aditivo: es un presupuesto vivo (TransicionPresupuesto.EsPresupuestoVivo). Con presupuestos=true,
+        /// siempre. Sin el parámetro, solo el presupuesto vivo con líneas en curso con picking, que sale en la lista de pedidos de siempre
+        /// y no en la de presupuestos (para que ninguno salga en las dos). Las líneas, la base y la entrega son las de la lista pedida.
+        /// </summary>
+        public bool EsPresupuesto { get; set; }
     }
 }

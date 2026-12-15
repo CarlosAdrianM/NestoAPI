@@ -524,11 +524,29 @@ namespace NestoAPI.Controllers
             return Ok(datosPrecio);
         }
 
-        // Devuelve los numeros de los pedidos que tiene pendientes este cliente (lo usa NestoApp; Nesto usa PedidosPendientesDetalle)
+        /// <summary>
+        /// Máximo de presupuestos en las listas de la plantilla (sugerencia 1693), los más recientes: el mismo tope que la lista de
+        /// presupuestos de Nesto (<see cref="PedidosVentaController.NUMERO_PRESUPUESTOS_MOSTRADOS"/>); los de un cliente se acumulan.
+        /// </summary>
+        public const int MAXIMO_PRESUPUESTOS_PLANTILLA = PedidosVentaController.NUMERO_PRESUPUESTOS_MOSTRADOS;
+
+        // Devuelve los numeros de los pedidos que tiene pendientes este cliente (lo usa NestoApp; Nesto usa PedidosPendientesDetalle).
+        // Sugerencia 1693 (15/12/26): con presupuestos=true, solo los presupuestos vivos (TransicionPresupuesto.EsPresupuestoVivoParaPlantilla),
+        // del más reciente al más antiguo; sin el parámetro, lo de siempre.
         [HttpGet]
         [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
-        public List<int> GetPedidosPendientes(string empresa, string clientePendientes)
+        public List<int> GetPedidosPendientes(string empresa, string clientePendientes, bool presupuestos = false)
         {
+            if (presupuestos)
+            {
+                return Infraestructure.PedidosVenta.TransicionPresupuesto.LineasPresupuestosVivos(db.LinPedidoVtas, empresa, clientePendientes)
+                    .Select(l => l.Número)
+                    .Distinct()
+                    .OrderByDescending(n => n)
+                    .Take(MAXIMO_PRESUPUESTOS_PLANTILLA)
+                    .ToList();
+            }
+
             IQueryable<int> pedidos = db.LinPedidoVtas
                 .Where(c => c.Empresa == empresa && c.Estado >= -1 && c.Estado <= 1 && c.Nº_Cliente == clientePendientes)
                 .Select(l => l.Número)
@@ -541,14 +559,20 @@ namespace NestoAPI.Controllers
         /// Nesto#550 / Nesto#554 (sugerencias 759 y 775, Paloma): los pedidos pendientes del cliente con lo que la plantilla
         /// necesita para describirlos (fecha, líneas, base, entrega más próxima, nota de entrega, picking, retenido).
         /// Mismos pedidos y mismo orden (por número) que GetPedidosPendientes.
+        /// Sugerencia 1693 (Marta, 15/12/26; decisión de Carlos: al crear un presupuesto solo presupuestos, al crear un pedido solo
+        /// pedidos): con presupuestos=true, solo los presupuestos vivos, con sus líneas en presupuesto, del más reciente al más antiguo
+        /// (los mismos números y orden que GetPedidosPendientes con presupuestos=true). EsPresupuesto es aditivo en las dos listas.
         /// </summary>
         [HttpGet]
         [Route("PedidosPendientesDetalle")]
         [Infraestructure.Seguridad.CerradoAClientesTienda] // NestoAPI#190: la app de clientes no lo usa; datos de un cliente por parámetro
-        public List<PedidoPendientePlantillaDTO> GetPedidosPendientesDetalle(string empresa, string cliente)
+        public List<PedidoPendientePlantillaDTO> GetPedidosPendientesDetalle(string empresa, string cliente, bool presupuestos = false)
         {
-            var lineas = db.LinPedidoVtas
-                .Where(l => l.Empresa == empresa && l.Estado >= -1 && l.Estado <= 1 && l.Nº_Cliente == cliente)
+            IQueryable<LinPedidoVta> lineasLista = presupuestos
+                ? Infraestructure.PedidosVenta.TransicionPresupuesto.LineasPresupuestosVivos(db.LinPedidoVtas, empresa, cliente)
+                : db.LinPedidoVtas.Where(l => l.Empresa == empresa && l.Estado >= -1 && l.Estado <= 1 && l.Nº_Cliente == cliente);
+            IQueryable<LinPedidoVta> todasLasLineas = db.LinPedidoVtas;
+            var lineas = lineasLista
                 .GroupBy(l => l.Número)
                 .Select(g => new
                 {
@@ -556,11 +580,18 @@ namespace NestoAPI.Controllers
                     NumeroLineas = g.Count(),
                     BaseImponible = g.Sum(l => l.Base_Imponible),
                     FechaEntrega = (DateTime?)g.Min(l => l.Fecha_Entrega),
-                    TienePicking = g.Any(l => l.Picking > 0)
+                    TienePicking = g.Any(l => l.Picking > 0),
+                    // Sugerencia 1693: en la de pedidos, TransicionPresupuesto.EsPresupuestoVivo (ninguna pendiente o en curso sin picking
+                    // y alguna en presupuesto sin picking); en la de presupuestos, todos lo son.
+                    EsPresupuesto = presupuestos
+                        || (!g.Any(l => (l.Estado == Constantes.EstadosLineaVenta.PENDIENTE || l.Estado == Constantes.EstadosLineaVenta.EN_CURSO)
+                                && (l.Picking ?? 0) == 0)
+                            && todasLasLineas.Any(x => x.Empresa == empresa && x.Número == g.Key
+                                && x.Estado == Constantes.EstadosLineaVenta.PRESUPUESTO && (x.Picking ?? 0) == 0))
                 });
             var cabeceras = db.CabPedidoVtas.Where(c => c.Empresa == empresa && c.Nº_Cliente == cliente);
 
-            List<PedidoPendientePlantillaDTO> pedidos = lineas
+            IQueryable<PedidoPendientePlantillaDTO> consulta = lineas
                 .Join(cabeceras, l => l.Numero, c => c.Número, (l, c) => new PedidoPendientePlantillaDTO
                 {
                     Numero = l.Numero,
@@ -571,10 +602,12 @@ namespace NestoAPI.Controllers
                     NotaEntrega = c.NotaEntrega,
                     TienePicking = l.TienePicking,
                     // NestoAPI#698: la retención de verdad es el modo 5 («Retenido»), que ponen Retener/Liberar
-                    Retenido = c.ModoServicio == Constantes.Pedidos.ModosServicio.RETENIDO
-                })
-                .OrderBy(p => p.Numero)
-                .ToList();
+                    Retenido = c.ModoServicio == Constantes.Pedidos.ModosServicio.RETENIDO,
+                    EsPresupuesto = l.EsPresupuesto
+                });
+            List<PedidoPendientePlantillaDTO> pedidos = presupuestos
+                ? consulta.OrderByDescending(p => p.Numero).Take(MAXIMO_PRESUPUESTOS_PLANTILLA).ToList()
+                : consulta.OrderBy(p => p.Numero).ToList();
 
             // Transitorio (#698): los retenidos «a la antigua» (fecha de entrega al año que viene) se siguen marcando hasta que se
             // conviertan al modo 5 (one-off comentado en Scripts/Issue698_PedidosRetenidos.sql). Después, esto sobra.

@@ -1281,6 +1281,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         internal async Task<PedidoVentaDTO> UnirPedidos(PedidoVentaDTO pedidoOriginal, PedidoVentaDTO pedidoAmpliacion)
         {
             ComprobarPOAlUnir(pedidoOriginal, pedidoAmpliacion);
+            ComprobarPresupuestoAlUnir(pedidoOriginal, pedidoAmpliacion);
             MoverLineasAmpliacionAPedidoOriginal(pedidoOriginal, pedidoAmpliacion);
             MoverPrepagosAmpliacionNueva(pedidoOriginal, pedidoAmpliacion);
 
@@ -1608,12 +1609,37 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
         }
 
+        /// <summary>
+        /// Sugerencia 1693 (15/12/26): un presupuesto (líneas en PRESUPUESTO) solo se puede unir a otro presupuesto. Hasta ahora sus líneas no
+        /// se movían: con una ampliación nueva de la plantilla (número 0) se PERDÍAN y la respuesta era un 200; uniendo dos documentos que ya
+        /// existían no pasaba nada. Ahora se dice claro, antes de tocar nada. Al revés (líneas de pedido sobre un presupuesto) sigue como
+        /// siempre: pasan a presupuesto.
+        /// </summary>
+        internal static void ComprobarPresupuestoAlUnir(PedidoVentaDTO pedidoOriginal, PedidoVentaDTO pedidoAmpliacion)
+        {
+            bool ampliacionLlevaPresupuesto = pedidoAmpliacion?.Lineas?.Any(l => l != null && l.estado == Constantes.EstadosLineaVenta.PRESUPUESTO) == true;
+            if (ampliacionLlevaPresupuesto && !EsPresupuestoAlUnir(pedidoOriginal))
+            {
+                throw new NestoBusinessException(string.Format(MENSAJE_PRESUPUESTO_SOBRE_PEDIDO, pedidoOriginal?.numero));
+            }
+        }
+
+        internal const string MENSAJE_PRESUPUESTO_SOBRE_PEDIDO = "El pedido {0} no es un presupuesto y no se le pueden añadir líneas de un presupuesto. " +
+            "Elija un presupuesto para ampliar o guárdelo como presupuesto nuevo.";
+
+        /// <summary>El original es un presupuesto (alguna línea en PRESUPUESTO): las líneas que se le añaden quedan en presupuesto.</summary>
+        private static bool EsPresupuestoAlUnir(PedidoVentaDTO pedidoOriginal)
+            => pedidoOriginal?.Lineas?.Any(l => l != null && l.estado == Constantes.EstadosLineaVenta.PRESUPUESTO) == true;
+
         internal static void MoverLineasAmpliacionAPedidoOriginal(PedidoVentaDTO pedidoOriginal, PedidoVentaDTO pedidoAmpliacion)
         {
-            bool originalEsPresupuesto = pedidoOriginal.Lineas.Any(l => l.estado == Constantes.EstadosLineaVenta.PRESUPUESTO);
+            bool originalEsPresupuesto = EsPresupuestoAlUnir(pedidoOriginal);
 
+            // Sugerencia 1693: sobre un presupuesto también se mueven las líneas en PRESUPUESTO de la ampliación (ampliar un presupuesto con
+            // otro); antes solo las de -1 a 1 y las de un presupuesto se quedaban fuera.
             foreach (LineaPedidoVentaDTO linea in pedidoAmpliacion.Lineas
-                .Where(l => l.estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.estado <= Constantes.EstadosLineaVenta.EN_CURSO)
+                .Where(l => (l.estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.estado <= Constantes.EstadosLineaVenta.EN_CURSO)
+                    || (originalEsPresupuesto && l.estado == Constantes.EstadosLineaVenta.PRESUPUESTO))
                 .ToList())
             {
                 if (EsLineaPortesOReembolso(linea))

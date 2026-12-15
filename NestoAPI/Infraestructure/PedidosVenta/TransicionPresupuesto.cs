@@ -131,6 +131,39 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
 
         /// <summary>
+        /// Sugerencia 1693 (Marta, 15/12/26): ¿el documento sale en la lista de PRESUPUESTOS de la plantilla («Ampliar en», al crear un
+        /// presupuesto)? Es <see cref="EsPresupuestoVivo"/> menos los que ya salen en la lista de pedidos de siempre (alguna línea entre -1 y 1,
+        /// GET api/PlantillaVentas/PedidosPendientes), para que ninguno salga en las dos y la de pedidos no cambie: un presupuesto vivo con
+        /// líneas en curso CON picking (el «pasar a presupuesto» de #193 las deja en su estado) se queda solo en la de pedidos, con
+        /// EsPresupuesto = true. <see cref="LineasPresupuestosVivos"/> es su traducción a SQL; los tests comprueban que coinciden.
+        /// </summary>
+        public static bool EsPresupuestoVivoParaPlantilla(IEnumerable<LinPedidoVta> lineasBD)
+        {
+            var lineas = (lineasBD ?? Enumerable.Empty<LinPedidoVta>()).ToList();
+            return EsPresupuestoVivo(lineas) && !lineas.Any(SaleEnLaListaDePedidos);
+        }
+
+        /// <summary>
+        /// Sugerencia 1693: las líneas en PRESUPUESTO de los documentos del cliente que cumplen <see cref="EsPresupuestoVivoParaPlantilla"/>,
+        /// como IQueryable para que vaya en UNA consulta (EXISTS correlados, sin N+1). Con todas las líneas fuera de -1..1, «editables todas
+        /// en presupuesto y alguna» se reduce a «alguna en presupuesto sin picking».
+        /// </summary>
+        public static IQueryable<LinPedidoVta> LineasPresupuestosVivos(IQueryable<LinPedidoVta> lineas, string empresa, string cliente)
+        {
+            IQueryable<LinPedidoVta> delCliente = lineas.Where(l => l.Empresa == empresa && l.Nº_Cliente == cliente);
+            IQueryable<int> vivos = delCliente
+                .GroupBy(l => l.Número)
+                .Where(g => g.Any(l => l.Estado == Constantes.EstadosLineaVenta.PRESUPUESTO && (l.Picking ?? 0) == 0)
+                    && !g.Any(l => l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO))
+                .Select(g => g.Key);
+            return delCliente.Where(l => l.Estado == Constantes.EstadosLineaVenta.PRESUPUESTO && vivos.Contains(l.Número));
+        }
+
+        /// <summary>El filtro de la lista de pedidos pendientes de siempre (GET api/PlantillaVentas/PedidosPendientes).</summary>
+        private static bool SaleEnLaListaDePedidos(LinPedidoVta l)
+            => l.Estado >= Constantes.EstadosLineaVenta.PENDIENTE && l.Estado <= Constantes.EstadosLineaVenta.EN_CURSO;
+
+        /// <summary>
         /// NestoAPI#606 (decisión de Carlos, 08/10): tras guardar el PUT, ¿hay que escribir la fecha de entrega a la agencia
         /// prometida? Solo al ACEPTAR un presupuesto (pasa a pedido y «nace» ahora); el resto de modificaciones no la tocan,
         /// y pasar a presupuesto tampoco (no va al picking). Si ya tenía, no se pisa (el UPDATE lleva IS NULL).
