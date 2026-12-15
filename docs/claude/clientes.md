@@ -648,6 +648,8 @@ Apple rechazó la beta por la guía 2.1(a): la app entra con correo + código de
     Productos REALES (6 de cosmética activos con precio, una consulta al día) con fechas relativas a hoy.
   - Simulados (200 sin escribir): registrar/quitar el dispositivo, marcar leído o borrar avisos, analítica de ofertas. Sin dispositivo, a
     la cuenta no le llega ninguna push (campañas, eventos, encuestas).
+- **Creada el 15/12/26: 42246/0**, por la API, con vendedor NV (decisión de Carlos), estado 22 y cargo 22; el boletín se quita con
+  `Scripts/OneShot_20261215_CuentaDemostracion_SinBoletin.sql` (sin boletín no entra en el embudo ni en candidatos de eventos). Encendida ese día.
 - **La ficha** (la crea Carlos en Nesto): nombre «Cliente de demostración», el CIF de la empresa, una persona de contacto con el correo de
   la demostración. Para que nada la cuente ni la contacte: estado 22 (sin acción comercial: fuera de sugerencias, cartera y modelos), vendedor
   que no sea NV ni cartera de nadie (NV la mete en el embudo de Odoo y en candidatos de eventos) y `EnviarBoletin` = 0 en la persona. Sin
