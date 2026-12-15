@@ -1159,3 +1159,22 @@ guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido
   avisos, red de seguridad que no rompe) y `PlazosModoFacturacionLocalDbTests` (LocalDB con el NVEntities de verdad y los DOS disparadores
   reproducidos: control sin el arreglo que pierde el 2; con él, el 2 se conserva con plazos iguales y con plazos que cambian a los de la
   ficha; comprobado que esos dos fallan sin el arreglo).
+
+## Datos de transferencia con plazos con entrada: el importe es la entrada (sugerencia 1686, 15/12/26)
+- Caso: María José, pedido 933217, TRN con plazos E1/30 y 450 €: `GET api/PedidosVenta/{empresa}/{numero}/DatosTransferencia` daba los
+  450 € y el cliente solo tenía que pagar la entrada (225 €). OK de Carlos.
+- LA REGLA pura `ReglaEntradaPedido` (`Infraestructure/PedidosVenta/ReglaEntradaPedido.cs`): plazos CON ENTRADA = más de un plazo y el
+  primero a 0 días y 0 meses, o con «señal» (prdCrearFacturaVta vence el primero en la propia fecha de la factura). La entrada sale del
+  MISMO reparto que hace la factura: prdCrearFacturaVta pone en cada efecto `ROUND(total / nº plazos, 2)` y en el último lo que queda; en
+  C# es `GestorFacturas.CalcularVencimientos(importe, plazoPago, …)` (el de la proforma), que es el que se llama: 100 € en 3 = 33,33 de
+  entrada; 100,01 € en 2 = 50,01. Con efectos a mano (EfectosPedidoVenta) que suman el total, como el procedimiento, mandan ellos: la
+  entrada es lo que vence hoy o antes (nada que venza hoy = el total); si no suman el total, se ignoran (igual que la factura).
+  Total ≤ 0, un plazo (contado, PRE, 1/30) o primer plazo con días o meses (2/30): sin entrada, el total. Cualquier forma de pago (Nesto lo
+  usará también para proponer el importe del enlace de pago con tarjeta).
+- DTO (aditivo): `Importe` = lo que hay que pagar ya (la entrada o el total), `TieneEntrada` (bool) e `ImporteTotal` (el total siempre).
+  `Texto`: «Importe: 225,00 € (entrada)» y «Total del pedido: 450,00 €»; sin entrada, como antes.
+- Lecturas: dos cortas por clave más (plazos de pago de la empresa y efectos a mano del pedido).
+- NO descuenta los prepagos ya hechos (tampoco antes): un pedido con la entrada ya pagada sigue dando la entrada. Sin decidir.
+- Quién lo usa: Nesto (botón «Copiar datos de transferencia» del detalle del pedido, `DatosTransferenciaPedido.vb`; hoy SOLO se
+  habilita con forma TRN y plazos PRE o CONTADO, `EsPrepagoPorTransferencia`, así que con E1/30 Nesto aún no enseña el botón). NestoApp
+  no lo usa. La plantilla de venta de Nesto solo mira si es transferencia.

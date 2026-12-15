@@ -37,7 +37,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         {
             var cabecera = await db.CabPedidoVtas
                 .Where(c => c.Empresa == empresa && c.Número == numero)
-                .Select(c => new { c.Empresa, c.Nº_Cliente })
+                .Select(c => new { c.Empresa, c.Nº_Cliente, c.PlazosPago })
                 .FirstOrDefaultAsync().ConfigureAwait(false);
             if (cabecera == null)
             {
@@ -51,6 +51,21 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 .ToListAsync().ConfigureAwait(false);
             decimal importe = RoundingHelper.DosDecimalesRound(totalesLineas.Sum());
 
+            // Sugerencia 1686: con plazos con entrada (o efectos a mano), lo que hay que pagar ya es la entrada.
+            string plazosPago = cabecera.PlazosPago?.Trim();
+            PlazoPago plazos = null;
+            if (!string.IsNullOrEmpty(plazosPago))
+            {
+                List<PlazoPago> plazosEmpresa = await db.PlazosPago
+                    .Where(p => p.Empresa == empresa)
+                    .ToListAsync().ConfigureAwait(false);
+                plazos = plazosEmpresa.FirstOrDefault(p => string.Equals(p.Número?.Trim(), plazosPago, StringComparison.OrdinalIgnoreCase));
+            }
+            List<EfectoPedidoVenta> efectos = await db.EfectosPedidosVentas
+                .Where(e => e.Empresa == empresa && e.Pedido == numero)
+                .ToListAsync().ConfigureAwait(false);
+            EntradaPedido entrada = ReglaEntradaPedido.Calcular(importe, plazos, efectos, Hoy());
+
             DatosPagoAviso datosPago = lectorDatosPago.Leer(empresa) ?? new DatosPagoAviso();
             string cliente = cabecera.Nº_Cliente?.Trim();
             DatosTransferenciaPedidoDTO datos = new DatosTransferenciaPedidoDTO
@@ -61,11 +76,16 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 Iban = string.IsNullOrWhiteSpace(datosPago.Iban) ? null : datosPago.Iban.Trim(),
                 Titular = string.IsNullOrWhiteSpace(datosPago.Titular) ? null : datosPago.Titular.Trim(),
                 Concepto = Concepto(cliente, numero),
-                Importe = importe
+                Importe = entrada.Importe,
+                ImporteTotal = entrada.ImporteTotal,
+                TieneEntrada = entrada.TieneEntrada
             };
             datos.Texto = Texto(datos);
             return datos;
         }
+
+        /// <summary>La fecha de hoy (sustituible en los tests).</summary>
+        internal Func<DateTime> Hoy { get; set; } = () => DateTime.Today;
 
         /// <summary>«Cliente 29606 - Pedido 927160».</summary>
         public static string Concepto(string cliente, int pedido) => $"Cliente {cliente?.Trim()} - Pedido {pedido}";
@@ -89,7 +109,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             lineas.Add($"Concepto: {datos.Concepto}");
             if (datos.Importe > 0)
             {
-                lineas.Add($"Importe: {PlantillaAvisoFacturaVencida.FormatearImporte(datos.Importe)}");
+                lineas.Add($"Importe: {PlantillaAvisoFacturaVencida.FormatearImporte(datos.Importe)}{(datos.TieneEntrada ? " (entrada)" : string.Empty)}");
+            }
+            if (datos.TieneEntrada && datos.ImporteTotal > 0)
+            {
+                lineas.Add($"Total del pedido: {PlantillaAvisoFacturaVencida.FormatearImporte(datos.ImporteTotal)}");
             }
             return string.Join(Environment.NewLine, lineas);
         }

@@ -1442,6 +1442,7 @@
     <Compile Include="Infraestructure\PedidosVenta\ServicioAmpliacionPedidoEnPreparacion.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CambioAlmacenPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\GestorCambioClientePedido.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\ReglaEntradaPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ServicioDatosTransferenciaPedido.cs" />
     <Compile Include="Models\PedidosVenta\DatosTransferenciaPedidoDTO.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ConstructorPedidoCliente.cs" />
