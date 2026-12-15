@@ -675,7 +675,13 @@ desde Nesto viejo (Aida: 19 en diciembre y 45 en noviembre; la API, 3 y 2).
   del DTO como un cambio del usuario (lo pone la regla): un vendedor raso puede anular su contacto aunque Nesto mande NV (el NV no está en su
   conjunto). Recuperar un nulo en NV: Administración, Dirección e Informática siempre; un jefe de ventas también (NV está en su conjunto); un
   raso no (como hasta ahora: el NV no es suyo).
-- **El vendedor de peluquería** (`VendedoresClienteGrupoProducto`) NO se toca: sin decidir.
+- **El vendedor de peluquería** (`VendedoresClienteGrupoProducto`), decidido el 15/12/26 (Manuel: «sí, todos a NV»): al anular, TODAS
+  las filas de grupo del contacto que haya pasan a NV (`ReglaVendedorContactoAnulado.AplicarAGrupos`). Solo el vendedor (y el usuario de
+  auditoría): el estado de la fila se queda como esté o como lo mande el DTO, como siempre; no se crea ninguna fila. En el PUT,
+  `GestorComisiones.ActualizarVendedorClienteGrupoProducto(..., seAnula)` aplica primero lo del DTO a la fila y luego la regla, y al anular
+  no crea fila aunque el DTO traiga vendedor; en «Dejar de visitar», después de lo de siempre. Permisos: al anular, el validador toma como
+  destino de la fila el vendedor que ya tiene y no cuenta la creación (un raso que anula su contacto no recibe 403 por ese NV); si la fila
+  la lleva alguien de fuera de su conjunto, sigue el 403 de hoy.
 - **Nesto viejo** (escribe directo en la tabla): `Scripts/Sugerencia1691_trgClientesUpd_NuloAlGenerico.sql` (SIN lanzar; vuelta atrás en
   `..._VueltaAtras.sql`) amplía en `trgClientesUpd` la única condición del UPDATE que ya pone NV a los que pasan a estado 2: también al pasar
   a -1, comparando con `deleted` (update(estado) salta aunque el estado no cambie, porque se guarda la fila entera); el estado 2 queda igual.
@@ -683,11 +689,21 @@ desde Nesto viejo (Aida: 19 en diciembre y 45 en noviembre; la API, 3 y 2).
   logmodificaciones, como con el estado 2) y `trgClientesNestoViejoVendedor` sale por `TRIGGER_NESTLEVEL() > 1`. Anular con saldo: el
   disparador hace ROLLBACK antes y, tras él, `inserted` queda vacía, así que el vendedor no cambia. Comprobado en LocalDB con la definición
   de producción del 15/12/26 (Nesto viejo con la fila entera, ya nulo, estado 2, con saldo, bloqueo del vendedor encendido, varias filas, la
-  vuelta atrás deja el texto idéntico).
+  vuelta atrás deja el texto idéntico). Justo detrás, un UPDATE nuevo pasa a NV las filas de `VendedoresClienteGrupoProducto` de los que
+  PASAN a -1 (solo el vendedor, sin crear filas). Ese sí dispara `trgVendedoresClienteGrupoProducto` (el único de esa tabla): apunte en
+  logmodificaciones y UN correo «Cambio de Vendedor por Grupo de Producto» por sentencia a los vendedores con correo y de alta, copia a
+  Carlos y Manuel: CADA anulación de un contacto con vendedor de peluquería distinto de NV lo manda (por la API también, una sola vez). Su
+  «más de 10 minutos» mira la `[Fecha Modificación]` de la ficha del VENDEDOR (la tabla de grupos no tiene esa columna; se resuelve contra
+  Vendedores), así que en la práctica sale siempre. Si `sp_send_dbmail` falla al encolar, la anulación falla con él, igual que hoy
+  cualquier cambio de vendedor de peluquería (comprobado en LocalDB con el correo apagado: aborta y no cambia nada). De hoy y sin tocar:
+  ese disparador cruza inserted/deleted sin el grupo, así que un contacto con dos filas deja apuntes repetidos.
 - **Limpieza** de los que ya están mal: `Scripts/Sugerencia1691_Clientes_NulosAlGenerico_Limpieza.sql` (SIN lanzar; como sa en NV): enseña
   lo que cambia, guarda el vendedor anterior en `dbo.Sugerencia1691_VendedorAnteriorNulos`, tope de 60 y UNA sentencia UPDATE (un solo
   correo «Cambio de Vendedor» con la tabla entera a los vendedores afectados, Carlos y Manuel; los 45 van a Odoo por Nesto_sync). Los de
-  vendedor vacío no se tocan. Bloque de deshacer comentado al final.
+  vendedor vacío no se tocan. Bloque de deshacer comentado al final. SEGUNDA PARTE, independiente (su transacción, su tope de 140 y su
+  copia `dbo.Sugerencia1691_VendedorAnteriorGruposNulos` con el Id de la fila): las filas de grupo de contactos de la empresa 1 con
+  Estado = -1 y vendedor de grupo distinto de NV y no vacío (117 el 15/12/26: IF 66, PI 14, KCP 7…), UNA sentencia = un correo «Cambio
+  de Vendedor por Grupo de Producto». Dos correos en total, uno por parte. Comprobado en LocalDB (tope, segunda vez sin cambios, deshacer).
 - **Buscar los nulos** (aditivo): `GET api/Clientes?empresa=&vendedor=&filtro=&incluirNulos=true` añade, DETRÁS de todos los activos, los
   contactos con Estado = -1 de la empresa que coinciden con el filtro (los mismos campos) y con el vendedor (la misma condición: cabecera o
   grupo de producto), el número exacto primero y como mucho `MAXIMO_NULOS_BUSQUEDA` (50). Consulta aparte por SQL (`ConsultaNulos`; el
@@ -698,5 +714,5 @@ desde Nesto viejo (Aida: 19 en diciembre y 45 en noviembre; la API, 3 y 2).
   sin `vendedor` va a la otra acción y lo ignora. `GET api/Clientes?empresa=&cliente=&contacto=` ya devolvía un nulo (no filtra estado).
 - Tests: `VendedorContactoAnulado1691Tests` (regla, PUT entero con raso/jefe/oficina, «Dejar de visitar», búsqueda, regresión 17377/1),
   `BusquedaNulosLocalDbTests` (la búsqueda contra LocalDB con el EDMX de verdad) y el enrutado en `ClientesControllerVendedorTelefonicoTests`.
-- Pendiente de decidir: el vendedor de peluquería al anular; el correo «Cambio de Vendedor» sale en las anulaciones de la API (el disparador
+- Pendiente de decidir: el correo «Cambio de Vendedor» sale en las anulaciones de la API (el disparador
   lo manda por el cambio a NV) pero no en las de Nesto viejo (UPDATE de dentro del disparador).

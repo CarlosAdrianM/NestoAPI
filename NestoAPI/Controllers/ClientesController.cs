@@ -1332,7 +1332,9 @@ namespace NestoAPI.Controllers
             // columnas con lo leído y pisaba lo que otro cambiara entre medias): la entidad está seguida y EF solo escribe lo cambiado.
 
             // Carlos 02/03/17: gestionamos el vendedor por grupo de producto
-            GestorComisiones.ActualizarVendedorClienteGrupoProducto(db, clienteDB, cliente, usuarioAuditoria);
+            // Sugerencia 1691: al anular, también las filas de peluquería del contacto a NV (sin crear ninguna)
+            GestorComisiones.ActualizarVendedorClienteGrupoProducto(db, clienteDB, cliente, usuarioAuditoria,
+                ReglaVendedorContactoAnulado.SeAnula(estadoAnterior, cliente.estado));
 
             try
             {

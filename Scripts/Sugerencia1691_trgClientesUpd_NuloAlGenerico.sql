@@ -18,9 +18,20 @@
       detrás, ya fuera de la transacción; pero tras ese ROLLBACK inserted y deleted quedan VACÍAS, así que este UPDATE no toca nada y el
       contacto conserva su vendedor (comprobado en LocalDB el 15/12/26).
     - Un vendedor vacío (NULL) también pasa a NV, igual que en la API.
-    - El vendedor de peluquería (VendedoresClienteGrupoProducto) no se toca, como en la API.
+    - Justo detrás, un UPDATE NUEVO (decidido el 15/12/26, Manuel: «sí, todos a NV»): las filas de VendedoresClienteGrupoProducto
+      (peluquería) de los contactos que PASAN a -1 (misma comparación con deleted) y no estén ya en NV pasan a NV. Solo el vendedor:
+      ni el estado de la fila ni el usuario; no se crea ninguna fila. Igual que la API.
+      Ese UPDATE es de OTRA tabla, así que SÍ dispara trgVendedoresClienteGrupoProducto (el único de esa tabla, volcado el 15/12/26):
+      apunta el vendedor anterior en logmodificaciones y manda UN correo «Cambio de Vendedor por Grupo de Producto» por sentencia a
+      los vendedores afectados con correo y de alta (el anterior y NV, si lo tiene; su «más de 10 minutos» compara la [Fecha Modificación]
+      de la ficha del VENDEDOR, no la de la fila: la tabla de grupos no tiene esa columna y el nombre se resuelve contra Vendedores, así
+      que en la práctica es siempre), con copia a Carlos y a Manuel. O sea: CADA anulación desde
+      Nesto viejo de un contacto con vendedor de peluquería distinto de NV manda ese correo (las de la API también: lo dispara el
+      UPDATE de EF o este, uno de los dos, nunca dos). Si sp_send_dbmail fallara al encolar, la anulación fallaría con él, como ya
+      pasa hoy con cualquier cambio de vendedor de peluquería (no añade un riesgo de otro tipo). Su bloque de «estado» no actúa (el
+      UPDATE solo lleva Vendedor). Comprobado en LocalDB con varias filas y dentro del disparador.
 
-    Qué NO pasa al cambiar el vendedor así (igual que con el estado 2 desde 2006):
+    Qué NO pasa al cambiar el vendedor de la FICHA así (igual que con el estado 2 desde 2006):
     - El UPDATE de dentro no vuelve a disparar trgClientesUpd (RECURSIVE_TRIGGERS está en OFF): no hay correo «Cambio de Vendedor» ni
       fila de «Vendedor» en logmodificaciones. El cambio de estado sí queda (SeguimientoCambiosEstadoCliente y logmodificaciones) y el
       bloque de sincronización de este mismo disparador ya apunta la ficha en Nesto_sync por el cambio de estado (Odoo lee la ficha
@@ -31,7 +42,7 @@
       O sea: anular desde Nesto viejo no da «Esto ya solo se puede hacer desde Nesto» aunque el bloqueo del vendedor esté encendido.
     - trgClientesNestoViejoDirecciones sale porque el UPDATE de dentro no lleva columnas de dirección.
 
-    Se reescribe el propio texto del disparador con ese único cambio (patrón de OneShot_20261202_trgClientesUpd_SinCorreoLeadsMeta.sql).
+    Se reescribe el propio texto del disparador con esos dos cambios en el mismo sitio (patrón de OneShot_20261202_trgClientesUpd_SinCorreoLeadsMeta.sql).
     Como sa en NV. Se puede lanzar entero y repetir: si ya está aplicado, lo dice y no hace nada. Vuelta atrás:
     Sugerencia1691_trgClientesUpd_NuloAlGenerico_VueltaAtras.sql.
 
@@ -49,9 +60,11 @@ DECLARE @def nvarchar(max) = (SELECT definition FROM sys.sql_modules WHERE objec
 DECLARE @nl nchar(2) = NCHAR(13) + NCHAR(10);
 DECLARE @marca nvarchar(100) = N'Sugerencia 1691';
 DECLARE @viejo nvarchar(100) = N'where i.estado=2';
-DECLARE @nuevo nvarchar(1000) = N'where i.estado=2' + @nl
+DECLARE @nuevo nvarchar(4000) = N'where i.estado=2' + @nl
     + N'			-- Sugerencia 1691 (15/12/26): también al PASAR a nulo (-1); comparado con deleted porque update(estado) salta aunque no cambie.' + @nl
-    + N'			or (i.estado=-1 and isnull(c.vendedor, '''') <> ''NV'' and exists (select 1 from deleted as d where d.empresa=i.empresa and d.[nº cliente]=i.[nº cliente] and d.contacto=i.contacto and isnull(d.estado, 0) <> -1))';
+    + N'			or (i.estado=-1 and isnull(c.vendedor, '''') <> ''NV'' and exists (select 1 from deleted as d where d.empresa=i.empresa and d.[nº cliente]=i.[nº cliente] and d.contacto=i.contacto and isnull(d.estado, 0) <> -1))' + @nl
+    + N'			-- Sugerencia 1691: y sus filas de vendedor por grupo de producto (peluquería), solo el vendedor; dispara trgVendedoresClienteGrupoProducto (un correo por sentencia).' + @nl
+    + N'			update v set Vendedor = ''NV'' from VendedoresClienteGrupoProducto as v inner join inserted as i on v.Empresa = i.empresa and v.Cliente = i.[nº cliente] and v.Contacto = i.contacto inner join deleted as d on d.empresa = i.empresa and d.[nº cliente] = i.[nº cliente] and d.contacto = i.contacto where i.estado = -1 and isnull(d.estado, 0) <> -1 and v.Vendedor <> ''NV''';
 
 IF @def IS NULL
 BEGIN
@@ -100,7 +113,7 @@ EXEC sys.sp_executesql @def;
 PRINT N'trgClientesUpd cambiado: los contactos que pasan a nulo (-1) se quedan en el vendedor NV.';
 GO
 
--- Comprobación: tiene que salir 1.
+-- Comprobación: tiene que salir 2 (los dos comentarios del cambio).
 SELECT (LEN(definition) - LEN(REPLACE(definition, N'Sugerencia 1691', N''))) / LEN(N'Sugerencia 1691') AS VecesCambiado
 FROM sys.sql_modules WHERE object_id = OBJECT_ID('dbo.trgClientesUpd');
 GO

@@ -45,6 +45,9 @@ namespace NestoAPI.Infraestructure.Clientes
                 .Where(v => v.Empresa == clienteDB.Empresa && v.Cliente == clienteDB.Nº_Cliente && v.Contacto == clienteDB.Contacto)
                 .FirstOrDefault();
             VendedorGrupoProductoDTO filaNueva = cambios.VendedoresGrupoProducto?.FirstOrDefault();
+            // Sugerencia 1691: al anular, el vendedor de la fila de grupo también lo pone la regla (NV) y no se crea ninguna fila: lo que
+            // traiga el DTO no se valida como un cambio del usuario. Si la fila la lleva alguien de fuera, sigue el 403 de siempre.
+            bool seAnula = ReglaVendedorContactoAnulado.SeAnula(clienteDB.Estado, cambios.estado);
             DatosPermisoClienteComercial datos = new DatosPermisoClienteComercial
             {
                 EsOficina = EsUsuarioDeOficina(user),
@@ -52,13 +55,13 @@ namespace NestoAPI.Infraestructure.Clientes
                 VendedorActual = clienteDB.Vendedor,
                 // Sugerencia 1691: al anular, el vendedor lo pone la regla (el genérico), no el usuario: el que mande el DTO no se
                 // valida como un cambio suyo (un vendedor raso puede anular su contacto aunque el NV no sea de su conjunto).
-                VendedorDestino = ReglaVendedorContactoAnulado.SeAnula(clienteDB.Estado, cambios.estado) ? clienteDB.Vendedor : cambios.vendedor,
+                VendedorDestino = seAnula ? clienteDB.Vendedor : cambios.vendedor,
                 CambiaEstado = cambios.estado != null && clienteDB.Estado != cambios.estado,
                 CambiaPais = CambiaElPais(clienteDB.Pais, cambios.pais),
-                CambiaEstadoGrupo = CambiaElEstadoDelGrupo(filaGrupo, filaNueva),
-                CreaFilaGrupo = filaGrupo == null && !string.IsNullOrWhiteSpace(filaNueva?.vendedor),
+                CambiaEstadoGrupo = (!seAnula || filaGrupo != null) && CambiaElEstadoDelGrupo(filaGrupo, filaNueva),
+                CreaFilaGrupo = !seAnula && filaGrupo == null && !string.IsNullOrWhiteSpace(filaNueva?.vendedor),
                 VendedorGrupoActual = filaGrupo?.Vendedor,
-                VendedorGrupoDestino = filaNueva?.vendedor
+                VendedorGrupoDestino = seAnula ? filaGrupo?.Vendedor : filaNueva?.vendedor
             };
 
             if (!datos.EsOficina && datos.VendedorDelUsuario != null)

@@ -215,6 +215,132 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             Assert.AreEqual("TE", clienteDB.Vendedor);
         }
 
+        // ---------- las filas de peluquería (VendedoresClienteGrupoProducto), decidido el 15/12/26 ----------
+
+        private static VendedorClienteGrupoProducto Grupo(string cliente, string contacto, string vendedor, short estado = 0)
+            => new VendedorClienteGrupoProducto
+            {
+                Empresa = EMPRESA, Cliente = cliente, Contacto = contacto, GrupoProducto = "PEL", Vendedor = vendedor, Estado = estado, Usuario = "viejo"
+            };
+
+        [TestMethod]
+        public void Regla_AplicarAGrupos_SoloAlAnularYSoloElVendedor()
+        {
+            var filas = new List<VendedorClienteGrupoProducto> { Grupo("1", "0", "JE", 9), Grupo("1", "0", "NV "), null };
+
+            Assert.AreEqual(0, ReglaVendedorContactoAnulado.AplicarAGrupos(-1, -1, filas, "manuel"), "ya era nulo");
+            Assert.AreEqual(0, ReglaVendedorContactoAnulado.AplicarAGrupos(0, 9, filas, "manuel"));
+            Assert.AreEqual("JE", filas[0].Vendedor);
+            Assert.AreEqual(1, ReglaVendedorContactoAnulado.AplicarAGrupos(0, -1, filas, "manuel"), "la que ya está en NV no cuenta");
+            Assert.AreEqual("NV", filas[0].Vendedor);
+            Assert.AreEqual((short)9, filas[0].Estado, "el estado de la fila no se toca");
+            Assert.AreEqual("manuel", filas[0].Usuario);
+            Assert.AreEqual("viejo", filas[1].Usuario);
+            Assert.AreEqual(0, ReglaVendedorContactoAnulado.AplicarAGrupos(0, -1, null, "manuel"));
+        }
+
+        [TestMethod]
+        public async Task Put_Anular_LaFilaDePeluqueriaTambienANV()
+        {
+            var clienteDB = Ficha("17377", "1", 0, "JE");
+            VendedorClienteGrupoProducto fila = Grupo("17377", "1", "JE", 0);
+            NVEntities db = Db(new List<Cliente> { clienteDB }, new List<VendedorClienteGrupoProducto> { fila });
+            ClientesController controller = Controlador(db, Equipo("JE"));
+            controller.User = Usuario("Pepe", "JE");
+
+            var resultado = await controller.PutCliente(new ClienteDTO
+            {
+                empresa = EMPRESA, cliente = "17377", contacto = "1", estado = -1, vendedor = "JE",
+                VendedoresGrupoProducto = new List<VendedorGrupoProductoDTO> { new VendedorGrupoProductoDTO { vendedor = "JE", estado = 0, grupoProducto = "PEL" } }
+            });
+
+            Assert.IsInstanceOfType(resultado, typeof(StatusCodeResult), "un raso que anula su contacto no recibe 403 por el NV de peluquería");
+            Assert.AreEqual("NV", clienteDB.Vendedor);
+            Assert.AreEqual("NV", fila.Vendedor);
+            Assert.AreEqual((short)0, fila.Estado);
+        }
+
+        [TestMethod]
+        public async Task Put_Anular_LaFilaDePeluqueriaLaLlevaUnoDeFuera_403ComoHoy()
+        {
+            var clienteDB = Ficha("17377", "1", 0, "JE");
+            VendedorClienteGrupoProducto fila = Grupo("17377", "1", "OT", 0);
+            NVEntities db = Db(new List<Cliente> { clienteDB }, new List<VendedorClienteGrupoProducto> { fila });
+            ClientesController controller = Controlador(db, Equipo("JE"));
+            controller.User = Usuario("Pepe", "JE");
+
+            var resultado = await controller.PutCliente(new ClienteDTO { empresa = EMPRESA, cliente = "17377", contacto = "1", estado = -1, vendedor = "JE" });
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, ((NegotiatedContentResult<string>)resultado).StatusCode);
+            Assert.AreEqual("OT", fila.Vendedor);
+            Assert.AreEqual("JE", clienteDB.Vendedor);
+        }
+
+        [TestMethod]
+        public async Task Put_Anular_SinFilaDePeluqueria_NoSeCreaNinguna()
+        {
+            var clienteDB = Ficha("17377", "1", 0, "JE");
+            NVEntities db = Db(new List<Cliente> { clienteDB });
+            ClientesController controller = Controlador(db, Equipo("JE"));
+            controller.User = Usuario("Pepe", "JE");
+
+            var resultado = await controller.PutCliente(new ClienteDTO
+            {
+                empresa = EMPRESA, cliente = "17377", contacto = "1", estado = -1, vendedor = "JE",
+                VendedoresGrupoProducto = new List<VendedorGrupoProductoDTO> { new VendedorGrupoProductoDTO { vendedor = "JE", estado = 0, grupoProducto = "PEL" } }
+            });
+
+            Assert.IsInstanceOfType(resultado, typeof(StatusCodeResult));
+            A.CallTo(() => grupos.Add(A<VendedorClienteGrupoProducto>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Put_SinAnular_LaFilaDePeluqueriaComoSiempre()
+        {
+            var clienteDB = Ficha("17377", "1", 0, "JE");
+            VendedorClienteGrupoProducto fila = Grupo("17377", "1", "JE", 0);
+            NVEntities db = Db(new List<Cliente> { clienteDB }, new List<VendedorClienteGrupoProducto> { fila });
+            ClientesController controller = Controlador(db, Equipo("AD"));
+            controller.User = Usuario("Aida", "AD", "Administración");
+
+            var resultado = await controller.PutCliente(new ClienteDTO
+            {
+                empresa = EMPRESA, cliente = "17377", contacto = "1", estado = 9, vendedor = "JE",
+                VendedoresGrupoProducto = new List<VendedorGrupoProductoDTO> { new VendedorGrupoProductoDTO { vendedor = "OT", estado = 9, grupoProducto = "PEL" } }
+            });
+
+            Assert.IsInstanceOfType(resultado, typeof(StatusCodeResult));
+            Assert.AreEqual("OT", fila.Vendedor);
+            Assert.AreEqual((short)9, fila.Estado);
+        }
+
+        [TestMethod]
+        public async Task DejarDeVisitar_PasarANulo_LaFilaDePeluqueriaTambienANV()
+        {
+            var servicio = A.Fake<IServicioGestorClientes>();
+            VendedorClienteGrupoProducto fila = Grupo("30000", "0", "OT", 0);
+            var clienteDB = new Cliente
+            {
+                Empresa = EMPRESA, Nº_Cliente = "30000", Contacto = "0", Estado = Constantes.Clientes.Estados.VISITA_TELEFONICA, Vendedor = "TE",
+                VendedoresClienteGrupoProductoes = new List<VendedorClienteGrupoProducto> { fila }
+            };
+            A.CallTo(() => servicio.BuscarCliente(A<NVEntities>._, A<string>._, A<string>._, A<string>._)).Returns(clienteDB);
+            A.CallTo(() => servicio.BuscarContactos(A<NVEntities>._, A<string>._, A<string>._, A<string>._)).Returns(new List<Cliente>());
+            A.CallTo(() => servicio.VendedoresPresenciales()).Returns(new List<string> { "PR" });
+            A.CallTo(() => servicio.BuscarSeguimiento(A<string>._, A<string>._, A<string>._))
+                .Returns(new SeguimientoCliente { Comentarios = "Cerrado. Pasar a nulo" });
+            var gestor = new GestorClientes(servicio, A.Fake<IServicioAgencias>(), null);
+
+            List<Cliente> modificados = await gestor.DejarDeVisitar(Db(new List<Cliente> { clienteDB }), new ClienteCrear
+            {
+                Empresa = EMPRESA, Cliente = "30000", Contacto = "0", VendedorEstetica = Constantes.Vendedores.VENDEDOR_GENERAL, Usuario = "te"
+            });
+
+            Assert.AreEqual("NV", modificados[0].Vendedor);
+            Assert.AreEqual("NV", fila.Vendedor, "antes se quedaba con OT (la rama solo la tocaba si era la del vendedor de estética)");
+            Assert.AreEqual((short)0, fila.Estado);
+        }
+
         // ---------- «Dejar de visitar» con «pasar a nulo» ----------
 
         [TestMethod]
@@ -413,11 +539,14 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
                 Teléfono = "", Web = "", Pais = "ES"
             };
 
-        private static NVEntities Db(List<Cliente> clientes)
+        private DbSet<VendedorClienteGrupoProducto> grupos;
+
+        private NVEntities Db(List<Cliente> clientes, List<VendedorClienteGrupoProducto> filasGrupo = null)
         {
             NVEntities db = A.Fake<NVEntities>();
             A.CallTo(() => db.Clientes).Returns(Set(clientes));
-            A.CallTo(() => db.VendedoresClientesGruposProductos).Returns(Set(new List<VendedorClienteGrupoProducto>()));
+            grupos = Set(filasGrupo ?? new List<VendedorClienteGrupoProducto>());
+            A.CallTo(() => db.VendedoresClientesGruposProductos).Returns(grupos);
             A.CallTo(() => db.LinPedidoVtas).Returns(Set(new List<LinPedidoVta>()));
             A.CallTo(() => db.ExtractosCliente).Returns(Set(new List<ExtractoCliente>()));
             A.CallTo(() => db.CabsFacturasVtas).Returns(Set(new List<CabFacturaVta>()));

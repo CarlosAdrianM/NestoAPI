@@ -1443,8 +1443,10 @@ namespace NestoAPI.Infraestructure
             }
 
             // Sugerencia 1691: si este camino lo anula («pasar a nulo»), se queda en el genérico, venga de la rama que venga (hoy ya lo
-            // hace la rama del telefónico, pero la regla es UNA para todos los caminos). El de peluquería no se toca.
+            // hace la rama del telefónico, pero la regla es UNA para todos los caminos).
             clienteDB.Vendedor = ReglaVendedorContactoAnulado.VendedorQueQueda(estadoAnterior, clienteDB.Estado, clienteDB.Vendedor);
+            // Y sus filas de peluquería también (las que haya, incluida la que se acabe de crear arriba como siempre)
+            _ = ReglaVendedorContactoAnulado.AplicarAGrupos(estadoAnterior, clienteDB.Estado, clienteDB.VendedoresClienteGrupoProductoes, cliente.Usuario);
 
             clienteDB.Usuario = cliente.Usuario;
 

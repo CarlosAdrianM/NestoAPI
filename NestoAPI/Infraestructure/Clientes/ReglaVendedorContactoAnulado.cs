@@ -1,4 +1,5 @@
 using NestoAPI.Models;
+using System.Collections.Generic;
 
 namespace NestoAPI.Infraestructure.Clientes
 {
@@ -12,7 +13,8 @@ namespace NestoAPI.Infraestructure.Clientes
     /// <list type="bullet">
     /// <item>Solo al PASAR a nulo: un contacto que ya era nulo y se guarda sin cambiar de estado conserva su vendedor.</item>
     /// <item>Al recuperarlo (de nulo a otro estado) manda lo que elige el usuario, como siempre.</item>
-    /// <item>El vendedor de peluquería (VendedoresClienteGrupoProducto) no se toca: no está decidido.</item>
+    /// <item>Las filas de vendedor por grupo de producto (peluquería, VendedoresClienteGrupoProducto) del contacto también pasan a NV
+    /// (Manuel 15/12/26: «sí, todos a NV»); solo el vendedor, el estado de la fila no, y no se crea ninguna fila que no exista.</item>
     /// <item>Los otros estados negativos no entran (solo existe el -1 en la práctica).</item>
     /// </list>
     /// </summary>
@@ -31,6 +33,33 @@ namespace NestoAPI.Infraestructure.Clientes
         public static string VendedorQueQueda(short? estadoAnterior, short? estadoNuevo, string vendedorPedido)
         {
             return SeAnula(estadoAnterior, estadoNuevo) ? Constantes.Vendedores.VENDEDOR_GENERAL : vendedorPedido;
+        }
+
+        /// <summary>
+        /// Si se anula, las filas de grupo de producto del contacto que no estén ya en el genérico pasan a él (solo el vendedor; el usuario
+        /// de auditoría, si viene). Sin anulación, no toca nada. Devuelve cuántas ha cambiado.
+        /// </summary>
+        public static int AplicarAGrupos(short? estadoAnterior, short? estadoNuevo, IEnumerable<VendedorClienteGrupoProducto> filas, string usuario)
+        {
+            if (!SeAnula(estadoAnterior, estadoNuevo) || filas == null)
+            {
+                return 0;
+            }
+            int cambiadas = 0;
+            foreach (VendedorClienteGrupoProducto fila in filas)
+            {
+                if (fila == null || fila.Vendedor?.Trim() == Constantes.Vendedores.VENDEDOR_GENERAL)
+                {
+                    continue;
+                }
+                fila.Vendedor = Constantes.Vendedores.VENDEDOR_GENERAL;
+                if (!string.IsNullOrWhiteSpace(usuario))
+                {
+                    fila.Usuario = usuario;
+                }
+                cambiadas++;
+            }
+            return cambiadas;
         }
     }
 }

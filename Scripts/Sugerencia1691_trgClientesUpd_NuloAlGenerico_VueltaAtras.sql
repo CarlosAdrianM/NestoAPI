@@ -1,7 +1,7 @@
 ﻿/*
     VUELTA ATRÁS de Sugerencia1691_trgClientesUpd_NuloAlGenerico.sql (15/12/26): deja la condición del UPDATE del vendedor NV de
-    dbo.trgClientesUpd como estaba (solo «where i.estado=2»). Lo demás del disparador no se toca.
-    Los contactos que ya se pasaron a NV no vuelven a su vendedor (para eso, el bloque de deshacer de
+    dbo.trgClientesUpd como estaba (solo «where i.estado=2») y quita el UPDATE de las filas de peluquería. Lo demás del disparador no se toca.
+    Los contactos (y sus filas de peluquería) que ya se pasaron a NV no vuelven a su vendedor (para eso, el bloque de deshacer de
     Sugerencia1691_Clientes_NulosAlGenerico_Limpieza.sql, que solo cubre los de la limpieza).
 
     Como sa en NV. Se puede lanzar entero y repetir: si no está aplicado, lo dice y no hace nada.
@@ -17,9 +17,11 @@ DECLARE @def nvarchar(max) = (SELECT definition FROM sys.sql_modules WHERE objec
 DECLARE @nl nchar(2) = NCHAR(13) + NCHAR(10);
 -- Exactamente el mismo texto que pone el script de ida
 DECLARE @viejo nvarchar(100) = N'where i.estado=2';
-DECLARE @nuevo nvarchar(1000) = N'where i.estado=2' + @nl
+DECLARE @nuevo nvarchar(4000) = N'where i.estado=2' + @nl
     + N'			-- Sugerencia 1691 (15/12/26): también al PASAR a nulo (-1); comparado con deleted porque update(estado) salta aunque no cambie.' + @nl
-    + N'			or (i.estado=-1 and isnull(c.vendedor, '''') <> ''NV'' and exists (select 1 from deleted as d where d.empresa=i.empresa and d.[nº cliente]=i.[nº cliente] and d.contacto=i.contacto and isnull(d.estado, 0) <> -1))';
+    + N'			or (i.estado=-1 and isnull(c.vendedor, '''') <> ''NV'' and exists (select 1 from deleted as d where d.empresa=i.empresa and d.[nº cliente]=i.[nº cliente] and d.contacto=i.contacto and isnull(d.estado, 0) <> -1))' + @nl
+    + N'			-- Sugerencia 1691: y sus filas de vendedor por grupo de producto (peluquería), solo el vendedor; dispara trgVendedoresClienteGrupoProducto (un correo por sentencia).' + @nl
+    + N'			update v set Vendedor = ''NV'' from VendedoresClienteGrupoProducto as v inner join inserted as i on v.Empresa = i.empresa and v.Cliente = i.[nº cliente] and v.Contacto = i.contacto inner join deleted as d on d.empresa = i.empresa and d.[nº cliente] = i.[nº cliente] and d.contacto = i.contacto where i.estado = -1 and isnull(d.estado, 0) <> -1 and v.Vendedor <> ''NV''';
 
 IF @def IS NULL
 BEGIN

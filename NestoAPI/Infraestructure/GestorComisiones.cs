@@ -199,7 +199,9 @@ namespace NestoAPI.Infraestructure
             }
         }
 
-        internal static void ActualizarVendedorClienteGrupoProducto(NVEntities db, Cliente clienteDB, ClienteDTO cliente, string usuarioAuditoria = null)
+        /// <param name="seAnula">Sugerencia 1691: el PUT anula el contacto. Lo que mande el DTO se aplica como siempre a la fila que hay, pero
+        /// todas sus filas quedan en NV (<see cref="Clientes.ReglaVendedorContactoAnulado.AplicarAGrupos"/>) y no se crea ninguna.</param>
+        internal static void ActualizarVendedorClienteGrupoProducto(NVEntities db, Cliente clienteDB, ClienteDTO cliente, string usuarioAuditoria = null, bool seAnula = false)
         {
             // El usuario autenticado manda; el del DTO solo cuando no hay otro (tests, llamadas internas)
             string usuario = string.IsNullOrWhiteSpace(usuarioAuditoria) ? cliente.usuario : usuarioAuditoria;
@@ -215,6 +217,16 @@ namespace NestoAPI.Infraestructure
             if (vendedorGrupoActual != null)
             {
                 AplicarVendedorGrupo(vendedorGrupoActual, vendedorGrupoNuevo, usuario);
+            }
+            if (seAnula)
+            {
+                _ = Clientes.ReglaVendedorContactoAnulado.AplicarAGrupos(Constantes.Clientes.Estados.VISITA_PRESENCIAL, Constantes.Clientes.Estados.NULO,
+                    vendedoresActuales, UsuarioAuditoriaHelper.ParaAuditoria(usuario));
+                return;
+            }
+            if (vendedorGrupoActual != null)
+            {
+                return;
             }
             else if (vendedorGrupoNuevo != null && vendedorGrupoNuevo.vendedor != null)
             {
