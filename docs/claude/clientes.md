@@ -655,3 +655,48 @@ Apple rechazó la beta por la guía 2.1(a): la app entra con correo + código de
   igual; un pedido web o un alta con el CIF de la empresa pueden casar con esta ficha.
 - Tests: `CuentaDemostracionTests`, `AuthControllerCuentaDemostracionTests` y `FiltroCuentaDemostracionServidorTests` (HttpServer en
   memoria con rutas por atributo: el cliente de la ruta y de la consulta llega al filtro como en producción).
+
+## Contactos anulados: al vendedor genérico y se pueden buscar (sugerencia 1691 de Manuel, 15/12/26)
+
+Caso: el 17377/1 se anuló y se quedó a nombre de su vendedor (en vez de NV), y en el buscador de la ficha no salía, así que no se podía
+recuperar. Medido el 15/12/26: 45 contactos nulos de la empresa 1 con vendedor distinto de NV; la mayoría de las anulaciones se hacen aún
+desde Nesto viejo (Aida: 19 en diciembre y 45 en noviembre; la API, 3 y 2).
+
+- **LA regla** (`ReglaVendedorContactoAnulado`, pura): al PASAR a nulo (`Estados.NULO`, -1; de cualquier otro estado, también sin estado)
+  el contacto se queda en `VENDEDOR_GENERAL` (NV), mande lo que mande el DTO y aunque la ficha no tuviera vendedor. Un contacto que ya era
+  nulo y se guarda sin cambiar de estado conserva su vendedor; al recuperarlo (de -1 a otro estado) manda el que elige el usuario. Solo el
+  -1 (`GuardiaAnulacionCliente.EsAnulacion` mira cualquier negativo; en la práctica solo existe el -1).
+- **Caminos de la API que anulan** (los dos que hay): PUT `api/Clientes/ClienteComercial` (`AplicarCambiosClienteComercial`) y «Dejar de
+  visitar» con «pasar a nulo» en el seguimiento (`GestorClientes.DejarDeVisitar`, también por `ServicioDejarDeVisitar` para los otros
+  contactos). Revisados y que NO anulan: PUT `api/Clientes` (`PrepararClienteModificar`), cambio de forma fiscal (no copia estados
+  negativos), sincronización de Odoo (`ClientesSyncHandler`: cambia el vendedor, nunca el estado; puede ponerle vendedor a un nulo y eso no se
+  toca).
+- **Permisos**: la regla se aplica después de `ValidadorCambioClienteComercial`, y el validador, cuando el PUT anula, NO cuenta el vendedor
+  del DTO como un cambio del usuario (lo pone la regla): un vendedor raso puede anular su contacto aunque Nesto mande NV (el NV no está en su
+  conjunto). Recuperar un nulo en NV: Administración, Dirección e Informática siempre; un jefe de ventas también (NV está en su conjunto); un
+  raso no (como hasta ahora: el NV no es suyo).
+- **El vendedor de peluquería** (`VendedoresClienteGrupoProducto`) NO se toca: sin decidir.
+- **Nesto viejo** (escribe directo en la tabla): `Scripts/Sugerencia1691_trgClientesUpd_NuloAlGenerico.sql` (SIN lanzar; vuelta atrás en
+  `..._VueltaAtras.sql`) amplía en `trgClientesUpd` la única condición del UPDATE que ya pone NV a los que pasan a estado 2: también al pasar
+  a -1, comparando con `deleted` (update(estado) salta aunque el estado no cambie, porque se guarda la fila entera); el estado 2 queda igual.
+  Ese UPDATE de dentro no vuelve a disparar `trgClientesUpd` (RECURSIVE_TRIGGERS en OFF: sin correo ni fila de «Vendedor» en
+  logmodificaciones, como con el estado 2) y `trgClientesNestoViejoVendedor` sale por `TRIGGER_NESTLEVEL() > 1`. Anular con saldo: el
+  disparador hace ROLLBACK antes y, tras él, `inserted` queda vacía, así que el vendedor no cambia. Comprobado en LocalDB con la definición
+  de producción del 15/12/26 (Nesto viejo con la fila entera, ya nulo, estado 2, con saldo, bloqueo del vendedor encendido, varias filas, la
+  vuelta atrás deja el texto idéntico).
+- **Limpieza** de los que ya están mal: `Scripts/Sugerencia1691_Clientes_NulosAlGenerico_Limpieza.sql` (SIN lanzar; como sa en NV): enseña
+  lo que cambia, guarda el vendedor anterior en `dbo.Sugerencia1691_VendedorAnteriorNulos`, tope de 60 y UNA sentencia UPDATE (un solo
+  correo «Cambio de Vendedor» con la tabla entera a los vendedores afectados, Carlos y Manuel; los 45 van a Odoo por Nesto_sync). Los de
+  vendedor vacío no se tocan. Bloque de deshacer comentado al final.
+- **Buscar los nulos** (aditivo): `GET api/Clientes?empresa=&vendedor=&filtro=&incluirNulos=true` añade, DETRÁS de todos los activos, los
+  contactos con Estado = -1 de la empresa que coinciden con el filtro (los mismos campos) y con el vendedor (la misma condición: cabecera o
+  grupo de producto), el número exacto primero y como mucho `MAXIMO_NULOS_BUSQUEDA` (50). Consulta aparte por SQL (`ConsultaNulos`; el
+  índice de Lucene no los tiene y la consulta de siempre no se toca); si falla, la búsqueda sale sin ellos y queda en ELMAH. Sin el
+  parámetro, exactamente lo de siempre (Nesto, NestoApp y TNV). `estado` y `nombreEstado` («Nulo», de `EstadosCliente`) van rellenos.
+  Con `vendedor` informado y los nulos ya en NV, un nulo no sale por su antiguo vendedor: es lo correcto. Un token de cliente de la tienda
+  no puede usarlo (se ignora). Solo en la acción con `vendedor` (Nesto manda `vendedor=` vacío para todos); `empresa&filtro&incluirNulos`
+  sin `vendedor` va a la otra acción y lo ignora. `GET api/Clientes?empresa=&cliente=&contacto=` ya devolvía un nulo (no filtra estado).
+- Tests: `VendedorContactoAnulado1691Tests` (regla, PUT entero con raso/jefe/oficina, «Dejar de visitar», búsqueda, regresión 17377/1),
+  `BusquedaNulosLocalDbTests` (la búsqueda contra LocalDB con el EDMX de verdad) y el enrutado en `ClientesControllerVendedorTelefonicoTests`.
+- Pendiente de decidir: el vendedor de peluquería al anular; el correo «Cambio de Vendedor» sale en las anulaciones de la API (el disparador
+  lo manda por el cambio a NV) pero no en las de Nesto viejo (UPDATE de dentro del disparador).

@@ -1276,6 +1276,7 @@ namespace NestoAPI.Infraestructure
             {
                 throw new NotFoundException($"No existe el cliente {cliente.Empresa}/{cliente.Cliente}/{cliente.Contacto}");
             }
+            short? estadoAnterior = clienteDB.Estado; // sugerencia 1691
             string nuevoVendedor = string.Empty;
             short nuevoEstado = Constantes.Clientes.Estados.VISITA_TELEFONICA;
             List<Cliente> contactos = await servicio.BuscarContactos(db, cliente.Empresa, cliente.Cliente, cliente.Contacto);
@@ -1440,6 +1441,10 @@ namespace NestoAPI.Infraestructure
                     });
                 }
             }
+
+            // Sugerencia 1691: si este camino lo anula («pasar a nulo»), se queda en el genérico, venga de la rama que venga (hoy ya lo
+            // hace la rama del telefónico, pero la regla es UNA para todos los caminos). El de peluquería no se toca.
+            clienteDB.Vendedor = ReglaVendedorContactoAnulado.VendedorQueQueda(estadoAnterior, clienteDB.Estado, clienteDB.Vendedor);
 
             clienteDB.Usuario = cliente.Usuario;
 

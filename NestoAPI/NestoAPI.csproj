@@ -1225,6 +1225,7 @@
     <Compile Include="Infraestructure\Clientes\CodigoPostalNoExisteException.cs" />
     <Compile Include="Infraestructure\Clientes\GuardiaAnulacionCliente.cs" />
     <Compile Include="Infraestructure\Clientes\ReglaOtrosContactosDejarDeVisitar.cs" />
+    <Compile Include="Infraestructure\Clientes\ReglaVendedorContactoAnulado.cs" />
     <Compile Include="Infraestructure\Clientes\ReglaPersonasContactoModificar.cs" />
     <Compile Include="Infraestructure\Clientes\ServicioDejarDeVisitar.cs" />
     <Compile Include="Infraestructure\Clientes\CambioDiasEnServirConPicking.cs" />

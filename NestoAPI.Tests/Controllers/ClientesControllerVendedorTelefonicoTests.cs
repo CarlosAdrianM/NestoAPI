@@ -190,7 +190,7 @@ namespace NestoAPI.Tests.Controllers
         private static string Firma(HttpActionDescriptor accion)
             => accion.ActionName + "(" + string.Join(",", accion.GetParameters().Select(p => p.ParameterName)) + ")";
 
-        private const string BUSQUEDA_CON_VENDEDOR = "GetClientes(empresa,vendedor,filtro,contactoTelefonicoPrimero,vendedorTelefonico)";
+        private const string BUSQUEDA_CON_VENDEDOR = "GetClientes(empresa,vendedor,filtro,contactoTelefonicoPrimero,vendedorTelefonico,incluirNulos)";
 
         [TestMethod]
         public void Enrutado_LasCombinacionesQueSeUsanHoyYLaNueva_VanALaAccionDeSiempre()
@@ -202,6 +202,9 @@ namespace NestoAPI.Tests.Controllers
             // Nesto nuevo (Rapports con PermitirVerClientesTodosLosVendedores)
             Assert.AreEqual(BUSQUEDA_CON_VENDEDOR, Firma(AccionPara("empresa=1&vendedor=&filtro=peluqueria&contactoTelefonicoPrimero=true&vendedorTelefonico=MPP")));
             Assert.AreEqual(BUSQUEDA_CON_VENDEDOR, Firma(AccionPara("empresa=1&vendedor=MPP&filtro=peluqueria&contactoTelefonicoPrimero=true&vendedorTelefonico=MPP")));
+            // Sugerencia 1691: la ficha de Nesto con los nulos (con vendedor vacío o con uno), a la misma acción
+            Assert.AreEqual(BUSQUEDA_CON_VENDEDOR, Firma(AccionPara("empresa=1&vendedor=&filtro=peluqueria&incluirNulos=true")));
+            Assert.AreEqual(BUSQUEDA_CON_VENDEDOR, Firma(AccionPara("empresa=1&vendedor=PA&filtro=peluqueria&incluirNulos=true")));
             // NestoApp y Nesto sin vendedor
             Assert.AreEqual("GetClientes(empresa,filtro)", Firma(AccionPara("empresa=1&filtro=peluqueria")));
             Assert.AreEqual("GetClientes(filtro)", Firma(AccionPara("filtro=peluqueria")));

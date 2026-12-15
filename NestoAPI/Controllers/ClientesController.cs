@@ -163,7 +163,10 @@ namespace NestoAPI.Controllers
         // y «vendedor» queda solo como filtro (vacío = todos los vendedores): así la centralita con
         // PermitirVerClientesTodosLosVendedores encuentra clientes de otros sin perder la prioridad. Sin él,
         // decide «vendedor», como siempre (Nesto ya publicado, NestoApp).
-        public async Task<IQueryable<ClienteDTO>> GetClientes(string empresa, string vendedor, string filtro, bool contactoTelefonicoPrimero = false, string vendedorTelefonico = null)
+        // incluirNulos (sugerencia 1691, 15/12/26, aditivo): con true, al final de la lista van también los contactos anulados
+        // (Estado = -1) que coinciden con el filtro y con el vendedor, para poder encontrarlos y recuperarlos desde la ficha. Sin él,
+        // exactamente lo de siempre. Un token de cliente de la tienda no lo puede usar (se ignora).
+        public async Task<IQueryable<ClienteDTO>> GetClientes(string empresa, string vendedor, string filtro, bool contactoTelefonicoPrimero = false, string vendedorTelefonico = null, bool incluirNulos = false)
         {
             if ((filtro == null) || ((filtro.Length < 4) && (!filtro.All(c => char.IsDigit(c)))))
             {
@@ -281,11 +284,83 @@ namespace NestoAPI.Controllers
             {
                 lista = ContactoTelefonicoPrimero.Ordenar(lista);
             }
+            // Sugerencia 1691: los anulados, después de todos los activos (y sin tocar la consulta de siempre)
+            if (BuscaNulos(incluirNulos, User))
+            {
+                lista = AnadirNulosAlFinal(lista, LeerNulosSeguro(clientesVendedor, empresa, filtro));
+            }
             // NestoAPI#879: la dirección completa (con la Dirección 2) de toda la lista, en una consulta
             DireccionCompletaCliente.Rellenar(db, lista);
             // Nesto#656 / NestoApp#303: el nombre del estado, en memoria después de materializar (sin JOIN; caché por empresa)
             NombresEstadoCliente.Rellenar(lista);
             return lista.AsQueryable();
+        }
+
+        /// <summary>Sugerencia 1691: como mucho estos contactos anulados en una búsqueda con <c>incluirNulos</c>.</summary>
+        internal const int MAXIMO_NULOS_BUSQUEDA = 50;
+
+        /// <summary>
+        /// Sugerencia 1691: ¿se buscan también los anulados? Solo si se piden y quien llama no es un cliente de la tienda (con su token,
+        /// <c>incluirNulos</c> se ignora: ve lo mismo que antes).
+        /// </summary>
+        internal static bool BuscaNulos(bool incluirNulos, System.Security.Principal.IPrincipal usuario)
+        {
+            return incluirNulos && !ValidadorAccesoCliente.EsClienteTienda(usuario);
+        }
+
+        /// <summary>
+        /// Sugerencia 1691: los contactos ANULADOS (Estado = -1) de la empresa que coinciden con el filtro (los mismos campos que la búsqueda
+        /// de siempre) y con el vendedor (<paramref name="clientesVendedor"/>, la misma condición). Primero el número exacto y como mucho
+        /// <see cref="MAXIMO_NULOS_BUSQUEDA"/>. Consulta aparte, por SQL: el índice de Lucene no los tiene y la de siempre no se toca.
+        /// </summary>
+        internal static IQueryable<ClienteDTO> ConsultaNulos(IQueryable<Cliente> clientes, IQueryable<Cliente> clientesVendedor, string empresa, string filtro)
+        {
+            short nulo = Constantes.Clientes.Estados.NULO;
+            return clientes
+                .Where(c => c.Empresa == empresa && c.Estado == nulo &&
+                (
+                    c.Nº_Cliente.Equals(filtro) ||
+                    c.Nombre.Contains(filtro) ||
+                    c.Dirección.Contains(filtro) ||
+                    c.Teléfono.Contains(filtro) ||
+                    c.CIF_NIF.Contains(filtro) ||
+                    c.Población.Contains(filtro) ||
+                    c.Comentarios.Contains(filtro)
+                ))
+                .Where(c => clientesVendedor.Contains(c))
+                .OrderByDescending(c => c.Nº_Cliente == filtro)
+                .ThenBy(c => c.Nº_Cliente)
+                .ThenBy(c => c.Contacto)
+                .Take(MAXIMO_NULOS_BUSQUEDA)
+                .Select(PROYECCION_CLIENTE);
+        }
+
+        /// <summary>Sugerencia 1691: si la lectura de los anulados falla, la búsqueda sale con los activos (y queda en ELMAH).</summary>
+        private List<ClienteDTO> LeerNulosSeguro(IQueryable<Cliente> clientesVendedor, string empresa, string filtro)
+        {
+            try
+            {
+                return ConsultaNulos(db.Clientes, clientesVendedor, empresa, filtro).ToList();
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception(
+                    $"[Buscador] No se han podido buscar los contactos anulados para '{filtro}' (sale la búsqueda sin ellos): {ex.Message}", ex));
+                return new List<ClienteDTO>();
+            }
+        }
+
+        /// <summary>
+        /// Sugerencia 1691: los anulados van DETRÁS de todos los activos, en su orden; uno que ya estuviera en la lista (la factura de un
+        /// cliente de baja, NestoAPI#544) no se repite.
+        /// </summary>
+        internal static List<ClienteDTO> AnadirNulosAlFinal(List<ClienteDTO> activos, IEnumerable<ClienteDTO> nulos)
+        {
+            string Clave(ClienteDTO c) => $"{c.empresa?.Trim()}|{c.cliente?.Trim()}|{c.contacto?.Trim()}";
+            List<ClienteDTO> resultado = (activos ?? new List<ClienteDTO>()).ToList();
+            var yaEstan = new HashSet<string>(resultado.Select(Clave));
+            resultado.AddRange((nulos ?? Enumerable.Empty<ClienteDTO>()).Where(c => c != null && yaEstan.Add(Clave(c))));
+            return resultado;
         }
 
         // GET: api/Clientes
@@ -1305,6 +1380,7 @@ namespace NestoAPI.Controllers
         internal static void AplicarCambiosClienteComercial(Cliente clienteDB, ClienteDTO cliente, string usuarioAuditoria)
         {
             string usuario = UsuarioAuditoriaHelper.ParaAuditoria(string.IsNullOrWhiteSpace(usuarioAuditoria) ? cliente.usuario : usuarioAuditoria);
+            short? estadoAnterior = clienteDB.Estado;
             // estado es nullable en el DTO: un llamante que no lo envíe no debe machacarlo
             if (cliente.estado != null && clienteDB.Estado != cliente.estado)
             {
@@ -1312,9 +1388,12 @@ namespace NestoAPI.Controllers
                 clienteDB.Usuario = usuario;
             }
 
-            if (clienteDB.Vendedor != null && cliente.vendedor != null && clienteDB.Vendedor.Trim() != cliente.vendedor.Trim())
+            // Sugerencia 1691: al anular el contacto, el vendedor genérico, mande lo que mande el DTO (también si la ficha no tenía vendedor)
+            bool seAnula = ReglaVendedorContactoAnulado.SeAnula(estadoAnterior, cliente.estado);
+            string vendedorNuevo = ReglaVendedorContactoAnulado.VendedorQueQueda(estadoAnterior, cliente.estado, cliente.vendedor);
+            if ((clienteDB.Vendedor != null || seAnula) && vendedorNuevo != null && clienteDB.Vendedor?.Trim() != vendedorNuevo.Trim())
             {
-                clienteDB.Vendedor = cliente.vendedor;
+                clienteDB.Vendedor = vendedorNuevo;
                 clienteDB.Usuario = usuario;
             }
 

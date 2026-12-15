@@ -50,7 +50,9 @@ namespace NestoAPI.Infraestructure.Clientes
                 EsOficina = EsUsuarioDeOficina(user),
                 VendedorDelUsuario = VendedorDelUsuario(user, servicioUsuarioVendedor),
                 VendedorActual = clienteDB.Vendedor,
-                VendedorDestino = cambios.vendedor,
+                // Sugerencia 1691: al anular, el vendedor lo pone la regla (el genérico), no el usuario: el que mande el DTO no se
+                // valida como un cambio suyo (un vendedor raso puede anular su contacto aunque el NV no sea de su conjunto).
+                VendedorDestino = ReglaVendedorContactoAnulado.SeAnula(clienteDB.Estado, cambios.estado) ? clienteDB.Vendedor : cambios.vendedor,
                 CambiaEstado = cambios.estado != null && clienteDB.Estado != cambios.estado,
                 CambiaPais = CambiaElPais(clienteDB.Pais, cambios.pais),
                 CambiaEstadoGrupo = CambiaElEstadoDelGrupo(filaGrupo, filaNueva),

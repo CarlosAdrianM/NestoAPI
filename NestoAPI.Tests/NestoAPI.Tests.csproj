@@ -730,6 +730,8 @@
     <Compile Include="Infrastructure\GestorAgenciasGlovoTests.cs" />
     <Compile Include="Infrastructure\GestorClientesTests.cs" />
     <Compile Include="Infrastructure\Clientes\GuardiaAnulacionClienteTests.cs" />
+    <Compile Include="Infrastructure\Clientes\VendedorContactoAnulado1691Tests.cs" />
+    <Compile Include="Infrastructure\Clientes\BusquedaNulosLocalDbTests.cs" />
     <Compile Include="Infrastructure\Clientes\DatosParaModelos716Tests.cs" />
     <Compile Include="Infrastructure\Clientes\DejarDeVisitarOtrosContactosTests.cs" />
     <Compile Include="Infrastructure\Clientes\ContactoTelefonicoPrimeroTests.cs" />
