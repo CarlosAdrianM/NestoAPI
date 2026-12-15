@@ -102,14 +102,18 @@ Related files:
   token, `RastroLlamadasSinToken.Apuntar` (`Infraestructure/RastroLlamadasSinToken.cs`) deja en ELMAH «[Sin token] {ruta} desde {IP}, User-Agent {…}» como mucho
   UNA vez al día natural por endpoint e IP (`MemoriaRastroSinToken`, en memoria: tras reiniciar el sitio se vuelve a apuntar). IP: X-Forwarded-For o
   UserHostAddress. La respuesta no cambia; nunca lanza. Para cerrarlos: buscar «[Sin token]» en ELMAH unos días y avisar a quien salga.
-- **`PlantillaVentasController` entero (decisión de Carlos, 02/12/26)**: tampoco lleva `[Authorize]` (ni en la clase ni en ninguna acción) y todavía
-  NO se cierra: unos días de rastro antes. El MISMO mecanismo, como filtro de acción de la clase: `[RastroSinToken]` (`RastroSinTokenAttribute`, en
-  `Infraestructure/RastroLlamadasSinToken.cs`) llama a `RastroLlamadasSinToken.Apuntar` → ELMAH «[Sin token] GET api/PlantillaVentas/Buscar
-  (GetBuscarProductoContextual) desde {IP}, User-Agent {…}» con el mismo tope (una vez al día por endpoint e IP). La ruta es la PLANTILLA de la acción
-  y su nombre (las de la ruta por convenio salen «GET api/PlantillaVentas/{id} (GetCargarPrecio)»), no la URL: un id o una query distintos no son otro
-  endpoint. Al ser filtro de acción corre después de los de autorización: una acción que algún día lleve `[Authorize]` ya habrá contestado 401, y
-  `[CerradoAClientesTienda]` solo cierra a los clientes de la tienda, que traen token (no se apuntan). No cambia ninguna respuesta; nunca lanza. Para
-  cerrarlo: buscar «[Sin token] GET api/PlantillaVentas» / «POST api/PlantillaVentas» en ELMAH unos días, avisar a quien salga y poner `[Authorize]`.
+- **`PlantillaVentasController` entero: CERRADO con `[Authorize]` en la clase (OK de Carlos 15/12/26)**. Del 02/12/26 al 15/12/26 llevó el
+  filtro `[RastroSinToken]` (`RastroSinTokenAttribute`, en `Infraestructure/RastroLlamadasSinToken.cs`: «[Sin token] GET api/PlantillaVentas/…»
+  en ELMAH una vez al día por endpoint e IP, con la plantilla de la ruta y el nombre de la acción). Solo vio llamadas sin token de pruebas manuales
+  de Carlos (14/12, curl y Python): ningún cliente real. Comprobado leyendo el código: Nesto (`ClienteApiFactory` + `AuthTokenHandler`), NestoApp
+  (`auth.interceptor.ts` global sobre `URL_SERVIDOR`) y TiendasNuevaVision (cliente «MyHttpClient» con `AuthHeaderHandler`) mandan el token en
+  todas sus llamadas a `api/PlantillaVentas`; nada interno de la API la llama por HTTP. Única salvedad en Nesto: `ServicioDireccionesEntrega` con
+  el constructor de un argumento crea un `HttpClient` sin token, pero en producción el contenedor usa el de dos (con la fábrica); solo lo usan
+  tests. Ninguna acción lleva `[AllowAnonymous]` (test `PlantillaVentasController_ExigeTokenYSinRastroNiAllowAnonymous`). El atributo
+  `RastroSinTokenAttribute` se queda en el código SIN uso (por si hace falta para otro controlador); `RastroLlamadasSinToken.Apuntar` sigue
+  en uso en los dos endpoints de arriba. Los filtros `[CerradoAClientesTienda]`/`[AbiertoAClientesTienda]` no cambian: los clientes de la tienda
+  traen token y siguen con su 403. Las acciones `Get/Put/Post/DeleteLinPedidoVta` del final del controlador están COMENTADAS (`/* … */`): no
+  existen y ningún cliente las llama.
 
 ### Medir de noche las consultas nuevas del día (POST api/Diagnostico/MedirConsultas, 01/12/26)
 - Carlos: «que las lance el servidor de noche». Las consultas nuevas que no se han podido medir contra datos reales (en horario no se recorren tablas
@@ -128,7 +132,7 @@ Related files:
 ### Clientes de la tienda (TNV) en PedidosVenta y PlantillaVentas (NestoAPI#190, 01/12/26)
 - El token de la app de clientes (`/api/auth/token`, `/api/auth/prestashop-login`; claim «cliente», `ValidadorAccesoCliente.EsClienteTienda`)
   entraba en TODO `PedidosVentaController` (solo exige `[Authorize]`): listar los pedidos de cualquier vendedor o cliente, leer importes, guardar,
-  borrar, retener, unir, cambiar el cliente, documentos de impresión, facturas… Y en `PlantillaVentasController` (SIN `[Authorize]`) los datos de
+  borrar, retener, unir, cambiar el cliente, documentos de impresión, facturas… Y en `PlantillaVentasController` (entonces SIN `[Authorize]`; con él desde el 15/12/26) los datos de
   cualquier cliente por parámetro. Lo primero se cerró en f6f77a1a (`GetPedidoVenta` y `GetVersionPedido`, 404 al ajeno); esto es el resto.
 - UNA pieza: `[CerradoAClientesTienda]` (`Infraestructure/Seguridad/CerradoAClientesTiendaAttribute.cs`, filtro de autorización). Con token de
   cliente de la tienda → 403 «Esta operación no está disponible para clientes de la tienda. Si necesita algo de un pedido, póngase en contacto con

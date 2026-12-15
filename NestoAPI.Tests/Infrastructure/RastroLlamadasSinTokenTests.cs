@@ -76,12 +76,14 @@ namespace NestoAPI.Tests.Infrastructure
                 RastroSinTokenAttribute.Ruta("POST", null, "PlantillaVentas", null));
         }
 
-        /// <summary>Todavía NO se cierra: el controlador lleva el rastro y ninguna acción [Authorize] (la decisión es mirar unos días antes).</summary>
+        /// <summary>15/12/26 (OK de Carlos): cerrado con token; el rastro ya no hace falta y ninguna acción se abre con [AllowAnonymous].</summary>
         [TestMethod]
-        public void PlantillaVentasController_LlevaElRastroYSigueSinAuthorize()
+        public void PlantillaVentasController_ExigeTokenYSinRastroNiAllowAnonymous()
         {
-            Assert.IsNotNull(typeof(PlantillaVentasController).GetCustomAttribute<RastroSinTokenAttribute>());
-            Assert.IsNull(typeof(PlantillaVentasController).GetCustomAttribute<AuthorizeAttribute>());
+            Assert.IsNotNull(typeof(PlantillaVentasController).GetCustomAttribute<AuthorizeAttribute>());
+            Assert.IsNull(typeof(PlantillaVentasController).GetCustomAttribute<RastroSinTokenAttribute>());
+            Assert.IsFalse(typeof(PlantillaVentasController).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Any(m => m.GetCustomAttribute<AllowAnonymousAttribute>() != null));
         }
 
         private static HttpActionContext Contexto(IPrincipal principal, string plantilla)

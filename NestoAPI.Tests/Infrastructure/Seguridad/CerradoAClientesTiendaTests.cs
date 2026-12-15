@@ -217,11 +217,12 @@ namespace NestoAPI.Tests.Infrastructure.Seguridad
         }
 
         [TestMethod]
-        public void PlantillaVentas_SinFiltroEnLaClase_NiAuthorize()
+        public void PlantillaVentas_SinFiltroEnLaClase_ConAuthorize()
         {
-            // Las búsquedas de productos, stock y condiciones no son de ningún cliente: no se cierran. Y sigue sin [Authorize] de clase.
+            // Las búsquedas de productos, stock y condiciones no son de ningún cliente: sin filtro de la tienda en la clase. Desde el 15/12/26
+            // (OK de Carlos) la clase exige token; los clientes de la tienda siguen con el 403 de cada acción.
             Assert.IsFalse(typeof(PlantillaVentasController).GetCustomAttributes(typeof(CerradoAClientesTiendaAttribute), true).Any());
-            Assert.IsFalse(typeof(PlantillaVentasController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
+            Assert.IsTrue(typeof(PlantillaVentasController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
         }
 
         [TestMethod]
