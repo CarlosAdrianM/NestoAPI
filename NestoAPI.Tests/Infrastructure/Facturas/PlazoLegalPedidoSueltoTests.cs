@@ -306,14 +306,89 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
                 Facturas = new List<FilaAvisoPlazoLegal> { Apunte(10, "NV2620002").Fila, Apunte(11, "NV2620003", OrigenesPlazoLegal.FACTURAR_LO_SERVIDO).Fila }
             };
 
-            Assert.AreEqual("Resumen del 30/11/2026: 2 facturas por encima del plazo legal de pago (60 días)", AvisadorPlazoLegalFinDeMes.Asunto(aviso));
-            string html = AvisadorPlazoLegalFinDeMes.GenerarHtml(aviso);
+            Assert.AreEqual("Solo informativo, resumen del 30/11/2026: 2 facturas con el último cobro a más de 60 días de la entrega", AvisadorPlazoLegalFinDeMes.Asunto(aviso));
+            string html = WebUtility.HtmlDecode(AvisadorPlazoLegalFinDeMes.GenerarHtml(aviso));
             StringAssert.Contains(html, "<th>Origen</th>");
             StringAssert.Contains(html, "Pedido suelto (pedido 931784)");
             StringAssert.Contains(html, "Facturar lo servido (pedido 931784)");
-            StringAssert.Contains(html, "(facturado sin confirmación)");
+            StringAssert.Contains(html, "(el programa no le preguntó)");
             Assert.IsFalse(html.Contains("versión de Nesto anterior"), "eso es solo del fin de mes");
-            Assert.AreEqual("Plazo legal de pago: resumen del día", AvisadorPlazoLegalFinDeMes.CrearNotificacion(aviso).Titulo);
+            Assert.AreEqual("Facturas a más de 60 días: resumen del día (informativo)", AvisadorPlazoLegalFinDeMes.CrearNotificacion(aviso).Titulo);
+        }
+
+        // ----- Carlos 15/12/26: el correo es solo informativo y lo dice claro -----
+
+        [TestMethod]
+        public void Avisador_Texto_DiceQueEsInformativoQueNoSeHaBloqueadoNiCambiadoNadaYCabecerasNuevas()
+        {
+            var aviso = new AvisoPlazoLegalFinDeMes { ResumenDelDia = HOY, Facturas = new List<FilaAvisoPlazoLegal> { Apunte(10, "NV2620002").Fila } };
+
+            string html = WebUtility.HtmlDecode(AvisadorPlazoLegalFinDeMes.GenerarHtml(aviso));
+
+            StringAssert.Contains(html, "Este correo es solo informativo: no tiene que hacer nada.");
+            StringAssert.Contains(html, "con los plazos de pago que tenía el pedido");
+            StringAssert.Contains(html, "no se han hecho por pasar de 60 días ni se ha cambiado ningún plazo de pago");
+            StringAssert.Contains(html, "<th>Días desde la entrega hasta el último cobro</th>");
+            StringAssert.Contains(html, "<th>Días por encima de 60</th>");
+            StringAssert.Contains(html, "<th>Facturado por</th>");
+            StringAssert.Contains(html, "<th>Facturada el</th>");
+            StringAssert.Contains(html, "<th>Vendedor</th>");
+            Assert.IsFalse(html.Contains("<th>Exceso</th>"));
+            Assert.IsFalse(html.Contains("Aceptado por"));
+            Assert.IsFalse(html.Contains("sin confirmación"));
+            Assert.IsFalse(html.Contains("estamos financiando"));
+            StringAssert.Contains(AvisadorPlazoLegalFinDeMes.CrearNotificacion(aviso).Cuerpo, "Solo informativo: no tiene que hacer nada.");
+            StringAssert.Contains(AvisadorPlazoLegalFinDeMes.CrearNotificacion(aviso).Cuerpo, "No se ha cambiado ningún plazo.");
+        }
+
+        [TestMethod]
+        public void Avisador_FacturadoPor_SegunOrigenYSiLoAcepto()
+        {
+            Assert.AreEqual("NUEVAVISION\\Santiago (en «Facturar rutas» el programa no pregunta)", AvisadorPlazoLegalFinDeMes.FacturadoPor(
+                new FilaAvisoPlazoLegal { Origen = OrigenesPlazoLegal.RUTAS, AceptadoPor = "NUEVAVISION\\Santiago" }));
+            Assert.AreEqual("NUEVAVISION\\Laura (lo aceptó al facturar)", AvisadorPlazoLegalFinDeMes.FacturadoPor(
+                new FilaAvisoPlazoLegal { Origen = OrigenesPlazoLegal.PEDIDO_SUELTO, AceptadoPor = "NUEVAVISION\\Laura", Confirmado = true }));
+            Assert.AreEqual("Alfredo (no se le preguntó: versión de Nesto anterior)", AvisadorPlazoLegalFinDeMes.FacturadoPor(
+                new FilaAvisoPlazoLegal { Origen = null, AceptadoPor = "Alfredo" }));
+            Assert.AreEqual("Marta (el programa no le preguntó)", AvisadorPlazoLegalFinDeMes.FacturadoPor(
+                new FilaAvisoPlazoLegal { Origen = OrigenesPlazoLegal.FACTURAR_LO_SERVIDO, AceptadoPor = "Marta" }));
+        }
+
+        [TestMethod]
+        public void Avisador_Vendedor_CodigoYNombreLeidos_SinPisarElCodigoDeLaFila()
+        {
+            var conCodigo = new FilaAvisoPlazoLegal { Empresa = "1", Pedido = 931784, Vendedor = "JE" };
+            var sinCodigo = new FilaAvisoPlazoLegal { Empresa = "1  ", Pedido = 931785 };
+            var otroVendedor = new FilaAvisoPlazoLegal { Empresa = "1", Pedido = 931786, Vendedor = "AH" };
+            var noLeido = new FilaAvisoPlazoLegal { Empresa = "1", Pedido = 931787 };
+            var leidos = new Dictionary<string, Tuple<string, string>>
+            {
+                [LectorVendedoresPlazoLegalSql.Clave("1", 931784)] = Tuple.Create("JE ", "Jesús  "),
+                [LectorVendedoresPlazoLegalSql.Clave("1", 931785)] = Tuple.Create("NV ", "Nueva Visión"),
+                [LectorVendedoresPlazoLegalSql.Clave("1", 931786)] = Tuple.Create("JE ", "Jesús")
+            };
+
+            LectorVendedoresPlazoLegalSql.Aplicar(new[] { conCodigo, sinCodigo, otroVendedor, noLeido }, leidos);
+
+            Assert.AreEqual("JE - Jesús", AvisadorPlazoLegalFinDeMes.VendedorDe(conCodigo));
+            Assert.AreEqual("NV - Nueva Visión", AvisadorPlazoLegalFinDeMes.VendedorDe(sinCodigo));
+            Assert.AreEqual("AH", AvisadorPlazoLegalFinDeMes.VendedorDe(otroVendedor), "el de la fila manda; el nombre leído es de otro");
+            Assert.AreEqual(string.Empty, AvisadorPlazoLegalFinDeMes.VendedorDe(noLeido));
+        }
+
+        [TestMethod]
+        public async Task Avisador_SiFallaLaLecturaDelVendedor_ElCorreoSaleIgual()
+        {
+            NestoAPI.Infraestructure.IServicioCorreoElectronico correo = A.Fake<NestoAPI.Infraestructure.IServicioCorreoElectronico>();
+            A.CallTo(() => correo.EnviarCorreoSMTP(A<System.Net.Mail.MailMessage>._)).Returns(true);
+            var avisador = new AvisadorPlazoLegalFinDeMes(correo, A.Fake<NestoAPI.Infraestructure.Notificaciones.IServicioNotificacionesPush>(),
+                () => new List<string>(), _ => throw new InvalidOperationException("BD caída"));
+            var aviso = new AvisoPlazoLegalFinDeMes { ResumenDelDia = HOY, Facturas = new List<FilaAvisoPlazoLegal> { Apunte(10, "NV2620002").Fila } };
+
+            bool enviado = await avisador.Avisar(aviso);
+
+            Assert.IsTrue(enviado);
+            A.CallTo(() => correo.EnviarCorreoSMTP(A<System.Net.Mail.MailMessage>._)).MustHaveHappenedOnceExactly();
         }
     }
 }

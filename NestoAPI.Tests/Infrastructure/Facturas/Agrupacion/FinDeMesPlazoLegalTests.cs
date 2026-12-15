@@ -227,11 +227,11 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
 
             A.CallTo(() => correo.EnviarCorreoSMTP(A<MailMessage>._)).MustHaveHappenedOnceExactly();
             Assert.AreEqual(Constantes.Correos.CORREO_ADMON, enviado.To[0].Address);
-            Assert.AreEqual("Fin de mes: 2 facturas por encima del plazo legal de pago (60 días)", enviado.Subject);
+            Assert.AreEqual("Solo informativo, fin de mes: 2 facturas con el último cobro a más de 60 días de la entrega", enviado.Subject);
             StringAssert.Contains(enviado.Body, "NV26100");
             StringAssert.Contains(enviado.Body, "03/11/2026");
             StringAssert.Contains(enviado.Body, "29/01/2027");
-            StringAssert.Contains(enviado.Body, "facturado sin confirmación");
+            StringAssert.Contains(System.Net.WebUtility.HtmlDecode(enviado.Body), "no se le preguntó: versión de Nesto anterior");
             A.CallTo(() => push.GuardarEnBuzonDeUsuario("NUEVAVISION\\laura", Constantes.Aplicaciones.NESTO,
                 A<NotificacionPushDTO>.That.Matches(n => n.Tipo == AvisadorPlazoLegalFinDeMes.TIPO_NOTIFICACION && n.Cuerpo.Contains("2 facturas"))))
                 .MustHaveHappenedOnceExactly();

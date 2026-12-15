@@ -3,7 +3,10 @@ using NestoAPI.Infraestructure.Verifactu;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
+using System.Configuration;
+using System.Data;
 using System.Data.Entity;
+using System.Data.SqlClient;
 using System.Linq;
 using System.Net;
 using System.Net.Mail;
@@ -128,6 +131,87 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public bool Confirmado { get; set; }
         public string AceptadoPor { get; set; }
         public DateTime AceptadoEl { get; set; }
+        /// <summary>Carlos 15/12/26: el vendedor del pedido (código), si se sabe. Las filas apuntadas antes no lo traen: lo completa
+        /// <see cref="LectorVendedoresPlazoLegalSql"/> al mandar el correo.</summary>
+        public string Vendedor { get; set; }
+        /// <summary>Carlos 15/12/26: el nombre del vendedor; solo se rellena al mandar el correo (lectura corta por clave).</summary>
+        public string NombreVendedor { get; set; }
+    }
+
+    /// <summary>
+    /// Carlos 15/12/26: el vendedor (código y nombre) de los pedidos del aviso del plazo legal. UNA lectura corta por clave (empresa y
+    /// pedido) justo antes de mandar el correo; si falla, el correo sale igual sin vendedor (quien llama lo registra en ELMAH).
+    /// </summary>
+    public static class LectorVendedoresPlazoLegalSql
+    {
+        internal const int TIMEOUT_SEGUNDOS = 10;
+        private const int TROZO = 500;
+
+        public static void Completar(List<FilaAvisoPlazoLegal> filas)
+        {
+            List<FilaAvisoPlazoLegal> conPedido = (filas ?? new List<FilaAvisoPlazoLegal>())
+                .Where(f => f != null && f.Pedido.HasValue && !string.IsNullOrWhiteSpace(f.Empresa)).ToList();
+            if (!conPedido.Any())
+            {
+                return;
+            }
+            ConnectionStringSettings origen = ConfigurationManager.ConnectionStrings["NestoConnection"]
+                ?? throw new ConfigurationErrorsException("Falta la cadena de conexión NestoConnection");
+            var leidos = new Dictionary<string, Tuple<string, string>>(StringComparer.OrdinalIgnoreCase);
+            List<Tuple<string, int>> claves = conPedido.Select(f => Tuple.Create(f.Empresa.Trim(), f.Pedido.Value)).Distinct().ToList();
+            using (var conexion = new SqlConnection(origen.ConnectionString))
+            {
+                conexion.Open();
+                for (int i = 0; i < claves.Count; i += TROZO)
+                {
+                    List<Tuple<string, int>> trozo = claves.Skip(i).Take(TROZO).ToList();
+                    using (var comando = new SqlCommand { Connection = conexion, CommandTimeout = TIMEOUT_SEGUNDOS })
+                    {
+                        var valores = new List<string>();
+                        for (int j = 0; j < trozo.Count; j++)
+                        {
+                            valores.Add($"(@e{j}, @p{j})");
+                            _ = comando.Parameters.Add($"@e{j}", SqlDbType.Char, 3).Value = trozo[j].Item1;
+                            _ = comando.Parameters.Add($"@p{j}", SqlDbType.Int).Value = trozo[j].Item2;
+                        }
+                        comando.CommandText = "SELECT c.Empresa, c.[Número], c.Vendedor, v.[Descripción] FROM dbo.CabPedidoVta c WITH (NOLOCK) " +
+                            $"INNER JOIN (VALUES {string.Join(", ", valores)}) k(Empresa, Numero) ON c.Empresa = k.Empresa AND c.[Número] = k.Numero " +
+                            "LEFT JOIN dbo.Vendedores v WITH (NOLOCK) ON v.Empresa = c.Empresa AND v.[Número] = c.Vendedor;";
+                        using (SqlDataReader lector = comando.ExecuteReader())
+                        {
+                            while (lector.Read())
+                            {
+                                leidos[Clave(lector.GetString(0), lector.GetInt32(1))] = Tuple.Create(
+                                    lector.IsDBNull(2) ? null : lector.GetString(2), lector.IsDBNull(3) ? null : lector.GetString(3));
+                            }
+                        }
+                    }
+                }
+            }
+            Aplicar(conPedido, leidos);
+        }
+
+        internal static string Clave(string empresa, int pedido) => $"{(empresa ?? string.Empty).Trim()}|{pedido}";
+
+        /// <summary>Pura: pone el código (si la fila no lo traía) y el nombre del vendedor leídos.</summary>
+        internal static void Aplicar(IEnumerable<FilaAvisoPlazoLegal> filas, IDictionary<string, Tuple<string, string>> leidos)
+        {
+            foreach (FilaAvisoPlazoLegal f in filas ?? Enumerable.Empty<FilaAvisoPlazoLegal>())
+            {
+                if (f?.Pedido == null || !leidos.TryGetValue(Clave(f.Empresa, f.Pedido.Value), out Tuple<string, string> v))
+                {
+                    continue;
+                }
+                if (string.IsNullOrWhiteSpace(f.Vendedor))
+                {
+                    f.Vendedor = v.Item1?.Trim();
+                }
+                if (string.Equals(f.Vendedor?.Trim(), v.Item1?.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    f.NombreVendedor = v.Item2?.Trim();
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -161,14 +245,17 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         private readonly IServicioCorreoElectronico correo;
         private readonly IServicioNotificacionesPush notificaciones;
         private readonly Func<List<string>> usuariosAdministracion;
+        private readonly Action<List<FilaAvisoPlazoLegal>> completarVendedores;
 
-        public AvisadorPlazoLegalFinDeMes() : this(null, null, null)
+        public AvisadorPlazoLegalFinDeMes() : this(null, null, null, LectorVendedoresPlazoLegalSql.Completar)
         {
         }
 
+        /// <param name="completarVendedores">Carlos 15/12/26: pone el vendedor de cada pedido antes del correo. Null = no se lee (tests).</param>
         internal AvisadorPlazoLegalFinDeMes(IServicioCorreoElectronico correo, IServicioNotificacionesPush notificaciones,
-            Func<List<string>> usuariosAdministracion)
+            Func<List<string>> usuariosAdministracion, Action<List<FilaAvisoPlazoLegal>> completarVendedores = null)
         {
+            this.completarVendedores = completarVendedores ?? (_ => { });
             this.correo = correo ?? new ServicioCorreoElectronico();
             this.notificaciones = notificaciones ?? new ServicioNotificacionesPush();
             this.usuariosAdministracion = usuariosAdministracion ?? (() => MiembrosGrupoDominio.Leer(Constantes.GruposSeguridad.ADMINISTRACION));
@@ -186,6 +273,14 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 return false;
             }
             bool enviado = false;
+            try
+            {
+                completarVendedores(aviso.Facturas);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Plazo legal] No se ha podido leer el vendedor de los pedidos; el correo sale sin él: {ex.Message}", ex));
+            }
             try
             {
                 using (MailMessage mail = ConstruirCorreo(aviso))
@@ -234,14 +329,21 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 .ToList();
         }
 
+        /// <summary>
+        /// Carlos 15/12/26: el correo es SOLO informativo. Asunto y primera frase lo dicen: no hay que hacer nada; son facturas hechas
+        /// con los plazos de pago que tenía el pedido y, con ellos, el último cobro cae a más de 60 días de la entrega (el límite legal).
+        /// </summary>
         internal static string Asunto(AvisoPlazoLegalFinDeMes aviso)
         {
             int n = aviso.Facturas.Count;
-            string facturas = $"{n} {(n == 1 ? "factura" : "facturas")} por encima del plazo legal de pago ({ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días)";
+            string facturas = $"{n} {(n == 1 ? "factura" : "facturas")} con el último cobro a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días de la entrega";
             return aviso.ResumenDelDia.HasValue
-                ? $"Resumen del {ReglaPlazoLegalPago.Fecha(aviso.ResumenDelDia.Value)}: {facturas}"
-                : $"Fin de mes: {facturas}";
+                ? $"Solo informativo, resumen del {ReglaPlazoLegalPago.Fecha(aviso.ResumenDelDia.Value)}: {facturas}"
+                : $"Solo informativo, fin de mes: {facturas}";
         }
+
+        internal const string NO_HAY_QUE_HACER_NADA = "Este correo es solo informativo: no tiene que hacer nada.";
+        internal const string NI_BLOQUEADAS_NI_CAMBIADAS = "Las facturas se han hecho como siempre: no se han hecho por pasar de 60 días ni se ha cambiado ningún plazo de pago.";
 
         internal static NotificacionPushDTO CrearNotificacion(AvisoPlazoLegalFinDeMes aviso)
         {
@@ -256,11 +358,15 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             {
                 datos["resumenDelDia"] = aviso.ResumenDelDia.Value.ToString("yyyy-MM-dd");
             }
+            string cuales = n == 1 ? "Se ha hecho 1 factura" : $"Se han hecho {n} facturas";
             return new NotificacionPushDTO
             {
-                Titulo = aviso.ResumenDelDia.HasValue ? "Plazo legal de pago: resumen del día" : "Fin de mes: plazo legal de pago",
-                Cuerpo = $"{(n == 1 ? "Se ha facturado 1 factura" : $"Se han facturado {n} facturas")} con vencimiento a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días " +
-                    "de la entrega (Ley 3/2004): estamos financiando por encima del límite legal. El detalle va en el correo a administración.",
+                Titulo = aviso.ResumenDelDia.HasValue
+                    ? $"Facturas a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días: resumen del día (informativo)"
+                    : $"Fin de mes: facturas a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días (informativo)",
+                Cuerpo = "Solo informativo: no tiene que hacer nada. " +
+                    $"{cuales} con los plazos de pago que tenía el pedido. Con ellos, el último cobro cae a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días " +
+                    "de la entrega, el límite legal. No se ha cambiado ningún plazo. El detalle va en el correo a Administración.",
                 Tipo = TIPO_NOTIFICACION,
                 Datos = datos
             };
@@ -268,6 +374,39 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
         /// <summary>El origen que se enseña (las filas del fin de mes no lo traían).</summary>
         internal static string OrigenDe(FilaAvisoPlazoLegal f) => string.IsNullOrWhiteSpace(f.Origen) ? OrigenesPlazoLegal.FIN_DE_MES : f.Origen;
+
+        /// <summary>
+        /// Carlos 15/12/26: la columna «Facturado por». Si lo aceptó al facturar, se dice; si no, por qué no se le preguntó (en «Facturar
+        /// rutas» el programa no pregunta).
+        /// </summary>
+        internal static string FacturadoPor(FilaAvisoPlazoLegal f)
+        {
+            string usuario = string.IsNullOrWhiteSpace(f.AceptadoPor) ? "(sin usuario)" : f.AceptadoPor.Trim();
+            if (f.Confirmado)
+            {
+                return $"{usuario} (lo aceptó al facturar)";
+            }
+            string origen = OrigenDe(f);
+            if (origen == OrigenesPlazoLegal.RUTAS)
+            {
+                return $"{usuario} (en «Facturar rutas» el programa no pregunta)";
+            }
+            return origen == OrigenesPlazoLegal.FIN_DE_MES
+                ? $"{usuario} (no se le preguntó: versión de Nesto anterior)"
+                : $"{usuario} (el programa no le preguntó)";
+        }
+
+        /// <summary>Carlos 15/12/26: «código - nombre» del vendedor del pedido, o vacío si no se sabe.</summary>
+        internal static string VendedorDe(FilaAvisoPlazoLegal f)
+        {
+            string codigo = f.Vendedor?.Trim();
+            string nombre = f.NombreVendedor?.Trim();
+            if (string.IsNullOrEmpty(codigo))
+            {
+                return string.Empty;
+            }
+            return string.IsNullOrEmpty(nombre) ? codigo : $"{codigo} - {nombre}";
+        }
 
         internal static MailMessage ConstruirCorreo(AvisoPlazoLegalFinDeMes aviso)
         {
@@ -286,35 +425,36 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
         internal static string GenerarHtml(AvisoPlazoLegalFinDeMes aviso)
         {
+            int dias = ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES;
             var sb = new StringBuilder();
             _ = sb.AppendLine("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body style='font-family: Arial, sans-serif; font-size: 13px;'>");
             _ = sb.AppendLine($"<h2>{H(Asunto(aviso))}</h2>");
+            _ = sb.AppendLine($"<p><strong>{H(NO_HAY_QUE_HACER_NADA)}</strong></p>");
             string cuales = aviso.ResumenDelDia.HasValue
-                ? $"Fuera del fin de mes (pedidos sueltos, Facturar rutas y «Facturar lo servido»), hasta el {ReglaPlazoLegalPago.Fecha(aviso.ResumenDelDia.Value)} " +
-                    "y sin avisar antes, se han facturado estas facturas"
-                : $"En el fin de mes de la empresa {H(aviso.Empresa)} (corte {ReglaPlazoLegalPago.Fecha(aviso.FechaCorte)}, lanzado por {H(aviso.Usuario)}) se han facturado estas facturas";
-            _ = sb.AppendLine($"<p>{cuales} cuyo último vencimiento cae a más de {ReglaPlazoLegalPago.DIAS_MAXIMOS_LEGALES} días naturales de la entrega más antigua. " +
-                "La Ley 3/2004 de morosidad (art. 4) no permite pasar de 60 días desde la entrega, ni por acuerdo: estamos financiando a estos clientes por encima del límite legal.</p>");
-            _ = sb.AppendLine("<p>Criterio: desde el albarán más antiguo de la factura hasta su último vencimiento.</p>");
+                ? "Son las facturas de hoy hechas fuera del fin de mes (pedidos sueltos, «Facturar rutas» y «Facturar lo servido»)"
+                : $"Son las facturas del fin de mes de la empresa {H(aviso.Empresa)} (corte del {ReglaPlazoLegalPago.Fecha(aviso.FechaCorte)}, lanzado por {H(aviso.Usuario)})";
+            _ = sb.AppendLine($"<p>{cuales}. Se han hecho con los plazos de pago que tenía el pedido. " +
+                $"Con esos plazos, el último cobro cae más de {dias} días después de la entrega. Ese es el límite legal (Ley 3/2004 de morosidad).</p>");
+            _ = sb.AppendLine($"<p>{H(NI_BLOQUEADAS_NI_CAMBIADAS)}</p>");
+            _ = sb.AppendLine("<p>Los días se cuentan desde la entrega más antigua de la factura (su albarán más antiguo) hasta su último vencimiento.</p>");
             _ = sb.AppendLine("<table border='1' cellpadding='4' cellspacing='0' style='border-collapse: collapse; font-size: 12px;'>");
-            _ = sb.AppendLine("<tr style='background:#eee;'><th>Cliente/contacto</th><th>Nombre</th><th>Factura</th><th>Origen</th><th>Albarán más antiguo</th><th>Fecha</th>" +
-                "<th>Último vencimiento</th><th>Días</th><th>Exceso</th><th>Plazos de pago</th><th>Aceptado por</th><th>Cuándo</th></tr>");
+            _ = sb.AppendLine("<tr style='background:#eee;'><th>Cliente/contacto</th><th>Nombre</th><th>Factura</th><th>Origen</th><th>Vendedor</th>" +
+                "<th>Albarán más antiguo</th><th>Fecha de entrega</th><th>Último vencimiento</th>" +
+                $"<th>Días desde la entrega hasta el último cobro</th><th>Días por encima de {dias}</th><th>Plazos de pago</th>" +
+                "<th>Facturado por</th><th>Facturada el</th></tr>");
             foreach (FilaAvisoPlazoLegal f in aviso.Facturas.OrderByDescending(f => f.DiasDeExceso).ThenBy(f => f.Cliente))
             {
                 string origen = OrigenDe(f);
-                string sinConfirmar = origen == OrigenesPlazoLegal.FIN_DE_MES
-                    ? "facturado sin confirmación: versión de Nesto anterior"
-                    : "facturado sin confirmación";
-                string aceptado = f.Confirmado ? H(f.AceptadoPor) : $"{H(f.AceptadoPor)} ({sinConfirmar})";
                 string origenConPedido = f.Pedido.HasValue ? $"{origen} (pedido {f.Pedido})" : origen;
                 _ = sb.AppendLine("<tr>" +
                     $"<td>{H(f.Cliente)}/{H(f.Contacto)}</td><td>{H(f.Nombre)}</td><td>{H(f.Factura)}</td><td>{H(origenConPedido)}</td>" +
+                    $"<td>{H(VendedorDe(f))}</td>" +
                     $"<td>{f.AlbaranMasAntiguo?.ToString() ?? string.Empty}</td>" +
                     $"<td>{(f.FechaEntregaMasAntigua.HasValue ? ReglaPlazoLegalPago.Fecha(f.FechaEntregaMasAntigua.Value) : string.Empty)}</td>" +
                     $"<td>{(f.UltimoVencimiento.HasValue ? ReglaPlazoLegalPago.Fecha(f.UltimoVencimiento.Value) : string.Empty)}</td>" +
                     $"<td style='text-align:right;'>{f.Dias}</td><td style='text-align:right;'>{f.DiasDeExceso}</td>" +
                     $"<td>{H(f.PlazosPago)}{(string.IsNullOrWhiteSpace(f.FormaPago) ? string.Empty : $" ({H(f.FormaPago)})")}</td>" +
-                    $"<td>{aceptado}</td><td>{f.AceptadoEl:dd/MM/yyyy HH:mm}</td></tr>");
+                    $"<td>{H(FacturadoPor(f))}</td><td>{f.AceptadoEl:dd/MM/yyyy HH:mm}</td></tr>");
             }
             _ = sb.AppendLine("</table></body></html>");
             return sb.ToString();

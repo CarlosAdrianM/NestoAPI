@@ -708,6 +708,29 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
   opcional). Flujo propuesto: mandar `false`; si vuelve 409 `PLAZO_LEGAL_SIN_ACEPTAR`, enseñar `error.message` (o
   `error.details.PlazoLegal.Texto`) y, si el usuario acepta, repetir con `true`. La respuesta trae `PlazoLegal` cuando supera.
 
+### El correo de las facturas a más de 60 días es solo informativo y lo dice (Carlos 15/12/26)
+- Decisión de Carlos: «es un correo meramente informativo; dejamos todo como estaba, salvo el texto del correo, que debe ser más claro».
+  NO cambia cuándo sale (resumen L-V 19:00 y el aviso inmediato del fin de mes), a quién (`CORREO_ADMON` y la campana de Administración)
+  ni qué facturas entran. Se descartó, también el 15/12/26, bloquear «Facturar rutas» por encima de 60 días: todo como estaba.
+- Texto (`AvisadorPlazoLegalFinDeMes`, `PlazoLegalFinDeMes.cs`): asunto «Solo informativo, resumen del dd/MM/yyyy: N facturas con el
+  último cobro a más de 60 días de la entrega» (fin de mes: «Solo informativo, fin de mes: …»). Primera frase en negrita «Este correo es
+  solo informativo: no tiene que hacer nada.» (`NO_HAY_QUE_HACER_NADA`), luego qué son (las facturas de hoy fuera del fin de mes, o las
+  del fin de mes con empresa, corte y quién lo lanzó), que se han hecho con los plazos de pago que tenía el pedido y que con ellos el
+  último cobro cae más de 60 días después de la entrega, el límite legal, y «Las facturas se han hecho como siempre: no se han hecho por
+  pasar de 60 días ni se ha cambiado ningún plazo de pago.» (`NI_BLOQUEADAS_NI_CAMBIADAS`). Fuera «estamos financiando…».
+- Columnas: Cliente/contacto, Nombre, Factura, Origen (pedido N), **Vendedor** (nuevo), Albarán más antiguo, Fecha de entrega, Último
+  vencimiento, «Días desde la entrega hasta el último cobro» (antes «Días»), «Días por encima de 60» (antes «Exceso»), Plazos de pago,
+  «Facturado por» (antes «Aceptado por») y «Facturada el» (antes «Cuándo»). «Facturado por» (`FacturadoPor`): «usuario (lo aceptó al
+  facturar)»; sin aceptar, «(en «Facturar rutas» el programa no pregunta)», «(no se le preguntó: versión de Nesto anterior)» en el fin de
+  mes y «(el programa no le preguntó)» en los demás. Ya no sale «facturado sin confirmación».
+- Vendedor: `FilaAvisoPlazoLegal.Vendedor`/`NombreVendedor` (aditivos en el JSON de Modificaciones). El código se pone al apuntar, de la
+  cabecera que ya está en memoria (`AnotarPlazoLegal` y el destino del fin de mes); el nombre (y el código de las filas apuntadas antes)
+  con UNA lectura corta por clave justo antes de mandar (`LectorVendedoresPlazoLegalSql.Completar`: CabPedidoVta por empresa y pedido +
+  Vendedores, NOLOCK, 10 s, trozos de 500). Si falla: ELMAH «[Plazo legal] No se ha podido leer el vendedor…» y el correo sale sin él.
+- Campana: «Facturas a más de 60 días: resumen del día (informativo)» / «Fin de mes: facturas a más de 60 días (informativo)», cuerpo
+  «Solo informativo: no tiene que hacer nada. …No se ha cambiado ningún plazo.». Mismo `Tipo` `FinDeMesPlazoLegal` y mismos datos.
+- Los avisos a quien factura (`Avisos` de CrearFactura y del fin de mes) no cambian.
+
 ### Facturar «Al completar el pedido» con líneas sin albarán: el mensaje habla del modo de facturación (NestoAPI#915, 01/12/26)
 - prdCrearFacturaVta no factura un pedido con `MantenerJunto` = 1 (modo de facturación 2, «Al completar el pedido») con líneas en estado < 2 y lo
   dice con «[WARNING] No se puede facturar porque tiene marcado el servir junto y hay líneas que no tienen el albarán creado». Engañoso: «Servir

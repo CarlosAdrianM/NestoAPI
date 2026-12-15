@@ -1058,7 +1058,8 @@ namespace NestoAPI.Infraestructure.Facturas
                     FormaPago = plazoLegal.FormaPago,
                     Confirmado = aceptado,
                     AceptadoPor = usuario,
-                    AceptadoEl = DateTime.Now
+                    AceptadoEl = DateTime.Now,
+                    Vendedor = cabPedido?.Vendedor?.Trim()
                 };
                 try
                 {
