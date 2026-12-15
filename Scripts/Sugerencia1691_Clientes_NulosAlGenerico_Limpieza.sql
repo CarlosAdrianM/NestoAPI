@@ -1,6 +1,6 @@
 ﻿/*
     Sugerencia 1691 de Manuel (Carlos 15/12/26), LIMPIEZA de una vez: los contactos ANULADOS (Estado = -1) de la empresa 1 que siguen a
-    nombre de un vendedor pasan al genérico «NV». Medido por Carlos el 15/12/26: 45 contactos (los demás nulos, unos 22.000, ya están
+    nombre de un vendedor pasan al genérico «NV». Medido el 15/12/26: 45 contactos (los demás nulos, unos 22.000, ya están
     en NV o con el vendedor vacío; los de vendedor vacío NO se tocan).
 
     CÓMO SE LANZA: como sa (o una cuenta con UPDATE en dbo.Clientes, INSERT en dbo.logmodificaciones y dbo.Nesto_sync, y permiso para
@@ -20,7 +20,7 @@
       Las partes de ese disparador que valen para una sola fila (el CCC con «select top 1») no se ejecutan.
     - trgClientesNestoViejoVendedor y trgClientesNestoViejoDirecciones salen en su primera línea (dbo.fnEsNestoViejo() = 0 desde SSMS).
     - Si en la base de datos hay algún otro disparador sobre dbo.Clientes, el primer SELECT de abajo lo lista: si sale uno que no sea
-      esos tres, parar y mirarlo antes.
+      esos tres o trgClientesIns (solo actúa en las altas), parar y mirarlo antes.
 
     DESHACER: el vendedor anterior de cada contacto se guarda en dbo.Sugerencia1691_VendedorAnteriorNulos (se crea si no existe). Al
     final del script está el bloque para devolverlos (comentado; también manda un correo).
@@ -31,7 +31,7 @@ SET NOCOUNT ON;
 SET XACT_ABORT ON;
 GO
 
--- 0) Disparadores de dbo.Clientes (deberían salir trgClientesUpd, trgClientesNestoViejoVendedor y trgClientesNestoViejoDirecciones)
+-- 0) Disparadores de dbo.Clientes (deberían salir cuatro: trgClientesIns, trgClientesUpd, trgClientesNestoViejoVendedor y trgClientesNestoViejoDirecciones)
 SELECT name AS Disparador, is_disabled AS Desactivado
 FROM sys.triggers WHERE parent_id = OBJECT_ID('dbo.Clientes') ORDER BY name;
 GO
