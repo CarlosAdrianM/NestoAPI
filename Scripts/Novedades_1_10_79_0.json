@@ -1,0 +1,44 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-15",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Plantilla de venta: ampliar un presupuesto",
+      "Descripcion": "Al marcar «¿Crear como Presupuesto?», en «Ampliar en el presupuesto» salen los presupuestos del cliente, del más reciente al más antiguo. Si no la marca, salen solo los pedidos, como siempre. Al cambiar la casilla, la lista cambia y hay que volver a elegir. Lo pidió Marta.",
+      "Perfiles": ["Vendedores", "Tiendas"],
+      "SugerenciaId": 1693
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Agencias, pestaña Incidentados: botón «Excel»",
+      "Descripcion": "Guarda en un Excel los envíos que ve en la pestaña, con las mismas columnas y en el mismo orden. Lo pidió Aida.",
+      "Perfiles": ["Almacén", "Administración"],
+      "SugerenciaId": 1694
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Ficha comercial: buscar y recuperar contactos en nulo",
+      "Descripcion": "Con la casilla «Ver también los nulos», debajo del buscador, salen también los contactos anulados y puede recuperarlos cambiándoles el estado y el vendedor. Además, al anular un contacto pasa al vendedor NV, también en peluquería. Lo pidió Manuel.",
+      "SugerenciaId": 1691
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ficha comercial: «Modificar cliente…» junto a las personas de contacto",
+      "Descripcion": "El botón abre la ventana donde se añaden y cambian las personas de contacto y se marca «Facturación Electrónica», para que reciban las facturas por correo. Si la persona ya tiene otro cargo, Nesto avisa antes de sustituirlo. Lo pidió Laura Camacho.",
+      "SugerenciaId": 1687
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pedidos con entrada: los datos de la transferencia y el enlace de pago proponen la entrada",
+      "Descripcion": "Si los plazos de pago llevan entrada, «Copiar datos transferencia» y «Mandar enlace pago» proponen el importe de la entrada en vez del total del pedido. En el enlace puede cambiarlo. Lo pidió María José.",
+      "SugerenciaId": 1686
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Pedidos: «Al completar el pedido» ya no se pierde al guardar",
+      "Descripcion": "Al elegir «Al completar el pedido», el cambio se guarda. Si por los plazos de pago hay que cambiar el modo de facturación, Nesto lo avisa al guardar. Lo avisó Marta.",
+      "SugerenciaId": 1685
+    }
+  ]
+}
