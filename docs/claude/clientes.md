@@ -598,3 +598,22 @@ llevaba el vendedor era el 0). Decisión de Carlos (04/12/26): al REGISTRAR un r
 - Tests: `ContactoDeTrabajoTests` (API: regla calle/teléfono/no vendedor, uno, varios, ninguno, ya es de trabajo, anulados; servicio con
   el usuario del token; controller 400/404/[Authorize]/enrutado) y `ContactoDeTrabajoTests` de RapportsTests (Nesto). La consulta de
   `LeerDeBD` no tiene prueba contra la BD.
+
+## Personas de contacto al modificar la ficha: número, borrado y filas en blanco (sugerencia 1687, 15/12/26)
+- Por qué: Nesto va a llevar a más gente a la ventana de modificar cliente. Tres fallos de `GestorClientes.PrepararClienteModificar`:
+  1. **Número de la persona nueva**: `int.Parse(Max(p => p.Número))` comparaba TEXTO («9» gana a «10»): con 10 personas o más la nueva
+     recibía un número que ya existía y el guardado fallaba (172 contactos en esa situación). Ahora `ReglaPersonasContactoModificar.SiguienteNumero`
+     (pura): el máximo NUMÉRICO + 1, sin contar los que no son número; sin ninguna, la 1, como el alta (`PrepararClienteCrear` numera desde 1;
+     antes salía la 2 y no hay nada en la API que dependa de ese 2). Los números de TODAS las que había (también las que se borran en esa
+     misma petición) cuentan, para no reutilizar el de una que se borra (choque de clave), y cada nueva suma el suyo (varias en un guardado).
+  2. **Borrado**: el bucle quitaba por índice mientras recorría y se saltaba la siguiente. Ahora sobre una copia
+     (`ReglaPersonasContactoModificar.ABorrar`): se borran SOLO las que la ventana enseña y no vuelven en la petición. `BuscarPersonasContacto`
+     (lo que carga la ventana) NO filtra por estado: trae todas las del contacto, así que ninguna se borra por no enseñarse. Las de un
+     `Número` que no es número no se borran nunca: `LeerPersonasContacto` las manda como «1» y no pueden volver con el suyo.
+  3. **Filas en blanco** (sin nombre ni correo): no se crean, como en el alta. Las que ya existen y vuelven vacías se actualizan como antes.
+- `PersonasContacto` null en la petición: no se toca ninguna persona (antes daba un error si había personas).
+- NO se cambia que «Facturación Electrónica» sustituya al cargo (cargo 22 ↔ el de por defecto): lo decide Carlos.
+- Duda abierta: si un contacto tiene una persona con número no numérico Y otra con el «1», la ventana enseña dos «1»; al guardar, los
+  cambios de la segunda pisan a la primera real. No se ha tocado.
+- Tests: `PersonasContactoModificarTests` (10 personas → la 11; dos nuevas; quitar dos seguidas; no reutilizar el número que se borra; fila
+  en blanco; sin ninguna → 1; número no numérico; la regla).

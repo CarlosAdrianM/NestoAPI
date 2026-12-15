@@ -32,7 +32,7 @@ namespace NestoAPI.Tests.Infraestructure.Direcciones
             return cp => Task.FromResult(tabla.Contains(cp));
         }
 
-        private static (ResolvedorCodigoPostal resolvedor, IFuenteCodigoPostal fuente, List<string> rastro) Resolvedor(
+        internal static (ResolvedorCodigoPostal resolvedor, IFuenteCodigoPostal fuente, List<string> rastro) Resolvedor(
             string porCoordenadas = null, string porDireccion = null, Func<string, Task<bool>> tabla = null, TimeSpan? tiempoMaximo = null)
         {
             IFuenteCodigoPostal fuente = A.Fake<IFuenteCodigoPostal>();
@@ -334,7 +334,7 @@ namespace NestoAPI.Tests.Infraestructure.Direcciones
 
         // ---- La red: alta, modificación y ComprobarDatosGenerales ----
 
-        private static IServicioGestorClientes ServicioCon28049()
+        internal static IServicioGestorClientes ServicioCon28049()
         {
             IServicioGestorClientes servicio = A.Fake<IServicioGestorClientes>();
             A.CallTo(() => servicio.BuscarCodigoPostal(A<string>._, A<string>._)).Returns(Task.FromResult<CodigoPostal>(null));
@@ -345,7 +345,7 @@ namespace NestoAPI.Tests.Infraestructure.Direcciones
             return servicio;
         }
 
-        private static GestorClientes Gestor(IServicioGestorClientes servicio, IResolvedorCodigoPostal resolvedor)
+        internal static GestorClientes Gestor(IServicioGestorClientes servicio, IResolvedorCodigoPostal resolvedor)
             => new GestorClientes(servicio, A.Fake<IServicioAgencias>(), new SincronizacionEventWrapper(A.Fake<ISincronizacionEventPublisher>()))
             {
                 ResolvedorCodigoPostal = resolvedor

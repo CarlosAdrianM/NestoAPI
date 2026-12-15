@@ -1666,18 +1666,18 @@ namespace NestoAPI.Infraestructure
 
 
 
-            for (var i = 0; i < clienteDB.PersonasContactoClientes.Count; i++)
+            // Sugerencia 1687: los números de TODAS las que había (también las que se borran ahora: no se reutiliza el número de una que
+            // se borra en esta misma petición) y el borrado sobre una copia (quitar mientras se recorre por índice se saltaba la siguiente).
+            // Sin lista (null) no se toca ninguna persona: antes daba un error; borrarlas todas sería peor.
+            var personasPeticion = clienteModificar.PersonasContacto ?? new List<PersonaContactoDTO>();
+            var numerosUsados = clienteDB.PersonasContactoClientes.Select(p => p.Número).ToList();
+            foreach (PersonaContactoCliente personaQuitada in clienteModificar.PersonasContacto == null ? new List<PersonaContactoCliente>() : Clientes.ReglaPersonasContactoModificar.ABorrar(clienteDB.PersonasContactoClientes.ToList(), personasPeticion))
             {
-                PersonaContactoCliente personaExistente = clienteDB.PersonasContactoClientes.ElementAt(i);
-                PersonaContactoDTO personaEncontrada = clienteModificar.PersonasContacto.SingleOrDefault(p => p.Numero.ToString() == personaExistente.Número.Trim());
-                if (personaEncontrada == null)
-                {
-                    _ = clienteDB.PersonasContactoClientes.Remove(personaExistente);
-                }
+                _ = clienteDB.PersonasContactoClientes.Remove(personaQuitada);
             }
 
             // personas de contacto
-            foreach (var persona in clienteModificar.PersonasContacto)
+            foreach (var persona in personasPeticion)
             {
                 bool encontrada = persona.Numero > 0;
                 PersonaContactoCliente personaEncontrada = null;
@@ -1689,20 +1689,19 @@ namespace NestoAPI.Infraestructure
 
                 if (!encontrada)
                 {
-                    int ultimoNumero = 0;
-                    try
+                    // Sugerencia 1687: una fila en blanco (sin nombre ni correo) no se crea, como en el alta.
+                    if (Clientes.ReglaPersonasContactoModificar.EsFilaEnBlanco(persona))
                     {
-                        ultimoNumero = int.Parse(clienteDB.PersonasContactoClientes.Max(p => p.Número));
+                        continue;
                     }
-                    catch
-                    {
-                        ultimoNumero = 1;
-                    }
+                    // Sugerencia 1687: el máximo NUMÉRICO + 1 (antes, como texto: «9» ganaba a «10» y se repetía el número).
+                    string numeroNuevo = Clientes.ReglaPersonasContactoModificar.SiguienteNumero(numerosUsados).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    numerosUsados.Add(numeroNuevo);
                     PersonaContactoCliente personaContacto = new PersonaContactoCliente
                     {
                         Empresa = clienteDB.Empresa,
                         Cliente = clienteDB,
-                        Número = (ultimoNumero + 1).ToString(),
+                        Número = numeroNuevo,
                         Cargo = persona.FacturacionElectronica ? Constantes.Clientes.PersonasContacto.CARGO_FACTURA_POR_CORREO : Constantes.Clientes.CARGO_POR_DEFECTO,
                         Nombre = persona.Nombre,
                         CorreoElectrónico = persona.CorreoElectronico,
