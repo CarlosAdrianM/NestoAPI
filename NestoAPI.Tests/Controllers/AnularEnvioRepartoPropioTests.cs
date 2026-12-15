@@ -359,5 +359,181 @@ namespace NestoAPI.Tests.Controllers
 
             Assert.IsNotInstanceOfType(resultado, typeof(NegotiatedContentResult<EnvioRepartoPropioRepetidoDTO>));
         }
+
+        // ---------------------------------------------------------------- Incidencia 1689: el código de la agencia anterior
+
+        private const int REENVIO_252192 = 252192;
+        private const string CODIGO_GLS = "61197140252192";
+
+        private EnviosAgencia CambiaDeAgencia(int numero, int de, int a, string codigo, short estado = Constantes.Agencias.ESTADO_EN_CURSO)
+        {
+            _ = Con(Envio(numero, estado, de, reembolso: 0m, codigoBarras: codigo));
+            EnviosAgencia enviado = Envio(numero, estado, a, reembolso: 0m, codigoBarras: codigo);
+            enviado.Servicio = a == Constantes.Agencias.AGENCIA_CTT ? (short)48 : enviado.Servicio;
+            enviado.FechaPagoReembolso = null;
+            return enviado;
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_Put_DeGlsAlRepartoPropioSinGrabarEnGls_QuitaElCodigoYLoApunta()
+        {
+            controller.GrabacionAnteriorGls = e => Task.FromResult<System.Xml.Linq.XElement>(null);
+            EnviosAgencia enviado = CambiaDeAgencia(REENVIO_252192, Constantes.Agencias.AGENCIA_GLS, Constantes.Agencias.AGENCIA_REPARTO_PROPIO, CODIGO_GLS);
+
+            IHttpActionResult resultado = await controller.PutEnviosAgencia(REENVIO_252192, enviado);
+
+            Assert.IsNotInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
+            Assert.AreEqual(string.Empty, controller.Marcados.Single().CodigoBarras, "el código de GLS no vale en el reparto propio");
+            EnvioHistoria fila = historia.Single(h => h.Campo == ReglaCodigoBarrasCambioAgencia.CAMPO_HISTORIA);
+            Assert.AreEqual(CODIGO_GLS, fila.ValorAnterior);
+            Assert.AreEqual(REENVIO_252192, fila.NumeroEnvio);
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_Put_DeGlsYaGrabadoEnGls_ConservaElCodigo()
+        {
+            controller.GrabacionAnteriorGls = e => Task.FromResult(new System.Xml.Linq.XElement("Servicios"));
+            EnviosAgencia enviado = CambiaDeAgencia(REENVIO_252192, Constantes.Agencias.AGENCIA_GLS, Constantes.Agencias.AGENCIA_REPARTO_PROPIO, CODIGO_GLS);
+
+            _ = await controller.PutEnviosAgencia(REENVIO_252192, enviado);
+
+            Assert.AreEqual(CODIGO_GLS, controller.Marcados.Single().CodigoBarras, "puede estar vivo en GLS: no se quita en silencio");
+            Assert.IsFalse(historia.Any(h => h.Campo == ReglaCodigoBarrasCambioAgencia.CAMPO_HISTORIA));
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_Put_DeGlsSinPoderSaberSiEstaGrabado_ConservaElCodigo()
+        {
+            controller.GrabacionAnteriorGls = e => throw new InvalidOperationException("sin BD");
+            EnviosAgencia enviado = CambiaDeAgencia(REENVIO_252192, Constantes.Agencias.AGENCIA_GLS, Constantes.Agencias.AGENCIA_REPARTO_PROPIO, CODIGO_GLS);
+
+            _ = await controller.PutEnviosAgencia(REENVIO_252192, enviado);
+
+            Assert.AreEqual(CODIGO_GLS, controller.Marcados.Single().CodigoBarras);
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_Put_DeCttConAlbaranReal_NoSeVacia()
+        {
+            EnviosAgencia enviado = CambiaDeAgencia(252193, Constantes.Agencias.AGENCIA_CTT, Constantes.Agencias.AGENCIA_REPARTO_PROPIO, "00123456789012");
+
+            _ = await controller.PutEnviosAgencia(252193, enviado);
+
+            Assert.AreEqual("00123456789012", controller.Marcados.Single().CodigoBarras, "el envío seguiría vivo en CTT: como antes");
+            Assert.IsFalse(historia.Any(h => h.Campo == ReglaCodigoBarrasCambioAgencia.CAMPO_HISTORIA));
+        }
+
+        [TestMethod]
+        public void Incidencia1689_Regla_Decidir()
+        {
+            EnviosAgencia E(int agencia, short estado, string codigo) => new EnviosAgencia { Numero = 252192, Agencia = agencia, Estado = estado, CodigoBarras = codigo };
+            short enCurso = Constantes.Agencias.ESTADO_EN_CURSO;
+            int gls = Constantes.Agencias.AGENCIA_GLS, rp = Constantes.Agencias.AGENCIA_REPARTO_PROPIO, ctt = Constantes.Agencias.AGENCIA_CTT;
+            var D = ReglaCodigoBarrasCambioAgencia.Decision.Vaciar;
+            Assert.AreEqual(D, ReglaCodigoBarrasCambioAgencia.Decidir(E(gls, enCurso, CODIGO_GLS), E(rp, enCurso, CODIGO_GLS + "  "), false, false));
+            Assert.AreEqual(ReglaCodigoBarrasCambioAgencia.Decision.Conservar, ReglaCodigoBarrasCambioAgencia.Decidir(E(gls, enCurso, CODIGO_GLS), E(rp, enCurso, CODIGO_GLS), false, null));
+            Assert.AreEqual(ReglaCodigoBarrasCambioAgencia.Decision.Conservar, ReglaCodigoBarrasCambioAgencia.Decidir(E(ctt, enCurso, "X1"), E(rp, enCurso, "X1"), true, null));
+            Assert.AreEqual(D, ReglaCodigoBarrasCambioAgencia.Decidir(E(rp, enCurso, "RP252192"), E(gls, enCurso, "RP252192"), true, null), "el RP es nuestro: no vale en otra");
+            Assert.AreEqual(ReglaCodigoBarrasCambioAgencia.Decision.NoAplica, ReglaCodigoBarrasCambioAgencia.Decidir(E(gls, enCurso, CODIGO_GLS), E(gls, enCurso, CODIGO_GLS), false, false), "misma agencia");
+            Assert.AreEqual(ReglaCodigoBarrasCambioAgencia.Decision.NoAplica, ReglaCodigoBarrasCambioAgencia.Decidir(E(gls, Constantes.Agencias.ESTADO_TRAMITADO, CODIGO_GLS), E(rp, Constantes.Agencias.ESTADO_TRAMITADO, CODIGO_GLS), false, false), "tramitado");
+            Assert.AreEqual(ReglaCodigoBarrasCambioAgencia.Decision.NoAplica, ReglaCodigoBarrasCambioAgencia.Decidir(E(gls, enCurso, CODIGO_GLS), E(rp, enCurso, "OTRO"), false, false), "el PUT trae otro: manda el usuario");
+            Assert.AreEqual(ReglaCodigoBarrasCambioAgencia.Decision.NoAplica, ReglaCodigoBarrasCambioAgencia.Decidir(E(gls, enCurso, null), E(rp, enCurso, null), false, false));
+        }
+
+        [TestMethod]
+        public void Incidencia1689_Regla_CodigoAjenoRepartoPropio()
+        {
+            Assert.IsTrue(ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(new EnviosAgencia { Numero = REENVIO_252192, Agencia = Constantes.Agencias.AGENCIA_REPARTO_PROPIO, Estado = 0, CodigoBarras = CODIGO_GLS }));
+            Assert.IsTrue(ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(new EnviosAgencia { Numero = REENVIO_252192, Agencia = Constantes.Agencias.AGENCIA_REPARTO_PROPIO, Estado = -1, CodigoBarras = "RP1" }), "el RP de otro envío tampoco es suyo");
+            Assert.IsFalse(ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(new EnviosAgencia { Numero = REENVIO_252192, Agencia = Constantes.Agencias.AGENCIA_REPARTO_PROPIO, Estado = 0, CodigoBarras = "rp252192 " }));
+            Assert.IsFalse(ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(new EnviosAgencia { Numero = REENVIO_252192, Agencia = Constantes.Agencias.AGENCIA_REPARTO_PROPIO, Estado = 1, CodigoBarras = CODIGO_GLS }), "tramitado: no se toca");
+            Assert.IsFalse(ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(new EnviosAgencia { Numero = REENVIO_252192, Agencia = Constantes.Agencias.AGENCIA_GLS, Estado = 0, CodigoBarras = CODIGO_GLS }));
+            Assert.IsFalse(ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(new EnviosAgencia { Numero = REENVIO_252192, Agencia = Constantes.Agencias.AGENCIA_REPARTO_PROPIO, Estado = 0, CodigoBarras = " " }));
+        }
+
+        private ITramitacionEnviosService PrepararRegistroRepartoPropio(DateTime diaReparto)
+        {
+            A.CallTo(() => fabrica.Crear(Constantes.Agencias.AGENCIA_REPARTO_PROPIO))
+                .Returns(new AgenciaRemotaRepartoPropio(n => Task.FromResult(envios.FirstOrDefault(e => e.Numero == n)), () => HOY));
+            var tramitacion = A.Fake<ITramitacionEnviosService>();
+            A.CallTo(() => tramitacion.TramitarAsync(A<int>._, A<string>._))
+                .ReturnsLazily((int n, string u) => { envios.Single(e => e.Numero == n).Estado = Constantes.Agencias.ESTADO_TRAMITADO; return Task.FromResult(new ResultadoTramitacionEnvio { Numero = n }); });
+            controller.TramitacionEnvios = tramitacion;
+            controller.FechaRepartoPropioDe = e => Task.FromResult(diaReparto);
+            controller.TipoNotaDelPedido = p => Task.FromResult<string>(null);
+            return tramitacion;
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_Tramitar_RepartoPropioConElCodigoDeGls_SeRegistraConSuRPYSuDiaDeReparto()
+        {
+            EnviosAgencia envio = Con(Envio(REENVIO_252192, Constantes.Agencias.ESTADO_EN_CURSO, reembolso: 0m, codigoBarras: CODIGO_GLS));
+            envio.FechaEntrega = HOY.AddDays(-3); // la de GLS, ya pasada
+            ITramitacionEnviosService tramitacion = PrepararRegistroRepartoPropio(HOY.AddDays(1));
+
+            var resultado = await controller.TramitarEnvio(REENVIO_252192) as OkNegotiatedContentResult<TramitarEnvioResultadoDTO>;
+
+            Assert.IsNotNull(resultado, "antes: 502 «No se pudo reimprimir la etiqueta» siempre");
+            Assert.AreEqual("RP252192", envio.CodigoBarras);
+            Assert.IsFalse(resultado.Content.Reimpresion);
+            Assert.AreEqual(HOY.AddDays(1), envio.FechaEntrega, "su día de reparto, no la fecha pasada de GLS");
+            Assert.AreEqual(Constantes.Agencias.ESTADO_TRAMITADO, envio.Estado, "se cierra como un alta normal");
+            A.CallTo(() => tramitacion.TramitarAsync(REENVIO_252192, A<string>._)).MustHaveHappenedOnceExactly();
+            EnvioHistoria fila = historia.Single(h => h.Campo == ReglaCodigoBarrasCambioAgencia.CAMPO_HISTORIA);
+            Assert.AreEqual(CODIGO_GLS, fila.ValorAnterior);
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_Tramitar_RepartoPropioConSuRP_SigueReimprimiendo()
+        {
+            EnviosAgencia envio = Con(Envio(REENVIO_252192, Constantes.Agencias.ESTADO_EN_CURSO, reembolso: 0m, codigoBarras: "RP252192"));
+            PrepararRegistroRepartoPropio(HOY.AddDays(1));
+
+            var resultado = await controller.TramitarEnvio(REENVIO_252192) as OkNegotiatedContentResult<TramitarEnvioResultadoDTO>;
+
+            Assert.IsTrue(resultado.Content.Reimpresion);
+            Assert.IsFalse(historia.Any(h => h.Campo == ReglaCodigoBarrasCambioAgencia.CAMPO_HISTORIA));
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_ImprimirEtiqueta_RepartoPropioConElCodigoDeGls_LaRegistraYLaImprime()
+        {
+            EnviosAgencia envio = Con(Envio(REENVIO_252192, Constantes.Agencias.ESTADO_EN_CURSO, reembolso: 0m, codigoBarras: CODIGO_GLS));
+            PrepararRegistroRepartoPropio(HOY.AddDays(1));
+            var impresora = A.Fake<NestoAPI.Infraestructure.PreparacionAlmacen.IImpresoraEtiquetas>();
+            controller.ImpresoraEtiquetas = impresora;
+
+            var resultado = await controller.ImprimirEtiqueta(REENVIO_252192, new ImprimirEtiquetaEnvioDTO { Impresora = "ZEBRA" })
+                as OkNegotiatedContentResult<ImprimirEtiquetaEnvioResultadoDTO>;
+
+            Assert.IsNotNull(resultado, "antes: 502 «No se pudo reimprimir la etiqueta»");
+            Assert.AreEqual("RP252192", resultado.Content.CodigoBarras);
+            Assert.AreEqual("RP252192", envio.CodigoBarras);
+            A.CallTo(() => impresora.Imprimir("ZEBRA", A<string>.That.Contains("RP252192"), A<string>._)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_Anular_ElNuevoDeUnReenvio_VuelveAPendiente()
+        {
+            EnviosAgencia envio = Con(Envio(REENVIO_252192, Constantes.Agencias.ESTADO_EN_CURSO, reembolso: 0m, codigoBarras: CODIGO_GLS));
+            datosLeidos.EsNuevoDeReenvio = true;
+
+            IHttpActionResult resultado = await controller.AnularEnvio(REENVIO_252192);
+
+            Assert.IsInstanceOfType(resultado, typeof(OkNegotiatedContentResult<EnvioAgenciaDTO>));
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_PENDIENTE, envio.Estado);
+            Assert.AreEqual(string.Empty, envio.CodigoBarras);
+        }
+
+        [TestMethod]
+        public async Task Incidencia1689_Anular_ElOrigenDeUnReenvio_Sigue409()
+        {
+            _ = Con(Envio(251667, Constantes.Agencias.ESTADO_TRAMITADO));
+            datosLeidos.Reenvio = true;
+
+            IHttpActionResult resultado = await controller.AnularEnvio(251667);
+
+            Assert.AreEqual(HttpStatusCode.Conflict, (resultado as NegotiatedContentResult<string>)?.StatusCode);
+        }
     }
 }

@@ -1182,6 +1182,11 @@ namespace NestoAPI.Controllers
                 }
             }
 
+            // Incidencia 1689 (envío 252192): al cambiar de agencia un envío sin tramitar, el código calculado en local por la anterior
+            // y no registrado en ella se vacía (la nueva le pone el suyo). Si puede estar vivo en la anterior (CTT, Innovatrans, GLS
+            // grabado o sin saberlo), se conserva como antes y queda en ELMAH.
+            EnvioHistoria historiaCodigo = await DecidirCodigoAlCambiarDeAgencia(registrado, enviosAgencia, avisos);
+
             enviosAgencia.Usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
             // NestoAPI#778: pasa a reparto propio (o cambia su reembolso) → pagado; vuelve a una agencia de fuera → pendiente.
             NestoAPI.Infraestructure.Agencias.RepartoPropio.ReembolsoRepartoPropio.AplicarFechaPago(enviosAgencia, registrado?.Agencia);
@@ -1189,6 +1194,10 @@ namespace NestoAPI.Controllers
             if (historiaReembolso != null)
             {
                 _ = db.EnviosHistorias.Add(historiaReembolso);
+            }
+            if (historiaCodigo != null)
+            {
+                _ = db.EnviosHistorias.Add(historiaCodigo);
             }
 
             try
@@ -1255,6 +1264,45 @@ namespace NestoAPI.Controllers
             // 204 sin cuerpo; 200 con cuerpo es compatible con quien solo mira IsSuccessStatusCode).
             // NestoAPI#785: el reembolso con el que ha quedado y los avisos (recalculado o respetado), para quien los quiera leer.
             return Ok(new { enviosAgencia.RowVersion, enviosAgencia.Reembolso, Avisos = avisos });
+        }
+
+        /// <summary>
+        /// Incidencia 1689: lo que pasa con el código de barras de un envío que cambia de agencia (<see cref="ReglaCodigoBarrasCambioAgencia"/>).
+        /// Si se vacía, la fila de la historia (aún sin añadir) y un aviso; si se conserva, ELMAH. Nunca lanza.
+        /// </summary>
+        private async Task<EnvioHistoria> DecidirCodigoAlCambiarDeAgencia(EnviosAgencia registrado, EnviosAgencia enviosAgencia, List<string> avisos)
+        {
+            if (ReglaCodigoBarrasCambioAgencia.Decidir(registrado, enviosAgencia, false, false) == ReglaCodigoBarrasCambioAgencia.Decision.NoAplica)
+            {
+                return null;
+            }
+            bool? grabadoEnGls = null;
+            if (AgenciasGls.Es(registrado.Agencia))
+            {
+                try
+                {
+                    grabadoEnGls = await (GrabacionAnteriorGls ?? CambiosGrabacionGls.DesdeLaBD(db))(registrado) != null;
+                }
+                catch (Exception ex)
+                {
+                    RegistrarEnElmah?.Invoke(new Exception($"[Código de barras al cambiar de agencia] Envío {registrado.Numero}: no se ha podido saber si está grabado en GLS. {ex.Message}", ex));
+                }
+            }
+            bool conGestionRemota = _perfilesAgencias.Perfil(registrado.Agencia) is Infraestructure.Agencias.Perfiles.IPerfilConGestionRemota;
+            ReglaCodigoBarrasCambioAgencia.Decision decision = ReglaCodigoBarrasCambioAgencia.Decidir(registrado, enviosAgencia, conGestionRemota, grabadoEnGls);
+            string codigo = registrado.CodigoBarras.Trim();
+            if (decision == ReglaCodigoBarrasCambioAgencia.Decision.Conservar)
+            {
+                RegistrarEnElmah?.Invoke(new Exception($"[Código de barras al cambiar de agencia] Envío {registrado.Numero} (pedido {registrado.Pedido}): pasa de la agencia " +
+                    $"{registrado.Agencia} a la {enviosAgencia.Agencia} y conserva el código {codigo}, porque puede estar vivo en la anterior" +
+                    $"{(AgenciasGls.Es(registrado.Agencia) ? (grabadoEnGls == null ? " (no se ha podido saber si está grabado en GLS)" : " (está grabado en GLS)") : string.Empty)}."));
+                return null;
+            }
+            enviosAgencia.CodigoBarras = string.Empty;
+            avisos.Add($"El envío {registrado.Numero} cambia de agencia: se quita el código de barras {codigo} de la anterior, que no vale en la nueva.");
+            return ReglaCodigoBarrasCambioAgencia.Historia(registrado.Numero, codigo,
+                ReglaCodigoBarrasCambioAgencia.ObservacionesCambioAgencia(registrado.Agencia, enviosAgencia.Agencia),
+                UsuarioAuditoriaHelper.ParaAuditoria(UsuarioAuditoriaHelper.Resolver(User, "NestoAPI")), DateTime.Now);
         }
 
         private IDatosReembolsoEtiquetaPendiente datosReembolsoPendiente;
@@ -1327,6 +1375,8 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.Conflict, retenido);
             }
+            // Incidencia 1689 (envío 252192): un envío del reparto propio con el código de otra agencia se registra como si no lo tuviera.
+            QuitarCodigoAjenoRepartoPropio(envio);
             // NestoAPI#831: la primera vez, el día de reparto del envío del reparto propio sale del pedido (también si lo grabó Nesto)
             if (EsEtiquetaRepartoPropio(envio) && string.IsNullOrWhiteSpace(envio.CodigoBarras) && envio.Estado <= Constantes.Agencias.ESTADO_EN_CURSO)
             {
@@ -1460,6 +1510,24 @@ namespace NestoAPI.Controllers
             }
 
             return Ok(AResultado(envio, resultado.Albaran, (short)resultado.Bultos, resultado.Etiqueta, reimpresion: false));
+        }
+
+        /// <summary>
+        /// Incidencia 1689: si el envío es del reparto propio, sin tramitar y con un código que no es el suyo
+        /// (<see cref="ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio"/>), se le quita (en memoria) y se apunta en su historia
+        /// con el código anterior; se graba con el alta. True si lo ha quitado.
+        /// </summary>
+        private bool QuitarCodigoAjenoRepartoPropio(EnviosAgencia envio)
+        {
+            if (!ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(envio))
+            {
+                return false;
+            }
+            string usuario = UsuarioAuditoriaHelper.ParaAuditoria(UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"));
+            _ = db.EnviosHistorias.Add(ReglaCodigoBarrasCambioAgencia.Historia(envio.Numero, envio.CodigoBarras,
+                ReglaCodigoBarrasCambioAgencia.OBSERVACIONES_RESCATE, usuario, DateTime.Now));
+            envio.CodigoBarras = string.Empty;
+            return true;
         }
 
         /// <summary>
@@ -2098,6 +2166,16 @@ namespace NestoAPI.Controllers
                 return BadRequest($"La etiqueta de {(string.IsNullOrWhiteSpace(nombre) ? $"la agencia {envio.Agencia}" : nombre)} todavía se imprime desde Nesto (#552).");
             }
 
+            // Incidencia 1689 (envío 252192): con el código de otra agencia, el reparto propio lo registra antes (como Tramitar, con su
+            // día de reparto y su cierre) y luego imprime la etiqueta RP como siempre.
+            if (ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(envio))
+            {
+                IHttpActionResult registro = await TramitarEnvio(id, yaEstaAqui);
+                if (!(registro is System.Web.Http.Results.OkNegotiatedContentResult<TramitarEnvioResultadoDTO>))
+                {
+                    return registro;
+                }
+            }
             if (string.IsNullOrWhiteSpace(envio.CodigoBarras))
             {
                 return Content(HttpStatusCode.Conflict, "Primero hay que tramitar el envío.");

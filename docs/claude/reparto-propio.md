@@ -309,3 +309,37 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `DiaRutaInterna` o el siguiente sin `EsFestivoRepartoPropio`); sin repartidor (sus cargas vigentes reciben un Descargado RP Origen Almacen), historia,
   Modificaciones `RecogidaReprogramada` en UNA transacción y `repartoCambiado` «Parada»; fecha pasada 400; no pendiente 409. `Anular` también la cierra
   (fila Anulada). Grupos del reparto (Almacén, Administración, Dirección, Informática).
+
+### Envío que cambia de agencia con el código de barras de la anterior (incidencia 1689, Carlos 15/12/26)
+- Caso: envío 252192 (pedido 931899), reenvío del 251667 de GLS, pasado a Reparto propio (14) en Estado 0 con CodigoBarras «61197140252192»
+  (el de GLS que calcula `ReenviosEnvio` al crear el reenvío). Tramitar e «Imprimir etiqueta» veían código y lo reimprimían;
+  `AgenciaRemotaRepartoPropio.ReimprimirAsync` solo reconoce `RP{número}`: 502 «No se pudo reimprimir la etiqueta» siempre. Anular daba 409
+  porque `AnulacionEnvioRepartoPropio` frenaba cualquier envío de `EnviosAgenciaReenvios` (origen o nuevo). Nesto, al borrar, anula antes.
+- **Causa, en el PUT** (`ReglaCodigoBarrasCambioAgencia.Decidir`, pura; el único camino de la API que cambia la agencia de un envío que ya
+  existe: `ServicioEnvioDesdePedido` no cambia la del pendiente ni la de la ampliación, y no hay SQL con `SET Agencia`): un envío sin tramitar
+  (antes y después < Tramitado) que cambia de agencia y trae el MISMO código que tenía:
+  - de la 14: se vacía (el RP es nuestro, no está en nadie);
+  - de GLS (1 o 5): se vacía solo si NO hay grabación aceptada con ese código en `AgenciasLlamadasWeb` (`CambiosGrabacionGls.DesdeLaBD`: con
+    `Agencias:GlsTramitarPorApi` la API graba en GLS SIN pasar a Tramitado, así que un Estado 0 puede estar ya en GLS); grabado o sin poder
+    saberlo, se conserva;
+  - de CTT, Innovatrans o cualquier otra: se conserva, como antes.
+  Si se vacía: `CodigoBarras` = "", fila en `EnviosHistoria` (Campo «CodigoBarras», ValorAnterior el código) y aviso en `Avisos` del PUT. Si
+  se conserva: ELMAH «[Código de barras al cambiar de agencia]» (no bloquea nada).
+- **Hueco que NO se decide aquí**: un envío de CTT o Innovatrans En curso (albarán real, registrado al imprimir) que se pasa a otra agencia
+  por el PUT se queda con el albarán de la anterior y SIGUE VIVO en ella (nadie lo anula allí). Hoy no lo frena nada. Lo mismo un GLS ya
+  grabado. Pendiente de Carlos: ¿409 «anúlelo antes en la agencia», o anularlo allí al cambiar?
+- **Rescate de los que ya están así** (`ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio`, la misma regla en los dos sitios que
+  imprimen la etiqueta de la 14): envío de la 14, Estado ≤ En curso, con un código que no es `RP{su número}` → se trata como SIN código.
+  - `POST …/{id}/Tramitar`: tras las guardas de siempre (caja del reenvío #870 y retenidos #698/#831), se quita el código (en memoria, con su
+    fila en `EnviosHistoria`), se fija su día de reparto (`FijarFechaRepartoPropio`) y sigue el alta normal: RP{número}, bultos, En curso y el
+    cierre a Tramitado (`CerrarRepartoPropioSiToca`).
+  - `POST …/{id}/ImprimirEtiqueta`: tras sus guardas, llama a ese mismo Tramitar y, si va bien, imprime la etiqueta RP como siempre.
+  - `GET …/{id}/EtiquetaZpl` no sirve a la 14 (solo GLS, 400 «se imprime desde Nesto»): no hay nada que rescatar ahí.
+- **Anular el NUEVO de un reenvío** (la 14): ahora se puede (vuelve a etiqueta pendiente; no borra nada ni rompe el enlace de
+  `EnviosAgenciaReenvios`, y la guarda de la caja #870 sigue actuando al volver a imprimirlo). El ORIGEN sigue con su 409 «tiene un reenvío»
+  (`DatosAnulacionEnvioRepartoPropioEF.CONDICION_ORIGEN_REENVIO`; `EsNuevoDeReenvio` solo informativo). El DELETE no cambia (borrar un
+  reenvío sigue con su 409). Revisado: ni Novedades 1162 ni #870 dependían de frenar al nuevo (el commit 2f4daf14 lo metió junto al origen
+  sin motivo propio).
+- Tests: `AnularEnvioRepartoPropioTests` (Incidencia1689_…: PUT GLS → 14 sin grabar, grabado, sin saberlo y CTT con albarán real; Tramitar e
+  ImprimirEtiqueta con el código de GLS; el RP propio sigue reimprimiendo; anular el nuevo y el origen; las dos reglas) y
+  `AnulacionEnvioRepartoPropioTests` (el lector solo frena al origen).

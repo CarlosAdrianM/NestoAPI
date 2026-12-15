@@ -81,6 +81,18 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             => StringAssert.Contains(Motivo(d => d.Reenvio = true), "tiene un reenvío");
 
         [TestMethod]
+        public void Incidencia1689_ElNuevoDeUnReenvio_SiSePuedeAnular()
+            => Assert.IsNull(Motivo(d => d.EsNuevoDeReenvio = true), "vuelve a etiqueta pendiente sin borrar nada ni romper el enlace");
+
+        [TestMethod]
+        public void Incidencia1689_ElLectorSoloFrenaAlOrigenDelReenvio()
+        {
+            Assert.AreEqual("EnvioOrigen = @p0", DatosAnulacionEnvioRepartoPropioEF.CONDICION_ORIGEN_REENVIO,
+                "antes era «EnvioOrigen = @p0 OR EnvioNuevo = @p0» y el 252192 (el nuevo del 251667) daba 409 sin salida");
+            Assert.AreEqual("EnvioNuevo = @p0", DatosAnulacionEnvioRepartoPropioEF.CONDICION_NUEVO_REENVIO);
+        }
+
+        [TestMethod]
         public void Validar_ParadaDeNota_NoSePuedeYDiceDeQueNota()
         {
             StringAssert.Contains(Motivo(d => d.TipoNota = TiposNotaEntrega.ENTREGA), "la parada de la nota de entrega del pedido 930294");

@@ -27,8 +27,13 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         public bool PruebaEntrega { get; set; }
         /// <summary>Su fila en EnviosAgenciaReembolsosAlEntregar.</summary>
         public bool ReembolsoAlEntregar { get; set; }
-        /// <summary>Es el origen o el nuevo de un reenvío (EnviosAgenciaReenvios).</summary>
+        /// <summary>Es el ORIGEN de un reenvío (EnviosAgenciaReenvios.EnvioOrigen): no se anula.</summary>
         public bool Reenvio { get; set; }
+        /// <summary>
+        /// Incidencia 1689: es el NUEVO de un reenvío (EnviosAgenciaReenvios.EnvioNuevo). Sí se anula: vuelve a etiqueta pendiente sin
+        /// borrar nada ni romper el enlace (el borrado sigue con su 409). Solo informativo.
+        /// </summary>
+        public bool EsNuevoDeReenvio { get; set; }
         /// <summary>Si el pedido es una nota (CabPedidoVta.NotaEntrega), su tipo (Entrega, Recogida, Cobro); null si no es una nota.</summary>
         public string TipoNota { get; set; }
     }
@@ -207,6 +212,10 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             this.db = db ?? throw new ArgumentNullException(nameof(db));
         }
 
+        /// <summary>Incidencia 1689: lo que frena la anulación es ser el ORIGEN de un reenvío, no el nuevo.</summary>
+        internal const string CONDICION_ORIGEN_REENVIO = "EnvioOrigen = @p0";
+        internal const string CONDICION_NUEVO_REENVIO = "EnvioNuevo = @p0";
+
         public async Task<DatosAnulacionEnvioRepartoPropio> Leer(EnviosAgencia envio)
         {
             if (envio == null)
@@ -222,7 +231,9 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                 AutorizacionReembolso = await Hay(RepositorioAutorizacionesReembolso.TABLA, "EnvioId = @p0", numero).ConfigureAwait(false),
                 PruebaEntrega = await Hay(RepositorioRepartoPropio.TABLA, "EnvioId = @p0", numero).ConfigureAwait(false),
                 ReembolsoAlEntregar = await Hay(RegistroReembolsosAlEntregar.TABLA, "EnvioId = @p0", numero).ConfigureAwait(false),
-                Reenvio = await Hay(RepositorioReenviosEnvio.TABLA, "EnvioOrigen = @p0 OR EnvioNuevo = @p0", numero).ConfigureAwait(false)
+                // Incidencia 1689: solo el origen frena; el nuevo de un reenvío se puede devolver a etiqueta pendiente.
+                Reenvio = await Hay(RepositorioReenviosEnvio.TABLA, CONDICION_ORIGEN_REENVIO, numero).ConfigureAwait(false),
+                EsNuevoDeReenvio = await Hay(RepositorioReenviosEnvio.TABLA, CONDICION_NUEVO_REENVIO, numero).ConfigureAwait(false)
             };
             if (envio.Pedido.HasValue && envio.Pedido.Value > 0)
             {
