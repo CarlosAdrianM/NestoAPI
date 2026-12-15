@@ -327,7 +327,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   se conserva: ELMAH «[Código de barras al cambiar de agencia]» (no bloquea nada).
 - **Hueco que NO se decide aquí**: un envío de CTT o Innovatrans En curso (albarán real, registrado al imprimir) que se pasa a otra agencia
   por el PUT se queda con el albarán de la anterior y SIGUE VIVO en ella (nadie lo anula allí). Hoy no lo frena nada. Lo mismo un GLS ya
-  grabado. Pendiente de Carlos: ¿409 «anúlelo antes en la agencia», o anularlo allí al cambiar?
+  grabado. Carlos (15/12/26): pedir que se anule antes, pero SIN callejón sin salida (GLS no se anula desde Nesto: `Agencias:GlsAnularPorApi` =
+  false, nunca probado; Canteras tampoco; CTT e Innovatrans solo En curso). Propuesta pendiente de su OK: anular allí al cambiar y, si no se puede, confirmar a mano.
 - **Rescate de los que ya están así** (`ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio`, la misma regla en los dos sitios que
   imprimen la etiqueta de la 14): envío de la 14, Estado ≤ En curso, con un código que no es `RP{su número}` → se trata como SIN código.
   - `POST …/{id}/Tramitar`: tras las guardas de siempre (caja del reenvío #870 y retenidos #698/#831), se quita el código (en memoria, con su
