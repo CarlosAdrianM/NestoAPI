@@ -213,14 +213,15 @@ namespace NestoAPI.Controllers
         /// tocan. Dentro de un TransactionScope (UnirPedidos) se usa ese; si no, se abre una aquí. Sin nada que hacer con
         /// cheques, el SaveChanges de siempre.
         /// </summary>
+        /// <param name="trasGuardar">NestoAPI#926: un paso que debe ir tras el SaveChanges y en la MISMA transacción (null = ninguno, como siempre).</param>
         private async Task GuardarConChequeRegalo(Infraestructure.ChequesRegalo.PlanCanjeChequeRegalo plan,
-            Infraestructure.Cupones.PlanCanjeCupon planCupon = null)
+            Infraestructure.Cupones.PlanCanjeCupon planCupon = null, PasoTrasGuardarPedido trasGuardar = null)
         {
             bool hayCheques = plan != null && plan.HayQueTocarCheques;
             bool hayCupones = planCupon != null && planCupon.HayQueTocarCupones;
             if (!hayCheques && !hayCupones)
             {
-                _ = await db.SaveChangesAsync();
+                await GuardadoPlazosModoFacturacion.Guardar(db, async () => _ = await db.SaveChangesAsync(), trasGuardar).ConfigureAwait(true);
                 return;
             }
             DbContextTransaction transaccion = System.Transactions.Transaction.Current == null ? db.Database.BeginTransaction() : null;
@@ -237,6 +238,10 @@ namespace NestoAPI.Controllers
                     await ServicioCupones.Reservar(planCupon).ConfigureAwait(true);
                 }
                 _ = await db.SaveChangesAsync();
+                if (trasGuardar != null)
+                {
+                    await trasGuardar.Ejecutar().ConfigureAwait(true);
+                }
                 if (hayCheques)
                 {
                     await ServicioCanje.LiberarOtros(plan).ConfigureAwait(true);
@@ -2294,6 +2299,9 @@ namespace NestoAPI.Controllers
             }
             // NestoAPI#542: lo mismo con el modo de facturación. Un cliente que no lo manda (Nesto hasta el
             // corte 3, NestoApp) no pisa el 3 que ya tenga el pedido, salvo que marque mantenerJunto (→ 2).
+            // NestoAPI#926: si el cliente lo informa, antes de normalizar (la regla de los plazos solo corrige el que no se informa)
+            bool modoFacturacionInformado = pedido.modoFacturacion.HasValue;
+            byte modoFacturacionEfectivoGuardado = Constantes.Pedidos.ModosFacturacion.Efectivo(cabPedidoVta.ModoFacturacion, cabPedidoVta.MantenerJunto);
             string modoFacturacionInvalido = NormalizarModoFacturacion(pedido, cabPedidoVta.ModoFacturacion);
             if (modoFacturacionInvalido != null)
             {
@@ -2473,6 +2481,8 @@ namespace NestoAPI.Controllers
                 pedido.ccc = cliente.CCC;
             }
             cabPedidoVta.CCC = formaPago.CCCObligatorio ? CccOVacia(pedido.ccc) : null;
+            // NestoAPI#926: los plazos guardados, antes de pisarlos, para saber si cambian de verdad
+            string plazosPagoGuardados = cabPedidoVta.PlazosPago;
             // Comprobar si los plazos de pago son válidos
             cabPedidoVta.PlazosPago = pedido.plazosPago;
             cabPedidoVta.vtoBuenoPlazosPago = pedido.vistoBuenoPlazosPago;
@@ -2520,6 +2530,24 @@ namespace NestoAPI.Controllers
             cabPedidoVta.Serie = pedido.serie;
             cabPedidoVta.Origen = pedido.origen;
             cabPedidoVta.NoComisiona = pedido.noComisiona;
+            // NestoAPI#926 (incidencia 1685): PlazosPago solo va en el SET si cambia, y lo que hacía el disparador con los plazos lo hace aquí
+            // la API (ReglaPlazosModoFacturacion). Con los plazos definitivos (NormalizarPedidoSiIvaNull puede cambiarlos).
+            DecisionPlazosModoFacturacion decisionPlazos = ReglaPlazosModoFacturacion.Decidir(plazosPagoGuardados, pedido.plazosPago,
+                pedido.periodoFacturacion, modoFacturacionInformado, pedido.modoFacturacion.Value, pedido.mantenerJunto, () => PlazosSonDeLaFicha(pedido));
+            pedido.modoFacturacion = decisionPlazos.ModoFacturacion;
+            pedido.mantenerJunto = decisionPlazos.MantenerJunto;
+            // Carlos 15/12/26: si la API cambia el modo, se le dice al usuario (respuesta y correo), solo si cambia respecto a lo guardado
+            string mensajeModoCorregido = ReglaPlazosModoFacturacion.MensajeModoCorregido(decisionPlazos, modoFacturacionEfectivoGuardado);
+            if (mensajeModoCorregido != null)
+            {
+                avisos.Add(new AvisoPedidoDTO
+                {
+                    Tipo = ReglaPlazosModoFacturacion.TIPO_AVISO_MODO_CORREGIDO,
+                    Mensaje = mensajeModoCorregido,
+                    Datos = new { ModoFacturacion = decisionPlazos.ModoFacturacion, PlazosPago = pedido.plazosPago?.Trim() }
+                });
+                avisosCorreoModificacion.Add(mensajeModoCorregido);
+            }
             cabPedidoVta.MantenerJunto = pedido.mantenerJunto;
             cabPedidoVta.ModoFacturacion = pedido.modoFacturacion; // #542: ya normalizado, nunca null aquí
             cabPedidoVta.ServirJunto = pedido.servirJunto;
@@ -2530,6 +2558,7 @@ namespace NestoAPI.Controllers
             cabPedidoVta.Fecha_Modificación = DateTime.Now;
 
             db.Entry(cabPedidoVta).State = EntityState.Modified;
+            GuardadoPlazosModoFacturacion.AplicarAlSet(db, cabPedidoVta, decisionPlazos);
 
             // Carlos 02/03/17: gestionamos el vendedor por grupo de producto
             GestorComisiones.ActualizarVendedorPedidoGrupoProducto(db, cabPedidoVta, pedido);
@@ -3309,7 +3338,9 @@ namespace NestoAPI.Controllers
 
             try
             {
-                await GuardarConChequeRegalo(planChequeRegalo, planCupon).ConfigureAwait(true);
+                // NestoAPI#926: con plazos que pasan a ser de la ficha y «al completar», el modo se reescribe en la misma transacción
+                await GuardarConChequeRegalo(planChequeRegalo, planCupon,
+                    GuardadoPlazosModoFacturacion.TrasGuardar(db, pedido.empresa, pedido.numero, decisionPlazos)).ConfigureAwait(true);
             }
             catch (NestoBusinessException)
             {
@@ -3360,6 +3391,14 @@ namespace NestoAPI.Controllers
                 throw new HttpResponseException(Request.CreateErrorResponse(HttpStatusCode.NotAcceptable, message));
             }
 
+            // NestoAPI#926: red de seguridad, el modo que ha quedado en la BD es el que se quiso guardar (aviso y ELMAH si no). Nunca lanza.
+            AvisoPedidoDTO avisoModoNoGuardado = await ComprobacionModoFacturacionGuardado.Comprobar(db, pedido.empresa, pedido.numero,
+                decisionPlazos.ModoFacturacion, pedido.plazosPago, pedido.Usuario).ConfigureAwait(true);
+            if (avisoModoNoGuardado != null)
+            {
+                avisos.Add(avisoModoNoGuardado);
+                avisosCorreoModificacion.Add(avisoModoNoGuardado.Mensaje);
+            }
             // NestoAPI#688: la casilla «¿Servir lo pendiente en cuanto haya stock?» (columna fuera del EDMX). Nunca lanza.
             GuardarServirPendiente(pedido, servirPendienteAGuardar);
             // NestoAPI#860: la fecha real del cobro de los prepagos (columna fuera del EDMX). Nunca lanza.

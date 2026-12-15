@@ -1115,3 +1115,47 @@ guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido
   liquidar, prdExtrProducto) usa el mismo `EsRuido`: también deja fuera el «Correo … en cola».
 - Tests: `MensajesErrorSqlTests` (el texto literal del 933144, varios productos, otro error, inglés, contabilidad y el controller: mismo
   `ExceptionResult` sin `InnerException`; los errores de negocio siguen tal cual).
+
+## «Al completar el pedido» que se perdía al guardar: PlazosPago solo en el SET si cambia (NestoAPI#926, incidencia 1685, 15/12/26)
+- **Caso**: pedido 933207 (Marta, NestoApp): elegía «Al completar el pedido», el PUT contestaba bien y la cabecera seguía en «Por entregas».
+  Causa: el PUT marca la cabecera ENTERA como modificada (`db.Entry(cabPedidoVta).State = Modified`), así que PlazosPago iba siempre en el
+  SET; el bloque `if update(PlazosPago)` de `trgCabPedidoVtaUpd`, con plazos de la ficha (CondPagoClientes del contacto de cobro), hace
+  `update cabpedidovta set mantenerjunto=0` y ese UPDATE sin ModoFacturacion dispara `trgCabPedidoVtaModoFacturacion`, que pone
+  ModoFacturacion = 1. Pasaba en CADA guardado de un pedido «al completar» con plazos de la ficha (también uno que nació así), sin rastro.
+  Los disparadores NO se han tocado: el arreglo va en la API.
+- **LA regla**, pura: `Infraestructure/PedidosVenta/ReglaPlazosModoFacturacion.Decidir(plazosAntes, plazosDespues, periodo, modoInformado,
+  modo, mantenerJunto, plazosSonDeLaFicha)` → `DecisionPlazosModoFacturacion`:
+  1. `PlazosCambian` comparando con Trim (un cambio de mayúsculas sí cuenta) lo guardado en la BD ANTES de pisarlo con lo que llega
+     (después de `NormalizarPedidoSiIvaNull`, que puede cambiarlos). Sin cambios → `Property(PlazosPago).IsModified = false` tras el
+     `State = Modified` (`GuardadoPlazosModoFacturacion.AplicarAlSet`): el disparador no actúa.
+  2. La protección contraria, la que importa: plazos que NO son de la ficha (salvo contado, CR y fin de mes:
+     `ModosFacturacionPermitidos.PlazosExigenUnaSolaFactura`) van en una sola factura. Modo INFORMADO: ya lo rechaza
+     `NormalizarModoFacturacion` → `MotivoRechazo`. Sin informar y en «Por entregas» (1) → la API lo pasa a «Al completar» (2,
+     `MantenerJunto` = true; `ModoCorregido`), lo que hasta hoy hacía el disparador. El 3 se respeta (el disparador también lo hacía). Solo
+     en el PUT: en el POST lo hace el disparador de INSERT, que no pisa el 2. `PlazosSonDeLaFicha` (una consulta) solo se pregunta si hace falta.
+  3. Plazos que cambian en el mismo guardado a unos de la ficha con «al completar» → `ReescribirModoTrasGuardar`: tras el SaveChanges y
+     en la MISMA transacción, `UPDATE dbo.CabPedidoVta SET MantenerJunto, ModoFacturacion` (las dos a la vez, sin PlazosPago: ningún
+     disparador actúa). Por `GuardarConChequeRegalo(…, trasGuardar)`: con cheques o cupones, dentro de su transacción; si no, por el núcleo
+     `UnidadDeTrabajo.TodoONadaAsync` (se une al TransactionScope de UnirPedidos). Sin reescritura, el guardado queda exactamente como antes.
+- **Que el usuario se entere** (Carlos: «no podemos cambiarlo sin más y que el usuario no se dé ni cuenta»):
+  - Si la API cambia el modo (punto 2) y el pedido no lo tenía ya así guardado: `AvisoPedidoDTO` Tipo `ModoFacturacionPorPlazos` en la
+    respuesta y en el correo de modificación: «La facturación del pedido ha quedado en «Al completar el pedido» y no en «Por entregas»: los
+    plazos de pago no son los de la ficha del cliente, así que el pedido se factura de una vez.» (`MensajeModoCorregido`; no se repite en
+    cada guardado).
+  - Red de seguridad tras guardar (`ComprobacionModoFacturacionGuardado.Comprobar`): lee ModoFacturacion y MantenerJunto por clave
+    (AsNoTracking) y compara su modo EFECTIVO con el que se quiso guardar (`ReglaPlazosModoFacturacion.MensajeModoNoGuardado`). Si no
+    coincide: aviso Tipo `ModoFacturacionNoGuardado` («La facturación del pedido ha quedado en «X», no en «Y» como se pidió. Revísela y, si se
+    repite, avise a Informática.», respuesta y correo) y ELMAH «[Modo de facturación no guardado] Pedido N (empresa E): pedido «…», guardado
+    «…» (ModoFacturacion, MantenerJunto); plazos …; usuario …». Nunca rompe el PUT (si no puede leer, ELMAH «[Modo de facturación] … no se
+    ha podido comprobar» y sigue). Nombres de `Constantes.Pedidos.ModosFacturacion.Nombre`.
+  - Nesto (detalle y plantilla) filtra los avisos del PUT por los Tipo que conoce (`ProcesarAvisosModificacion`): los dos nuevos NO se
+    enseñan en pantalla hasta que Nesto los conozca; sí llegan en el correo de modificación.
+- **Caminos que siguen escribiendo PlazosPago y pueden perder el 2** (sin tocar, 15/12/26): `GestorCambioClientePedido` (paso 2,
+  `CambioClientePedido.AplicarACabecera` asigna los plazos de la ficha nueva a la entidad seguida: si el texto difiere, aunque solo sea el
+  relleno, va en el SET; el PUT del paso 3 ya relee el modo perdido); `RepositorioConsultasReembolso.SQL_CAMBIAR_FORMA_PAGO` (UPDATE con
+  PlazosPago SIEMPRE); `ServicioFacturarFinDeMes.Plazos` (cambiar plazos desde la previa: con plazos de la ficha y modo 2, el disparador lo
+  pasa a 1). Unir/agrupar van por el PUT (arreglado). Nada sobre plazos de varios vencimientos: pendiente de decidir.
+- Tests: `ReglaPlazosModoFacturacionTests` (iguales con espacios, cambiados, de la ficha o no, contado, CR, FDM, informado o no, modos 1/2/3,
+  avisos, red de seguridad que no rompe) y `PlazosModoFacturacionLocalDbTests` (LocalDB con el NVEntities de verdad y los DOS disparadores
+  reproducidos: control sin el arreglo que pierde el 2; con él, el 2 se conserva con plazos iguales y con plazos que cambian a los de la
+  ficha; comprobado que esos dos fallan sin el arreglo).

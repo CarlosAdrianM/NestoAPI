@@ -1516,6 +1516,8 @@
     <Compile Include="Infraestructure\PedidosVenta\RepositorioSombraModoServicioSql.cs" />
     <Compile Include="Infraestructure\PedidosVenta\RegistroOrigenModoServicio.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ModosFacturacionPermitidos.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\ReglaPlazosModoFacturacion.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\GuardadoPlazosModoFacturacion.cs" />
     <Compile Include="Infraestructure\PedidosVenta\MantenerJuntoContado.cs" />
     <Compile Include="Infraestructure\PedidosVenta\OpcionesModosPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\FechaCobroPrepagos.cs" />

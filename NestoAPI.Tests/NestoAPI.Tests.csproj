@@ -1208,6 +1208,8 @@
     <Compile Include="Infrastructure\PedidosVenta\ServicioDatosTransferenciaPedidoTests.cs" />
     <Compile Include="Controllers\PedidosVentaTransferenciaControllerTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ModosFacturacionPermitidosTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\ReglaPlazosModoFacturacionTests.cs" />
+    <Compile Include="Infraestructure\PlazosModoFacturacionLocalDbTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ContadoMantenerJuntoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ReembolsoContadoMantenerJuntoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\Issue718IvaLineasNuevasGlobalTests.cs" />
