@@ -685,13 +685,15 @@ public class AuthController : ApiController
     };
 
         // Cuenta de demostración (revisión de Apple): la marca la pone SIEMPRE el servidor, también en el refresco
-        if (CuentaDemostracion.EsCorreoActivo(email))
+        bool demostracion = CuentaDemostracion.EsCorreoActivo(email);
+        if (demostracion)
         {
             claims.Add(CuentaDemostracion.Marca());
         }
 
-        // Verificar si tiene compras recientes y añadir el claim correspondiente
-        bool tieneComprasRecientes = await ComprasRecientesAsync(cliente);
+        // Verificar si tiene compras recientes y añadir el claim correspondiente. Cuenta de demostración: el revisor ve los vídeos reales
+        // (diseño aprobado por Carlos 15/12/26), así que lo lleva siempre, sin consultar las compras.
+        bool tieneComprasRecientes = demostracion || await ComprasRecientesAsync(cliente);
         if (tieneComprasRecientes)
         {
             claims.Add(new Claim("HasRecentPurchases", "true"));

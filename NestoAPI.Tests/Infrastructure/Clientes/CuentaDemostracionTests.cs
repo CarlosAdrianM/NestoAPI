@@ -504,12 +504,14 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             return (respuesta.StatusCode, string.IsNullOrEmpty(texto) || !texto.StartsWith("{") ? null : JObject.Parse(texto));
         }
 
-        private async Task<string> Entrar(string codigo)
+        private async Task<string> Entrar(string codigo, Action alConsultarCompras = null)
         {
             var (estado, cuerpo) = await Ejecutar(await Controlador().RequestCodeAsync(
                 new ClientValidationRequest { Email = CuentaDemostracionTests.CORREO, NIF = "B00000000" }));
             Assert.AreEqual(HttpStatusCode.OK, estado);
-            var (estadoV, cuerpoV) = await Ejecutar(await Controlador().ValidateCodeAsync(new CodigoValidacionModel
+            AuthController validar = Controlador();
+            validar.ComprasRecientesAsync = _ => { alConsultarCompras?.Invoke(); return Task.FromResult(false); };
+            var (estadoV, cuerpoV) = await Ejecutar(await validar.ValidateCodeAsync(new CodigoValidacionModel
             {
                 Email = CuentaDemostracionTests.CORREO, Token = (string)cuerpo["tokenForValidation"], Codigo = codigo
             }));
@@ -604,5 +606,161 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             CuentaDemostracionTests.Encender(interruptor: false);
             Assert.IsInstanceOfType(await Controlador(token).RefreshToken(), typeof(System.Web.Http.Results.UnauthorizedResult));
         }
+
+        [TestMethod]
+        public async Task ConMarca_LlevaComprasRecientes_SinConsultarlas_YOtroClienteSinComprasNo()
+        {
+            CuentaDemostracionTests.Encender();
+            int consultas = 0;
+            A.CallTo(() => gestor.BuscarClientePorEmailNif("ana@peluqueria.es", "B12345678")).Returns(new ClienteDTO { cliente = "15191" });
+
+            string demo = await Entrar(CuentaDemostracionTests.CODIGO, () => consultas++);
+            JwtSecurityToken jwtDemo = new JwtSecurityTokenHandler().ReadJwtToken(demo);
+            Assert.AreEqual("true", jwtDemo.Claims.Single(c => c.Type == "HasRecentPurchases").Value, "el revisor ve los vídeos reales");
+            Assert.AreEqual(0, consultas, "a la cuenta de demostración no se le consultan las compras");
+
+            var (_, cuerpo) = await Ejecutar(await Controlador().RequestCodeAsync(new ClientValidationRequest { Email = "ana@peluqueria.es", NIF = "B12345678" }));
+            string codigo = enviados.Single().Subject.Substring(0, 6);
+            AuthController otro = Controlador();
+            otro.ComprasRecientesAsync = _ => { consultas++; return Task.FromResult(false); };
+            var (_, cuerpoV) = await Ejecutar(await otro.ValidateCodeAsync(new CodigoValidacionModel
+            {
+                Email = "ana@peluqueria.es", Token = (string)cuerpo["tokenForValidation"], Codigo = codigo
+            }));
+            JwtSecurityToken jwtOtro = new JwtSecurityTokenHandler().ReadJwtToken((string)cuerpoV["token"]);
+            Assert.IsFalse(jwtOtro.Claims.Any(c => c.Type == "HasRecentPurchases"), "otro cliente sin compras sigue sin él");
+            Assert.IsFalse(jwtOtro.Claims.Any(c => c.Type == CuentaDemostracion.CLAIM));
+            Assert.AreEqual(1, consultas);
+        }
+    }
+
+    /// <summary>
+    /// Cuenta de demostración: el filtro con un HttpServer en memoria y rutas por atributo (MS_SubRoutes), como en producción. Controladores de
+    /// prueba con los MISMOS nombres de controlador y acción que los de verdad (el filtro decide por nombre), sin BD.
+    /// </summary>
+    [TestClass]
+    public class FiltroCuentaDemostracionServidorTests
+    {
+        private sealed class SoloEstos : System.Web.Http.Dispatcher.IHttpControllerTypeResolver
+        {
+            public ICollection<Type> GetControllerTypes(System.Web.Http.Dispatcher.IAssembliesResolver assembliesResolver)
+                => new[] { typeof(ServidorPrueba.CuponesController), typeof(ServidorPrueba.ProductosController) };
+        }
+
+        private sealed class PonerPrincipal : DelegatingHandler
+        {
+            private readonly ClaimsPrincipal principal;
+            public PonerPrincipal(ClaimsPrincipal principal) { this.principal = principal; }
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (principal != null)
+                {
+                    request.GetRequestContext().Principal = principal;
+                }
+                return base.SendAsync(request, cancellationToken);
+            }
+        }
+
+        [TestCleanup]
+        public void Limpiar() => CuentaDemostracionTests.Restaurar();
+
+        private static async Task<HttpResponseMessage> Pedir(HttpMethod metodo, string url, bool marca = true)
+        {
+            HttpConfiguration config = new HttpConfiguration();
+            config.Services.Replace(typeof(System.Web.Http.Dispatcher.IHttpControllerTypeResolver), new SoloEstos());
+            config.MapHttpAttributeRoutes();
+            config.Filters.Add(new FiltroCuentaDemostracion());
+            List<Claim> claims = new List<Claim> { new Claim("cliente", CuentaDemostracionTests.CLIENTE) };
+            if (marca)
+            {
+                claims.Add(CuentaDemostracion.Marca());
+            }
+            config.MessageHandlers.Add(new PonerPrincipal(new ClaimsPrincipal(new ClaimsIdentity(claims, "JWT"))));
+            config.EnsureInitialized();
+            using (HttpServer servidor = new HttpServer(config))
+            using (HttpClient cliente = new HttpClient(servidor))
+            {
+                return await cliente.SendAsync(new HttpRequestMessage(metodo, "http://localhost" + url));
+            }
+        }
+
+        [TestMethod]
+        public async Task LecturaReal_ConElClienteDelToken_NoLaCorta()
+        {
+            CuentaDemostracionTests.Encender();
+            HttpResponseMessage r = await Pedir(HttpMethod.Get, "/api/Clientes/1/" + CuentaDemostracionTests.CLIENTE + "/Cupones");
+            Assert.AreEqual(HttpStatusCode.OK, r.StatusCode);
+            StringAssert.Contains(await r.Content.ReadAsStringAsync(), "accion real");
+
+            HttpResponseMessage q = await Pedir(HttpMethod.Get, "/api/Productos?empresa=1&id=17404&cliente=" + CuentaDemostracionTests.CLIENTE);
+            Assert.AreEqual(HttpStatusCode.OK, q.StatusCode);
+        }
+
+        [TestMethod]
+        public async Task OtroClienteEnLaRuta_403()
+        {
+            CuentaDemostracionTests.Encender();
+            HttpResponseMessage r = await Pedir(HttpMethod.Get, "/api/Clientes/1/15191/Cupones");
+            Assert.AreEqual(HttpStatusCode.Forbidden, r.StatusCode);
+            StringAssert.Contains(await r.Content.ReadAsStringAsync(), "cuenta de demostración");
+        }
+
+        [TestMethod]
+        public async Task OtroClienteEnLaConsulta_403()
+        {
+            CuentaDemostracionTests.Encender();
+            HttpResponseMessage r = await Pedir(HttpMethod.Get, "/api/Productos?empresa=1&id=17404&cliente=15191");
+            Assert.AreEqual(HttpStatusCode.Forbidden, r.StatusCode);
+        }
+
+        [TestMethod]
+        public async Task EscrituraNoListada_403()
+        {
+            CuentaDemostracionTests.Encender();
+            HttpResponseMessage r = await Pedir(HttpMethod.Post, "/api/Cupones");
+            Assert.AreEqual(HttpStatusCode.Forbidden, r.StatusCode);
+            StringAssert.Contains(await r.Content.ReadAsStringAsync(), "esto no se guarda");
+        }
+
+        [TestMethod]
+        public async Task SinMarca_ElFiltroNoHaceNada()
+        {
+            CuentaDemostracionTests.Encender();
+            HttpResponseMessage escritura = await Pedir(HttpMethod.Post, "/api/Cupones", marca: false);
+            Assert.AreEqual(HttpStatusCode.OK, escritura.StatusCode);
+            HttpResponseMessage otro = await Pedir(HttpMethod.Get, "/api/Clientes/1/15191/Cupones", marca: false);
+            Assert.AreEqual(HttpStatusCode.OK, otro.StatusCode);
+        }
+
+        [TestMethod]
+        public async Task Apagada_ConMarca_401()
+        {
+            CuentaDemostracionTests.Encender(interruptor: false);
+            HttpResponseMessage r = await Pedir(HttpMethod.Get, "/api/Clientes/1/" + CuentaDemostracionTests.CLIENTE + "/Cupones");
+            Assert.AreEqual(HttpStatusCode.Unauthorized, r.StatusCode);
+        }
+    }
+}
+
+namespace NestoAPI.Tests.Infrastructure.Clientes.ServidorPrueba
+{
+    /// <summary>De prueba: mismo nombre de controlador y acciones que el de verdad (Cupones.GetCuponesCliente es real; PostCupon no está en la lista).</summary>
+    public class CuponesController : ApiController
+    {
+        [HttpGet]
+        [Route("api/Clientes/{empresa}/{cliente}/Cupones")]
+        public IHttpActionResult GetCuponesCliente(string empresa, string cliente) => Ok("accion real " + cliente);
+
+        [HttpPost]
+        [Route("api/Cupones")]
+        public IHttpActionResult PostCupon() => Ok("escrito");
+    }
+
+    /// <summary>De prueba: Productos.GetProducto con el cliente en la consulta.</summary>
+    public class ProductosController : ApiController
+    {
+        [HttpGet]
+        [Route("api/Productos")]
+        public IHttpActionResult GetProducto(string empresa, string id, string cliente) => Ok("accion real " + cliente);
     }
 }

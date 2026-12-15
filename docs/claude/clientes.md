@@ -632,6 +632,8 @@ Apple rechazó la beta por la guía 2.1(a): la app entra con correo + código de
   (topes, 10 minutos, 5 fallos, comparación en tiempo constante). El pase (`api/auth/pase`) no vale para ese correo y la ayuda de acceso no avisa
   a nadie. `CrearJWTAsync` pone el claim `demostracion` = «1» (también al renovar). Con la cuenta apagada, un token con la marca: 401 en el
   refresco y en cualquier llamada.
+  Con la marca, `HasRecentPurchases` = true sin consultar las compras: el revisor ve los vídeos reales (diseño aprobado por Carlos); a
+  cualquier otro cliente, como siempre.
 - **EL punto** (`FiltroCuentaDemostracion`, filtro de autorización global en WebApiConfig): con la marca, solo lo de la lista cerrada de
   `ReglaCuentaDemostracion`; lo demás, 403 «Estás en la cuenta de demostración: esto no se guarda.» (también los GET: una acción nueva nace
   cerrada; `CuentaDemostracionTests` lo comprueba recorriendo todas las acciones y obliga a tocar el test para ampliar la lista).
@@ -651,4 +653,5 @@ Apple rechazó la beta por la guía 2.1(a): la app entra con correo + código de
   que no sea NV ni cartera de nadie (NV la mete en el embudo de Odoo y en candidatos de eventos) y `EnviarBoletin` = 0 en la persona. Sin
   ventas, nada de lo que sale de pedidos, facturas o deuda la ve. Huecos sin regla: la sincronización con Odoo/PrestaShop (Pub/Sub) la publica
   igual; un pedido web o un alta con el CIF de la empresa pueden casar con esta ficha.
-- Tests: `CuentaDemostracionTests` y `AuthControllerCuentaDemostracionTests`.
+- Tests: `CuentaDemostracionTests`, `AuthControllerCuentaDemostracionTests` y `FiltroCuentaDemostracionServidorTests` (HttpServer en
+  memoria con rutas por atributo: el cliente de la ruta y de la consulta llega al filtro como en producción).
