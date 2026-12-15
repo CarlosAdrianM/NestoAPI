@@ -843,9 +843,11 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
   destino) lo mínimo del PUT del pedido con esos campos: `Forma_Pago` (si viene) y `CCC` como el PUT (si la forma lo exige, el del pedido o
   el de la ficha de su contacto; si no, ninguno), `PlazosPago`, `Primer_Vencimiento` recalculado como al crear el pedido (fecha del pedido +
   días + meses del primer plazo, ajustado a los días de pago del contacto de cobro; con `FijarPrimerVto` no se toca y se avisa), `Usuario` y
-  `Fecha_Modificación`. NO manda correos, no toca líneas ni `vtoBuenoPlazosPago`. Comprobado el disparador `trgCabPedidoVtaUpd`: pone
-  MantenerJunto = 1 si los plazos no son de la ficha salvo contado, CR y periodo FDM; los pedidos del fin de mes son FDM, así que no cambia
-  su modo de facturación. «Contado con Mantener junto» (#686) se rechaza como en el PUT (con FDM no se da).
+  `Fecha_Modificación`. NO manda correos, no toca líneas ni `vtoBuenoPlazosPago`. El disparador `trgCabPedidoVtaUpd` pone MantenerJunto = 1
+  si los plazos no son de la ficha salvo contado, CR y periodo FDM, pero con plazos de la ficha pone MantenerJunto = 0 SIN mirar FDM: un pedido
+  «Al completar el pedido» pasa a «Por entregas». NO se conserva (cambiaría qué se factura: ver «Los otros caminos que escriben PlazosPago» en
+  pedidos-venta.md, NestoAPI#926 encargo C, 15/12/26); se avisa pedido a pedido en `Avisos`, en el ensayo y al guardar, con red de seguridad.
+  «Contado con Mantener junto» (#686) se rechaza como en el PUT (con FDM no se da).
 - La `Huella` del grupo lleva desde hoy también la forma y los plazos del destino: si alguien los cambia después de la previa (aquí o en el
   pedido), el grupo confirmado no se factura («Ha cambiado desde la vista previa…»), porque el plazo legal aceptado ya no valdría.
 - `Ensayo` = true: se aplica en memoria, se recalcula el grupo (sobre todo el `PlazoLegal`) y se deja todo como estaba; no graba nada.

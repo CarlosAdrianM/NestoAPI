@@ -98,6 +98,78 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
 
         /// <summary>
+        /// Encargo C de NestoAPI#926 (Carlos 15/12/26, «arregla todos los sitios»): los demás caminos que escriben PlazosPago (cambio de
+        /// cliente, consulta de reembolso, plazos del fin de mes). Si el modo efectivo con que queda el pedido no es el que tenía, el mensaje
+        /// de usted con el porqué; null si es el mismo.
+        /// </summary>
+        /// <param name="porque">La explicación, sin punto final (p. ej. «es la de la ficha del cliente nuevo»).</param>
+        public static string MensajeModoCambiado(byte modoEfectivoAntes, byte modoEfectivoDespues, string porque)
+        {
+            if (modoEfectivoAntes == modoEfectivoDespues)
+            {
+                return null;
+            }
+            return $"La facturación del pedido ha pasado de «{M.Nombre(modoEfectivoAntes)}» a «{M.Nombre(modoEfectivoDespues)}»" +
+                (string.IsNullOrWhiteSpace(porque) ? "." : $": {porque.Trim()}.");
+        }
+
+        /// <summary>
+        /// Encargo C: guardar por EF una cabecera con plazos que pueden cambiar sin perder el modo elegido. Plazos iguales salvo el relleno
+        /// → se deja el valor guardado (no van en el SET y el disparador no actúa). Si cambian con «al completar», el disparador pondría
+        /// MantenerJunto = 0 (plazos de la ficha) y hay que reescribir el modo tras guardar, en la misma transacción. Pura.
+        /// </summary>
+        public static DecisionPlazosModoFacturacion DecidirConservando(string plazosAntes, string plazosDespues, byte modoFacturacion)
+        {
+            bool cambian = PlazosCambian(plazosAntes, plazosDespues);
+            return new DecisionPlazosModoFacturacion
+            {
+                PlazosCambian = cambian,
+                ModoFacturacion = modoFacturacion,
+                MantenerJunto = M.EsAlCompletar(modoFacturacion),
+                ReescribirModoTrasGuardar = cambian && M.EsAlCompletar(modoFacturacion)
+            };
+        }
+
+        /// <summary>
+        /// Encargo C: tras escribir los plazos por SQL (consulta de reembolso), ¿hay que volver a poner «al completar»? Solo si el pedido lo
+        /// tenía, ya no lo tiene (el disparador, con plazos de la ficha) y no ha quedado al contado (al contado no puede ir junto,
+        /// <see cref="MantenerJuntoContado"/>). El paso contrario (de «por entregas» a «al completar» con plazos que no son de la ficha)
+        /// se deja: es la protección del disparador que también hace el PUT. Pura.
+        /// </summary>
+        public static bool ConservarAlCompletar(byte modoEfectivoAntes, byte modoEfectivoDespues, bool alContado)
+            => M.EsAlCompletar(modoEfectivoAntes) && !M.EsAlCompletar(modoEfectivoDespues) && !alContado;
+
+        /// <summary>
+        /// Encargo C: lo que dejará el disparador al cambiar los plazos sin volver a escribir el modo. Con plazos de la ficha pone
+        /// MantenerJunto = 0 (y, encadenado, «al completar» pasa a «por entregas»); con plazos que no son de la ficha pone MantenerJunto = 1
+        /// salvo contado, CR y periodo FDM (<paramref name="exentoDeJuntar"/>). El 3 no lo toca. Pura.
+        /// </summary>
+        public static byte ModoTrasDisparador(byte modoEfectivo, bool plazosCambian, bool plazosSonDeLaFicha, bool exentoDeJuntar)
+        {
+            if (!plazosCambian || M.EsTodoAhora(modoEfectivo))
+            {
+                return modoEfectivo;
+            }
+            if (plazosSonDeLaFicha)
+            {
+                return M.EsAlCompletar(modoEfectivo) ? M.POR_ENTREGAS : modoEfectivo;
+            }
+            return exentoDeJuntar ? modoEfectivo : M.AL_COMPLETAR;
+        }
+
+        /// <summary>Encargo C: el porqué de <see cref="MensajeModoCambiado"/> cuando el modo cambia al cambiar los plazos de pago.</summary>
+        public static string PorqueCambiaConLosPlazos(byte modoEfectivoDespues, bool alContado)
+        {
+            if (M.EsAlCompletar(modoEfectivoDespues))
+            {
+                return "los plazos de pago nuevos no son los de la ficha del cliente, así que el pedido se factura de una vez";
+            }
+            return alContado
+                ? "un pedido al contado no puede ir «Al completar el pedido», se cobra en cada entrega"
+                : "lo ha cambiado el programa al cambiar los plazos de pago";
+        }
+
+        /// <summary>
         /// La red de seguridad tras guardar: compara el modo efectivo que ha quedado en la BD con el que se quiso guardar. Null si coinciden
         /// (o si no hay fila que comparar); si no, el mensaje de usted para el usuario.
         /// </summary>

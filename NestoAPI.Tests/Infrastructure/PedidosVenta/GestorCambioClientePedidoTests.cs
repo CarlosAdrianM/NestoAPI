@@ -104,9 +104,14 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
                     Task.FromResult(new ProductoPlantillaDTO { precio = 9, descuento = 0, aplicarDescuento = true }),
                 CalcularImportes = (linea, iva) => importesCalculados.Add(Tuple.Create(linea.Nº_Orden, iva)),
                 Validar = p => validacion,
-                RegistrarEnElmah = _ => { }
+                RegistrarEnElmah = _ => { },
+                ReescribirModo = (e, n, d) => { reescritos.Add(d); return Task.CompletedTask; },
+                ComprobarModo = (e, n, m, pl, u) => Task.FromResult(avisoComprobacion)
             };
         }
+
+        private readonly List<DecisionPlazosModoFacturacion> reescritos = new List<DecisionPlazosModoFacturacion>();
+        private AvisoPedidoDTO avisoComprobacion;
 
         [TestMethod]
         public async Task CambiarCliente_PedidoQueNoExiste_NoEncontrado()
@@ -439,6 +444,67 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
 
             Assert.IsTrue(resultado.Respuesta.SinCambiosDeImportes);
             Assert.IsFalse(resultado.Respuesta.Cambios.Any(c => c.StartsWith("IVA")));
+        }
+
+        #endregion
+
+        #region Encargo C de NestoAPI#926: el cambio de cliente no pierde «Al completar el pedido»
+
+        [TestMethod]
+        public async Task Issue926C_AlCompletarConPlazosQueCambian_SeReescribeElModoTrasGuardar()
+        {
+            cab.ModoFacturacion = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR;
+            cab.MantenerJunto = true;
+            clientes[1].MantenerJunto = true;
+
+            ResultadoCambioClientePedido resultado = await gestor.CambiarCliente(EMPRESA, NUMERO, new CambiarClientePedidoRequest { Cliente = "20000" }, "u");
+
+            Assert.IsNull(resultado.Error);
+            Assert.AreEqual("30D", cab.PlazosPago);
+            Assert.AreEqual(1, reescritos.Count, "el disparador lo pasaría a «por entregas» con los plazos de la ficha nueva");
+            Assert.AreEqual(Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR, reescritos[0].ModoFacturacion);
+            Assert.IsTrue(reescritos[0].MantenerJunto);
+            Assert.IsFalse(resultado.Respuesta.Avisos.Any(a => a.Contains("La facturación del pedido")), "no cambia: no se dice nada");
+        }
+
+        [TestMethod]
+        public async Task Issue926C_PlazosIgualesSalvoElRelleno_NoVanEnElSetNiSeReescribe()
+        {
+            cab.PlazosPago = "30D       ";
+            cab.ModoFacturacion = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR;
+            cab.MantenerJunto = true;
+            clientes[1].MantenerJunto = true;
+
+            ResultadoCambioClientePedido resultado = await gestor.CambiarCliente(EMPRESA, NUMERO, new CambiarClientePedidoRequest { Cliente = "20000" }, "u");
+
+            Assert.IsNull(resultado.Error);
+            Assert.AreEqual("30D       ", cab.PlazosPago, "se deja el valor guardado: EF no lo manda y el disparador no actúa");
+            Assert.AreEqual(0, reescritos.Count);
+        }
+
+        [TestMethod]
+        public async Task Issue926C_LaFichaNuevaVaPorEntregas_SeDiceEnLosAvisos()
+        {
+            cab.ModoFacturacion = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR;
+            cab.MantenerJunto = true;
+            clientes[1].MantenerJunto = false;
+
+            ResultadoCambioClientePedido resultado = await gestor.CambiarCliente(EMPRESA, NUMERO, new CambiarClientePedidoRequest { Cliente = "20000" }, "u");
+
+            Assert.AreEqual(0, reescritos.Count, "«por entregas» no hay que protegerlo");
+            CollectionAssert.Contains(resultado.Respuesta.Avisos,
+                "La facturación del pedido ha pasado de «Al completar el pedido» a «Por entregas»: es la que tiene la ficha del cliente nuevo.");
+        }
+
+        [TestMethod]
+        public async Task Issue926C_LaRedDeSeguridadAvisa_EnAvisosYEnCambios()
+        {
+            avisoComprobacion = new AvisoPedidoDTO { Tipo = ReglaPlazosModoFacturacion.TIPO_AVISO_MODO_NO_GUARDADO, Mensaje = "La facturación del pedido ha quedado en «Por entregas»…" };
+
+            ResultadoCambioClientePedido resultado = await gestor.CambiarCliente(EMPRESA, NUMERO, new CambiarClientePedidoRequest { Cliente = "20000" }, "u");
+
+            CollectionAssert.Contains(resultado.Respuesta.Avisos, avisoComprobacion.Mensaje);
+            CollectionAssert.Contains(resultado.Respuesta.Cambios, avisoComprobacion.Mensaje, "Nesto solo enseña «Cambios»");
         }
 
         #endregion

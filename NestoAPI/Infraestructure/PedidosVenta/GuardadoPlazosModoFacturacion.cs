@@ -26,6 +26,22 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             db.Entry(cabecera).Property(c => c.PlazosPago).IsModified = false;
         }
 
+        /// <summary>
+        /// Encargo C de NestoAPI#926 (cambio de cliente): la cabecera seguida por EF ya tiene puestos los plazos y el modo nuevos. Plazos
+        /// iguales salvo el relleno → se deja el valor guardado (EF no los manda y el disparador no actúa). Devuelve la decisión: si
+        /// <see cref="DecisionPlazosModoFacturacion.ReescribirModoTrasGuardar"/>, hay que llamar a <see cref="ReescribirModo"/> tras guardar.
+        /// </summary>
+        public static DecisionPlazosModoFacturacion PrepararConservando(CabPedidoVta cabecera, string plazosGuardados)
+        {
+            DecisionPlazosModoFacturacion decision = ReglaPlazosModoFacturacion.DecidirConservando(plazosGuardados, cabecera.PlazosPago,
+                Constantes.Pedidos.ModosFacturacion.Efectivo(cabecera.ModoFacturacion, cabecera.MantenerJunto));
+            if (!decision.PlazosCambian)
+            {
+                cabecera.PlazosPago = plazosGuardados;
+            }
+            return decision;
+        }
+
         /// <summary>Vuelve a escribir el modo elegido (dentro de la transacción del guardado).</summary>
         public static Task ReescribirModo(DbContext db, string empresa, int numero, DecisionPlazosModoFacturacion decision) =>
             db.Database.ExecuteSqlCommandAsync(SQL_REESCRIBIR_MODO, decision.MantenerJunto, decision.ModoFacturacion, empresa, numero);

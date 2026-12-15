@@ -251,9 +251,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta.ConsultaReembolso
             var respuesta = new RespuestaConsultaReembolsoDTO { Consulta = consulta };
             if (cambio != null)
             {
+                ResultadoCambioFormaPagoPedido modo;
                 try
                 {
-                    await repositorio.CambiarFormaPago(empresa, numero, cambio.FormaPago, cambio.PlazosPago, cambio.CCC, usuario,
+                    modo = await repositorio.CambiarFormaPago(empresa, numero, cambio.FormaPago, cambio.PlazosPago, cambio.CCC, usuario,
                         $"Pedido {numero} FormaPago={pedido.FormaPago?.Trim()} PlazosPago={pedido.PlazosPago?.Trim()} CCC={pedido.CCC?.Trim() ?? "NULL"}",
                         $"FormaPago={cambio.FormaPago} PlazosPago={cambio.PlazosPago} CCC={cambio.CCC ?? "NULL"} (Administración: sale sin reembolso #734)")
                         .ConfigureAwait(false);
@@ -263,6 +264,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta.ConsultaReembolso
                     // Sin el cambio, la respuesta no vale: la consulta vuelve a estar abierta y el pedido sigue retenido.
                     await repositorio.Reabrir(consulta.Id).ConfigureAwait(false);
                     throw;
+                }
+                // Encargo C de NestoAPI#926: si el modo de facturación ha cambiado con los plazos, se dice; y la red de seguridad.
+                if (!string.IsNullOrEmpty(modo?.Mensaje))
+                {
+                    respuesta.Avisos.Add(modo.Mensaje);
+                }
+                if (!string.IsNullOrEmpty(modo?.AvisoNoGuardado))
+                {
+                    respuesta.Avisos.Add(modo.AvisoNoGuardado);
                 }
             }
 

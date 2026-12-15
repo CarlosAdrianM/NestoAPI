@@ -236,8 +236,100 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
                 ClienteExigeSuPedido = (e, c) => false,
                 LectorPlazoLegal = lector,
                 Retenciones = RetencionesFinDeMesTests.Ninguna(),
-                Hoy = () => HOY
+                Hoy = () => HOY,
+                ContactosConPlazosEnFicha = (e, c, pl) => fichaConPlazos.Where(f => f.Item1 == pl).Select(f => f.Item2).ToList(),
+                LeerModosGuardados = (e, ns) => ns.ToDictionary(n => n, n => modosEnBd.TryGetValue(n, out byte m) ? m
+                    : Constantes.Pedidos.ModosFacturacion.Efectivo(pedidos.Single(p => p.Número == n).ModoFacturacion, pedidos.Single(p => p.Número == n).MantenerJunto))
             };
+        }
+
+        /// <summary>(plazos, contacto) que están en la ficha (CondPagoClientes) del cliente 2341.</summary>
+        private readonly List<Tuple<string, string>> fichaConPlazos = new List<Tuple<string, string>>();
+        /// <summary>El modo que «ha dejado el disparador» en la BD; si no está, el de memoria.</summary>
+        private readonly Dictionary<int, byte> modosEnBd = new Dictionary<int, byte>();
+
+        // ----- Encargo C de NestoAPI#926: el modo de facturación al cambiar los plazos del grupo -----
+
+        [TestMethod]
+        public void Issue926C_AlCompletarConPlazosDeLaFicha_NoSeConservaPeroSeDicePedidoAPedido()
+        {
+            CabPedidoVta a = PedidoDe(100, "0", "TRN", "30D", ccc: null);
+            a.ModoFacturacion = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR;
+            a.MantenerJunto = true;
+            pedidos.Add(a);
+            fichaConPlazos.Add(Tuple.Create("90D", "0"));
+            modosEnBd[100] = Constantes.Pedidos.ModosFacturacion.POR_ENTREGAS; // lo que hace el disparador
+            ServicioFacturarFinDeMes servicio = Servicio();
+            GrupoPreviaFinDeMes antes = servicio.Previa(Opciones()).Grupos.Single();
+
+            CambioPlazosGrupoFinDeMes cambio = servicio.CambiarPlazosGrupo(Cambio(antes, null, "90D"), "NUEVAVISION\\Alfredo");
+
+            Assert.IsTrue(a.MantenerJunto, "no se reescribe el modo: conservarlo cambiaría qué se factura en la vista previa");
+            Assert.IsTrue(cambio.Avisos.Any(x => x == "Pedido 100: La facturación del pedido ha pasado de «Al completar el pedido» a «Por entregas»: "
+                + ServicioFacturarFinDeMes.MOTIVO_MODO_FIN_DE_MES + "."), string.Join(" | ", cambio.Avisos));
+            Assert.IsFalse(cambio.Avisos.Any(x => x.Contains("como se pidió")), "es lo previsto: la red de seguridad no salta");
+        }
+
+        [TestMethod]
+        public void Issue926C_Ensayo_DiceLoQuePasaria()
+        {
+            CabPedidoVta a = PedidoDe(100, "0", "TRN", "30D", ccc: null);
+            a.ModoFacturacion = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR;
+            a.MantenerJunto = true;
+            pedidos.Add(a);
+            fichaConPlazos.Add(Tuple.Create("90D", "0"));
+            ServicioFacturarFinDeMes servicio = Servicio();
+            GrupoPreviaFinDeMes antes = servicio.Previa(Opciones()).Grupos.Single();
+            OpcionesCambioPlazosFinDeMes opciones = Cambio(antes, null, "90D");
+            opciones.Ensayo = true;
+
+            CambioPlazosGrupoFinDeMes cambio = servicio.CambiarPlazosGrupo(opciones, "u");
+
+            Assert.IsTrue(cambio.Avisos.Any(x => x.StartsWith("Pedido 100 (si lo cambia): La facturación del pedido ha pasado de «Al completar el pedido» a «Por entregas»")),
+                string.Join(" | ", cambio.Avisos));
+        }
+
+        [TestMethod]
+        public void Issue926C_PlazosQueNoSonDeLaFicha_NoCambiaElModoNiSeDiceNada()
+        {
+            CabPedidoVta a = PedidoDe(100, "0", "TRN", "30D", ccc: null);
+            a.ModoFacturacion = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR;
+            a.MantenerJunto = true;
+            pedidos.Add(a);
+            ServicioFacturarFinDeMes servicio = Servicio();
+            GrupoPreviaFinDeMes antes = servicio.Previa(Opciones()).Grupos.Single();
+
+            CambioPlazosGrupoFinDeMes cambio = servicio.CambiarPlazosGrupo(Cambio(antes, null, "90D"), "u");
+
+            Assert.IsFalse(cambio.Avisos.Any(x => x.Contains("facturación del pedido")), string.Join(" | ", cambio.Avisos));
+        }
+
+        [TestMethod]
+        public void Issue926C_SiLaBdNoQuedaComoSePrevio_LaRedDeSeguridadAvisa()
+        {
+            CabPedidoVta a = PedidoDe(100, "0", "TRN", "30D", ccc: null);
+            a.ModoFacturacion = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR;
+            a.MantenerJunto = true;
+            pedidos.Add(a);
+            modosEnBd[100] = Constantes.Pedidos.ModosFacturacion.POR_ENTREGAS; // previsto «al completar» (no es de la ficha)
+            ServicioFacturarFinDeMes servicio = Servicio();
+            GrupoPreviaFinDeMes antes = servicio.Previa(Opciones()).Grupos.Single();
+
+            CambioPlazosGrupoFinDeMes cambio = servicio.CambiarPlazosGrupo(Cambio(antes, null, "90D"), "u");
+
+            Assert.IsTrue(cambio.Avisos.Any(x => x.StartsWith("Pedido 100: La facturación del pedido ha quedado en «Por entregas», no en «Al completar el pedido»")),
+                string.Join(" | ", cambio.Avisos));
+        }
+
+        [TestMethod]
+        public void Regla_ModoTrasDisparador_ComoElDisparador()
+        {
+            byte uno = Constantes.Pedidos.ModosFacturacion.POR_ENTREGAS, dos = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR, tres = Constantes.Pedidos.ModosFacturacion.TODO_AHORA_Y_LO_PENDIENTE_DESPUES;
+            Assert.AreEqual(uno, NestoAPI.Infraestructure.PedidosVenta.ReglaPlazosModoFacturacion.ModoTrasDisparador(dos, true, true, true));
+            Assert.AreEqual(dos, NestoAPI.Infraestructure.PedidosVenta.ReglaPlazosModoFacturacion.ModoTrasDisparador(dos, false, true, true), "sin cambiar los plazos no actúa");
+            Assert.AreEqual(dos, NestoAPI.Infraestructure.PedidosVenta.ReglaPlazosModoFacturacion.ModoTrasDisparador(uno, true, false, false));
+            Assert.AreEqual(uno, NestoAPI.Infraestructure.PedidosVenta.ReglaPlazosModoFacturacion.ModoTrasDisparador(uno, true, false, true), "FDM, contado o CR: exento");
+            Assert.AreEqual(tres, NestoAPI.Infraestructure.PedidosVenta.ReglaPlazosModoFacturacion.ModoTrasDisparador(tres, true, true, false));
         }
 
         private static IRepositorioClientesFinDeMes Preferencias()

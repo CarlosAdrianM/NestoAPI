@@ -4,6 +4,7 @@ using NestoAPI.Models;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.Data.Entity;
 using System.Linq;
 using System.Net;
 
@@ -21,6 +22,24 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
     {
         internal const string MOTIVO_GRUPO_CAMBIADO = "El grupo ha cambiado desde la vista previa (pedidos, albaranes, importes, destino o plazos de pago): actualice la vista previa y vuelva a intentarlo.";
         internal const string PROCESO_CAMBIO_PLAZOS = "Fin de mes: forma y plazos de pago del grupo desde la vista previa";
+
+        /// <summary>
+        /// Encargo C de NestoAPI#926: los contactos del cliente que tienen esos plazos en su ficha (CondPagoClientes), la misma pregunta
+        /// que el disparador (empresa, cliente, plazos). Sustituible en los tests.
+        /// </summary>
+        internal Func<string, string, string, List<string>> ContactosConPlazosEnFicha { get; set; }
+
+        /// <summary>Encargo C de NestoAPI#926: el modo efectivo que ha quedado en la BD de cada pedido, sin seguimiento (empresa, pedidos).</summary>
+        internal Func<string, List<int>, Dictionary<int, byte>> LeerModosGuardados { get; set; }
+
+        private List<string> LeerContactosConPlazos(string empresa, string cliente, string plazos)
+            => db.CondPagoClientes.Where(c => c.Empresa == empresa && c.Nº_Cliente == cliente && c.PlazosPago == plazos)
+                .Select(c => c.Contacto).ToList().Select(c => c?.Trim()).ToList();
+
+        private Dictionary<int, byte> LeerModos(string empresa, List<int> numeros)
+            => db.CabPedidoVtas.AsNoTracking().Where(c => c.Empresa == empresa && numeros.Contains(c.Número))
+                .Select(c => new { c.Número, c.ModoFacturacion, c.MantenerJunto }).ToList()
+                .ToDictionary(c => c.Número, c => Constantes.Pedidos.ModosFacturacion.Efectivo(c.ModoFacturacion, c.MantenerJunto));
 
         public CambioPlazosGrupoFinDeMes CambiarPlazosGrupo(OpcionesCambioPlazosFinDeMes opciones, string usuario)
         {
@@ -128,6 +147,31 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 throw new NestoBusinessException($"{MantenerJuntoContado.MENSAJE} (pedidos {string.Join(", ", contadoJunto)}).");
             }
 
+            // Encargo C de NestoAPI#926: aquí NO se conserva «Al completar el pedido». Con plazos de la ficha, el disparador lo pasa a «por
+            // entregas»; conservarlo dejaría el grupo en «Al completar» sin completar y Nesto lo desmarca por defecto en la vista previa, así
+            // que cambiaría qué se factura. Se dice, pedido a pedido, con lo que va a pasar (y, si no es ensayo, con lo que ha pasado).
+            var modosAntes = grupo.Pedidos.ToDictionary(p => p.Número, p => Constantes.Pedidos.ModosFacturacion.Efectivo(p.ModoFacturacion, p.MantenerJunto));
+            var modosPrevistos = new Dictionary<int, byte>();
+            try
+            {
+                List<string> contactosFicha = (ContactosConPlazosEnFicha ?? LeerContactosConPlazos)(empresa, cliente, plazoPago.Número?.Trim()) ?? new List<string>();
+                foreach (CabPedidoVta p in grupo.Pedidos)
+                {
+                    string contactoCobro = (string.IsNullOrWhiteSpace(p.ContactoCobro) ? p.Contacto : p.ContactoCobro)?.Trim();
+                    bool deLaFicha = contactosFicha.Contains(contactoCobro, StringComparer.OrdinalIgnoreCase);
+                    // Lo mismo que mira el disparador: «contado», «cr» o periodo FDM no se juntan.
+                    bool exento = string.Equals(plazosNuevos, Constantes.PlazosPago.CONTADO, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(plazosNuevos, Constantes.PlazosPago.CONTADO_RIGUROSO, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(p.Periodo_Facturacion?.Trim(), Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES, StringComparison.OrdinalIgnoreCase);
+                    modosPrevistos[p.Número] = ReglaPlazosModoFacturacion.ModoTrasDisparador(modosAntes[p.Número],
+                        ReglaPlazosModoFacturacion.PlazosCambian(p.PlazosPago, plazoPago.Número), deLaFicha, exento);
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, plazos] No se ha podido prever el modo de facturación del grupo {grupo.Clave}: {ex.Message}", ex));
+            }
+
             // Aplicar en memoria (y, si no es ensayo, grabar).
             DatosPlazosPago datosPlazos = DatosPlazosPago.De(plazoPago);
             var anteriores = new Dictionary<int, (string Forma, string Plazos, string Ccc, DateTime? PrimerVto, string Usuario, DateTime FechaModificacion)>();
@@ -230,6 +274,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     });
                     _ = db.SaveChanges();
                 }
+                AvisarModosFacturacion(respuesta, empresa, grupo.Pedidos.Select(p => p.Número).ToList(), modosAntes, modosPrevistos, opciones.Ensayo, usuario);
             }
             finally
             {
@@ -249,6 +294,44 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             }
             return respuesta;
         }
+
+        /// <summary>
+        /// Encargo C de NestoAPI#926: un aviso por pedido cuyo modo de facturación cambia (en ensayo, el previsto; si no, el que ha quedado en
+        /// la BD) y, si lo que ha quedado no es lo previsto, ELMAH «[Modo de facturación no guardado]». Nunca lanza.
+        /// </summary>
+        private void AvisarModosFacturacion(CambioPlazosGrupoFinDeMes respuesta, string empresa, List<int> numeros, Dictionary<int, byte> antes,
+            Dictionary<int, byte> previstos, bool ensayo, string usuario)
+        {
+            try
+            {
+                Dictionary<int, byte> finales = ensayo ? previstos : ((LeerModosGuardados ?? LeerModos)(empresa, numeros) ?? new Dictionary<int, byte>());
+                foreach (int numero in numeros.OrderBy(n => n))
+                {
+                    if (!antes.TryGetValue(numero, out byte modoAntes) || !finales.TryGetValue(numero, out byte modoFinal))
+                    {
+                        continue;
+                    }
+                    string mensaje = ReglaPlazosModoFacturacion.MensajeModoCambiado(modoAntes, modoFinal, MOTIVO_MODO_FIN_DE_MES);
+                    if (mensaje != null)
+                    {
+                        respuesta.Avisos.Add($"Pedido {numero}{(ensayo ? " (si lo cambia)" : string.Empty)}: {mensaje}");
+                    }
+                    if (!ensayo && previstos.TryGetValue(numero, out byte previsto) && previsto != modoFinal)
+                    {
+                        string noGuardado = ReglaPlazosModoFacturacion.MensajeModoNoGuardado(previsto, true, modoFinal, Constantes.Pedidos.ModosFacturacion.EsAlCompletar(modoFinal));
+                        respuesta.Avisos.Add($"Pedido {numero}: {noGuardado}");
+                        ElmahHelper.Log(new Exception($"{ReglaPlazosModoFacturacion.PREFIJO_ELMAH_NO_GUARDADO} Pedido {numero} (empresa {empresa}): fin de mes, " +
+                            $"previsto «{Constantes.Pedidos.ModosFacturacion.Nombre(previsto)}», guardado «{Constantes.Pedidos.ModosFacturacion.Nombre(modoFinal)}»; usuario {usuario}."));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, plazos] No se ha podido comprobar el modo de facturación de los pedidos {string.Join(", ", numeros)}: {ex.Message}", ex));
+            }
+        }
+
+        internal const string MOTIVO_MODO_FIN_DE_MES = "los plazos nuevos son los de la ficha del cliente y así lo hace siempre el programa; lo servido se factura igual en este fin de mes";
 
         private static NestoBusinessException Conflicto(string mensaje)
             => new NestoBusinessException(mensaje) { StatusCode = HttpStatusCode.Conflict };

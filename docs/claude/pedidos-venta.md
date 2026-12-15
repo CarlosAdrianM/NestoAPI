@@ -1150,11 +1150,33 @@ guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido
     ha podido comprobar» y sigue). Nombres de `Constantes.Pedidos.ModosFacturacion.Nombre`.
   - Nesto (detalle y plantilla) filtra los avisos del PUT por los Tipo que conoce (`ProcesarAvisosModificacion`): los dos nuevos NO se
     enseñan en pantalla hasta que Nesto los conozca; sí llegan en el correo de modificación.
-- **Caminos que siguen escribiendo PlazosPago y pueden perder el 2** (sin tocar, 15/12/26): `GestorCambioClientePedido` (paso 2,
-  `CambioClientePedido.AplicarACabecera` asigna los plazos de la ficha nueva a la entidad seguida: si el texto difiere, aunque solo sea el
-  relleno, va en el SET; el PUT del paso 3 ya relee el modo perdido); `RepositorioConsultasReembolso.SQL_CAMBIAR_FORMA_PAGO` (UPDATE con
-  PlazosPago SIEMPRE); `ServicioFacturarFinDeMes.Plazos` (cambiar plazos desde la previa: con plazos de la ficha y modo 2, el disparador lo
-  pasa a 1). Unir/agrupar van por el PUT (arreglado). Nada sobre plazos de varios vencimientos: pendiente de decidir.
+- **Los otros caminos que escriben PlazosPago (encargo C, «Sí, arregla todos los sitios», Carlos 15/12/26)**. Mismo núcleo
+  (`ReglaPlazosModoFacturacion`: `PlazosCambian`, `DecidirConservando`, `ConservarAlCompletar`, `ModoTrasDisparador`, `MensajeModoCambiado`,
+  `PorqueCambiaConLosPlazos`; `GuardadoPlazosModoFacturacion.PrepararConservando`/`ReescribirModo`; `ComprobacionModoFacturacionGuardado`):
+  - **Cambiar el cliente del pedido** (`GestorCambioClientePedido`, paso 2): plazos iguales salvo el relleno → se deja el valor guardado
+    (fuera del SET). Si cambian y el modo elegido es «al completar», se reescribe tras el SaveChanges en la MISMA transacción (el
+    TransactionScope del cambio). Si el modo cambia por la ficha nueva (p. ej. «Por entregas» a «Al completar»), aviso «La facturación del
+    pedido ha pasado de «X» a «Y»: es la que tiene la ficha del cliente nuevo.» en `Avisos`; y la red de seguridad (aviso + ELMAH). JSON:
+    `CambiarClientePedidoRespuesta.Avisos` y `Cambios`. **Nesto solo enseña `Cambios`** (`CambiarClientePedidoRespuestaModel` no lee
+    `Avisos`): la línea «Facturación: X → Y» ya salía en `Cambios` por `DescribirCambios`, y el aviso de la red de seguridad se añade también a
+    `Cambios` para que se vea.
+  - **Consulta de reembolso «sin reembolso»** (`RepositorioConsultasReembolso.CambiarFormaPago`, `TodoONadaAsync`): lee el modo, UPDATE con
+    PlazosPago solo si cambia (`SQL_CAMBIAR_FORMA_PAGO_SIN_PLAZOS` si no), relee y, si el disparador ha quitado «al completar» y el pedido no
+    queda al contado (`MantenerJuntoContado.EsContado`), lo vuelve a poner en la misma transacción. Si el modo acaba distinto
+    (p. ej. «Por entregas» → «Al completar» con plazos que no son de la ficha, la protección del disparador que se respeta; o «al completar» →
+    «por entregas» al quedar al contado), `ResultadoCambioFormaPagoPedido.Mensaje`; tras confirmar, `ComprobacionModoFacturacionGuardado`
+    (ELMAH) en `AvisoNoGuardado`. JSON: los dos en `RespuestaConsultaReembolsoDTO.Avisos` (texto). **Nesto ya los enseña**
+    (`ConsultaReembolsoDialogViewModel.AnadirAvisos`).
+  - **Fin de mes, cambiar plazos del grupo** (`ServicioFacturarFinDeMes.CambiarPlazosGrupo`): aquí NO se conserva «Al completar el pedido».
+    Con plazos de la ficha, el disparador lo pasa a «Por entregas» (su rama de la ficha NO excluye FDM, en contra de lo que decía la sección
+    del fin de mes); conservarlo dejaría el grupo con «Al completar» sin completar (`SinCompletar`/`GruposSinCompletar`), que Nesto desmarca
+    por defecto en una previa nueva (`CopiarDecisionesDe` solo guarda la marca en la misma sesión): cambiaría qué se factura. Se PREVÉ pedido a
+    pedido (`ModoTrasDisparador` con una consulta a `CondPagoClientes` por contacto de cobro) y se dice: «Pedido N (si lo cambia): La
+    facturación del pedido ha pasado de…» en el ensayo y «Pedido N: …» al guardar, con el modo que ha quedado en la BD (una lectura por
+    grupo); si no es el previsto, «Pedido N: La facturación del pedido ha quedado en…» y ELMAH «[Modo de facturación no guardado]».
+    JSON: `CambioPlazosGrupoFinDeMes.Avisos` (texto). **Nesto ya los enseña** (`FacturarFinDeMesDialogViewModel`, ShowNotification).
+  - Ningún otro sitio de la API escribe PlazosPago en un pedido que ya existe (el PUT, ya arreglado; `CambioClienteConPicking.Restaurar` es
+    en memoria; el resto son DTO o pedidos nuevos). Nada sobre plazos de varios vencimientos: pendiente de decidir.
 - Tests: `ReglaPlazosModoFacturacionTests` (iguales con espacios, cambiados, de la ficha o no, contado, CR, FDM, informado o no, modos 1/2/3,
   avisos, red de seguridad que no rompe) y `PlazosModoFacturacionLocalDbTests` (LocalDB con el NVEntities de verdad y los DOS disparadores
   reproducidos: control sin el arreglo que pierde el 2; con él, el 2 se conserva con plazos iguales y con plazos que cambian a los de la

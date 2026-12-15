@@ -46,6 +46,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
         public decimal Reembolso { get; set; } = 258.56m;
         public decimal Prepagos { get; set; }
         public bool FallarCambioFormaPago { get; set; }
+        /// <summary>Encargo C de NestoAPI#926: lo que devuelve el cambio de forma de pago (modo de facturación).</summary>
+        public ResultadoCambioFormaPagoPedido ResultadoModo { get; set; } = new ResultadoCambioFormaPagoPedido();
         public List<(int pedido, string forma, string plazos, string ccc, string usuario, string anterior, string nuevo)> CambiosFormaPago { get; } =
             new List<(int, string, string, string, string, string, string)>();
         public List<int> Anulados { get; } = new List<int>();
@@ -129,7 +131,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
         public Task<bool> ExistenPlazosPago(string empresa, string plazosPago) => Task.FromResult(Plazos.Contains(plazosPago ?? string.Empty));
         public decimal ImporteReembolso(string empresa, int pedido) => Reembolso;
         public decimal PrepagosPendientes(string empresa, int pedido) => Prepagos;
-        public Task CambiarFormaPago(string empresa, int pedido, string formaPago, string plazosPago, string ccc, string usuario, string anterior, string nuevo)
+        public Task<ResultadoCambioFormaPagoPedido> CambiarFormaPago(string empresa, int pedido, string formaPago, string plazosPago, string ccc, string usuario, string anterior, string nuevo)
         {
             if (FallarCambioFormaPago)
             {
@@ -140,7 +142,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             p.FormaPago = formaPago;
             p.PlazosPago = plazosPago;
             p.CCC = ccc;
-            return Task.CompletedTask;
+            return Task.FromResult(ResultadoModo);
         }
         public Task<List<int>> AnularEnlaces(string empresa, IEnumerable<int> ids)
         {
@@ -478,6 +480,25 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             Assert.AreEqual("false", aviso.Datos["conReembolso"]);
             StringAssert.Contains(aviso.Cuerpo, "sale sin reembolso (RCB, 1/30)");
             StringAssert.Contains(aviso.Cuerpo, "«Lo pactó con Paloma»");
+        }
+
+        [TestMethod]
+        public async Task Issue926C_SinReembolso_SiCambiaElModoDeFacturacion_SeDiceEnLosAvisos()
+        {
+            _ = await Consultar();
+            repo.ResultadoModo = new ResultadoCambioFormaPagoPedido
+            {
+                ModoAntes = Constantes.Pedidos.ModosFacturacion.POR_ENTREGAS,
+                ModoDespues = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR,
+                Mensaje = "La facturación del pedido ha pasado de «Por entregas» a «Al completar el pedido»: …",
+                AvisoNoGuardado = "La facturación del pedido ha quedado en …"
+            };
+
+            ResultadoConsultaReembolso r = await Responder(new ResponderConsultaReembolsoRequest { ConReembolso = false, FormaPago = "rcb", PlazosPago = "1/30" });
+
+            Assert.IsNull(r.Error, r.Error);
+            CollectionAssert.Contains(r.Respuesta.Avisos, repo.ResultadoModo.Mensaje);
+            CollectionAssert.Contains(r.Respuesta.Avisos, repo.ResultadoModo.AvisoNoGuardado);
         }
 
         private static bool GestorPortesEsContraReembolso(DatosPagoPedidoConsulta p)

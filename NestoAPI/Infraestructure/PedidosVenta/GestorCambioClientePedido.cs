@@ -75,6 +75,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>Lo que se deja en ELMAH como rastro informativo (sustituible en los tests).</summary>
         internal Action<Exception> RegistrarEnElmah { get; set; } = ElmahHelper.Log;
 
+        /// <summary>Encargo C de NestoAPI#926: vuelve a escribir el modo elegido tras guardar la cabecera (sustituible en los tests).</summary>
+        internal Func<string, int, DecisionPlazosModoFacturacion, Task> ReescribirModo { get; set; }
+
+        /// <summary>Encargo C de NestoAPI#926: la red de seguridad tras guardar (empresa, pedido, modo que se quiso, plazos, usuario).</summary>
+        internal Func<string, int, byte, string, string, Task<AvisoPedidoDTO>> ComprobarModo { get; set; }
+
         /// <summary>NestoAPI#876: la campana a Almacén cuando pasa de cliente un pedido con picking (nunca rompe el cambio).</summary>
         internal Func<NotificacionPushDTO, Task> AvisarAlmacen { get; set; } = n => new Retencion.AvisadorRetencionAlmacen().Avisar(n);
 
@@ -261,6 +267,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 new PedidoVentaDTO { Usuario = usuarioAuditoria });
 
             PedidoVentaDTO despues;
+            DecisionPlazosModoFacturacion decisionPlazos = null;
+            byte modoAntes = Constantes.Pedidos.ModosFacturacion.Efectivo(fotoCabecera.ModoFacturacion, fotoCabecera.MantenerJunto);
             using (TransactionScope transaccion = UsarTransaccion
                 ? new TransactionScope(TransactionScopeOption.Required, new TransactionOptions { Timeout = TimeSpan.FromMinutes(5) }, TransactionScopeAsyncFlowOption.Enabled)
                 : null)
@@ -271,6 +279,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 // 2. La cabecera
                 CambioClientePedido.AplicarACabecera(cab, ficha, condiciones, cccObligatorio, usuarioAuditoria, Ahora());
                 cab.Ruta = rutaQueVa;
+                // Encargo C de NestoAPI#926: plazos iguales salvo el relleno → se deja el valor guardado (fuera del SET, el disparador no
+                // actúa); si cambian con «al completar», el disparador lo pasaría a «por entregas» (los plazos son los de la ficha nueva):
+                // se reescribe tras guardar, en esta misma transacción.
+                decisionPlazos = GuardadoPlazosModoFacturacion.PrepararConservando(cab, fotoCabecera.PlazosPago);
                 _ = db.Modificaciones.Add(new Modificacion
                 {
                     Tabla = "Pedidos",
@@ -285,6 +297,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     Fecha = Ahora()
                 });
                 _ = await db.SaveChangesAsync().ConfigureAwait(true);
+                if (decisionPlazos.ReescribirModoTrasGuardar)
+                {
+                    await (ReescribirModo ?? ((e, n, d) => GuardadoPlazosModoFacturacion.ReescribirModo(db, e, n, d)))(empresa, numero, decisionPlazos)
+                        .ConfigureAwait(true);
+                }
 
                 // 3. Se valida como un pedido del cliente nuevo (ofertas y descuentos permitidos, precios...)
                 PedidoVentaDTO releido = await LeerPedido(empresa, numero).ConfigureAwait(true);
@@ -313,6 +330,21 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
 
             List<string> cambios = CambioClientePedido.DescribirCambios(antes, despues);
+            // Encargo C de NestoAPI#926: si el modo cambia, se dice por qué; y la red de seguridad tras guardar.
+            string mensajeModo = ReglaPlazosModoFacturacion.MensajeModoCambiado(modoAntes, decisionPlazos.ModoFacturacion,
+                "es la que tiene la ficha del cliente nuevo");
+            if (mensajeModo != null)
+            {
+                avisos.Add(mensajeModo);
+            }
+            AvisoPedidoDTO avisoNoGuardado = await (ComprobarModo ?? ((e, n, m, pl, u) => ComprobacionModoFacturacionGuardado.Comprobar(db, e, n, m, pl, u)))(
+                empresa, numero, decisionPlazos.ModoFacturacion, cab.PlazosPago, usuarioAuditoria).ConfigureAwait(true);
+            if (avisoNoGuardado != null)
+            {
+                avisos.Add(avisoNoGuardado.Mensaje);
+                // Nesto (CambiarClientePedidoRespuestaModel) solo enseña «Cambios»: lo importante va también ahí.
+                cambios.Add(avisoNoGuardado.Mensaje);
+            }
             RegistrarEnElmah(new Exception($"[Cambio de cliente #519] Pedido {empresa}/{numero}: {clienteAnterior}/{contactoAnterior} → " +
                 $"{ficha.Nº_Cliente.Trim()}/{ficha.Contacto.Trim()} por {usuarioAuditoria}. {string.Join(". ", cambios)}"));
 

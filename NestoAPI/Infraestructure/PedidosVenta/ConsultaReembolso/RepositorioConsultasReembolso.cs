@@ -13,6 +13,23 @@ using System.Threading.Tasks;
 
 namespace NestoAPI.Infraestructure.PedidosVenta.ConsultaReembolso
 {
+    /// <summary>Encargo C de NestoAPI#926: con qué modo de facturación queda el pedido tras cambiarle la forma de pago.</summary>
+    public class ResultadoCambioFormaPagoPedido
+    {
+        /// <summary>El modo efectivo antes del cambio.</summary>
+        public byte ModoAntes { get; set; }
+        /// <summary>El modo efectivo con que ha quedado.</summary>
+        public byte ModoDespues { get; set; }
+        /// <summary>El disparador lo había pasado a «por entregas» y se ha vuelto a poner «al completar».</summary>
+        public bool ModoConservado { get; set; }
+        /// <summary>Los plazos han cambiado (iban en el SET).</summary>
+        public bool PlazosCambian { get; set; }
+        /// <summary>Si el modo ha cambiado, por qué (de usted); null si no.</summary>
+        public string Mensaje { get; set; }
+        /// <summary>La red de seguridad tras confirmar: el modo de la BD no es el que se quiso dejar (ya en ELMAH). Null si cuadra.</summary>
+        public string AvisoNoGuardado { get; set; }
+    }
+
     /// <summary>NestoAPI#734: la tabla ConsultasReembolsoPedido y lo que hace falta del pedido, sus enlaces de pago y sus envíos.</summary>
     public interface IRepositorioConsultasReembolso
     {
@@ -65,9 +82,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta.ConsultaReembolso
 
         /// <summary>
         /// Cambia la forma de pago, los plazos y el CCC del pedido (y Usuario y Fecha Modificación, para que Nesto vea que ha
-        /// cambiado) y deja constancia en Modificaciones de quién y por qué.
+        /// cambiado) y deja constancia en Modificaciones de quién y por qué. Encargo C de NestoAPI#926: PlazosPago solo en el SET si
+        /// cambia y, si el disparador quita «Al completar el pedido», se vuelve a poner (salvo al contado); todo en una transacción.
         /// </summary>
-        Task CambiarFormaPago(string empresa, int pedido, string formaPago, string plazosPago, string ccc, string usuario, string anterior, string nuevo);
+        Task<ResultadoCambioFormaPagoPedido> CambiarFormaPago(string empresa, int pedido, string formaPago, string plazosPago, string ccc, string usuario, string anterior, string nuevo);
 
         /// <summary>Anula esos enlaces (PagosTPV TPV virtual) si siguen pendientes. Devuelve los que ha anulado.</summary>
         Task<List<int>> AnularEnlaces(string empresa, IEnumerable<int> ids);
@@ -135,6 +153,10 @@ WHERE c.Empresa = @empresa AND c.Número = @pedido";
 
         // Solo esas columnas (y Usuario/Fecha Modificación, que Nesto mira para saber que el pedido ha cambiado).
         internal const string SQL_CAMBIAR_FORMA_PAGO = "UPDATE dbo.CabPedidoVta SET [Forma Pago] = @forma, PlazosPago = @plazos, CCC = @ccc, " +
+            "Usuario = @usuario, [Fecha Modificación] = GETDATE() WHERE Empresa = @empresa AND Número = @pedido";
+
+        /// <summary>Encargo C de NestoAPI#926: los plazos no cambian (sin contar el relleno): PlazosPago fuera del SET.</summary>
+        internal const string SQL_CAMBIAR_FORMA_PAGO_SIN_PLAZOS = "UPDATE dbo.CabPedidoVta SET [Forma Pago] = @forma, CCC = @ccc, " +
             "Usuario = @usuario, [Fecha Modificación] = GETDATE() WHERE Empresa = @empresa AND Número = @pedido";
 
         internal const string SQL_MODIFICACION = "INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES ('CabPedidoVta', @anterior, @nuevo, @usuario)";
@@ -325,22 +347,90 @@ WHERE c.Empresa = @empresa AND c.Número = @pedido";
         public decimal PrepagosPendientes(string empresa, int pedido)
             => new GestorPedidosVenta(servicioPedidosVenta()).ImportePrepagosPendientes(Empresa(empresa), pedido);
 
-        public async Task CambiarFormaPago(string empresa, int pedido, string formaPago, string plazosPago, string ccc, string usuario, string anterior, string nuevo)
+        public async Task<ResultadoCambioFormaPagoPedido> CambiarFormaPago(string empresa, int pedido, string formaPago, string plazosPago, string ccc, string usuario, string anterior, string nuevo)
         {
             using (NVEntities db = crearContexto())
             {
-                _ = await db.Database.ExecuteSqlCommandAsync(SQL_CAMBIAR_FORMA_PAGO,
-                    new SqlParameter("@forma", SqlDbType.Char, 3) { Value = formaPago },
-                    new SqlParameter("@plazos", SqlDbType.Char, 10) { Value = (object)plazosPago ?? DBNull.Value },
-                    new SqlParameter("@ccc", SqlDbType.Char, 3) { Value = (object)ccc ?? DBNull.Value },
-                    new SqlParameter("@usuario", SqlDbType.VarChar, 30) { Value = UsuarioAuditoriaHelper.ParaAuditoria(usuario) },
-                    ParametroEmpresa(empresa), ParametroPedido(pedido)).ConfigureAwait(false);
-                // Con el usuario de verdad (como #698): con EF, Usuario caería en su DEFAULT suser_sname().
-                _ = await db.Database.ExecuteSqlCommandAsync(SQL_MODIFICACION,
-                    new SqlParameter("@anterior", SqlDbType.NVarChar, -1) { Value = (object)anterior ?? DBNull.Value },
-                    new SqlParameter("@nuevo", SqlDbType.NVarChar, -1) { Value = (object)nuevo ?? DBNull.Value },
-                    new SqlParameter("@usuario", SqlDbType.NVarChar, 50) { Value = UsuarioAuditoriaHelper.ParaAuditoria(usuario) }).ConfigureAwait(false);
+                string emp = Empresa(empresa);
+                ResultadoCambioFormaPagoPedido resultado = await UnidadDeTrabajo.TodoONadaAsync(db, $"Consulta de reembolso: forma de pago del pedido {pedido}", async u =>
+                {
+                    var antes = await LeerModo(db, emp, pedido).ConfigureAwait(false);
+                    var r = new ResultadoCambioFormaPagoPedido
+                    {
+                        ModoAntes = antes == null ? Constantes.Pedidos.ModosFacturacion.POR_ENTREGAS : Constantes.Pedidos.ModosFacturacion.Efectivo(antes.ModoFacturacion, antes.MantenerJunto),
+                        PlazosCambian = antes == null || ReglaPlazosModoFacturacion.PlazosCambian(antes.PlazosPago, plazosPago)
+                    };
+                    _ = await db.Database.ExecuteSqlCommandAsync(r.PlazosCambian ? SQL_CAMBIAR_FORMA_PAGO : SQL_CAMBIAR_FORMA_PAGO_SIN_PLAZOS,
+                        ParametrosCambioFormaPago(empresa, pedido, formaPago, plazosPago, ccc, usuario, r.PlazosCambian)).ConfigureAwait(false);
+
+                    var despues = await LeerModo(db, emp, pedido).ConfigureAwait(false);
+                    r.ModoDespues = despues == null ? r.ModoAntes : Constantes.Pedidos.ModosFacturacion.Efectivo(despues.ModoFacturacion, despues.MantenerJunto);
+                    bool alContado = despues != null && MantenerJuntoContado.EsContado(formaPago, plazosPago, ccc, despues.PeriodoFacturacion, despues.NotaEntrega);
+                    if (ReglaPlazosModoFacturacion.ConservarAlCompletar(r.ModoAntes, r.ModoDespues, alContado))
+                    {
+                        // El disparador (plazos de la ficha) lo ha pasado a «por entregas»: se vuelve a poner, en esta misma transacción.
+                        await GuardadoPlazosModoFacturacion.ReescribirModo(db, emp, pedido, ReglaPlazosModoFacturacion.DecidirConservando(
+                            antes?.PlazosPago, plazosPago, Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR)).ConfigureAwait(false);
+                        r.ModoDespues = Constantes.Pedidos.ModosFacturacion.AL_COMPLETAR;
+                        r.ModoConservado = true;
+                    }
+                    r.Mensaje = ReglaPlazosModoFacturacion.MensajeModoCambiado(r.ModoAntes, r.ModoDespues,
+                        ReglaPlazosModoFacturacion.PorqueCambiaConLosPlazos(r.ModoDespues, alContado));
+
+                    // Con el usuario de verdad (como #698): con EF, Usuario caería en su DEFAULT suser_sname().
+                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_MODIFICACION,
+                        new SqlParameter("@anterior", SqlDbType.NVarChar, -1) { Value = (object)anterior ?? DBNull.Value },
+                        new SqlParameter("@nuevo", SqlDbType.NVarChar, -1) { Value = (object)nuevo ?? DBNull.Value },
+                        new SqlParameter("@usuario", SqlDbType.NVarChar, 50) { Value = UsuarioAuditoriaHelper.ParaAuditoria(usuario) }).ConfigureAwait(false);
+                    return r;
+                }).ConfigureAwait(false);
+
+                // La red de seguridad, ya confirmado (nunca lanza: ELMAH «[Modo de facturación no guardado]» si no cuadra).
+                AvisoPedidoDTO noGuardado = await ComprobacionModoFacturacionGuardado.Comprobar(db, emp, pedido, resultado.ModoDespues, plazosPago,
+                    UsuarioAuditoriaHelper.ParaAuditoria(usuario)).ConfigureAwait(false);
+                resultado.AvisoNoGuardado = noGuardado?.Mensaje;
+                return resultado;
             }
+        }
+
+        /// <summary>Encargo C de NestoAPI#926: el modo, los plazos, el periodo y si es nota de entrega, por clave y sin seguimiento.</summary>
+        private static Task<ModoGuardadoPedido> LeerModo(NVEntities db, string empresa, int pedido) =>
+            db.CabPedidoVtas.AsNoTracking()
+                .Where(c => c.Empresa == empresa && c.Número == pedido)
+                .Select(c => new ModoGuardadoPedido
+                {
+                    ModoFacturacion = c.ModoFacturacion,
+                    MantenerJunto = c.MantenerJunto,
+                    PlazosPago = c.PlazosPago,
+                    PeriodoFacturacion = c.Periodo_Facturacion,
+                    NotaEntrega = c.NotaEntrega
+                })
+                .FirstOrDefaultAsync();
+
+        private sealed class ModoGuardadoPedido
+        {
+            public byte? ModoFacturacion { get; set; }
+            public bool MantenerJunto { get; set; }
+            public string PlazosPago { get; set; }
+            public string PeriodoFacturacion { get; set; }
+            public bool NotaEntrega { get; set; }
+        }
+
+        private static object[] ParametrosCambioFormaPago(string empresa, int pedido, string formaPago, string plazosPago, string ccc, string usuario, bool conPlazos)
+        {
+            var parametros = new List<object>
+            {
+                new SqlParameter("@forma", SqlDbType.Char, 3) { Value = formaPago },
+                new SqlParameter("@ccc", SqlDbType.Char, 3) { Value = (object)ccc ?? DBNull.Value },
+                new SqlParameter("@usuario", SqlDbType.VarChar, 30) { Value = UsuarioAuditoriaHelper.ParaAuditoria(usuario) },
+                ParametroEmpresa(empresa),
+                ParametroPedido(pedido)
+            };
+            if (conPlazos)
+            {
+                parametros.Add(new SqlParameter("@plazos", SqlDbType.Char, 10) { Value = (object)plazosPago ?? DBNull.Value });
+            }
+            return parametros.ToArray();
         }
 
         public async Task<List<int>> AnularEnlaces(string empresa, IEnumerable<int> ids)

@@ -1,6 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.PedidosVenta;
+using NestoAPI.Infraestructure.PedidosVenta.ConsultaReembolso;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -30,7 +31,7 @@ namespace NestoAPI.Tests.Infraestructure
     public class PlazosModoFacturacionLocalDbTests
     {
         private const string SERVIDOR = @"Data Source=(localdb)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=30";
-        internal static readonly string[] TABLAS = { "CabPedidoVta", "CondPagoClientes" };
+        internal static readonly string[] TABLAS = { "CabPedidoVta", "CondPagoClientes", "Modificaciones" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -171,6 +172,29 @@ END";
 
         [TestMethod]
         public void PorEntregasConPlazosDeLaFichaIguales_SigueIgual() => Escenario(nameof(PorEntregasConPlazosDeLaFichaIguales_SigueIgual));
+
+        // ----- Encargo C (Carlos 15/12/26): los otros caminos que escriben PlazosPago -----
+
+        [TestMethod]
+        public void Reembolso_AlCompletarConPlazosDeLaFicha_SeConserva() => Escenario(nameof(Reembolso_AlCompletarConPlazosDeLaFicha_SeConserva));
+
+        [TestMethod]
+        public void Reembolso_PlazosIgualesSalvoElRelleno_NoVanEnElSet() => Escenario(nameof(Reembolso_PlazosIgualesSalvoElRelleno_NoVanEnElSet));
+
+        [TestMethod]
+        public void Reembolso_PorEntregasAPlazosQueNoSonDeLaFicha_PasaAAlCompletarYSeDice() => Escenario(nameof(Reembolso_PorEntregasAPlazosQueNoSonDeLaFicha_PasaAAlCompletarYSeDice));
+
+        [TestMethod]
+        public void Reembolso_AlCompletarQueQuedaAlContado_NoSeConservaYSeDice() => Escenario(nameof(Reembolso_AlCompletarQueQuedaAlContado_NoSeConservaYSeDice));
+
+        [TestMethod]
+        public void CambioCliente_ControlSinElArreglo_PierdeAlCompletar() => Escenario(nameof(CambioCliente_ControlSinElArreglo_PierdeAlCompletar));
+
+        [TestMethod]
+        public void CambioCliente_AlCompletarConLosPlazosDeLaFichaNueva_SeConserva() => Escenario(nameof(CambioCliente_AlCompletarConLosPlazosDeLaFichaNueva_SeConserva));
+
+        [TestMethod]
+        public void CambioCliente_PlazosIgualesSalvoElRelleno_SeConserva() => Escenario(nameof(CambioCliente_PlazosIgualesSalvoElRelleno_SeConserva));
     }
 
     /// <summary>Lo que corre en el AppDomain aparte: el NVEntities de verdad contra la base de prueba.</summary>
@@ -221,6 +245,7 @@ END";
             {
                 Sql("DELETE FROM dbo.CabPedidoVta");
                 Sql("DELETE FROM dbo.CondPagoClientes");
+                Sql("DELETE FROM dbo.Modificaciones");
                 MethodInfo metodo = GetType().GetMethod(nombre, BindingFlags.NonPublic | BindingFlags.Instance);
                 object r = metodo.Invoke(this, null);
                 if (r is Task t)
@@ -390,6 +415,135 @@ END";
             Assert.AreEqual((byte)M.POR_ENTREGAS, modo);
             Assert.IsFalse(mj);
             Assert.IsNull(aviso);
+        }
+
+        private string PlazosGuardados()
+        {
+            using (var conexion = new SqlConnection(cadena))
+            using (var comando = new SqlCommand("SELECT RTRIM(PlazosPago) FROM dbo.CabPedidoVta", conexion))
+            {
+                conexion.Open();
+                return (string)comando.ExecuteScalar();
+            }
+        }
+
+        private Task<ResultadoCambioFormaPagoPedido> CambiarFormaPagoComoLaConsultaDeReembolso(string forma, string plazos, string ccc) =>
+            new NestoAPI.Infraestructure.PedidosVenta.ConsultaReembolso.RepositorioConsultasReembolso(() => Contexto())
+                .CambiarFormaPago(EMPRESA, PEDIDO, forma, plazos, ccc, "prueba", "antes", "después");
+
+        private async Task Reembolso_AlCompletarConPlazosDeLaFicha_SeConserva()
+        {
+            Ficha("1/30");
+            Pedido("CONTADO", M.AL_COMPLETAR, true);
+
+            ResultadoCambioFormaPagoPedido r = await CambiarFormaPagoComoLaConsultaDeReembolso("RCB", "1/30", "1").ConfigureAwait(false);
+
+            (byte? modo, bool mj) = Guardado();
+            Assert.AreEqual((byte)M.AL_COMPLETAR, modo, "el disparador lo pasaba a «por entregas»: se vuelve a poner en la misma transacción");
+            Assert.IsTrue(mj);
+            Assert.IsTrue(r.ModoConservado);
+            Assert.IsNull(r.Mensaje);
+            Assert.IsNull(r.AvisoNoGuardado);
+            Assert.AreEqual("1/30", PlazosGuardados());
+            Assert.AreEqual(0, registradas.Count, string.Join(" | ", registradas.Select(e => e.Message)));
+        }
+
+        private async Task Reembolso_PlazosIgualesSalvoElRelleno_NoVanEnElSet()
+        {
+            Ficha("1/30");
+            Pedido("1/30", M.AL_COMPLETAR, true);
+
+            ResultadoCambioFormaPagoPedido r = await CambiarFormaPagoComoLaConsultaDeReembolso("RCB", "1/30   ", "1").ConfigureAwait(false);
+
+            (byte? modo, bool mj) = Guardado();
+            Assert.AreEqual((byte)M.AL_COMPLETAR, modo);
+            Assert.IsTrue(mj);
+            Assert.IsFalse(r.PlazosCambian);
+            Assert.IsFalse(r.ModoConservado, "el disparador ni se entera: no hay nada que reescribir");
+        }
+
+        private async Task Reembolso_PorEntregasAPlazosQueNoSonDeLaFicha_PasaAAlCompletarYSeDice()
+        {
+            Ficha("1/30");
+            Pedido("CONTADO", M.POR_ENTREGAS, false);
+
+            ResultadoCambioFormaPagoPedido r = await CambiarFormaPagoComoLaConsultaDeReembolso("RCB", "30/60", "1").ConfigureAwait(false);
+
+            (byte? modo, bool mj) = Guardado();
+            Assert.AreEqual((byte)M.AL_COMPLETAR, modo, "la protección del disparador se respeta (la misma que hace el PUT)");
+            Assert.IsTrue(mj);
+            Assert.AreEqual("La facturación del pedido ha pasado de «Por entregas» a «Al completar el pedido»: los plazos de pago nuevos no son los de la ficha " +
+                "del cliente, así que el pedido se factura de una vez.", r.Mensaje);
+            Assert.IsNull(r.AvisoNoGuardado);
+        }
+
+        private async Task Reembolso_AlCompletarQueQuedaAlContado_NoSeConservaYSeDice()
+        {
+            Ficha("CONTADO");
+            Pedido("1/30", M.AL_COMPLETAR, true);
+
+            ResultadoCambioFormaPagoPedido r = await CambiarFormaPagoComoLaConsultaDeReembolso("EFC", "CONTADO", null).ConfigureAwait(false);
+
+            (byte? modo, bool mj) = Guardado();
+            Assert.AreEqual((byte)M.POR_ENTREGAS, modo, "al contado no puede ir junto");
+            Assert.IsFalse(mj);
+            Assert.IsFalse(r.ModoConservado);
+            StringAssert.Contains(r.Mensaje, "un pedido al contado no puede ir «Al completar el pedido»");
+        }
+
+        /// <summary>Como GestorCambioClientePedido, paso 2: la cabecera seguida por EF con los datos de la ficha nueva y SaveChanges.</summary>
+        private async Task CambiarClienteComoElGestor(string plazosFichaNueva, bool conArreglo)
+        {
+            using (NVEntities db = Contexto())
+            using (var transaccion = new System.Transactions.TransactionScope(System.Transactions.TransactionScopeOption.Required,
+                System.Transactions.TransactionScopeAsyncFlowOption.Enabled))
+            {
+                CabPedidoVta cab = db.CabPedidoVtas.Single(c => c.Empresa == EMPRESA && c.Número == PEDIDO);
+                string plazosGuardados = cab.PlazosPago;
+                cab.PlazosPago = plazosFichaNueva;
+                cab.ModoFacturacion = M.AL_COMPLETAR;
+                cab.MantenerJunto = true;
+                DecisionPlazosModoFacturacion decision = conArreglo ? GuardadoPlazosModoFacturacion.PrepararConservando(cab, plazosGuardados) : null;
+                _ = await db.SaveChangesAsync().ConfigureAwait(false);
+                if (decision?.ReescribirModoTrasGuardar == true)
+                {
+                    await GuardadoPlazosModoFacturacion.ReescribirModo(db, EMPRESA, PEDIDO, decision).ConfigureAwait(false);
+                }
+                transaccion.Complete();
+            }
+        }
+
+        private async Task CambioCliente_ControlSinElArreglo_PierdeAlCompletar()
+        {
+            Ficha("1/30");
+            Pedido("30/60", M.AL_COMPLETAR, true);
+
+            await CambiarClienteComoElGestor("1/30", conArreglo: false).ConfigureAwait(false);
+
+            Assert.AreEqual((byte)M.POR_ENTREGAS, Guardado().Modo, "sin el arreglo, el disparador se lo lleva");
+        }
+
+        private async Task CambioCliente_AlCompletarConLosPlazosDeLaFichaNueva_SeConserva()
+        {
+            Ficha("1/30");
+            Pedido("30/60", M.AL_COMPLETAR, true);
+
+            await CambiarClienteComoElGestor("1/30", conArreglo: true).ConfigureAwait(false);
+
+            (byte? modo, bool mj) = Guardado();
+            Assert.AreEqual((byte)M.AL_COMPLETAR, modo);
+            Assert.IsTrue(mj);
+            Assert.AreEqual("1/30", PlazosGuardados());
+        }
+
+        private async Task CambioCliente_PlazosIgualesSalvoElRelleno_SeConserva()
+        {
+            Ficha("1/30");
+            Pedido("1/30", M.AL_COMPLETAR, true);
+
+            await CambiarClienteComoElGestor("1/30", conArreglo: true).ConfigureAwait(false);
+
+            Assert.AreEqual((byte)M.AL_COMPLETAR, Guardado().Modo);
         }
     }
 }
