@@ -2075,6 +2075,10 @@
     <Compile Include="Infraestructure\Clientes\AccesoApp\RepositorioAccesoApp.cs" />
     <Compile Include="Infraestructure\Clientes\AccesoApp\ServicioAccesoApp.cs" />
     <Compile Include="Infraestructure\Clientes\Bienvenida\CorreoBienvenidaCliente.cs" />
+    <Compile Include="Infraestructure\Clientes\Demostracion\CuentaDemostracion.cs" />
+    <Compile Include="Infraestructure\Clientes\Demostracion\EjemplosCuentaDemostracion.cs" />
+    <Compile Include="Infraestructure\Clientes\Demostracion\FiltroCuentaDemostracion.cs" />
+    <Compile Include="Infraestructure\Clientes\Demostracion\ReglaCuentaDemostracion.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorMuestrasYMaterialPromocional.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasCombinadas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasEscalonadas.cs" />

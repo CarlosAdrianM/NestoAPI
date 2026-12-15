@@ -28,6 +28,10 @@ namespace NestoAPI
             // Registrar filtro global de excepciones para manejo centralizado de errores
             config.Filters.Add(new GlobalExceptionFilter());
 
+            // Cuenta de demostración de la app de clientes (revisión de Apple, 15/12/26): con su marca en el token, todo cerrado salvo la lista
+            // de ReglaCuentaDemostracion (lecturas reales, ejemplos y simulados). A los demás tokens no les cambia nada.
+            config.Filters.Add(new Infraestructure.Clientes.Demostracion.FiltroCuentaDemostracion());
+
             // Verificar la configuración global de Web API
             config.Formatters.Clear();  // Limpiar todos los formatters
             config.Formatters.Add(new JsonMediaTypeFormatter());  // Añadir solo el JSON formatter

@@ -617,3 +617,38 @@ llevaba el vendedor era el 0). Decisión de Carlos (04/12/26): al REGISTRAR un r
   cambios de la segunda pisan a la primera real. No se ha tocado.
 - Tests: `PersonasContactoModificarTests` (10 personas → la 11; dos nuevas; quitar dos seguidas; no reutilizar el número que se borra; fila
   en blanco; sin ninguna → 1; número no numérico; la regla).
+
+## Cuenta de demostración de la app de clientes para la revisión de Apple (15/12/26)
+
+Apple rechazó la beta por la guía 2.1(a): la app entra con correo + código de 6 cifras y el revisor no tiene cómo recibirlo. OK de Carlos
+(15/12/26) a una cuenta de demostración sin tocar la app. Todo en `Infraestructure/Clientes/Demostracion/`.
+
+- **Encendido** (tres cosas, si falta una = apagada):
+  - appSettings `Clientes.CuentaDemostracion.Correo` y `Clientes.CuentaDemostracion.Codigo` (exactamente 6 cifras) en **secretos.config**
+    (en `.gitignore`; se publica con el deploy). Los valores los pone Carlos: nunca en el código, los tests ni la documentación.
+  - ParametrosUsuario empresa 1, «(defecto)», `Clientes.CuentaDemostracion` = «1». Sin fila, otro valor o error al leer: APAGADA
+    (al revés que `InterruptorCacheado`). Caché de 1 minuto.
+- **Inicio de sesión** (`AuthController`): para ese correo, request-code guarda el código fijo y NO manda correo; todo lo demás igual
+  (topes, 10 minutos, 5 fallos, comparación en tiempo constante). El pase (`api/auth/pase`) no vale para ese correo y la ayuda de acceso no avisa
+  a nadie. `CrearJWTAsync` pone el claim `demostracion` = «1» (también al renovar). Con la cuenta apagada, un token con la marca: 401 en el
+  refresco y en cualquier llamada.
+- **EL punto** (`FiltroCuentaDemostracion`, filtro de autorización global en WebApiConfig): con la marca, solo lo de la lista cerrada de
+  `ReglaCuentaDemostracion`; lo demás, 403 «Estás en la cuenta de demostración: esto no se guarda.» (también los GET: una acción nueva nace
+  cerrada; `CuentaDemostracionTests` lo comprueba recorriendo todas las acciones y obliga a tocar el test para ampliar la lista).
+  - Real (catálogo, precios, ofertas, vídeos, eventos, club, la propia ficha, portes, Ganavisiones): en la ruta o la consulta, `cliente` tiene
+    que ser el del token y, en `GetClientePorEmailNif`, `email` el de la demostración (403 si no).
+  - Crear pedido (`POST api/Pedidos/Cliente`): se prepara y valida de verdad y se corta tras la validación del cheque y del cupón, ANTES de
+    la tarjeta, el cobro y `PostPedidoVenta`: respuesta de siempre con portes, número 990004, `RequierePago` false y avisos «no se ha
+    guardado» (y «no se cobra» si iba a la pasarela). Nada en la BD, sin correo, sin origen push, sin cupón ni cheque gastado.
+  - Cobros (carrito con Redsys o Aplázame, alta de tarjeta, enlaces de pago, pago de inscripción): 403 «no se cobra nada».
+  - Ejemplos (`EjemplosCuentaDemostracion`, la única clase): pedidos (entregado, enviado, en preparación), habituales, extracto (pendiente,
+    facturas, pagos), PDF de factura y del 347 con «SIN VALOR» (solo las DEMO-000N; otra factura: 404), productos comprados, buzón y no leídas.
+    Productos REALES (6 de cosmética activos con precio, una consulta al día) con fechas relativas a hoy.
+  - Simulados (200 sin escribir): registrar/quitar el dispositivo, marcar leído o borrar avisos, analítica de ofertas. Sin dispositivo, a
+    la cuenta no le llega ninguna push (campañas, eventos, encuestas).
+- **La ficha** (la crea Carlos en Nesto): nombre «Cliente de demostración», el CIF de la empresa, una persona de contacto con el correo de
+  la demostración. Para que nada la cuente ni la contacte: estado 22 (sin acción comercial: fuera de sugerencias, cartera y modelos), vendedor
+  que no sea NV ni cartera de nadie (NV la mete en el embudo de Odoo y en candidatos de eventos) y `EnviarBoletin` = 0 en la persona. Sin
+  ventas, nada de lo que sale de pedidos, facturas o deuda la ve. Huecos sin regla: la sincronización con Odoo/PrestaShop (Pub/Sub) la publica
+  igual; un pedido web o un alta con el CIF de la empresa pueden casar con esta ficha.
+- Tests: `CuentaDemostracionTests` y `AuthControllerCuentaDemostracionTests`.

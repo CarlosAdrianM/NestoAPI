@@ -23,6 +23,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Http;
+using NestoAPI.Infraestructure.Clientes.Demostracion;
 
 
 public class AuthController : ApiController
@@ -123,8 +124,16 @@ public class AuthController : ApiController
             return Unauthorized();
         }
 
-        // Generar código
-        string codigo = GenerarCodigo();
+        // Cuenta de demostración (revisión de Apple, 15/12/26): el código es el fijo de secretos.config y no se manda ningún correo.
+        // Todo lo demás, igual: topes, caducidad, 5 fallos y la comparación en tiempo constante de validate-code.
+        bool demostracion = CuentaDemostracion.EsCorreoActivo(email);
+        string codigo = demostracion ? CuentaDemostracion.CodigoFijo() : GenerarCodigo();
+        if (codigo == null)
+        {
+            // Se ha apagado entre las dos lecturas: como cualquier otro correo
+            demostracion = false;
+            codigo = GenerarCodigo();
+        }
 
         // Generar token de validación
         byte[] tokenBytes = new byte[32];
@@ -145,6 +154,14 @@ public class AuthController : ApiController
 
         cache.Set(tokenForValidation, datos, DateTimeOffset.UtcNow.AddMinutes(10));
 
+
+        if (demostracion)
+        {
+            return Ok(new
+            {
+                tokenForValidation
+            });
+        }
 
         // Enviar correo (app de clientes, 09/12/26: de usted y con el código en el asunto, que se ve sin abrirlo)
         MailMessage mail = new MailMessage(Constantes.Correos.TIENDA_ONLINE, email)
@@ -259,6 +276,11 @@ public class AuthController : ApiController
             return DemasiadasPeticiones();
         }
         ResultadoCanjePase canje = await ServicioAccesoApp.CanjearPase(request?.Pase, ip);
+        if (canje.Estado == EstadoPase.Valido && CuentaDemostracion.EsCorreoActivo(canje.Email))
+        {
+            // Cuenta de demostración: solo con el código fijo, nunca con un pase
+            canje = new ResultadoCanjePase { Estado = EstadoPase.NoValido };
+        }
         if (canje.Estado != EstadoPase.Valido)
         {
             return Content(HttpStatusCode.Unauthorized, new { Codigo = ReglaPaseAccesoApp.Codigo(canje.Estado), Message = ReglaPaseAccesoApp.Mensaje(canje.Estado) });
@@ -282,7 +304,8 @@ public class AuthController : ApiController
     [Route("api/auth/ayuda-acceso")]
     public async Task<IHttpActionResult> AyudaAccesoAsync([FromBody] SolicitudAyudaAccesoApp request)
     {
-        if (LimitesAccesoApp.AyudaPorIp.Permitir(Ip() ?? "(sin IP)"))
+        // Cuenta de demostración: no se avisa a nadie
+        if (!CuentaDemostracion.EsCorreoActivo(request?.Email) && LimitesAccesoApp.AyudaPorIp.Permitir(Ip() ?? "(sin IP)"))
         {
             await ServicioAccesoApp.AyudaAcceso(request);
         }
@@ -349,6 +372,11 @@ public class AuthController : ApiController
         // porque la app manda tokens caducados a proposito (ver el comentario del validador).
         JwtSecurityToken token = ValidadorJwt.ValidarFirmaSinCaducidad(accessToken);
         if (token == null)
+        {
+            return Unauthorized();
+        }
+        // Cuenta de demostración: con la cuenta apagada, un token con la marca no se renueva
+        if (token.Claims.Any(c => c.Type == CuentaDemostracion.CLAIM) && !CuentaDemostracion.Activa())
         {
             return Unauthorized();
         }
@@ -655,6 +683,12 @@ public class AuthController : ApiController
         new Claim("cliente", cliente),
         new Claim(PoliticaRefrescoToken.CLAIM_LOGIN_UTC, PoliticaRefrescoToken.Escribir(loginUtc))
     };
+
+        // Cuenta de demostración (revisión de Apple): la marca la pone SIEMPRE el servidor, también en el refresco
+        if (CuentaDemostracion.EsCorreoActivo(email))
+        {
+            claims.Add(CuentaDemostracion.Marca());
+        }
 
         // Verificar si tiene compras recientes y añadir el claim correspondiente
         bool tieneComprasRecientes = await ComprasRecientesAsync(cliente);

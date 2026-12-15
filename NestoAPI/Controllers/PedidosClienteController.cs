@@ -25,6 +25,7 @@ using System.Web.Http;
 using System.Web.Http.Description;
 using System.Web.Http.Results;
 
+using NestoAPI.Infraestructure.Clientes.Demostracion;
 namespace NestoAPI.Controllers
 {
     /// <summary>
@@ -168,6 +169,13 @@ namespace NestoAPI.Controllers
             if (preparado.Cupon?.Error != null)
             {
                 throw preparado.Cupon.Error;
+            }
+
+            // Cuenta de demostración (revisión de Apple, 15/12/26): preparado y validado como siempre (sin escribir nada) y se corta AQUÍ,
+            // antes de cobrar y de PostPedidoVenta: ni pedido, ni correo, ni origen push, ni cupón o cheque gastado, ni pasarela.
+            if (CuentaDemostracion.EsTokenDemostracion(User))
+            {
+                return Ok(await RespuestaPedidoDemostracion(peticion, preparado, sinPrecios).ConfigureAwait(false));
             }
 
             // NestoAPI#178/#181: el pedido lo hace el CLIENTE con su tarjeta guardada, así que es
@@ -314,6 +322,35 @@ namespace NestoAPI.Controllers
                 respuesta.Empresa ?? preparado.Pedido.empresa, respuesta.Numero, DateTime.Now).ConfigureAwait(false);
 
             return Ok(respuesta);
+        }
+
+        /// <summary>
+        /// Cuenta de demostración: la respuesta de siempre del pedido preparado (con sus portes, calculados como en el carrito y sin grabar),
+        /// con el número de ejemplo y sin pago. Si se pidió pagar con tarjeta o Aplázame, se dice que la demo no cobra.
+        /// </summary>
+        private async Task<PedidoClienteResponse> RespuestaPedidoDemostracion(PedidoClienteRequest peticion, PedidoPreparado preparado, bool sinPrecios)
+        {
+            _ = await CalcularTotalDelCarrito(preparado).ConfigureAwait(false);
+            return ConstruirRespuestaDemostracion(peticion, preparado.Pedido, preparado.FormaPago, preparado.PlazosPago, sinPrecios);
+        }
+
+        /// <summary>Cuenta de demostración: la respuesta del pedido ya calculado (pura, para los tests).</summary>
+        internal static PedidoClienteResponse ConstruirRespuestaDemostracion(PedidoClienteRequest peticion, PedidoVentaDTO pedido, string formaPago,
+            string plazosPago, bool sinPrecios)
+        {
+            PedidoClienteResponse respuesta = ConstruirRespuesta(pedido, formaPago, plazosPago, yaCobrado: true);
+            respuesta.Numero = EjemplosCuentaDemostracion.NUMERO_PEDIDO_EJEMPLO;
+            respuesta.RequierePago = false;
+            if (ReglaCuentaDemostracion.PideCobro(peticion, PoliticaPagoCanal.SeCobraEnElMomento(formaPago, plazosPago)))
+            {
+                respuesta.Avisos.Add(CuentaDemostracion.MENSAJE_NO_SE_COBRA);
+            }
+            respuesta.Avisos.Add(EjemplosCuentaDemostracion.AVISO_PEDIDO_NO_GUARDADO);
+            if (sinPrecios)
+            {
+                PoliticaPreciosOcultos.OcultarImportes(respuesta);
+            }
+            return respuesta;
         }
 
         /// <summary>NestoAPI#709: dónde se guarda y se lee el origen push de los pedidos. Para tests.</summary>
