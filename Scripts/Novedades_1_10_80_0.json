@@ -87,6 +87,16 @@
       "Perfiles": [
         "Compras"
       ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedidos «Por entregas»: aceptar que el resto se facture al contado",
+      "Descripcion": "Algunos plazos de pago solo se admiten a partir de un importe mínimo. Si un pedido va «Por entregas» con esos plazos, al guardarlo Nesto pregunta si acepta que el resto final, cuando no llegue al mínimo, se facture al contado con la misma forma de pago. Con «Sí», se guarda así; con «No», el pedido no se guarda y puede cambiarlo. La primera factura y las que lleguen al mínimo siguen con sus plazos.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas",
+        "Administración"
+      ]
     }
   ]
 }
