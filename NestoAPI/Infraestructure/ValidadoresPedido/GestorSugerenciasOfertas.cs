@@ -452,7 +452,8 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             {
                 return null; // Sugerencia 1567: ni más unidades ni las de regalo de un producto nulo
             }
-            List<OfertaPermitida> ofertas = servicio.BuscarOfertasPermitidas(numeroProducto) ?? new List<OfertaPermitida>();
+            // Ofertas para profesionales (Carlos 16/12/26): a un público final no se le sugiere lo que luego se le rechazaría.
+            List<OfertaPermitida> ofertas = ReglaDestinatariosOferta.ParaElPedido(servicio.BuscarOfertasPermitidas(numeroProducto), pedido, servicio);
             List<OfertaPermitida> delCliente = ofertas
                 .Where(o => (o.Cliente == null || o.Cliente.Trim() == pedido.cliente?.Trim())
                          && (o.Contacto == null || (o.Cliente != null && o.Contacto.Trim() == pedido.contacto?.Trim())))

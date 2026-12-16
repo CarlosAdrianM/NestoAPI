@@ -458,7 +458,9 @@ namespace NestoAPI.Controllers
             }
             try
             {
-                List<OfertaPermitida> ofertas = (GestorPrecios.servicio.BuscarOfertasPermitidas(producto.Número) ?? new List<OfertaPermitida>())
+                // Ofertas para profesionales (Carlos 16/12/26): sin las que no le valen a un cliente de público final (estado 8).
+                List<OfertaPermitida> ofertas = Infraestructure.ValidadoresPedido.ReglaDestinatariosOferta.ParaElCliente(
+                    GestorPrecios.servicio.BuscarOfertasPermitidas(producto.Número), cliente, contacto, GestorPrecios.servicio)
                     .Where(o => (o.Cliente == null || o.Cliente == cliente)
                         && (o.Contacto == null || (o.Cliente == cliente && o.Contacto == contacto)))
                     .ToList();

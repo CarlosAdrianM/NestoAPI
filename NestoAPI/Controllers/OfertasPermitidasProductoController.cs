@@ -92,10 +92,10 @@ namespace NestoAPI.Controllers
             Dictionary<string, string> nombres = await NombresDe(ofertas).ConfigureAwait(false);
             // Una sola lectura para todas las filas (sin la columna, vacía: todas en false).
             HashSet<int> marcadas = await acumulables.MarcadasAsync(db).ConfigureAwait(false);
-            // NestoAPI#877: también una sola lectura de las audiencias (sin la columna, todas 0).
-            Dictionary<int, byte> conAudiencia = await audiencias.LeerTodasAsync(db).ConfigureAwait(false);
+            // NestoAPI#877: también una sola lectura de las audiencias (sin la columna, todas 0), y desde el 16/12/26 con el «Para quién».
+            Dictionary<int, PublicoOferta> publicos = await audiencias.LeerPublicoTodasAsync(db).ConfigureAwait(false);
             return Ok(ofertas.Select(o => ADto(o, nombres, hoy, marcadas.Contains(o.NºOrden),
-                conAudiencia.TryGetValue(o.NºOrden, out byte a) ? a : AudienciasOferta.NINGUNA)).ToList());
+                publicos.TryGetValue(o.NºOrden, out PublicoOferta p) ? p : PublicoOferta.Ninguno())).ToList());
         }
 
         /// <summary>
@@ -145,6 +145,12 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(error);
             }
+            // Ofertas para profesionales (Carlos 16/12/26): «Para quién» y «En la web» (o la audiencia de los clientes de antes), coherentes.
+            ResultadoPublicoOferta publico = ReglaDestinatariosOferta.Resolver(PublicoOferta.Ninguno(), dto.Destinatarios, dto.EnLaWeb, dto.Audiencia, dto.Denegar);
+            if (publico.Error != null)
+            {
+                return BadRequest(publico.Error);
+            }
 
             OfertaPermitida oferta = new OfertaPermitida
             {
@@ -162,15 +168,17 @@ namespace NestoAPI.Controllers
 
             _ = db.OfertasPermitidas.Add(oferta);
             bool acumula = false;
-            // NestoAPI#877: la audiencia va en la MISMA transacción que la oferta y su casilla (la de fuera abre la transacción).
-            byte audiencia = await audiencias.GuardarAsync(db,
+            // NestoAPI#877: la audiencia (y desde el 16/12/26 el «Para quién») va en la MISMA transacción que la oferta y su casilla (la de
+            // fuera abre la transacción). En el POST se escribe siempre (sin campos: sin elegir y fuera de la web).
+            PublicoOferta guardado = await audiencias.GuardarPublicoAsync(db,
                 async () => acumula = await acumulables.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
                     dto.AcumulaPrecioEspecial ?? false).ConfigureAwait(false),
-                () => oferta.NºOrden, dto.Audiencia ?? AudienciasOferta.NINGUNA).ConfigureAwait(false);
+                () => oferta.NºOrden, publico.Publico).ConfigureAwait(false);
             OfertasQueAcumulanPrecioEspecial.Invalidar();
-            AvisarTienda(oferta.Empresa, oferta.NºOrden, AudienciasOferta.NINGUNA, audiencia);
+            OfertasSoloProfesionales.Invalidar();
+            AvisarTienda(oferta.Empresa, oferta.NºOrden, AudienciasOferta.NINGUNA, guardado.Audiencia);
 
-            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula, audiencia));
+            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula, guardado));
         }
 
         [HttpPut]
@@ -205,6 +213,14 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(error);
             }
+            // NestoAPI#877: el público de antes, para retirar de la tienda la que deja de publicarse. Ofertas para profesionales (16/12/26):
+            // lo que llega se resuelve contra lo guardado (null = no tocar).
+            PublicoOferta anterior = await audiencias.LeerPublicoAsync(db, nOrden).ConfigureAwait(false);
+            ResultadoPublicoOferta publico = ReglaDestinatariosOferta.Resolver(anterior, dto.Destinatarios, dto.EnLaWeb, dto.Audiencia, dto.Denegar);
+            if (publico.Error != null)
+            {
+                return BadRequest(publico.Error);
+            }
 
             oferta.Número = dto.Producto.Trim();
             oferta.CantidadConPrecio = dto.CantidadConPrecio;
@@ -216,19 +232,17 @@ namespace NestoAPI.Controllers
             oferta.Usuario = UsuarioAuditoriaHelper.Resolver(User, null);
             oferta.FechaModificación = DateTime.Now;
 
-            // NestoAPI#877: la audiencia de antes, para retirar de la tienda la que deja de publicarse.
-            byte audienciaAnterior = await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false);
-
-            // null = cliente que no manda el campo: la marca (y la audiencia) se quedan como estén.
+            // null = cliente que no manda el campo: la marca (y el público) se quedan como estén.
             bool acumula = false;
-            byte audiencia = await audiencias.GuardarAsync(db,
+            PublicoOferta guardado = await audiencias.GuardarPublicoAsync(db,
                 async () => acumula = await acumulables.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
                     dto.AcumulaPrecioEspecial).ConfigureAwait(false),
-                () => oferta.NºOrden, dto.Audiencia).ConfigureAwait(false);
+                () => oferta.NºOrden, publico.Cambia ? publico.Publico : null).ConfigureAwait(false);
             OfertasQueAcumulanPrecioEspecial.Invalidar();
-            AvisarTienda(oferta.Empresa, oferta.NºOrden, audienciaAnterior, audiencia);
+            OfertasSoloProfesionales.Invalidar();
+            AvisarTienda(oferta.Empresa, oferta.NºOrden, anterior.Audiencia, guardado.Audiencia);
 
-            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula, audiencia));
+            return Ok(ADto(oferta, await NombresDe(new List<OfertaPermitida> { oferta }).ConfigureAwait(false), DateTime.Today, acumula, guardado));
         }
 
         [HttpDelete]
@@ -253,6 +267,7 @@ namespace NestoAPI.Controllers
             _ = db.OfertasPermitidas.Remove(oferta);
             _ = await db.SaveChangesAsync().ConfigureAwait(false);
             OfertasQueAcumulanPrecioEspecial.Invalidar();
+            OfertasSoloProfesionales.Invalidar();
             AvisarTienda(empresa, nOrden, audienciaAnterior, AudienciasOferta.NINGUNA);
 
             return Ok();
@@ -340,9 +355,14 @@ namespace NestoAPI.Controllers
             {
                 return AudienciasOferta.MENSAJE_NO_VALIDA;
             }
-            if (dto.Denegar && dto.Audiencia > AudienciasOferta.NINGUNA)
+            if (!DestinatariosOferta.EsValidoEnEntrada(dto.Destinatarios))
             {
-                // NestoAPI#877: una denegación no autoriza nada, así que no hay nada que publicar en la web.
+                return DestinatariosOferta.MENSAJE_NO_VALIDO;
+            }
+            if (dto.Denegar && (dto.Audiencia > AudienciasOferta.NINGUNA || dto.EnLaWeb == true))
+            {
+                // NestoAPI#877: una denegación no autoriza nada, así que no hay nada que publicar en la web. (El resto de la coherencia del
+                // público, con lo guardado, en ReglaDestinatariosOferta.Resolver.)
                 return AudienciasOferta.MENSAJE_DENEGADA;
             }
             string errorFechas = Vigencia.ErrorDeRango(dto.FechaDesde, dto.FechaHasta);
@@ -400,8 +420,9 @@ namespace NestoAPI.Controllers
         }
 
         private static OfertaPermitidaProductoDTO ADto(OfertaPermitida oferta, Dictionary<string, string> nombres, DateTime hoy, bool acumulaPrecioEspecial,
-            byte audiencia)
+            PublicoOferta publico)
         {
+            publico = publico ?? PublicoOferta.Ninguno();
             string producto = oferta.Número?.Trim();
             return new OfertaPermitidaProductoDTO
             {
@@ -414,7 +435,9 @@ namespace NestoAPI.Controllers
                 Denegar = oferta.Denegar,
                 FiltroProducto = oferta.FiltroProducto?.Trim(),
                 AcumulaPrecioEspecial = acumulaPrecioEspecial,
-                Audiencia = audiencia,
+                Audiencia = publico.Audiencia,
+                Destinatarios = publico.Destinatarios,
+                EnLaWeb = publico.EnLaWeb,
                 FechaDesde = oferta.FechaDesde,
                 FechaHasta = oferta.FechaHasta,
                 Vigente = Vigencia.EsVigente(oferta, hoy),

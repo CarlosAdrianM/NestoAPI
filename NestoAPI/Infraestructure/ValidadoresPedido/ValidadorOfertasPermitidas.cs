@@ -77,7 +77,44 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             return respuesta;
         }
 
+        /// <summary>
+        /// La validación del N+M de un producto. Ofertas para profesionales (Carlos 16/12/26): si se rechaza a un cliente de público final y
+        /// a un profesional se le habría aceptado, el motivo dice que la oferta es solo para profesionales. No es una denegación expresa: se
+        /// pide autorización como con cualquier otra oferta no permitida.
+        /// </summary>
         internal static RespuestaValidacion EsOfertaPermitida(Producto producto, PedidoVentaDTO pedido, IServicioPrecios servicio)
+        {
+            RespuestaValidacion respuesta = EsOfertaPermitidaParaElCliente(producto, pedido, servicio);
+            if (respuesta.ValidacionSuperada || respuesta.AutorizadaDenegadaExpresamente || producto == null || pedido == null || servicio == null)
+            {
+                return respuesta;
+            }
+            List<OfertaPermitida> delCliente = DelClienteYContacto(servicio.BuscarOfertasPermitidas(producto.Número), pedido);
+            List<OfertaPermitida> quitadas = delCliente.Except(ReglaDestinatariosOferta.ParaElPedido(delCliente, pedido, servicio)).ToList();
+            if (!quitadas.Any())
+            {
+                return respuesta;
+            }
+            RespuestaValidacion comoProfesional = EsOfertaPermitidaParaElCliente(producto, pedido, new ServicioPreciosComoProfesional(servicio));
+            if (comoProfesional.ValidacionSuperada)
+            {
+                OfertaPermitida laQueAplica = quitadas.FirstOrDefault(o => o.Número?.Trim() == producto.Número.Trim()
+                    && ReglasOfertasPermitidas.CumpleFiltro(o, producto))
+                    ?? quitadas.FirstOrDefault(o => ReglasOfertasPermitidas.CumpleFiltro(o, producto))
+                    ?? quitadas.First();
+                respuesta.Motivo = ReglaDestinatariosOferta.MotivoSoloProfesionales(laQueAplica, producto.Número);
+                respuesta.ProductoId = producto.Número.Trim();
+            }
+            return respuesta;
+        }
+
+        /// <summary>Las reglas de siempre por cliente y contacto: las generales y las del cliente (y su contacto).</summary>
+        internal static List<OfertaPermitida> DelClienteYContacto(IEnumerable<OfertaPermitida> ofertas, PedidoVentaDTO pedido)
+            => (ofertas ?? Enumerable.Empty<OfertaPermitida>()).Where(o =>
+                (o.Cliente == null || o.Cliente == pedido.cliente) &&
+                (o.Contacto == null || (o.Cliente == pedido.cliente && o.Contacto == pedido.contacto))).ToList();
+
+        private static RespuestaValidacion EsOfertaPermitidaParaElCliente(Producto producto, PedidoVentaDTO pedido, IServicioPrecios servicio)
         {
             /*
             *  Validaciones a la hora de insertar una oferta permitida:
@@ -105,14 +142,12 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
 
             List<OfertaPermitida> ofertas = servicio.BuscarOfertasPermitidas(producto.Número);
 
-            IEnumerable<OfertaPermitida> ofertasFiltradas = ofertas.Where(o =>
-                (o.Cliente == null || o.Cliente == pedido.cliente) &&
-                (o.Contacto == null || (o.Cliente == pedido.cliente && o.Contacto == pedido.contacto))
-            );
+            // Ofertas para profesionales (Carlos 16/12/26): a un cliente de público final no le valen las autorizaciones generales solo
+            // para profesionales (las denegaciones y las del propio cliente, siempre). El estado solo se lee si alguna lleva la marca.
             // NestoAPI#564: las denegaciones no autorizan nada (antes una fila «Denegar» que coincidía se tomaba como
             // autorización expresa) y además anulan la autorización del mismo N+M para los productos a los que aplican.
-            List<OfertaPermitida> reglasDelCliente = ofertasFiltradas.ToList();
-            ofertasFiltradas = ReglasOfertasPermitidas.AutorizacionesEfectivas(reglasDelCliente, producto);
+            List<OfertaPermitida> reglasDelCliente = ReglaDestinatariosOferta.ParaElPedido(DelClienteYContacto(ofertas, pedido), pedido, servicio);
+            IEnumerable<OfertaPermitida> ofertasFiltradas = ReglasOfertasPermitidas.AutorizacionesEfectivas(reglasDelCliente, producto);
 
             OfertaPermitida ofertaCombinada = ofertasFiltradas.FirstOrDefault(o =>
                 o.FiltroProducto != null && o.FiltroProducto.Trim() != "" && producto.Nombre.StartsWith(o.FiltroProducto)

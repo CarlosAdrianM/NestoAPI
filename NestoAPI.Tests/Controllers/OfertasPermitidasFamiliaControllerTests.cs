@@ -963,6 +963,53 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(1, programador.Programadas.Single().Item3);
         }
 
+        // Ofertas para profesionales (Carlos 16/12/26): «Para quién» y «En la web», las mismas reglas que en las de producto.
+        [TestMethod]
+        public async Task PostOfertaPermitidaFamilia_ParaQuienYEnLaWeb_GuardaLosDos()
+        {
+            ConfigurarFamiliaYOferta();
+            OfertaPermitidaFamiliaCreateDTO dto = NuevaDeFamilia(null);
+            dto.Destinatarios = 1;
+            dto.EnLaWeb = true;
+
+            var resultado = await controller.PostOfertaPermitidaFamilia(dto, "testuser");
+
+            OfertaPermitidaFamiliaDTO creada = ((OkNegotiatedContentResult<OfertaPermitidaFamiliaDTO>)resultado).Content;
+            Assert.AreEqual((byte?)1, creada.Destinatarios);
+            Assert.IsTrue(creada.EnLaWeb);
+            Assert.AreEqual(1, creada.Audiencia);
+        }
+
+        [TestMethod]
+        public async Task PostOfertaPermitidaFamilia_EnLaWebSinParaQuien_400()
+        {
+            ConfigurarFamiliaYOferta();
+            OfertaPermitidaFamiliaCreateDTO dto = NuevaDeFamilia(null);
+            dto.EnLaWeb = true;
+
+            var resultado = await controller.PostOfertaPermitidaFamilia(dto, "testuser");
+
+            Assert.AreEqual(NestoAPI.Infraestructure.ValidadoresPedido.DestinatariosOferta.MENSAJE_WEB_SIN_DESTINATARIOS,
+                ((BadRequestErrorMessageResult)resultado).Message);
+            Assert.IsFalse(audiencias.GuardoLaOferta);
+        }
+
+        [TestMethod]
+        public async Task PutOfertaPermitidaFamilia_DenegadaQueTeniaParaQuien_SeQuita()
+        {
+            ConfigurarFamiliaYOferta(new OfertaPermitida
+            {
+                NºOrden = 41, Empresa = "1  ", Familia = "DeMarca   ", CantidadConPrecio = 3, CantidadRegalo = 1, Usuario = "admin"
+            });
+            audiencias.Destinatarios[41] = 1;
+
+            var resultado = await controller.PutOfertaPermitidaFamilia(41, NuevaDeFamilia(null, denegar: true), "testuser");
+
+            OfertaPermitidaFamiliaDTO guardada = ((OkNegotiatedContentResult<OfertaPermitidaFamiliaDTO>)resultado).Content;
+            Assert.IsNull(guardada.Destinatarios, "Una denegación vale para todos");
+            Assert.IsFalse(audiencias.Destinatarios.ContainsKey(41));
+        }
+
         [TestMethod]
         public async Task DeleteOfertaPermitidaFamilia_ConAudiencia_ProgramaLaRetirada()
         {

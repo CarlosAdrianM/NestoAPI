@@ -1,6 +1,7 @@
 ﻿using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.OfertasAutorizadas;
 using NestoAPI.Infraestructure.Sincronizacion.OfertasTienda;
+using NestoAPI.Infraestructure.ValidadoresPedido;
 using NestoAPI.Models;
 using NestoAPI.Models.OfertasCombinadas;
 using System;
@@ -60,9 +61,9 @@ namespace NestoAPI.Controllers
                 .ToDictionaryAsync(f => f.Número, f => f.Descripción)
                 .ConfigureAwait(false);
 
-            // NestoAPI#877: una sola lectura de las audiencias (sin la columna, todas 0).
-            Dictionary<int, byte> conAudiencia = await audiencias.LeerTodasAsync(db).ConfigureAwait(false);
-            var dtos = ofertas.Select(o => MapToDTO(o, familias, conAudiencia.TryGetValue(o.NºOrden, out byte a) ? a : AudienciasOferta.NINGUNA)).ToList();
+            // NestoAPI#877: una sola lectura de las audiencias (sin la columna, todas 0), y desde el 16/12/26 con el «Para quién».
+            Dictionary<int, PublicoOferta> publicos = await audiencias.LeerPublicoTodasAsync(db).ConfigureAwait(false);
+            var dtos = ofertas.Select(o => MapToDTO(o, familias, publicos.TryGetValue(o.NºOrden, out PublicoOferta p) ? p : PublicoOferta.Ninguno())).ToList();
             return Ok(dtos);
         }
 
@@ -88,7 +89,7 @@ namespace NestoAPI.Controllers
                 .ToDictionaryAsync(f => f.Número, f => f.Descripción)
                 .ConfigureAwait(false);
 
-            return Ok(MapToDTO(oferta, familias, await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false)));
+            return Ok(MapToDTO(oferta, familias, await audiencias.LeerPublicoAsync(db, nOrden).ConfigureAwait(false)));
         }
 
         [HttpPost]
@@ -150,6 +151,13 @@ namespace NestoAPI.Controllers
                 return BadRequest(MensajeDuplicada(dto.Familia, denegar));
             }
 
+            // Ofertas para profesionales (Carlos 16/12/26): «Para quién» y «En la web» (o la audiencia de los Nesto de antes), coherentes.
+            ResultadoPublicoOferta publico = ReglaDestinatariosOferta.Resolver(PublicoOferta.Ninguno(), dto.Destinatarios, dto.EnLaWeb, dto.Audiencia, denegar);
+            if (publico.Error != null)
+            {
+                return BadRequest(publico.Error);
+            }
+
             var oferta = new OfertaPermitida
             {
                 Empresa = empresaPadded,
@@ -166,17 +174,18 @@ namespace NestoAPI.Controllers
             };
 
             db.OfertasPermitidas.Add(oferta);
-            // NestoAPI#877: la audiencia, en la misma transacción que la oferta.
-            byte audiencia = await audiencias.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
-                dto.Audiencia ?? AudienciasOferta.NINGUNA).ConfigureAwait(false);
-            AvisarTienda(oferta.Empresa, oferta.NºOrden, AudienciasOferta.NINGUNA, audiencia, usuario);
+            // NestoAPI#877: la audiencia (y el «Para quién»), en la misma transacción que la oferta.
+            PublicoOferta guardado = await audiencias.GuardarPublicoAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden, publico.Publico)
+                .ConfigureAwait(false);
+            OfertasSoloProfesionales.Invalidar();
+            AvisarTienda(oferta.Empresa, oferta.NºOrden, AudienciasOferta.NINGUNA, guardado.Audiencia, usuario);
 
             var familias = await db.Familias
                 .Where(f => f.Empresa == empresaPadded && f.Número == familia)
                 .ToDictionaryAsync(f => f.Número, f => f.Descripción)
                 .ConfigureAwait(false);
 
-            return Ok(MapToDTO(oferta, familias, audiencia));
+            return Ok(MapToDTO(oferta, familias, guardado));
         }
 
         [HttpPut]
@@ -255,6 +264,15 @@ namespace NestoAPI.Controllers
                 return BadRequest(MensajeDuplicada(dto.Familia, denegar));
             }
 
+            // Ofertas para profesionales (Carlos 16/12/26): lo que llega se resuelve contra lo guardado (null = no tocar). El público de
+            // antes también sirve para retirar de la tienda la que deja de publicarse (NestoAPI#877).
+            PublicoOferta anterior = await audiencias.LeerPublicoAsync(db, nOrden).ConfigureAwait(false);
+            ResultadoPublicoOferta publico = ReglaDestinatariosOferta.Resolver(anterior, dto.Destinatarios, dto.EnLaWeb, dto.Audiencia, denegar);
+            if (publico.Error != null)
+            {
+                return BadRequest(publico.Error);
+            }
+
             oferta.Familia = familia;
             oferta.CantidadConPrecio = dto.CantidadConPrecio;
             oferta.CantidadRegalo = dto.CantidadRegalo;
@@ -266,17 +284,18 @@ namespace NestoAPI.Controllers
             oferta.Usuario = UsuarioAuditoriaHelper.Resolver(User, usuario);
             oferta.FechaModificación = DateTime.Now;
 
-            // NestoAPI#877: null = Nesto que no manda el campo, la audiencia se queda como esté.
-            byte audienciaAnterior = await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false);
-            byte audiencia = await audiencias.GuardarAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden, dto.Audiencia).ConfigureAwait(false);
-            AvisarTienda(oferta.Empresa, oferta.NºOrden, audienciaAnterior, audiencia, usuario);
+            // NestoAPI#877: null = Nesto que no manda el campo, la audiencia (y el «Para quién») se quedan como estén.
+            PublicoOferta guardado = await audiencias.GuardarPublicoAsync(db, () => db.SaveChangesAsync(), () => oferta.NºOrden,
+                publico.Cambia ? publico.Publico : null).ConfigureAwait(false);
+            OfertasSoloProfesionales.Invalidar();
+            AvisarTienda(oferta.Empresa, oferta.NºOrden, anterior.Audiencia, guardado.Audiencia, usuario);
 
             var familias = await db.Familias
                 .Where(f => f.Empresa == empresaPadded && f.Número == familia)
                 .ToDictionaryAsync(f => f.Número, f => f.Descripción)
                 .ConfigureAwait(false);
 
-            return Ok(MapToDTO(oferta, familias, audiencia));
+            return Ok(MapToDTO(oferta, familias, guardado));
         }
 
         [HttpDelete]
@@ -304,11 +323,12 @@ namespace NestoAPI.Controllers
             }
 
             // NestoAPI#877: si estaba en la web, la tienda la retira.
-            byte audienciaAnterior = await audiencias.LeerAsync(db, nOrden).ConfigureAwait(false);
-            var dto = MapToDTO(oferta, new Dictionary<string, string>(), audienciaAnterior);
+            PublicoOferta anterior = await audiencias.LeerPublicoAsync(db, nOrden).ConfigureAwait(false);
+            var dto = MapToDTO(oferta, new Dictionary<string, string>(), anterior);
             db.OfertasPermitidas.Remove(oferta);
             await db.SaveChangesAsync().ConfigureAwait(false);
-            AvisarTienda(oferta.Empresa, nOrden, audienciaAnterior, AudienciasOferta.NINGUNA, null);
+            OfertasSoloProfesionales.Invalidar();
+            AvisarTienda(oferta.Empresa, nOrden, anterior.Audiencia, AudienciasOferta.NINGUNA, null);
 
             return Ok(dto);
         }
@@ -357,7 +377,12 @@ namespace NestoAPI.Controllers
                 return AudienciasOferta.MENSAJE_NO_VALIDA;
             }
 
-            if (dto.Denegar == true && dto.Audiencia > AudienciasOferta.NINGUNA)
+            if (!DestinatariosOferta.EsValidoEnEntrada(dto.Destinatarios))
+            {
+                return DestinatariosOferta.MENSAJE_NO_VALIDO;
+            }
+
+            if (dto.Denegar == true && (dto.Audiencia > AudienciasOferta.NINGUNA || dto.EnLaWeb == true))
             {
                 // NestoAPI#877: una denegación no autoriza nada, así que no hay nada que publicar en la web.
                 return AudienciasOferta.MENSAJE_DENEGADA;
@@ -426,10 +451,13 @@ namespace NestoAPI.Controllers
             return $"Ya existe una {tipo} para la familia '{familia}' con el mismo filtro y subgrupo";
         }
 
-        private static OfertaPermitidaFamiliaDTO MapToDTO(OfertaPermitida oferta, Dictionary<string, string> familias, byte audiencia)
+        private static OfertaPermitidaFamiliaDTO MapToDTO(OfertaPermitida oferta, Dictionary<string, string> familias, PublicoOferta publico)
         {
+            publico = publico ?? PublicoOferta.Ninguno();
             OfertaPermitidaFamiliaDTO dto = MapeadorOfertas.Familia(oferta, familias);
-            dto.Audiencia = audiencia;
+            dto.Audiencia = publico.Audiencia;
+            dto.Destinatarios = publico.Destinatarios;
+            dto.EnLaWeb = publico.EnLaWeb;
             return dto;
         }
     }

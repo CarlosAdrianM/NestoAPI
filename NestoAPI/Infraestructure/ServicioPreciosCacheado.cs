@@ -87,6 +87,9 @@ namespace NestoAPI.Infraestructure
         public DateTime? UltimaCompraDeFamilia(string cliente, string familia, int meses)
             => Memo($"UC|{Normalizar(cliente)}|{Normalizar(familia)}|{meses}", () => _servicio.UltimaCompraDeFamilia(cliente, familia, meses));
 
+        public bool EsPublicoFinal(string cliente, string contacto)
+            => Memo($"PF|{Normalizar(cliente)}|{Normalizar(contacto)}", () => _servicio.EsPublicoFinal(cliente, contacto));
+
         public decimal CalcularImporteGrupo(PedidoVentaDTO pedido, string grupo, string subGrupo)
             => _servicio.CalcularImporteGrupo(pedido, grupo, subGrupo);
 

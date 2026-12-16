@@ -1080,6 +1080,8 @@
     <Compile Include="Infrastructure\NVEntitiesContadoresTests.cs" />
     <Compile Include="Infrastructure\GestorPresupuestosTests.cs" />
     <Compile Include="Infrastructure\OfertaAcumulaPrecioEspecialTests.cs" />
+    <Compile Include="Infrastructure\OfertasDestinatariosTests.cs" />
+    <Compile Include="InicializacionPruebas.cs" />
     <Compile Include="Infrastructure\OfertaMezcladaTests.cs" />
     <Compile Include="Infrastructure\ReglasOfertasPermitidasTests.cs" />
     <Compile Include="Infrastructure\ValidadorOfertasCombinadasCantidadMenorTests.cs" />

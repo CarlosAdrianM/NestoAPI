@@ -30,11 +30,13 @@ namespace NestoAPI.Infraestructure.Sincronizacion.OfertasTienda
         }
 
         /// <summary>La consulta de las ofertas, con las dos marcas opcionales leídas solo si su columna existe.</summary>
-        internal static string SqlOfertas(bool hayAudiencia, bool hayAcumula) =>
+        internal static string SqlOfertas(bool hayAudiencia, bool hayAcumula, bool hayDestinatarios = false) =>
             "SELECT RTRIM(Empresa) AS Empresa, NºOrden AS NOrden, RTRIM(Número) AS Numero, RTRIM(Familia) AS Familia, RTRIM(SubGrupo) AS SubGrupo, " +
             "RTRIM(FiltroProducto) AS FiltroProducto, CantidadConPrecio, CantidadRegalo, Denegar, " +
             "CAST(FechaDesde AS datetime) AS FechaDesde, CAST(FechaHasta AS datetime) AS FechaHasta, " +
             (hayAudiencia ? "Audiencia" : "CAST(0 AS tinyint)") + " AS Audiencia, " +
+            // Ofertas para profesionales (16/12/26): el «Para quién» (NULL sin la columna). No viaja a la tienda: lo usa el marcado en bloque.
+            (hayDestinatarios ? "Destinatarios" : "CAST(NULL AS tinyint)") + " AS Destinatarios, " +
             (hayAcumula ? "AcumulaPrecioEspecial" : "CAST(0 AS bit)") + " AS AcumulaPrecioEspecial, " +
             "FechaModificación AS FechaModificacion, RTRIM(Usuario) AS Usuario " +
             "FROM dbo.OfertasPermitidas WHERE Empresa = @p0 AND Cliente IS NULL AND (Número IS NOT NULL OR Familia IS NOT NULL)";
@@ -44,7 +46,8 @@ namespace NestoAPI.Infraestructure.Sincronizacion.OfertasTienda
             bool hayAudiencia = ColumnasOpcionales.Existen(db, RepositorioAudienciaOferta.TABLA, RepositorioAudienciaOferta.COLUMNA);
             bool hayAcumula = ColumnasOpcionales.Existen(db, ValidadoresPedido.OfertasQueAcumulanPrecioEspecial.TABLA,
                 ValidadoresPedido.OfertasQueAcumulanPrecioEspecial.COLUMNA);
-            return await db.Database.SqlQuery<FilaOfertaTienda>(SqlOfertas(hayAudiencia, hayAcumula), empresa)
+            bool hayDestinatarios = hayAudiencia && ColumnasOpcionales.Existen(db, RepositorioAudienciaOferta.TABLA, RepositorioAudienciaOferta.COLUMNA_DESTINATARIOS);
+            return await db.Database.SqlQuery<FilaOfertaTienda>(SqlOfertas(hayAudiencia, hayAcumula, hayDestinatarios), empresa)
                 .ToListAsync().ConfigureAwait(false);
         }
 

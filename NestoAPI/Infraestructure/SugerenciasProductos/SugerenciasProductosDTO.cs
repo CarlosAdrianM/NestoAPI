@@ -268,6 +268,11 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         public string Tipo { get; set; }
         /// <summary>Para las ofertas, «6+2». Null si no hay detalle.</summary>
         public string Detalle { get; set; }
+        /// <summary>
+        /// Ofertas para profesionales (Carlos 16/12/26): la oferta es solo para profesionales (<see cref="ValidadoresPedido.OfertasSoloProfesionales"/>);
+        /// a un cliente de público final no se le sugiere (<see cref="MotorSugerenciasProductos.ParaElCliente"/>).
+        /// </summary>
+        public bool SoloProfesionales { get; set; }
     }
 
     /// <summary>NestoAPI#670: datos del vendedor con los que se decide su grupo.</summary>
@@ -279,6 +284,8 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         public string VendedorEsteticaCliente { get; set; }
         /// <summary>VendedoresClienteGrupoProducto con grupo PEL del cliente.</summary>
         public string VendedorPeluqueriaCliente { get; set; }
+        /// <summary>Ofertas para profesionales (Carlos 16/12/26): Clientes.Estado de la ficha, leído en la misma consulta. Null si no se encuentra.</summary>
+        public short? EstadoCliente { get; set; }
     }
 
     /// <summary>NestoAPI#671: una fila de SugerenciasProductosAfinidad (item-kNN de un cliente con un producto que no compra).</summary>

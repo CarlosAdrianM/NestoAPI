@@ -59,6 +59,10 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (campo `Audiencia`: `byte` en el GET, `byte?` en POST/PUT; null = en el POST 0 y en el PUT no se toca; 3 o más → 400; Denegar con audiencia > 0
   → 400 «Una oferta denegada no se puede publicar en la web»). Quién: los mismos que guardan ofertas (`PermisoOfertas`, Compras y Dirección).
   Se guarda en la MISMA transacción que la oferta (y su casilla Acumulable).
+  Desde el 16/12/26 (Carlos) el «Para quién» va aparte (`OfertasPermitidas.Destinatarios`, sección «Ofertas solo para profesionales» de
+  precios-campanas.md) y la audiencia es SIEMPRE 0 o igual a él: hacia la tienda NO cambia nada (el mensaje sigue llevando `Audiencia` 0/1/2).
+  Los clientes nuevos mandan `Destinatarios` y `EnLaWeb`; los que mandan solo `Audiencia` siguen funcionando (1/2 pone el «Para quién»). El
+  bloque `Audiencia/Bloque` con 1/2 pone también el «Para quién».
 - LA REGLA (pura) `ReglaOfertaTienda`: activa si tiene audiencia, no es denegación, N y M ≥ 1, no ha caducado (lo que aún no ha empezado SÍ va
   activa: viaja con su FechaDesde) y tiene al menos un producto. Productos: de producto, el suyo; de familia, los de la familia con el subgrupo de la
   regla (#564) y, en los dos, el filtro de nombre de siempre (`ReglasOfertasPermitidas.CumpleFiltro`); fuera los nulos (Estado < 0, como

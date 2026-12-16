@@ -683,6 +683,187 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(0, programador.Programadas.Count);
         }
 
+        // ------------------------------------------------------------------
+        // Ofertas para profesionales (Carlos 16/12/26): «Para quién» (Destinatarios) y «En la web»
+        // ------------------------------------------------------------------
+
+        [TestMethod]
+        public async Task GetOfertas_TraeParaQuienYEnLaWeb()
+        {
+            Configurar(Oferta(792, "44724"), Oferta(793, "44724", filtro: "SERUM"), Oferta(794, "44724", filtro: "SER"));
+            audiencias.Audiencias[792] = 1;
+            audiencias.Destinatarios[792] = 1;
+            audiencias.Destinatarios[793] = 2;
+
+            List<OfertaPermitidaProductoDTO> ofertas = Listado(await controller.GetOfertasPermitidasProducto());
+
+            OfertaPermitidaProductoDTO enWeb = ofertas.Single(o => o.NOrden == 792);
+            OfertaPermitidaProductoDTO fuera = ofertas.Single(o => o.NOrden == 793);
+            OfertaPermitidaProductoDTO sinElegir = ofertas.Single(o => o.NOrden == 794);
+            Assert.IsTrue(enWeb.EnLaWeb);
+            Assert.AreEqual((byte?)1, enWeb.Destinatarios);
+            Assert.IsFalse(fuera.EnLaWeb);
+            Assert.AreEqual((byte?)2, fuera.Destinatarios);
+            Assert.AreEqual(0, fuera.Audiencia, "La audiencia sigue siendo lo que viaja a la web");
+            Assert.IsNull(sinElegir.Destinatarios, "Las de hoy: sin elegir, valen para todos");
+            Assert.AreEqual(1, audiencias.LecturasTodas, "Una lectura para todas las filas");
+        }
+
+        [TestMethod]
+        public async Task Post_ParaQuienYEnLaWeb_GuardaLosDosYPublica()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Destinatarios = 1;
+            dto.EnLaWeb = true;
+
+            OfertaPermitidaProductoDTO creada = Creada(await controller.PostOfertaPermitidaProducto(dto));
+
+            Assert.AreEqual((byte?)1, creada.Destinatarios);
+            Assert.IsTrue(creada.EnLaWeb);
+            Assert.AreEqual(1, creada.Audiencia);
+            Assert.AreEqual(1, programador.Programadas.Count);
+            A.CallTo(() => db.SaveChangesAsync()).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Post_SoloParaQuien_NoVaALaWebNiSePublica()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Destinatarios = 1;
+
+            OfertaPermitidaProductoDTO creada = Creada(await controller.PostOfertaPermitidaProducto(dto));
+
+            Assert.AreEqual((byte?)1, creada.Destinatarios);
+            Assert.IsFalse(creada.EnLaWeb);
+            Assert.AreEqual(0, programador.Programadas.Count);
+        }
+
+        [TestMethod]
+        public async Task Post_EnLaWebSinParaQuien_400SinGuardar()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.EnLaWeb = true;
+
+            Assert.AreEqual(DestinatariosOferta.MENSAJE_WEB_SIN_DESTINATARIOS, MensajeDe(await controller.PostOfertaPermitidaProducto(dto)));
+            Assert.IsFalse(audiencias.GuardoLaOferta);
+        }
+
+        [TestMethod]
+        public async Task Post_DenegadaConParaQuien_400()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Denegar = true;
+            dto.Destinatarios = 1;
+
+            Assert.AreEqual(DestinatariosOferta.MENSAJE_DENEGADA, MensajeDe(await controller.PostOfertaPermitidaProducto(dto)));
+            Assert.IsFalse(audiencias.GuardoLaOferta);
+        }
+
+        [TestMethod]
+        public async Task Post_ClienteQueSoloMandaLaAudiencia_PoneElParaQuien()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Audiencia = 2;
+
+            OfertaPermitidaProductoDTO creada = Creada(await controller.PostOfertaPermitidaProducto(dto));
+
+            Assert.AreEqual((byte?)2, creada.Destinatarios);
+            Assert.AreEqual(2, creada.Audiencia);
+        }
+
+        [TestMethod]
+        public async Task Post_AudienciaQueContradiceElParaQuien_400()
+        {
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Destinatarios = 1;
+            dto.Audiencia = 2;
+
+            Assert.AreEqual(DestinatariosOferta.MENSAJE_AUDIENCIA_CONTRADICE, MensajeDe(await controller.PostOfertaPermitidaProducto(dto)));
+        }
+
+        [TestMethod]
+        public async Task Put_CambiarParaQuienDeUnaQueEstaEnLaWeb_CambiaLaAudienciaYPublica()
+        {
+            Configurar(Oferta(792, "44724"));
+            audiencias.Audiencias[792] = 1;
+            audiencias.Destinatarios[792] = 1;
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Destinatarios = 2;
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, dto));
+
+            Assert.AreEqual(2, guardada.Audiencia);
+            Assert.AreEqual((byte?)2, guardada.Destinatarios);
+            Assert.AreEqual(1, programador.Programadas.Single().Item3, "Se publica de nuevo, sabiendo la audiencia de antes");
+        }
+
+        [TestMethod]
+        public async Task Put_ClienteViejoQueReenviaAudiencia0_NoBorraElParaQuien()
+        {
+            Configurar(Oferta(792, "44724"));
+            audiencias.Destinatarios[792] = 1;
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Audiencia = 0;
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, dto));
+
+            Assert.AreEqual((byte?)1, guardada.Destinatarios);
+            Assert.IsFalse(guardada.EnLaWeb);
+            Assert.AreEqual(0, programador.Programadas.Count);
+        }
+
+        [TestMethod]
+        public async Task Put_SinNingunCampo_NoTocaElPublico()
+        {
+            Configurar(Oferta(792, "44724"));
+            audiencias.Destinatarios[792] = 1;
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, Nueva()));
+
+            Assert.IsNull(audiencias.UltimoPublico, "null = no tocar");
+            Assert.AreEqual((byte?)1, guardada.Destinatarios);
+        }
+
+        [TestMethod]
+        public async Task Put_SinLaColumnaDestinatarios_ComoHoy()
+        {
+            Configurar(Oferta(792, "44724"));
+            audiencias.ColumnaDestinatarios = false;
+            OfertaPermitidaProductoCreateDTO dto = Nueva();
+            dto.Audiencia = 1;
+
+            OfertaPermitidaProductoDTO guardada = Creada(await controller.PutOfertaPermitidaProducto(792, dto));
+
+            Assert.AreEqual(1, guardada.Audiencia, "La audiencia se guarda como siempre");
+            Assert.AreEqual((byte?)1, guardada.Destinatarios, "Y el «Para quién» se deduce de ella");
+            Assert.AreEqual(0, audiencias.Destinatarios.Count, "Sin la columna no se escribe");
+        }
+
+        [TestMethod]
+        public async Task GuardarOferta_TiraLaCacheDeLasSoloParaProfesionales()
+        {
+            Func<HashSet<int>> anterior = OfertasSoloProfesionales.Lector;
+            try
+            {
+                int lecturas = 0;
+                OfertasSoloProfesionales.Lector = () => { lecturas++; return new HashSet<int>(); };
+                OfertasSoloProfesionales.Invalidar();
+                _ = OfertasSoloProfesionales.EsSoloProfesionales(1);
+                OfertaPermitidaProductoCreateDTO dto = Nueva();
+                dto.Destinatarios = 1;
+
+                _ = await controller.PostOfertaPermitidaProducto(dto);
+                _ = OfertasSoloProfesionales.EsSoloProfesionales(1);
+
+                Assert.AreEqual(2, lecturas, "La oferta recién guardada cuenta al momento en la validación");
+            }
+            finally
+            {
+                OfertasSoloProfesionales.Lector = anterior;
+                OfertasSoloProfesionales.Invalidar();
+            }
+        }
+
         private static OfertaPermitidaProductoDTO Creada(System.Web.Http.IHttpActionResult r) =>
             (r as OkNegotiatedContentResult<OfertaPermitidaProductoDTO>)?.Content;
 

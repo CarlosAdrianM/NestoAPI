@@ -1194,6 +1194,7 @@
     <Compile Include="Infraestructure\Clientes\ServicioHorarioPreferible.cs" />
     <Compile Include="Models\Clientes\HorarioPreferibleDTO.cs" />
     <Compile Include="Infraestructure\Clientes\AltaClienteEspecial.cs" />
+    <Compile Include="Infraestructure\Clientes\ReglaPublicoFinal.cs" />
     <Compile Include="Infraestructure\PedidosVenta\RutaQueVale.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaIvaContacto.cs" />
     <Compile Include="Infraestructure\PedidosVenta\IvaLineasPedido.cs" />
@@ -2104,6 +2105,9 @@
     <Compile Include="Infraestructure\ValidadoresPedido\OfertaMezclada.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasPermitidas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\OfertasQueAcumulanPrecioEspecial.cs" />
+    <Compile Include="Infraestructure\ValidadoresPedido\OfertasSoloProfesionales.cs" />
+    <Compile Include="Infraestructure\ValidadoresPedido\ReglaDestinatariosOferta.cs" />
+    <Compile Include="Infraestructure\ValidadoresPedido\ServicioPreciosComoProfesional.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\RepositorioAcumulaPrecioEspecial.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ReglasOfertasPermitidas.cs" />
     <Compile Include="Infraestructure\ValidadoresPedido\ValidadorOfertasYDescuentosPermitidos.cs" />

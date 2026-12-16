@@ -40,6 +40,8 @@ namespace NestoAPI.Infraestructure.Sincronizacion.OfertasTienda
         public DateTime? FechaDesde { get; set; }
         public DateTime? FechaHasta { get; set; }
         public byte Audiencia { get; set; }
+        /// <summary>Ofertas para profesionales (16/12/26): el «Para quién» guardado (null sin elegir o sin la columna). No viaja a la tienda.</summary>
+        public byte? Destinatarios { get; set; }
         public bool AcumulaPrecioEspecial { get; set; }
         public DateTime FechaModificacion { get; set; }
         public string Usuario { get; set; }
