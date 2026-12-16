@@ -111,6 +111,12 @@
     <Reference Include="Google.Apis.Core, Version=1.69.0.0, Culture=neutral, PublicKeyToken=4b01fa6e34db77ab, processorArchitecture=MSIL">
       <HintPath>..\packages\Google.Apis.Core.1.69.0\lib\net462\Google.Apis.Core.dll</HintPath>
     </Reference>
+    <Reference Include="Google.Apis.YouTube.v3, Version=1.69.0.3707, Culture=neutral, PublicKeyToken=4b01fa6e34db77ab, processorArchitecture=MSIL">
+      <HintPath>..\packages\Google.Apis.YouTube.v3.1.69.0.3707\lib\net462\Google.Apis.YouTube.v3.dll</HintPath>
+    </Reference>
+    <Reference Include="HtmlAgilityPack, Version=1.12.0.0, Culture=neutral, PublicKeyToken=bd319b19eaf3b43a, processorArchitecture=MSIL">
+      <HintPath>..\packages\HtmlAgilityPack.1.12.0\lib\Net45\HtmlAgilityPack.dll</HintPath>
+    </Reference>
     <Reference Include="Google.Cloud.Iam.V1, Version=3.4.0.0, Culture=neutral, PublicKeyToken=185c282632e132a0, processorArchitecture=MSIL">
       <HintPath>..\packages\Google.Cloud.Iam.V1.3.4.0\lib\net462\Google.Cloud.Iam.V1.dll</HintPath>
     </Reference>
@@ -2109,6 +2115,14 @@
     <Compile Include="Infraestructure\Videos\GestorVideos.cs" />
     <Compile Include="Infraestructure\Videos\IServicioVideos.cs" />
     <Compile Include="Infraestructure\Videos\ServicioVideos.cs" />
+    <Compile Include="Infraestructure\Videos\Nvia\AnalizadorVideosOpenAI.cs" />
+    <Compile Include="Infraestructure\Videos\Nvia\BuscadorReferenciasTienda.cs" />
+    <Compile Include="Infraestructure\Videos\Nvia\ClienteYouTube.cs" />
+    <Compile Include="Infraestructure\Videos\Nvia\NotificacionNuevoProtocolo.cs" />
+    <Compile Include="Infraestructure\Videos\Nvia\ProcesadorVideosYouTube.cs" />
+    <Compile Include="Infraestructure\Videos\Nvia\RepositorioVideosYouTube.cs" />
+    <Compile Include="Infraestructure\Videos\Nvia\VideoYouTube.cs" />
+    <Compile Include="Infraestructure\Videos\Nvia\VideosYouTubeJobsService.cs" />
     <Compile Include="Infraestructure\CanalesExternos\Amazon\AwsSignatureV4.cs" />
     <Compile Include="Infraestructure\CanalesExternos\Amazon\IAmazonSpApiGateway.cs" />
     <Compile Include="Infraestructure\CanalesExternos\Amazon\AmazonSpApiGateway.cs" />

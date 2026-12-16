@@ -551,25 +551,7 @@ namespace NestoAPI.Controllers
                 return BadRequest("El titulo del protocolo es obligatorio");
             }
 
-            var notificacion = new NotificacionPushDTO
-            {
-                Titulo = "Nuevo protocolo disponible",
-                Cuerpo = dto.Titulo,
-                Datos = new Dictionary<string, string>
-                {
-                    { "tipo", "protocolo" }
-                }
-            };
-
-            if (dto.VideoId.HasValue)
-            {
-                notificacion.Datos["videoId"] = dto.VideoId.Value.ToString();
-            }
-
-            if (!string.IsNullOrWhiteSpace(dto.ImagenUrl))
-            {
-                notificacion.Datos["imagenUrl"] = dto.ImagenUrl;
-            }
+            NotificacionPushDTO notificacion = Infraestructure.Videos.Nvia.NotificacionNuevoProtocolo.Crear(dto.Titulo, dto.VideoId, dto.ImagenUrl);
 
             int enviados = await _servicio.EnviarATodosDeAplicacion(
                 Constantes.Aplicaciones.NESTO_TIENDAS, notificacion).ConfigureAwait(false);

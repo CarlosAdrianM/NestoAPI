@@ -523,6 +523,7 @@
     <Compile Include="Infraestructure\Buscador\LuceneBuscadorTests.cs" />
     <Compile Include="Infraestructure\Videos\DescripcionFichaVideoTests.cs" />
     <Compile Include="Infraestructure\Videos\VideoFechaBajaTests.cs" />
+    <Compile Include="Infraestructure\Videos\VideosYouTubeTests.cs" />
     <Compile Include="Infraestructure\Videos\CoincidenciaProductoVideoTests.cs" />
     <Compile Include="Infraestructure\Videos\ListadoVideosBajasTests.cs" />
     <Compile Include="Infrastructure\DeduplicadorErroresClienteTests.cs" />

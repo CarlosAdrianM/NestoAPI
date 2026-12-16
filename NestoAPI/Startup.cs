@@ -2184,6 +2184,19 @@ namespace NestoAPI
                 }
             );
             Console.WriteLine("✅ Job recurrente 'invariantes-vigilante' configurado (diario a las 0:50 de Madrid; solo lectura, en sombra)");
+
+            // Vídeos de YouTube (antes, NVIA lanzado a mano): crea los nuevos con su protocolo y sus productos y da de baja los privados.
+            // Se salta los festivos de Madrid. Interruptor ParametrosUsuario «(defecto)» Videos.ProcesarYouTube: solo «1» lo enciende.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Videos.Nvia.VideosYouTubeJobsService.JOB_ID,
+                () => Infraestructure.Videos.Nvia.VideosYouTubeJobsService.Procesar(),
+                Infraestructure.Videos.Nvia.VideosYouTubeJobsService.CRON, // Cron: de lunes a viernes a las 9:00
+                new RecurringJobOptions
+                {
+                    TimeZone = ZonaHorariaPeninsular()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'videos-youtube' configurado (de lunes a viernes a las 9:00 de Madrid)");
         }
     }
 }
