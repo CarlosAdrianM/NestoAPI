@@ -288,6 +288,8 @@ namespace NestoAPI.Models.Picking
             RellenarCupones(resultado);
             RellenarImportesOriginales(resultado, productosChequeCampanas);
             RellenarRetenciones(resultado);
+            // Retención por NIF incorrecto (16/12/26): los de un cliente con el NIF incorrecto no salen y quedan retenidos (una consulta).
+            _ = Infraestructure.PedidosVenta.Retencion.RetencionNifPicking.Aplicar(resultado);
             RellenarJuntoConPendiente(resultado, pendientesDelCliente);
             return resultado;
         }

@@ -273,6 +273,8 @@ namespace NestoAPI.Infraestructure.Eventos
         public const string ERROR_YA_CORREGIDA = "CURSO_A_CUPON_FACTURA_YA_CORREGIDA";
         public const string ERROR_IMPORTES = "CURSO_A_CUPON_IMPORTES_DISTINTOS";
         public const string ERROR_SIN_IVA = "CURSO_A_CUPON_CLIENTE_SIN_IVA";
+        /// <summary>16/12/26: el NIF del cliente está incorrecto y la retención por NIF encendida.</summary>
+        public const string ERROR_NIF_INCORRECTO = "CURSO_A_CUPON_NIF_INCORRECTO";
         public const string ERROR_OCUPADA = "CURSO_A_CUPON_OCUPADA";
         public const string ERROR_A_MEDIAS = "CURSO_A_CUPON_RECTIFICATIVA_A_MEDIAS";
         public const string ERROR_FALLO = "CURSO_A_CUPON_ERROR";
@@ -339,6 +341,18 @@ namespace NestoAPI.Infraestructure.Eventos
             {
                 return Conflicto(ERROR_SIN_IVA, $"El cliente {d.FacturaCurso.Cliente?.Trim()} no lleva IVA en la ficha: la factura del cupón no " +
                     "llevaría IVA y no tendría nada que desgravarse.");
+            }
+            // Retención por NIF incorrecto (16/12/26): la factura del cupón es un pedido positivo, y el albarán de un cliente con el NIF
+            // incorrecto se frena; se para ANTES de la rectificativa para no dejarlo a medias (lo ya empezado se retoma igual).
+            if (!empezada)
+            {
+                string motivoNif = RetencionNifCursos.MotivoNoFacturar(d.Inscripcion);
+                if (motivoNif != null)
+                {
+                    return Conflicto(ERROR_NIF_INCORRECTO, $"No se puede pasar a cupón la inscripción {id}: " +
+                        $"el NIF del cliente {d.Inscripcion.Cliente?.Trim()} no está en el censo de la AEAT y no se le podría hacer la factura del cupón. " +
+                        PedidosVenta.Retencion.ReglaRetencionNif.COMO_ARREGLARLO_FICHA);
+                }
             }
             // Carlos 02/12/26: el cliente de fin de mes YA NO se rechaza. Las dos facturas (la rectificativa por CopiarFacturaRequest.
             // ForzarPeriodoNormal y la del cupón, creada con periodo normal) salen hoy; la ficha no se toca. Ver AvisoFinDeMes.

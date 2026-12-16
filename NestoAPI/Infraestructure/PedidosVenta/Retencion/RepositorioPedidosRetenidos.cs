@@ -89,10 +89,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Retencion
 
         internal const string SQL_RECORDATORIO = "UPDATE dbo.PedidosRetenidos SET UltimoRecordatorio = @cuando WHERE Id = @id";
 
-        internal const string SQL_CABECERA = @"SELECT RTRIM(c.Empresa) AS Empresa, c.Número AS Pedido, c.ModoServicio, c.ServirJunto, c.NotaEntrega,
+        internal const string SQL_CABECERA = @"SELECT RTRIM(c.Empresa) AS Empresa, c.Número AS Pedido, c.ModoServicio, c.ServirJunto, c.NotaEntrega, RTRIM(c.IVA) AS Iva,
        RTRIM(c.[Nº Cliente]) AS Cliente, RTRIM(cl.Nombre) AS NombreCliente, RTRIM(c.Vendedor) AS Vendedor,
        CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa = c.Empresa AND l.Número = c.Número AND l.Estado BETWEEN -1 AND 1)
                  THEN 1 ELSE 0 END AS bit) AS QuedaPendiente,
+       (SELECT SUM(l.[Base Imponible]) FROM dbo.LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa = c.Empresa AND l.Número = c.Número AND l.Estado BETWEEN -1 AND 1) AS ImportePendiente,
        (SELECT COUNT(*) FROM dbo.LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa = c.Empresa AND l.Número = c.Número AND l.Estado = 1 AND l.Picking > 0) AS LineasEnPicking,
        STUFF((SELECT DISTINCT ', ' + CAST(l.Picking AS varchar(12)) FROM dbo.LinPedidoVta l WITH (NOLOCK)
               WHERE l.Empresa = c.Empresa AND l.Número = c.Número AND l.Estado = 1 AND l.Picking > 0 FOR XML PATH('')), 1, 2, '') AS PickingsEnCurso,
@@ -291,6 +292,19 @@ WHERE c.Empresa = @empresa AND c.Número = @pedido";
                     new SqlParameter("@nuevo", SqlDbType.NVarChar, -1) { Value = (object)nuevo ?? DBNull.Value },
                     new SqlParameter("@usuario", SqlDbType.NVarChar, 50) { Value = UsuarioAuditoriaHelper.ParaAuditoria(usuario) }).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// 16/12/26 (retención por NIF): la retención viva leída con el contexto de quien llama (el del PUT, que puede ir dentro de una
+        /// transacción: otra conexión escalaría a MSDTC). No lo cierra. Null sin la tabla.
+        /// </summary>
+        public static RetencionPedidoDTO LeerActivaCon(NVEntities db, string empresa, int pedido)
+        {
+            if (db == null || !db.Database.SqlQuery<bool>(SQL_EXISTE).FirstOrDefault())
+            {
+                return null;
+            }
+            return db.Database.SqlQuery<RetencionPedidoDTO>(SQL_ACTIVA, ParametroEmpresa(empresa), ParametroPedido(pedido)).FirstOrDefault();
         }
 
         private static SqlParameter ParametroEmpresa(string empresa)

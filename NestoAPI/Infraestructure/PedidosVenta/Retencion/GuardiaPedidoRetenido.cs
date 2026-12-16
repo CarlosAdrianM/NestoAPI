@@ -54,11 +54,20 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Retencion
         /// </summary>
         public static async Task<string> Motivo(string empresa, int pedido) =>
             await Motivo(new RepositorioPedidosRetenidos(), empresa, pedido).ConfigureAwait(false)
-            ?? await PreparacionAlmacen.GuardiaRetencionPorFalta.Motivo(empresa, pedido).ConfigureAwait(false);
+            ?? await PreparacionAlmacen.GuardiaRetencionPorFalta.Motivo(empresa, pedido).ConfigureAwait(false)
+            ?? await MotivoNifIncorrecto(empresa, pedido).ConfigureAwait(false);
+
+        /// <summary>
+        /// Retención por NIF incorrecto (16/12/26): un pedido de un cliente con el NIF incorrecto tampoco sale (ni albarán, ni etiqueta, ni
+        /// envío), aunque no esté retenido: los de antes del interruptor, las tiendas y los caminos que no pasan por el POST. Sin escribir nada.
+        /// Sustituible en los tests.
+        /// </summary>
+        internal static Func<string, int, Task<string>> MotivoNifIncorrecto { get; set; } = (empresa, pedido) => ServicioRetencionNif.Crear().MotivoNoSale(empresa, pedido);
 
         /// <summary>NestoAPI#831: el de producción, diciendo si es la etiqueta de un envío del reparto propio (y #858: retenido por falta).</summary>
         public static async Task<string> Motivo(string empresa, int pedido, bool etiquetaRepartoPropio) =>
             await Motivo(new RepositorioPedidosRetenidos(), empresa, pedido, etiquetaRepartoPropio).ConfigureAwait(false)
-            ?? await PreparacionAlmacen.GuardiaRetencionPorFalta.Motivo(empresa, pedido).ConfigureAwait(false);
+            ?? await PreparacionAlmacen.GuardiaRetencionPorFalta.Motivo(empresa, pedido).ConfigureAwait(false)
+            ?? await MotivoNifIncorrecto(empresa, pedido).ConfigureAwait(false);
     }
 }

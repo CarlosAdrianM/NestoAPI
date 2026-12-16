@@ -823,24 +823,38 @@ namespace NestoAPI.Infraestructure.Clientes
 
         private async Task<ResultadoValidacionNif> CalcularEstado(Cliente ficha)
         {
-            string nif = ficha.CIF_NIF?.Trim();
-            string nombre = ficha.Nombre?.Trim();
+            if (EsClienteSimplificadas(ficha.Nº_Cliente))
+            {
+                return EstadoDe(ficha.Nº_Cliente, ficha.CIF_NIF, ficha.Nombre, ficha.Pais, null);
+            }
+            ValidacionNifRegistro registro = await almacen
+                .Leer(ficha.Empresa?.Trim(), ficha.Nº_Cliente?.Trim(), ficha.Contacto?.Trim())
+                .ConfigureAwait(false);
+            return EstadoDe(ficha.Nº_Cliente, ficha.CIF_NIF, ficha.Nombre, ficha.Pais, registro);
+        }
+
+        /// <summary>
+        /// LA REGLA del estado efectivo del NIF de una ficha (pura): la ficha de hoy contra lo último validado. La usan
+        /// <see cref="CalcularEstado"/> (una ficha) y la retención por NIF incorrecto (muchas fichas en una consulta, 16/12/26).
+        /// </summary>
+        internal static ResultadoValidacionNif EstadoDe(string cliente, string nifFicha, string nombreFicha, string paisFicha, ValidacionNifRegistro registro)
+        {
+            string nif = nifFicha?.Trim();
+            string nombre = nombreFicha?.Trim();
+            string pais = paisFicha;
             var resultado = new ResultadoValidacionNif { Nif = nif, Nombre = nombre };
 
-            if (EsClienteSimplificadas(ficha.Nº_Cliente))
+            if (EsClienteSimplificadas(cliente))
             {
                 resultado.Estado = EstadoValidacionNif.Excluido;
                 return resultado;
             }
 
-            ValidacionNifRegistro registro = await almacen
-                .Leer(ficha.Empresa?.Trim(), ficha.Nº_Cliente?.Trim(), ficha.Contacto?.Trim())
-                .ConfigureAwait(false);
             bool marcaVigente = registro != null && registro.Nif?.Trim() == nif && registro.Nombre?.Trim() == nombre;
 
             // 1. NestoAPI#339: marca extranjera EXPLÍCITA vigente (el usuario eligió tipo y país;
             // puede ser no-UE, pasaporte...): manda sobre todo lo demás.
-            if (marcaVigente && registro.Estado == ESTADO_EXTRANJERO)
+            if (marcaVigente && registro.Estado?.Trim() == ESTADO_EXTRANJERO)
             {
                 resultado.Estado = EstadoValidacionNif.Extranjero;
                 resultado.TipoIdentificacion = registro.TipoIdentificacion?.Trim();
@@ -853,11 +867,11 @@ namespace NestoAPI.Infraestructure.Clientes
             // (IDOtro tipo 02) AUTOMÁTICO, sin pasar por el censo español (un VAT extranjero
             // jamás valida ahí). Clientes.Pais es la fuente de verdad: así un cliente dado de
             // alta con país IT/FR/DE se declara bien a Verifactu sin el rodeo por NIF incorrectos.
-            if (EsPaisUnionEuropeaDistintoDeEspana(ficha.Pais))
+            if (EsPaisUnionEuropeaDistintoDeEspana(pais))
             {
                 resultado.Estado = EstadoValidacionNif.Extranjero;
                 resultado.TipoIdentificacion = TIPO_NIF_IVA;
-                resultado.Pais = ficha.Pais?.Trim().ToUpperInvariant();
+                resultado.Pais = pais?.Trim().ToUpperInvariant();
                 resultado.ResultadoAeat = $"IDOtro tipo {TIPO_NIF_IVA} ({resultado.Pais}) por país fiscal";
                 return resultado;
             }
@@ -868,11 +882,11 @@ namespace NestoAPI.Infraestructure.Clientes
             // y la factura rechazada por Verifactu (caso real 01/10/26, cliente 41982 de Venezuela). Un pasaporte
             // (03) lo sigue marcando administración a mano, y la marca manual manda (paso 1). Con un NIE/DNI
             // español la AEAT sí puede validarlo: sigue por el censo.
-            if (EsPaisFueraDeLaUnionEuropea(ficha.Pais) && !TieneFormatoNif(nif))
+            if (EsPaisFueraDeLaUnionEuropea(pais) && !TieneFormatoNif(nif))
             {
                 resultado.Estado = EstadoValidacionNif.Extranjero;
                 resultado.TipoIdentificacion = TIPO_DOC_OFICIAL_PAIS;
-                resultado.Pais = ficha.Pais?.Trim().ToUpperInvariant();
+                resultado.Pais = pais?.Trim().ToUpperInvariant();
                 resultado.ResultadoAeat = $"IDOtro tipo {TIPO_DOC_OFICIAL_PAIS} ({resultado.Pais}) por país fiscal";
                 return resultado;
             }
@@ -884,7 +898,7 @@ namespace NestoAPI.Infraestructure.Clientes
                 return resultado;
             }
 
-            resultado.Estado = registro.Estado == ESTADO_CORRECTO
+            resultado.Estado = registro.Estado?.Trim() == ESTADO_CORRECTO
                 ? EstadoValidacionNif.Correcto
                 : EstadoValidacionNif.Incorrecto;
             resultado.ResultadoAeat = registro.ResultadoAeat;

@@ -1695,8 +1695,10 @@ namespace NestoAPI.Controllers
         internal Func<Infraestructure.PedidosVenta.Retencion.ServicioRetencionPedidos> CrearServicioRetencion { get; set; } = () =>
             new Infraestructure.PedidosVenta.Retencion.ServicioRetencionPedidos(
                 new Infraestructure.PedidosVenta.Retencion.RepositorioPedidosRetenidos(), new RepositorioPromesaRiesgo(),
-                bloqueoLiberacionAMano: Infraestructure.PedidosVenta.ConsultaReembolso.LiberacionConConsultaAbierta.Comprobador(
-                    new Infraestructure.PedidosVenta.ConsultaReembolso.RepositorioConsultasReembolso()));
+                // 16/12/26: tampoco se libera a mano con el NIF del cliente incorrecto (ninguna retención: ni la del NIF ni una de a mano)
+                bloqueoLiberacionAMano: Infraestructure.PedidosVenta.Retencion.ServicioRetencionNif.ConBloqueoNif(
+                    Infraestructure.PedidosVenta.ConsultaReembolso.LiberacionConConsultaAbierta.Comprobador(
+                        new Infraestructure.PedidosVenta.ConsultaReembolso.RepositorioConsultasReembolso())));
 
         /// <summary>
         /// NestoAPI#698: retener el pedido «hasta nuevo aviso» (o hasta una fecha de revisión). Pasa al modo de servicio 5, que no
@@ -2299,6 +2301,22 @@ namespace NestoAPI.Controllers
             byte modoEfectivoAnterior = Constantes.Pedidos.ModosServicio.Efectivo(cabPedidoVta.ModoServicio, cabPedidoVta.ServirJunto);
             // NestoAPI#704: lo que manda el cliente sobre el modo, copiado ANTES de normalizar (se registra solo si el modo efectivo cambia).
             Infraestructure.PedidosVenta.EnvioModoServicio envioModoServicio = Infraestructure.PedidosVenta.RegistroOrigenModoServicio.Capturar(pedido);
+            // Retención por NIF incorrecto (16/12/26): retenido por el NIF, el modo que trae el cliente (quizá el de antes de retenerlo) no
+            // da 400: se queda en 5 y, si pedía otro, se avisa. Con el contexto del PUT (puede ir dentro de una transacción). Nunca lanza.
+            AvisoPedidoDTO avisoModoRetenidoNif = null;
+            try
+            {
+                if (Constantes.Pedidos.ModosServicio.EsRetenido(cabPedidoVta.ModoServicio) && pedido.modoServicio.HasValue
+                    && pedido.modoServicio.Value != Constantes.Pedidos.ModosServicio.RETENIDO)
+                {
+                    avisoModoRetenidoNif = Infraestructure.PedidosVenta.Retencion.ReglaRetencionNif.AjustarModoAlModificar(pedido, cabPedidoVta.ModoServicio,
+                        Infraestructure.PedidosVenta.Retencion.RepositorioPedidosRetenidos.LeerActivaCon(db, pedido.empresa, pedido.numero));
+                }
+            }
+            catch (Exception exModoNif)
+            {
+                ElmahHelper.Log(new Exception($"[Retención por NIF] Pedido {pedido.numero}: no se ha podido leer su retención al modificarlo: {exModoNif.Message}", exModoNif));
+            }
             string modoInvalido = Constantes.Pedidos.ModosServicio.Normalizar(pedido, cabPedidoVta.ModoServicio);
             if (modoInvalido != null)
             {
@@ -3630,6 +3648,19 @@ namespace NestoAPI.Controllers
                 avisos.Add(avisoCurso);
             }
 
+            // Retención por NIF incorrecto (Carlos 16/12/26): con el NIF del cliente incorrecto y el interruptor encendido, el pedido
+            // modificado queda RETENIDO (antes de leer la versión, que cambia con el modo). Nunca rompe el PUT.
+            AvisoPedidoDTO avisoRetencionNif = await Infraestructure.PedidosVenta.Retencion.ServicioRetencionNif.Crear()
+                .RetenerTrasModificar(pedido.empresa, pedido.numero, pedido.cliente, pedido.Usuario).ConfigureAwait(true);
+            if (avisoRetencionNif != null)
+            {
+                avisos.Insert(0, avisoRetencionNif);
+            }
+            if (avisoModoRetenidoNif != null)
+            {
+                avisos.Add(avisoModoRetenidoNif);
+            }
+
             // Nesto#588: «fechas futuras» del pedido tal como ha quedado, con la regla de la lista. Si no se ha podido calcular
             // y no hay avisos, el 204 de siempre.
             bool? tieneFechasFuturas = TieneFechasFuturasGrabado(pedido, codigoPostalRutaInterna);
@@ -4598,6 +4629,7 @@ namespace NestoAPI.Controllers
             crono.Marcar(gestor.CorreoEncolado ? "correo del pedido (montar y encolar)"
                 : gestor.CorreoEsperaATransaccion ? "correo del pedido (montar; se encola al confirmar)" : "correo del pedido");
 
+            AvisoPedidoDTO avisoRetencionNif = null;
             // NestoAPI#327: al meter un pedido de un cliente sin validar, se valida su NIF
             // contra el censo de la AEAT (una sola vez; queda cacheado en ValidacionesNif).
             // Si acaba de resultar INCORRECTO: correo al vendedor (CC administración) pidiendo
@@ -4611,6 +4643,10 @@ namespace NestoAPI.Controllers
             {
                 var servicioNif = new Infraestructure.Clientes.ServicioValidacionNif(db);
                 var validacionNif = await servicioNif.ValidarPrincipal(pedido.cliente, pedido.Usuario);
+                // Retención por NIF incorrecto (Carlos 16/12/26): con el NIF incorrecto y el interruptor encendido, el pedido queda
+                // RETENIDO (no sale ni se factura hasta que se corrija). Nunca rompe el alta.
+                avisoRetencionNif = await Infraestructure.PedidosVenta.Retencion.ServicioRetencionNif.Crear()
+                    .RetenerTrasGuardar(pedido.empresa, pedido.numero, validacionNif, pedido.Usuario).ConfigureAwait(true);
                 if (validacionNif.Estado == Infraestructure.Clientes.EstadoValidacionNif.Correcto)
                 {
                     // NestoAPI#330: con el principal validado, unificar los contactos que tengan
@@ -4698,6 +4734,12 @@ namespace NestoAPI.Controllers
             {
                 pedido.AvisosGrabacion = pedido.AvisosGrabacion ?? new List<AvisoPedidoDTO>();
                 pedido.AvisosGrabacion.Add(avisoChequeSinUsar);
+            }
+
+            if (avisoRetencionNif != null)
+            {
+                pedido.AvisosGrabacion = pedido.AvisosGrabacion ?? new List<AvisoPedidoDTO>();
+                pedido.AvisosGrabacion.Insert(0, avisoRetencionNif);
             }
 
             // 19/11/26 (caso 33895): el curso de un evento vivo vendido a mano en un pedido normal (no bloquea; nunca lanza)

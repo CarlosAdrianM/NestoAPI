@@ -111,8 +111,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Retencion
         public byte? ModoServicio { get; set; }
         public bool ServirJunto { get; set; }
         public bool NotaEntrega { get; set; }
+        /// <summary>16/12/26 (retención por NIF): el IVA de la cabecera; sin IVA el pedido va a la empresa espejo, que no tramita Verifactu.</summary>
+        public string Iva { get; set; }
         /// <summary>Alguna línea pendiente o en curso.</summary>
         public bool QuedaPendiente { get; set; }
+        /// <summary>16/12/26 (retención por NIF): la base imponible de lo pendiente o en curso; negativa = un abono, que no se retiene.</summary>
+        public decimal? ImportePendiente { get; set; }
         /// <summary>Líneas en curso (estado 1) que ya tienen picking: están en el almacén y no las para el modo 5.</summary>
         public int LineasEnPicking { get; set; }
         /// <summary>Los números de picking de esas líneas, separados por coma (lo da la consulta).</summary>
@@ -218,7 +222,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Retencion
             {
                 Titulo = $"El pedido {retencion.Pedido} sigue retenido",
                 Cuerpo = $"El pedido {retencion.Pedido}{cliente} lleva {dias} {(dias == 1 ? "día" : "días")} retenido {RetenidoPor(retencion)} " +
-                    $"hasta nuevo aviso ({retencion.Motivo?.Trim()}). Si ya puede salir, libérelo desde el pedido; si no, no tiene que hacer nada.",
+                    $"hasta nuevo aviso ({retencion.Motivo?.Trim()}). " + (ReglaRetencionNif.EsRetencionPorNif(retencion)
+                        ? "Se liberará solo en cuanto se corrija el NIF en la ficha del cliente."
+                        : "Si ya puede salir, libérelo desde el pedido; si no, no tiene que hacer nada."),
                 Tipo = TIPO_NOTIFICACION,
                 Datos = Datos(retencion, cabecera, "recordatorio")
             };
@@ -263,6 +269,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Retencion
         /// <summary>Lo que contesta el servidor cuando se intenta sacar (envío, etiqueta, albarán) un pedido retenido.</summary>
         public static string BloqueoSalida(int pedido, RetencionPedidoDTO retencion)
         {
+            if (ReglaRetencionNif.EsRetencionPorNif(retencion))
+            {
+                // 16/12/26: la del NIF no se quita con «Liberar»: se quita corrigiendo el NIF
+                return $"El pedido {pedido} está retenido porque {ReglaRetencionNif.MotivoSinPrefijo(retencion.Motivo)} No se puede enviar ni albaranear.";
+            }
             string detalle = retencion != null ? Descripcion(retencion, mayusculaInicial: false) : "retenido hasta nuevo aviso";
             return $"El pedido {pedido} está {detalle}. No se puede enviar ni albaranear: libérelo desde el pedido (botón «Liberar») si tiene que salir.";
         }
