@@ -879,6 +879,7 @@ namespace NestoAPI
 
             // NestoAPI#767: de noche, coordenadas (Nominatim, 1 petición/s) de las paradas en reparto y de los clientes activos
             // de las rutas propias, con tope por noche. De día solo se geocodifica bajo demanda (lo que pida la lista del reparto).
+            // Incidencia 1699: CartoCiudad primero (Nominatim detrás) y, al final, la revisión de las que puso Nominatim antes (100 por noche).
             RecurringJob.AddOrUpdate(
                 Infraestructure.Agencias.RepartoPropio.GeocodificacionRepartoJobsService.JOB_NOCTURNO,
                 () => Infraestructure.Agencias.RepartoPropio.GeocodificacionRepartoJobsService.GeocodificarClientesRutasPropias(),

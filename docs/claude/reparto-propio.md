@@ -344,3 +344,45 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Tests: `AnularEnvioRepartoPropioTests` (Incidencia1689_…: PUT GLS → 14 sin grabar, grabado, sin saberlo y CTT con albarán real; Tramitar e
   ImprimirEtiqueta con el código de GLS; el RP propio sigue reimprimiendo; anular el nuevo y el origen; las dos reglas) y
   `AnulacionEnvioRepartoPropioTests` (el lector solo frena al origen).
+
+### Coordenadas de las paradas: CartoCiudad primero y UNA regla de aceptación (incidencia 1699 de Miguel, 16/12/26)
+- **Caso**: «C/ Marqués de la Valdavia, 3, HERA BEAUTY», 28012 MADRID. Nominatim (limit=1, sin mirar) daba 40.631983,-4.002992 (Collado
+  Villalba, 28400) con Precision «Direccion», y eso usaban el orden sugerido y el fin de ruta. CartoCiudad (IGN, gratis, sin clave) da el
+  portal: 40.406293,-3.695782, CP 28012. Medido por Carlos con el GPS de 89 entregas reales: lo guardado (Nominatim) mediana 78 m, p75 808 m,
+  13 a más de 300 m; CartoCiudad con el mismo CP, 74 de 89, mediana 16 m, p75 37 m.
+- **Orden** (`ServicioGeocodificacion.BuscarDireccion`): 1) CartoCiudad (`GeocodificadorCartoCiudad`); 2) Nominatim con la calle, ahora con
+  `addressdetails=1&limit=5` (`GeocodificadorNominatim.LeerCandidatos`); 3) el centro del CP (Nominatim sin calle, como siempre, Precision
+  «CodigoPostal»); 4) «NoEncontrada». CartoCiudad no busca el centro del CP.
+- **LA regla** (`ReglaAceptacionGeocodificacion`, pura, la misma para los dos): misma provincia (dos cifras) y la MISMA calle siempre
+  (palabras sin tipo de vía, artículos ni números, una letra de diferencia en las de 5+; sin tratamientos si así coinciden: «Rubens» =
+  «PINTOR RUBENS», «San José» ≠ «San José de Calasanz», «C.C.» cuenta como palabra). Orden: mismo CP y portal exacto > mismo CP y otro portal
+  > mismo CP y la vía > otro CP del MISMO municipio con el portal exacto > (solo si la ficha no lleva número) otro CP del mismo municipio con
+  la calle. Mismo municipio (`MismoMunicipio`): igual sin tildes ni artículos, o uno es el otro sin su «DE …» final («LAS ROZAS» / «Las Rozas
+  de Madrid»), o la última parte cuando el otro no lleva «DE» («VILLALBA» / «Collado Villalba»); «MADRID» no es «Las Rozas de Madrid» ni
+  «Torrejón de Ardoz» es «Torrejón de la Calzada». Todo lo demás se rechaza: otra provincia (46035, 01002…), otro municipio, municipios,
+  topónimos y centros comerciales. Casos del CP de la ficha distinto del oficial dentro del mismo municipio (28110/28119 Algete,
+  28820/28822 Coslada, 28937/28938 Móstoles, 28980/28982 Parla, 28660/28668 Boadilla): se aceptan con el portal exacto.
+- **CartoCiudad**: por EL único acceso `Direcciones/ClienteCartoCiudad` (un HttpClient, las URL y el texto «calle número, población» sin
+  CP), el mismo que el alta (`FuenteCodigoPostalCartoCiudad`, que sigue con sus 3 s y su comportamiento). El reparto: 10 s por llamada,
+  `candidates?limit=10` y una pausa de 0,5 s entre llamadas para todo el proceso. Las vías vienen con lat/lng 0: se pide su ficha
+  (`find?id=&type=`, como mucho 2 por dirección) y se toma el vértice central de su geometría.
+- **Fuente** (sin columnas nuevas; Precision sigue siendo Direccion/CodigoPostal/NoEncontrada y el #881 la lee igual): «CartoCiudad»;
+  «NominatimDefinitiva» (CartoCiudad contestó y no tenía nada aceptable); «NominatimProvisional» (CartoCiudad no contestó en esa pasada);
+  «Nominatim» = las de ANTES de este cambio.
+- **Cortes**: si CartoCiudad no contesta (error o tiempo agotado), UNA línea en ELMAH «[Geocodificación 1699] …» por pasada, no se le vuelve
+  a llamar en esa pasada y se usa Nominatim (Fuente provisional); si Nominatim tampoco encuentra la calle, el centro del CP (provisional);
+  y si ni eso, NO se apunta nada (nunca «NoEncontrada» por un corte: la siguiente pasada la reintenta). Si Nominatim no responde, la pasada
+  para como antes.
+- **Revisión de las antiguas** (`ServicioGeocodificacion.Revisar`, al final del job nocturno `geocodificar-clientes-rutas-propias`, 3:40,
+  tope `MAXIMO_REVISION_POR_NOCHE` = 100, las más antiguas primero; eran 268, unas tres noches): las de Fuente «Nominatim» y
+  «NominatimProvisional» se vuelven a buscar por el mismo camino y se reescriben con «CartoCiudad» o «NominatimDefinitiva», que ya no se
+  revisan (así no hay bucle: cada una una vez, y las provisionales hasta que CartoCiudad conteste). Sin dejar nunca una dirección sin
+  coordenadas: si la búsqueda nueva no da la calle (la vieja era Nominatim sin regla, y la nueva búsqueda de Nominatim con la regla la
+  rechaza), queda el centro del CP; y si ni eso, las coordenadas de antes como aproximadas (Precision «CodigoPostal»). Si CartoCiudad no
+  contesta, la revisión para sin tocar nada (ni pregunta a Nominatim).
+- **La carga de la ruta no cambia de velocidad**: GET Envios y POST OrdenSugerido solo leen la caché (`ServicioGeocodificacion.Leer`) y, si
+  falta algo, encolan `GeocodificarParadas` (Hangfire, como mucho uno cada 2 min). Las búsquedas van siempre en jobs, con tiempos acotados
+  (CartoCiudad 10 s, Nominatim 15 s y su 1 petición/s). La geocodificación inversa de la firma (#770) no cambia.
+- Tests: `GeocodificacionCartoCiudadTests` (regla: Valdavia con Madrid/Collado Villalba/Alcobendas, homónimos de otra provincia, Algete
+  28110/28119, Las Rozas y Villalba, sin número, centro comercial, homónimos parciales; lectura de CartoCiudad y de Nominatim; orden de
+  buscadores; cortes; revisión con tope y sin bucle) y `OrdenSugeridoRepartoTests` (lo de siempre sin CartoCiudad).

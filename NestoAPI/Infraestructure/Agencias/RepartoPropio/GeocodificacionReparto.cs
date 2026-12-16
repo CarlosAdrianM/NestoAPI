@@ -139,7 +139,9 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                 (@"\sC\s*/\s*", " Calle "), (@"\sCL\.?\s", " Calle "), (@"\sCALLE\s", " Calle "),
                 (@"\sAVDA?\.?\s*", " Avenida "), (@"\sAV\.\s*", " Avenida "),
                 (@"\sP[ºª°]\.?\s*", " Paseo "), (@"\sPZA?\.?\s*", " Plaza "), (@"\sCTRA\.?\s*", " Carretera "),
-                (@"\sRDA\.?\s*", " Ronda "), (@"\sTRAV?\.?\s", " Travesía "), (@"\sGTA\.?\s*", " Glorieta ")
+                (@"\sRDA\.?\s*", " Ronda "), (@"\sTRAV?\.?\s", " Travesía "), (@"\sGTA\.?\s*", " Glorieta "),
+                // Incidencia 1699, con direcciones reales: «Plz. DE LA IGLESIA», «CARR. DE LA BASE» y «AMERICO CASTRO Nº 16».
+                (@"\sPLZA?\.?\s", " Plaza "), (@"\sCARR\.?\s", " Carretera "), (@"\sN[º°ª]\.?\s*(?=\d)", " ")
             };
             foreach (var (patron, texto) in abreviaturas)
             {
@@ -164,6 +166,20 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         public const string PRECISION_CODIGO_POSTAL = "CodigoPostal";
         public const string PRECISION_NO_ENCONTRADA = "NoEncontrada";
 
+        /// <summary>
+        /// Incidencia 1699: qué buscador la dio (columna Fuente, varchar(20); sin columnas nuevas).
+        /// <list type="bullet">
+        /// <item>«CartoCiudad»: la encontró CartoCiudad.</item>
+        /// <item>«Nominatim»: la puso el código de ANTES de CartoCiudad (Nominatim sin la regla de aceptación). Se vuelve a buscar,
+        /// una vez, en el job de la noche (<see cref="ServicioGeocodificacion.Revisar"/>).</item>
+        /// <item>«NominatimDefinitiva»: CartoCiudad contestó y no tenía nada aceptable; Nominatim sí (o el centro del CP). No se vuelve
+        /// a buscar: así no entra en bucle.</item>
+        /// <item>«NominatimProvisional»: CartoCiudad no contestó en esa pasada; se usó Nominatim y se vuelve a buscar en la noche.</item>
+        /// </list>
+        /// </summary>
+        public const string SUFIJO_DEFINITIVA = "Definitiva";
+        public const string SUFIJO_PROVISIONAL = "Provisional";
+
         public decimal Latitud { get; set; }
         public decimal Longitud { get; set; }
     }
@@ -177,6 +193,10 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
     }
 
     /// <summary>
+    /// Incidencia 1699: el segundo buscador (CartoCiudad es el primero) y el del centro del CP. Con calle pide hasta 5 resultados con
+    /// addressdetails=1 (CP, municipio, calle y número de cada uno) y los juzga <see cref="ReglaAceptacionGeocodificacion"/>: antes
+    /// tomaba el primero sin mirar, y «Marqués de la Valdavia 3, 28012 Madrid» acababa en Collado Villalba. Sin calle, el centro del
+    /// CP como siempre (el primero).
     /// NestoAPI#767: Nominatim de OpenStreetMap (gratis, sin clave). Cumple su política de uso
     /// (https://operations.osmfoundation.org/policies/nominatim/): User-Agent propio con contacto, como mucho 1 petición por
     /// segundo para TODO el proceso (un candado estático y una espera mínima entre peticiones) y nunca en la petición de la PDA:
@@ -193,7 +213,10 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         private static readonly SemaphoreSlim candado = new SemaphoreSlim(1, 1);
         private static DateTime ultimaPeticion = DateTime.MinValue;
 
-        public string Fuente => "Nominatim";
+        public const string FUENTE = "Nominatim";
+        internal const int LIMITE_CON_CALLE = 5;
+
+        public string Fuente => FUENTE;
 
         private static HttpClient CrearCliente()
         {
@@ -220,12 +243,64 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             }
             partes.Add("countrycodes=es");
             partes.Add("format=jsonv2");
-            partes.Add("limit=1");
+            if (string.IsNullOrWhiteSpace(calle))
+            {
+                partes.Add("limit=1");
+            }
+            else
+            {
+                partes.Add("addressdetails=1");
+                partes.Add("limit=" + LIMITE_CON_CALLE.ToString(CultureInfo.InvariantCulture));
+            }
             return URL + "?" + string.Join("&", partes);
         }
 
         public async Task<ResultadoGeocodificacion> Buscar(string calle, string codigoPostal, string poblacion)
-            => Leer(await PedirConTurno(Url(calle, codigoPostal, poblacion), CancellationToken.None).ConfigureAwait(false));
+        {
+            string json = await PedirConTurno(Url(calle, codigoPostal, poblacion), CancellationToken.None).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(calle))
+            {
+                return Leer(json);
+            }
+            CandidatoGeocodificacion elegido = ReglaAceptacionGeocodificacion.Elegir(
+                DireccionBuscada.DesdeCalleParaBuscar(calle, codigoPostal, poblacion), LeerCandidatos(json));
+            return elegido == null ? null
+                : new ResultadoGeocodificacion { Latitud = Math.Round(elegido.Latitud.Value, 6), Longitud = Math.Round(elegido.Longitud.Value, 6) };
+        }
+
+        /// <summary>Incidencia 1699: los resultados de /search con addressdetails=1, en la forma común que juzga la regla.</summary>
+        internal static List<CandidatoGeocodificacion> LeerCandidatos(string json)
+        {
+            var lista = new List<CandidatoGeocodificacion>();
+            JArray resultados = JArray.Parse(string.IsNullOrWhiteSpace(json) ? "[]" : json);
+            foreach (JToken r in resultados)
+            {
+                JToken direccion = r["address"];
+                string numero = (string)direccion?["house_number"];
+                string calle = (string)direccion?["road"] ?? (string)direccion?["pedestrian"] ?? (string)direccion?["footway"];
+                Match digitos = Regex.Match(numero ?? string.Empty, @"^\s*(\d{1,5})");
+                var candidato = new CandidatoGeocodificacion
+                {
+                    Latitud = decimal.TryParse((string)r["lat"], NumberStyles.Float, CultureInfo.InvariantCulture, out decimal lat) ? lat : (decimal?)null,
+                    Longitud = decimal.TryParse((string)r["lon"], NumberStyles.Float, CultureInfo.InvariantCulture, out decimal lon) ? lon : (decimal?)null,
+                    CodigoPostal = ((string)direccion?["postcode"])?.Trim(),
+                    Calle = calle,
+                    Tipo = string.IsNullOrWhiteSpace(calle) ? TipoCandidatoGeocodificacion.Otro
+                        : !string.IsNullOrWhiteSpace(numero) ? TipoCandidatoGeocodificacion.Portal : TipoCandidatoGeocodificacion.Via,
+                    Numero = digitos.Success ? int.Parse(digitos.Groups[1].Value, CultureInfo.InvariantCulture) : (int?)null
+                };
+                foreach (string clave in new[] { "city", "town", "village", "municipality" })
+                {
+                    string nombre = (string)direccion?[clave];
+                    if (!string.IsNullOrWhiteSpace(nombre))
+                    {
+                        candidato.Municipios.Add(nombre.Trim());
+                    }
+                }
+                lista.Add(candidato);
+            }
+            return lista;
+        }
 
         /// <summary>
         /// Un GET a Nominatim respetando su política para TODO el proceso (el mismo candado y la misma espera mínima para la
@@ -298,6 +373,8 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         Task<List<CoordenadasEnCache>> Leer(IReadOnlyCollection<string> claves);
         /// <summary>Upsert por Clave.</summary>
         Task Guardar(CoordenadasEnCache fila);
+        /// <summary>Incidencia 1699: como mucho <paramref name="maximo"/> filas con alguna de esas fuentes, las más antiguas primero.</summary>
+        Task<List<CoordenadasEnCache>> LeerPorFuente(IReadOnlyCollection<string> fuentes, int maximo);
     }
 
     /// <summary>NestoAPI#767: DireccionesCoordenadas, fuera del EDMX (SQL a mano), como las demás tablas del reparto propio.</summary>
@@ -351,6 +428,26 @@ IF @@ROWCOUNT = 0
                 new SqlParameter("@Fuente", SqlDbType.VarChar, 20) { Value = fila.Fuente ?? string.Empty });
         }
 
+        public Task<List<CoordenadasEnCache>> LeerPorFuente(IReadOnlyCollection<string> fuentes, int maximo)
+        {
+            List<string> lista = (fuentes ?? new string[0]).Where(f => !string.IsNullOrWhiteSpace(f)).Distinct().ToList();
+            if (lista.Count == 0 || maximo <= 0)
+            {
+                return Task.FromResult(new List<CoordenadasEnCache>());
+            }
+            var parametros = new List<object> { new SqlParameter("@Maximo", SqlDbType.Int) { Value = maximo } };
+            var nombres = new List<string>();
+            for (int i = 0; i < lista.Count; i++)
+            {
+                nombres.Add("@F" + i);
+                parametros.Add(new SqlParameter("@F" + i, SqlDbType.VarChar, 20) { Value = lista[i] });
+            }
+            // La tabla es pequeña (cientos de filas): sin índice por Fuente.
+            return db.Database.SqlQuery<CoordenadasEnCache>(
+                $"SELECT TOP (@Maximo) RTRIM(Clave) AS Clave, Direccion, CodigoPostal, Poblacion, Latitud, Longitud, RTRIM(Precision) AS Precision, RTRIM(Fuente) AS Fuente, Fecha " +
+                $"FROM dbo.{TABLA} WITH (NOLOCK) WHERE Fuente IN ({string.Join(", ", nombres)}) ORDER BY Fecha, Clave", parametros.ToArray()).ToListAsync();
+        }
+
         private static SqlParameter Texto(string nombre, string valor, int largo)
             => new SqlParameter(nombre, SqlDbType.NVarChar, largo) { Value = valor == null ? (object)DBNull.Value : (valor.Length > largo ? valor.Substring(0, largo) : valor) };
 
@@ -370,7 +467,11 @@ IF @@ROWCOUNT = 0
         void PedirGeocodificacion();
     }
 
-    /// <summary>NestoAPI#767: leer y rellenar la caché DireccionesCoordenadas.</summary>
+    /// <summary>
+    /// NestoAPI#767: leer y rellenar la caché DireccionesCoordenadas. Incidencia 1699: con <c>primero</c> (CartoCiudad) se busca
+    /// primero ahí; si no da nada aceptable, con <c>geocodificador</c> (Nominatim, juzgado por la misma regla); y si tampoco, el centro
+    /// del CP (Nominatim, como siempre). Sin <c>primero</c>, lo de antes.
+    /// </summary>
     public class ServicioGeocodificacion : ICoordenadasParadas
     {
         /// <summary>Una «no encontrada» se vuelve a intentar pasado este tiempo (OSM mejora; la dirección puede corregirse con la misma clave no).</summary>
@@ -378,16 +479,23 @@ IF @@ROWCOUNT = 0
 
         private readonly IRepositorioCoordenadas repositorio;
         private readonly IGeocodificador geocodificador;
+        private readonly IGeocodificador primero;
         private readonly Action pedir;
         private readonly Func<DateTime> ahora;
 
-        public ServicioGeocodificacion(IRepositorioCoordenadas repositorio, IGeocodificador geocodificador = null, Action pedir = null, Func<DateTime> ahora = null)
+        public ServicioGeocodificacion(IRepositorioCoordenadas repositorio, IGeocodificador geocodificador = null, Action pedir = null, Func<DateTime> ahora = null,
+            IGeocodificador primero = null)
         {
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.geocodificador = geocodificador;
+            this.primero = primero;
             this.pedir = pedir;
             this.ahora = ahora ?? (() => DateTime.Now);
         }
+
+        /// <summary>Incidencia 1699: las fuentes que se vuelven a buscar (la de antes de CartoCiudad y la provisional).</summary>
+        internal IReadOnlyCollection<string> FuentesPorRevisar => geocodificador == null ? new string[0]
+            : new[] { geocodificador.Fuente, geocodificador.Fuente + ResultadoGeocodificacion.SUFIJO_PROVISIONAL };
 
         public async Task<Dictionary<string, CoordenadasGeo>> Leer(IReadOnlyCollection<DireccionParada> direcciones)
         {
@@ -426,9 +534,8 @@ IF @@ROWCOUNT = 0
 
         /// <summary>
         /// Geocodifica las que no están en la caché (o son «no encontrada» de hace más de un mes), como mucho
-        /// <paramref name="maximo"/> direcciones distintas. Primero con la calle; si no, solo CP y población; si tampoco, «no
-        /// encontrada» (la parada se queda donde esté). Si el servicio falla, para y no apunta nada de esa dirección (la próxima
-        /// pasada lo reintenta). Devuelve cuántas ha guardado.
+        /// <paramref name="maximo"/> direcciones distintas, por <see cref="BuscarDireccion"/>. Si Nominatim falla, para y no apunta
+        /// nada de esa dirección (la próxima pasada lo reintenta). Devuelve cuántas ha guardado.
         /// </summary>
         public async Task<int> Geocodificar(IEnumerable<DireccionParada> direcciones, int maximo)
         {
@@ -458,43 +565,157 @@ IF @@ROWCOUNT = 0
                 .Take(Math.Max(0, maximo))
                 .ToList();
 
+            var pasada = new EstadoPasada();
             int guardadas = 0;
             foreach (DireccionParada direccion in pendientes)
             {
-                ResultadoGeocodificacion encontrada;
-                string precision;
+                Hallazgo hallazgo;
                 try
                 {
-                    string calle = DireccionParada.CalleParaBuscar(direccion.Direccion);
-                    encontrada = calle == null ? null : await geocodificador.Buscar(calle, direccion.CodigoPostal, direccion.Poblacion).ConfigureAwait(false);
-                    precision = ResultadoGeocodificacion.PRECISION_DIRECCION;
-                    if (encontrada == null)
-                    {
-                        encontrada = await geocodificador.Buscar(null, direccion.CodigoPostal, direccion.Poblacion).ConfigureAwait(false);
-                        precision = encontrada == null ? ResultadoGeocodificacion.PRECISION_NO_ENCONTRADA : ResultadoGeocodificacion.PRECISION_CODIGO_POSTAL;
-                    }
+                    hallazgo = await BuscarDireccion(direccion, pasada, soloSiResponde: false).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
                     ElmahHelper.Log(new Exception($"[Reparto propio #767] {geocodificador.Fuente} no responde: se deja la geocodificación para la próxima pasada. {ex.Message}", ex));
                     break;
                 }
-                await repositorio.Guardar(new CoordenadasEnCache
+                if (hallazgo == null)
                 {
-                    Clave = direccion.Clave,
-                    Direccion = direccion.Direccion,
-                    CodigoPostal = direccion.CodigoPostal,
-                    Poblacion = direccion.Poblacion,
-                    Latitud = encontrada?.Latitud,
-                    Longitud = encontrada?.Longitud,
-                    Precision = precision,
-                    Fuente = geocodificador.Fuente,
-                    Fecha = ahora()
-                }).ConfigureAwait(false);
+                    continue; // CartoCiudad no contestó y Nominatim no tiene nada: nunca «no encontrada» por un corte.
+                }
+                await repositorio.Guardar(Fila(direccion.Clave, direccion.Direccion, direccion.CodigoPostal, direccion.Poblacion, hallazgo)).ConfigureAwait(false);
                 guardadas++;
             }
             return guardadas;
         }
+
+        /// <summary>
+        /// Incidencia 1699: vuelve a buscar, UNA vez cada una, las que puso Nominatim antes de CartoCiudad (Fuente «Nominatim») y las
+        /// provisionales (CartoCiudad no contestó), las más antiguas primero y como mucho <paramref name="maximo"/>. Sin CartoCiudad no
+        /// hace nada; si CartoCiudad deja de contestar, para (la fila se queda como estaba). Nunca deja una dirección sin coordenadas:
+        /// lo que dé la búsqueda nueva, si no el centro del CP; y si ni eso, las coordenadas de antes como aproximadas
+        /// (Precision «CodigoPostal»). Se reescribe con Fuente «CartoCiudad» o «NominatimDefinitiva», que ya no se revisan: no hay
+        /// bucle. Devuelve cuántas ha reescrito.
+        /// </summary>
+        public async Task<int> Revisar(int maximo)
+        {
+            if (primero == null || geocodificador == null || maximo <= 0 || !repositorio.ScriptAplicado())
+            {
+                return 0;
+            }
+            List<CoordenadasEnCache> filas = await repositorio.LeerPorFuente(FuentesPorRevisar.ToList(), maximo).ConfigureAwait(false)
+                ?? new List<CoordenadasEnCache>();
+            var pasada = new EstadoPasada();
+            int reescritas = 0;
+            foreach (CoordenadasEnCache fila in filas.Take(maximo))
+            {
+                var direccion = new DireccionParada(fila.Direccion, fila.CodigoPostal, fila.Poblacion);
+                Hallazgo hallazgo;
+                try
+                {
+                    hallazgo = await BuscarDireccion(direccion, pasada, soloSiResponde: true).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    ElmahHelper.Log(new Exception($"[Geocodificación 1699] {geocodificador.Fuente} no responde: la revisión sigue en la próxima pasada. {ex.Message}", ex));
+                    break;
+                }
+                if (hallazgo == null || pasada.PrimeroCaido)
+                {
+                    break; // CartoCiudad no contesta: la revisión espera a otra noche, sin tocar nada.
+                }
+                if (hallazgo.Encontrada == null && CoordenadasGeo.Validas(fila.Latitud, fila.Longitud))
+                {
+                    // Ni la calle ni el centro del CP: se quedan las de antes, pero como aproximadas.
+                    hallazgo = new Hallazgo(new ResultadoGeocodificacion { Latitud = fila.Latitud.Value, Longitud = fila.Longitud.Value },
+                        ResultadoGeocodificacion.PRECISION_CODIGO_POSTAL, hallazgo.Fuente);
+                }
+                await repositorio.Guardar(Fila(fila.Clave, fila.Direccion, fila.CodigoPostal, fila.Poblacion, hallazgo)).ConfigureAwait(false);
+                reescritas++;
+            }
+            return reescritas;
+        }
+
+        /// <summary>Lo encontrado (null = no encontrada), con qué precisión y de qué fuente.</summary>
+        private sealed class Hallazgo
+        {
+            public Hallazgo(ResultadoGeocodificacion encontrada, string precision, string fuente)
+            {
+                Encontrada = encontrada;
+                Precision = precision;
+                Fuente = fuente;
+            }
+
+            public ResultadoGeocodificacion Encontrada { get; }
+            public string Precision { get; }
+            public string Fuente { get; }
+        }
+
+        /// <summary>Lo que dura una pasada: si CartoCiudad ha dejado de contestar (se avisa a ELMAH una vez y no se le vuelve a llamar).</summary>
+        private sealed class EstadoPasada
+        {
+            public bool PrimeroCaido { get; set; }
+        }
+
+        /// <summary>
+        /// La búsqueda de una dirección: primero (CartoCiudad), si no Nominatim con la calle, si no el centro del CP (Nominatim), si no
+        /// «no encontrada». Null = no apuntar nada: CartoCiudad no contestó y Nominatim no encontró la calle (o, con
+        /// <paramref name="soloSiResponde"/>, CartoCiudad no contestó). Lanza si Nominatim no responde.
+        /// </summary>
+        private async Task<Hallazgo> BuscarDireccion(DireccionParada direccion, EstadoPasada pasada, bool soloSiResponde)
+        {
+            string calle = DireccionParada.CalleParaBuscar(direccion.Direccion);
+            if (calle != null && primero != null && !pasada.PrimeroCaido)
+            {
+                try
+                {
+                    ResultadoGeocodificacion deCartoCiudad = await primero.Buscar(calle, direccion.CodigoPostal, direccion.Poblacion).ConfigureAwait(false);
+                    if (deCartoCiudad != null)
+                    {
+                        return new Hallazgo(deCartoCiudad, ResultadoGeocodificacion.PRECISION_DIRECCION, primero.Fuente);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    pasada.PrimeroCaido = true;
+                    ElmahHelper.Log(new Exception($"[Geocodificación 1699] {primero.Fuente} no responde: en esta pasada se usa {geocodificador.Fuente} " +
+                        $"y lo que dé se vuelve a buscar de noche. {ex.Message}", ex));
+                }
+            }
+            if (soloSiResponde && pasada.PrimeroCaido)
+            {
+                return null;
+            }
+            bool provisional = calle != null && primero != null && pasada.PrimeroCaido;
+            string fuente = primero == null ? geocodificador.Fuente
+                : geocodificador.Fuente + (provisional ? ResultadoGeocodificacion.SUFIJO_PROVISIONAL : ResultadoGeocodificacion.SUFIJO_DEFINITIVA);
+            ResultadoGeocodificacion encontrada = calle == null ? null
+                : await geocodificador.Buscar(calle, direccion.CodigoPostal, direccion.Poblacion).ConfigureAwait(false);
+            if (encontrada != null)
+            {
+                return new Hallazgo(encontrada, ResultadoGeocodificacion.PRECISION_DIRECCION, fuente);
+            }
+            encontrada = await geocodificador.Buscar(null, direccion.CodigoPostal, direccion.Poblacion).ConfigureAwait(false);
+            if (encontrada != null)
+            {
+                return new Hallazgo(encontrada, ResultadoGeocodificacion.PRECISION_CODIGO_POSTAL, fuente);
+            }
+            return provisional ? null : new Hallazgo(null, ResultadoGeocodificacion.PRECISION_NO_ENCONTRADA, fuente);
+        }
+
+        private CoordenadasEnCache Fila(string clave, string direccion, string codigoPostal, string poblacion, Hallazgo hallazgo)
+            => new CoordenadasEnCache
+            {
+                Clave = clave,
+                Direccion = direccion,
+                CodigoPostal = codigoPostal,
+                Poblacion = poblacion,
+                Latitud = hallazgo.Encontrada?.Latitud,
+                Longitud = hallazgo.Encontrada?.Longitud,
+                Precision = hallazgo.Precision,
+                Fuente = hallazgo.Fuente,
+                Fecha = ahora()
+            };
 
         private static IEnumerable<List<string>> Lotes(List<string> claves, int tamano)
         {

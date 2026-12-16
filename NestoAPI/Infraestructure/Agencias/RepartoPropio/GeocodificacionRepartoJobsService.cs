@@ -15,12 +15,17 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
     /// <see cref="INTERVALO_MINIMO_ENCOLAR"/>), que busca las paradas en reparto a 1 petición/s. De noche,
     /// <see cref="GeocodificarClientesRutasPropias"/> adelanta las direcciones de los clientes activos de las rutas propias
     /// (parámetro RutasRepartoPropio), con tope para no hacer «bulk geocoding» (política de Nominatim).
+    /// Incidencia 1699: primero CartoCiudad (<see cref="GeocodificadorCartoCiudad"/>), luego Nominatim y luego el centro del CP; y de
+    /// noche, al final, <see cref="ServicioGeocodificacion.Revisar"/> vuelve a buscar las que puso Nominatim antes (tope por noche).
+    /// Todo esto va en jobs: la carga de la ruta (GET Envios, POST OrdenSugerido) solo lee la caché y nunca espera a un buscador.
     /// </summary>
     public static class GeocodificacionRepartoJobsService
     {
         public const string JOB_NOCTURNO = "geocodificar-clientes-rutas-propias";
         internal const int MAXIMO_PARADAS_POR_PASADA = 100;
         internal const int MAXIMO_CLIENTES_POR_NOCHE = 300;
+        /// <summary>Incidencia 1699: las de antes de CartoCiudad que se vuelven a buscar cada noche (eran 268: unas tres noches).</summary>
+        internal const int MAXIMO_REVISION_POR_NOCHE = 100;
         internal static readonly TimeSpan INTERVALO_MINIMO_ENCOLAR = TimeSpan.FromMinutes(2);
 
         private static readonly object candado = new object();
@@ -56,7 +61,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             {
                 db.Configuration.LazyLoadingEnabled = false;
                 db.Configuration.ProxyCreationEnabled = false;
-                var servicio = new ServicioGeocodificacion(new RepositorioCoordenadas(db), new GeocodificadorNominatim());
+                var servicio = Servicio(db);
                 DateTime hoy = DateTime.Today;
                 List<EnviosAgencia> envios = await new RepositorioRepartoPropio(db)
                     .LeerEnviosEnReparto(hoy.AddDays(-ServicioRepartoPropio.DIAS_ATRAS_LISTA), hoy.AddDays(2)).ConfigureAwait(false);
@@ -77,7 +82,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             {
                 db.Configuration.LazyLoadingEnabled = false;
                 db.Configuration.ProxyCreationEnabled = false;
-                var servicio = new ServicioGeocodificacion(new RepositorioCoordenadas(db), new GeocodificadorNominatim());
+                var servicio = Servicio(db);
                 DateTime hoy = DateTime.Today;
                 List<EnviosAgencia> envios = await new RepositorioRepartoPropio(db)
                     .LeerEnviosEnReparto(hoy.AddDays(-ServicioRepartoPropio.DIAS_ATRAS_LISTA), hoy.AddDays(2)).ConfigureAwait(false);
@@ -91,7 +96,13 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                     .ToListAsync().ConfigureAwait(false);
                 _ = await servicio.Geocodificar(clientes.Select(c => new DireccionParada(c.Dirección, c.CodPostal, c.Población)), MAXIMO_CLIENTES_POR_NOCHE)
                     .ConfigureAwait(false);
+                // Incidencia 1699: lo último, para que lo nuevo no espere.
+                _ = await servicio.Revisar(MAXIMO_REVISION_POR_NOCHE).ConfigureAwait(false);
             }
         }
+
+        /// <summary>Incidencia 1699: CartoCiudad primero; Nominatim detrás y para el centro del CP.</summary>
+        private static ServicioGeocodificacion Servicio(NVEntities db)
+            => new ServicioGeocodificacion(new RepositorioCoordenadas(db), new GeocodificadorNominatim(), primero: new GeocodificadorCartoCiudad());
     }
 }
