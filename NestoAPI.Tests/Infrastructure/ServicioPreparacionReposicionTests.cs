@@ -381,6 +381,73 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual("De Alcobendas a ALG", enPreparacion.Titulo);
         }
 
+        // ---------------------------------------------------------------- Sugerencia 1698: por casa desde una tienda
+
+        private void FichasDeTresCasas()
+        {
+            // Lo que pasaba: por subgrupo (ACE, CRE…) las casas salían mezcladas
+            repositorio.Familias["100"] = "Eva Visnú"; repositorio.SubGrupos["100"] = "CRE";
+            repositorio.Familias["200"] = "Anubis"; repositorio.SubGrupos["200"] = "ACE";
+            repositorio.Familias["300"] = "eva visnu"; repositorio.SubGrupos["300"] = "ACE";
+            repositorio.SubGrupos["400"] = "AAA"; // sin familia
+            repositorio.Familias["500"] = "Anubis"; repositorio.SubGrupos["500"] = "CRE";
+        }
+
+        [TestMethod]
+        public async Task LeerEnPreparacion_DesdeUnaTienda_VaPorCasaYDentroPorSubgrupoYProducto_SinFamiliaAlFinal()
+        {
+            FichasDeTresCasas();
+            _ = await Servicio().Crear(Peticion(("100", 1), ("200", 1), ("300", 1), ("400", 1), ("500", 1)), Paloma);
+
+            ReposicionEnPreparacionDTO enPreparacion = await Servicio().LeerEnPreparacion("1", "ALC");
+
+            CollectionAssert.AreEqual(new[] { "200", "500", "300", "100", "400" }, enPreparacion.Lineas.Select(l => l.Producto).ToList(),
+                "Anubis (ACE, CRE), Eva Visnú sin mirar tildes ni mayúsculas (ACE, CRE) y la que no tiene familia al final");
+        }
+
+        [TestMethod]
+        public async Task Crear_DesdeUnaTienda_DevuelveLasLineasYaPorCasa()
+        {
+            FichasDeTresCasas();
+
+            ReposicionEnPreparacionDTO creada = await Servicio().Crear(Peticion(("100", 1), ("200", 1), ("300", 1), ("400", 1), ("500", 1)), Paloma);
+
+            CollectionAssert.AreEqual(new[] { "200", "500", "300", "100", "400" }, creada.Lineas.Select(l => l.Producto).ToList());
+        }
+
+        [TestMethod]
+        public async Task CambiarCantidad_DesdeUnaTienda_DevuelveLasLineasPorCasa()
+        {
+            FichasDeTresCasas();
+            ReposicionEnPreparacionDTO creada = await Servicio().Crear(Peticion(("100", 3), ("200", 1), ("300", 1), ("400", 1), ("500", 1)), Paloma);
+            int linea100 = creada.Lineas.Single(l => l.Producto == "100").NumeroOrden;
+
+            ReposicionEnPreparacionDTO cambiada = await Servicio().CambiarCantidad("1", "ALC", linea100, 1, Paloma);
+
+            CollectionAssert.AreEqual(new[] { "200", "500", "300", "100", "400" }, cambiada.Lineas.Select(l => l.Producto).ToList());
+        }
+
+        [TestMethod]
+        public async Task Crear_DesdeAlgete_NoOrdenaPorCasa_ElOrdenEsElDeLaLectura()
+        {
+            FichasDeTresCasas();
+
+            ReposicionEnPreparacionDTO creada = await Servicio().Crear(PeticionAlgete(("100", 1), ("200", 1), ("300", 1), ("400", 1), ("500", 1)), Andre);
+
+            CollectionAssert.AreEqual(new[] { "100", "200", "300", "400", "500" }, creada.Lineas.Select(l => l.Producto).ToList(),
+                "Desde Algete manda el hueco: ni la reserva ni lo que se devuelve cambian de orden");
+        }
+
+        [TestMethod]
+        public void Sql_LineasEnPreparacion_TraeElNombreDeLaFamiliaYNoCambiaElOrderBy()
+        {
+            string sql = RepositorioPreparacionReposicionSql.SQL_LINEAS_EN_PREPARACION;
+            StringAssert.Contains(sql, "RTRIM(f.[Descripción]) AS Familia");
+            StringAssert.Contains(sql, "LEFT JOIN Familias f ON f.Empresa = pr.Empresa AND f.[Número] = pr.Familia");
+            Assert.IsTrue(sql.TrimEnd().EndsWith("ORDER BY pr.SubGrupo, p.[Número]", StringComparison.Ordinal),
+                "Algete reserva y cierra en el orden de la lectura: el ORDER BY no se toca");
+        }
+
         [TestMethod]
         public async Task Crear_DesdeAlgete_SiFallaLaReserva_NoQuedaNadaNiSeGastaNumero()
         {
@@ -2285,6 +2352,9 @@ namespace NestoAPI.Tests.Infrastructure
             public readonly List<string> ProductosInexistentes = new List<string>();
             /// <summary>Sugerencia 581: el stock en el origen de lo que se inserta (lo que devuelve LeerLineasEnPreparacion). Sin él, 0.</summary>
             public readonly Dictionary<string, int> Stocks = new Dictionary<string, int>();
+            /// <summary>Sugerencia 1698: la familia (nombre visible) y el subgrupo de lo que se inserta. Sin ellos, null.</summary>
+            public readonly Dictionary<string, string> Familias = new Dictionary<string, string>();
+            public readonly Dictionary<string, string> SubGrupos = new Dictionary<string, string>();
             public int UltimoTraspaso = 80000;
             public int LineasDeOtroAlmacen;
             public Exception ErrorAlContabilizar;
@@ -2380,7 +2450,9 @@ namespace NestoAPI.Tests.Infrastructure
                 {
                     NumeroOrden = siguienteOrden++, Producto = producto, Nombre = "Producto " + producto, Cantidad = cantidad,
                     Almacen = destino, Fecha = fecha, Usuario = usuario,
-                    StockOrigen = Stocks.TryGetValue(producto, out int stock) ? stock : 0
+                    StockOrigen = Stocks.TryGetValue(producto, out int stock) ? stock : 0,
+                    Familia = Familias.TryGetValue(producto, out string familia) ? familia : null,
+                    SubGrupo = SubGrupos.TryGetValue(producto, out string subgrupo) ? subgrupo : null
                 };
                 Lineas.Add(fila);
                 Estado(fila).Diario = diario;

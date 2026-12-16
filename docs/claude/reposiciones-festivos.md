@@ -3,6 +3,21 @@
 Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.md`). Diferencias de reposición, excepciones del calendario, festivos y días sin reparto.
 Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
 
+### La reposición que sale de una tienda, por casa (sugerencia 1698, 16/12/26)
+
+Paloma: en «De Alcobendas a Algete» (Ariadna, Enviar reposición) las líneas salían por subgrupo y producto y las casas se mezclaban. Desde
+16/12/26 (SÍ de Carlos), **solo cuando el origen no tiene control de ubicaciones** (una tienda), `ServicioPreparacionReposicion.LeerEnPreparacion`
+ordena con `ReglaOrdenLineasReposicion.Ordenar` (pura, con tests): por el nombre visible de la familia (`Familias.Descripción`, el mismo que
+pinta Ariadna vía `FichasProductoAlmacen`), sin distinguir mayúsculas ni tildes (es-ES, `IgnoreCase | IgnoreNonSpace`), las que no tienen
+familia (o la tienen en blanco) al final; dentro de cada casa, por subgrupo (vacío primero) y producto, como el ORDER BY de antes.
+- `SQL_LINEAS_EN_PREPARACION` trae `Familia` con un LEFT JOIN a `Familias`; su **ORDER BY no cambia** (`pr.SubGrupo, p.[Número]`): Algete
+  (con ubicaciones) reserva huecos y cierra en ese orden y lo que devuelve `Crear` desde Algete sale tal cual. El WHERE sigue siendo el de
+  `SQL_BORRAR_EN_PREPARACION` (test).
+- Pasan por ahí el GET `EnPreparacion`, lo que devuelve `Crear` desde una tienda y `CambiarCantidad`. Terminar, Descartar y el job leen las
+  filas sin reordenar (no les importa el orden).
+- Nada dependía del orden: Ariadna pinta las líneas en el orden en que llegan y su borrador usa `{origen}-{Nº Orden mínimo}` (no depende del
+  orden); Nesto busca cada línea por su Nº Orden; el listado (`ListadoReposicion`) tiene su propia consulta y no se toca.
+
 ### Lo leído en curso de una recepción: leer no exige permiso de recibir (11/12/26)
 
 `GET api/Almacen/Recepciones/{tipo}/{documento}/Lecturas` (Ariadna#51 corte 2; `RecepcionesController.GetLecturas`,

@@ -1060,6 +1060,7 @@
     <Compile Include="Infrastructure\Reposiciones\RecordatorioDiferenciasReposicionTests.cs" />
     <Compile Include="Infrastructure\Reposiciones\ExcesoReposicionTests.cs" />
     <Compile Include="Infrastructure\Reposiciones\DescartarReposicionTests.cs" />
+    <Compile Include="Infrastructure\Reposiciones\ReglaOrdenLineasReposicionTests.cs" />
     <Compile Include="Infrastructure\Reposiciones\DesacuerdoDiferenciasReposicionTests.cs" />
     <Compile Include="Infrastructure\Reposiciones\CodigosBarrasReposicionesTests.cs" />
     <Compile Include="Infrastructure\Reposiciones\FotosReposicionesTests.cs" />
