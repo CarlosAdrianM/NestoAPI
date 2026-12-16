@@ -165,17 +165,19 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         [TestMethod]
         public void DosPedidosCandidatos_Dudosa()
         {
-            PropuestaFacturaCorreo p = ReglaFacturaCorreo.DecidirAdjunto(Correo(), Pdf(TextoFactura()), Datos(Pendiente(900002, 121.01m), Pendiente(900001, 121.00m)));
+            // Ninguno de los dos es el «Su pedido 900001» que cita el texto (el citado desempataría: FacturasCorreoSombraFacturasRealesTests)
+            PropuestaFacturaCorreo p = ReglaFacturaCorreo.DecidirAdjunto(Correo(), Pdf(TextoFactura()), Datos(Pendiente(900012, 121.01m), Pendiente(900011, 121.00m)));
 
             Assert.AreEqual(CertezaFacturaCorreo.Dudosa, p.Certeza);
             Assert.IsNull(p.PedidoCompra);
-            CollectionAssert.AreEqual(new[] { 900001, 900002 }, p.Candidatos);
+            CollectionAssert.AreEqual(new[] { 900011, 900012 }, p.Candidatos);
         }
 
         [TestMethod]
         public void NingunPedidoCuadra_ProbableSinDestino()
         {
-            PropuestaFacturaCorreo p = ReglaFacturaCorreo.DecidirAdjunto(Correo(), Pdf(TextoFactura()), Datos(Pendiente(900001, 80m)));
+            // Un pedido que el texto no cita (el citado que no cuadra se propone: FacturasCorreoSombraFacturasRealesTests)
+            PropuestaFacturaCorreo p = ReglaFacturaCorreo.DecidirAdjunto(Correo(), Pdf(TextoFactura()), Datos(Pendiente(900011, 80m)));
 
             Assert.AreEqual(CertezaFacturaCorreo.Probable, p.Certeza);
             Assert.IsNull(p.PedidoCompra);

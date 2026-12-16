@@ -100,19 +100,32 @@ WHERE p.Empresa IN (@empresa, @espejo) AND ({0})";
 
         internal const string NIF_NORMALIZADO = "REPLACE(REPLACE(REPLACE(UPPER(p.[CIF/NIF]), '-', ''), ' ', ''), '.', '')";
 
+        /// <summary>
+        /// El correo del contacto sin saltos de línea, tabuladores ni espacios a los lados. La columna es char (rellena de espacios) y el
+        /// parámetro nvarchar: con LIKE los espacios del final SÍ cuentan, así que sin el RTRIM «%@dominio» nunca casaba; y hay contactos con
+        /// un salto de línea pegado, que ni el igual ni el RTRIM quitan.
+        /// </summary>
+        internal const string CORREO_NORMALIZADO =
+            "LTRIM(RTRIM(REPLACE(REPLACE(REPLACE(pc.[CorreoElectrónico], CHAR(13), ''), CHAR(10), ''), CHAR(9), '')))";
+
+        /// <summary>NºDocumentoProv sin los separadores - / . _ ni espacios (lo mismo que ReglaFacturaCorreo.ClaveNumero).</summary>
+        internal const string NUMERO_NORMALIZADO =
+            "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(RTRIM({0}.[NºDocumentoProv])), '-', ''), '/', ''), '.', ''), '_', ''), ' ', '')";
+
         internal const string SQL_CONTACTOS = @"
-SELECT RTRIM(pc.Empresa) AS Empresa, RTRIM(pc.[NºProveedor]) AS Proveedor, RTRIM(pc.[CorreoElectrónico]) AS Correo
+SELECT RTRIM(pc.Empresa) AS Empresa, RTRIM(pc.[NºProveedor]) AS Proveedor, " + CORREO_NORMALIZADO + @" AS Correo
 FROM dbo.PersonasContactoProveedor pc WITH (NOLOCK)
 WHERE pc.Empresa IN (@empresa, @espejo) AND pc.[CorreoElectrónico] LIKE '%@%' AND ({0})";
 
-        internal const string SQL_REGISTRADOS = @"
+        /// <summary>{0} = proveedores, {1} = claves del número sin separadores (ReglaFacturaCorreo.ClavesNumero): «F1/260765» casa con «F1-260765».</summary>
+        internal static readonly string SQL_REGISTRADOS = @"
 SELECT RTRIM(f.Empresa) AS Empresa, RTRIM(f.[NºProveedor]) AS Proveedor, RTRIM(f.[NºDocumentoProv]) AS NumeroDocumentoProv, RTRIM(f.[Número]) AS Factura, CAST(NULL AS int) AS Pedido
 FROM dbo.CabFacturaCmp f WITH (NOLOCK)
-WHERE f.Empresa IN (@empresa, @espejo) AND f.[NºProveedor] IN ({0}) AND RTRIM(f.[NºDocumentoProv]) IN ({1})
+WHERE f.Empresa IN (@empresa, @espejo) AND f.[NºProveedor] IN ({0}) AND " + string.Format(NUMERO_NORMALIZADO, "f") + @" IN ({1})
 UNION ALL
 SELECT RTRIM(c.Empresa), RTRIM(c.[NºProveedor]), RTRIM(c.[NºDocumentoProv]), CAST(NULL AS varchar(10)), c.[Número]
 FROM dbo.CabPedidoCmp c WITH (NOLOCK)
-WHERE c.Empresa IN (@empresa, @espejo) AND c.[NºProveedor] IN ({0}) AND RTRIM(c.[NºDocumentoProv]) IN ({1})";
+WHERE c.Empresa IN (@empresa, @espejo) AND c.[NºProveedor] IN ({0}) AND " + string.Format(NUMERO_NORMALIZADO, "c") + @" IN ({1})";
 
         /// <summary>Pedidos con líneas sin facturar (Estado -1, 1 o 2) de esos proveedores: total y base de esas líneas.</summary>
         internal const string SQL_PENDIENTES = @"
@@ -207,13 +220,13 @@ ELSE
                 var condicionesContacto = new List<string>();
                 if (direcciones.Count > 0)
                 {
-                    condicionesContacto.Add("pc.[CorreoElectrónico] IN (" + Lista("c", direcciones, parametros) + ")");
+                    condicionesContacto.Add(CORREO_NORMALIZADO + " IN (" + Lista("c", direcciones, parametros) + ")");
                 }
                 for (int i = 0; i < dominios.Count; i++)
                 {
                     parametros.Add(new SqlParameter("@d" + i, "%@" + dominios[i]));
                     parametros.Add(new SqlParameter("@w" + i, "%" + dominios[i] + "%"));
-                    condicionesContacto.Add($"pc.[CorreoElectrónico] LIKE @d{i}");
+                    condicionesContacto.Add($"{CORREO_NORMALIZADO} LIKE @d{i}");
                     condiciones.Add($"p.Web LIKE @w{i}");
                 }
                 if (condicionesContacto.Count > 0)
@@ -236,7 +249,7 @@ ELSE
                         string.Format(SQL_CONTACTOS, "pc.[NºProveedor] IN (" + listaProv + ")"), ConEmpresas(Copiar(pProv)).ToArray()).ToList();
                     datos.PedidosPendientes = db.Database.SqlQuery<PedidoPendienteFacturarCorreo>(
                         string.Format(SQL_PENDIENTES, listaProv), ConEmpresas(Copiar(pProv)).ToArray()).ToList();
-                    List<string> numeros = Limitar(peticion.Numeros.SelectMany(ReglaFacturaCorreo.VariantesNumero));
+                    List<string> numeros = Limitar(peticion.Numeros.SelectMany(ReglaFacturaCorreo.ClavesNumero));
                     if (numeros.Count > 0)
                     {
                         List<SqlParameter> pReg = Copiar(pProv);

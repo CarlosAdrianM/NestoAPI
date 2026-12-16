@@ -272,7 +272,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             };
             foreach (AdjuntoFacturaCorreo x in adjuntos.Where(x => x.EstadoPdf == EstadoPdfAdjunto.Leido))
             {
-                FacturaCorreoLeida leida = ReglaFacturaCorreo.Leer(x.TextoPdf);
+                // Con el asunto y el nombre del fichero: el número puede salir de ahí (confirmado en el PDF), igual que en la regla
+                FacturaCorreoLeida leida = ReglaFacturaCorreo.Leer(x.TextoPdf, correo.Asunto, x.Nombre);
                 peticion.Nifs.AddRange(leida.Nifs);
                 if (leida.NumeroFactura != null)
                 {

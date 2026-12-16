@@ -726,6 +726,49 @@ Factura, Proveedor + NumeroDocumentoProv, pedido o FacturaCmp) por `PreparadorCo
 
 Tests: `FacturasCorreoSombraTests`.
 
+### Siete facturas reales que no salían «Segura» (Carlos 16/12/26)
+
+Uniuso, Maystar, Cosmética Cabinas, Perfect Beauty, Santex, Anubis y PostQuam. Reglas generales (ninguna atada a un proveedor), todo
+sigue EN SOMBRA (no adjunta ni contabiliza; ningún interruptor cambia):
+
+- **Remitente por dominio que nunca casaba**: `PersonasContactoProveedor.CorreoElectrónico` es char (relleno de espacios) y el parámetro
+  nvarchar; con LIKE los espacios del final cuentan, así que `LIKE '%@dominio'` no casaba nunca. Y hay contactos con un salto de línea
+  pegado (el de Anubis), que ni el igual ni el RTRIM quitan. Ahora la consulta compara `CORREO_NORMALIZADO` (sin CR, LF ni tabuladores y
+  con LTRIM/RTRIM) en el igual, en el LIKE y en lo que devuelve; y en C# `ReglaFacturaCorreo.NormalizarCorreo` (sin espacios ni saltos, en
+  minúsculas) en los dos lados.
+- **El mismo dominio en dos fichas** (perfectbeauty.es en 689 Perfect Beauty y 72 Italorca): desempata el nombre del proveedor si sale en
+  el PDF o en el asunto (todas sus palabras de 3 letras o más, sin la forma social, y 5 letras como poco; `ProveedoresPorNombre`); si sale
+  uno solo, `PorQueProveedor` = «Dominio+Nombre» (o «Correo+Nombre»). Si no, ambigua como antes (Dudosa).
+- **Importes por columnas** (`BuscarTerna`), cuando las etiquetas no dan base + IVA = total: en UNA línea la base, el tipo (21, 10 o 4,
+  escrito aparte: el mismo «21,00» no vale de tipo y de cuota) y la cuota = base × tipo al céntimo; y en cualquier sitio el total = base +
+  cuota. Decimales con coma o con punto («327.55 21.00% 68.79»). Con varios tipos (uno por tipo), la suma de bases y cuotas tiene que estar
+  en el documento. Varias que cuadran: la de total mayor. Una etiqueta «total» que da OTRO importe manda (la terna sería casualidad), salvo
+  que dé la base de la terna («SUMA TOTAL 605,27» de Santex y Anubis). El 0 % nunca por columnas (con 0 cuadra todo).
+- **Número del asunto o del fichero** confirmado en el PDF: primero el que sigue a «Factura», «Factura venta», «Factura número»… del
+  asunto y del fichero; luego la etiqueta del PDF (que ya no acepta lo que empieza por una fecha: «11/12/2026Fecha»); luego cualquier otro
+  código del asunto o del fichero (no un 6 cifras suelto: suele ser nuestro pedido). Tiene que estar en el PDF con cualquier separador
+  («F1/260765» = «F1-260765», «FA151997» = «FA-151997») y se guarda en la forma del PDF; por la derecha puede ir pegado a una fecha
+  («2026/00775114/12/2026»). Nunca una fecha (también «11122026» con año de este siglo) ni un NIF. Mínimo 5 letras o cifras.
+- **Fecha**: la pegada al número (detrás, o delante en su línea), luego la de la etiqueta de siempre, luego la pegada delante de «Fecha»
+  («11/12/2026Fecha:»). En Santex gana la del número (04/12) a la del albarán citado (02/12).
+- **Factura que cita sus albaranes antes que su título** (Santex: «Albarán SC/162780 de fecha…» … «TOTAL FACTURA»): si todas las veces que
+  dice «albarán» es para citar uno (seguido de un código con cifras) y el documento tiene una señal fuerte de factura en cualquier parte
+  («TOTAL FACTURA», «Nº/Número/Fecha factura», «Factura de venta», una línea «FACTURA»), es factura. Un «ALBARÁN VALORADO» o «ALBARÁN DE
+  ENTREGA» sigue siendo albarán. El nombre del fichero «FAC_…», «FRA-…» también dice factura.
+- **NIF con guion** («B-61905519»): se lee también.
+- **Nuestro pedido citado** (6 cifras en el texto que son un pedido pendiente de ESE proveedor; los de otro no cuentan): si varios cuadran
+  por el total y uno está citado, ese (destino único). Citado que no cuadra (portes, parte servida): se propone en `PedidoCompra` con su
+  motivo, pero no es destino seguro (Probable). Varios citados: en `Candidatos`, diciendo si entre todos cuadran.
+- **Factura a cero** (la cesta de Navidad de PostQuam): dice «total» y todos sus importes son 0,00 → total 0,00 reconocido; con total 0 no
+  se busca pedido por el importe.
+- **Factura ya registrada con otros separadores**: `NºDocumentoProv` se compara sin - / . _ ni espacios (`NUMERO_NORMALIZADO` en SQL,
+  `ClaveNumero`/`ClavesNumero` en C#).
+
+Resultado con la situación de ese día: Segura Uniuso 26-109788 (registrada 89206), Maystar FAC-00126-03408 (89212) y Santex FA-151997
+(89205); Probable Cabinas NAC26-00527 (221170 no cuadra), Perfect Beauty 2026/007751 (221085 no cuadra: portes), Anubis F1-260765 (sin su
+NIF en el PDF; 221178 no cuadra) y PostQuam FVC26-060549 a 0,00. Tests: `FacturasCorreoSombraFacturasRealesTests` (una por factura, texto
+recortado, y las trampas).
+
 
 ## Crear solo el albarán de un pedido de compra que ya existe (Carlos 11/12/26; pedido 221022 de Santiago)
 
