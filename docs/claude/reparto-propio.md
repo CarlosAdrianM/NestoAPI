@@ -105,7 +105,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   furgoneta desde las 9:42. Que lo descargue o lo entregue primero.»): DarPorCerrado, Anular, DELETE y el PUT / ModificarDatos que cambie la agencia o
   pase a 2, 4 o 5 (`CambioQueFrena`). Sin el script de la furgoneta o si no se puede leer, se sigue (ELMAH). Lo del repartidor (Entregar, Incidencia,
   Descargar, Recoger) y los jobs no pasan por aquí. «Dar por cerrado» en la 14: SIEMPRE 409 `CIERRE_NO_PERMITIDO` (las recogidas «no recogidas» y
-  «anuladas» van por RecogidasParadaReparto y no cambian). Modificar (dirección) no cambia agencia ni estado: sin candado.
+  «anuladas» van por RecogidasParadaReparto y no cambian). **Desde el 16/12/26 (sugerencia 1701), solo con todos sus bultos en el almacén: ver
+  «Dar por cerrado un incidentado con todos sus bultos en el almacén».** Modificar (dirección) no cambia agencia ni estado: sin candado.
 - DELETE api/EnviosAgencias/{id} deja SIEMPRE rastro (Modificaciones, Tabla `EnvioAgenciaBorrado`: las columnas del envío y la historia que se borra con
   él, `RastroBorradoEnvio`) en la MISMA transacción, de cualquier agencia y estado. (El borrado de un reenvío que sobra, `AnularPorEntregaAsync`, y el de
   las etiquetas pendientes al borrar un pedido no pasan por aquí.)
@@ -115,6 +116,42 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   RepartoPropioController apunta en segundo plano (nunca rompe ni retrasa) todo 4xx de GetBulto, Cargar, Entregar, Incidencia, Recoger, Descargar y
   NoRecogida (`ReglaLecturasRechazadas`: código leído o EnvioId, Status, Codigo del 409, Mensaje 500, X-Dispositivo, X-Ariadna-Version). Sin la tabla, nada
   (ELMAH una vez). `GET api/RepartoPropio/LecturasRechazadas?dias=2&usuario=` (Almacén, Dirección, Informática; 500 como mucho; 503 sin el script).
+
+### Dar por cerrado un incidentado con todos sus bultos en el almacén (sugerencia 1701, 16/12/26)
+- Caso (Aida): en Agencias › Incidentados quedaban para siempre envíos de la 14 en Estado 3 ya resueltos (uno reenviado y cobrado con otro envío,
+  tres abonados), todos con sus RP «Descargado». `DarPorCerrado` daba SIEMPRE `CIERRE_NO_PERMITIDO`, `Anular` no admite incidentados (aunque el
+  mensaje mandaba anular) y «Dar por entregado» sería falso. Carlos: «Mientras no se nos despiste ningún bulto, y tengamos todos localizados y con
+  trazabilidad completa, no veo problema en permitir darlos por cerrado».
+- `POST api/EnviosAgencias/{id}/DarPorCerrado` {Motivo} en la 14 (mismo endpoint, mismos permisos que con las demás agencias: cualquier usuario
+  con token, NO el permiso de «Dar por entregado»). LA REGLA (pura) `ReglaCierreAManoRepartoPropio` (`CierreAManoRepartoPropio.cs`), en este orden:
+  400 de siempre sin motivo o si no está Incidentado (`CierreManualEnvio.Validar`, también vuelto a mirar bajo el bloqueo) · nota de RECOGIDA o de
+  COBRO → 409 `CIERRE_NO_PERMITIDO` con su mensaje (recogidas: «Recogidas no recogidas» / «Anular recogida» / se cierra al descargar la NR; cobro: lo
+  registra el repartidor) · algún bulto en una furgoneta → 409 `EN_FURGONETA` de siempre · algún RP{envío}-1..Bultos cuyo último movimiento NO es
+  «Descargado» (sin lecturas, «Entregado» suelto o una lectura que no sitúa) → 409 `BULTOS_SIN_LOCALIZAR` con cuáles (`Bultos` [{Codigo, Bulto,
+  Situacion EnAlmacen|EnFurgoneta|SinLecturas|Entregado|SinSituar, UltimoMovimiento, Repartidor, FechaHora, Texto}] en la raíz y en error.details) y
+  qué hacer: «léalo en Ariadna con Cargar furgoneta y después Descargar; si no aparece, no lo cierre: avise a Almacén» · algo pendiente en Devueltos
+  → 409 `DECISION_PENDIENTE` («Abonar» sin abono ni «no procede» en EnviosAgenciaAbonos, o «vuelve» sin decidir: cerrado dejaría de salir en Devueltos;
+  «Reenviar» no frena). Una carga en EnviosAgenciaCargaBultos POSTERIOR al último movimiento del bulto cuenta como furgoneta (la carga se apunta antes
+  que su «Cargado»).
+- No se puede leer la historia, el tipo de nota o las decisiones (o faltan las tablas de la furgoneta) → 409 `BULTOS_SIN_COMPROBAR` y NO se cierra
+  (ELMAH «[Reparto propio, sugerencia 1701]»): al revés que el candado de oficina, que sigue si no puede leer.
+- Sin carrera con la carga: `BloqueoEnvioRepartoPropio` (sp_getapplock `RepartoPropioEnvio:{envío}`, de la transacción). El cierre (UnidadDeTrabajo
+  «todo o nada» en `DatosCierreAManoRepartoSql`) toma el bloqueo, vuelve a leer el estado, lee y decide, y guarda en la misma transacción;
+  `RepositorioCargaFurgoneta.Registrar` toma el MISMO bloqueo y vuelve a leer el Estado antes de apuntar la carga (no 1/3 → `EnvioFueraDeRepartoException`
+  → 409 de usted, nada apuntado). Antes no había bloqueo compartido en las lecturas del reparto.
+- Trazabilidad: las filas de siempre (Estado, DetalleEstado con «Dado por cerrado a mano: motivo») + una línea Campo «Bultos» (ValorAnterior = nº de
+  bultos): «Reparto propio: dado por cerrado con sus 2 bultos de vuelta en el almacén. RP251500-1: descargado en el almacén por Miguel el 01/12/26 a
+  las 18:05; …». NO se anula el reenvío «sobrante» (en la 14 los bultos han vuelto: el reenvío hace falta).
+- Después: Cargar (también la carga obligatoria al entregar), Incidencia, Entregar y GET Bulto de un Estado 5 → 409 «El envío N ya no está en reparto:
+  se dio por cerrado en la oficina con sus bultos en el almacén. No lo cargue…» (`NoEstaEnReparto`).
+- Efecto de Estado 5 en la 14 (revisado el 16/12/26): reembolsos — nada lo contabiliza (solo Estado 2 y nunca la 14), GET Reembolsos no lista la 14
+  (nace con FechaPagoReembolso), el EFC sigue como deuda del cliente; arreglado `ServicioPedidosVenta.ReembolsosCobradosDelPedido` (contaba el 5 como
+  cobrado: el envío nuevo saldría sin reembolso) y `AplazamientoPedidoConPicking.YaLoTieneLaAgencia` (`EsRepartoPropioCerradoEnAlmacen`: la agencia no
+  tiene nada). KPI de reparto y pedido perfecto: el 5 es «con incidencia», sin prueba de entrega ni repartidor. Retrasados, paradas, orden de ruta y
+  Ariadna: solo 1/3. Seguimiento automático: la 14 no tiene; furgoneta-sin-descargar y bultos pendientes van por bultos (no hay en furgoneta).
+  Seguimiento público y Mis pedidos: «Envío cerrado».
+- Nesto (Agencias › Incidentados): «Dar por cerrado» activo también en la 14 con el aviso a la vista; los 409 (`EnvioRepartoPropioBloqueadoException`
+  con los códigos nuevos; una API vieja con CIERRE_NO_PERMITIDO se ve igual) tal cual. El botón trabaja con UNA fila (la seleccionada).
 
 ### Envíos internos entre sedes (sugerencia 1277, Alfredo, 20/11/26)
 - Lo que va de una sede a otra y NO es stock (café, folios, aparatos de demostración o de clientes): ni almacenes, ni ExtractoProducto, ni

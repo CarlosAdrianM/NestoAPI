@@ -33,6 +33,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Retencion
             && (Estado == Constantes.Agencias.ESTADO_EN_CURSO || Estado == Constantes.Agencias.ESTADO_TRAMITADO || Estado == Constantes.Agencias.ESTADO_INCIDENTADO);
 
         /// <summary>
+        /// Sugerencia 1701: un envío del reparto propio cerrado a mano solo se cierra con TODOS sus bultos de vuelta en el almacén: como un
+        /// devuelto, la agencia no tiene nada.
+        /// </summary>
+        public bool EsRepartoPropioCerradoEnAlmacen => Agencia == Constantes.Agencias.AGENCIA_REPARTO_PROPIO && Estado == Constantes.Agencias.ESTADO_CERRADO_A_MANO;
+
+        /// <summary>
         /// Incidencia 1328: los pickings que lleva el envío (EnviosAgenciaPickings). Null = SIN dato (envíos de antes del cambio o
         /// creados por un camino que no lo sabe). <see cref="Agencias.ReglasPickingsEnvio.SIN_MERCANCIA"/> (0) = no lleva nada del almacén.
         /// </summary>
@@ -116,7 +122,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Retencion
             HashSet<int> pickings = pickingsDeLasLineas == null ? null : new HashSet<int>(pickingsDeLasLineas.Where(p => p > 0));
             EnvioDelPedido tramitado = (envios ?? Enumerable.Empty<EnvioDelPedido>())
                 .Where(e => e != null && e.Estado >= Constantes.Agencias.ESTADO_TRAMITADO && e.Estado != Constantes.Agencias.ESTADO_DEVUELTO
-                    && !e.EsRepartoPropioPorEntregar && e.PuedeLlevar(pickings))
+                    && !e.EsRepartoPropioPorEntregar && !e.EsRepartoPropioCerradoEnAlmacen && e.PuedeLlevar(pickings))
                 .OrderByDescending(e => e.Numero).FirstOrDefault();
             envio = tramitado?.Numero ?? 0;
             return tramitado != null;

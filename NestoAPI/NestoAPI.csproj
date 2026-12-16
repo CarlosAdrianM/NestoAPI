@@ -1073,6 +1073,7 @@
     <Compile Include="Infraestructure\Agencias\RepartoPropio\CargaFurgoneta.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\CandadoFurgonetaEnvio.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\CierreSinParadaReparto.cs" />
+    <Compile Include="Infraestructure\Agencias\RepartoPropio\CierreAManoRepartoPropio.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\CargaObligatoriaReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\EnviosInternosReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\ServicioRepartoPropio.EnviosInternos.cs" />
