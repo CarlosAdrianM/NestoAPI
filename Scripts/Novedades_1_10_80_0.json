@@ -1,0 +1,92 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-16",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Ofertas de producto y de familia: «Para quién» y «En la web»",
+      "Descripcion": "En las ofertas de 6+1, 3+1, etc. puede elegir si valen solo para profesionales o también para público final, y si salen en la tienda online. Para marcar «En la web» hay que elegir antes «Para quién». Las ofertas que ya existen siguen valiendo para todos hasta que se cambien, y puede cambiar varias a la vez con «Para las seleccionadas».",
+      "Perfiles": [
+        "Compras"
+      ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedidos: aviso cuando lo que quedaba pendiente coge picking",
+      "Descripcion": "Cuando un pedido ya se entregó en parte y lo pendiente pasa a picking, se avisa al vendedor y a quien lo hizo, sin tener que marcar «Avisar con importe». Además, si el comentario de picking ya salió en una entrega anterior, la hoja del packing y Ariadna lo dicen para que se compruebe. Lo pidió Manuel.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas",
+        "Almacén"
+      ],
+      "SugerenciaId": 1696
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Agencias, Incidentados: «Dar por cerrado» también en nuestro reparto",
+      "Descripcion": "Se puede cerrar un envío de nuestro reparto cuando todos sus bultos constan descargados en el almacén; si falta alguno, se dice cuál. Además se cierra solo al apuntar su abono o al tramitar el envío que lo sustituye, y Almacén recibe un aviso si lleva dos días laborables sin decidir qué hacer. Lo pidió Aida.",
+      "Perfiles": [
+        "Almacén",
+        "Administración"
+      ],
+      "SugerenciaId": 1701
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Reposiciones que salen de una tienda: ordenadas por casa",
+      "Descripcion": "Al preparar una reposición desde Reina o Alcobendas, los productos salen agrupados por casa y, dentro de cada una, por subgrupo. Las que salen de Algete siguen igual. Lo pidió Paloma.",
+      "Perfiles": [
+        "Tiendas"
+      ],
+      "SugerenciaId": 1698
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Eventos: al anular una inscripción se puede anular también su enlace de pago",
+      "Descripcion": "Si la inscripción tiene un enlace de pago sin pagar, Nesto pregunta si quiere anularlo también, para que el cliente no pueda seguir pagándolo. Si el enlace incluye otros cursos, no se anula y se explica por qué.",
+      "Perfiles": [
+        "Vendedores",
+        "Tiendas",
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Correo diario de rapports: cobertura de cartera de cada vendedor",
+      "Descripcion": "Una columna nueva dice cuántos clientes de su cartera ha contactado cada vendedor en el último mes, por ejemplo «158 de 196 (81 %)», con su nota en color.",
+      "Perfiles": [
+        "Vendedores"
+      ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Tablero de calidad: un color para cada nota",
+      "Descripcion": "Mal en rojo, Regular en naranja, Bien en azul y Excelente en verde, igual en el tablero y en los correos. Lo que aún es provisional sigue en gris."
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Reparto: direcciones situadas en otro municipio",
+      "Descripcion": "El mapa de las paradas comprueba que la calle y el código postal coinciden antes de dar por buena una dirección. Las que ya estaban mal situadas se van revisando cada noche. Lo avisó Miguel.",
+      "Perfiles": [
+        "Almacén"
+      ],
+      "SugerenciaId": 1699
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Cuadre de banco: reconoce al proveedor aunque el banco escriba su nombre de otra forma",
+      "Descripcion": "El botón para contabilizar el pago ya se enciende cuando el banco cambia la Ñ o quita los puntos del nombre.",
+      "Perfiles": [
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Compras: correos de seguimiento de proveedores extranjeros",
+      "Descripcion": "Los avisos de agencia de proveedores «S.R.L.» o «S.P.A.» ya se asignan solos a su pedido de compra, y se entiende el aviso en inglés de DHL. Si DHL no da fecha de entrega, se calculan cuatro días laborables.",
+      "Perfiles": [
+        "Compras"
+      ]
+    }
+  ]
+}

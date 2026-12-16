@@ -1,0 +1,14 @@
+{
+  "Ambito": "Ariadna",
+  "Fecha": "2026-12-16",
+  "Novedades": [
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Packing: aviso si el comentario de picking ya salió en otra entrega",
+      "Descripcion": "Cuando un pedido sale en varias entregas, junto al comentario de picking se dice en qué fecha salió ya, para comprobar si lo que pide se envió entonces. Lo pidió Manuel.",
+      "Perfiles": [
+        "Almacén"
+      ]
+    }
+  ]
+}
