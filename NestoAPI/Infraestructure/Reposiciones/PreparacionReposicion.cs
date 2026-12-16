@@ -252,6 +252,8 @@ namespace NestoAPI.Infraestructure.Reposiciones
         public string CodigoBarras { get; set; }
         /// <summary>NestoAPI#797: Productos.SubGrupo (el código), para SinCodigoAdmitido.</summary>
         public string SubGrupo { get; set; }
+        /// <summary>Sugerencia 1698: Familias.Descripción (el nombre visible de la casa), para ordenar las de una tienda. Null sin familia.</summary>
+        public string Familia { get; set; }
         public int Cantidad { get; set; }
         public int StockOrigen { get; set; }
         /// <summary>PreExtrProducto.Almacén = el DESTINO (así lo graba Nesto viejo mientras se prepara).</summary>
@@ -350,15 +352,17 @@ SELECT COUNT(*) FROM Inventarios WHERE Empresa = @p0 AND [Almacén] = @p1 AND Es
 
         // Lo que Nesto viejo pinta en la rejilla (vstReposiciónAlmacenAbajo, diario de salida) más el stock del origen
         // (índice extractoproducto11: Empresa, Número, Almacén, Cantidad). Sin NºTraspaso: en cuanto lo tiene ya no está
-        // en preparación, está enviada.
+        // en preparación, está enviada. Sugerencia 1698: con el nombre de la familia (el de FichasProductoAlmacen); el ORDER BY
+        // sigue igual (Algete reserva y cierra en este orden) y la de una tienda se ordena por casa en ReglaOrdenLineasReposicion.
         internal const string SQL_LINEAS_EN_PREPARACION = @"
 SELECT p.[Nº Orden] AS NumeroOrden, RTRIM(p.[Número]) AS Producto, RTRIM(pr.Nombre) AS Nombre, RTRIM(pr.CodBarras) AS CodigoBarras,
-       RTRIM(pr.SubGrupo) AS SubGrupo,
+       RTRIM(pr.SubGrupo) AS SubGrupo, RTRIM(f.[Descripción]) AS Familia,
        CAST(p.Cantidad AS int) AS Cantidad, RTRIM(p.[Almacén]) AS Almacen, p.Fecha, RTRIM(p.Usuario) AS Usuario,
        CAST(ISNULL((SELECT SUM(e.Cantidad) FROM ExtractoProducto e
                     WHERE e.Empresa = p.Empresa AND e.[Número] = p.[Número] AND e.[Almacén] = @p2), 0) AS int) AS StockOrigen
 FROM PreExtrProducto p
      LEFT JOIN Productos pr ON pr.Empresa = p.Empresa AND pr.[Número] = p.[Número]
+     LEFT JOIN Familias f ON f.Empresa = pr.Empresa AND f.[Número] = pr.Familia
 WHERE p.Empresa = @p0 AND p.Diario = @p1 AND p.[Almacén] <> @p2 AND p.Estado >= 0 AND ISNULL(p.[NºTraspaso], 0) = 0
 ORDER BY pr.SubGrupo, p.[Número]";
 
@@ -2046,6 +2050,8 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
             {
                 return null;
             }
+            // Sugerencia 1698: desde una tienda, por casa; desde Algete, como llegan
+            filas = ReglaOrdenLineasReposicion.Ordenar(filas, almacen.ControlUbicaciones);
             ReposicionEnPreparacionDTO reposicion = await ConNombres(Dto(empresa, origen, almacen.DiarioSalidaRep, filas, null)).ConfigureAwait(false);
             // 02/12/26: lo que la API ve a medio preparar (las líneas bajadas a 0)
             EvaluacionDescarteReposicion evaluacion = ReglaDescartarReposicion.Evaluar(filas, 0, 0);

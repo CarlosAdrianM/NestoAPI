@@ -71,6 +71,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         public string Factura { get; set; }
         /// <summary>Número del pedido de compra (si viene de CabPedidoCmp).</summary>
         public int? Pedido { get; set; }
+        /// <summary>
+        /// 16/12/26: el total de la factura registrada (SUM(Importe) de ExtractoProveedor, TipoApunte 1, con su NºDocumento; un abono en
+        /// negativo). Null en los pedidos o si no hay apunte.
+        /// </summary>
+        public decimal? Total { get; set; }
     }
 
     /// <summary>Un pedido de compra con líneas sin facturar (Estado -1, 1 o 2): su total y su base.</summary>
@@ -116,6 +121,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         public decimal? TipoIva { get; set; }
         /// <summary>Factura a cero: dice «total» y todos sus importes son 0,00.</summary>
         public bool TotalCero { get; set; }
+        /// <summary>16/12/26: el título dice que es un abono o rectificativa (los importes van en negativo).</summary>
+        public bool TituloAbono { get; set; }
         /// <summary>Los números de 6 cifras del texto (pueden ser nuestros pedidos de compra; la regla solo usa los del proveedor).</summary>
         public List<int> NumerosSeisCifras { get; set; } = new List<int>();
     }
@@ -160,7 +167,21 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         public const string TIPO_PROFORMA = "Proforma";
         public const string TIPO_IMAGEN = "Imagen";
         public const string TIPO_XML = "Xml";
+        /// <summary>16/12/26: «Aviso de pago», la relación de facturas que vencen (Payments.PDF): no es una factura.</summary>
+        public const string TIPO_AVISO_PAGO = "AvisoPago";
         public const string TIPO_OTRO = "Otro";
+
+        /// <summary>
+        /// 16/12/26: cifras significativas que tiene que tener un número para que, solo por estar ya registrado, la factura sea Segura
+        /// (sin ceros a la izquierda: «000411» tiene 3).
+        /// </summary>
+        public const int CIFRAS_NUMERO_REGISTRADO = 4;
+        /// <summary>16/12/26: la fecha de la factura nunca es posterior a la del correo; un día de margen.</summary>
+        public const int DIAS_MARGEN_FECHA = 1;
+        /// <summary>16/12/26: sin etiqueta «Fecha», solo cuentan las fechas de estos días antes del correo.</summary>
+        public const int DIAS_FECHA_SIN_ETIQUETA = 120;
+        /// <summary>16/12/26: líneas (no vacías) que puede ocupar el cuadro de IVA leído por zona.</summary>
+        public const int LINEAS_ZONA_IVA = 12;
 
         /// <summary>Tolerancia al comparar el total de la factura con el de un pedido o base + IVA con el total.</summary>
         public const decimal TOLERANCIA = 0.02m;
@@ -181,6 +202,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             (TIPO_ALBARAN, new Regex(@"\balbar[aá]n(?:es)?\b|\bdelivery\s+note\b|\bnota\s+de\s+entrega\b|\bpacking\s+list\b|\blieferschein\b", OPCIONES)),
             (TIPO_PEDIDO, new Regex(@"confirmaci[oó]n\s+del?\s+pedido|\border\s+confirmation\b|\bpurchase\s+order\b|\bhoja\s+de\s+pedido\b|\bnota\s+de\s+pedido\b", OPCIONES)),
             (TIPO_PRESUPUESTO, new Regex(@"\bpresupuesto\b|\bcotizaci[oó]n\b|\bquotation\b|\bquote\b", OPCIONES)),
+            (TIPO_AVISO_PAGO, new Regex(@"\baviso\s+de\s+pago\b|\brelaci[oó]n\s+de\s+facturas\b|\bremittance\s+advice\b|\bpayment\s+advice\b", OPCIONES)),
             (TIPO_FACTURA, new Regex(@"\bfactura\b|\binvoice\b|\bfattura\b|\brechnung\b|\bfacture\b", OPCIONES))
         };
 
@@ -188,8 +210,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
 
         /// <summary>«Nº factura: 2026/0123», «Factura nº A-123», «Invoice number 123», «Factura 26-00123».</summary>
         private static readonly Regex NUMERO = new Regex(
-            @"(?:n[º°o]\.?\s*(?:de\s+)?factura|n[uú]m(?:ero|\.)?\s*(?:de\s+)?factura|factura\s*(?:n[º°o]\.?|n[uú]m(?:ero|\.)?|#)|invoice\s*(?:no\.?|n[º°o]|number|#)|factura|invoice)\s*:?\s*(?<num>[A-Z0-9](?:[A-Z0-9\-/\.]{0,38}[A-Z0-9])?)(?![\d,])",
+            @"(?:n[º°o]\.?\s*(?:de\s+)?factura|n[uú]m(?:ero|\.)?\s*(?:de\s+)?factura|factura\s*(?:n[º°o]\.?|n[uú]m(?:ero|\.)?|#)|invoice\s*(?:no\.?|n[º°o]|number|#)|factura|invoice)\s*:?\s*(?<num>[A-Z0-9](?:[A-Z0-9\-/\.]{0,38}[A-Z0-9])?(?:[ \t]{1,2}[\-/][ \t]{1,2}\d{1,12}(?![\d/\-.]))?)(?![\d,])",
             OPCIONES);
+        /// <summary>16/12/26: un número que es solo un año («2026» de «FACTURA 2026 / 289» mal leído) no es el número.</summary>
+        private static readonly Regex SOLO_ANIO = new Regex(@"^(?:19|20)\d{2}$", OPCIONES);
+        /// <summary>16/12/26: los separadores con espacios alrededor («FAC - 949», «2026 / 289») se quedan sin ellos.</summary>
+        private static readonly Regex SEPARADOR_CON_ESPACIOS = new Regex(@"[ \t]*([\-/.])[ \t]*", OPCIONES);
         private static readonly Regex PARECE_FECHA = new Regex(@"^\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}$", OPCIONES);
 
         /// <summary>Importe español: «50,27», «1.234,56», «1 234,56».</summary>
@@ -245,6 +271,48 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         private static readonly Regex PALABRA_TOTAL = new Regex(@"\btotal", OPCIONES);
         private static readonly Regex SEIS_CIFRAS = new Regex(@"(?<!\d)\d{6}(?!\d)", OPCIONES);
 
+        // ---- 16/12/26: segunda pasada (30 días de correos reales)
+
+        /// <summary>Dos importes pegados («225,64186,48», «3.230,9721,00»): se separa tras los dos decimales si detrás empieza otro importe.</summary>
+        private static readonly Regex IMPORTES_PEGADOS = new Regex(@"(?<=\d,\d{2})(?=-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}(?!\d))", OPCIONES);
+        /// <summary>El tipo de IVA escrito sin decimales ni «%» («… 186,48 21 39,16», «TOTAL EUROS21 0»): solo vale en la zona del IVA.</summary>
+        private static readonly Regex TIPO_SUELTO = new Regex(@"(?<![\d.,])(?<tipo>21|10)(?![\d.,%])", OPCIONES);
+        /// <summary>Que en la zona se habla del IVA («IVA», «I.V.A.», «%I.V.A.», «Impuesto»).</summary>
+        private static readonly Regex PALABRA_IVA = new Regex(@"\bi\.?\s?v\.?\s?a\b|\bimpuesto", OPCIONES);
+        /// <summary>«Proforma» citada como origen («DOCUMENTO ORIGEN\nProforma 2026/162 de …»): lo que la precede.</summary>
+        private static readonly Regex CITA_ANTES = new Regex(@"(?:documento\s+(?:de\s+)?origen|\borigen|\breferencia|\bref\.?|\bseg[uú]n|\bs/)\s*:?\s*$", OPCIONES);
+        /// <summary>Lo que sigue a «Proforma» cuando se cita una: su número.</summary>
+        private static readonly Regex NUMERO_TRAS_CITA = new Regex(@"\G\s*(?:n[º°o]\.?\s*)?:?\s*[A-Z]{0,4}[\-/]?\d", OPCIONES);
+        /// <summary>El nombre del fichero empieza por «Pedido» o «Ped» («Pedido_2026009124_…», «Pedido de cliente - …», «Ped-2026-01136»).</summary>
+        private static readonly Regex NOMBRE_PEDIDO = new Regex(@"^\s*(?:pedido|ped)\b", OPCIONES);
+        /// <summary>El nombre del fichero es un aviso de pago («Payments.PDF»).</summary>
+        private static readonly Regex NOMBRE_AVISO_PAGO = new Regex(@"^\s*payments?\b", OPCIONES);
+        /// <summary>
+        /// Título de abono o rectificativa al principio de una línea de la cabecera o del nombre del fichero («Nota abono venta REC26-0037»).
+        /// «Abono» solo, únicamente como título (seguido de «Nº», «:» o nada): una línea que cita un abono no lo es.
+        /// </summary>
+        private static readonly Regex TITULO_ABONO = new Regex(
+            @"^[ \t]*(?:nota\s+(?:de\s+)?abono|factura\s+(?:de\s+)?abono|factura\s+rectificativa|rectificativa|nota\s+de\s+cr[eé]dito|credit\s+note|abono(?=[ \t]*(?:n[º°o]|:|$)))",
+            OPCIONES | RegexOptions.Multiline);
+
+        private const string MESES = @"ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:t(?:iembre)?)?|set(?:iembre)?|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?";
+        /// <summary>
+        /// Las fechas de la factura (las de Meta siguen con su propio lector): «18. noviembre 2026», «18 / Noviembre / 2026», «23 de Noviembre de
+        /// 2026», «04-12-2026», «07/12/26» (dos cifras) y pegada por la izquierda a otro número con día y mes de dos cifras («2810407/12/26»).
+        /// </summary>
+        private static readonly Regex FECHA_FACTURA = new Regex(
+            @"(?<!\d)(?<dia>\d{1,2})\.?[ \t]*(?:/[ \t]*|de[ \t]+|-[ \t]*)?(?<mesTexto>" + MESES + @")\.?[ \t]*(?:/[ \t]*|de[ \t]+|-[ \t]*)?,?[ \t]*(?<anio>\d{4})(?!\d)" +
+            @"|(?<!\d)(?<dia>\d{1,2})(?<sep>[/\-.])(?<mes>\d{1,2})\k<sep>(?<anio>\d{4}|\d{2})(?![\d/\-]|\.\d)" +
+            @"|(?<=\d)(?<dia>\d{2})/(?<mes>\d{2})/(?<anio>\d{4}|\d{2})(?![\d/\-]|\.\d)",
+            OPCIONES);
+        /// <summary>Las etiquetas que dicen de qué es una fecha (la más cercana por delante manda).</summary>
+        private static readonly Regex ETIQUETA_FECHA = new Regex(
+            @"(?<vto>\bv(?:to|tos|encimientos?|ence)\b|\bvencimiento)" +
+            @"|(?<otra>\bfecha\s+(?:de\s+(?:la\s+)?|del\s+)?(?:entrega|albar[aá]n|pedido|servicio|pago|valor|caducidad|recepci[oó]n|env[ií]o|nacimiento|alta))" +
+            @"|(?<fecha>\bfecha\b)",
+            OPCIONES);
+        private enum ClaseFecha { SinEtiqueta, Factura, Vencimiento, Otra }
+
         // ------------------------------------------------------------------ leer el texto
 
         /// <summary>El NIF sin guiones, puntos ni espacios, en mayúsculas y sin el «ES» del NIF-IVA. Null si queda vacío.</summary>
@@ -263,7 +331,28 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         }
 
         /// <summary>El número de factura comparable: sin espacios alrededor y en mayúsculas.</summary>
-        public static string NormalizarNumero(string numero) => string.IsNullOrWhiteSpace(numero) ? null : numero.Trim().ToUpperInvariant();
+        public static string NormalizarNumero(string numero) =>
+            string.IsNullOrWhiteSpace(numero) ? null : SEPARADOR_CON_ESPACIOS.Replace(numero.Trim(), "$1").ToUpperInvariant();
+
+        /// <summary>
+        /// 16/12/26 (Lashbrow): «Proforma» como título, no citada como documento de origen («DOCUMENTO ORIGEN\nProforma 2026/162 de …»).
+        /// «FACTURA PROFORMA», «PROFORMA Nº 77»… siguen siendo proformas.
+        /// </summary>
+        internal static bool ProformaComoTitulo(string texto)
+        {
+            if (string.IsNullOrEmpty(texto))
+            {
+                return false;
+            }
+            return PROFORMA.Matches(texto).Cast<Match>().Any(m => !ProformaCitada(texto, m));
+        }
+
+        private static bool ProformaCitada(string texto, Match m)
+        {
+            int desde = Math.Max(0, m.Index - 40);
+            string antes = texto.Substring(desde, m.Index - desde);
+            return CITA_ANTES.IsMatch(antes) && NUMERO_TRAS_CITA.Match(texto, m.Index + m.Length).Success;
+        }
 
         /// <summary>El tipo de documento por las palabras de un texto: el que aparece antes. Null si no hay ninguna.</summary>
         internal static string TipoPorPalabras(string texto)
@@ -272,7 +361,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             {
                 return null;
             }
-            if (PROFORMA.IsMatch(texto))
+            if (ProformaComoTitulo(texto))
             {
                 return TIPO_PROFORMA;
             }
@@ -281,6 +370,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             foreach ((string tipo, Regex patron) in TIPOS)
             {
                 Match m = patron.Match(texto);
+                while (m.Success && tipo == TIPO_PROFORMA && ProformaCitada(texto, m))
+                {
+                    m = m.NextMatch();
+                }
                 if (m.Success && m.Index < posicion)
                 {
                     mejor = tipo;
@@ -297,17 +390,24 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         internal static string TipoPorNombre(string nombre)
         {
             string comoTexto = NombreComoTexto(nombre);
-            return TipoPorPalabras(comoTexto) ?? (ABREVIATURA_FACTURA_FICHERO.IsMatch(comoTexto) ? TIPO_FACTURA : null);
+            return TipoPorPalabras(comoTexto)
+                ?? (NOMBRE_PEDIDO.IsMatch(comoTexto) ? TIPO_PEDIDO : null) // 16/12/26: «Pedido_2026009124_…» (confirmación de pedido)
+                ?? (NOMBRE_AVISO_PAGO.IsMatch(comoTexto) ? TIPO_AVISO_PAGO : null) // 16/12/26: «Payments.PDF»
+                ?? (ABREVIATURA_FACTURA_FICHERO.IsMatch(comoTexto) ? TIPO_FACTURA : null);
         }
 
         /// <summary>Compatibilidad: sin asunto ni nombre de fichero.</summary>
         public static FacturaCorreoLeida Leer(string texto) => Leer(texto, null, null);
 
+        /// <summary>Compatibilidad: sin la fecha del correo.</summary>
+        public static FacturaCorreoLeida Leer(string texto, string asunto, string nombreFichero) => Leer(texto, asunto, nombreFichero, null);
+
         /// <summary>
         /// Lee el texto de un PDF. El asunto del correo y el nombre del fichero solo sirven para proponer el número, que además tiene que
-        /// aparecer en el PDF (con cualquier separador: «F1/260765» = «F1-260765»).
+        /// aparecer en el PDF (con cualquier separador: «F1/260765» = «F1-260765»). Con <paramref name="recibido"/> (la fecha del correo), la
+        /// fecha de la factura nunca es posterior (un día de margen) y, sin etiqueta «Fecha», vale la última de antes del correo.
         /// </summary>
-        public static FacturaCorreoLeida Leer(string texto, string asunto, string nombreFichero)
+        public static FacturaCorreoLeida Leer(string texto, string asunto, string nombreFichero, DateTime? recibido)
         {
             var r = new FacturaCorreoLeida();
             if (string.IsNullOrWhiteSpace(texto))
@@ -316,7 +416,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             }
             string t = texto.Replace("\r", string.Empty).Replace(' ', ' ');
             string cabecera = t.Length <= CABECERA ? t : t.Substring(0, CABECERA);
-            r.TipoDocumento = PROFORMA.IsMatch(cabecera) ? TIPO_PROFORMA : TipoPorPalabras(cabecera);
+            r.TipoDocumento = ProformaComoTitulo(cabecera) ? TIPO_PROFORMA : TipoPorPalabras(cabecera);
             if (r.TipoDocumento == TIPO_ALBARAN && AlbaranSoloComoReferencia(t) && FACTURA_FUERTE.IsMatch(t))
             {
                 // Factura que cita sus albaranes antes que su título («Albarán SC/162780 de fecha…» … «TOTAL FACTURA»)
@@ -341,25 +441,28 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             {
                 r.NumeroFactura = NormalizarNumero(numero);
                 r.OrigenNumero = origen;
-                r.Fecha = FechaJuntoAlNumero(t, inicio, fin);
+                r.Fecha = FechaPosible(FechaJuntoAlNumero(t, inicio, fin), recibido);
             }
 
+            // 16/12/26: la etiquetada «Fecha» (nunca «Fecha Vto.» ni «Vencimiento») y nunca posterior al correo
             if (!r.Fecha.HasValue)
             {
-                Match conEtiqueta = ExtractorFacturaMeta.FECHA_CON_ETIQUETA.Match(t);
-                if (conEtiqueta.Success)
-                {
-                    r.Fecha = ExtractorFacturaMeta.Fecha(ExtractorFacturaMeta.FECHA.Match(conEtiqueta.Groups["fecha"].Value));
-                }
+                r.Fecha = FechaEtiquetada(t, recibido);
             }
             if (!r.Fecha.HasValue)
             {
-                r.Fecha = FechaDe(FECHA_ANTES_ETIQUETA.Match(t));
+                r.Fecha = FechaPosible(FechaDe(FECHA_ANTES_ETIQUETA.Match(t)), recibido);
+            }
+            if (!r.Fecha.HasValue && recibido.HasValue)
+            {
+                r.Fecha = FechaSinEtiqueta(t, recibido.Value);
             }
 
-            r.BaseImponible = UnicoImporte(BASE, t);
-            r.ImporteIva = UnicoImporte(IVA, t);
-            List<decimal> totales = Importes(TOTAL, t);
+            // Los importes, con los pegados separados («225,64186,48» → «225,64 186,48»)
+            string ti = SepararImportesPegados(t);
+            r.BaseImponible = UnicoImporte(BASE, ti);
+            r.ImporteIva = UnicoImporte(IVA, ti);
+            List<decimal> totales = Importes(TOTAL, ti);
             if (totales.Count == 1)
             {
                 r.Total = totales[0];
@@ -380,9 +483,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             bool etiquetasCuadran = r.Total.HasValue && r.BaseImponible.HasValue && r.ImporteIva.HasValue && !r.ImportesNoCuadran;
             if (!etiquetasCuadran)
             {
-                TernaIva terna = BuscarTerna(t);
-                // Una etiqueta «total» que da otro importe manda (la terna sería casualidad), salvo que dé la base («SUMA TOTAL 605,27»)
-                if (terna != null && totales.All(x => x == terna.Total || x == terna.Base))
+                // 16/12/26: si no está en una línea, en la zona del cuadro de IVA (Mirplay, Dduueett, Fama Fabré, Dárdalo)
+                TernaIva terna = BuscarTerna(ti) ?? BuscarTernaZona(ti);
+                // Una etiqueta «total» que da otro importe manda (la terna sería casualidad), salvo que dé la base («SUMA TOTAL 605,27»), que
+                // otra etiqueta «total» dé el de la terna (Iberocel) o que no pueda ser un total: menor que la base o el tipo («Total: 21,00»)
+                if (terna != null && TernaGanaALasEtiquetas(terna, totales))
                 {
                     r.BaseImponible = terna.Base;
                     r.ImporteIva = terna.Cuota;
@@ -396,7 +501,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             // Factura a cero (una cesta de regalo): dice «total» y todos sus importes son 0,00
             if (!r.Total.HasValue && totales.Count == 0 && PALABRA_TOTAL.IsMatch(t))
             {
-                List<decimal> todos = ImportesColumna(t).Select(x => x.Valor).ToList();
+                List<decimal> todos = ImportesColumna(ti).Select(x => x.Valor).ToList();
                 if (todos.Count > 0 && todos.All(x => x == 0))
                 {
                     r.Total = 0;
@@ -405,6 +510,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
                     r.TotalCero = true;
                     r.ImportesNoCuadran = false;
                 }
+            }
+
+            // 16/12/26: un abono o rectificativa por su TÍTULO (no porque cite uno) va en negativo, como en contabilidad (REC26-0037: -7,26)
+            if ((r.TipoDocumento == null || r.TipoDocumento == TIPO_FACTURA || r.TipoDocumento == TIPO_RECTIFICATIVA) && EsTituloAbono(cabecera, nombreFichero))
+            {
+                r.TipoDocumento = TIPO_RECTIFICATIVA;
+                r.TituloAbono = true;
+                r.Total = Negativo(r.Total);
+                r.BaseImponible = Negativo(r.BaseImponible);
+                r.ImporteIva = Negativo(r.ImporteIva);
             }
 
             foreach (Match m in SEIS_CIFRAS.Matches(t))
@@ -461,7 +576,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             for (Match m = NUMERO.Match(t); m.Success; m = NUMERO.Match(t, m.Index + 1))
             {
                 string numero = m.Groups["num"].Value;
-                if (numero.Any(char.IsDigit) && !PARECE_FECHA.IsMatch(numero) && !FECHA_NUMERICA.IsMatch(numero)
+                if (numero.Any(char.IsDigit) && !PARECE_FECHA.IsMatch(numero) && !FECHA_NUMERICA.IsMatch(numero) && !SOLO_ANIO.IsMatch(numero)
                     && NormalizarNif(numero) is string n && !nifs.Contains(n))
                 {
                     Group g = m.Groups["num"];
@@ -473,13 +588,38 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             {
                 foreach (Match m in TOKEN.Matches(fuente ?? string.Empty))
                 {
-                    if (EsCandidato(m.Value, nifs, admiteSeisCifras: false) && EnElPdf(t, m.Value) is Match enPdf)
+                    // 16/12/26 (Iberocel): el código entero y, si no está, sus tramos («FAC-A-2606297-17030720» → «A-2606297»)
+                    foreach (string candidato in Tramos(m.Value))
                     {
-                        return (enPdf.Value, enPdf.Index, enPdf.Index + enPdf.Length, origen);
+                        if (EsCandidato(candidato, nifs, admiteSeisCifras: false) && EnElPdf(t, candidato) is Match enPdf)
+                        {
+                            return (enPdf.Value, enPdf.Index, enPdf.Index + enPdf.Length, origen);
+                        }
                     }
                 }
             }
             return (null, -1, -1, null);
+        }
+
+        /// <summary>
+        /// Un código y sus tramos seguidos (por sus separadores - / .), de más partes a menos y de izquierda a derecha: «FAC-A-2606297» →
+        /// «FAC-A-2606297», «FAC-A», «A-2606297», «FAC», «A», «2606297».
+        /// </summary>
+        internal static IEnumerable<string> Tramos(string codigo)
+        {
+            string[] partes = Regex.Split(codigo ?? string.Empty, @"[\-/.]").Where(x => x.Length > 0).ToArray();
+            if (partes.Length <= 1)
+            {
+                yield return codigo;
+                yield break;
+            }
+            for (int largo = partes.Length; largo >= 1; largo--)
+            {
+                for (int desde = 0; desde + largo <= partes.Length; desde++)
+                {
+                    yield return string.Join("-", partes.Skip(desde).Take(largo));
+                }
+            }
         }
 
         /// <summary>
@@ -527,7 +667,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             {
                 return null;
             }
-            string patron = @"(?<![A-Z0-9])" + string.Join(@"[\-/. ]?", alfanumerico.Select(c => Regex.Escape(c.ToString())))
+            // 16/12/26: también con espacios alrededor del separador («2026 / 289», «FAC - 949»)
+            string patron = @"(?<![A-Z0-9])" + string.Join(@"(?:[ \t]{0,2}[\-/.][ \t]{0,2}|[ \t])?", alfanumerico.Select(c => Regex.Escape(c.ToString())))
                 + @"(?:(?![A-Z0-9])|(?=\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}))";
             Match m = Regex.Match(texto, patron, OPCIONES);
             return m.Success ? m : null;
@@ -553,6 +694,83 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
                 return null;
             }
             return FechaDe(FECHA_ANTES_NUMERO.Match(t.Substring(inicioLinea, inicio - inicioLinea)));
+        }
+
+        /// <summary>16/12/26: la fecha, salvo que sea posterior a la del correo (con un día de margen): la factura ya existía al mandarla.</summary>
+        private static DateTime? FechaPosible(DateTime? fecha, DateTime? recibido)
+        {
+            if (!fecha.HasValue || !recibido.HasValue)
+            {
+                return fecha;
+            }
+            return fecha.Value.Date <= recibido.Value.Date.AddDays(DIAS_MARGEN_FECHA) ? fecha : null;
+        }
+
+        /// <summary>
+        /// 16/12/26: la primera fecha cuya etiqueta más cercana por delante (hasta 60 caracteres) es «Fecha» o «Fecha factura»: nunca la de
+        /// «Fecha Vto.», «Vencimiento» ni «Fecha entrega/albarán/pedido…». Y nunca posterior al correo (Postquam: «25/12/2026» era el vencimiento).
+        /// </summary>
+        private static DateTime? FechaEtiquetada(string t, DateTime? recibido)
+        {
+            foreach (Match m in FECHA_FACTURA.Matches(t))
+            {
+                if (Clasificar(t, m.Index) == ClaseFecha.Factura && FechaPosible(FechaFactura(m), recibido) is DateTime fecha)
+                {
+                    return fecha;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 16/12/26: sin etiqueta, la última fecha sin etiqueta de vencimiento ni de otra cosa entre <see cref="DIAS_FECHA_SIN_ETIQUETA"/> días
+        /// antes del correo y el día siguiente (Fama Fabré «07/12/26», Lashbrow «18 / Noviembre / 2026»). Solo con la fecha del correo.
+        /// </summary>
+        private static DateTime? FechaSinEtiqueta(string t, DateTime recibido)
+        {
+            DateTime desde = recibido.Date.AddDays(-DIAS_FECHA_SIN_ETIQUETA);
+            DateTime hasta = recibido.Date.AddDays(DIAS_MARGEN_FECHA);
+            return FECHA_FACTURA.Matches(t).Cast<Match>()
+                .Where(m => Clasificar(t, m.Index) == ClaseFecha.SinEtiqueta || Clasificar(t, m.Index) == ClaseFecha.Factura)
+                .Select(FechaFactura)
+                .Where(f => f.HasValue && f.Value >= desde && f.Value <= hasta)
+                .OrderByDescending(f => f.Value)
+                .FirstOrDefault();
+        }
+
+        /// <summary>De qué es la fecha que empieza en <paramref name="indice"/>: por la etiqueta más cercana por delante (hasta 60 caracteres).</summary>
+        private static ClaseFecha Clasificar(string t, int indice)
+        {
+            int desde = Math.Max(0, indice - 60);
+            Match ultima = ETIQUETA_FECHA.Matches(t.Substring(desde, indice - desde)).Cast<Match>().LastOrDefault();
+            if (ultima == null)
+            {
+                return ClaseFecha.SinEtiqueta;
+            }
+            return ultima.Groups["vto"].Success ? ClaseFecha.Vencimiento : ultima.Groups["otra"].Success ? ClaseFecha.Otra : ClaseFecha.Factura;
+        }
+
+        /// <summary>Una fecha de <see cref="FECHA_FACTURA"/>; el año de dos cifras es del 2000. Null si no es válida.</summary>
+        private static DateTime? FechaFactura(Match m)
+        {
+            if (m == null || !m.Success)
+            {
+                return null;
+            }
+            int dia = int.Parse(m.Groups["dia"].Value, CultureInfo.InvariantCulture);
+            int mes = m.Groups["mesTexto"].Success
+                ? ExtractorFacturaMeta.NumeroMes(m.Groups["mesTexto"].Value)
+                : int.Parse(m.Groups["mes"].Value, CultureInfo.InvariantCulture);
+            int anio = int.Parse(m.Groups["anio"].Value, CultureInfo.InvariantCulture);
+            if (anio < 100)
+            {
+                anio += 2000;
+            }
+            if (anio < 2000 || anio > 2100 || mes < 1 || mes > 12 || dia < 1 || dia > DateTime.DaysInMonth(anio, mes))
+            {
+                return null;
+            }
+            return new DateTime(anio, mes, dia);
         }
 
         private static DateTime? FechaDe(Match m)
@@ -653,6 +871,87 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             return parciales.Where(p => valores.Contains(p.Total)).OrderByDescending(p => p.Total).FirstOrDefault();
         }
 
+        /// <summary>16/12/26: «225,64186,48» → «225,64 186,48»; «3.230,9721,00» → «3.230,97 21,00». Un precio de 4 decimales no se parte.</summary>
+        internal static string SepararImportesPegados(string texto) => IMPORTES_PEGADOS.Replace(texto ?? string.Empty, " ");
+
+        /// <summary>
+        /// 16/12/26: la terna cuando el cuadro de IVA no está en una línea (Mirplay «452,38 / 21 % IVA / 95,00 547,38», Dduueett con las
+        /// etiquetas arriba y los importes debajo, Fama Fabré y Dárdalo con el tipo sin «%»). En como mucho <see cref="LINEAS_ZONA_IVA"/>
+        /// líneas no vacías: la base, el tipo escrito (21, 10 o 4 con «%» o «,00»; 21 o 10 sueltos), la cuota = base × tipo al céntimo y el
+        /// total = base + cuota, cada uno en un sitio distinto; y la palabra «IVA» en la zona o en las 6 líneas de encima. Si cuadran
+        /// varias, la de total mayor. Null si no hay ninguna.
+        /// </summary>
+        internal static TernaIva BuscarTernaZona(string texto)
+        {
+            if (string.IsNullOrEmpty(texto))
+            {
+                return null;
+            }
+            List<string> lineas = texto.Split('\n').Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+            var importes = new List<(decimal Valor, int Linea, int Indice)>();
+            var tipos = new List<(decimal Tipo, int Linea, int Indice)>();
+            for (int i = 0; i < lineas.Count; i++)
+            {
+                List<ImporteEnTexto> enLinea = ImportesColumna(lineas[i]);
+                importes.AddRange(enLinea.Select(x => (x.Valor, i, x.Indice)));
+                tipos.AddRange(enLinea.Where(x => TIPOS_IVA.Contains(x.Valor)).Select(x => (x.Valor, i, x.Indice)));
+                tipos.AddRange(TIPO_PORCENTAJE.Matches(lineas[i]).Cast<Match>()
+                    .Select(m => (decimal.Parse(m.Groups["tipo"].Value, CultureInfo.InvariantCulture), i, m.Index)));
+                tipos.AddRange(TIPO_SUELTO.Matches(lineas[i]).Cast<Match>()
+                    .Select(m => (decimal.Parse(m.Groups["tipo"].Value, CultureInfo.InvariantCulture), i, m.Index)));
+            }
+            bool[] hablaDeIva = lineas.Select(l => PALABRA_IVA.IsMatch(l)).ToArray();
+            TernaIva mejor = null;
+            foreach (var tipo in tipos)
+            {
+                foreach (var b in importes.Where(x => x.Valor > 0 && Math.Abs(x.Linea - tipo.Linea) < LINEAS_ZONA_IVA))
+                {
+                    if (b.Linea == tipo.Linea && b.Indice == tipo.Indice)
+                    {
+                        continue;
+                    }
+                    decimal cuota = Math.Round(b.Valor * tipo.Tipo / 100m, 2, MidpointRounding.AwayFromZero);
+                    decimal total = b.Valor + cuota;
+                    foreach (var c in importes.Where(x => x.Valor == cuota && !Mismo(x, b) && !(x.Linea == tipo.Linea && x.Indice == tipo.Indice)))
+                    {
+                        foreach (var tt in importes.Where(x => x.Valor == total && !Mismo(x, b) && !Mismo(x, c)))
+                        {
+                            int primera = new[] { tipo.Linea, b.Linea, c.Linea, tt.Linea }.Min();
+                            int ultima = new[] { tipo.Linea, b.Linea, c.Linea, tt.Linea }.Max();
+                            bool conIva = Enumerable.Range(Math.Max(0, primera - 6), Math.Min(lineas.Count, ultima + 1) - Math.Max(0, primera - 6)).Any(i => hablaDeIva[i]);
+                            if (ultima - primera < LINEAS_ZONA_IVA && conIva && (mejor == null || total > mejor.Total))
+                            {
+                                mejor = new TernaIva { Base = b.Valor, Tipo = tipo.Tipo, Cuota = cuota };
+                            }
+                        }
+                    }
+                }
+            }
+            return mejor;
+        }
+
+        private static bool Mismo((decimal Valor, int Linea, int Indice) a, (decimal Valor, int Linea, int Indice) b) => a.Linea == b.Linea && a.Indice == b.Indice;
+
+        /// <summary>
+        /// 16/12/26: la terna gana a las etiquetas «total» si no hay ninguna, si alguna da su total, o si todas dan la base o un importe que
+        /// no puede ser el total (menor que la base, o el tipo: «Total:\n21,00», «Total €46,38» con base 452,38). Una etiqueta con un total
+        /// MAYOR (un recargo) sigue mandando.
+        /// </summary>
+        internal static bool TernaGanaALasEtiquetas(TernaIva terna, IReadOnlyCollection<decimal> totales)
+        {
+            if (totales == null || totales.Count == 0 || totales.Contains(terna.Total))
+            {
+                return true;
+            }
+            return totales.All(x => x == terna.Base || Math.Abs(x) < Math.Abs(terna.Base) - TOLERANCIA || (terna.Tipo != 0 && x == terna.Tipo));
+        }
+
+        /// <summary>16/12/26: el título (una línea de la cabecera o el nombre del fichero) dice que es un abono o una rectificativa.</summary>
+        internal static bool EsTituloAbono(string cabecera, string nombreFichero) =>
+            TITULO_ABONO.IsMatch(cabecera ?? string.Empty) || TITULO_ABONO.IsMatch(NombreComoTexto(nombreFichero));
+
+        private static decimal? Negativo(decimal? importe) => importe.HasValue && importe.Value > 0 ? -importe.Value : importe;
+
         private static List<decimal> Importes(Regex patron, string texto) =>
             patron.Matches(texto).Cast<Match>()
                 .Select(m => ExtractorFacturaMeta.TryImporte(m.Groups["importe"].Value, out decimal v) ? (decimal?)v : null)
@@ -708,8 +1007,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         {
             datos = datos ?? new DatosFacturasCorreo();
             bool boletin = correo != null && BoletinComercial.Es(correo);
-            return (adjuntos ?? Enumerable.Empty<AdjuntoFacturaCorreo>()).Where(a => a != null)
+            List<PropuestaFacturaCorreo> propuestas = (adjuntos ?? Enumerable.Empty<AdjuntoFacturaCorreo>()).Where(a => a != null)
                 .Select(a => DecidirAdjunto(correo, a, datos, boletin)).ToList();
+            MarcarCopiasElectronicas(propuestas);
+            return propuestas;
         }
 
         public static PropuestaFacturaCorreo DecidirAdjunto(CorreoCompras correo, AdjuntoFacturaCorreo a, DatosFacturasCorreo datos, bool boletin = false)
@@ -772,7 +1073,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
                 return p;
             }
 
-            FacturaCorreoLeida leida = Leer(a.TextoPdf, correo?.Asunto, a.Nombre);
+            DateTime? recibido = correo == null || correo.Recibido == default(DateTime) ? (DateTime?)null : correo.Recibido;
+            FacturaCorreoLeida leida = Leer(a.TextoPdf, correo?.Asunto, a.Nombre, recibido);
             string tipo = leida.TipoDocumento;
             bool palabraFactura = PALABRA_FACTURA.IsMatch(a.TextoPdf);
             if (tipo == TIPO_PROFORMA)
@@ -813,6 +1115,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             if (leida.TotalCero)
             {
                 p.Motivos.Add("Factura a cero: todos sus importes son 0,00.");
+            }
+            if (leida.TituloAbono)
+            {
+                p.Motivos.Add("El título dice que es un abono o una rectificativa: los importes van en negativo.");
             }
 
             p.NumeroFactura = leida.NumeroFactura;
@@ -905,11 +1211,13 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             // Adónde iría: la factura o el pedido que ya lleva ese número; si no, el único pedido pendiente cuyo total cuadra
             bool destinoUnico = false;
             bool variosCandidatos = false;
+            DocumentoRegistradoCorreo facturaRegistrada = null;
             if (p.Proveedor != null && !conflicto)
             {
                 List<DocumentoRegistradoCorreo> registrados = p.NumeroFactura == null ? new List<DocumentoRegistradoCorreo>()
                     : datos.Registrados.Where(d => d.Proveedor == p.Proveedor && MismoNumero(d.NumeroDocumentoProv, p.NumeroFactura)).ToList();
                 DocumentoRegistradoCorreo factura = registrados.FirstOrDefault(d => !string.IsNullOrEmpty(d.Factura));
+                facturaRegistrada = factura;
                 DocumentoRegistradoCorreo pedido = registrados.FirstOrDefault(d => d.Pedido.HasValue);
                 if (factura != null || pedido != null)
                 {
@@ -975,8 +1283,35 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
                 }
             }
 
+            // 16/12/26: el total contra el de la factura ya registrada (si se sabe los dos)
+            bool totalContradice = false;
+            if (facturaRegistrada?.Total is decimal totalRegistrado && p.Total.HasValue)
+            {
+                totalContradice = Math.Abs(totalRegistrado - p.Total.Value) > TOLERANCIA;
+                p.Motivos.Add(totalContradice
+                    ? $"El total leído ({Importe(p.Total.Value)}) no es el de la factura registrada ({Importe(totalRegistrado)})."
+                    : $"El total coincide con el de la factura registrada ({Importe(totalRegistrado)}).");
+            }
+            // 16/12/26: proveedor sin dudas (por cualquier vía) + un número fiable del PDF que ya está registrado como factura suya = Segura,
+            // aunque no se lea el total ni el NIF; si el total leído contradice el registrado, Probable
+            string noFiable = facturaRegistrada == null ? null : MotivoNumeroNoFiable(p.NumeroFactura, a.TextoPdf, datos);
+            bool registradaConNumeroFiable = esFacturaClara && p.Proveedor != null && !conflicto && facturaRegistrada != null && !variosCandidatos
+                && leida.OrigenNumero != null && noFiable == null;
+
             bool basico = esFacturaClara && p.Proveedor != null && !conflicto && p.NumeroFactura != null && p.Total.HasValue && !variosCandidatos;
-            if (basico && proveedorPorNif && destinoUnico && !leida.ImportesNoCuadran)
+            if (registradaConNumeroFiable && !totalContradice)
+            {
+                p.Certeza = CertezaFacturaCorreo.Segura;
+                if (!proveedorPorNif || !p.Total.HasValue)
+                {
+                    p.Motivos.Add("Segura porque el número, leído en el PDF, ya está registrado como factura de este proveedor.");
+                }
+            }
+            else if (registradaConNumeroFiable)
+            {
+                p.Certeza = CertezaFacturaCorreo.Probable;
+            }
+            else if (basico && proveedorPorNif && destinoUnico && !leida.ImportesNoCuadran && !totalContradice)
             {
                 p.Certeza = CertezaFacturaCorreo.Segura;
             }
@@ -987,6 +1322,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             else
             {
                 p.Certeza = CertezaFacturaCorreo.Dudosa;
+            }
+            if (noFiable != null && p.Certeza != CertezaFacturaCorreo.Segura)
+            {
+                p.Motivos.Add(noFiable);
             }
             return p;
         }
@@ -1020,6 +1359,80 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
                 p.Empresa = ficha?.Empresa;
                 p.NombreProveedor = ficha?.Nombre;
                 p.Motivos.Add($"Proveedor {lista[0]} por el remitente.");
+            }
+        }
+
+        /// <summary>
+        /// 16/12/26: por qué un número NO basta para dar la factura por registrada solo por él (null si basta): menos de
+        /// <see cref="CIFRAS_NUMERO_REGISTRADO"/> cifras significativas, un año, una fecha, un código postal, un teléfono, nuestro NIF o
+        /// uno de nuestros pedidos.
+        /// </summary>
+        internal static string MotivoNumeroNoFiable(string numero, string texto, DatosFacturasCorreo datos)
+        {
+            if (string.IsNullOrWhiteSpace(numero))
+            {
+                return "No se lee el número.";
+            }
+            string alfanumerico = SoloLetrasYCifras(numero).ToUpperInvariant();
+            string cifras = new string(alfanumerico.Where(char.IsDigit).ToArray());
+            bool soloCifras = cifras.Length == alfanumerico.Length;
+            string inicio = $"El número {numero} no basta para darla por registrada: ";
+            if (cifras.TrimStart('0').Length < CIFRAS_NUMERO_REGISTRADO)
+            {
+                return inicio + $"tiene menos de {CIFRAS_NUMERO_REGISTRADO} cifras significativas.";
+            }
+            if (soloCifras && SOLO_ANIO.IsMatch(cifras))
+            {
+                return inicio + "es un año.";
+            }
+            if (PARECE_FECHA.IsMatch(numero) || FECHA_NUMERICA.IsMatch(numero) || EsFechaPegada(alfanumerico))
+            {
+                return inicio + "parece una fecha.";
+            }
+            string t = texto ?? string.Empty;
+            string n = Regex.Escape(cifras);
+            if (soloCifras && cifras.Length == 5 && (Regex.IsMatch(t, @"(?<!\d)" + n + @"[ \t\-]+\p{Lu}{3,}") || Regex.IsMatch(t, @"\bC\.?\s?P\.?\s*:?\s*" + n + @"(?!\d)", OPCIONES)))
+            {
+                return inicio + "es un código postal.";
+            }
+            if (soloCifras && ((cifras.Length == 9 && "6789".Contains(cifras[0]))
+                || Regex.IsMatch(t, @"(?:\btel|\btfno|\btel[eé]fono|\bfax|\bm[oó]vil)[^\n]{0,20}(?<!\d)" + n + @"(?!\d)", OPCIONES)))
+            {
+                return inicio + "es un teléfono.";
+            }
+            if (datos?.NifsPropios != null && datos.NifsPropios.Any(nif => nif == alfanumerico || new string(nif.Where(char.IsDigit).ToArray()) == alfanumerico))
+            {
+                return inicio + "es nuestro NIF.";
+            }
+            if (soloCifras && int.TryParse(cifras, NumberStyles.None, CultureInfo.InvariantCulture, out int comoPedido)
+                && ((datos?.PedidosPendientes?.Any(x => x.Pedido == comoPedido) ?? false)
+                    || Regex.IsMatch(t, @"\b(?:pedido|ped\.|referencia|ref\.?|orden\s+de\s+compra)[^\n]{0,25}(?<!\d)" + n + @"(?!\d)", OPCIONES)))
+            {
+                return inicio + "es uno de nuestros pedidos.";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 16/12/26: el XML de factura electrónica (Weelko, «*_ubl_bis3.xml») que va en el mismo correo que el PDF de la misma factura (su número
+        /// en el nombre del XML) es su copia electrónica: no es otra factura dudosa. Un XML solo, sin ese PDF, sigue Dudosa.
+        /// </summary>
+        internal static void MarcarCopiasElectronicas(List<PropuestaFacturaCorreo> propuestas)
+        {
+            List<PropuestaFacturaCorreo> facturas = propuestas.Where(x => x.NumeroFactura != null
+                && (x.TipoDocumento == TIPO_FACTURA || x.TipoDocumento == TIPO_RECTIFICATIVA)
+                && (x.Certeza == CertezaFacturaCorreo.Segura || x.Certeza == CertezaFacturaCorreo.Probable || x.Certeza == CertezaFacturaCorreo.Dudosa)).ToList();
+            foreach (PropuestaFacturaCorreo xml in propuestas.Where(x => x.TipoDocumento == TIPO_XML && x.Certeza == CertezaFacturaCorreo.Dudosa))
+            {
+                string nombre = ClaveNumero(Regex.Replace(xml.NombreAdjunto ?? string.Empty, @"\.[A-Za-z0-9]{2,4}$", string.Empty));
+                PropuestaFacturaCorreo pdf = facturas.FirstOrDefault(f => ClaveNumero(f.NumeroFactura).Length >= LONGITUD_MINIMA_CANDIDATO
+                    && nombre.Contains(ClaveNumero(f.NumeroFactura)));
+                if (pdf != null)
+                {
+                    xml.Certeza = CertezaFacturaCorreo.NoEsFactura;
+                    xml.Motivos.Clear();
+                    xml.Motivos.Add($"Es la copia electrónica (XML) de la factura {pdf.NumeroFactura}, que viene en PDF en el mismo correo ({pdf.NombreAdjunto}).");
+                }
             }
         }
 
@@ -1136,6 +1549,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
                     return "un presupuesto";
                 case TIPO_PROFORMA:
                     return "una factura proforma";
+                case TIPO_AVISO_PAGO:
+                    return "un aviso de pago";
                 case TIPO_FACTURA:
                     return "una factura";
                 default:
