@@ -139,7 +139,9 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                 (@"\sC\s*/\s*", " Calle "), (@"\sCL\.?\s", " Calle "), (@"\sCALLE\s", " Calle "),
                 (@"\sAVDA?\.?\s*", " Avenida "), (@"\sAV\.\s*", " Avenida "),
                 (@"\sP[ºª°]\.?\s*", " Paseo "), (@"\sPZA?\.?\s*", " Plaza "), (@"\sCTRA\.?\s*", " Carretera "),
-                (@"\sRDA\.?\s*", " Ronda "), (@"\sTRAV?\.?\s", " Travesía "), (@"\sGTA\.?\s*", " Glorieta ")
+                (@"\sRDA\.?\s*", " Ronda "), (@"\sTRAV?\.?\s", " Travesía "), (@"\sGTA\.?\s*", " Glorieta "),
+                // Incidencia 1699, con direcciones reales: «Plz. DE LA IGLESIA», «CARR. DE LA BASE» y «AMERICO CASTRO Nº 16».
+                (@"\sPLZA?\.?\s", " Plaza "), (@"\sCARR\.?\s", " Carretera "), (@"\sN[º°ª]\.?\s*(?=\d)", " ")
             };
             foreach (var (patron, texto) in abreviaturas)
             {

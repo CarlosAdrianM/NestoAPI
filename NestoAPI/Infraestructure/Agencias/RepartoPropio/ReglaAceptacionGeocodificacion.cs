@@ -199,10 +199,13 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             }
             // «C.C.» / «CENTRO COMERCIAL» es una palabra que cuenta: «C.C. Plaza Norte» no es la «Calle Norte».
             texto = Regex.Replace(" " + texto + " ", @" (C C|CENTRO COMERCIAL) ", " CC ").Trim();
-            return texto.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
-                .Where(p => p.Length > 1 && !p.All(char.IsDigit) && !TIPOS_VIA.Contains(p) && !ARTICULOS.Contains(p))
+            List<string> palabras = texto.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => p.Length > 1 && !p.All(char.IsDigit) && !ARTICULOS.Contains(p))
                 .Distinct()
                 .ToList();
+            List<string> sinTipo = palabras.Where(p => !TIPOS_VIA.Contains(p)).ToList();
+            // «Calle de la Vía», «Plaza del Parque»: el nombre es también un tipo de vía. Se quita solo el primero.
+            return sinTipo.Count > 0 ? sinTipo : palabras.Skip(1).ToList();
         }
 
         private static bool MismasPalabras(List<string> a, List<string> b)

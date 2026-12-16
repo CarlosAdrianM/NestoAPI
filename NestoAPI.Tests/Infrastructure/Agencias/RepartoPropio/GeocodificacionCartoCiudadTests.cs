@@ -35,6 +35,17 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             };
 
         [TestMethod]
+        public void Incidencia1699_AbreviaturasDeFichasReales_YCallesQueSeLlamanComoUnTipoDeVia()
+        {
+            Assert.AreEqual("Calle AMERICO CASTRO 16", DireccionParada.CalleParaBuscar("C/ AMERICO CASTRO Nº 16 LOCAL PELUQUERIA"));
+            Assert.AreEqual("Plaza DE LA IGLESIA 16", DireccionParada.CalleParaBuscar("Plz. DE LA IGLESIA, 16 LOCAL"));
+            Assert.AreEqual("Carretera DE LA BASE 5", DireccionParada.CalleParaBuscar("CARR. DE LA BASE, 5, LOCAL"));
+            Assert.IsTrue(ReglaAceptacionGeocodificacion.MismaCalle("Calle DE LA VIA", "CALLE VIA"));
+            Assert.IsFalse(ReglaAceptacionGeocodificacion.MismaCalle("Calle DE LA VIA", "CALLE PARQUE"));
+            Assert.IsFalse(ReglaAceptacionGeocodificacion.MismaCalle("Calle DE LA VIA", "GRAN VIA"));
+        }
+
+        [TestMethod]
         public void Regla_Valdavia_SoloElPortalDeMadrid_NiColladoVillalbaNiAlcobendas()
         {
             DireccionBuscada buscada = DireccionBuscada.DesdeCalleParaBuscar(
