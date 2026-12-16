@@ -15,6 +15,8 @@ namespace NestoAPI.Infraestructure.Eventos
         public string Empresa { get; set; }
         public string Tipo { get; set; }
         public string Estado { get; set; }
+        /// <summary>16/12/26 (anular la inscripción con su enlace): el importe del PagoTPV. El paso a gratuito no lo usa.</summary>
+        public decimal Importe { get; set; }
     }
 
     /// <summary>Novedades 1233: lo que hay que hacer al pasar un evento de pago a gratuito (sin base de datos).</summary>

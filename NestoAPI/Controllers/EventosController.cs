@@ -516,14 +516,18 @@ namespace NestoAPI.Controllers
             return Ok(await inscripciones.LeerInscripcionesEvento(id, User).ConfigureAwait(false));
         }
 
-        // DELETE api/Eventos/Inscripciones/7
-        /// <summary>Anula una inscripción sin pagar (Reservada). Devuelve cómo queda.</summary>
+        // DELETE api/Eventos/Inscripciones/7?anularEnlace=true
+        /// <summary>
+        /// Anula una inscripción sin pagar (Reservada). Devuelve cómo queda. Carlos 16/12/26 (aditivo): con <paramref name="anularEnlace"/> =
+        /// true, también su enlace de pago pendiente, en la misma transacción (409 ENLACE_PAGO_PAGADO si acaban de pagarlo; compartido con
+        /// otras inscripciones, no se anula y se dice). La respuesta trae ResultadoEnlacePago y la frase en Avisos. Sin el parámetro, como antes.
+        /// </summary>
         [HttpDelete]
         [Route("Inscripciones/{id:int}")]
         [ResponseType(typeof(InscripcionEventoDTO))]
-        public async Task<IHttpActionResult> DeleteInscripcion(int id)
+        public async Task<IHttpActionResult> DeleteInscripcion(int id, bool anularEnlace = false)
         {
-            return Ok(await inscripciones.Anular(id, User).ConfigureAwait(false));
+            return Ok(await inscripciones.Anular(id, User, anularEnlace).ConfigureAwait(false));
         }
 
         // POST api/Eventos/Inscripciones/7/Pago   { FormaPago, Importe?, Fecha? }
