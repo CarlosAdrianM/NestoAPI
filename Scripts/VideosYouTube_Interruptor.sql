@@ -2,7 +2,7 @@
 -- Interruptor Videos.ProcesarYouTube en «(defecto)»: solo «1» lo enciende; sin fila, apagado. Se lee en cada ejecución.
 -- Antes de encenderlo tienen que estar en el secretos.config del servidor: YouTube:ClientId, YouTube:ClientSecret y YouTube:RefreshToken.
 -- Para apagarlo: UPDATE ParametrosUsuario SET Valor = '0' WHERE Empresa = '1' AND Usuario = '(defecto)' AND Clave = 'Videos.ProcesarYouTube';
--- Idempotente. Lanzar en la BD NV. SIN LANZAR a 16/12/26.
+-- Idempotente. Lanzar en la BD NV. LANZADO el 16/12/26.
 
 IF EXISTS (SELECT 1 FROM ParametrosUsuario WHERE Empresa = '1' AND Usuario = '(defecto)' AND Clave = 'Videos.ProcesarYouTube')
 BEGIN
