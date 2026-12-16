@@ -21,7 +21,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
 {
     /// <summary>
     /// Carlos 20/11/26 (envíos 251169 y 251227): en el reparto propio manda el bulto. Nada de oficina toca un envío de la 14 con bultos en
-    /// una furgoneta (409 EN_FURGONETA), «Dar por cerrado» no vale para la 14 (CIERRE_NO_PERMITIDO), borrar deja siempre rastro y se
+    /// una furgoneta (409 EN_FURGONETA), «Dar por cerrado» en la 14 solo con todo en el almacén (sugerencia 1701), borrar deja siempre rastro y se
     /// pueden apuntar notas en la historia.
     /// </summary>
     [TestClass]
@@ -183,28 +183,18 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             return (estado, JObject.FromObject(contenido));
         }
 
-        [TestMethod]
-        public async Task DarPorCerrado_RepartoPropio_SiempreCierreNoPermitido()
-        {
-            EnviosAgencia envio = ConEnvio(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
-
-            (HttpStatusCode estado, JObject cuerpo) = Leer(await Controller().DarPorCerrado(envio.Numero, new DarPorCerradoEnvioDTO { Motivo = "Lo tiene el cliente" }));
-
-            Assert.AreEqual(HttpStatusCode.Conflict, estado);
-            Assert.AreEqual(CandadoFurgonetaEnvio.CODIGO_CIERRE_NO_PERMITIDO, (string)cuerpo["Codigo"]);
-            Assert.AreEqual(CandadoFurgonetaEnvio.MENSAJE_CIERRE_NO_PERMITIDO, (string)cuerpo["Message"]);
-            Assert.AreEqual(Constantes.Agencias.ESTADO_INCIDENTADO, envio.Estado, "No se toca");
-            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
-        }
-
-        // Caso 251169: cargado a las 9:42, «dado por cerrado» a las 9:43.
+        // Sugerencia 1701: la 14 ya no es «siempre CIERRE_NO_PERMITIDO»; lo decide ReglaCierreAManoRepartoPropio (CierreAManoRepartoPropioTests).
+        // El 409 EN_FURGONETA, el de siempre: caso 251169, cargado a las 9:42, «dado por cerrado» a las 9:43.
         [TestMethod]
         public async Task DarPorCerrado_RepartoPropioEnFurgoneta_EnFurgonetaConQuienYDesde()
         {
-            EnviosAgencia envio = ConEnvio();
-            EnFurgonetaDeAndre();
+            EnviosAgencia envio = ConEnvio(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            var datos = new CierreAManoRepartoPropioTests.DatosDePrueba { Estado = Constantes.Agencias.ESTADO_INCIDENTADO };
+            datos.Historia.Add(Mov(1, "RP251169-1", TiposMovimientoBulto.CARGADO, HOY.AddHours(9).AddMinutes(42)));
+            ControllerDePrueba sut = Controller();
+            sut.CierreRepartoPropio = new ServicioCierreAManoRepartoPropio(datos);
 
-            (HttpStatusCode estado, JObject cuerpo) = Leer(await Controller().DarPorCerrado(envio.Numero, new DarPorCerradoEnvioDTO { Motivo = "x" }));
+            (HttpStatusCode estado, JObject cuerpo) = Leer(await sut.DarPorCerrado(envio.Numero, new DarPorCerradoEnvioDTO { Motivo = "x" }));
 
             Assert.AreEqual(HttpStatusCode.Conflict, estado);
             Assert.AreEqual("EN_FURGONETA", (string)cuerpo["Codigo"]);
@@ -212,6 +202,43 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             Assert.AreEqual(HOY.AddHours(9).AddMinutes(42), (DateTime)cuerpo["Desde"]);
             StringAssert.StartsWith((string)cuerpo["Message"], "No se puede: el envío 251169 lo lleva Andre en la furgoneta desde ");
             Assert.AreEqual("EN_FURGONETA", (string)cuerpo["error"]["code"]);
+            Assert.AreEqual(Constantes.Agencias.ESTADO_INCIDENTADO, envio.Estado, "No se toca");
+            Assert.AreEqual(0, datos.Guardados);
+        }
+
+        [TestMethod]
+        public async Task DarPorCerrado_RepartoPropioConTodoEnElAlmacen_OkCerradoAManoConLaLineaDeBultos()
+        {
+            EnviosAgencia envio = ConEnvio(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            envio.Bultos = 1;
+            var datos = new CierreAManoRepartoPropioTests.DatosDePrueba { Estado = Constantes.Agencias.ESTADO_INCIDENTADO };
+            datos.Historia.Add(Mov(1, "RP251169-1", TiposMovimientoBulto.CARGADO, HOY.AddHours(9)));
+            datos.Historia.Add(Mov(2, "RP251169-1", TiposMovimientoBulto.DESCARGADO, HOY.AddHours(18)));
+            ControllerDePrueba sut = Controller();
+            sut.CierreRepartoPropio = new ServicioCierreAManoRepartoPropio(datos);
+
+            var resultado = await sut.DarPorCerrado(envio.Numero, new DarPorCerradoEnvioDTO { Motivo = "Abonado" });
+
+            var ok = resultado as OkNegotiatedContentResult<EnvioCerradoDTO>;
+            Assert.IsNotNull(ok);
+            Assert.AreEqual(Constantes.Agencias.ESTADO_CERRADO_A_MANO, ok.Content.Estado);
+            Assert.AreEqual(1, datos.Guardados);
+            Assert.AreEqual(3, datos.HistoriaGuardada.Count, "Estado, DetalleEstado y la línea de los bultos");
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened(); // lo guarda el servicio, en su transacción
+        }
+
+        [TestMethod]
+        public async Task DarPorCerrado_RepartoPropioSinMotivo_400SinLeerNada()
+        {
+            EnviosAgencia envio = ConEnvio(estado: Constantes.Agencias.ESTADO_INCIDENTADO);
+            var datos = new CierreAManoRepartoPropioTests.DatosDePrueba { Estado = Constantes.Agencias.ESTADO_INCIDENTADO };
+            ControllerDePrueba sut = Controller();
+            sut.CierreRepartoPropio = new ServicioCierreAManoRepartoPropio(datos);
+
+            var resultado = await sut.DarPorCerrado(envio.Numero, new DarPorCerradoEnvioDTO { Motivo = " " });
+
+            Assert.IsInstanceOfType(resultado, typeof(BadRequestErrorMessageResult));
+            Assert.AreEqual(0, datos.Bloqueos);
         }
 
         [TestMethod]

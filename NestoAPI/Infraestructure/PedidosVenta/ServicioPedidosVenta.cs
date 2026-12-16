@@ -293,7 +293,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 return db.EnviosAgencias
                     .Where(e => e.Pedido == pedido && e.Fecha >= desde && e.Reembolso > 0
                              && e.Estado >= Constantes.Agencias.ESTADO_TRAMITADO
-                             && e.Estado != Constantes.Agencias.ESTADO_DEVUELTO)
+                             && e.Estado != Constantes.Agencias.ESTADO_DEVUELTO
+                             // Sugerencia 1701: un envío del reparto propio cerrado a mano tiene sus bultos de vuelta en el almacén y nadie
+                             // cobró su reembolso: no cuenta (si no, el envío nuevo saldría sin reembolso). En otra agencia, cerrado = entregado.
+                             && !(e.Agencia == Constantes.Agencias.AGENCIA_REPARTO_PROPIO && e.Estado == Constantes.Agencias.ESTADO_CERRADO_A_MANO))
                     .Select(e => (decimal?)e.Reembolso)
                     .Sum() ?? 0;
             }

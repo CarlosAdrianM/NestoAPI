@@ -71,6 +71,17 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             {
                 try
                 {
+                    // Sugerencia 1701: bajo el bloqueo del envío (el mismo que «Dar por cerrado»), su estado otra vez: si se acaba de
+                    // cerrar a mano (o se ha entregado, devuelto…), no se carga. Sin bloqueo a tiempo, tampoco: que vuelva a leerlo.
+                    if (!await BloqueoEnvioRepartoPropio.Tomar(db, carga.EnvioId).ConfigureAwait(false))
+                    {
+                        throw new EnvioFueraDeRepartoException(-1);
+                    }
+                    short? estado = await BloqueoEnvioRepartoPropio.LeerEstado(db, carga.EnvioId).ConfigureAwait(false);
+                    if (estado.HasValue && estado != Constantes.Agencias.ESTADO_TRAMITADO && estado != Constantes.Agencias.ESTADO_INCIDENTADO)
+                    {
+                        throw new EnvioFueraDeRepartoException(estado.Value);
+                    }
                     try
                     {
                         _ = await db.Database.ExecuteSqlCommandAsync(
@@ -261,6 +272,13 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             try
             {
                 await carga.Registrar(nueva, historia).ConfigureAwait(false);
+            }
+            catch (EnvioFueraDeRepartoException fuera)
+            {
+                // Sugerencia 1701: se ha cerrado a mano (u otro estado) mientras se leía el bulto: no se ha apuntado nada
+                return MalCarga(TipoResultadoReparto.Conflicto, fuera.Estado < 0
+                    ? $"Ahora mismo se está cambiando el envío {envio.Numero} en la oficina. Vuelva a leer el bulto en un momento."
+                    : NoEstaEnReparto(envio.Numero, fuera.Estado));
             }
             catch (ClaveIdempotenciaRepetidaException)
             {

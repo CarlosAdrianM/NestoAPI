@@ -211,6 +211,33 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             Assert.AreEqual("Miguel", andreOtraVez.Detalles.GetType().GetProperty("repartidor").GetValue(andreOtraVez.Detalles));
         }
 
+        // Sugerencia 1701: un bulto de un envío dado por cerrado (con sus bultos en el almacén) no vuelve a la furgoneta como si nada
+        [TestMethod]
+        public async Task CerradoAMano_NoSeCarga_ConMensajeDeUsted()
+        {
+            repositorio.Con(Envio(251304, Constantes.Agencias.ESTADO_CERRADO_A_MANO));
+
+            var resultado = await servicio.Cargar(Carga("RP251304-1"), ANDRE);
+
+            Assert.AreEqual(TipoResultadoReparto.Conflicto, resultado.Tipo);
+            Assert.AreEqual("El envío 251304 ya no está en reparto: se dio por cerrado en la oficina con sus bultos en el almacén. No lo cargue: " +
+                "déjelo en el almacén y, si hay que volver a mandarlo, que la oficina haga un envío nuevo.", resultado.Mensaje);
+            Assert.AreEqual(0, cargas.Filas.Count);
+        }
+
+        [TestMethod]
+        public async Task CerradoAManoMientrasSeLee_LaCargaLoVeBajoElBloqueoYNoSeApunta()
+        {
+            repositorio.Con(Envio(251305, Constantes.Agencias.ESTADO_INCIDENTADO));
+            cargas.CerradoBajoElBloqueo = Constantes.Agencias.ESTADO_CERRADO_A_MANO;
+
+            var resultado = await servicio.Cargar(Carga("RP251305-1"), ANDRE);
+
+            Assert.AreEqual(TipoResultadoReparto.Conflicto, resultado.Tipo);
+            StringAssert.Contains(resultado.Mensaje, "se dio por cerrado en la oficina");
+            Assert.AreEqual(0, cargas.Filas.Count);
+        }
+
         [TestMethod]
         public async Task EnvioNoEnReparto_409ConElMotivo_CodigoMalOBultoQueNoExiste404_SinClave400()
         {
@@ -435,6 +462,8 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             public readonly List<CargaBultoReparto> Filas = new List<CargaBultoReparto>();
             public readonly List<EnvioHistoria> Historias = new List<EnvioHistoria>();
             public CargaBultoReparto SimularCarrera;
+            /// <summary>Sugerencia 1701: el envío se cierra a mano justo antes de apuntar la carga (lo ve bajo el bloqueo).</summary>
+            public short? CerradoBajoElBloqueo;
 
             public bool ScriptAplicado() => Script;
 
@@ -445,6 +474,10 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
 
             public Task Registrar(CargaBultoReparto carga, IList<EnvioHistoria> historia)
             {
+                if (CerradoBajoElBloqueo.HasValue)
+                {
+                    throw new EnvioFueraDeRepartoException(CerradoBajoElBloqueo.Value);
+                }
                 if (SimularCarrera != null)
                 {
                     Filas.Add(SimularCarrera);

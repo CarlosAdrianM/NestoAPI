@@ -1010,10 +1010,18 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             }
         }
 
-        private static string NoEstaEnReparto(EnviosAgencia envio)
-            => envio.Estado < Constantes.Agencias.ESTADO_TRAMITADO
-                ? $"El envío {envio.Numero} todavía no está tramitado: tramítelo antes de repartirlo."
-                : $"El envío {envio.Numero} ya no está en reparto (devuelto o cerrado a mano).";
+        private static string NoEstaEnReparto(EnviosAgencia envio) => NoEstaEnReparto(envio.Numero, envio.Estado);
+
+        /// <summary>
+        /// Sugerencia 1701: el cerrado a mano lo dice claro (sus bultos se dieron por vueltos al almacén: no se cargan ni se reparten).
+        /// </summary>
+        internal static string NoEstaEnReparto(int numero, short estado)
+            => estado < Constantes.Agencias.ESTADO_TRAMITADO
+                ? $"El envío {numero} todavía no está tramitado: tramítelo antes de repartirlo."
+                : estado == Constantes.Agencias.ESTADO_CERRADO_A_MANO
+                    ? $"El envío {numero} ya no está en reparto: se dio por cerrado en la oficina con sus bultos en el almacén. No lo cargue: " +
+                      "déjelo en el almacén y, si hay que volver a mandarlo, que la oficina haga un envío nuevo."
+                    : $"El envío {numero} ya no está en reparto (devuelto o cerrado a mano).";
 
         private static T ADto<T>(EnviosAgencia e, T dto) where T : EnvioRepartoDTO
         {

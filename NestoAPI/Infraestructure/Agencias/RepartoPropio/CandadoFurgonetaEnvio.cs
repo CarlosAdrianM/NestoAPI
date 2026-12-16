@@ -30,15 +30,20 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
     /// <item>Con eso, desde oficina no se puede dar por cerrado, anular, borrar ni cambiar la agencia o pasar a un estado terminal
     /// (<see cref="EsEstadoTerminal"/>) un envío de la 14: 409 <see cref="CODIGO_EN_FURGONETA"/>. Lo que hace el repartidor en Ariadna
     /// (entregar, incidencia, descargar, recoger) y la red de seguridad no pasan por aquí.</item>
-    /// <item>Y «Dar por cerrado» nunca vale para la 14 (<see cref="CODIGO_CIERRE_NO_PERMITIDO"/>).</item>
+    /// <item>«Dar por cerrado» en la 14: desde la sugerencia 1701 (16/12/26), solo un incidentado con TODOS sus bultos de vuelta en el
+    /// almacén (<see cref="ReglaCierreAManoRepartoPropio"/>); las paradas de una nota de recogida o de cobro, nunca (<see cref="CODIGO_CIERRE_NO_PERMITIDO"/>).</item>
     /// </list>
     /// </summary>
     public static class CandadoFurgonetaEnvio
     {
         public const string CODIGO_EN_FURGONETA = "EN_FURGONETA";
         public const string CODIGO_CIERRE_NO_PERMITIDO = "CIERRE_NO_PERMITIDO";
-        public const string MENSAJE_CIERRE_NO_PERMITIDO = "Un envío del reparto propio no se da por cerrado: se entrega (en Ariadna), " +
-            "o se anula con sus bultos de vuelta en el almacén.";
+        /// <summary>
+        /// Sugerencia 1701: antes decía «o se anula con sus bultos de vuelta en el almacén», pero Anular no admite incidentados. Hoy el
+        /// 409 de las notas de recogida y de cobro lleva su propio mensaje (<see cref="ReglaCierreAManoRepartoPropio"/>); este es el general.
+        /// </summary>
+        public const string MENSAJE_CIERRE_NO_PERMITIDO = "Un envío del reparto propio solo se da por cerrado si está incidentado y todos sus " +
+            "bultos constan de vuelta en el almacén (leídos en Ariadna); si no, se entrega en Ariadna.";
 
         /// <summary>¿Le aplica el candado? Solo la agencia 14.</summary>
         public static bool Aplica(EnviosAgencia envio) => envio != null && envio.Agencia == Constantes.Agencias.AGENCIA_REPARTO_PROPIO;

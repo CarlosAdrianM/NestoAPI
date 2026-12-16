@@ -2809,7 +2809,9 @@ namespace NestoAPI.Controllers
         /// NestoAPI#676 (Sugerencia 673): da por cerrado un envío INCIDENTADO que la agencia nunca cerró. Pasa a
         /// «Cerrado a mano» (Estado 5, ver <see cref="CierreManualEnvio"/> cómo se comporta) y
         /// deja en EnviosHistoria el estado y la incidencia anteriores con el usuario del token, la fecha y el motivo.
-        /// Sale de Incidentados y el seguimiento automático ya no lo vuelve a consultar ni a avisar.
+        /// Sale de Incidentados y el seguimiento automático ya no lo vuelve a consultar ni a avisar. Sugerencia 1701: en el reparto propio,
+        /// solo con TODOS sus bultos de vuelta en el almacén (<see cref="Infraestructure.Agencias.RepartoPropio.ReglaCierreAManoRepartoPropio"/>;
+        /// 409 EN_FURGONETA, BULTOS_SIN_LOCALIZAR, BULTOS_SIN_COMPROBAR, DECISION_PENDIENTE o CIERRE_NO_PERMITIDO en notas de recogida y cobro).
         /// </summary>
         [HttpPost]
         [Authorize]
@@ -2823,18 +2825,6 @@ namespace NestoAPI.Controllers
                 return NotFound();
             }
 
-            // Carlos 20/11/26: un envío del reparto propio no se da por cerrado (se entrega en Ariadna, o se anula con sus bultos en el
-            // almacén). Con algún bulto en una furgoneta, además, quién lo lleva.
-            if (Infraestructure.Agencias.RepartoPropio.CandadoFurgonetaEnvio.Aplica(envio))
-            {
-                IHttpActionResult enFurgoneta = await CandadoFurgoneta(envio);
-                if (enFurgoneta != null)
-                {
-                    return enFurgoneta;
-                }
-                return Content(HttpStatusCode.Conflict, Infraestructure.Agencias.RepartoPropio.CandadoFurgonetaEnvio.CuerpoCierreNoPermitido());
-            }
-
             string error = CierreManualEnvio.Validar(envio, datos?.Motivo);
             if (error != null)
             {
@@ -2842,6 +2832,32 @@ namespace NestoAPI.Controllers
             }
 
             string usuario = UsuarioAuditoriaHelper.ParaAuditoria(UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"));
+
+            // Sugerencia 1701 (Carlos 16/12/26): un envío del reparto propio solo se da por cerrado con TODOS sus bultos de vuelta en el
+            // almacén, comprobado bajo el bloqueo del envío (el mismo que Cargar) y en la misma transacción que el cierre. Si no se puede
+            // comprobar, no se cierra. Las notas de recogida y de cobro siguen sus caminos (CIERRE_NO_PERMITIDO).
+            if (Infraestructure.Agencias.RepartoPropio.CandadoFurgonetaEnvio.Aplica(envio))
+            {
+                Infraestructure.Agencias.RepartoPropio.ResultadoCierreAManoReparto cierre =
+                    await CierreRepartoPropio.Cerrar(envio, datos.Motivo, usuario, DateTime.Now);
+                if (cierre.MensajeInvalido != null)
+                {
+                    return BadRequest(cierre.MensajeInvalido);
+                }
+                if (!cierre.Cerrado)
+                {
+                    return Content(HttpStatusCode.Conflict, cierre.Cuerpo409);
+                }
+                // Sin anular el reenvío «sobrante»: aquí los bultos han VUELTO al almacén (no es una entrega), así que el reenvío hace falta.
+                return Ok(new EnvioCerradoDTO
+                {
+                    Numero = envio.Numero,
+                    Pedido = envio.Pedido,
+                    Estado = envio.Estado,
+                    DetalleEstado = envio.DetalleEstado
+                });
+            }
+
             short estadoAntesDeCerrar = envio.Estado;
             List<EnvioHistoria> historia = CierreManualEnvio.Aplicar(envio, datos.Motivo, usuario, DateTime.Now);
             foreach (EnvioHistoria fila in historia)
@@ -4477,6 +4493,15 @@ namespace NestoAPI.Controllers
             => db.Database.ExecuteSqlCommandAsync(
                 "INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, NULL, @p2)",
                 RastroBorradoEnvio.TABLA, json, RastroBorradoEnvio.Recortar(usuario, 50));
+
+        private Infraestructure.Agencias.RepartoPropio.ServicioCierreAManoRepartoPropio cierreRepartoPropio;
+        /// <summary>Sugerencia 1701: «Dar por cerrado» un envío de la 14. Sustituible en los tests.</summary>
+        internal Infraestructure.Agencias.RepartoPropio.ServicioCierreAManoRepartoPropio CierreRepartoPropio
+        {
+            get => cierreRepartoPropio ?? (cierreRepartoPropio = new Infraestructure.Agencias.RepartoPropio.ServicioCierreAManoRepartoPropio(
+                new Infraestructure.Agencias.RepartoPropio.DatosCierreAManoRepartoSql(db), ex => RegistrarEnElmah?.Invoke(ex)));
+            set => cierreRepartoPropio = value;
+        }
 
         private Infraestructure.Agencias.RepartoPropio.ILectorFurgonetaEnvio lectorFurgoneta;
         /// <summary>Carlos 20/11/26: si algún bulto del envío va en una furgoneta. Sustituible en los tests.</summary>
