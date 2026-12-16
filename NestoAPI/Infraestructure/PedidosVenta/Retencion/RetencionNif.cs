@@ -149,10 +149,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Retencion
         private static string Nif(string nif) => string.IsNullOrWhiteSpace(nif) ? "(vacío)" : nif.Trim();
         private static string Cliente(string cliente) => cliente?.Trim();
 
-        /// <summary>Qué hay que hacer, igual en todos los mensajes.</summary>
-        /// <summary>Lo mismo sin el pedido (cursos, alta).</summary>
+        /// <summary>Qué hay que hacer, sin hablar del pedido (cursos, alta).</summary>
         public const string COMO_ARREGLARLO_FICHA = "Corrija el NIF en la ficha del cliente (o, si es un documento de otro país, elija en la ficha el país que lo expidió).";
 
+        /// <summary>Qué hay que hacer, igual en todos los mensajes de un pedido.</summary>
         public const string COMO_ARREGLARLO = "Corrija el NIF en la ficha del cliente (o, si es un documento de otro país, elija en la ficha el país que lo expidió); " +
             "en cuanto quede bien, el pedido se libera solo y vuelve a su modo de servicio.";
 

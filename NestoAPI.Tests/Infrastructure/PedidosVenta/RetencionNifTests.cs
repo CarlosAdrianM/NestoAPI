@@ -691,7 +691,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
 
             StringAssert.Contains(encendida, "RETENIDO");
             Assert.IsFalse(apagada.Contains("RETENIDO"));
-            StringAssert.Contains(factura, "ya había salido");
+            StringAssert.Contains(factura, "se ha emitido igualmente");
             foreach (string texto in new[] { encendida, apagada, factura })
             {
                 Assert.IsFalse(texto.Contains("01/12/2026"), texto);

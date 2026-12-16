@@ -21,7 +21,7 @@ namespace NestoAPI.Controllers
     [CerradoAClientesTienda]
     public class RetencionNifController : ApiController
     {
-        internal Func<ILectorEstadoNifClientes> CrearLector { get; set; } = () => new LectorEstadoNifClientes();
+        internal Func<ILectorEstadoNifClientes> CrearLector { get; set; } = () => new LectorEstadoNifClientes { SinGuardarIncorrecto = true };
         internal Func<IParametrosEmbudoDiario> CrearParametros { get; set; } = () => new ParametrosEmbudoDiarioEF();
         internal Func<bool> Interruptor { get; set; } = InterruptorRetencionNif.Encendido;
         internal Action<string> EncolarLiberacion { get; set; } = RetencionNifJobsService.EncolarLiberacion;
@@ -30,7 +30,8 @@ namespace NestoAPI.Controllers
         // GET api/Clientes/12345/EstadoNif
         /// <summary>
         /// El estado del NIF del cliente (de su ficha principal) y si sus pedidos se van a retener, con el texto para avisar al elegirlo.
-        /// Solo pregunta a la AEAT si el NIF aún no se ha validado (luego queda guardado). Ligero: para la plantilla y el detalle del pedido.
+        /// Solo pregunta a la AEAT si el NIF aún no se ha validado (si sale correcto queda guardado; si sale
+        /// incorrecto, lo guarda el pedido, que es quien avisa al vendedor). Ligero: para la plantilla y el detalle del pedido.
         /// </summary>
         [HttpGet]
         [Route("api/Clientes/{cliente}/EstadoNif")]

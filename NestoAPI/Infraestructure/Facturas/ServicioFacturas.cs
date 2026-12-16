@@ -912,8 +912,8 @@ namespace NestoAPI.Infraestructure.Facturas
                     respuestaFactura.Avisos.Add(
                         $"La factura {resultadoProcedimiento} se ha creado, PERO el NIF '{validacionNif.Nif}' " +
                         $"del cliente {cabPedido.Nº_Cliente?.Trim()} no está registrado en la AEAT " +
-                        $"({validacionNif.ResultadoAeat ?? "NO IDENTIFICADO"}). Se ha hecho porque el pedido ya había salido, " +
-                        "pero con este NIF no se puede declarar bien a Verifactu. Se ha enviado un correo al " +
+                        $"({validacionNif.ResultadoAeat ?? "NO IDENTIFICADO"}). Con este NIF " +
+                        "no se puede declarar bien a Verifactu. Se ha enviado un correo al " +
                         "vendedor (con copia a Administración) para pedir el NIF correcto.");
                     try
                     {

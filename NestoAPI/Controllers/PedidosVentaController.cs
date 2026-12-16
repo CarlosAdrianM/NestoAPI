@@ -4668,7 +4668,7 @@ namespace NestoAPI.Controllers
                         $"el pedido {pedido.numero}", esFactura: false,
                         nif: validacionNif.Nif, nombre: validacionNif.Nombre,
                         resultadoAeat: validacionNif.ResultadoAeat,
-                        usuario: pedido.Usuario, pedido: pedido.numero);
+                        usuario: pedido.Usuario, pedido: pedido.numero, pedidoRetenido: avisoRetencionNif != null);
                     ElmahHelper.Log(new Exception(
                         $"[NIF incorrecto] Cliente {pedido.cliente?.Trim()} en el pedido {pedido.numero}: " +
                         $"NIF '{validacionNif.Nif}' no registrado en la AEAT ({validacionNif.ResultadoAeat}). " +

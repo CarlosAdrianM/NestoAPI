@@ -176,6 +176,13 @@ namespace NestoAPI.Infraestructure.Clientes
             return await CalcularEstado(ficha).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Retención por NIF (16/12/26): para la consulta de solo aviso al elegir el cliente (GET …/EstadoNif). Un INCORRECTO recién
+        /// descubierto no se guarda: si se guardase, el pedido que viene detrás ya no sería «acaba de resultar incorrecto» y el vendedor
+        /// se quedaría sin su correo y sin el aviso de la campana. Lo guarda el pedido. El CORRECTO sí se guarda.
+        /// </summary>
+        internal bool SinGuardarIncorrecto { get; set; }
+
         public async Task<ResultadoValidacionNif> ValidarSiHaceFalta(string empresa, string cliente, string contacto, string usuario)
         {
             Cliente ficha = await LeerFicha(empresa, cliente, contacto).ConfigureAwait(false);
@@ -249,7 +256,10 @@ namespace NestoAPI.Infraestructure.Clientes
                 FechaValidacion = DateTime.Now,
                 Usuario = usuario
             };
-            await almacen.Guardar(registro).ConfigureAwait(false);
+            if (respuesta.NifValidado || !SinGuardarIncorrecto)
+            {
+                await almacen.Guardar(registro).ConfigureAwait(false);
+            }
 
             return new ResultadoValidacionNif
             {

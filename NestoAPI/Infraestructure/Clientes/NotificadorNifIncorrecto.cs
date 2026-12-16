@@ -23,34 +23,30 @@ namespace NestoAPI.Infraestructure.Clientes
         /// <summary>NestoAPI#557: tipo del aviso en la campana de Nesto y en la push de NestoApp.</summary>
         public const string TIPO_NOTIFICACION = "NifIncorrectoPedido";
 
-        /// <summary>16/12/26: la retención por NIF incorrecto (Clientes.RetenerNifIncorrecto), que cambia lo que se le dice.</summary>
-        private readonly Func<bool> retencionEncendida;
-
         /// <summary>
-        /// Qué pasa con el documento (16/12/26: ya no hay «periodo de gracia hasta el 01/12/2026»). Con la retención encendida, el pedido
-        /// queda retenido hasta que se corrija; apagada, sigue su curso, pero la factura no se podrá declarar bien a Verifactu. La factura
-        /// solo se hace con el NIF mal cuando el pedido ya había salido. PURA.
+        /// Qué pasa con el documento (16/12/26: ya no hay «periodo de gracia hasta el 01/12/2026»). Solo se dice que el
+        /// pedido está RETENIDO si ESTE pedido lo está (con el interruptor encendido tampoco se retienen las notas de entrega, los que van
+        /// sin IVA…). PURA.
         /// </summary>
-        internal static string TextoConsecuencia(bool esFactura, bool retencionEncendida)
+        internal static string TextoConsecuencia(bool esFactura, bool pedidoRetenido)
         {
             if (esFactura)
             {
-                return "<b>La factura se ha emitido igualmente</b> porque el pedido ya había salido, pero con este NIF no se puede " +
+                return "<b>La factura se ha emitido igualmente</b>, pero con este NIF no se puede " +
                     "declarar bien a Verifactu: hay que corregirlo cuanto antes.";
             }
-            return retencionEncendida
+            return pedidoRetenido
                 ? "<b>El pedido ha quedado RETENIDO</b>: no saldrá ni se facturará hasta que se corrija el NIF. En cuanto quede bien, " +
                   "se libera solo y vuelve a su modo de servicio."
-                : "Por ahora el pedido sigue su curso, pero con este NIF <b>la factura no se podrá declarar bien a Verifactu</b>. " +
+                : "Con este NIF <b>la factura no se podrá declarar bien a Verifactu</b>. " +
                   "Corríjalo antes de que se facture.";
         }
 
         /// <param name="notificaciones">NestoAPI#557: si se pasa, el aviso de un PEDIDO llega también a la
         /// campana de Nesto y a NestoApp del usuario que lo metió. Null = solo correo.</param>
         public NotificadorNifIncorrecto(NVEntities db, IServicioCorreoElectronico servicioCorreo = null,
-            IServicioNotificacionesPush notificaciones = null, Func<bool> retencionEncendida = null)
+            IServicioNotificacionesPush notificaciones = null)
         {
-            this.retencionEncendida = retencionEncendida ?? PedidosVenta.Retencion.InterruptorRetencionNif.Encendido;
             this.db = db;
             this.servicioCorreo = servicioCorreo ?? new ServicioCorreoElectronico();
             this.notificaciones = notificaciones;
@@ -63,8 +59,9 @@ namespace NestoAPI.Infraestructure.Clientes
         /// es el general o no tiene correo, el aviso va a su CorreoDefecto de ParametrosUsuario.</param>
         /// <param name="pedido">NestoAPI#557: el pedido que se acaba de crear. Con él, el aviso llega además a la
         /// campana de Nesto / NestoApp del usuario y al pulsarlo se abre el pedido.</param>
+        /// <param name="pedidoRetenido">16/12/26: este pedido ha quedado retenido por el NIF (lo dice el correo y el aviso).</param>
         public async Task Enviar(string empresa, string cliente, string contexto, bool esFactura,
-            string nif, string nombre, string resultadoAeat, string usuario = null, int? pedido = null)
+            string nif, string nombre, string resultadoAeat, string usuario = null, int? pedido = null, bool pedidoRetenido = false)
         {
             Cliente ficha = await LeerFichaPrincipalOContacto(empresa, cliente).ConfigureAwait(false);
             Vendedor vendedor = ficha == null ? null : db.Vendedores
@@ -89,7 +86,7 @@ namespace NestoAPI.Infraestructure.Clientes
                     $"<p>El NIF <b>{nif?.Trim()}</b> del cliente <b>{cliente?.Trim()} - {nombre?.Trim()}</b> " +
                     $"no está registrado en el censo de la AEAT (resultado: {resultadoAeat ?? "NO IDENTIFICADO"}). " +
                     $"Se ha detectado al procesar {contexto}.</p>" +
-                    $"<p>{TextoConsecuencia(esFactura, retencionEncendida())}</p>" +
+                    $"<p>{TextoConsecuencia(esFactura, pedidoRetenido)}</p>" +
                     "<p><b>Por favor, pida al cliente el NIF correcto</b> (tal como figura en su DNI o CIF) " +
                     "y corríjalo en la ficha. Si es un documento de otro país, elija en la ficha el país que lo expidió. " +
                     "Al corregirlo se revalida solo y desaparecen los avisos.</p>"
@@ -118,7 +115,7 @@ namespace NestoAPI.Infraestructure.Clientes
 
             if (pedido.HasValue && notificaciones != null)
             {
-                await AvisarEnAplicaciones(empresa, cliente, nombre, nif, pedido.Value, usuario).ConfigureAwait(false);
+                await AvisarEnAplicaciones(empresa, cliente, nombre, nif, pedido.Value, usuario, pedidoRetenido).ConfigureAwait(false);
             }
         }
 
@@ -127,7 +124,7 @@ namespace NestoAPI.Infraestructure.Clientes
         /// aviso le llega también a la campana de Nesto (buzón + SignalR) y, si usa NestoApp, en una push.
         /// Nunca lanza: el pedido ya está creado.
         /// </summary>
-        internal async Task AvisarEnAplicaciones(string empresa, string cliente, string nombre, string nif, int pedido, string usuario)
+        internal async Task AvisarEnAplicaciones(string empresa, string cliente, string nombre, string nif, int pedido, string usuario, bool pedidoRetenido = false)
         {
             if (string.IsNullOrWhiteSpace(usuario))
             {
@@ -140,7 +137,7 @@ namespace NestoAPI.Infraestructure.Clientes
                 {
                     Titulo = $"NIF incorrecto del cliente {cliente?.Trim()}",
                     Cuerpo = $"Pedido {pedido} ({nombre?.Trim()}): el NIF {nif?.Trim()} no está en el censo de la AEAT. " +
-                        (retencionEncendida() ? "El pedido queda retenido hasta que se corrija. " : string.Empty) +
+                        (pedidoRetenido ? "El pedido queda retenido hasta que se corrija. " : string.Empty) +
                         "Pida al cliente el NIF correcto y corríjalo en la ficha.",
                     Tipo = TIPO_NOTIFICACION,
                     Datos = new Dictionary<string, string>

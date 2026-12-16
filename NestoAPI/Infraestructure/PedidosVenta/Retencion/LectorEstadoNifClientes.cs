@@ -74,6 +74,9 @@ WHERE c.Empresa = @empresa AND c.ClientePrincipal = 1 AND c.[Nº Cliente] IN ({0
 
         private readonly Func<NVEntities> crearContexto;
 
+        /// <summary>Consulta de solo aviso: ver <see cref="ServicioValidacionNif.SinGuardarIncorrecto"/>.</summary>
+        public bool SinGuardarIncorrecto { get; set; }
+
         public LectorEstadoNifClientes(Func<NVEntities> crearContexto = null)
         {
             this.crearContexto = crearContexto ?? (() =>
@@ -96,7 +99,7 @@ WHERE c.Empresa = @empresa AND c.ClientePrincipal = 1 AND c.[Nº Cliente] IN ({0
             {
                 using (NVEntities db = crearContexto())
                 {
-                    return await new ServicioValidacionNif(db).ValidarPrincipal(limpio, ReglaRetencionNif.USUARIO).ConfigureAwait(false);
+                    return await new ServicioValidacionNif(db) { SinGuardarIncorrecto = SinGuardarIncorrecto }.ValidarPrincipal(limpio, ReglaRetencionNif.USUARIO).ConfigureAwait(false);
                 }
             }
             return await Task.Run(() => LeerSincrono(limpio)).ConfigureAwait(false);
