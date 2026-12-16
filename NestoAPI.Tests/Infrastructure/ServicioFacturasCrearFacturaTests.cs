@@ -331,11 +331,10 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
-        public async Task CrearFactura_NifIncorrectoConBloqueoEncendido_NoFactura()
+        public async Task CrearFactura_NifIncorrectoConRetencionEncendidaYAlbaranHecho_NoSeFrena()
         {
-            // NestoAPI#328: con el flag encendido (a partir del 01/12/2026), un NIF incorrecto
-            // bloquea la factura ANTES de crearla, con mensaje accionable. Con el flag apagado
-            // (periodo de gracia, valor por defecto) se factura con avisos.
+            // Carlos 16/12/26: el freno va ANTES (pedido retenido, albarán y etiqueta frenados). Con el albarán hecho el paquete ya ha
+            // salido: se factura y se avisa (antes Verifactu:BloquearNifIncorrecto frenaba la factura y el albarán se quedaba sin ella).
             var pedido = new CabPedidoVta
             {
                 Empresa = "1",
@@ -358,28 +357,30 @@ namespace NestoAPI.Tests.Infrastructure
                 });
             var servicio = new ServicioFacturas(db, null, servicioValidacionNif: validacionNif);
 
-            bool flagOriginal = ServicioFacturas.BloquearNifIncorrecto;
+            System.Func<bool> original = ServicioFacturas.RetencionNifEncendida;
             try
             {
-                ServicioFacturas.BloquearNifIncorrecto = true;
-
-                var ex = await Assert.ThrowsExceptionAsync<FacturacionException>(
-                    () => servicio.CrearFactura("1", 922700, "test"));
-
-                StringAssert.Contains(ex.Message, "90021192");
-                StringAssert.Contains(ex.Message, "censo de la AEAT");
-                StringAssert.Contains(ex.Message, "Corrija el NIF");
+                ServicioFacturas.RetencionNifEncendida = () => true;
+                // El flujo sigue (y acaba fallando más adelante por los fakes sin SP); lo que importa es que NO sea el freno del NIF.
+                try
+                {
+                    _ = await servicio.CrearFactura("1", 922700, "test");
+                }
+                catch (System.Exception ex)
+                {
+                    Assert.IsFalse(ex.Message.Contains("censo de la AEAT"), $"Con el albarán hecho el NIF incorrecto no frena la factura: {ex.Message}");
+                }
             }
             finally
             {
-                ServicioFacturas.BloquearNifIncorrecto = flagOriginal;
+                ServicioFacturas.RetencionNifEncendida = original;
             }
         }
 
         [TestMethod]
         public async Task CrearFactura_NifIncorrectoConFlagApagado_NoBloquea()
         {
-            // Periodo de gracia (hasta 01/12/2026): se factura igualmente, solo con avisos.
+            // Con la retención por NIF apagada: se factura igualmente, solo con avisos.
             var pedido = new CabPedidoVta
             {
                 Empresa = "1",

@@ -60,6 +60,10 @@ namespace NestoAPI.Models.Picking
 
             switch (pedido.MotivoNoSale)
             {
+                case MotivoNoSalePicking.Retenido when Infraestructure.PedidosVenta.Retencion.ReglaRetencionNif.EsRetencionPorNif(pedido.Retencion):
+                    // Retención por NIF incorrecto (16/12/26): no se libera con el botón, sino corrigiendo el NIF
+                    return Crear(inicio + "está retenido porque " + Infraestructure.PedidosVenta.Retencion.ReglaRetencionNif.MotivoSinPrefijo(pedido.Retencion.Motivo),
+                        ERROR_RETENIDO, pedido);
                 case MotivoNoSalePicking.Retenido:
                     string retenido = pedido.Retencion != null
                         ? "está " + Infraestructure.PedidosVenta.Retencion.TextosRetencion.Descripcion(pedido.Retencion, false)

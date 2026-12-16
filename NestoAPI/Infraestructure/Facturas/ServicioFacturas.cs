@@ -121,12 +121,11 @@ namespace NestoAPI.Infraestructure.Facturas
         private readonly Clientes.IServicioValidacionNif servicioValidacionNif;
         private readonly Clientes.NotificadorNifIncorrecto notificadorNif;
 
-        // NestoAPI#328: bloqueo de facturación con NIF incorrecto. APAGADO de inicio (periodo
-        // de gracia): se enciende en el Web.config cuando llegue la obligatoriedad (01/12/2026)
-        // y las fichas estén limpias. Internal set para tests.
-        internal static bool BloquearNifIncorrecto { get; set; } =
-            string.Equals(System.Configuration.ConfigurationManager.AppSettings["Verifactu:BloquearNifIncorrecto"],
-                "true", StringComparison.OrdinalIgnoreCase);
+        // NestoAPI#328 → Carlos 16/12/26: el bloqueo por NIF incorrecto ya no es Verifactu:BloquearNifIncorrecto del Web.config, que
+        // frenaba la factura de un pedido que YA había salido (paquete sin factura). Ahora es el interruptor de la retención por NIF
+        // (Clientes.RetenerNifIncorrecto, en ejecución): el freno va antes (pedido retenido, albarán y etiqueta frenados) y aquí solo
+        // se frena si aún no ha salido nada (ReglaRetencionNif.FrenaLaFactura). Sustituible en los tests.
+        internal static Func<bool> RetencionNifEncendida { get; set; } = PedidosVenta.Retencion.InterruptorRetencionNif.Encendido;
 
         public CabFacturaVta CargarCabFactura(string empresa, string numeroFactura)
         {
@@ -784,13 +783,16 @@ namespace NestoAPI.Infraestructure.Facturas
                         $"al facturar el pedido {pedido}: {exValidacionNif.Message}", exValidacionNif));
                 }
             }
-            if (validacionNif?.Estado == Clientes.EstadoValidacionNif.Incorrecto && BloquearNifIncorrecto)
+            // 16/12/26: con algo ya albaranado el paquete ha salido: se factura y se avisa (más abajo). Solo se frena sin nada albaranado.
+            if (validacionNif?.Estado == Clientes.EstadoValidacionNif.Incorrecto
+                && PedidosVenta.Retencion.ReglaRetencionNif.FrenaLaFactura(RetencionNifEncendida(), validacionNif.Estado,
+                    cabPedido.LinPedidoVtas.Any(l => l.Estado == Constantes.EstadosLineaVenta.ALBARAN)))
             {
                 throw new FacturacionException(
                     $"El pedido {pedido} no se puede facturar: el NIF '{validacionNif.Nif}' del cliente " +
                     $"{cabPedido.Nº_Cliente?.Trim()} no está registrado en el censo de la AEAT " +
                     $"({validacionNif.ResultadoAeat ?? "NO IDENTIFICADO"}). Corrija el NIF en la ficha " +
-                    "del cliente (se revalida automáticamente) y vuelva a facturar.",
+                    "del cliente (se revalida sola) y vuelva a facturar.",
                     "FACTURACION_NIF_INCORRECTO",
                     empresa: empresa,
                     pedido: pedido,
@@ -910,9 +912,9 @@ namespace NestoAPI.Infraestructure.Facturas
                     respuestaFactura.Avisos.Add(
                         $"La factura {resultadoProcedimiento} se ha creado, PERO el NIF '{validacionNif.Nif}' " +
                         $"del cliente {cabPedido.Nº_Cliente?.Trim()} no está registrado en la AEAT " +
-                        $"({validacionNif.ResultadoAeat ?? "NO IDENTIFICADO"}). A partir del 01/12/2026 esta " +
-                        "factura NO podría emitirse y el pedido quedaría retenido. Se ha enviado un correo al " +
-                        "vendedor (con copia a administración) para solicitar el NIF correcto.");
+                        $"({validacionNif.ResultadoAeat ?? "NO IDENTIFICADO"}). Con este NIF " +
+                        "no se puede declarar bien a Verifactu. Se ha enviado un correo al " +
+                        "vendedor (con copia a Administración) para pedir el NIF correcto.");
                     try
                     {
                         await notificadorNif.Enviar(Constantes.Empresas.EMPRESA_POR_DEFECTO,

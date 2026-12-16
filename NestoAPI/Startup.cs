@@ -1997,6 +1997,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'pedidos-retenidos-nocturna' configurado (L-S a las 5:35)");
 
+            // Retención por NIF incorrecto (Carlos 16/12/26): cada 15 minutos, la red de seguridad que suelta los pedidos retenidos por el
+            // NIF cuando ya está bien (o el país lo hace extranjero) o con el interruptor Clientes.RetenerNifIncorrecto apagado. Lo normal es
+            // que se suelten antes, al corregir el NIF o apagar el interruptor (por Hangfire, al momento). Sin retenidos por el NIF, no hace nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.PedidosVenta.Retencion.RetencionNifJobsService.ID_JOB,
+                () => Infraestructure.PedidosVenta.Retencion.RetencionNifJobsService.Pasada(),
+                Infraestructure.PedidosVenta.Retencion.RetencionNifJobsService.CRON,
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'retencion-nif-liberar' configurado (cada 15 minutos)");
+
             // NestoAPI#734 (pedido 929559: siete días sin respuesta y sin un segundo aviso): de lunes a viernes a las 10:30 y a las
             // 15:30 (no en festivos de Algete) vuelve a avisar a Administración de las consultas de reembolso abiertas desde hace 4 h
             // o más y, si llevan más de un día laborable, también a Dirección. Sin la tabla no hace nada.

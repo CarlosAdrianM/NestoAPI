@@ -440,7 +440,9 @@ namespace NestoAPI.Infraestructure.Eventos
                 Modalidad = inscripcion?.Modalidad,
                 ImportePagado = inscripcion == null || evento == null ? 0 : ReglasModalidadEvento.ImporteDe(inscripcion, evento)
             };
-            return ReglasFacturacionCurso.MotivoNoAutomatizable(pagadaPorLaSenal, evento);
+            return ReglasFacturacionCurso.MotivoNoAutomatizable(pagadaPorLaSenal, evento)
+                // Retención por NIF incorrecto (16/12/26): no se cobra la señal de un cliente al que luego no se podría facturar el curso
+                ?? RetencionNifCursos.MotivoNoCobrar(inscripcion);
         }
 
         /// <summary>El enganche del corte 1. Con los dos interruptores apagados no hace nada (la inscripción se queda Pagada).</summary>
@@ -513,8 +515,12 @@ namespace NestoAPI.Infraestructure.Eventos
             try
             {
                 string motivo = ReglasFacturacionCurso.MotivoNoAutomatizable(inscripcion, evento);
-                if (motivo != null && fila.Pedido == null)
+                // Retención por NIF incorrecto (16/12/26): sin la factura hecha, se para ANTES del pedido y de la factura (lo cobrado se
+                // queda a cuenta del cliente, sin liquidar). También con el pedido ya creado (plantilla): el albarán lo frenaría a medias.
+                string motivoNif = string.IsNullOrWhiteSpace(fila.Factura) ? RetencionNifCursos.MotivoNoFacturar(inscripcion) : null;
+                if ((motivo != null && fila.Pedido == null) || motivoNif != null)
                 {
+                    motivo = motivo != null && fila.Pedido == null ? motivo : motivoNif;
                     bool nuevo = fila.Estado != EstadosFacturacionCurso.NO_AUTOMATIZABLE || fila.Mensaje != motivo;
                     fila.Estado = EstadosFacturacionCurso.NO_AUTOMATIZABLE;
                     fila.Mensaje = motivo;

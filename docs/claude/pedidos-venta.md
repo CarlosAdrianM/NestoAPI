@@ -1278,3 +1278,57 @@ puede que aquello no estuviera en el almacén la primera vez y haya que mandarlo
 - Ariadna: `PedidoPackingAlmacenDTO.AvisoComentario` (aditivo) en `GET api/Almacen/Packing…` (`LeerPacking` y `LeerPackingDePedido`, con
   `IRepositorioPreparacionAlmacen.LeerUltimasEntregasAnteriores`). Ariadna solo lo pinta (Ariadna `lectura-salidas-packing.md`).
 - Tests: `AvisoPickingLoPendienteTests`, `AvisoComentarioRepetidoTests` (y `GestorAvisosPickingTests`, adaptado a `Preparar`).
+
+## Retención de pedidos de clientes con el NIF incorrecto (Carlos, 16/12/26)
+
+Decisiones de Carlos (no reabrir): ningún paquete sale sin poder hacer su factura, así que el freno va ANTES (pedido RETENIDO, modo 5 con
+fila en `PedidosRetenidos`) y no se libera hasta que el NIF esté bien; se quita en ejecución con un interruptor; un cliente extranjero no es
+«NIF incorrecto» (lo decide el país de la ficha, desde el alta); los de factura simplificada (9500 incluido) nunca se retienen; se avisa antes
+(al elegir el cliente y al guardar).
+
+- **Interruptor**: `Clientes.RetenerNifIncorrecto` en ParametrosUsuario «(defecto)», empresa 1. Solo «1» = encendido; sin fila, vacío,
+  otro valor o fallo al leer = APAGADO. Se lee en cada uso (`InterruptorRetencionNif`). `GET/PUT api/Clientes/RetenerNifIncorrecto`
+  (`RetencionNifController`; el PUT solo Dirección e Informática, 403 si no; rastro en Modificaciones por `ParametrosEmbudoDiarioEF.Escribir`).
+  Al apagarlo se encolan por Hangfire las liberaciones. Sustituye a `Verifactu:BloquearNifIncorrecto` del Web.config (ya no se lee).
+- **LA regla** (`ReglaRetencionNif.DebeRetener`, pura): interruptor encendido + estado del NIF del principal INCORRECTO (`ServicioValidacionNif.EstadoDe`,
+  la regla de siempre: país de la UE ≠ ES o de fuera con documento no español = EXTRANJERO solo) + no simplificada + empresa 1 + con IVA (sin
+  IVA acaba en la espejo, que no hace Verifactu) + no nota de entrega + no presupuesto + algo pendiente o en curso + no abono (lo pendiente
+  suma en negativo: no sale paquete, y frenarlo dejaba a medias copias y rectificativas). SinValidar (AEAT caída, sin NIF) no retiene.
+- **Se distingue de una retención a mano** por el usuario `Sistema (NIF incorrecto)` y el motivo que empieza por `NIF incorrecto: ` (dice el
+  NIF, la respuesta de la AEAT y qué hacer). Sin fecha de revisión.
+- **Al guardar** (`ServicioRetencionNif.RetenerTrasGuardar`; POST tras validar el NIF, PUT con `RetenerTrasModificar` sin ir a la AEAT):
+  retiene y devuelve el aviso `PedidoRetenidoNifIncorrecto` (POST en `AvisosGrabacion`, PUT en `Avisos`). Nunca rompe el guardado. Ya retenido
+  (a mano o por otra cosa): no lo pisa, avisa igual. Dentro del TransactionScope de quien llama (unir pedidos, ampliación, cambio de
+  cliente) no abre otra conexión (MSDTC): se retiene por Hangfire al confirmarse (`RetencionNifJobsService.RetenerPedido`), sin aviso.
+- **El PUT de un pedido retenido por el NIF con otro modo** (el cliente tenía el de antes en pantalla) ya no da 400 «Libérelo con Liberar»:
+  el modo se queda en 5 y, si pedía uno distinto del que recupera al liberarse, aviso `ModoServicioRetenidoNif` (`ReglaRetencionNif.AjustarModoAlModificar`,
+  con el contexto del PUT por `RepositorioPedidosRetenidos.LeerActivaCon`). Con una retención a mano, el 400 de siempre.
+- **Picking** (`RetencionNifPicking.Aplicar` en `RellenadorPickingService.Ejecutar`, tras `RellenarRetenciones`): UNA consulta
+  (`LectorEstadoNifClientes.LeerIncorrectos`, por tandas de 500) para todos los candidatos; los del NIF incorrecto pasan a modo 5 en memoria
+  con su retención (motivo `Retenido`, el explicador dice «está retenido porque el NIF…» sin mandar a «Liberar») y se escribe la fila por su
+  lado (si falla, ELMAH y no sale igual). Si no se puede leer, el picking sigue como antes (el albarán lo frena).
+- **Albarán, etiqueta, envío y ampliación**: `GuardiaPedidoRetenido.Motivo` (producción) añade `MotivoNifIncorrecto` detrás de la retención y
+  de la falta: el pedido de un cliente con el NIF incorrecto no sale aunque no esté retenido (de antes del interruptor, tiendas, caminos sin
+  POST). Solo lee; nunca lanza (si falla, sale). `CrearAlbaran` lo comprueba antes de escribir nada (tras las faltas, que solo leen).
+- **«Liberar» a mano**: 409 con qué hacer mientras el NIF siga mal (`ServicioRetencionNif.ConBloqueoNif`, detrás del de la consulta de
+  reembolso), con CUALQUIER retención: la de a mano tampoco puede acabar con el pedido saliendo. Las liberaciones automáticas (fecha de
+  revisión, consulta de reembolso) no se frenan: el picking y la guardia lo vuelven a parar.
+- **Liberación automática** (`LiberarLasQueYaPueden`): solo las retenidas por el NIF; vuelven a su modo anterior si el interruptor está
+  apagado, si el NIF ya no está INCORRECTO (con el NIF sin validar se pregunta a la AEAT una vez por cliente) o si el pedido ya no aplica
+  (nota, sin pendiente, abono). Al momento por Hangfire tras `api/Clientes/CorregirNif`, `MarcarIdentificacionExtranjera`, la ficha con el
+  NIF o el país cambiados (`GestorClientes.ModificarCliente`) y al apagar el interruptor; red de seguridad: job `retencion-nif-liberar`
+  cada 15 minutos. Los recordatorios semanales de retenidos dicen «se liberará solo en cuanto se corrija el NIF».
+- **Factura** (`ServicioFacturas.CrearFactura`): solo se frena sin nada albaranado (`FrenaLaFactura`; en la práctica nunca, porque para
+  facturar hace falta albarán). Con el albarán hecho el paquete ya salió: se factura y se avisa. Correo del NIF incorrecto sin «periodo de
+  gracia hasta el 01/12/2026»: dice lo que pasa según el interruptor (`NotificadorNifIncorrecto.TextoConsecuencia`).
+- **Cursos** (`RetencionNifCursos`): «Inscribir» una reserva de pago sin cobrar → 400 (a la clienta de la app, sin enseñarle el NIF);
+  cobrar la señal en Cajas → no se cobra (`ConfirmadorSenalEvento.MotivoNoFacturaSolo`); lo que llega YA cobrado (enlace, transferencia,
+  marcar pagada, desde la tienda) entra, y su facturación se para antes del pedido y de la factura (`NoAutomatizable` con aviso a
+  Administración; con el pedido de la plantilla ya creado, también): el dinero se queda a cuenta, sin liquidar. Con el NIF ya bien, «Facturar».
+- **Ficha** (`ReglaNifPaisFicha`, con el interruptor encendido y solo en la ficha principal): alta o cambio de NIF/país con el país en España
+  (o vacío) y un NIF sin formato de DNI/NIE/CIF (con «ES» delante vale; se normalizan espacios, guiones y puntos) → 400 que pide el país que
+  expidió el documento. Sin NIF, como siempre; una ficha antigua se modifica si no se tocan el NIF ni el país. Leads de Meta (sin NIF) y Odoo
+  (`BarreraClientesExternos`, no pasa por `PrepararCliente…`) no cambian.
+- **Avisar antes**: `GET api/Clientes/{cliente}/EstadoNif` (`[CerradoAClientesTienda]`; solo va a la AEAT si está sin validar) con `Estado`,
+  `RetienePedidos` y `Texto`. Nesto lo pinta al elegir el cliente en la plantilla y en el detalle del pedido, y enseña los avisos del guardado.
+- Sin tablas nuevas ni scripts. Tests: `RetencionNifTests`; adaptados `ServicioFacturasCrearFacturaTests` (el freno con el albarán hecho).

@@ -830,6 +830,17 @@ GROUP BY RTRIM(c.[Nº Cliente])";
                     importe = 0;
                 }
             }
+            // Retención por NIF incorrecto (16/12/26): una reserva de pago (aún sin cobrar) de un cliente con el NIF incorrecto no se crea,
+            // porque luego no se le podría facturar el curso. Lo que llega YA pagado sí entra (no se pierde el cobro): su facturación
+            // se para antes del pedido (ConfirmadorSenalEvento) y el dinero se queda a cuenta.
+            if (!gratuita && formaPagada == null && importe > 0)
+            {
+                string motivoNif = RetencionNifCursos.MotivoNoInscribir(empresa, cliente, evento.Titulo, clienteDelToken != null);
+                if (motivoNif != null)
+                {
+                    throw new NestoBusinessException(motivoNif);
+                }
+            }
 
             string usuarioAuditoria = UsuarioAuditoriaHelper.ParaAuditoria(UsuarioAuditoriaHelper.Resolver(usuario, null));
             var inscripcion = new EventoInscripcion

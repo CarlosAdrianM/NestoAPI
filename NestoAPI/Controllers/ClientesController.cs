@@ -84,6 +84,8 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(resultado.Motivo);
             }
+            // Retención por NIF incorrecto (16/12/26): sus pedidos retenidos por el NIF se liberan ya (por Hangfire; nunca lanza)
+            Infraestructure.PedidosVenta.Retencion.RetencionNifJobsService.EncolarLiberacion(peticion.Cliente);
             return Ok(resultado);
         }
 
@@ -112,6 +114,8 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(resultado.Motivo);
             }
+            // Retención por NIF incorrecto (16/12/26): sus pedidos retenidos por el NIF se liberan ya (por Hangfire; nunca lanza)
+            Infraestructure.PedidosVenta.Retencion.RetencionNifJobsService.EncolarLiberacion(peticion.Cliente);
             return Ok(resultado);
         }
 

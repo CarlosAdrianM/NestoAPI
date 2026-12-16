@@ -76,6 +76,8 @@ namespace NestoAPI.Infraestructure
         internal System.Net.Mail.MailMessage avisoAlmacenPendiente;
         /// <summary>NestoAPI#716: el motivo del cambio de estado que deja PrepararClienteModificar y anota ModificarCliente tras guardar.</summary>
         internal string motivoCambioEstadoPendiente;
+        /// <summary>16/12/26 (retención por NIF): cambian el NIF o el país en PrepararClienteModificar; ModificarCliente libera tras guardar.</summary>
+        internal bool liberarRetencionNifPendiente;
 
         public GestorClientes(IServicioGestorClientes servicio, IServicioAgencias servicioAgencias, SincronizacionEventWrapper sincronizacionEventWrapper)
         {
@@ -1485,6 +1487,15 @@ namespace NestoAPI.Infraestructure
                 motivoCambioEstadoPendiente = clienteDB.Estado != estadoAntes ? Clientes.MotivoCambioEstadoCliente.ALTA_CON_NIF : null;
             }
 
+            // Retención por NIF incorrecto, punto I (16/12/26): un NIF sin formato español con el país en España se rechaza (400) si cambian
+            // el NIF o el país; con otros datos de una ficha antigua, nada. Y, si cambian, sus pedidos retenidos por el NIF se liberan tras guardar.
+            string motivoNifPais = !clienteDB.ClientePrincipal ? null : Clientes.ReglaNifPaisFicha.MotivoModificar(clienteDB.CIF_NIF, clienteDB.Pais, clienteModificar.Nif, clienteModificar.Pais,
+                global::NestoAPI.Infraestructure.PedidosVenta.Retencion.InterruptorRetencionNif.Encendido());
+            if (motivoNifPais != null)
+            {
+                throw new ValidationException(motivoNifPais);
+            }
+            liberarRetencionNifPendiente = Clientes.ReglaNifPaisFicha.CambiaNifOPais(clienteDB.CIF_NIF, clienteDB.Pais, clienteModificar.Nif, clienteModificar.Pais);
             // test se rellenan los datos y el CIF sobre todo
             clienteDB.CIF_NIF = clienteModificar.Nif;
             // NestoAPI#471: los días de servir solo se pisan si el DTO los trae (y bien formados)
@@ -1774,6 +1785,14 @@ namespace NestoAPI.Infraestructure
 
             // NestoAPI#596: el CP se graba canónico («4480 670» -> «4480-670», «8850» en España -> «08850»).
             string paisCliente = string.IsNullOrWhiteSpace(clienteCrear.Pais) ? "ES" : clienteCrear.Pais.Trim().ToUpper();
+            // Retención por NIF incorrecto, punto I (16/12/26): un NIF sin formato español con el país en España (o sin país) no se da de alta:
+            // se pide el país que expidió el documento (así un cliente extranjero sale EXTRANJERO y no INCORRECTO). Sin NIF, como siempre.
+            string motivoNifPais = clienteCrear.EsContacto ? null : Clientes.ReglaNifPaisFicha.MotivoAlta(clienteCrear.Nif, paisCliente,
+                global::NestoAPI.Infraestructure.PedidosVenta.Retencion.InterruptorRetencionNif.Encendido());
+            if (motivoNifPais != null)
+            {
+                throw new ValidationException(motivoNifPais);
+            }
             clienteCrear.CodigoPostal = await CodigoPostalParaGuardar(Constantes.Empresas.EMPRESA_POR_DEFECTO, clienteCrear.CodigoPostal, paisCliente).ConfigureAwait(false);
 
             Cliente cliente = new Cliente
@@ -2160,6 +2179,11 @@ namespace NestoAPI.Infraestructure
                 await PublicarClienteSincronizar(cliente);
 
                 EnviarAvisoAlmacenPendiente(cliente);
+                if (liberarRetencionNifPendiente)
+                {
+                    // Retención por NIF incorrecto (16/12/26): con el NIF o el país cambiados, sus pedidos retenidos por el NIF se revisan ya
+                    global::NestoAPI.Infraestructure.PedidosVenta.Retencion.RetencionNifJobsService.EncolarLiberacion(cliente.Nº_Cliente);
+                }
                 return cliente;
             }
             catch (DbUpdateConcurrencyException)
@@ -2178,6 +2202,7 @@ namespace NestoAPI.Infraestructure
             {
                 avisoAlmacenPendiente = null;
                 motivoCambioEstadoPendiente = null;
+                liberarRetencionNifPendiente = false;
                 direccionAnteriorPendiente = null;
             }
         }

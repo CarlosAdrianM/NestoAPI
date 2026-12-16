@@ -161,6 +161,37 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
+        public async Task ValidarSiHaceFalta_SoloAviso_NoGuardaElIncorrecto_YElPedidoDeDetrasSigueAvisandoAlVendedor()
+        {
+            // 16/12/26: al elegir el cliente en Nesto se pregunta antes que el pedido. Si se guardase, el pedido no mandaría el correo.
+            ConFicha(Ficha());
+            AeatResponde(valido: false, resultado: "NO IDENTIFICADO");
+            servicio.SinGuardarIncorrecto = true;
+
+            var alElegir = await servicio.ValidarSiHaceFalta("1", "30676", "0", "carlos");
+
+            Assert.AreEqual(EstadoValidacionNif.Incorrecto, alElegir.Estado);
+            A.CallTo(() => almacen.Guardar(A<ValidacionNifRegistro>.Ignored)).MustNotHaveHappened();
+
+            servicio.SinGuardarIncorrecto = false;
+            var alGuardar = await servicio.ValidarSiHaceFalta("1", "30676", "0", "carlos");
+            Assert.IsTrue(alGuardar.AcabaDeResultarIncorrecto);
+            A.CallTo(() => almacen.Guardar(A<ValidacionNifRegistro>.Ignored)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task ValidarSiHaceFalta_SoloAviso_ElCorrectoSiSeGuarda()
+        {
+            ConFicha(Ficha());
+            AeatResponde(valido: true, resultado: "IDENTIFICADO");
+            servicio.SinGuardarIncorrecto = true;
+
+            _ = await servicio.ValidarSiHaceFalta("1", "30676", "0", "carlos");
+
+            A.CallTo(() => almacen.Guardar(A<ValidacionNifRegistro>.Ignored)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
         public async Task ValidarSiHaceFalta_YaValidadoYLaFichaNoCambio_NoVuelveAPreguntar()
         {
             ConFicha(Ficha(nif: "05231909H", nombre: "PEPA"));

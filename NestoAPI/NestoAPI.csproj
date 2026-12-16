@@ -890,6 +890,7 @@
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\RepositorioAutorizacionesPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ServicioAutorizacionesPedido.cs" />
     <Compile Include="Controllers\PedidosVentaRetencionPorFaltaController.cs" />
+    <Compile Include="Controllers\RetencionNifController.cs" />
     <Compile Include="Controllers\ClientesRiesgoAbandonoController.cs" />
     <Compile Include="Controllers\PedidosVentaAnomaliasController.cs" />
     <Compile Include="Controllers\TarjetasController.cs" />
@@ -1567,6 +1568,12 @@
     <Compile Include="Infraestructure\PedidosVenta\Retencion\RepositorioPedidosRetenidos.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Retencion\RetencionPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Retencion\ServicioRetencionPedidos.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Retencion\RetencionNif.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Retencion\LectorEstadoNifClientes.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Retencion\ServicioRetencionNif.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Retencion\RetencionNifJobsService.cs" />
+    <Compile Include="Infraestructure\Clientes\ReglaNifPaisFicha.cs" />
+    <Compile Include="Infraestructure\Eventos\RetencionNifCursos.cs" />
     <Compile Include="Infraestructure\PedidosVenta\PromesaRiesgo\AvisadorPromesaRiesgo.cs" />
     <Compile Include="Infraestructure\PedidosVenta\PromesaRiesgo\PreferenciaAvisosPromesaRiesgo.cs" />
     <Compile Include="Infraestructure\PedidosVenta\PromesaRiesgo\CambiosCompraPromesaRiesgo.cs" />
