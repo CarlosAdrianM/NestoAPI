@@ -14,7 +14,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
     /// semana.</item>
     /// <item>La cartera es la de HOY (no hay histórico): por eso solo se recalculan siempre las 2 últimas semanas cerradas (por los rapports que se
     /// meten tarde) y una semana calculada más de 2 semanas después de su domingo lo dice en el Detalle («con la cartera del dd/MM»).</item>
-    /// <item>Solo dueño Vendedor; nace sin umbrales (sin nota).</item>
+    /// <item>Solo dueño Vendedor; nace sin umbrales (sin nota). Los umbrales se aprueban por PUT api/Calidad/Tablero/Umbrales (cortes previstos
+    /// 75 / 85 / 95) y también dan la nota y el color en el correo diario de rapports (Carlos 16/12/26).</item>
     /// </list>
     /// </summary>
     public class KpiCoberturaCartera : IKpiTablero
@@ -24,6 +25,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public const int SEMANAS_RECALCULAR = 2;
         /// <summary>Calculada más de estos días después de D: el Detalle dice con qué cartera.</summary>
         public const int DIAS_AVISO_CARTERA = 14;
+        /// <summary>Más es mejor: el mismo sentido para la nota del tablero y la del correo de rapports.</summary>
+        public const SentidoKpi SENTIDO = SentidoKpi.MasEsMejor;
 
         public string Clave => CLAVE;
         public string Nombre => "Cobertura de cartera";
@@ -31,7 +34,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             "(rapports en los que se habló con la clienta; las llamadas no contactadas no cuentan). La cartera es la de hoy.";
         public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Vendedor };
         public UnidadKpi Unidad => UnidadKpi.Porcentaje;
-        public SentidoKpi Sentido => SentidoKpi.MasEsMejor;
+        public SentidoKpi Sentido => SENTIDO;
         public int DiasMaduracion => 0;
         public string PorQueMadura => null;
         public string AvisoProvisional => null;

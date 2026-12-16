@@ -3,6 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Controllers;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Calidad.Encuestas;
+using NestoAPI.Infraestructure.Calidad.Tablero;
 using NestoAPI.Infraestructure.Clientes.AccesoApp;
 using NestoAPI.Infraestructure.CorreosPostCompra;
 using NestoAPI.Infraestructure.Notificaciones;
@@ -226,6 +227,48 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             StringAssert.Contains(html, "El equipo de Nueva Visi"); // HtmlEncode deja la ó como &#243;
             StringAssert.Contains(html, "el pedido 930001 el 12/12.");
             Assert.IsFalse(html.Contains("€"));
+        }
+
+        [TestMethod]
+        public void Correo_CadaBotonEnElColorDeSuNota_LetraBlanca_TambienEnOscuro()
+        {
+            string html = PlantillaCorreoEncuesta.Generar(new DatosCorreoEncuesta { Asunto = "A", Pregunta = "¿P?", Enlace = "ENLACE", UrlBase = "https://x.es" });
+
+            foreach (string intenso in new[] { ColoresNotaKpi.MAL_INTENSO, ColoresNotaKpi.REGULAR_INTENSO, ColoresNotaKpi.BIEN_INTENSO, ColoresNotaKpi.EXCELENTE_INTENSO })
+            {
+                StringAssert.Contains(html, $"bgcolor=\"{intenso}\" style=\"background-color:{intenso};");
+            }
+            // Mal, rojo, y su enlace con la letra blanca
+            int mal = html.IndexOf($"bgcolor=\"{ColoresNotaKpi.MAL_INTENSO}\"", StringComparison.Ordinal);
+            StringAssert.Contains(html.Substring(mal, 600), $"color:{ColoresNotaKpi.BLANCO};text-decoration:none;\">Mal</a>");
+            // En oscuro, los botones no se repintan: ni el fondo oscuro ni el rosa de antes
+            Assert.IsFalse(html.Contains(".nv-boton{background-color:#2c2833"));
+            Assert.IsFalse(html.Contains("#ff8fa3"));
+        }
+
+        [TestMethod]
+        public void Pagina_BotonesEnSuColor_LaElegidaConMarcaYLaNotaEnElTextoEnSuColor()
+        {
+            var envio = new EnvioEncuestaGuardado { Pregunta = "¿Qué tal?" };
+            var respuesta = new RespuestaEncuestaGuardada { Nota = NotaEncuesta.Bien };
+
+            string gracias = PaginaEncuesta.Gracias(envio, respuesta, "ENLACE", "https://x.es");
+            string pregunta = PaginaEncuesta.Pregunta(envio, null, "ENLACE", "https://x.es");
+
+            foreach (string html in new[] { gracias, pregunta })
+            {
+                StringAssert.Contains(html, $".nota-1{{background:{ColoresNotaKpi.MAL_INTENSO};");
+                StringAssert.Contains(html, $".nota-2{{background:{ColoresNotaKpi.REGULAR_INTENSO};");
+                StringAssert.Contains(html, $".nota-3{{background:{ColoresNotaKpi.BIEN_INTENSO};");
+                StringAssert.Contains(html, $".nota-4{{background:{ColoresNotaKpi.EXCELENTE_INTENSO};");
+                StringAssert.Contains(html, "class=\"nota-boton nota-1\"");
+                StringAssert.Contains(html, "prefers-color-scheme:dark");
+            }
+            StringAssert.Contains(gracias, "class=\"nota-boton nota-3 elegida\" aria-current=\"true\"");
+            StringAssert.Contains(gracias, ">✓ Bien</a>");
+            StringAssert.Contains(gracias, $"<span class=\"nota-elegida\" style=\"background:{ColoresNotaKpi.BIEN_FONDO};color:{ColoresNotaKpi.BIEN_TEXTO}\">Bien</span>");
+            Assert.IsFalse(pregunta.Contains(" elegida\""), "Sin contestar, ninguna elegida");
+            Assert.IsFalse(pregunta.Contains("✓"));
         }
 
         [TestMethod]

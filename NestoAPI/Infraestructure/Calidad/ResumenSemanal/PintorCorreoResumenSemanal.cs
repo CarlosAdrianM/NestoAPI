@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.Calidad.Tablero;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -8,7 +9,8 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
     /// <summary>
     /// NestoAPI#914: pinta el modelo del correo semanal de calidad (puro). HTML sobrio con estilos en línea (los clientes de correo quitan los
     /// &lt;style&gt;), de una columna y como mucho 640 px para que se lea en el móvil. Las notas van con LETRA además del color: se entiende sin
-    /// imágenes y sin colores.
+    /// imágenes y sin colores. Los colores de las notas, de <see cref="ColoresNotaKpi"/> (Carlos 16/12/26): la tira, la columna Nota y el valor,
+    /// la leyenda y la nota que nombra «Lo que más ha cambiado».
     /// </summary>
     public static class PintorCorreoResumenSemanal
     {
@@ -27,7 +29,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             sb.AppendLine($"<h1 style=\"font-size: 20px; margin: 0 0 12px 0;\">{H(correo.Asunto)}</h1>");
 
             Titulo(sb, "Lo que más ha cambiado");
-            Lista(sb, correo.Cambios);
+            ListaCambios(sb, correo.Cambios, correo.NotasCambios);
 
             Titulo(sb, "Tablero");
             if (correo.Tablero.NoDisponible != null)
@@ -40,8 +42,14 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             }
             if (correo.Tablero.NoDisponible == null)
             {
-                Parrafo(sb, $"Tira de las últimas 8 notas, de la más antigua a la más nueva: M = Mal, R = Regular, B = Bien, ★ = Excelente, " +
-                    $"{ReglaCorreoResumenSemanal.TIRA_SIN_NOTA} = con valor pero sin nota, {ReglaCorreoResumenSemanal.TIRA_SIN_DATO} = sin dato.", true);
+                sb.AppendLine("<p style=\"margin: 4px 0; font-size: 12px; color: #616161;\">" +
+                    H("Tira de las últimas 8 notas, de la más antigua a la más nueva: ") +
+                    string.Join(", ", new[]
+                    {
+                        ReglaCorreoResumenSemanal.LETRA_MAL, ReglaCorreoResumenSemanal.LETRA_REGULAR, ReglaCorreoResumenSemanal.LETRA_BIEN,
+                        ReglaCorreoResumenSemanal.LETRA_EXCELENTE
+                    }.Select(l => $"{Marca(l)} = {H(ReglaNotaKpi.Texto(ReglaCorreoResumenSemanal.NotaDeLetra(l)))}")) +
+                    $", {Marca(ReglaCorreoResumenSemanal.TIRA_SIN_NOTA)} = con valor pero sin nota, {Marca(ReglaCorreoResumenSemanal.TIRA_SIN_DATO)} = sin dato.</p>");
             }
 
             Titulo(sb, "Almacén: los dos indicadores oficiales por preparador");
@@ -117,8 +125,12 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                     $"<th style=\"{CABECERA}\">Últimas 8</th></tr>");
                 foreach (FilaKpiCorreo f in k.Filas)
                 {
-                    sb.AppendLine($"<tr><td style=\"{CELDA}\">{H(f.Dueno)}</td><td style=\"{CELDA} text-align: right; white-space: nowrap;\">{H(f.Valor)}</td>" +
-                        $"<td style=\"{CELDA} white-space: nowrap;\">{H(f.Nota)}</td><td style=\"{CELDA} white-space: nowrap; font-family: Consolas, monospace;\">{TiraHtml(f.Tira)}</td></tr>");
+                    // El valor y la nota, en el color suave de su nota; sin nota, el valor normal y «sin umbral»/«sin nota» en gris (Carlos 16/12/26)
+                    string valor = f.NotaClave.HasValue ? $" {ColoresNotaKpi.EstiloSuave(f.NotaClave)}" : string.Empty;
+                    string nota = f.NotaClave.HasValue ? $" {ColoresNotaKpi.EstiloSuave(f.NotaClave)} font-weight: bold;" : $" color: {ColoresNotaKpi.GRIS_TEXTO};";
+                    string bgcolor = f.NotaClave.HasValue ? $" bgcolor=\"{ColoresNotaKpi.De(f.NotaClave).Fondo}\"" : string.Empty;
+                    sb.AppendLine($"<tr><td style=\"{CELDA}\">{H(f.Dueno)}</td><td{bgcolor} style=\"{CELDA} text-align: right; white-space: nowrap;{valor}\">{H(f.Valor)}</td>" +
+                        $"<td{bgcolor} style=\"{CELDA} white-space: nowrap;{nota}\">{H(f.Nota)}</td><td style=\"{CELDA} white-space: nowrap; font-family: Consolas, monospace;\">{TiraHtml(f.Tira)}</td></tr>");
                 }
                 sb.AppendLine("</table>");
             }
@@ -129,20 +141,48 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
         internal static string TiraHtml(IEnumerable<string> tira) =>
             string.Join(string.Empty, (tira ?? Enumerable.Empty<string>()).Select(Marca));
 
-        private static string Marca(string letra)
+        /// <summary>Una letra de la tira: con nota, el color intenso y la letra en blanco; «·» y «–», en gris suave.</summary>
+        internal static string Marca(string letra)
         {
-            string fondo;
-            string color = "#ffffff";
-            switch (letra)
+            NotaKpi? nota = ReglaCorreoResumenSemanal.NotaDeLetra(letra);
+            string colores = nota.HasValue ? ColoresNotaKpi.EstiloIntenso(nota) : ColoresNotaKpi.EstiloSuave(null);
+            return $"<span style=\"display: inline-block; min-width: 14px; margin-right: 2px; padding: 0 2px; text-align: center; {colores} " +
+                $"border-radius: 2px;\">{H(letra)}</span>";
+        }
+
+        /// <summary>«Lo que más ha cambiado»: la nota que nombra cada línea («(Mal)»), en su color.</summary>
+        private static void ListaCambios(StringBuilder sb, IList<string> cambios, IList<NotaKpi?> notas)
+        {
+            if (cambios == null || !cambios.Any(c => !string.IsNullOrWhiteSpace(c)))
             {
-                case ReglaCorreoResumenSemanal.LETRA_MAL: fondo = "#c62828"; break;
-                case ReglaCorreoResumenSemanal.LETRA_REGULAR: fondo = "#ef6c00"; break;
-                case ReglaCorreoResumenSemanal.LETRA_BIEN: fondo = "#2e7d32"; break;
-                case ReglaCorreoResumenSemanal.LETRA_EXCELENTE: fondo = "#1565c0"; break;
-                default: fondo = "#eeeeee"; color = "#616161"; break;
+                return;
             }
-            return $"<span style=\"display: inline-block; min-width: 14px; margin-right: 2px; padding: 0 2px; text-align: center; background: {fondo}; " +
-                $"color: {color}; border-radius: 2px;\">{H(letra)}</span>";
+            sb.AppendLine("<ul style=\"margin: 4px 0; padding-left: 20px;\">");
+            for (int i = 0; i < cambios.Count; i++)
+            {
+                if (string.IsNullOrWhiteSpace(cambios[i]))
+                {
+                    continue;
+                }
+                NotaKpi? nota = notas != null && i < notas.Count ? notas[i] : null;
+                sb.AppendLine($"<li style=\"margin: 2px 0;\">{ConNotaEnColor(cambios[i], nota)}</li>");
+            }
+            sb.AppendLine("</ul>");
+        }
+
+        /// <summary>El texto codificado, con la primera «(Texto de la nota)» en su color. Sin nota, solo codificado.</summary>
+        internal static string ConNotaEnColor(string texto, NotaKpi? nota)
+        {
+            string html = H(texto);
+            string nombre = ReglaNotaKpi.Texto(nota);
+            if (nombre == null)
+            {
+                return html;
+            }
+            string buscado = "(" + H(nombre) + ")";
+            int i = html.IndexOf(buscado, System.StringComparison.Ordinal);
+            return i < 0 ? html
+                : html.Substring(0, i) + "(" + ColoresNotaKpi.EtiquetaHtml(nota, H(nombre)) + ")" + html.Substring(i + buscado.Length);
         }
 
         private static string AbrirTabla() =>

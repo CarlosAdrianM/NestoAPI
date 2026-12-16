@@ -49,6 +49,8 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
         public string Valor { get; set; }
         /// <summary>Mal, Regular, Bien o Excelente (Carlos 09/12/26), «sin umbral» o «sin nota».</summary>
         public string Nota { get; set; }
+        /// <summary>La nota de la fila (para su color, ColoresNotaKpi); null con «sin umbral» o «sin nota».</summary>
+        public NotaKpi? NotaClave { get; set; }
         /// <summary>Las últimas 8 semanas (de la más antigua a la más nueva): M, R, B, ★, «·» (valor sin nota) o «–» (sin dato).</summary>
         public List<string> Tira { get; set; } = new List<string>();
     }
@@ -113,6 +115,8 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
         public DateTime Domingo { get; set; }
         public string Asunto { get; set; }
         public List<string> Cambios { get; set; } = new List<string>();
+        /// <summary>La nota que nombra cada línea de <see cref="Cambios"/> (misma posición; null si no nombra ninguna), para pintarla en su color.</summary>
+        public List<NotaKpi?> NotasCambios { get; set; } = new List<NotaKpi?>();
         public SeccionTableroCorreo Tablero { get; set; } = new SeccionTableroCorreo();
         public SeccionAlmacenCorreo Almacen { get; set; } = new SeccionAlmacenCorreo();
         public SeccionEncuestasCorreo Encuestas { get; set; } = new SeccionEncuestasCorreo();
@@ -217,6 +221,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             public decimal Diferencia { get; set; }
             public int Orden { get; set; }
             public string Texto { get; set; }
+            public NotaKpi? Nota { get; set; }
         }
 
         private static void ComponerTablero(DatosResumenSemanal datos, DateTime lunes, CorreoResumenSemanal correo)
@@ -271,6 +276,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                         Dueno = NombreDueno(fila.TipoDueno, fila.Dueno),
                         Valor = Valor(fila.Valor, kpi.Unidad),
                         Nota = umbral == null ? "sin umbral" : ReglaNotaKpi.Texto(nota) ?? "sin nota",
+                        NotaClave = umbral == null ? null : nota,
                         Tira = Tira(kpi, suyas, mostrada, datos.Tablero.Umbrales)
                     });
                     Cambio cambio = CambioDe(kpi, fila, suyas, nota, ++orden);
@@ -280,8 +286,10 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                     }
                 }
             }
-            correo.Cambios = cambios.OrderByDescending(c => c.Peso).ThenByDescending(c => c.Diferencia).ThenBy(c => c.Orden)
-                .Take(MAXIMO_CAMBIOS).Select(c => c.Texto).ToList();
+            List<Cambio> principales = cambios.OrderByDescending(c => c.Peso).ThenByDescending(c => c.Diferencia).ThenBy(c => c.Orden)
+                .Take(MAXIMO_CAMBIOS).ToList();
+            correo.Cambios = principales.Select(c => c.Texto).ToList();
+            correo.NotasCambios = principales.Select(c => c.Nota).ToList();
             if (correo.Cambios.Count == 0)
             {
                 correo.Cambios.Add("Nada ha cambiado de forma apreciable respecto a las 4 semanas anteriores (o aún no hay semanas con las que comparar).");
@@ -330,6 +338,19 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
             return tira;
         }
 
+        /// <summary>La nota de una letra de la tira (la inversa de <see cref="LetraNota"/>); null con «·», «–» o cualquier otra cosa.</summary>
+        public static NotaKpi? NotaDeLetra(string letra)
+        {
+            switch (letra)
+            {
+                case LETRA_MAL: return NotaKpi.POOR;
+                case LETRA_REGULAR: return NotaKpi.FAIR;
+                case LETRA_BIEN: return NotaKpi.GOOD;
+                case LETRA_EXCELENTE: return NotaKpi.FANTASTIC;
+                default: return null;
+            }
+        }
+
         public static string LetraNota(NotaKpi? nota)
         {
             switch (nota)
@@ -364,6 +385,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 Peso = media == 0 ? decimal.MaxValue : diferencia / Math.Abs(media),
                 Diferencia = diferencia,
                 Orden = orden,
+                Nota = nota,
                 Texto = $"{kpi.Nombre} {EnDueno(fila.TipoDueno, fila.Dueno)}: {Valor(fila.Valor, kpi.Unidad)}{notaTexto}, {verbo} respecto a {anteriores} " +
                     $"({Valor(Math.Round(media, 2, MidpointRounding.AwayFromZero), kpi.Unidad)}), {sentido}."
             };

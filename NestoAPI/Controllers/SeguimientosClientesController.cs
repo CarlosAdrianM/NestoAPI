@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure;
+using NestoAPI.Infraestructure.Calidad.Tablero;
 using NestoAPI.Infraestructure.Rapports;
 using NestoAPI.Infraestructure.Vendedores;
 using NestoAPI.Infraestructure.Clientes;
@@ -291,14 +292,17 @@ namespace NestoAPI.Controllers
 
             // Cobertura de cartera (Carlos 16/12/26): UNA lectura por petición, la primera vez que un correo la necesite, aunque salgan varios
             var cobertura = new Lazy<LecturaCoberturaCartera>(() => LeerCoberturaParaCorreo(LectorCoberturaCartera, empresa, fecha.Date, ex => ElmahHelper.Log(ex)));
+            // Y sus umbrales para la nota y el color (Carlos 16/12/26): otra lectura, también una por petición y solo si hay cobertura
+            var umbralesCobertura = new Lazy<UmbralesKpi>(() => cobertura.Value == null ? null
+                : LeerUmbralesCoberturaParaCorreo(RepositorioTableroCobertura, fecha.Date, ex => ElmahHelper.Log(ex)));
 
             foreach (EquipoDeVentas equipo in equipos)
             {
-                resumenes.Add(await EnviarCorreoResumenRapportsDia(empresa, fecha, equipo.Vendedores, equipo.Correo, false, cobertura));
+                resumenes.Add(await EnviarCorreoResumenRapportsDia(empresa, fecha, equipo.Vendedores, equipo.Correo, false, cobertura, umbralesCobertura));
             }
 
             string[] todosLosQueTienenJefe = equipos.SelectMany(e => e.Vendedores).Distinct().ToArray();
-            resumenes.Add(await EnviarCorreoResumenRapportsDia(empresa, fecha, todosLosQueTienenJefe, Constantes.Correos.CORREO_DIRECCION, true, cobertura));
+            resumenes.Add(await EnviarCorreoResumenRapportsDia(empresa, fecha, todosLosQueTienenJefe, Constantes.Correos.CORREO_DIRECCION, true, cobertura, umbralesCobertura));
 
             return Ok(new { Resumen = string.Join("\n", resumenes) });
         }
@@ -621,8 +625,34 @@ WHERE l.Empresa = @empresa AND l.Tabla = 'Clientes' AND l.Columna = 'Vendedor' A
             }
         }
 
+        /// <summary>Cobertura de cartera: el repositorio que lee los umbrales del tablero (sustituible en los tests).</summary>
+        internal Func<IRepositorioTablero> RepositorioTableroCobertura { get; set; } = () => RepositorioTableroSql.DesdeConfiguracion();
+
+        /// <summary>
+        /// Los umbrales de la cobertura de cartera vigentes la semana de <paramref name="dia"/> (Carlos 16/12/26), por EL repositorio del tablero.
+        /// Sin umbrales aprobados, null. Sin la tabla (aún sin Scripts/Issue914t), null en silencio; cualquier otro fallo, null y a ELMAH con
+        /// «[Cobertura de cartera]»: el correo sale igual, sin nota ni color.
+        /// </summary>
+        internal static UmbralesKpi LeerUmbralesCoberturaParaCorreo(Func<IRepositorioTablero> repositorio, DateTime dia, Action<Exception> registrar)
+        {
+            try
+            {
+                return ReglaCoberturaCartera.UmbralesVigentes(repositorio().LeerUmbrales(KpiCoberturaCartera.CLAVE), dia.Date);
+            }
+            catch (System.Data.SqlClient.SqlException ex) when (ex.Number == 208)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                registrar?.Invoke(new Exception($"[Cobertura de cartera] No se han podido leer los umbrales para el resumen de rapports del {dia:dd/MM/yyyy}; " +
+                    $"el correo sale sin nota ni color: {ex.Message}", ex));
+                return null;
+            }
+        }
+
         private async Task<string> EnviarCorreoResumenRapportsDia(string empresa, DateTime fecha, string[] vendedores, string correo, bool resto,
-            Lazy<LecturaCoberturaCartera> cobertura = null)
+            Lazy<LecturaCoberturaCartera> cobertura = null, Lazy<UmbralesKpi> umbralesCobertura = null)
         {
             // Resto discrimina entre si vendedores[] son los que enviamos o los que no enviamos
 
@@ -638,7 +668,7 @@ WHERE l.Empresa = @empresa AND l.Tabla = 'Clientes' AND l.Columna = 'Vendedor' A
             IDictionary<string, ResumenRapportsDia.FichaVendedor> fichas = datos.Fichas;
             List<string> esperados = datos.Esperados;
 
-            string cabecera = ResumenRapportsDia.CabeceraHtml(fechaSinHora, seguimientos, fichas, esperados, cobertura?.Value);
+            string cabecera = ResumenRapportsDia.CabeceraHtml(fechaSinHora, seguimientos, fichas, esperados, cobertura?.Value, umbralesCobertura?.Value);
 
             // Si ese día solo hay llamadas no contactadas no hay conversaciones que resumir: no se
             // llama a la IA (sugerencia 520)

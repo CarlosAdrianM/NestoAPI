@@ -175,6 +175,147 @@ namespace NestoAPI.Tests.Infraestructure.Rapports
             _ = A.CallTo(() => lector.Leer("1", D)).MustHaveHappenedOnceExactly();
         }
 
+        // ---------------------------------------------------------------- La nota y su color (Carlos 16/12/26)
+
+        /// <summary>Los cortes previstos: Mal &lt; 75, Regular 75-85, Bien 85-95, Excelente ≥ 95.</summary>
+        private static UmbralesKpi Umbrales75_85_95() => new UmbralesKpi
+        {
+            Kpi = KpiCoberturaCartera.CLAVE,
+            TipoDueno = TipoDuenoKpi.Vendedor,
+            CortePoorFair = 75m,
+            CorteFairGood = 85m,
+            CorteGoodFantastic = 95m,
+            VigenteDesde = ReglaNotaKpi.DESDE_SIEMPRE
+        };
+
+        [TestMethod]
+        public void Nota_Cortes75_85_95_LosBordesExactos()
+        {
+            UmbralesKpi u = Umbrales75_85_95();
+            // De 1.000 fichas: 749 = 74,9 %; 750 = 75 %…
+            var casos = new[]
+            {
+                (749, NotaKpi.POOR), (750, NotaKpi.FAIR), (849, NotaKpi.FAIR), (850, NotaKpi.GOOD), (949, NotaKpi.GOOD), (950, NotaKpi.FANTASTIC)
+            };
+            foreach ((int contactadas, NotaKpi esperada) in casos)
+            {
+                var v = new CoberturaCarteraVendedor { Vendedor = "JE", Cartera = 1000, Contactadas = contactadas };
+                Assert.AreEqual(esperada, ReglaCoberturaCartera.Nota(v, u), $"{v.PorcentajeKpi} %");
+            }
+            Assert.AreEqual(NotaKpi.POOR, ReglaNotaKpi.Nota(74.9m, u, KpiCoberturaCartera.SENTIDO));
+            Assert.AreEqual(NotaKpi.FAIR, ReglaNotaKpi.Nota(75m, u, KpiCoberturaCartera.SENTIDO));
+            Assert.AreEqual(NotaKpi.FAIR, ReglaNotaKpi.Nota(84.9m, u, KpiCoberturaCartera.SENTIDO));
+            Assert.AreEqual(NotaKpi.GOOD, ReglaNotaKpi.Nota(85m, u, KpiCoberturaCartera.SENTIDO));
+            Assert.AreEqual(NotaKpi.GOOD, ReglaNotaKpi.Nota(94.9m, u, KpiCoberturaCartera.SENTIDO));
+            Assert.AreEqual(NotaKpi.FANTASTIC, ReglaNotaKpi.Nota(95m, u, KpiCoberturaCartera.SENTIDO));
+        }
+
+        [TestMethod]
+        public void Nota_ComparaElValorDelKpiConUnDecimal_NoElEnteroDelTexto()
+        {
+            // 846 de 1.000: el texto dice 85 %, pero el KPI es 84,6 → Regular (con el entero sería Bien)
+            var v = new CoberturaCarteraVendedor { Vendedor = "JE", Cartera = 1000, Contactadas = 846 };
+
+            Assert.AreEqual(85, v.Porcentaje);
+            Assert.AreEqual(84.6m, v.PorcentajeKpi);
+            Assert.AreEqual(NotaKpi.FAIR, ReglaCoberturaCartera.Nota(v, Umbrales75_85_95()));
+            Assert.AreEqual("846 de 1000 (85 %) · Regular", ReglaCoberturaCartera.TextoConNota(v, Umbrales75_85_95()));
+            Assert.AreEqual("846 de 1000 (85 %)", ReglaCoberturaCartera.TextoConNota(v, null), "Sin umbrales, sin nota");
+            Assert.IsNull(ReglaCoberturaCartera.Nota(v, null));
+        }
+
+        [TestMethod]
+        public void Umbrales_ElVigenteLaSemanaDelDia_SoloDeVendedorYDeEsteKpi()
+        {
+            UmbralesKpi viejo = Umbrales75_85_95();
+            var nuevo = new UmbralesKpi { Kpi = KpiCoberturaCartera.CLAVE, TipoDueno = TipoDuenoKpi.Vendedor, CortePoorFair = 70, CorteFairGood = 80, CorteGoodFantastic = 90, VigenteDesde = new DateTime(2026, 12, 21) };
+            var otro = new UmbralesKpi { Kpi = "PedidoPerfecto", TipoDueno = TipoDuenoKpi.Vendedor, CortePoorFair = 1, CorteFairGood = 2, CorteGoodFantastic = 3, VigenteDesde = ReglaNotaKpi.DESDE_SIEMPRE };
+
+            Assert.AreSame(viejo, ReglaCoberturaCartera.UmbralesVigentes(new[] { viejo, nuevo, otro }, D));
+            Assert.AreSame(nuevo, ReglaCoberturaCartera.UmbralesVigentes(new[] { viejo, nuevo, otro }, new DateTime(2026, 12, 23)));
+            Assert.IsNull(ReglaCoberturaCartera.UmbralesVigentes(new[] { otro }, D));
+            Assert.IsNull(ReglaCoberturaCartera.UmbralesVigentes(null, D));
+        }
+
+        [TestMethod]
+        public void Umbrales_ElPutLosAceptaParaEsteKpi_YElCorreoLosVe()
+        {
+            var repo = new RepositorioTableroEnMemoria();
+            var servicio = new ServicioTablero(repo, () => new FuentesKpiFalsas(), () => new DateTime(2026, 12, 16, 10, 0, 0),
+                new MemoryCache("cobertura" + Guid.NewGuid()), new IKpiTablero[] { new KpiCoberturaCartera() }, _ => { });
+
+            UmbralesKpi aprobado = servicio.Aprobar(new AprobarUmbralesDTO
+            {
+                Kpi = KpiCoberturaCartera.CLAVE,
+                TipoDueno = "Vendedor",
+                CortePoorFair = 75,
+                CorteFairGood = 85,
+                CorteGoodFantastic = 95
+            }, "NUEVAVISION\\Carlos");
+
+            Assert.AreEqual(ReglaNotaKpi.DESDE_SIEMPRE, aprobado.VigenteDesde, "El primero vale desde siempre");
+            UmbralesKpi leido = SeguimientosClientesController.LeerUmbralesCoberturaParaCorreo(() => repo, D, _ => Assert.Fail());
+            Assert.AreEqual(75m, leido.CortePoorFair);
+            Assert.AreEqual(95m, leido.CorteGoodFantastic);
+            Assert.ThrowsException<ErrorTableroException>(() => servicio.Aprobar(new AprobarUmbralesDTO
+            {
+                Kpi = KpiCoberturaCartera.CLAVE,
+                TipoDueno = "Almacen",
+                CortePoorFair = 75,
+                CorteFairGood = 85,
+                CorteGoodFantastic = 95
+            }, "Carlos"), "Solo dueño Vendedor");
+        }
+
+        [TestMethod]
+        public void Umbrales_SiLaLecturaFalla_NullYAElmah_SinUmbralesNull()
+        {
+            var registrados = new List<Exception>();
+            IRepositorioTablero roto = A.Fake<IRepositorioTablero>();
+            _ = A.CallTo(() => roto.LeerUmbrales(A<string>._)).Throws(new Exception("sin BD"));
+
+            Assert.IsNull(SeguimientosClientesController.LeerUmbralesCoberturaParaCorreo(() => roto, D, registrados.Add));
+            Assert.AreEqual(1, registrados.Count);
+            StringAssert.Contains(registrados[0].Message, "[Cobertura de cartera]");
+            StringAssert.Contains(registrados[0].Message, "sin BD");
+
+            Assert.IsNull(SeguimientosClientesController.LeerUmbralesCoberturaParaCorreo(() => new RepositorioTableroEnMemoria(), D, _ => Assert.Fail()));
+        }
+
+        [TestMethod]
+        public void Correo_ConUmbrales_CadaCoberturaEnSuColorYConLaNota_YLaLeyendaDeLosCortes()
+        {
+            string html = ResumenRapportsDia.CabeceraHtml(D, Rapports(), Fichas(), new[] { "JE", "DV", "XX" }, Lectura(), Umbrales75_85_95());
+
+            // JE: 158 de 196 = 80,6 % → Regular
+            StringAssert.Contains(html, $"<td bgcolor=\"{ColoresNotaKpi.REGULAR_FONDO}\" style=\"border:1px solid #ccc;padding:4px 10px;text-align:right;" +
+                $"{ColoresNotaKpi.EstiloSuave(NotaKpi.FAIR)}font-weight:bold;white-space:nowrap;\">158 de 196 (81 %) &#183; Regular</td>"); // HtmlEncode deja el «·» como &#183;
+            // DV, sin rapports: 0 % → Mal, en rojo; XX sin cartera, como siempre
+            StringAssert.Contains(html, $"David (DV): <span style=\"{ColoresNotaKpi.EstiloSuave(NotaKpi.POOR)}");
+            StringAssert.Contains(html, ">0 de 274 (0 %) &#183; Mal</span>, Sin cartera (XX).");
+            // La leyenda de los cortes, bajo la tabla y con las cuatro notas
+            StringAssert.Contains(html, "Notas de la cobertura: ");
+            StringAssert.Contains(html, "</span> por debajo del 75 %, ");
+            StringAssert.Contains(html, "</span> del 75 al 85 %, ");
+            StringAssert.Contains(html, "</span> del 85 al 95 %, ");
+            StringAssert.Contains(html, "</span> desde el 95 %.");
+            Assert.IsTrue(html.IndexOf("Notas de la cobertura", StringComparison.Ordinal) > html.IndexOf("</table>", StringComparison.Ordinal));
+            Assert.AreEqual("David (DV): 0 de 274 (0 %) · Mal", ResumenRapportsDia.NombreSinRapports("DV", Fichas(), Lectura(), Umbrales75_85_95()));
+        }
+
+        [TestMethod]
+        public void Correo_SinUmbrales_ComoHastaAhora_SinNotaNiColorNiLeyenda()
+        {
+            string sinUmbrales = ResumenRapportsDia.CabeceraHtml(D, Rapports(), Fichas(), new[] { "JE", "DV" }, Lectura(), null);
+            string antes = ResumenRapportsDia.CabeceraHtml(D, Rapports(), Fichas(), new[] { "JE", "DV" }, Lectura());
+
+            Assert.AreEqual(antes, sinUmbrales);
+            Assert.IsFalse(sinUmbrales.Contains("Notas de la cobertura") || sinUmbrales.Contains("&#183;") || sinUmbrales.Contains("bgcolor"));
+            // Umbrales sin la lectura de la cobertura: como sin nada
+            Assert.AreEqual(ResumenRapportsDia.CabeceraHtml(D, Rapports(), Fichas(), new[] { "JE", "DV" }),
+                ResumenRapportsDia.CabeceraHtml(D, Rapports(), Fichas(), new[] { "JE", "DV" }, null, Umbrales75_85_95()));
+        }
+
         // ---------------------------------------------------------------- El KPI del tablero
 
         [TestMethod]

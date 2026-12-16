@@ -675,6 +675,16 @@ con `SQL_COBERTURA_CARTERA`) y `Infraestructure/Calidad/Tablero/KpiCoberturaCart
   «Sin ningún rapport este día», la suya entre lo que se dice («David (DV): 0 de 274 (0 %)»). Se lee UNA vez por petición aunque salgan varios
   correos (Lazy en `GetResumenSeguimientosClientes`); si falla, el correo sale igual sin la columna y el fallo va a ELMAH («[Cobertura de cartera]»).
   A la IA no se le pasa.
+- **Nota y color en el correo de rapports** (16/12/26): con umbrales aprobados de `CoberturaCartera`/Vendedor, la celda y lo de «Sin ningún rapport»
+  llevan la nota escrita y su color («158 de 196 (81 %) · Regular», «David (DV): 0 de 274 (0 %) · Mal») y, bajo la tabla, «Notas de la cobertura:
+  Mal por debajo del 75 %, Regular del 75 al 85 %, …». La nota sale de LA regla (`ReglaNotaKpi.Nota`, `ReglaCoberturaCartera.Nota`) con el
+  umbral VIGENTE la semana de la fecha (`ReglaCoberturaCartera.UmbralesVigentes`) y el MISMO valor que el KPI (`PorcentajeKpi` =
+  `SemanaKpi.Porcentaje`, un decimal: 846 de 1.000 es «85 %» en el texto pero 84,6 → Regular). Los umbrales se leen con EL repositorio del
+  tablero (`RepositorioTableroSql.LeerUmbrales`), UNA vez por petición y solo si hay cobertura (Lazy; `LeerUmbralesCoberturaParaCorreo`). Sin
+  umbrales, sin la tabla (SqlException 208, en silencio) o si la lectura falla (ELMAH «[Cobertura de cartera]»): el correo sale como antes, sin
+  nota ni color. **No hay umbrales sembrados**: se aprueban por `PUT api/Calidad/Tablero/Umbrales` tras publicar, `{"Kpi":"CoberturaCartera",
+  "TipoDueno":"Vendedor","CortePoorFair":75,"CorteFairGood":85,"CorteGoodFantastic":95}` (Mal < 75, Regular 75-85, Bien 85-95, Excelente ≥ 95;
+  el primero vale «desde siempre», así que también da nota al histórico del tablero). Test con los bordes 74,9 / 75 / 84,9 / 85 / 94,9 / 95.
 
 #### Cómo se aprueban los umbrales
 1. Lanzar el script. 2. `POST …/Recalcular?semanas=26` (se programa para la noche). 3. `GET …/Umbrales/Propuesta?kpi=X` y mirar la distribución.
@@ -724,7 +734,8 @@ con todos los textos; el pintor puro `PintorCorreoResumenSemanal.Pintar`; `Servi
   `Nota`/`NotaProvisional` siguen viajando con la clave (Nesto elige el color con ella). Contrato ADITIVO: `NotaTexto` en `NotaSemanaDTO`,
   `SemanaKpiDTO` y `ValorTableroDTO`; `NotaProvisionalTexto` en `SemanaProvisionalDTO`, `ValorEnCursoDTO` y `ValorTableroDTO`; `Mal`/`Regular`/
   `Bien`/`Excelente` en `DistribucionNotasDTO` (además de POOR…). Todo sale de `ReglaNotaKpi.Texto`. Los 400 de los cortes: «Mal/Regular ≤
-  Regular/Bien ≤ Bien/Excelente» (≥ con «menos es mejor»). Correo semanal: la nota en español y la tira **«M R B ★»** con su leyenda (mismos colores).
+  Regular/Bien ≤ Bien/Excelente» (≥ con «menos es mejor»). Correo semanal: la nota en español y la tira **«M R B ★»** con su leyenda (los colores,
+  desde el 16/12/26, los de «Colores de las notas»).
   Nesto traduce la clave en local (`ReglasTableroKpi.TextoDeNota`): funciona con cualquier versión de la API.
 - **Umbrales aprobados por Carlos el 09/12/26** (se guardan por `PUT api/Calidad/Tablero/Umbrales` tras publicar; cortes Mal/Regular, Regular/Bien,
   Bien/Excelente): Pedido perfecto 75 / 85 / 95 (Empresa y Vendedor); Entregas incompletas 3 / 2 / 0,5 (Empresa y Vendedor); Pérdida desconocida
@@ -775,3 +786,31 @@ con todos los textos; el pintor puro `PintorCorreoResumenSemanal.Pintar`; `Servi
   dado de baja o con aviso de Compras), para no castigar el caso normal de un mozo que coge el producto que no era (ahí el código está bien). Sin
   cambiar Ariadna; si se quiere más precisión, que Ariadna mande el Id de la fila casada o que la pantalla pregunte «¿el código está mal?» y lo
   mande como señal nueva (`TiposEventoCalidad.CodigoBarrasEquivocado`). Límite: el apunte de Ariadna no tiene cola (sin red, se pierde).
+
+## Colores de las notas (16/12/26)
+Carlos: «asignar un color a cada una de las cuatro notas y mostrarlo siempre en su color: el correo de cobertura, el tablero de calidad y todos los
+sitios donde nos refiramos a las cuatro notas. La mejor verde y la peor roja.» Decidido: **Mal = rojo, Regular = naranja, Bien = azul, Excelente =
+verde**; el **gris**, solo para «sin nota», «sin umbral» y lo provisional (antes Bien era verde y Excelente azul, y en Nesto Regular amarillo).
+Se irán ajustando con datos.
+- **UNA fuente**: `Infraestructure/Calidad/Tablero/ColoresNotaKpi.cs` (nadie más en la API escribe esos hex). Dos juegos por nota: intenso (marcas
+  con letra blanca, botones, puntos del gráfico) y suave (fondo claro + texto oscuro, celdas y etiquetas):
+
+  | Nota | Intenso | Fondo suave | Texto suave |
+  |---|---|---|---|
+  | Mal | #C62828 | #F8D7DA | #842029 |
+  | Regular | #BF5000 | #FFE5D0 | #7A3E00 |
+  | Bien | #1565C0 | #CFE2FF | #084298 |
+  | Excelente | #2E7D32 | #D1E7DD | #0F5132 |
+  | Sin nota | #757575 | #EEEEEE | #616161 |
+
+  Contraste AA (4,5:1) comprobado en `ColoresNotaKpiTests` (blanco sobre intenso, texto sobre suave). El naranja de partida #C75300 daba 4,5009
+  (justo el límite): se oscureció a #BF5000 (4,8). **El color nunca va solo**: siempre con el texto o la letra de la nota.
+- **Dónde sale**: correo semanal de calidad (`PintorCorreoResumenSemanal`: la tira con las letras en su color intenso, el valor y la columna Nota
+  en su suave con `bgcolor`, la leyenda con las propias marcas y la nota que nombra «Lo que más ha cambiado», `CorreoResumenSemanal.NotasCambios`
+  y `FilaKpiCorreo.NotaClave` aditivos); correo diario de rapports (la cobertura de cartera, ver «Cobertura de cartera»); encuestas (los cuatro
+  botones del correo con su intenso y letra blanca, sin repintarlos en oscuro; en la página /encuesta los botones igual, la elegida con «✓» y un
+  anillo, y la nota contestada en el texto en su suave: con fondo propio, se leen igual en claro y en oscuro); Nesto (tablero de KPI y gráfico de
+  evolución, su copia `ColoresNotaKpi` en Modulos/Cajas con los mismos valores). Los DTO del tablero siguen mandando la clave (`Nota`) y el texto;
+  el color lo pone quien pinta.
+- Sitios revisados que NO enseñan las notas en color: `GET api/Calidad/Encuestas/Resultados` (recuentos Mal/Regular/Bien/Excelente en JSON, sin
+  pantalla) y los DTO del tablero (`NotaTexto`): sin HTML que pintar.

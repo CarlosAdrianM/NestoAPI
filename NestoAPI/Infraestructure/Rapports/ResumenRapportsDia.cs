@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.Calidad.Tablero;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -389,10 +390,19 @@ namespace NestoAPI.Infraestructure.Rapports
         /// explicación debajo y la de cada vendedor sin rapports entre paréntesis. Null (no se ha
         /// podido leer): el correo sale como antes.
         /// </param>
+        /// <param name="umbralesCobertura">
+        /// Los umbrales de la cobertura vigentes esa semana (<see cref="ReglaCoberturaCartera.UmbralesVigentes"/>; Carlos 16/12/26): con ellos,
+        /// cada cobertura lleva su nota escrita («· Regular») y su color, y debajo de la tabla una línea con los cortes. Null (sin umbrales
+        /// aprobados o sin poder leerlos): sin nota ni color.
+        /// </param>
         public static string CabeceraHtml(DateTime fecha, IEnumerable<Rapport> rapports,
             IDictionary<string, FichaVendedor> fichas, IEnumerable<string> esperados,
-            LecturaCoberturaCartera cobertura = null)
+            LecturaCoberturaCartera cobertura = null, UmbralesKpi umbralesCobertura = null)
         {
+            if (cobertura == null)
+            {
+                umbralesCobertura = null;
+            }
             List<Rapport> lista = (rapports ?? Enumerable.Empty<Rapport>()).ToList();
             const string celda = "border:1px solid #ccc;padding:4px 10px;";
             const string numero = celda + "text-align:right;";
@@ -420,8 +430,12 @@ namespace NestoAPI.Infraestructure.Rapports
                 }
                 if (cobertura != null)
                 {
-                    // Vacía en las filas sin vendedor (alguien de oficina) o sin cartera
-                    _ = html.Append($"<td style=\"{numero}\">{Html(cobertura.De(actividad.Vendedor)?.Texto)}</td>");
+                    // Vacía en las filas sin vendedor (alguien de oficina) o sin cartera; con umbrales, en el color de su nota y con la nota escrita
+                    CoberturaCarteraVendedor suya = cobertura.De(actividad.Vendedor);
+                    NotaKpi? nota = ReglaCoberturaCartera.Nota(suya, umbralesCobertura);
+                    string color = nota.HasValue ? $" bgcolor=\"{ColoresNotaKpi.De(nota).Fondo}\"" : string.Empty;
+                    string estilo = nota.HasValue ? ColoresNotaKpi.EstiloSuave(nota) + "font-weight:bold;white-space:nowrap;" : string.Empty;
+                    _ = html.Append($"<td{color} style=\"{numero}{estilo}\">{Html(ReglaCoberturaCartera.TextoConNota(suya, umbralesCobertura))}</td>");
                 }
                 _ = html.Append("</tr>");
             }
@@ -431,13 +445,17 @@ namespace NestoAPI.Infraestructure.Rapports
             if (cobertura != null)
             {
                 _ = html.Append($"<p style=\"font-size:12px;color:#666;\">{ReglaCoberturaCartera.Leyenda(fecha)}</p>");
+                if (umbralesCobertura != null)
+                {
+                    _ = html.Append($"<p style=\"font-size:12px;color:#666;\">{LeyendaCortesHtml(umbralesCobertura)}</p>");
+                }
             }
 
             List<string> sinRapports = SinRapports(esperados, lista);
             if (sinRapports.Any())
             {
                 _ = html.Append("<p><strong>Sin ningún rapport este día:</strong> ");
-                _ = html.Append(Html(string.Join(", ", sinRapports.Select(v => NombreSinRapports(v, fichas, cobertura)))));
+                _ = html.Append(string.Join(", ", sinRapports.Select(v => NombreSinRapportsHtml(v, fichas, cobertura, umbralesCobertura))));
                 _ = html.Append(".</p>");
             }
 
@@ -460,12 +478,42 @@ namespace NestoAPI.Infraestructure.Rapports
             return html.ToString();
         }
 
-        /// <summary>«David (DV): 0 de 274 (0 %)» si tiene cartera; si no (o sin la lectura), «David (DV)» como antes.</summary>
-        public static string NombreSinRapports(string vendedor, IDictionary<string, FichaVendedor> fichas, LecturaCoberturaCartera cobertura)
+        /// <summary>
+        /// «David (DV): 0 de 274 (0 %)» si tiene cartera; si no (o sin la lectura), «David (DV)» como antes. Con umbrales, con la nota:
+        /// «David (DV): 0 de 274 (0 %) · Mal».
+        /// </summary>
+        public static string NombreSinRapports(string vendedor, IDictionary<string, FichaVendedor> fichas, LecturaCoberturaCartera cobertura,
+            UmbralesKpi umbralesCobertura = null)
         {
             string nombre = NombreVendedor(vendedor, fichas);
-            string texto = cobertura?.De(vendedor)?.Texto;
+            string texto = ReglaCoberturaCartera.TextoConNota(cobertura?.De(vendedor), umbralesCobertura);
             return texto == null ? nombre : $"{nombre}: {texto}";
+        }
+
+        /// <summary>Lo mismo en HTML: la cobertura, en el color de su nota (sin nota, el texto llano).</summary>
+        internal static string NombreSinRapportsHtml(string vendedor, IDictionary<string, FichaVendedor> fichas, LecturaCoberturaCartera cobertura,
+            UmbralesKpi umbralesCobertura)
+        {
+            CoberturaCarteraVendedor suya = cobertura?.De(vendedor);
+            NotaKpi? nota = ReglaCoberturaCartera.Nota(suya, umbralesCobertura);
+            if (!nota.HasValue)
+            {
+                return Html(NombreSinRapports(vendedor, fichas, cobertura));
+            }
+            return $"{Html(NombreVendedor(vendedor, fichas))}: {ColoresNotaKpi.EtiquetaHtml(nota, Html(ReglaCoberturaCartera.TextoConNota(suya, umbralesCobertura)))}";
+        }
+
+        /// <summary>
+        /// «Notas de la cobertura: Mal por debajo del 75 %, Regular del 75 al 85 %, Bien del 85 al 95 %, Excelente desde el 95 %.», cada nota en
+        /// su color. Más es mejor: cada corte es el primer valor de la nota siguiente.
+        /// </summary>
+        internal static string LeyendaCortesHtml(UmbralesKpi u)
+        {
+            string E(NotaKpi n) => ColoresNotaKpi.EtiquetaHtml(n, Html(ReglaNotaKpi.Texto(n)));
+            string C(decimal corte) => corte.ToString("0.##", System.Globalization.CultureInfo.GetCultureInfo("es-ES"));
+            return $"Notas de la cobertura: {E(NotaKpi.POOR)} por debajo del {C(u.CortePoorFair)} %, {E(NotaKpi.FAIR)} del {C(u.CortePoorFair)} " +
+                $"al {C(u.CorteFairGood)} %, {E(NotaKpi.GOOD)} del {C(u.CorteFairGood)} al {C(u.CorteGoodFantastic)} %, {E(NotaKpi.FANTASTIC)} desde el " +
+                $"{C(u.CorteGoodFantastic)} %.";
         }
 
         /// <summary>

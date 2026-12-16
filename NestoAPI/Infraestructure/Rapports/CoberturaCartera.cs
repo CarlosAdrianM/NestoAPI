@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.Calidad.Tablero;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -23,6 +24,11 @@ namespace NestoAPI.Infraestructure.Rapports
         public int Contactadas { get; set; }
 
         public int? Porcentaje => ReglaCoberturaCartera.Porcentaje(Contactadas, Cartera);
+        /// <summary>
+        /// El MISMO valor que el KPI del tablero (un decimal, <see cref="SemanaKpi.Porcentaje"/>): es el que se compara con los umbrales para la
+        /// nota, no el entero del texto (Carlos 16/12/26).
+        /// </summary>
+        public decimal? PorcentajeKpi => SemanaKpi.Porcentaje(Contactadas, Cartera);
         /// <summary>«158 de 196 (81 %)»; null sin cartera.</summary>
         public string Texto => ReglaCoberturaCartera.Texto(Contactadas, Cartera);
     }
@@ -79,6 +85,25 @@ namespace NestoAPI.Infraestructure.Rapports
 
         /// <summary>«del 16/11 al 15/12».</summary>
         public static string TextoVentana(DateTime dia) => $"del {Desde(dia):dd/MM} al {dia.Date:dd/MM}";
+
+        /// <summary>
+        /// Los umbrales de la cobertura (CoberturaCartera, dueño Vendedor) vigentes la semana de <paramref name="dia"/>, de los que ya se han leído
+        /// de dbo.CalidadKpiUmbrales. Null si no hay ninguno aprobado: entonces no hay nota ni color.
+        /// </summary>
+        public static UmbralesKpi UmbralesVigentes(IEnumerable<UmbralesKpi> umbrales, DateTime dia) =>
+            ReglaNotaKpi.Vigente(umbrales, KpiCoberturaCartera.CLAVE, TipoDuenoKpi.Vendedor, SemanaKpi.LunesDe(dia));
+
+        /// <summary>La nota de la cobertura de un vendedor: LA regla del tablero (<see cref="ReglaNotaKpi.Nota"/>) con el valor del KPI. Null sin umbrales.</summary>
+        public static NotaKpi? Nota(CoberturaCarteraVendedor cobertura, UmbralesKpi umbrales) =>
+            cobertura == null ? null : ReglaNotaKpi.Nota(cobertura.PorcentajeKpi, umbrales, KpiCoberturaCartera.SENTIDO);
+
+        /// <summary>«158 de 198 (80 %) · Regular» con nota; sin ella, el texto de siempre. Null sin cartera.</summary>
+        public static string TextoConNota(CoberturaCarteraVendedor cobertura, UmbralesKpi umbrales)
+        {
+            string texto = cobertura?.Texto;
+            string nota = ReglaNotaKpi.Texto(Nota(cobertura, umbrales));
+            return texto == null || nota == null ? texto : $"{texto} · {nota}";
+        }
 
         /// <summary>La línea que explica la columna del correo de rapports.</summary>
         public static string Leyenda(DateTime dia) =>

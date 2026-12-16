@@ -282,6 +282,7 @@
     <Compile Include="Infrastructure\Calidad\LectorCalidadAlmacenSqlTests.cs" />
     <Compile Include="Infrastructure\Calidad\RegistroCalidadTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaCalidadAlmacenTests.cs" />
+    <Compile Include="Infrastructure\Calidad\ColoresNotaKpiTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaNotaKpiTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaPedidoPerfectoTests.cs" />
     <Compile Include="Infrastructure\Agencias\PackingIncompletoEtiquetaTests.cs" />

@@ -1,4 +1,5 @@
 using NestoAPI.Infraestructure.Agencias.RepartoPropio;
+using NestoAPI.Infraestructure.Calidad.Tablero;
 using NestoAPI.Models;
 using System.Collections.Generic;
 using System.Globalization;
@@ -23,7 +24,8 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
     /// NestoAPI#914 E2: LA PLANTILLA (pura) del correo de la encuesta. Como el correo de bienvenida (#911): HTML de tablas con estilos en
     /// línea, modo claro y oscuro, de usted, sin precios. Una pregunta y cuatro botones (Mal, Regular, Bien, Excelente) que son enlaces: al
     /// pulsar uno se apunta la nota y se abre la página de «Gracias» con un cuadro opcional de comentario. Remitente y firma, los del resto de
-    /// correos a clientes («El equipo de Nueva Visión», desde la dirección de la tienda online).
+    /// correos a clientes («El equipo de Nueva Visión», desde la dirección de la tienda online). Cada botón, en el color intenso de su nota con
+    /// la letra blanca (<see cref="ColoresNotaKpi"/>, Carlos 16/12/26): se lee igual en claro y en oscuro, porque el botón lleva su propio fondo.
     /// </summary>
     public static class PlantillaCorreoEncuesta
     {
@@ -45,11 +47,11 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             s.Append("<title>").Append(WebUtility.HtmlEncode(d?.Asunto ?? string.Empty)).Append("</title>");
             s.Append("<style>:root{color-scheme:light dark;supported-color-schemes:light dark;}");
             s.Append("@media (prefers-color-scheme: dark){.nv-fondo{background-color:#16141a !important;}.nv-tarjeta{background-color:#221f28 !important;}");
-            s.Append(".nv-texto{color:#ece8f0 !important;}.nv-suave{color:#aba3b4 !important;}.nv-boton{background-color:#2c2833 !important;border-color:#4a4352 !important;}");
-            s.Append(".nv-boton a{color:#ff8fa3 !important;}}");
+            s.Append(".nv-texto{color:#ece8f0 !important;}.nv-suave{color:#aba3b4 !important;}}");
             s.Append("[data-ogsc] .nv-fondo{background-color:#16141a !important;}[data-ogsc] .nv-tarjeta{background-color:#221f28 !important;}");
             s.Append("[data-ogsc] .nv-texto{color:#ece8f0 !important;}[data-ogsc] .nv-suave{color:#aba3b4 !important;}");
-            s.Append("[data-ogsc] .nv-boton{background-color:#2c2833 !important;border-color:#4a4352 !important;}[data-ogsc] .nv-boton a{color:#ff8fa3 !important;}");
+            // Los botones no cambian en oscuro: fondo intenso de su nota y letra blanca (contraste AA en los dos modos)
+            s.Append("[data-ogsc] .nv-boton a{color:#ffffff !important;}");
             s.Append("</style></head>");
             s.Append("<body class=\"nv-fondo\" style=\"margin:0;padding:0;background-color:#f4f4f6;\">");
             s.Append("<div style=\"display:none;max-height:0;overflow:hidden;mso-hide:all;\">Una sola pregunta: pulse la respuesta y listo.</div>");
@@ -73,8 +75,9 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
                 string url = WebUtility.HtmlEncode(EnlaceEncuesta.Url(d?.Enlace, nota, d?.UrlBase));
                 s.Append("<td width=\"25%\" align=\"center\" style=\"padding:0 6px;\">");
                 s.Append("<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\"><tr>");
-                s.Append($"<td class=\"nv-boton\" align=\"center\" bgcolor=\"#f6f1f3\" style=\"background-color:#f6f1f3;border:1px solid #e3d6db;border-radius:6px;\">");
-                s.Append($"<a href=\"{url}\" target=\"_blank\" style=\"display:block;padding:14px 4px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:{COLOR_MARCA};text-decoration:none;\">")
+                string intenso = ColoresNotaKpi.De(nota).Intenso;
+                s.Append($"<td class=\"nv-boton\" align=\"center\" bgcolor=\"{intenso}\" style=\"background-color:{intenso};border:1px solid {intenso};border-radius:6px;\">");
+                s.Append($"<a href=\"{url}\" target=\"_blank\" style=\"display:block;padding:14px 4px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:{ColoresNotaKpi.BLANCO};text-decoration:none;\">")
                     .Append(WebUtility.HtmlEncode(ReglaNotaEncuesta.Texto(nota))).Append("</a>");
                 s.Append("</td></tr></table></td>");
             }
@@ -121,14 +124,19 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
     /// <summary>
     /// NestoAPI#914 E2: las páginas que se abren desde el correo (en el móvil). Sobrias, de usted, modo claro y oscuro (prefers-color-scheme),
     /// con el envoltorio de las páginas públicas (<see cref="PaginaHtmlSeguimientoReparto.Documento"/>). Nunca enseñan un error técnico. PURA.
+    /// Cada botón y la nota elegida, en el color de su nota (<see cref="ColoresNotaKpi"/>, Carlos 16/12/26): los botones con su fondo intenso y la
+    /// letra blanca, la elegida además con «✓» y un anillo; la nota contestada en el texto, en su color suave. Los dos con su propio fondo: se
+    /// leen igual en claro y en oscuro.
     /// </summary>
     public static class PaginaEncuesta
     {
-        private const string ESTILOS = "<style>" +
+        private static readonly string ESTILOS = "<style>" +
             ".notas{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:8px 0 16px}" +
-            ".nota-boton{display:block;text-align:center;padding:14px 8px;border-radius:12px;border:1px solid var(--borde);background:var(--tarjeta);" +
-            "color:var(--marca);text-decoration:none;font-weight:600;font-size:17px}" +
-            ".nota-boton.elegida{background:var(--marca);color:var(--tarjeta);border-color:var(--marca)}" +
+            ".nota-boton{display:block;text-align:center;padding:14px 8px;border-radius:12px;border:1px solid transparent;" +
+            "color:" + ColoresNotaKpi.BLANCO + ";text-decoration:none;font-weight:600;font-size:17px}" +
+            EstilosNotas() +
+            ".nota-boton.elegida{box-shadow:0 0 0 3px var(--fondo),0 0 0 6px var(--texto)}" +
+            ".nota-elegida{padding:1px 8px;border-radius:6px;font-weight:700;white-space:nowrap}" +
             "form{margin:0 0 16px}textarea{width:100%;min-height:110px;border-radius:12px;border:1px solid var(--borde);background:var(--tarjeta);" +
             "color:var(--texto);padding:10px;font:inherit}" +
             "button{margin-top:8px;padding:12px 18px;border-radius:12px;border:0;background:var(--marca);color:var(--tarjeta);font:inherit;font-weight:600}" +
@@ -143,7 +151,7 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             c.Append("<div class=\"estado\"><h1>").Append(H(envio?.Pregunta)).Append("</h1>");
             c.Append(respuesta == null
                 ? "<p>Pulse la respuesta que mejor lo describa.</p>"
-                : "<p>Ya nos contestó «" + H(ReglaNotaEncuesta.Texto(respuesta.Nota)) + "». Si quiere, puede cambiarla.</p>");
+                : "<p>Ya nos contestó " + NotaElegida(respuesta.Nota) + ". Si quiere, puede cambiarla.</p>");
             c.Append("</div>");
             c.Append(Botones(enlace, respuesta?.Nota, urlBase));
             if (respuesta != null)
@@ -159,7 +167,7 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
         {
             var c = new StringBuilder(ESTILOS);
             c.Append("<div class=\"estado estado-entregado\"><h1>Gracias por su respuesta</h1>");
-            c.Append("<p>").Append(H(envio?.Pregunta)).Append(" Nos ha contestado: <strong>").Append(H(ReglaNotaEncuesta.Texto(respuesta.Nota)))
+            c.Append("<p>").Append(H(envio?.Pregunta)).Append(" Nos ha contestado: <strong>").Append(NotaElegida(respuesta.Nota))
                 .Append("</strong>.</p></div>");
             c.Append("<p class=\"nota\">¿Se ha equivocado? Puede cambiarla:</p>");
             c.Append(Botones(enlace, respuesta.Nota, urlBase));
@@ -196,10 +204,30 @@ namespace NestoAPI.Infraestructure.Calidad.Encuestas
             var c = new StringBuilder("<div class=\"notas\">");
             foreach (NotaEncuesta nota in ReglaNotaEncuesta.Todas)
             {
-                c.Append("<a class=\"nota-boton").Append(elegida == nota ? " elegida" : string.Empty).Append("\" href=\"")
-                    .Append(H(EnlaceEncuesta.Url(enlace, nota, urlBase))).Append("\">").Append(H(ReglaNotaEncuesta.Texto(nota))).Append("</a>");
+                c.Append("<a class=\"nota-boton nota-").Append((int)nota).Append(elegida == nota ? " elegida\" aria-current=\"true" : string.Empty).Append("\" href=\"")
+                    .Append(H(EnlaceEncuesta.Url(enlace, nota, urlBase))).Append("\">").Append(elegida == nota ? "✓ " : string.Empty)
+                    .Append(H(ReglaNotaEncuesta.Texto(nota))).Append("</a>");
             }
             return c.Append("</div>").ToString();
+        }
+
+        /// <summary>«.nota-1{…}» … «.nota-4{…}»: el fondo intenso de cada nota (de ColoresNotaKpi, no se escribe aquí ningún color).</summary>
+        private static string EstilosNotas()
+        {
+            var c = new StringBuilder();
+            foreach (NotaEncuesta nota in ReglaNotaEncuesta.Todas)
+            {
+                string intenso = ColoresNotaKpi.De(nota).Intenso;
+                c.Append(".nota-").Append((int)nota).Append("{background:").Append(intenso).Append(";border-color:").Append(intenso).Append('}');
+            }
+            return c.ToString();
+        }
+
+        /// <summary>La nota contestada en el texto: su nombre en el color suave de la nota (con su propio fondo: vale en claro y en oscuro).</summary>
+        internal static string NotaElegida(NotaEncuesta nota)
+        {
+            ColorNotaKpi color = ColoresNotaKpi.De(nota);
+            return $"<span class=\"nota-elegida\" style=\"background:{color.Fondo};color:{color.Texto}\">{H(ReglaNotaEncuesta.Texto(nota))}</span>";
         }
 
         private static string Comentario(string enlace, RespuestaEncuestaGuardada respuesta, string urlBase)

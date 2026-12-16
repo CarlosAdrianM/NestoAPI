@@ -471,15 +471,52 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             StringAssert.Contains(html, ">R</span>");
             StringAssert.Contains(html, ">B</span>");
             // La leyenda de la tira, en español (Carlos 09/12/26)
-            StringAssert.Contains(html, "M = Mal, R = Regular, B = Bien, ");
-            StringAssert.Contains(html, " = Excelente, ");
+            StringAssert.Contains(html, ">M</span> = Mal, ");
+            StringAssert.Contains(html, ">R</span> = Regular, ");
+            StringAssert.Contains(html, ">B</span> = Bien, ");
+            StringAssert.Contains(html, "</span> = Excelente, ");
             Assert.IsFalse(html.Contains("POOR") || html.Contains("FANTASTIC"), "Ninguna nota en inglés en el correo");
-            // El color sigue a la letra: Regular, naranja; Bien, verde
-            StringAssert.Contains(html, "background: #ef6c00; color: #ffffff; border-radius: 2px;\">R</span>");
-            StringAssert.Contains(html, "background: #2e7d32; color: #ffffff; border-radius: 2px;\">B</span>");
+            // El color sigue a la letra (Carlos 16/12/26): Regular, naranja; Bien, azul; con la letra en blanco
+            StringAssert.Contains(html, $"background-color:{ColoresNotaKpi.REGULAR_INTENSO};color:#FFFFFF; border-radius: 2px;\">R</span>");
+            StringAssert.Contains(html, $"background-color:{ColoresNotaKpi.BIEN_INTENSO};color:#FFFFFF; border-radius: 2px;\">B</span>");
             StringAssert.Contains(html, "&lt;b&gt;Andrey&lt;/b&gt;");
             Assert.IsFalse(html.Contains("<b>Andrey"));
             Assert.IsFalse(html.Contains("<script"));
+        }
+
+        [TestMethod]
+        public void Pintar_ColoresDeLaNota_ValorNotaYCambioEnSuColor_SinNotaEnGris()
+        {
+            // Carlos 16/12/26: Mal rojo, Regular naranja, Bien azul, Excelente verde; el gris, solo sin nota.
+            CorreoResumenSemanal correo = ReglaCorreoResumenSemanal.Componer(Datos());
+            Assert.AreEqual(NotaKpi.FAIR, correo.Tablero.Kpis.Single(k => k.Clave == KpiPerdidaDesconocida.CLAVE).Filas.Single().NotaClave);
+            CollectionAssert.AreEqual(new NotaKpi?[] { NotaKpi.FAIR }, correo.NotasCambios);
+
+            string html = PintorCorreoResumenSemanal.Pintar(correo);
+
+            string suave = ColoresNotaKpi.EstiloSuave(NotaKpi.FAIR);
+            StringAssert.Contains(html, $"bgcolor=\"{ColoresNotaKpi.REGULAR_FONDO}\"");
+            StringAssert.Contains(html, $"white-space: nowrap; {suave}\">312 €</td>");
+            StringAssert.Contains(html, $"white-space: nowrap; {suave} font-weight: bold;\">Regular</td>");
+            // «Lo que más ha cambiado»: la nota en su color, con el texto
+            StringAssert.Contains(html, $"312 € (<span style=\"{suave}");
+            StringAssert.Contains(html, ">Regular</span>), sube");
+            // Sin umbrales: «sin umbral» en gris y el valor sin color
+            string sinUmbral = PintorCorreoResumenSemanal.Pintar(ReglaCorreoResumenSemanal.Componer(Datos(umbrales: new List<UmbralesKpi>())));
+            StringAssert.Contains(sinUmbral, $"color: {ColoresNotaKpi.GRIS_TEXTO};\">sin umbral</td>");
+            Assert.IsFalse(sinUmbral.Contains(ColoresNotaKpi.REGULAR_FONDO));
+        }
+
+        [TestMethod]
+        public void Pintar_MarcasDeLaTira_CadaNotaSuColorYLaLetra()
+        {
+            StringAssert.Contains(PintorCorreoResumenSemanal.Marca("M"), $"background-color:{ColoresNotaKpi.MAL_INTENSO};color:#FFFFFF;");
+            StringAssert.Contains(PintorCorreoResumenSemanal.Marca("R"), $"background-color:{ColoresNotaKpi.REGULAR_INTENSO};");
+            StringAssert.Contains(PintorCorreoResumenSemanal.Marca("B"), $"background-color:{ColoresNotaKpi.BIEN_INTENSO};");
+            StringAssert.Contains(PintorCorreoResumenSemanal.Marca("★"), $"background-color:{ColoresNotaKpi.EXCELENTE_INTENSO};");
+            StringAssert.Contains(PintorCorreoResumenSemanal.Marca("·"), $"background-color:{ColoresNotaKpi.GRIS_FONDO};color:{ColoresNotaKpi.GRIS_TEXTO};");
+            StringAssert.EndsWith(PintorCorreoResumenSemanal.Marca("★"), ">★</span>");
+            Assert.AreEqual("Sin nota (Mal)", PintorCorreoResumenSemanal.ConNotaEnColor("Sin nota (Mal)", null));
         }
 
         [TestMethod]

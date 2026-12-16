@@ -718,3 +718,9 @@ desde Nesto viejo (Aida: 19 en diciembre y 45 en noviembre; la API, 3 y 2).
   `BusquedaNulosLocalDbTests` (la búsqueda contra LocalDB con el EDMX de verdad) y el enrutado en `ClientesControllerVendedorTelefonicoTests`.
 - Pendiente de decidir: el correo «Cambio de Vendedor» sale en las anulaciones de la API (el disparador
   lo manda por el cambio a NV) pero no en las de Nesto viejo (UPDATE de dentro del disparador).
+
+## Cobertura de cartera en el correo diario de rapports: nota y color (16/12/26)
+La columna «Cobertura de cartera» y lo de «Sin ningún rapport» llevan, cuando haya umbrales aprobados de `CoberturaCartera`/Vendedor, la nota
+escrita y su color («158 de 196 (81 %) · Regular»), y debajo de la tabla una línea con los cortes. Previstos 75 / 85 / 95, se aprueban por
+`PUT api/Calidad/Tablero/Umbrales` tras publicar; hasta entonces el correo sale como antes. Detalle (regla, lectura y fallos) en
+docs/claude/calidad-kpi.md, «Cobertura de cartera» y «Colores de las notas».
