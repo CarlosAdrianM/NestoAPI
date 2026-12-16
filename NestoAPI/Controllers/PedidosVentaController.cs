@@ -5,6 +5,7 @@ using NestoAPI.Infraestructure.AlbaranesVenta;
 using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.ExtractosRuta;
 using NestoAPI.Infraestructure.Facturas;
+using NestoAPI.Infraestructure.Facturas.RestoAlContado;
 using NestoAPI.Infraestructure.NotasEntrega;
 using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Infraestructure.ServirJunto;
@@ -1378,6 +1379,12 @@ namespace NestoAPI.Controllers
                 PlazosSonDeLaFicha(pedido), pedido.notaEntrega);
         }
 
+        /// <summary>Carlos 15/12/26: lecturas y escrituras del resto al contado. Sustituible en los tests; null = las de verdad con este contexto.</summary>
+        internal IRepositorioRestoAlContado RepositorioRestoAlContado { get; set; }
+
+        private ServicioRestoAlContado ServicioDelRestoAlContado()
+            => new ServicioRestoAlContado(RepositorioRestoAlContado ?? new RepositorioRestoAlContadoSql(db));
+
         /// <summary>
         /// NestoAPI#542: la misma pregunta que hacen los triggers trgCabPedidoVtaIns/Upd: ¿los plazos del pedido son
         /// alguno de los de la ficha (CondPagoClientes) del contacto de cobro?
@@ -2548,6 +2555,17 @@ namespace NestoAPI.Controllers
                 });
                 avisosCorreoModificacion.Add(mensajeModoCorregido);
             }
+            // Carlos 15/12/26: «Por entregas» con plazos partidos que la ficha admite desde un importe: se pregunta si el resto que no llegue a
+            // ese importe se factura al contado (409 RESTO_AL_CONTADO_SIN_ACEPTAR, nada guardado; solo con AvisaRestoAlContado). Con el modo
+            // FINAL (el que deja la regla de los plazos). Interruptor Facturacion.RestoAlContado; apagado o sin tabla, nada.
+            ResultadoRestoAlContadoAlGuardar restoAlContado = ServicioDelRestoAlContado().AlGuardar(pedido.empresa, pedido.numero, pedido.cliente,
+                pedido.contacto, pedido.contactoCobro, modoFacturacionEfectivoGuardado, plazosPagoGuardados,
+                Constantes.Pedidos.ModosFacturacion.Efectivo(decisionPlazos.ModoFacturacion, decisionPlazos.MantenerJunto), pedido.plazosPago,
+                cabPedidoVta.NotaEntrega, pedido.AvisaRestoAlContado, pedido.AceptaRestoAlContado, UsuarioAuditoriaHelper.Resolver(User, pedido.Usuario));
+            if (restoAlContado?.Aviso != null)
+            {
+                avisos.Add(restoAlContado.Aviso);
+            }
             cabPedidoVta.MantenerJunto = pedido.mantenerJunto;
             cabPedidoVta.ModoFacturacion = pedido.modoFacturacion; // #542: ya normalizado, nunca null aquí
             cabPedidoVta.ServirJunto = pedido.servirJunto;
@@ -3399,6 +3417,13 @@ namespace NestoAPI.Controllers
                 avisos.Add(avisoModoNoGuardado);
                 avisosCorreoModificacion.Add(avisoModoNoGuardado.Mensaje);
             }
+            // Carlos 15/12/26: la aceptación del resto al contado, con su usuario y fecha, ya guardado el pedido. Nunca lanza.
+            AvisoPedidoDTO avisoRestoAlContado = ServicioDelRestoAlContado().GuardarAceptacion(restoAlContado, pedido.numero);
+            if (avisoRestoAlContado != null)
+            {
+                avisos.Add(avisoRestoAlContado);
+                avisosCorreoModificacion.Add(avisoRestoAlContado.Mensaje);
+            }
             // NestoAPI#688: la casilla «¿Servir lo pendiente en cuanto haya stock?» (columna fuera del EDMX). Nunca lanza.
             GuardarServirPendiente(pedido, servirPendienteAGuardar);
             // NestoAPI#860: la fecha real del cobro de los prepagos (columna fuera del EDMX). Nunca lanza.
@@ -3981,6 +4006,12 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(modoFacturacionInvalido);
             }
+            // Carlos 15/12/26: el resto al contado, como en el PUT (409 RESTO_AL_CONTADO_SIN_ACEPTAR solo con AvisaRestoAlContado). Antes de
+            // reservar el número. Sin IVA los plazos pasan a CONTADO al grabar (NormalizarPedidoSiIvaNull): no se pregunta.
+            ResultadoRestoAlContadoAlGuardar restoAlContadoAlCrear = pedido.iva == null ? null : ServicioDelRestoAlContado().AlGuardar(pedido.empresa,
+                null, pedido.cliente, pedido.contacto, pedido.contactoCobro, null, null,
+                Constantes.Pedidos.ModosFacturacion.Efectivo(pedido.modoFacturacion, pedido.mantenerJunto), pedido.plazosPago, pedido.notaEntrega,
+                pedido.AvisaRestoAlContado, pedido.AceptaRestoAlContado, UsuarioAuditoriaHelper.Resolver(User, pedido.Usuario));
             // NestoAPI#686 (pedido 928220): un pedido al contado no nace con «Mantener junto».
             string contadoMantenerJunto = MantenerJuntoContado.MotivoRechazoAlCrear(pedido);
             if (contadoMantenerJunto != null)
@@ -4638,6 +4669,15 @@ namespace NestoAPI.Controllers
             if (avisoCierreDiaReparto != null)
             {
                 pedido.AvisosGrabacion = new List<AvisoPedidoDTO> { avisoCierreDiaReparto };
+            }
+
+            // Carlos 15/12/26: el resto al contado, ya creado el pedido: la aceptación (con su número) o el aviso de que no se ha aceptado.
+            AvisoPedidoDTO avisoRestoAlContado = restoAlContadoAlCrear?.Aviso
+                ?? ServicioDelRestoAlContado().GuardarAceptacion(restoAlContadoAlCrear, pedido.numero);
+            if (avisoRestoAlContado != null)
+            {
+                pedido.AvisosGrabacion = pedido.AvisosGrabacion ?? new List<AvisoPedidoDTO>();
+                pedido.AvisosGrabacion.Add(avisoRestoAlContado);
             }
 
             // NestoAPI#889: el aviso «solo en stock» calculado antes del correo, también en la respuesta

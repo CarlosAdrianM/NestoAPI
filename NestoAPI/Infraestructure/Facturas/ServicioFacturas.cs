@@ -2,6 +2,7 @@
 using NestoAPI.Infraestructure.Clientes;
 using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.Facturas.Agrupacion;
+using NestoAPI.Infraestructure.Facturas.RestoAlContado;
 using NestoAPI.Models;
 using NestoAPI.Models.Clientes;
 using NestoAPI.Models.Facturas;
@@ -541,9 +542,15 @@ namespace NestoAPI.Infraestructure.Facturas
             // procedimiento es la última barrera.
             await ComprobarPOEntera(cabPedido, empresa, pedido, usuario);
 
+            // Carlos 15/12/26: el resto al contado de un pedido «Por entregas» con plazos partidos, SOLO con la aceptación guardada. Se decide
+            // aquí, sin escribir nada y antes del plazo legal (que se calcula con los plazos con los que va a salir la factura). Nunca lanza.
+            DecisionRestoAlContado restoAlContado = ServicioDelRestoAlContado().DecidirAlFacturar(cabPedido, empresa, pedido);
+            bool facturaAlContado = restoAlContado?.AlContado == true;
+
             // Carlos 01/12/26 (Ley 3/2004): el plazo legal de pago (60 días desde la entrega) también en un pedido suelto. ANTES de
             // escribir nada (traspaso, serie, visto bueno…): con PlazoLegalAceptado = false y por encima, 409 sin tocar el pedido.
-            PlazoLegalPago plazoLegal = ComprobarPlazoLegal(cabPedido, empresa, pedido, usuarioAutenticado ?? usuario, opcionesPlazoLegal);
+            PlazoLegalPago plazoLegal = ComprobarPlazoLegal(cabPedido, empresa, pedido, usuarioAutenticado ?? usuario, opcionesPlazoLegal,
+                facturaAlContado ? Constantes.PlazosPago.CONTADO : null);
 
             // Verificar si hay que traspasar a empresa espejo
             // NOTA: Solo traspasar si NO estamos usando db externo (para evitar doble traspaso
@@ -802,14 +809,24 @@ namespace NestoAPI.Infraestructure.Facturas
                 System.Diagnostics.Debug.WriteLine($"  → AUTO-FIX PREVENTIVO aplicado para pedido {pedido}");
             }
 
+            // Carlos 15/12/26: lo que hay que decir del resto al contado si no se han podido poner o devolver los plazos.
+            string avisoRestoAlContadoNoPuesto = null;
+            string avisoRestoAlContadoNoRestaurado = null;
             try
             {
                 System.Diagnostics.Debug.WriteLine($"  → Ejecutando prdCrearFacturaVta para pedido {pedido}");
 
+                // Carlos 15/12/26: el resto al contado. prdCrearFacturaVta lee los plazos de la CABECERA, así que se le ponen CONTADO solo
+                // para esta factura y se le devuelven los suyos justo después (también si falla): el pedido conserva sus plazos.
+                bool plazosCambiados = facturaAlContado && PonerPlazosDeLaFactura(empresa, pedido, restoAlContado, out avisoRestoAlContadoNoPuesto);
+
                 // NestoAPI#364: reintento ante deadlock (1205). prdCrearFacturaVta abre su propia
                 // transacción, así que la víctima se revierte ENTERA y reejecutar es seguro. Los
                 // SqlParameter se crean DENTRO del intento: no se pueden reutilizar entre comandos.
-                string resultadoProcedimiento = ProcedimientoCrearFacturaVta != null
+                string resultadoProcedimiento;
+                try
+                {
+                resultadoProcedimiento = ProcedimientoCrearFacturaVta != null
                     ? await ProcedimientoCrearFacturaVta(empresa, pedido, usuario)
                     : await ReintentosSql.ReintentarSiDeadlockAsync(async () =>
                 {
@@ -827,6 +844,14 @@ namespace NestoAPI.Infraestructure.Facturas
 
                     return numFactura.Value.ToString().Trim();
                 });
+                }
+                finally
+                {
+                    if (plazosCambiados)
+                    {
+                        avisoRestoAlContadoNoRestaurado = DevolverPlazosDelPedido(empresa, pedido, restoAlContado);
+                    }
+                }
 
                 if (seAplicoAutoFix)
                 {
@@ -867,6 +892,9 @@ namespace NestoAPI.Infraestructure.Facturas
                 };
 
                 respuestaFactura.Avisos.AddRange(avisosTraspaso);
+
+                // Carlos 15/12/26: el resto al contado, dicho a quien factura (y en la respuesta, aditivo).
+                AnotarRestoAlContado(respuestaFactura, restoAlContado, plazosCambiados, avisoRestoAlContadoNoPuesto, avisoRestoAlContadoNoRestaurado);
 
                 // Gate Verifactu #39: el que factura tiene que enterarse del cambio de serie.
                 if (avisoSerieRectificativa != null)
@@ -1007,20 +1035,120 @@ namespace NestoAPI.Infraestructure.Facturas
         /// abono o el pedido está «al completar» con líneas sin albarán, que el procedimiento va a rechazar). Si supera y el usuario dijo
         /// que NO lo acepta (PlazoLegalAceptado = false), 409 PLAZO_LEGAL_SIN_ACEPTAR con el bloque. Lo demás nunca lanza.
         /// </summary>
-        internal PlazoLegalPago ComprobarPlazoLegal(CabPedidoVta cabPedido, string empresa, int pedido, string usuario, OpcionesPlazoLegalFactura opciones)
+        /// <param name="plazosPagoFactura">Carlos 15/12/26: los plazos con los que va a salir la factura si no son los del pedido (el resto al
+        /// contado); null = los del pedido.</param>
+        internal PlazoLegalPago ComprobarPlazoLegal(CabPedidoVta cabPedido, string empresa, int pedido, string usuario, OpcionesPlazoLegalFactura opciones,
+            string plazosPagoFactura = null)
         {
             if (opciones?.Comprobar != true || cabPedido == null
                 || (cabPedido.MantenerJunto && ReglaBloqueoModoFacturacion.LineasSinAlbaran(cabPedido.LinPedidoVtas) > 0))
             {
                 return null;
             }
-            PlazoLegalPago plazoLegal = CalculoPlazoLegalPedido.CalcularParaPedido(LectorPlazoLegal, empresa, cabPedido,
+            PlazoLegalPago plazoLegal = CalculoPlazoLegalPedido.CalcularParaPedido(LectorPlazoLegal, empresa,
+                plazosPagoFactura == null ? cabPedido : CopiaConPlazos(cabPedido, plazosPagoFactura),
                 CalculoPlazoLegalPedido.LineasEnAlbaran(cabPedido.LinPedidoVtas), Hoy());
             if (plazoLegal?.Supera == true && opciones.Aceptado == false)
             {
                 throw ReglaPlazoLegalPago.SinAceptar(plazoLegal, empresa, pedido, usuario);
             }
             return plazoLegal;
+        }
+
+        /// <summary>Carlos 15/12/26: el resto al contado (lecturas y cambio de plazos). Sustituible en los tests; null = el de verdad con este contexto.</summary>
+        internal ServicioRestoAlContado ServicioRestoAlContado { get; set; }
+
+        private ServicioRestoAlContado ServicioDelRestoAlContado() => ServicioRestoAlContado ?? new ServicioRestoAlContado(new RepositorioRestoAlContadoSql(db));
+
+        /// <summary>Lo que el plazo legal necesita de la cabecera, con otros plazos (no se toca la cabecera, que está en el contexto).</summary>
+        internal static CabPedidoVta CopiaConPlazos(CabPedidoVta cabPedido, string plazosPago) => new CabPedidoVta
+        {
+            Empresa = cabPedido.Empresa,
+            Número = cabPedido.Número,
+            Nº_Cliente = cabPedido.Nº_Cliente,
+            Contacto = cabPedido.Contacto,
+            ContactoCobro = cabPedido.ContactoCobro,
+            Forma_Pago = cabPedido.Forma_Pago,
+            PlazosPago = plazosPago,
+            FijarPrimerVto = cabPedido.FijarPrimerVto,
+            Primer_Vencimiento = cabPedido.Primer_Vencimiento,
+            MantenerJunto = cabPedido.MantenerJunto,
+            ModoFacturacion = cabPedido.ModoFacturacion
+        };
+
+        /// <summary>
+        /// Carlos 15/12/26: CONTADO en la cabecera, solo para la factura que va a salir. Si no se puede, ELMAH y la factura sale con los
+        /// plazos del pedido, como hoy (aviso para quien factura).
+        /// </summary>
+        private bool PonerPlazosDeLaFactura(string empresa, int pedido, DecisionRestoAlContado decision, out string aviso)
+        {
+            aviso = null;
+            try
+            {
+                ServicioDelRestoAlContado().CambiarPlazos(empresa, pedido, Constantes.PlazosPago.CONTADO);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                aviso = $"Lo que le quedaba por facturar al pedido {pedido} ({ReglaRestoAlContado.Euros(decision?.ImporteQueQuedaba ?? 0)}) no llega al " +
+                    $"mínimo de los plazos {decision?.PlazosPedido}, pero no se han podido poner al contado y se ha facturado con esos plazos.";
+                ElmahHelper.Log(new Exception($"[Resto al contado] Pedido {pedido} (empresa {empresa?.Trim()}): no se han podido poner los plazos " +
+                    $"{Constantes.PlazosPago.CONTADO} para facturar; sale con {decision?.PlazosPedido}: {ex.Message}", ex));
+                return false;
+            }
+        }
+
+        /// <summary>Carlos 15/12/26: devuelve al pedido sus plazos tras la factura (también si ha fallado). Nunca lanza: devuelve el aviso si no puede.</summary>
+        private string DevolverPlazosDelPedido(string empresa, int pedido, DecisionRestoAlContado decision)
+        {
+            try
+            {
+                ServicioDelRestoAlContado().CambiarPlazos(empresa, pedido, decision.PlazosPedido);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                string aviso = $"Al pedido {pedido} se le pusieron los plazos {Constantes.PlazosPago.CONTADO} para facturar el resto y no se le han " +
+                    $"podido devolver los suyos ({decision.PlazosPedido}): póngaselos a mano.";
+                ElmahHelper.Log(new Exception($"[Resto al contado] {aviso} (empresa {empresa?.Trim()}): {ex.Message}", ex));
+                return aviso;
+            }
+        }
+
+        /// <summary>Carlos 15/12/26: el aviso y el bloque del resto al contado en la respuesta de la factura. Nunca lanza.</summary>
+        internal static void AnotarRestoAlContado(CrearFacturaResponseDTO respuesta, DecisionRestoAlContado decision, bool facturadaAlContado,
+            string avisoNoPuesto, string avisoNoRestaurado)
+        {
+            if (respuesta == null || decision == null)
+            {
+                return;
+            }
+            if (facturadaAlContado)
+            {
+                string texto = ReglaRestoAlContado.TextoFactura(respuesta.NumeroFactura, respuesta.NumeroPedido, decision);
+                respuesta.RestoAlContado = new RestoAlContadoFactura
+                {
+                    Pedido = respuesta.NumeroPedido,
+                    PlazosPedido = decision.PlazosPedido,
+                    PlazosFactura = Constantes.PlazosPago.CONTADO,
+                    ImporteMinimo = decision.ImporteMinimo,
+                    ImporteQueQuedaba = decision.ImporteQueQuedaba,
+                    AceptadoPor = decision.Aceptacion?.Usuario,
+                    AceptadoEl = decision.Aceptacion?.Fecha ?? DateTime.MinValue,
+                    Texto = texto
+                };
+                respuesta.Avisos.Add(texto);
+                respuesta.AvisosRestoAlContado.Add(texto);
+            }
+            foreach (string aviso in new[] { decision.AvisoNoSePuede, avisoNoPuesto, avisoNoRestaurado })
+            {
+                if (!string.IsNullOrWhiteSpace(aviso))
+                {
+                    string conFactura = $"Factura {respuesta.NumeroFactura?.Trim()}: {aviso}";
+                    respuesta.Avisos.Add(conFactura);
+                    respuesta.AvisosRestoAlContado.Add(conFactura);
+                }
+            }
         }
 
         /// <summary>

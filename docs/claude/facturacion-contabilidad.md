@@ -1299,3 +1299,50 @@ decidió no regularizar nada de lo pasado.
   CUR / Cursos. Las de vendedor NV (cursos subvencionados) no se tocan.
 - Lo demás del descuadre es por diseño: renting al 75 % de tarifa, familias que no comisionan (EstadoFamilia ≠ 0), y portes y
   comisiones de reembolso (sin grupo).
+
+## El resto al contado de un pedido «Por entregas» con plazos partidos (Carlos 15/12/26)
+
+**Problema.** Un cliente con plazos PARTIDOS en la ficha (más de un plazo; CondPagoClientes con ImporteMínimo, p. ej. el 2858: 3/30
+desde 301 €) puede llevar un pedido «Por entregas». Pedido de 1.000 € a 3/30: se facturan 990 € y quedan 10 €, que hasta ahora se
+facturaban también a 30/60/90 porque nadie vuelve a mirar el mínimo de la ficha.
+
+**Decisión de Carlos:** «El resto al contado, pero avisando antes al usuario y que lo acepte explícitamente.»
+
+**Interruptor:** `Facturacion.RestoAlContado` en ParametrosUsuario, empresa 1, «(defecto)»; «1» = encendido, sin fila = APAGADO (caché
+de 1 minuto). **Tabla:** `dbo.PedidosVentaRestoAlContado` (Empresa, Pedido, PlazosPago, ImporteMinimo, Usuario, Fecha; una por pedido,
+la última manda), fuera del EDMX, con `Scripts/RestoAlContado_PedidosVentaRestoAlContado.sql` (SIN LANZAR; el interruptor va comentado
+al final). Sin tabla o apagado: ni se pregunta ni se factura nada al contado, todo como antes.
+
+**Al guardar (PUT y POST de api/PedidosVenta).** Si el guardado deja el pedido «Por entregas» (modo EFECTIVO, el que deja
+ReglaPlazosModoFacturacion) con plazos partidos que la ficha del contacto de cobro admite desde un importe > 0, y eso es NUEVO (antes no
+estaba «Por entregas» con esos mismos plazos; al crear siempre es nuevo; nota de entrega y pedido sin IVA no):
+- `AvisaRestoAlContado = true` y sin `AceptaRestoAlContado` → **409 `RESTO_AL_CONTADO_SIN_ACEPTAR`** sin guardar nada (en el PUT antes de
+  tocar nada; en el POST antes de reservar el número), con `error.details.plazosPago`, `error.details.importeMinimo` y
+  `error.details.puedeConfirmar = true`, y el mensaje «El pedido N va «Por entregas» con los plazos 3/30, que la ficha del cliente solo
+  admite a partir de 301,00 €. Si, después de la primera factura, lo que le quede por facturar al pedido no llega a 301,00 €, ese resto
+  se facturará al contado (con la misma forma de pago) y no a 3/30. ¿Lo acepta?». Se reenvía con `AceptaRestoAlContado = true`.
+- `AceptaRestoAlContado = true` → se guarda el pedido y, después, la aceptación con usuario y fecha (aviso `RestoAlContadoAceptado`; si
+  no se puede escribir, aviso `RestoAlContadoNoGuardado` y ELMAH, el pedido sí se guarda).
+- Clientes que no mandan nada (NestoApp, versiones viejas de Nesto): se guarda como siempre, SIN aceptación, con el aviso
+  `RestoAlContadoSinAceptar` (Datos PlazosPago e ImporteMinimo) en los avisos del PUT y en `AvisosGrabacion` del POST.
+- Pedidos que ya estaban así antes del encendido no se preguntan: se facturan como hoy.
+
+**Al facturar: el ÚNICO punto es `ServicioFacturas.CrearFactura`** (el único call site de prdCrearFacturaVta; por él pasan Crear
+factura, rutas, fin de mes, P.O., «Facturar lo servido», copias, Amazon, cursos). `ReglaRestoAlContado.DecidirAlFacturar` (pura) decide
+AL CONTADO solo si: hay aceptación para LOS MISMOS plazos del pedido, el modo efectivo es «Por entregas», la factura es positiva, el pedido
+YA tiene algo facturado (no es la primera factura) y lo que le queda (lo que se factura ahora + lo pendiente) no llega al mínimo
+aceptado. Entonces, por SQL directo y solo alrededor del procedimiento, la cabecera pasa a `CONTADO` conservando MantenerJunto y
+ModoFacturacion (los disparadores de los plazos los tocarían) y en un `finally` recupera sus plazos (también si el procedimiento falla).
+El pedido conserva sus plazos; la factura sale al contado con la MISMA forma de pago (RCB → un recibo; no hay contra reembolso: el
+reembolso no depende de los plazos). El plazo legal de 60 días se mira con los plazos con los que sale la factura.
+Respuesta: `CrearFacturaResponseDTO.RestoAlContado` (aditivo: Pedido, PlazosPedido, PlazosFactura, ImporteMinimo, ImporteQueQuedaba,
+AceptadoPor, AceptadoEl, Texto) y el texto en `Avisos`; el fin de mes lo pasa a sus avisos.
+No se hace (y se dice en los avisos): vencimientos puestos a mano (EfectosPedidoVenta), primer vencimiento fijado, efectivo de 1.000 € o
+más fuera de la espejo (el procedimiento lo rechazaría). Si no se pueden poner los plazos, sale con los suyos (aviso y ELMAH); si no se
+pueden devolver, aviso «póngaselos a mano» y ELMAH «[Resto al contado]».
+
+**Dudas abiertas para Carlos:** la PRIMERA factura parcial por debajo del mínimo (p. ej. 100 € de un pedido de 1.000 €) y una factura
+intermedia pequeña con mucho pendiente siguen con sus plazos (solo se implementa «el resto», lo que coincide en todas las lecturas);
+el mínimo se compara con el Total con IVA de las líneas; la aceptación sigue valiendo si se cambia de modo y se vuelve a «Por entregas»
+con los mismos plazos. Ficheros: `Infraestructure/Facturas/RestoAlContado/` (ReglaRestoAlContado, RepositorioRestoAlContado,
+ServicioRestoAlContado); tests en `NestoAPI.Tests/Infrastructure/Facturas/RestoAlContadoTests.cs`.

@@ -1329,6 +1329,9 @@
     <Compile Include="Infraestructure\Facturas\POEntera.cs" />
     <Compile Include="Infraestructure\Facturas\ReglaPlazoLegalPago.cs" />
     <Compile Include="Infraestructure\Facturas\ReglaBloqueoModoFacturacion.cs" />
+    <Compile Include="Infraestructure\Facturas\RestoAlContado\ReglaRestoAlContado.cs" />
+    <Compile Include="Infraestructure\Facturas\RestoAlContado\RepositorioRestoAlContado.cs" />
+    <Compile Include="Infraestructure\Facturas\RestoAlContado\ServicioRestoAlContado.cs" />
     <Compile Include="Infraestructure\Facturas\CalculoPlazoLegalPedido.cs" />
     <Compile Include="Infraestructure\Facturas\MantenerJuntoTemporal.cs" />
     <Compile Include="Infraestructure\Facturas\PlazoLegalFacturas.cs" />

@@ -51,5 +51,20 @@ namespace NestoAPI.Models.Facturas
         /// PlazosPago, Texto); null si no supera o no se ha comprobado. El texto va también en <see cref="Avisos"/>.
         /// </summary>
         public Infraestructure.Facturas.PlazoLegalPago PlazoLegal { get; set; }
+
+        /// <summary>
+        /// Carlos 15/12/26 (aditivo): la factura se ha hecho al contado porque lo que le quedaba por facturar al pedido «Por entregas» no
+        /// llegaba al mínimo que la ficha exige para sus plazos partidos, y estaba aceptado (Pedido, PlazosPedido, PlazosFactura,
+        /// ImporteMinimo, ImporteQueQuedaba, AceptadoPor, AceptadoEl, Texto). Null si la factura sale con los plazos del pedido. El texto va
+        /// también en <see cref="Avisos"/>.
+        /// </summary>
+        public Infraestructure.Facturas.RestoAlContado.RestoAlContadoFactura RestoAlContado { get; set; }
+
+        /// <summary>
+        /// Carlos 15/12/26: los avisos del resto al contado (también en <see cref="Avisos"/>), para los procesos que no enseñan los avisos de
+        /// cada factura (el fin de mes). Nunca viaja.
+        /// </summary>
+        [Newtonsoft.Json.JsonIgnore]
+        internal List<string> AvisosRestoAlContado { get; } = new List<string>();
     }
 }

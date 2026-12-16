@@ -240,6 +240,12 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         throw new InvalidOperationException($"No se ha creado la factura del pedido {destino.Número}.");
                     }
 
+                    // Carlos 15/12/26: la factura del grupo hecha al contado por el resto al contado (o por qué no), dicho a quien factura.
+                    foreach (string avisoResto in factura.AvisosRestoAlContado)
+                    {
+                        resultado.Avisos.Add(avisoResto);
+                    }
+
                     string aviso = null;
                     if (mantenerJuntoQuitado)
                     {

@@ -252,6 +252,19 @@ namespace NestoAPI.Models.PedidosVenta
         /// <summary>Carlos 11/12/26: el usuario ya ha dicho que sí a los productos repetidos: el PUT se guarda como hoy.</summary>
         public bool? ConfirmarRepetidos { get; set; }
         /// <summary>
+        /// Carlos 15/12/26: el cliente sabe preguntar por el resto al contado. Con true, un POST o PUT que deja el pedido «Por entregas» con
+        /// plazos partidos que la ficha solo admite desde un importe (y eso es nuevo en este guardado) contesta 409 RESTO_AL_CONTADO_SIN_ACEPTAR
+        /// (error.details.plazosPago, error.details.importeMinimo y error.details.puedeConfirmar = true) sin guardar nada. Null o false
+        /// (NestoApp, Nesto viejo): se guarda como siempre, sin aceptación (el resto se factura con sus plazos) y con el aviso
+        /// RestoAlContadoSinAceptar en los avisos. Ver ReglaRestoAlContado.
+        /// </summary>
+        public bool? AvisaRestoAlContado { get; set; }
+        /// <summary>
+        /// Carlos 15/12/26: el usuario acepta que, después de la primera factura, lo que le quede por facturar al pedido por debajo del mínimo
+        /// de la ficha se facture al contado. Se guarda con su usuario y fecha al guardar el pedido (aviso RestoAlContadoAceptado).
+        /// </summary>
+        public bool? AceptaRestoAlContado { get; set; }
+        /// <summary>
         /// NestoAPI#538: el PUT lo hace la propia API (unir pedidos deja la ampliación vacía a propósito): no se pregunta por el pedido
         /// que se queda sin líneas. Nunca viaja.
         /// </summary>
