@@ -253,7 +253,9 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 {
                     continue;
                 }
-                productos.Add(Leer(ficha, pedido, servicio.BuscarOfertasPermitidas(referencia)));
+                // Ofertas para profesionales (Carlos 16/12/26): las mismas reglas que producto a producto (sin las solo para profesionales
+                // si el cliente es de público final).
+                productos.Add(Leer(ficha, pedido, ReglaDestinatariosOferta.ParaElPedido(servicio.BuscarOfertasPermitidas(referencia), pedido, servicio)));
             }
 
             return ReglaOfertaMezclada.Evaluar(producto.Número, productos, (p, autorizacion, cobradas, regaladas) =>

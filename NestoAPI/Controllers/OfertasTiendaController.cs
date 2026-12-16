@@ -1,6 +1,7 @@
 using Hangfire;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Sincronizacion.OfertasTienda;
+using NestoAPI.Infraestructure.ValidadoresPedido;
 using NestoAPI.Infrastructure;
 using NestoAPI.Models;
 using System;
@@ -57,7 +58,9 @@ namespace NestoAPI.Controllers
         public DateTime? FechaDesde { get; set; }
         public DateTime? FechaHasta { get; set; }
         public byte AudienciaAnterior { get; set; }
-        /// <summary>False si ya tenía esa audiencia (no se toca).</summary>
+        /// <summary>Ofertas para profesionales (16/12/26): el «Para quién» antes del cambio (null sin elegir). Con 1/2 pasa a ser la audiencia.</summary>
+        public byte? DestinatariosAnterior { get; set; }
+        /// <summary>False si ya tenía esa audiencia (y ese «Para quién») (no se toca).</summary>
         public bool Cambia { get; set; }
     }
 
@@ -279,7 +282,8 @@ namespace NestoAPI.Controllers
                     FechaDesde = f.FechaDesde,
                     FechaHasta = f.FechaHasta,
                     AudienciaAnterior = f.Audiencia,
-                    Cambia = f.Audiencia != audiencia
+                    DestinatariosAnterior = ReglaDestinatariosOferta.Efectivos(f.Destinatarios, f.Audiencia),
+                    Cambia = CambiaEnBloque(f, audiencia)
                 }).ToList()
             };
             respuesta.Total = respuesta.Ofertas.Count;
@@ -292,6 +296,7 @@ namespace NestoAPI.Controllers
             string usuario = Usuario();
             List<OfertaAudienciaBloqueDTO> cambian = respuesta.Ofertas.Where(o => o.Cambia).ToList();
             respuesta.Cambiadas = await audiencias.MarcarAsync(db, cambian.Select(o => o.Id).ToList(), audiencia, usuario).ConfigureAwait(false);
+            OfertasSoloProfesionales.Invalidar();
             foreach (OfertaAudienciaBloqueDTO oferta in cambian.Where(o => ReglaOfertaTienda.HayQueAvisar(o.AudienciaAnterior, audiencia)))
             {
                 // El programador mira el interruptor y nunca lanza.
@@ -303,6 +308,15 @@ namespace NestoAPI.Controllers
             }
             return Ok(respuesta);
         }
+
+        /// <summary>
+        /// Ofertas para profesionales (16/12/26): si el marcado en bloque cambia la fila. La audiencia distinta, siempre; con 1/2, también si
+        /// el «Para quién» efectivo es otro (la sentencia pone los dos a la vez, <see cref="RepositorioAudienciaOferta.SqlMarcar"/>: la
+        /// audiencia es siempre 0 o igual al «Para quién»).
+        /// </summary>
+        internal static bool CambiaEnBloque(FilaOfertaTienda fila, byte audiencia)
+            => fila.Audiencia != audiencia
+               || (audiencia > AudienciasOferta.NINGUNA && ReglaDestinatariosOferta.Efectivos(fila.Destinatarios, fila.Audiencia) != audiencia);
 
         /// <summary>Dirección e Informática (como la push de campaña).</summary>
         internal static bool PuedeReenviar(IPrincipal usuario)

@@ -318,6 +318,18 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
         }
 
         /// <summary>
+        /// Ofertas para profesionales (Carlos 16/12/26): a un cliente de público final (<see cref="Clientes.ReglaPublicoFinal"/>) no se le
+        /// propone por «oferta» lo que es solo para profesionales (luego se le rechazaría). Las demás fuentes del mismo producto se quedan.
+        /// </summary>
+        public static List<CandidatoPotenciar> ParaElCliente(IEnumerable<CandidatoPotenciar> candidatos, string cliente, short? estadoCliente)
+        {
+            List<CandidatoPotenciar> lista = (candidatos ?? Enumerable.Empty<CandidatoPotenciar>()).Where(c => c != null).ToList();
+            return Clientes.ReglaPublicoFinal.EsPublicoFinal(cliente, estadoCliente)
+                ? lista.Where(c => !(c.SoloProfesionales && c.Tipo == CandidatoPotenciar.TIPO_OFERTA)).ToList()
+                : lista;
+        }
+
+        /// <summary>
         /// «A potenciar»: de los productos que se quieren empujar, los que el cliente no ha comprado y compran clientes de su
         /// perfil. Puntuación: cuántos clientes parecidos lo compran.
         /// </summary>

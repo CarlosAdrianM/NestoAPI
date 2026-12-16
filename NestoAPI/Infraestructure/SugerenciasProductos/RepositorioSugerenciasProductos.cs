@@ -498,12 +498,14 @@ WHERE p.Decision = 'Potenciar' AND p.PotenciarHasta >= @p0";
             var ofertas = await db.OfertasPermitidas
                 .Where(o => o.Empresa == empresa && o.Número != null && o.Cliente == null && !o.Denegar && o.CantidadRegalo > 0
                     && (o.FechaDesde == null || o.FechaDesde <= dia) && (o.FechaHasta == null || o.FechaHasta >= dia))
-                .Select(o => new { o.Número, o.CantidadConPrecio, o.CantidadRegalo })
+                .Select(o => new { o.NºOrden, o.Número, o.CantidadConPrecio, o.CantidadRegalo })
                 .ToListAsync().ConfigureAwait(false);
             candidatos.AddRange(ofertas.Select(o => new CandidatoPotenciar
             {
                 Producto = o.Número.Trim(),
                 Tipo = CandidatoPotenciar.TIPO_OFERTA,
+                // Ofertas para profesionales (Carlos 16/12/26): la marca sale de la caché de todas las ofertas, sin consulta nueva.
+                SoloProfesionales = ValidadoresPedido.OfertasSoloProfesionales.EsSoloProfesionales(o.NºOrden),
                 // NestoAPI#877: la MISMA etiqueta que viaja a la tienda en el mensaje «Ofertas» (Nombre).
                 Detalle = Sincronizacion.OfertasTienda.ReglaOfertaTienda.Etiqueta(o.CantidadConPrecio, o.CantidadRegalo)
             }));
@@ -638,10 +640,11 @@ WHERE p.Decision = 'Potenciar' AND p.PotenciarHasta >= @p0";
             }
             var fichaCliente = await db.Clientes
                 .Where(c => c.Empresa == empresa && c.Nº_Cliente == cliente && (contacto == null ? c.ClientePrincipal : c.Contacto == contacto))
-                .Select(c => new { c.Contacto, c.Vendedor })
+                .Select(c => new { c.Contacto, c.Vendedor, c.Estado })
                 .FirstOrDefaultAsync().ConfigureAwait(false);
             if (fichaCliente != null)
             {
+                datos.EstadoCliente = fichaCliente.Estado;
                 datos.VendedorEsteticaCliente = fichaCliente.Vendedor?.Trim();
                 string contactoFicha = fichaCliente.Contacto;
                 datos.VendedorPeluqueriaCliente = (await db.VendedoresClientesGruposProductos

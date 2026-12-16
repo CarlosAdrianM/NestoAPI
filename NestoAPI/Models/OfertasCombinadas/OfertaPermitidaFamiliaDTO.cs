@@ -26,6 +26,17 @@ namespace NestoAPI.Models.OfertasCombinadas
         /// publica en la web, 1 = solo profesionales, 2 = todos. 0 si la columna no existe.
         /// </summary>
         public byte Audiencia { get; set; }
+
+        /// <summary>
+        /// Ofertas para profesionales (Carlos 16/12/26): «Para quién» (OfertasPermitidas.Destinatarios, fuera del EDMX): 1 = solo
+        /// profesionales, 2 = profesionales y público, null = sin elegir (vale para todos, como hoy). Cuenta en la validación del pedido, en
+        /// las sugerencias y en la web. Sin la columna, el de la audiencia de la web (1/2) o null.
+        /// </summary>
+        public byte? Destinatarios { get; set; }
+
+        /// <summary>Ofertas para profesionales: si la oferta va a la web (= Audiencia &gt; 0; la audiencia es entonces igual a <see cref="Destinatarios"/>).</summary>
+        public bool EnLaWeb { get; set; }
+
         public string Usuario { get; set; }
         public DateTime FechaModificacion { get; set; }
     }
@@ -58,7 +69,22 @@ namespace NestoAPI.Models.OfertasCombinadas
         /// </summary>
         public bool ActualizarFechas { get; set; }
 
-        /// <summary>NestoAPI#877: 0, 1 o 2. null (Nesto que no manda el campo) = en el PUT no se toca y en el POST queda en 0.</summary>
+        /// <summary>
+        /// NestoAPI#877: 0, 1 o 2. null (Nesto que no manda el campo) = en el PUT no se toca y en el POST queda en 0.
+        /// Desde el 16/12/26, para los Nesto que aún no mandan <see cref="Destinatarios"/> y <see cref="EnLaWeb"/> (mismas reglas que en las de producto).
+        /// </summary>
         public byte? Audiencia { get; set; }
+
+        /// <summary>
+        /// Ofertas para profesionales (Carlos 16/12/26): «Para quién». null = no tocar (en el POST, sin elegir); 0 = quitarlo (sin elegir);
+        /// 1 = solo profesionales; 2 = profesionales y público. Una denegación no puede llevarlo (400).
+        /// </summary>
+        public byte? Destinatarios { get; set; }
+
+        /// <summary>
+        /// Ofertas para profesionales: poner o quitar la oferta de la web. null = no tocar (en el POST, no va a la web). true exige
+        /// «Para quién» (400 si no lo tiene). Los clientes nuevos mandan esto y <see cref="Destinatarios"/> y NO mandan Audiencia.
+        /// </summary>
+        public bool? EnLaWeb { get; set; }
     }
 }

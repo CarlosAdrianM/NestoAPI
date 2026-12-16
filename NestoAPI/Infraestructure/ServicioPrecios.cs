@@ -162,6 +162,42 @@ namespace NestoAPI.Infraestructure
             }
         }
 
+        /// <summary>
+        /// Ofertas para profesionales (Carlos 16/12/26): la regla única <see cref="Clientes.ReglaPublicoFinal"/> con el estado de la ficha
+        /// (empresa por defecto; sin contacto, la principal). El 10458 no se lee. Nunca lanza: si falla, false (profesional, como hoy) y a ELMAH.
+        /// </summary>
+        public bool EsPublicoFinal(string cliente, string contacto)
+        {
+            if (string.IsNullOrWhiteSpace(cliente))
+            {
+                return false;
+            }
+            if (Clientes.ReglaPublicoFinal.EsElClienteDeMostrador(cliente))
+            {
+                return true;
+            }
+            try
+            {
+                string numero = cliente.Trim();
+                string deContacto = contacto?.Trim();
+                using (NVEntities db = new NVEntities())
+                {
+                    short? estado = db.Clientes
+                        .Where(c => c.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && c.Nº_Cliente == numero
+                            && (string.IsNullOrEmpty(deContacto) ? c.ClientePrincipal : c.Contacto == deContacto))
+                        .Select(c => c.Estado)
+                        .FirstOrDefault();
+                    return Clientes.ReglaPublicoFinal.EsPublicoFinal(numero, estado);
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Ofertas solo para profesionales] No se ha podido leer el estado del cliente {cliente?.Trim()}/{contacto?.Trim()}: " +
+                    "se trata como profesional. " + ex.Message, ex));
+                return false;
+            }
+        }
+
         public List<DescuentosProducto> BuscarDescuentosPermitidos(string numeroProducto, string numeroCliente, string contactoCliente)
         {
             using (NVEntities db = new NVEntities())

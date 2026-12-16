@@ -363,7 +363,8 @@ namespace NestoAPI.Infraestructure.SugerenciasProductos
             }
             List<ParCompradoJunto> pares = enCarrito.Count == 0 ? new List<ParCompradoJunto>()
                 : await repositorio.LeerPares(enCarrito).ConfigureAwait(false) ?? new List<ParCompradoJunto>();
-            List<CandidatoPotenciar> potenciar = await repositorio.LeerPotenciar(empresa, hoy).ConfigureAwait(false) ?? new List<CandidatoPotenciar>();
+            List<CandidatoPotenciar> potenciar = MotorSugerenciasProductos.ParaElCliente(
+                await repositorio.LeerPotenciar(empresa, hoy).ConfigureAwait(false), cliente, datosVendedor?.EstadoCliente);
             List<AfinidadCliente> afinidades = await repositorio.LeerAfinidad(cliente).ConfigureAwait(false) ?? new List<AfinidadCliente>();
 
             var comprados = new HashSet<string>(compras.Where(c => c.Producto != null).Select(c => c.Producto.Trim()), StringComparer.OrdinalIgnoreCase);

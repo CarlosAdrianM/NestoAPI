@@ -272,3 +272,65 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   - `GET api/PlantillaVentas/ComprobarCondiciones` no calcula el descuento (comprueba el que le mandan): sin los campos. El POST/PUT del pedido tampoco.
 - `PlantillaVentasController.CalcularDescuentoProducto` (sustituible en los tests, como en `ProductosController`). Tests: `MotivoDescuentoTests`
   (regresión `CasoCazcarraCosOum_ElMotorDiceQueEsPorOutlet_YNoCambiaElDescuento`).
+
+## Ofertas solo para profesionales: «Para quién» separado de «En la web» (Carlos 16/12/26)
+- Qué: una oferta N+M de `OfertasPermitidas` tiene DOS datos que antes iban mezclados en `Audiencia` (0 no va a la web / 1 solo profesionales /
+  2 todos, #877): (a) **«Para quién»** = `OfertasPermitidas.Destinatarios` (tinyint NULL, fuera del EDMX): 1 solo profesionales, 2 profesionales y
+  público, NULL sin elegir = vale para todos, **como hoy** (las ofertas actuales se quedan así hasta que Manuel las revise: nada cambia al publicar);
+  cuenta en la validación del pedido, en las sugerencias de la plantilla y en la web. (b) **«En la web»** sí/no; para ponerla hay que haber elegido
+  (a). `Audiencia` sigue siendo lo que viaja a la tienda (el mensaje no cambia) y es SIEMPRE 0 o igual a `Destinatarios`.
+- Público final = la regla ÚNICA `Infraestructure/Clientes/ReglaPublicoFinal` (pura): cliente 10458 (`ClientesEspeciales.PUBLICO_FINAL`, que está en
+  estado 3) o ficha en estado 8 (`Clientes.Estados.PUBLICO_FINAL`). La misma que Nesto en `PrecioConIvaPublicoFinal.vb`, sin su condición del IVA
+  (allí es solo para enseñar el precio con IVA). El genérico de la tienda (31517) NO lo es: la web ya filtra por la audiencia.
+- La regla de las ofertas: `ReglaDestinatariosOferta.ParaElCliente/ParaElPedido` quita, si el cliente es de público final, las AUTORIZACIONES
+  GENERALES solo para profesionales. Nunca las de un cliente concreto (se aplican aunque sea público final) ni las DENEGACIONES (no tienen «Para
+  quién»: valen para todos). «Para quién» efectivo = `Destinatarios` o, si es NULL, la audiencia de la web (`Efectivos`: una API anterior solo
+  escribe la audiencia, y 1/2 implica el «Para quién»).
+- Rendimiento: la marca sale de `OfertasSoloProfesionales` (como `OfertasQueAcumulanPrecioEspecial`: UNA lectura para todas las ofertas, caché de
+  5 min, se tira al guardar o borrar una oferta y en el bloque; si falla, vacía un minuto = como hoy, y «[Ofertas solo para profesionales]» en
+  ELMAH). El estado del cliente solo se lee si alguna oferta del producto lleva la marca: `IServicioPrecios.EsPublicoFinal(cliente, contacto)`
+  (`ServicioPrecios`: empresa 1, sin contacto la principal, el 10458 sin leer; si falla, profesional y a ELMAH), memoizado por pedido en
+  `ServicioPreciosCacheado`. Mientras ninguna oferta lleve `Destinatarios = 1`, ni una consulta más por línea ni por pedido.
+- En el pedido: oferta solo para profesionales a un público final = NO permitida, sin denegación expresa (`AutorizadaDenegadaExpresamente`
+  false): el mismo circuito de autorización y permisos que cualquier oferta no permitida. Motivo, de usted: «La oferta 6+1 del producto 45931 es
+  solo para profesionales y el cliente es de público final: no se puede hacer sin autorización.» (`ValidadorOfertasPermitidas.EsOfertaPermitida`
+  repite la validación con `ServicioPreciosComoProfesional` y, si a un profesional se le aceptaría, pone ese motivo; si no, el de siempre).
+- Dónde se usa la regla: `ValidadorOfertasPermitidas` (producto a producto), `ValidadorDescuentosPermitidos` (el mismo filtro para decidir si la
+  línea se valida como oferta o como descuento: si no, una oferta de filtro de nombre se escaparía de los dos), `OfertaMezcladaPedido` (#904),
+  `GestorSugerenciasOfertas` (las ofertas sugeridas de la plantilla, que además validan cada candidata con el pipeline), la oferta que acumula el
+  precio especial en `CargarPrecio` (`PlantillaVentasController.AplicarPrecioEspecialQueAcumulaConLaOferta`) y «Puede ofrecer»
+  (`CandidatoPotenciar.SoloProfesionales` en `LeerPotenciar` desde la caché, y `MotorSugerenciasProductos.ParaElCliente` con
+  `DatosGrupoVendedor.EstadoCliente`, leído en la MISMA consulta de la ficha: sin consulta nueva).
+- Fuera, y por qué: los recordatorios de ofertas de Rapports (`ImpulsoOfertasContacto`, #866: elige la mejor oferta por producto para TODA la
+  cartera con caché por día y la cartera no trae el estado; hacerlo por cliente pide el estado en `SQL_ASIGNACION` y dos mapas de ofertas);
+  la lectura de ofertas autorizadas de NestoApp (`TiposOfertaAutorizada`, solo enseña, no decide); combinadas, escalonadas y campañas (fuera del
+  encargo); `ValidadorOfertasYDescuentosPermitidos` (obsoleto, fuera del pipeline); anomalías y «Ofertas para ti» (no leen `OfertasPermitidas`).
+- Pedidos ya guardados: se sigue el criterio de siempre. El PUT solo valida el pedido si cambia alguna línea, hay líneas nuevas o se acepta un
+  presupuesto (y entonces el pedido ENTERO con las ofertas de HOY, salvo los de la tienda, con las del día del pedido); igual que una oferta
+  caducada, una que ha pasado a «solo profesionales» rechaza al modificar las líneas de un pedido de público final y no al tocar solo la
+  cabecera; lo autorizado (`CreadoSinPasarValidacion` con permiso) sigue igual. Unir/ampliar pasan por el mismo PUT.
+- Tienda online: el 31517 no es público final por esta regla. Una ficha propia en estado 8 que compre por la web una oferta con audiencia 1: la
+  tienda no se la habrá aplicado (solo la ve el grupo de profesionales); si la tienda la considera profesional y Nesto estado 8, el pedido llega con
+  la oferta y pide autorización (hueco de datos: el grupo de la tienda y el estado de Nesto deben coincidir). El «Para quién» no tiene vigencia:
+  manda el de hoy, también con la validación del día del pedido.
+- Mantenimiento (`api/OfertasPermitidasProducto` y `api/OfertasPermitidasFamilia`, `PermisoOfertas` sin cambios): GET con `Destinatarios`
+  (byte?, el efectivo) y `EnLaWeb` (bool) ADITIVOS junto a `Audiencia`; POST/PUT con `Destinatarios` (null no tocar, 0 quitar, 1, 2) y `EnLaWeb`
+  (null no tocar). Una regla pura `ReglaDestinatariosOferta.Resolver` contra lo guardado: «En la web» sin «Para quién» → 400; denegada con
+  «Para quién» → 400 (si lo tenía guardado y pasa a denegación, se quita); denegada en la web → 400 de #877; clientes que aún mandan solo
+  `Audiencia`: 1/2 pone el «Para quién» y la web, 0 la quita de la web sin borrar el «Para quién», si contradice a los otros dos → 400. Cambiar
+  el «Para quién» de una que está en la web cambia la audiencia y se publica como siempre. Las dos columnas en UNA sentencia y en la misma
+  transacción que la oferta (`RepositorioAudienciaOferta.GuardarPublicoAsync`). `POST api/OfertasTienda/Audiencia/Bloque`: 1/2 pone también el
+  «Para quién» (`SqlMarcar`), 0 solo quita de la web; la respuesta trae `DestinatariosAnterior`.
+- Hacia la tienda (mensaje «Ofertas», sin campos nuevos): `Audiencia` = la columna guardada. «En la web» no → 0 sea cual sea el «Para
+  quién» (un «Para quién» = todos NUNCA pone la oferta en la web); sí con 1 → 1; sí con 2 → 2. «En la web» sí sin «Para quién» no se puede
+  guardar (400); solo existe en filas de antes con la audiencia, y el mensaje lleva esa audiencia (una 1 de antes sigue siendo «solo
+  profesionales», no se abre). Cambiar el «Para quién» de una que está en la web cambia la audiencia: se programa la publicación y cambia la
+  huella (el repaso nocturno la manda); quitarla de la web la retira; cambiar el «Para quién» de una que no está en la web no manda nada.
+- Contrato para Nesto (pantalla, después): GET `{ …, "Audiencia": 1, "Destinatarios": 1, "EnLaWeb": true }`; POST/PUT
+  `{ …, "Destinatarios": 1, "EnLaWeb": true }` sin `Audiencia`. 400 con el texto en `Message`.
+- Script `Scripts/OfertasPermitidas_Destinatarios.sql` (SIN LANZAR, sa): requiere el de #877; columna en su lote con EXEC, CHECK 1/2, relleno de
+  las que tengan audiencia sin «Para quién», CHECK de coherencia TOLERANTE (`Audiencia = 0 OR Destinatarios IS NULL OR Audiencia =
+  Destinatarios`) para que la API anterior siga funcionando; la estricta, comentada, solo con la API nueva publicada. Sin GRANT.
+- Tests: `OfertasDestinatariosTests` (regla de público final, filtro, validador con su motivo, denegación, oferta del cliente, una lectura por
+  pedido, caché, Resolver, «Puede ofrecer», bloque) y los de `OfertasPermitidasProductoControllerTests` / `OfertasPermitidasFamiliaControllerTests`.
+  `InicializacionPruebas` (AssemblyInitialize) deja la marca vacía sin base de datos.

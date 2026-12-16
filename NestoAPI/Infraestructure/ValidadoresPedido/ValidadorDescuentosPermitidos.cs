@@ -97,7 +97,9 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             PrecioDescuentoProducto oferta = GestorOfertasPedido.MontarOfertaPedido(producto.Número, pedido, servicio);
 
             // Buscar si hay oferta combinada
-            List<OfertaPermitida> ofertas = servicio.BuscarOfertasPermitidas(producto.Número);
+            // Ofertas para profesionales (Carlos 16/12/26): con las mismas reglas que ValidadorOfertasPermitidas. Si no, una oferta de filtro
+            // de nombre solo para profesionales haría que este validador la diera por oferta y aquel por descuento, y no la miraría ninguno.
+            List<OfertaPermitida> ofertas = ReglaDestinatariosOferta.ParaElPedido(servicio.BuscarOfertasPermitidas(producto.Número), pedido, servicio);
             IEnumerable<OfertaPermitida> ofertasFiltradas = ofertas.Where(o =>
                 (o.Cliente == null || o.Cliente == pedido.cliente) &&
                 (o.Contacto == null || (o.Cliente == pedido.cliente && o.Contacto == pedido.contacto))

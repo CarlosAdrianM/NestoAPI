@@ -49,5 +49,12 @@ namespace NestoAPI.Infraestructure
         /// en curso, albaranes y facturas), y mira el numero de cliente entero, no el contacto.
         /// </summary>
         DateTime? UltimaCompraDeFamilia(string cliente, string familia, int meses);
+
+        /// <summary>
+        /// Ofertas para profesionales (Carlos 16/12/26): si el cliente (y contacto) es de público final según la regla única
+        /// <see cref="Clientes.ReglaPublicoFinal"/> (10458 o ficha en estado 8). Solo se pregunta si alguna oferta del producto es solo para
+        /// profesionales; <see cref="ServicioPreciosCacheado"/> lo lee una vez por pedido. Si no se puede leer, false (profesional, como hoy).
+        /// </summary>
+        bool EsPublicoFinal(string cliente, string contacto);
     }
 }
