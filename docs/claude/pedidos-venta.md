@@ -1331,4 +1331,6 @@ fila en `PedidosRetenidos`) y no se libera hasta que el NIF esté bien; se quita
   (`BarreraClientesExternos`, no pasa por `PrepararCliente…`) no cambian.
 - **Avisar antes**: `GET api/Clientes/{cliente}/EstadoNif` (`[CerradoAClientesTienda]`; solo va a la AEAT si está sin validar) con `Estado`,
   `RetienePedidos` y `Texto`. Nesto lo pinta al elegir el cliente en la plantilla y en el detalle del pedido, y enseña los avisos del guardado.
+  Esta consulta NO guarda un INCORRECTO recién descubierto (`SinGuardarIncorrecto`): lo guarda el pedido, para que el vendedor siga recibiendo su
+  correo («acaba de resultar incorrecto»). El correo y la campana dicen «RETENIDO» solo si ESE pedido lo está (`pedidoRetenido` en `Enviar`).
 - Sin tablas nuevas ni scripts. Tests: `RetencionNifTests`; adaptados `ServicioFacturasCrearFacturaTests` (el freno con el albarán hecho).
