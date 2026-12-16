@@ -75,12 +75,10 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
         }
 
         [TestMethod]
-        public void ParaAvisar_ConDecisionOEnvioNuevoONota_No()
+        public void ParaAvisar_ConDecisionONota_No()
         {
             CandidatoAvisoIncidentado conDecision = Candidato(251500, LUNES, SituacionesBultoCierre.EN_ALMACEN);
             conDecision.TieneDecision = true;
-            CandidatoAvisoIncidentado conNuevo = Candidato(251501, LUNES, SituacionesBultoCierre.EN_ALMACEN);
-            conNuevo.Envio.TieneEnvioNuevo = 1;
             CandidatoAvisoIncidentado recogida = Candidato(251502, LUNES, SituacionesBultoCierre.EN_ALMACEN);
             recogida.TipoNota = TiposNotaEntrega.RECOGIDA;
             CandidatoAvisoIncidentado cobro = Candidato(251503, LUNES, SituacionesBultoCierre.EN_ALMACEN);
@@ -88,9 +86,22 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             CandidatoAvisoIncidentado entrega = Candidato(251504, LUNES, SituacionesBultoCierre.EN_ALMACEN);
             entrega.TipoNota = TiposNotaEntrega.ENTREGA;
 
-            List<CandidatoAvisoIncidentado> r = ReglaIncidentadosSinDecidir.ParaAvisar(new[] { conDecision, conNuevo, recogida, cobro, entrega }, AHORA, SIN_FESTIVOS, null);
+            List<CandidatoAvisoIncidentado> r = ReglaIncidentadosSinDecidir.ParaAvisar(new[] { conDecision, recogida, cobro, entrega }, AHORA, SIN_FESTIVOS, null);
 
             Assert.AreEqual(251504, r.Single().Envio.Numero);
+        }
+
+        // Si el envío nuevo lo sustituyera sin dudas, el viejo ya no estaría incidentado: sin este aviso, el dudoso se quedaba ahí para siempre.
+        [TestMethod]
+        public void ParaAvisar_ConEnvioNuevoQueNoLoHaCerrado_SeAvisaYSeDice()
+        {
+            CandidatoAvisoIncidentado conNuevo = Candidato(251501, LUNES, SituacionesBultoCierre.EN_ALMACEN);
+            conNuevo.Envio.TieneEnvioNuevo = 1;
+
+            List<CandidatoAvisoIncidentado> r = ReglaIncidentadosSinDecidir.ParaAvisar(new[] { conNuevo }, AHORA, SIN_FESTIVOS, null);
+
+            Assert.AreEqual(251501, r.Single().Envio.Numero);
+            StringAssert.Contains(ReglaIncidentadosSinDecidir.Cuerpo(r), "1 bulto, el pedido tiene otro envío posterior)");
         }
 
         [TestMethod]

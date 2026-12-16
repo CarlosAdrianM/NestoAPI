@@ -186,14 +186,14 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   `ResultadoTramitacionEnvio`, `TramitarEnvioResultadoDTO` y `ResultadoTramitarEnvioDTO`, los mensajes al final de Mensaje y en los avisos del PUT.
   Decisión mía (no pedida): también vale con un «Reenviar» explícito cuyo envío nuevo se tramita.
 - **3. Aviso a Almacén**: job `reparto-incidentados-sin-decidir` (L-V 9:25, `JobsFestivos.SaltarSiFestivo` de Algete; `IncidentadosSinDecidirReparto.cs`).
-  Candidatos (`ReglaIncidentadosSinDecidir.ParaAvisar`): Estado 3 de la 14, sin fila en EnviosAgenciaReenvios, sin envío posterior del pedido (en
-  cualquier estado), no nota de recogida/cobro, TODOS los bultos en el almacén, y 2 laborables cumplidos (`SumarLaborables`) desde el último cambio
+  Candidatos (`ReglaIncidentadosSinDecidir.ParaAvisar`): Estado 3 de la 14, sin fila en EnviosAgenciaReenvios (con un envío posterior
+  del pedido también se avisa y se dice: si lo sustituyera sin dudas ya se habría cerrado), no nota de recogida/cobro, TODOS los bultos en el almacén, y 2 laborables cumplidos (`SumarLaborables`) desde el último cambio
   de Estado en EnviosHistoria (sin él, FechaModificacion o Fecha). UNA campana a cada miembro del grupo Almacén con todos (15 como mucho en el texto),
   Tipo `RepartoIncidentadosSinDecidir`, Datos «envios». Una vez por envío: Modificaciones Tabla `RepartoIncidentadoSinDecidir`, Anterior
   `{envío}|{yyyyMMddHHmm del incidentado}` (si vuelve a incidentarse otro día, se avisa otra vez); sin nadie avisado no se apunta (mañana otra vez).
   Lecturas con NOLOCK, TOP 500. Interruptor `RepartoPropio.AvisoIncidentadosSinDecidir` (sin fila encendido, «0» lo apaga).
-- Lo que NO cierra (huecos): un reenvío de mercancía ya facturada sin pickings en EnviosAgenciaPickings (dudosa); el envío nuevo de otro pedido; un
-  incidentado con un envío nuevo dudoso no se vuelve a avisar en el job (ya hay envío nuevo). Nesto, NestoApp y Ariadna no pintan aún los campos nuevos
+- Lo que NO cierra (huecos): un reenvío de mercancía ya facturada sin pickings en EnviosAgenciaPickings (dudosa); el envío nuevo de otro pedido.
+  Nesto, NestoApp y Ariadna no pintan aún los campos nuevos
   (sí el texto, que va en Mensaje/Avisos).
 
 ### Envíos internos entre sedes (sugerencia 1277, Alfredo, 20/11/26)

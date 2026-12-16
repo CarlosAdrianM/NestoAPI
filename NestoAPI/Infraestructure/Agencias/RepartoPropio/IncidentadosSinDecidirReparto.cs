@@ -25,7 +25,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         public string Nombre { get; set; }
         /// <summary>Desde cuándo está incidentado: el último cambio de Estado en EnviosHistoria (o, sin él, su última modificación o su fecha).</summary>
         public DateTime Desde { get; set; }
-        /// <summary>Hay otro envío posterior del mismo pedido (en cualquier estado): alguien ya ha hecho algo.</summary>
+        /// <summary>Hay otro envío posterior del mismo pedido (en cualquier estado). Se avisa igual, diciéndolo: si lo sustituyera sin dudas, ya se habría cerrado solo.</summary>
         public int TieneEnvioNuevo { get; set; }
     }
 
@@ -64,14 +64,14 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             => ReglasEfectosLiquidados.SumarLaborables(desde.Date, DIAS_LABORABLES, esFestivo);
 
         /// <summary>
-        /// Los que hay que avisar hoy: sin decisión (Reenviar/Abonar), sin envío nuevo del pedido, que no son la parada de una nota de recogida
+        /// Los que hay que avisar hoy: sin decisión (Reenviar/Abonar; también si el pedido tiene un envío nuevo que no se sabe si lo sustituye), que no son la parada de una nota de recogida
         /// o de cobro, con TODOS sus bultos de vuelta en el almacén (si alguno falta, es otra cosa: no hay nada que decidir todavía), con 2 días
         /// laborables cumplidos y sin avisar antes.
         /// </summary>
         public static List<CandidatoAvisoIncidentado> ParaAvisar(IEnumerable<CandidatoAvisoIncidentado> candidatos, DateTime ahora,
             Func<DateTime, bool> esFestivo, ISet<string> yaAvisados)
             => (candidatos ?? Enumerable.Empty<CandidatoAvisoIncidentado>())
-                .Where(c => c?.Envio != null && !c.TieneDecision && c.Envio.TieneEnvioNuevo == 0)
+                .Where(c => c?.Envio != null && !c.TieneDecision)
                 .Where(c => !EsNotaSinEnvio(c.TipoNota))
                 .Where(c => c.Bultos != null && c.Bultos.Count > 0 && c.Bultos.All(b => b.Situacion == SituacionesBultoCierre.EN_ALMACEN))
                 .Where(c => ahora.Date >= DiaDeAviso(c.Envio.Desde, esFestivo))
@@ -87,14 +87,14 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
 
         public static string Titulo(int cuantos)
             => cuantos == 1
-                ? "Un envío del reparto propio lleva 2 días incidentado sin decidir qué hacer"
-                : $"{cuantos} envíos del reparto propio llevan 2 días incidentados sin decidir qué hacer";
+                ? "Un envío del reparto propio lleva 2 días o más incidentado sin decidir qué hacer"
+                : $"{cuantos} envíos del reparto propio llevan 2 días o más incidentados sin decidir qué hacer";
 
         public static string Cuerpo(IReadOnlyList<CandidatoAvisoIncidentado> avisar)
         {
             string lista = string.Join("; ", avisar.Take(MAXIMO_EN_EL_AVISO).Select(c =>
                 $"{c.Envio.Numero} (pedido {c.Envio.Pedido}, {c.Envio.Nombre?.Trim()}, incidentado el {c.Envio.Desde.ToString("dd/MM", CultureInfo.InvariantCulture)}, " +
-                $"{(c.Bultos.Count == 1 ? "1 bulto" : $"{c.Bultos.Count} bultos")})")) +
+                $"{(c.Bultos.Count == 1 ? "1 bulto" : $"{c.Bultos.Count} bultos")}{(c.Envio.TieneEnvioNuevo != 0 ? ", el pedido tiene otro envío posterior" : string.Empty)})")) +
                 (avisar.Count > MAXIMO_EN_EL_AVISO ? $" y {avisar.Count - MAXIMO_EN_EL_AVISO} más" : string.Empty);
             return (avisar.Count == 1 ? "Tiene todos sus bultos de vuelta en el almacén y nadie ha decidido si se vuelve a enviar o se abona: "
                     : "Tienen todos sus bultos de vuelta en el almacén y nadie ha decidido si se vuelven a enviar o se abonan: ") +
@@ -282,7 +282,7 @@ ORDER BY e.Numero";
                     return resultado;
                 }
                 List<IncidentadoRepartoLeido> incidentados = (await repositorio.LeerIncidentados().ConfigureAwait(false) ?? new List<IncidentadoRepartoLeido>())
-                    .Where(e => e.TieneEnvioNuevo == 0 && ahora.Date >= ReglaIncidentadosSinDecidir.DiaDeAviso(e.Desde, esFestivo))
+                    .Where(e => ahora.Date >= ReglaIncidentadosSinDecidir.DiaDeAviso(e.Desde, esFestivo))
                     .ToList();
                 if (incidentados.Count == 0)
                 {
