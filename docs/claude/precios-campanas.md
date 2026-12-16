@@ -281,7 +281,7 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   (a). `Audiencia` sigue siendo lo que viaja a la tienda (el mensaje no cambia) y es SIEMPRE 0 o igual a `Destinatarios`.
 - Público final = la regla ÚNICA `Infraestructure/Clientes/ReglaPublicoFinal` (pura): cliente 10458 (`ClientesEspeciales.PUBLICO_FINAL`, que está en
   estado 3) o ficha en estado 8 (`Clientes.Estados.PUBLICO_FINAL`). La misma que Nesto en `PrecioConIvaPublicoFinal.vb`, sin su condición del IVA
-  (allí es solo para enseñar el precio con IVA). El genérico de la tienda (31517) NO lo es: la web ya filtra por la audiencia.
+  (allí es solo para enseñar el precio con IVA). Ojo: el genérico de la tienda (31517) también está en estado 8.
 - La regla de las ofertas: `ReglaDestinatariosOferta.ParaElCliente/ParaElPedido` quita, si el cliente es de público final, las AUTORIZACIONES
   GENERALES solo para profesionales. Nunca las de un cliente concreto (se aplican aunque sea público final) ni las DENEGACIONES (no tienen «Para
   quién»: valen para todos). «Para quién» efectivo = `Destinatarios` o, si es NULL, la audiencia de la web (`Efectivos`: una API anterior solo
@@ -309,9 +309,9 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   presupuesto (y entonces el pedido ENTERO con las ofertas de HOY, salvo los de la tienda, con las del día del pedido); igual que una oferta
   caducada, una que ha pasado a «solo profesionales» rechaza al modificar las líneas de un pedido de público final y no al tocar solo la
   cabecera; lo autorizado (`CreadoSinPasarValidacion` con permiso) sigue igual. Unir/ampliar pasan por el mismo PUT.
-- Tienda online: el 31517 no es público final por esta regla. Una ficha propia en estado 8 que compre por la web una oferta con audiencia 1: la
-  tienda no se la habrá aplicado (solo la ve el grupo de profesionales); si la tienda la considera profesional y Nesto estado 8, el pedido llega con
-  la oferta y pide autorización (hueco de datos: el grupo de la tienda y el estado de Nesto deben coincidir). El «Para quién» no tiene vigencia:
+- Tienda online: un pedido que viene de la tienda (`VigenciaPedidoTienda.EsPedidoTiendaOnline`) NO se vuelve a filtrar, sea el 31517 o una ficha
+  propia en estado 8: la tienda ya filtró por el grupo del cliente y el pedido viene cobrado con la oferta. El mismo cliente en un pedido a
+  mano sí es público final. El «Para quién» no tiene vigencia:
   manda el de hoy, también con la validación del día del pedido.
 - Mantenimiento (`api/OfertasPermitidasProducto` y `api/OfertasPermitidasFamilia`, `PermisoOfertas` sin cambios): GET con `Destinatarios`
   (byte?, el efectivo) y `EnLaWeb` (bool) ADITIVOS junto a `Audiencia`; POST/PUT con `Destinatarios` (null no tocar, 0 quitar, 1, 2) y `EnLaWeb`

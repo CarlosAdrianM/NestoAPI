@@ -118,7 +118,10 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
         /// <see cref="OfertasSoloProfesionales"/> (una lectura cada 5 minutos para todas las ofertas).
         /// </summary>
         public static List<OfertaPermitida> ParaElPedido(IEnumerable<OfertaPermitida> reglas, PedidoVentaDTO pedido, IServicioPrecios servicio)
-            => ParaElCliente(reglas, () => pedido != null && servicio != null && servicio.EsPublicoFinal(pedido.cliente, pedido.contacto),
+            // Un pedido de la tienda online no se vuelve a filtrar: la tienda ya decidió por el grupo del cliente a quién enseñaba la oferta
+            // y el pedido viene cobrado con ella. El genérico de la tienda (31517) tiene la ficha en estado 8.
+            => ParaElCliente(reglas, () => pedido != null && servicio != null && !VigenciaPedidoTienda.EsPedidoTiendaOnline(pedido)
+                    && servicio.EsPublicoFinal(pedido.cliente, pedido.contacto),
                 OfertasSoloProfesionales.EsSoloProfesionales);
 
         /// <summary>Lo mismo con un cliente y contacto sueltos (la plantilla, al pedir el precio).</summary>

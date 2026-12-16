@@ -96,7 +96,6 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsTrue(ReglaPublicoFinal.EsPublicoFinal("12345", Constantes.Clientes.Estados.PUBLICO_FINAL));
             Assert.IsFalse(ReglaPublicoFinal.EsPublicoFinal("12345", 0));
             Assert.IsFalse(ReglaPublicoFinal.EsPublicoFinal("12345", null));
-            Assert.IsFalse(ReglaPublicoFinal.EsPublicoFinal(Constantes.ClientesEspeciales.TIENDA_ONLINE, 0), "El genérico de la tienda no: la web ya filtra");
         }
 
         // ------------------------------------------------------------- La regla de qué ofertas valen para el cliente
@@ -156,6 +155,26 @@ namespace NestoAPI.Tests.Infrastructure
 
             Assert.IsTrue(r.ValidacionSuperada, "Sin «Para quién» la oferta vale para todos, como hoy");
             A.CallTo(() => servicio.EsPublicoFinal(A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void Validar_SoloProfesionales_PedidoDeLaTiendaOnline_NoSeVuelveAFiltrar()
+        {
+            // El 31517 tiene la ficha en estado 8: la tienda ya filtró por el grupo del cliente y el pedido viene cobrado con la oferta.
+            Marcar(OFERTA_PROPIA);
+            PublicoFinal(true);
+            PedidoVentaDTO pedido = Pedido(6, 1, Constantes.ClientesEspeciales.TIENDA_ONLINE);
+            pedido.comentarios = "TOTAL PEDIDO: 180,00";
+            foreach (LineaPedidoVentaDTO linea in pedido.Lineas)
+            {
+                linea.formaVenta = Constantes.FormasVenta.TIENDA_ONLINE;
+            }
+
+            Assert.IsTrue(ValidadorOfertasPermitidas.EsOfertaPermitida(producto, pedido, servicio).ValidacionSuperada);
+
+            pedido.comentarios = null;
+            Assert.IsFalse(ValidadorOfertasPermitidas.EsOfertaPermitida(producto, pedido, servicio).ValidacionSuperada,
+                "El mismo cliente en un pedido hecho a mano sí es público final");
         }
 
         [TestMethod]
