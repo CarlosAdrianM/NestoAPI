@@ -1,9 +1,6 @@
 using Newtonsoft.Json.Linq;
 using System;
-using System.Globalization;
 using System.Linq;
-using System.Net;
-using System.Net.Http;
 using System.Threading.Tasks;
 
 namespace NestoAPI.Infraestructure.Direcciones
@@ -35,18 +32,14 @@ namespace NestoAPI.Infraestructure.Direcciones
     /// </summary>
     public class FuenteCodigoPostalCartoCiudad : IFuenteCodigoPostal
     {
-        private const string URL_BASE = "https://www.cartociudad.es/geocoder/api/geocoder/";
-
-        // Uno para toda la aplicación (no agotar sockets) y con un tiempo corto: el alta no puede quedarse esperando.
-        private static readonly HttpClient cliente = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        // El alta no puede quedarse esperando: 3 s como mucho (el cliente y las URL son los de ClienteCartoCiudad).
+        internal static readonly TimeSpan TIEMPO_MAXIMO = TimeSpan.FromSeconds(3);
 
         public string Nombre => "CartoCiudad";
 
         public async Task<string> CodigoPostalPorCoordenadas(double latitud, double longitud)
         {
-            string url = URL_BASE + "reverseGeocode?lon=" + longitud.ToString(CultureInfo.InvariantCulture) +
-                "&lat=" + latitud.ToString(CultureInfo.InvariantCulture);
-            string json = await Leer(url).ConfigureAwait(false);
+            string json = await ClienteCartoCiudad.Leer(ClienteCartoCiudad.UrlInversa(latitud, longitud), TIEMPO_MAXIMO).ConfigureAwait(false);
             return ParsearInversa(json);
         }
 
@@ -57,35 +50,12 @@ namespace NestoAPI.Infraestructure.Direcciones
             {
                 return null;
             }
-            string url = URL_BASE + "candidates?q=" + Uri.EscapeDataString(texto) + "&limit=10";
-            string json = await Leer(url).ConfigureAwait(false);
+            string json = await ClienteCartoCiudad.Leer(ClienteCartoCiudad.UrlCandidatos(texto, 10), TIEMPO_MAXIMO).ConfigureAwait(false);
             return ParsearCandidatos(json, codigoProvincia);
         }
 
-        private static async Task<string> Leer(string url)
-        {
-            using (HttpResponseMessage respuesta = await cliente.GetAsync(url).ConfigureAwait(false))
-            {
-                if (respuesta.StatusCode == HttpStatusCode.NoContent)
-                {
-                    return null;
-                }
-                _ = respuesta.EnsureSuccessStatusCode();
-                return await respuesta.Content.ReadAsStringAsync().ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>«dirección, población» (sin CP: con él CartoCiudad no encuentra nada).</summary>
-        internal static string TextoBusqueda(string direccion, string poblacion)
-        {
-            string d = direccion?.Trim();
-            if (string.IsNullOrEmpty(d))
-            {
-                return null;
-            }
-            string p = poblacion?.Trim();
-            return string.IsNullOrEmpty(p) ? d : d + ", " + p;
-        }
+        /// <summary>«dirección, población» (sin CP: con él CartoCiudad no encuentra nada). Es el de <see cref="ClienteCartoCiudad"/>.</summary>
+        internal static string TextoBusqueda(string direccion, string poblacion) => ClienteCartoCiudad.TextoBusqueda(direccion, poblacion);
 
         internal static string ParsearInversa(string json)
         {

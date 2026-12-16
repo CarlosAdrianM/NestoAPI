@@ -1064,6 +1064,8 @@
     <Compile Include="Infraestructure\Agencias\RepartoPropio\GeocodificacionInversa.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\AlmacenFirmasEntrega.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\GeocodificacionReparto.cs" />
+    <Compile Include="Infraestructure\Agencias\RepartoPropio\GeocodificadorCartoCiudad.cs" />
+    <Compile Include="Infraestructure\Agencias\RepartoPropio\ReglaAceptacionGeocodificacion.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\GeocodificacionRepartoJobsService.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\RecorridoReparto.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\OrdenConHorarios.cs" />
@@ -2056,6 +2058,7 @@
     <Compile Include="Infraestructure\Diagnostico\Invariantes\VigilanteInvariantes.cs" />
     <Compile Include="Infraestructure\CodigosPostales\GestorMantenimientoCodigosPostales.cs" />
     <Compile Include="Infraestructure\Direcciones\CodigoPostal.cs" />
+    <Compile Include="Infraestructure\Direcciones\ClienteCartoCiudad.cs" />
     <Compile Include="Infraestructure\Direcciones\FuenteCodigoPostalCartoCiudad.cs" />
     <Compile Include="Infraestructure\Direcciones\ReglaCodigoPostalGoogle.cs" />
     <Compile Include="Infraestructure\Direcciones\ResolvedorCodigoPostal.cs" />

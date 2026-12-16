@@ -232,8 +232,9 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             string url = GeocodificadorNominatim.Url("Calle RUBENS 12", "28933", "MÓSTOLES");
 
             StringAssert.StartsWith(url, "https://nominatim.openstreetmap.org/search?street=Calle%20RUBENS%2012&postalcode=28933&city=M%C3%93STOLES");
-            StringAssert.Contains(url, "countrycodes=es&format=jsonv2&limit=1");
+            StringAssert.Contains(url, "countrycodes=es&format=jsonv2&addressdetails=1&limit=5"); // incidencia 1699: la regla juzga hasta 5
             Assert.IsFalse(GeocodificadorNominatim.Url(null, "28933", "MÓSTOLES").Contains("street="));
+            StringAssert.EndsWith(GeocodificadorNominatim.Url(null, "28933", "MÓSTOLES"), "countrycodes=es&format=jsonv2&limit=1", "El centro del CP, como siempre");
             StringAssert.Contains(GeocodificadorNominatim.USER_AGENT, "carlosadrian@nuevavision.es");
             Assert.IsTrue(GeocodificadorNominatim.ESPERA_MINIMA >= TimeSpan.FromSeconds(1), "Política de Nominatim: 1 petición/s");
 
@@ -1094,6 +1095,9 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
                 Filas[fila.Clave] = fila;
                 return Task.CompletedTask;
             }
+
+            public Task<List<CoordenadasEnCache>> LeerPorFuente(IReadOnlyCollection<string> fuentes, int maximo)
+                => Task.FromResult(Filas.Values.Where(f => fuentes.Contains(f.Fuente)).OrderBy(f => f.Fecha).Take(maximo).ToList());
         }
 
         private class GeocodificadorFalso : IGeocodificador

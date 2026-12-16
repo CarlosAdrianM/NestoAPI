@@ -664,6 +664,7 @@
     <Compile Include="Infrastructure\Reposiciones\FotosBultosReposicionTests.cs" />
     <Compile Include="Infrastructure\Agencias\RepartoPropio\ParadasRepartoTests.cs" />
     <Compile Include="Infrastructure\Agencias\RepartoPropio\AvisoParadasRepartoTests.cs" />
+    <Compile Include="Infrastructure\Agencias\RepartoPropio\GeocodificacionCartoCiudadTests.cs" />
     <Compile Include="Infrastructure\Agencias\RepartoPropio\OrdenSugeridoRepartoTests.cs" />
     <Compile Include="Infrastructure\Agencias\RepartoPropio\OrdenConHorariosTests.cs" />
     <Compile Include="Infrastructure\Agencias\RepartoPropio\CierreCajaRepartoTests.cs" />
