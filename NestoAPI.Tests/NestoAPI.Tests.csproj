@@ -570,6 +570,8 @@
     <Compile Include="Infrastructure\ServicioTraspasoEmpresaTests.cs" />
     <Compile Include="Infrastructure\ReglaTraspasoConPrepagosTests.cs" />
     <Compile Include="Models\Picking\GestorAvisosPickingTests.cs" />
+    <Compile Include="Models\Picking\AvisoPickingLoPendienteTests.cs" />
+    <Compile Include="Infrastructure\PreparacionAlmacen\AvisoComentarioRepetidoTests.cs" />
     <Compile Include="Models\Picking\StockLibreAgotadoPickingTests.cs" />
     <Compile Include="Infraestructure\TelefonoTests.cs" />
     <Compile Include="Infraestructure\CorreoClienteTests.cs" />

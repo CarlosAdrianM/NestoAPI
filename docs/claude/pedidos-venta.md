@@ -1231,3 +1231,50 @@ crear un pedido, SOLO pedidos. La parte de Nesto la hace otro agente.
     Ahora `ComprobarPresupuestoAlUnir` lanza `NestoBusinessException` («El pedido N no es un presupuesto…») antes de tocar nada. Cambio
     de comportamiento para Nesto/NestoApp publicados: un error claro en vez de perder líneas.
   - **Pedido sobre presupuesto**: como siempre, las líneas pasan a presupuesto (-3). No se ha cambiado.
+
+## Lo que quedaba pendiente coge picking: aviso al vendedor y comentario repetido en el packing (sugerencia 1696 de Manuel, 16/12/26)
+
+Dos cosas para el pedido que ya tuvo una entrega anterior y ahora coge picking lo que quedaba pendiente (unos 70 al mes).
+
+**LA regla de «entrega anterior»** (`Infraestructure/PedidosVenta/ReglaEntregaAnterior.cs`): alguna línea de producto con cantidad
+positiva en albarán o factura (`TipoLinea = 1 AND Cantidad > 0 AND Estado >= 2`, la misma que el pedido perfecto). En el picking se mira
+en memoria sobre las líneas que ya lee el rellenador (`PedidoPicking.TieneEntregaAnterior`, sin consulta nueva; `TieneLineasServidas` del
+modo 4 no se toca). En el packing, `LeerUltimasEntregasAsync`: UNA consulta corta por packing, con NOLOCK, por número de pedido (sin
+empresa: el traspaso a la espejo conserva el número), solo de los pedidos con comentario (sin comentario no consulta) y sin las líneas de
+ESE picking (un packing reimpreso con su albarán no es «entrega anterior»). Fecha = la del albarán, o la de la factura si no la tiene.
+
+**1. Aviso al coger picking** (`Models/Picking/GestorAvisosPicking.cs`, el mismo núcleo que «Avisar con importe», NestoAPI#253/#555):
+- `Preparar(candidatos, interruptor)` da UN aviso por pedido (empresa + número) con sus motivos `[Flags] MotivosAvisoPicking`:
+  `Importe` (la casilla, con importe que sale) y `LoPendiente` (sin casilla: entrega anterior, productos que salen en esta tanda). Con
+  las dos cosas, un solo correo, una sola campana y una sola push que dicen las dos.
+- `LoPendiente` no se da a: notas de entrega, pedidos con forma de venta de `PREPARACION_TIENDA_ONLINE` (web, Amazon, Perfumes Club,
+  Miravia y la app de clientes APP: nadie tiene que llamar al cliente; `EsTiendaOnline` del rellenador), El Edén (15191), ni si no sale
+  ningún producto (solo portes, nada reservado).
+- Interruptor `Picking.AvisoLoPendiente` en ParametrosUsuario «(defecto)» de la empresa 1: sin fila o vacío = encendido; «0», «false»,
+  «no», «off» o «apagado» lo apagan. Solo se lee si algún pedido del picking lo necesita; si no se puede leer, apagado y a ELMAH (los de la
+  casilla siguen).
+- Nunca rompe el picking: cada pedido en su try, fallos a ELMAH (`RegistrarFallo`). Mismo transporte que antes: correo en la petición y
+  campana/push con `Task.Run` (no es Hangfire; no se ha cambiado el transporte del aviso que ya existía).
+- Correo: mismo asunto «Pedido N - c/ CLIENTE» (misma conversación de Outlook), al vendedor y a quien hizo el pedido, respuestas a almacén.
+  Solo lo pendiente: «El pedido N del cliente C ha cogido picking.» · «Es **lo que quedaba pendiente** de un pedido que ya se sirvió en
+  parte. Es el momento de avisar al cliente, por si quiere ampliar el pedido o quitar algo.» · «Estos son los productos que van ahora:»
+  (Producto, Descripción, Cantidad; sin importes) · «Este aviso se genera automáticamente porque el pedido ya tuvo una entrega anterior.»
+  Con la casilla además: el correo de siempre con ese párrafo debajo de la primera línea y el pie «…tiene marcada la casilla "Avisar con
+  importe cuando coja picking" y ya tuvo una entrega anterior.»
+- Campana y push (tipo `AvisoPickingConImporte`, el mismo: Nesto y NestoApp ya abren el pedido con él): solo lo pendiente, título «El
+  pedido N sale con lo que quedaba pendiente» y cuerpo «Cliente C: el pedido ya se sirvió en parte. Avise al cliente por si quiere ampliar o
+  quitar algo.»; con la casilla, el de siempre más «Es lo que quedaba pendiente: avise al cliente por si quiere ampliar o quitar algo.»
+
+**2. Comentario de picking repetido en el packing** (`Infraestructure/PreparacionAlmacen/ReglaAvisoComentarioRepetido.cs`, LA regla
+para el papel y para Ariadna): el comentario que se repite es `CabPedidoVta.ComentarioPicking` (el de la cabecera; Ariadna lo lee así en
+`SQL_LINEAS_PACKING` y el papel lo trae `prdInformePicking`). Si hay comentario y el pedido ya tuvo una entrega anterior: «Este comentario
+ya salió en la entrega del 25/11. Compruebe si ya se envió.» (sin fecha: «…ya salió en una entrega anterior…»). NO dice que se ignore:
+puede que aquello no estuviera en el almacén la primera vez y haya que mandarlo ahora.
+- Sale SIEMPRE que haya entrega anterior: no se puede saber de forma fiable y barata si el comentario se escribió o cambió después (Nesto
+  viejo no deja rastro y en `Modificaciones` solo está el JSON entero de cada PUT de la API).
+- Papel: `InformesService.LeerAvisosComentarioPackingAsync` (pedido → aviso) y `GeneradorPdfPacking.GenerarPdf(picking, lineas, avisos)`:
+  debajo del recuadro amarillo del comentario, en cursiva y rojo. `PackingDTO` no lo lleva: lo materializa el SP con `SqlQuery`, que pide
+  una columna por propiedad. OJO: la hoja viaja dentro de la caja, así que el cliente también lo lee (como el comentario).
+- Ariadna: `PedidoPackingAlmacenDTO.AvisoComentario` (aditivo) en `GET api/Almacen/Packing…` (`LeerPacking` y `LeerPackingDePedido`, con
+  `IRepositorioPreparacionAlmacen.LeerUltimasEntregasAnteriores`). Ariadna solo lo pinta (Ariadna `lectura-salidas-packing.md`).
+- Tests: `AvisoPickingLoPendienteTests`, `AvisoComentarioRepetidoTests` (y `GestorAvisosPickingTests`, adaptado a `Preparar`).

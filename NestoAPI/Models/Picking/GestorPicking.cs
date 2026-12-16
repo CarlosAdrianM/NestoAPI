@@ -391,15 +391,16 @@ namespace NestoAPI.Models.Picking
             // NestoAPI#362: un pedido que no sale sin decir por qué parece un cuelgue
             GestorDiasEnServir.EnviarCorreo(sinSalirPorCierreCliente, diaEntregaPicking);
             // NestoAPI#253: aviso con importe a vendedor y usuario para los pedidos con la casilla
-            // marcada. Nunca lanza (un fallo de correo no debe romper el picking).
-            GestorAvisosPicking.EnviarCorreos(candidatos,
+            // marcada. Sugerencia 1696: y, sin la casilla, a los que ya tuvieron una entrega y ahora sale lo que quedaba
+            // pendiente; un solo aviso por pedido. Nunca lanza (un fallo de correo no debe romper el picking).
+            List<AvisoPicking> avisos = GestorAvisosPicking.Preparar(candidatos, GestorAvisosPicking.InterruptorLoPendiente);
+            GestorAvisosPicking.EnviarCorreos(avisos,
                 vendedor => db.Vendedores.FirstOrDefault(v => v.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && v.Número == vendedor)?.Mail?.Trim());
             // NestoAPI#555: y a la campana de Nesto / push de NestoApp del usuario del pedido, en segundo
             // plano (la push va por Firebase y no debe alargar el picking, que corre en exclusiva).
-            List<PedidoPicking> avisables = candidatos?.Where(c => c != null && c.AvisarConImporteAlCogerPicking).ToList();
-            if (avisables != null && avisables.Any())
+            if (avisos.Any())
             {
-                _ = System.Threading.Tasks.Task.Run(() => GestorAvisosPicking.AvisarEnAplicaciones(avisables,
+                _ = System.Threading.Tasks.Task.Run(() => GestorAvisosPicking.AvisarEnAplicaciones(avisos,
                     new Infraestructure.Notificaciones.ServicioNotificacionesPush()));
             }
             // 27/10/26 (Carlos): y al usuario de cada pedido al que se le ha quitado una muestra sin stock, para que lo sepa

@@ -1093,6 +1093,13 @@ namespace NestoAPI.Models
             public const string CORREO_AVISO_PICKING_AUTOMATICO = "CorreoAvisoPickingAutomatico";
 
             /// <summary>
+            /// Sugerencia 1696 (16/12/26): interruptor del aviso al coger picking de lo que quedaba pendiente de un pedido ya servido
+            /// en parte (GestorAvisosPicking). En «(defecto)» de la empresa 1; sin fila o vacío = encendido; «0», «false», «no», «off»
+            /// o «apagado» lo apagan.
+            /// </summary>
+            public const string AVISO_PICKING_LO_PENDIENTE = "Picking.AvisoLoPendiente";
+
+            /// <summary>
             /// Permite crear o modificar un pedido que no pasa la validación (precios, ofertas,
             /// descuentos): es el "¿desea crearlo de todos modos?" de Nesto y NestoApp.
             /// </summary>

@@ -127,6 +127,11 @@ namespace NestoAPI.Models.Picking
         /// factura). En el modo 4 es lo que convierte "ahora lo que hay" en "el resto de una vez".</summary>
         public bool TieneLineasServidas { get; set; }
 
+        /// <summary>Sugerencia 1696: el pedido ya tuvo una entrega anterior según LA regla
+        /// (<see cref="Infraestructure.PedidosVenta.ReglaEntregaAnterior"/>: alguna línea de producto con cantidad positiva en albarán
+        /// o factura). Para el aviso al coger picking de lo que quedaba pendiente (GestorAvisosPicking).</summary>
+        public bool TieneEntregaAnterior { get; set; }
+
         /// <summary>NestoAPI#482 (modo 3): lo marca GestorReposicionTiendas tras repartir el stock.
         /// True = a alguna línea le va a llegar stock suyo que aún no está en Algete (en una tienda o
         /// en camino), así que el pedido no sale en esta pasada.</summary>

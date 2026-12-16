@@ -320,6 +320,44 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         }
 
         /// <summary>
+        /// Sugerencia 1696: «Este comentario ya salió en la entrega del 25/11. Compruebe si ya se envió.» en los pedidos con comentario de
+        /// picking que ya tuvieron una entrega anterior. Una consulta corta y solo si algún pedido tiene comentario. Nunca rompe el packing.
+        /// </summary>
+        private async Task CompletarAvisosComentario(int picking, PackingAlmacenDTO packing)
+        {
+            List<PedidoPackingAlmacenDTO> conComentario = ConComentario(packing);
+            if (conComentario.Count == 0)
+            {
+                return;
+            }
+            try
+            {
+                Dictionary<int, DateTime?> entregas = await repositorio
+                    .LeerUltimasEntregasAnteriores(picking, conComentario.Select(p => p.Pedido)).ConfigureAwait(false);
+                RepartirAvisosComentario(packing, entregas);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Packing 1696] Picking {picking}: no se ha podido leer si los comentarios ya salieron en otra entrega; el packing sale sin ese aviso. {ex.Message}", ex));
+            }
+        }
+
+        private static List<PedidoPackingAlmacenDTO> ConComentario(PackingAlmacenDTO packing)
+            => (packing?.Entregas ?? new List<EntregaPackingAlmacenDTO>())
+                .SelectMany(e => e.Pedidos ?? new List<PedidoPackingAlmacenDTO>())
+                .Where(p => p != null && !string.IsNullOrWhiteSpace(p.ComentarioPicking))
+                .ToList();
+
+        /// <summary>Sugerencia 1696 (pura): a cada pedido con comentario, su aviso con LA regla <see cref="ReglaAvisoComentarioRepetido"/>.</summary>
+        internal static void RepartirAvisosComentario(PackingAlmacenDTO packing, IReadOnlyDictionary<int, DateTime?> ultimasEntregas)
+        {
+            foreach (PedidoPackingAlmacenDTO pedido in ConComentario(packing))
+            {
+                pedido.AvisoComentario = ReglaAvisoComentarioRepetido.Texto(pedido.ComentarioPicking, pedido.Pedido, ultimasEntregas);
+            }
+        }
+
+        /// <summary>
         /// Ariadna#95. Otros pickings: las líneas en Estado 1 de otro picking de los pedidos de la entrega, agrupadas por picking.
         /// Faltas: el picking por ola no guarda el pedido de la falta, así que una falta va a las entregas con una línea de ese
         /// producto fuera del picking (pendiente o en otro picking: así la deja la falta al terminar); si no hay ninguna (el
@@ -759,6 +797,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             PackingAlmacenDTO packing = MontarPacking(empresa, picking, filas, lecturas);
             await CompletarBultosYActividad(empresa, picking, packing).ConfigureAwait(false);
             await CompletarAvisosDelPicking(empresa, picking, null, packing).ConfigureAwait(false);
+            await CompletarAvisosComentario(picking, packing).ConfigureAwait(false);
             await GuardiaRetencionPorFalta.MarcarPacking(packing).ConfigureAwait(false);
             return packing;
         }
@@ -775,6 +814,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             PackingAlmacenDTO packing = MontarPacking(empresa, picking.Value, filas, lecturas);
             await CompletarBultosYActividad(empresa, picking.Value, packing).ConfigureAwait(false);
             await CompletarAvisosDelPicking(empresa, picking.Value, pedido, packing).ConfigureAwait(false);
+            await CompletarAvisosComentario(picking.Value, packing).ConfigureAwait(false);
             await GuardiaRetencionPorFalta.MarcarPacking(packing).ConfigureAwait(false);
             return packing;
         }

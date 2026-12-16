@@ -461,6 +461,42 @@ namespace NestoAPI.Infraestructure.Informes
             return lista;
         }
 
+        /// <summary>
+        /// Sugerencia 1696: el aviso del comentario de picking repetido para la hoja de packing, con LA regla común
+        /// (<see cref="PreparacionAlmacen.ReglaAvisoComentarioRepetido"/>). Una consulta corta y solo de los pedidos con comentario (sin
+        /// comentario no consulta nada). PackingDTO no lo lleva: lo materializa el SP con SqlQuery, que pide una columna por propiedad.
+        /// </summary>
+        public async Task<Dictionary<int, string>> LeerAvisosComentarioPackingAsync(int picking, List<PackingDTO> lineas)
+        {
+            var avisos = new Dictionary<int, string>();
+            try
+            {
+                Dictionary<int, string> comentarios = (lineas ?? new List<PackingDTO>())
+                    .Where(l => l != null && !string.IsNullOrWhiteSpace(l.ComentarioPicking))
+                    .GroupBy(l => l.Número)
+                    .ToDictionary(g => g.Key, g => g.First().ComentarioPicking);
+                if (comentarios.Count == 0)
+                {
+                    return avisos;
+                }
+                Dictionary<int, DateTime?> entregas = await PedidosVenta.ReglaEntregaAnterior
+                    .LeerUltimasEntregasAsync(db.Database, picking, comentarios.Keys).ConfigureAwait(false);
+                foreach (KeyValuePair<int, string> comentario in comentarios)
+                {
+                    string aviso = PreparacionAlmacen.ReglaAvisoComentarioRepetido.Texto(comentario.Value, comentario.Key, entregas);
+                    if (aviso != null)
+                    {
+                        avisos[comentario.Key] = aviso;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Packing 1696] Picking {picking}: no se ha podido leer si los comentarios ya salieron en otra entrega; la hoja sale sin ese aviso. {ex.Message}", ex));
+            }
+            return avisos;
+        }
+
         internal const string SQL_EMPRESAS_PEDIDOS_PICKING = @"
             SELECT DISTINCT RTRIM(Empresa) AS Empresa, [Número] AS Pedido FROM LinPedidoVta WITH (NOLOCK) WHERE Picking = @p0";
 

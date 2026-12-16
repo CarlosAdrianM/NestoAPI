@@ -387,6 +387,11 @@ namespace NestoAPI.Models.PreparacionAlmacen
     {
         public int Pedido { get; set; }
         public string ComentarioPicking { get; set; }
+        /// <summary>
+        /// Sugerencia 1696 (aditivo): «Este comentario ya salió en la entrega del 25/11. Compruebe si ya se envió.» si hay comentario y
+        /// el pedido ya tuvo una entrega anterior (ReglaAvisoComentarioRepetido, la misma que la hoja de papel). Null si no.
+        /// </summary>
+        public string AvisoComentario { get; set; }
         public List<LineaPackingAlmacenDTO> Lineas { get; set; } = new List<LineaPackingAlmacenDTO>();
         /// <summary>
         /// NestoAPI#858 punto 4: «todo junto» con falta de pago: espera a que el vendedor decida. No se empaqueta (cerrar caja o

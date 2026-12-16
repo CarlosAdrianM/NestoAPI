@@ -23,6 +23,11 @@ namespace NestoAPI.Infraestructure.Informes
         Task<List<PickingDTO>> LeerPickingAsync(int picking, string empresa = "1", int personas = 1);
         Task<int> LeerUltimoPickingAsync();
         Task<List<PackingDTO>> LeerPackingAsync(int picking, int personas = 1);
+        /// <summary>
+        /// Sugerencia 1696: pedido → «Este comentario ya salió en la entrega del 25/11. Compruebe si ya se envió.» para los pedidos del
+        /// packing con comentario de picking que ya tuvieron una entrega anterior. Nunca lanza (sin avisos si falla).
+        /// </summary>
+        Task<Dictionary<int, string>> LeerAvisosComentarioPackingAsync(int picking, List<PackingDTO> lineas);
         Task<List<ManifiestoAgenciaDTO>> LeerManifiestoAgenciaAsync(string empresa, int agencia, DateTime fecha);
 
         /// <summary>Nombre de la agencia de transporte (para la cabecera del PDF del manifiesto).</summary>

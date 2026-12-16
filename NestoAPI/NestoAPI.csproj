@@ -710,6 +710,7 @@
     <Compile Include="Infraestructure\PreparacionAlmacen\AvisadorCompras.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\AvisadorFaltasPicking.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\NoEstaSalida.cs" />
+    <Compile Include="Infraestructure\PreparacionAlmacen\ReglaAvisoComentarioRepetido.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\NoEstaSalidaSql.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\AvisadorReposiciones.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\AvisoReposicionesRecibidasEnParte.cs" />
@@ -1468,6 +1469,7 @@
     <Compile Include="Infraestructure\PedidosVenta\GeneradorExcelPendientesEntregar.cs" />
     <Compile Include="Infraestructure\PedidosVenta\GestorPortes.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaBasePortes.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\ReglaEntregaAnterior.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CorreoPedidoHangfire.cs" />
     <Compile Include="Infraestructure\PedidosVenta\TiendasRecogida.cs" />
     <Compile Include="Infraestructure\PedidosVenta\MensajeModelStatePedido.cs" />

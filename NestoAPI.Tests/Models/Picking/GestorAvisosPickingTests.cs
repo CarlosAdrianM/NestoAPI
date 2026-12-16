@@ -195,7 +195,7 @@ namespace NestoAPI.Tests.Models.Picking
             PedidoPicking pedido = CrearPedido(Linea(100, 1, 1, 121));
             pedido.Usuario = "NUEVAVISION\\Lidia";
 
-            await GestorAvisosPicking.AvisarEnAplicaciones(new List<PedidoPicking> { pedido }, notificaciones);
+            await GestorAvisosPicking.AvisarEnAplicaciones(GestorAvisosPicking.Preparar(new List<PedidoPicking> { pedido }, () => false), notificaciones);
 
             A.CallTo(() => notificaciones.GuardarEnBuzonDeUsuario("NUEVAVISION\\Lidia", Constantes.Aplicaciones.NESTO,
                 A<NotificacionPushDTO>.That.Matches(n => n.Tipo == GestorAvisosPicking.TIPO_NOTIFICACION && n.Datos["pedido"] == "922500")))
@@ -214,7 +214,7 @@ namespace NestoAPI.Tests.Models.Picking
             PedidoPicking sinUsuario = CrearPedido(Linea(100, 1, 1));
             sinUsuario.Usuario = " ";
 
-            await GestorAvisosPicking.AvisarEnAplicaciones(new List<PedidoPicking> { sinCasilla, sinImporte, sinUsuario }, notificaciones);
+            await GestorAvisosPicking.AvisarEnAplicaciones(GestorAvisosPicking.Preparar(new List<PedidoPicking> { sinCasilla, sinImporte, sinUsuario }, () => false), notificaciones);
 
             A.CallTo(notificaciones).MustNotHaveHappened();
         }
@@ -228,8 +228,9 @@ namespace NestoAPI.Tests.Models.Picking
             PedidoPicking falla = CrearPedido(Linea(100, 1, 1));
             PedidoPicking otro = CrearPedido(Linea(50, 1, 1));
             otro.Usuario = "Paloma";
+            otro.Id = 922501; // Sugerencia 1696: un aviso por pedido; este es otro pedido
 
-            await GestorAvisosPicking.AvisarEnAplicaciones(new List<PedidoPicking> { falla, otro }, notificaciones);
+            await GestorAvisosPicking.AvisarEnAplicaciones(GestorAvisosPicking.Preparar(new List<PedidoPicking> { falla, otro }, () => false), notificaciones);
 
             A.CallTo(() => notificaciones.EnviarAUsuario("Paloma", Constantes.Aplicaciones.NESTO_APP, A<NotificacionPushDTO>.Ignored))
                 .MustHaveHappenedOnceExactly();
