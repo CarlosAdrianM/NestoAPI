@@ -1143,6 +1143,7 @@
     <Compile Include="Infraestructure\CondicionesPrecio\CerasConPrecioMinimo.cs" />
     <Compile Include="Infraestructure\CondicionesPrecio\DuNoPuedeLlevarCualquierDescuento.cs" />
     <Compile Include="Infraestructure\Contabilidad\ContabilidadService.cs" />
+    <Compile Include="Infraestructure\Contabilidad\ReglaNombreProveedorBanco.cs" />
     <Compile Include="Infraestructure\Contabilidad\GeneradorContraasiento.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\ServicioLiquidarEfectos.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\EmpresasDeLaDeuda.cs" />

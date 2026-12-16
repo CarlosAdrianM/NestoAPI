@@ -915,9 +915,21 @@ IF @r < 0 RAISERROR('Se está cargando otro fichero de tarjetas; reinténtelo en
         {
             using (NVEntities db = new NVEntities())
             {
-                // nombreProveedor = LimpiarNombreProveedor(nombreProveedor); // quitar SL, SA, etc...
-                string proveedor = (await db.Proveedores.SingleOrDefaultAsync(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && p.Nombre.Contains(nombreProveedor)))?.Número;
-                return string.IsNullOrEmpty(proveedor) ? string.Empty : proveedor.Trim();
+                if (string.IsNullOrWhiteSpace(nombreProveedor))
+                {
+                    return string.Empty;
+                }
+                List<string> talCual = await db.Proveedores
+                    .Where(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && p.Nombre.Contains(nombreProveedor))
+                    .Select(p => p.Número).Distinct().Take(2).ToListAsync();
+                if (talCual.Count == 1)
+                {
+                    return talCual[0]?.Trim() ?? string.Empty;
+                }
+                // Carlos 16/12/26: como lo escribe el banco (sin Ñ, sin puntos…)
+                return ReglaNombreProveedorBanco.Buscar(nombreProveedor, await db.Proveedores
+                    .Where(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && p.Nombre != null)
+                    .Select(p => new ProveedorPorNombre { Numero = p.Número, Nombre = p.Nombre, Estado = p.Estado }).ToListAsync());
             }
         }
 

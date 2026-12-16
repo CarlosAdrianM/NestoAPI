@@ -47,7 +47,7 @@ namespace NestoAPI.Tests.Models.Picking
                 BaseImponible = 100
             };
 
-            Assert.AreEqual((decimal)33.33, Math.Round(linea.BaseImponibleEntrega, 2));
+            Assert.AreEqual(33.33M, Math.Round(linea.BaseImponibleEntrega, 2));
         }
 
         [TestMethod]

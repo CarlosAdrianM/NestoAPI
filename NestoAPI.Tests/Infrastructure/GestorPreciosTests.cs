@@ -281,6 +281,25 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
+        public void CerasConPrecioMinimo_ConElPrecioMinimoExacto_SeAceptaYElCorregidoSaleExacto()
+        {
+            // 16/12/26: con (decimal)1.19 el compilador de .NET 11 pone 1,18999… o 1,19000000000000000444…, y el «menor que» falla
+            foreach (var (numero, minimo) in new[] { ("27092", 1.19M), ("33728", 7.95M), ("32254", 1.65M) })
+            {
+                Func<decimal, PrecioDescuentoProducto> aPrecio = precio => new PrecioDescuentoProducto
+                {
+                    producto = new Producto { Número = numero, Grupo = "COS", SubGrupo = "304", Familia = "Otra", PVP = 20 },
+                    cantidad = 1,
+                    precioCalculado = precio
+                };
+                Assert.IsTrue(new CerasConPrecioMinimo().precioAceptado(aPrecio(minimo)), numero);
+                PrecioDescuentoProducto barato = aPrecio(minimo - .01M);
+                Assert.IsFalse(new CerasConPrecioMinimo().precioAceptado(barato), numero);
+                Assert.AreEqual(minimo, barato.precioCalculado, numero);
+            }
+        }
+
+        [TestMethod]
         public void GestorPrecios_ComprobarCondiciones_OtrosAparatosNoPuedeLlevarDescuento()
         {
             // Arrange

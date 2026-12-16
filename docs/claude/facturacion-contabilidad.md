@@ -1350,3 +1350,10 @@ que coincide en todas las lecturas);
 el mínimo se compara con el Total con IVA de las líneas; la aceptación sigue valiendo si se cambia de modo y se vuelve a «Por entregas»
 con los mismos plazos. Ficheros: `Infraestructure/Facturas/RestoAlContado/` (ReglaRestoAlContado, RepositorioRestoAlContado,
 ServicioRestoAlContado); tests en `NestoAPI.Tests/Infrastructure/Facturas/RestoAlContadoTests.cs`.
+
+## Cuadre de banco: el proveedor por el nombre que escribe el banco (Carlos 16/12/26)
+- Caso: pago de 3.589,34 € a «DECORA OFICINA DISENO INTEGRAL, S.L.L.» (1258, «DISEÑO»): «Contabilizar apunte» apagado. La BD es CI_AI, pero en
+  `Modern_Spanish` la Ñ es otra letra.
+- `GET api/Bancos/LeerProveedorPorNombre`: primero como siempre (el nombre contiene el texto tal cual y solo hay uno) y, si no,
+  `ReglaNombreProveedorBanco`: solo letras y cifras, sin tildes, Ñ = N, y un carácter ilegible del fichero (U+FFFD, «DISE�O») vale por
+  cualquiera. Mínimo 8 letras. Con varios: el de nombre igual entero, luego el único que no esté a nulo y, si no, ninguno (antes, con varios, 500).
