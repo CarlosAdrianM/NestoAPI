@@ -156,6 +156,11 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         /// </summary>
         /// <param name="pedido">Null = todos los pedidos del picking.</param>
         Task<List<LineaFueraDelPicking>> LeerLineasFueraDelPicking(string empresa, int picking, int? pedido);
+        /// <summary>
+        /// Sugerencia 1696: la última entrega anterior (fuera de este picking) de cada pedido, con LA regla de
+        /// <see cref="PedidosVenta.ReglaEntregaAnterior"/>: pedido → fecha. Los que no tuvieron ninguna no están.
+        /// </summary>
+        Task<Dictionary<int, DateTime?>> LeerUltimasEntregasAnteriores(int picking, IEnumerable<int> pedidos);
         /// <summary>El picking que tiene ahora mismo el pedido sin servir, o null si no tiene ninguno.</summary>
         Task<int?> PickingEnCursoDelPedido(string empresa, int pedido);
         Task<bool> ExistePedidoEnPicking(string empresa, int pedido, int picking);
@@ -1036,6 +1041,9 @@ WHERE l.Empresa = @p0 AND l.Picking = @p1 AND l.TipoLinea = 1 AND l.Estado >= 2"
                 new SqlParameter("@p0", empresa), new SqlParameter("@p1", picking),
                 new SqlParameter("@p2", System.Data.SqlDbType.Int) { Value = (object)pedido ?? DBNull.Value }).ToListAsync();
         }
+
+        public Task<Dictionary<int, DateTime?>> LeerUltimasEntregasAnteriores(int picking, IEnumerable<int> pedidos)
+            => PedidosVenta.ReglaEntregaAnterior.LeerUltimasEntregasAsync(baseDeDatos, picking, pedidos);
 
         public async Task<int?> PickingEnCursoDelPedido(string empresa, int pedido)
         {

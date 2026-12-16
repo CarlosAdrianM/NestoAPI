@@ -225,6 +225,8 @@ namespace NestoAPI.Models.Picking
                 // NestoAPI#482: el modo informado y si ya hubo una primera entrega (modo 4)
                 ModoServicio = p.ModoServicio,
                 TieneLineasServidas = p.LinPedidoVtas.Any(l => l.Estado >= Constantes.EstadosLineaVenta.ALBARAN),
+                // Sugerencia 1696: la entrega anterior con LA regla (líneas de producto con cantidad), sobre las mismas líneas ya leídas
+                TieneEntregaAnterior = p.LinPedidoVtas.Any(l => Infraestructure.PedidosVenta.ReglaEntregaAnterior.EsLineaEntregada(l.Estado, l.TipoLinea, l.Cantidad)),
                 // NestoAPI#542: el modo de facturación (3 = lo que falte va a Recoger, no a pendiente)
                 MantenerJunto = p.MantenerJunto,
                 ModoFacturacion = p.ModoFacturacion,

@@ -39,9 +39,10 @@ namespace NestoAPI.Infraestructure.Informes
         private const string AVISO_CLIENTE =
             "Si algo no ha llegado perfecto, por favor, envíe una foto de esta página (completa) a almacen@nuevavision.es y se lo solucionaremos. Gracias.";
 
-        public ByteArrayContent GenerarPdf(int picking, List<PackingDTO> lineas)
+        /// <param name="avisosComentario">Sugerencia 1696: pedido → «Este comentario ya salió en la entrega del …» (null o vacío: ninguno).</param>
+        public ByteArrayContent GenerarPdf(int picking, List<PackingDTO> lineas, IDictionary<int, string> avisosComentario = null)
         {
-            List<BloqueClientePacking> bloques = Agrupar(lineas);
+            List<BloqueClientePacking> bloques = Agrupar(lineas, avisosComentario);
 
             var documento = Document.Create(container =>
             {
@@ -82,7 +83,7 @@ namespace NestoAPI.Infraestructure.Informes
         /// Agrupa las líneas del SP en la estructura del informe. Interna y pura para poder
         /// testearla con los datos reales (caso picking 98900).
         /// </summary>
-        internal static List<BloqueClientePacking> Agrupar(List<PackingDTO> lineas)
+        internal static List<BloqueClientePacking> Agrupar(List<PackingDTO> lineas, IDictionary<int, string> avisosComentario = null)
         {
             List<PackingDTO> datos = lineas ?? new List<PackingDTO>();
 
@@ -131,6 +132,8 @@ namespace NestoAPI.Infraestructure.Informes
                                     // ver doc de la clase (#293, falso 'AMPLIACIÓN PEDIDO').
                                     Ampliacion = PrimeraFila(delPedido, l => l.Ampliacion),
                                     ComentarioPicking = PrimeroNoVacio(delPedido, l => l.ComentarioPicking),
+                                    // Sugerencia 1696: solo junto a un comentario (la regla ya no lo da sin él)
+                                    AvisoComentario = AvisoComentarioDe(avisosComentario, p.Key, PrimeroNoVacio(delPedido, l => l.ComentarioPicking)),
                                     Lineas = delPedido
                                 };
                             })
@@ -143,6 +146,15 @@ namespace NestoAPI.Infraestructure.Informes
                 })
                 .Where(b => b.Pedidos.Count > 0 || !PedidosQueVanSolos.PedidoVaSolo(b.Cliente))
                 .ToList();
+        }
+
+        private static string AvisoComentarioDe(IDictionary<int, string> avisos, int pedido, string comentario)
+        {
+            if (avisos == null || string.IsNullOrWhiteSpace(comentario) || !avisos.TryGetValue(pedido, out string aviso))
+            {
+                return null;
+            }
+            return string.IsNullOrWhiteSpace(aviso) ? null : aviso.Trim();
         }
 
         private static string PrimeroNoVacio(List<PackingDTO> lineas, Func<PackingDTO, string> selector)
@@ -239,6 +251,11 @@ namespace NestoAPI.Infraestructure.Informes
                         column.Item().PaddingTop(2).Background(Colors.Yellow.Lighten3)
                             .Border(1).BorderColor(Colors.Yellow.Darken2).Padding(3)
                             .Text(pedido.ComentarioPicking).Bold().FontSize(11);
+                        if (!string.IsNullOrWhiteSpace(pedido.AvisoComentario))
+                        {
+                            // Sugerencia 1696: el comentario ya salió en otra entrega del pedido (no se ignora: se comprueba)
+                            column.Item().PaddingTop(1).Text(pedido.AvisoComentario).Italic().FontSize(10).FontColor(Colors.Red.Darken2);
+                        }
                     }
                     column.Item().PaddingTop(2).Element(c => ComponerTablaLineas(c, pedido.Lineas));
                 }
@@ -403,6 +420,8 @@ namespace NestoAPI.Infraestructure.Informes
         public string Aviso { get; set; }
         public string Ampliacion { get; set; }
         public string ComentarioPicking { get; set; }
+        /// <summary>Sugerencia 1696: «Este comentario ya salió en la entrega del 25/11. Compruebe si ya se envió.» Null si no.</summary>
+        public string AvisoComentario { get; set; }
         public List<PackingDTO> Lineas { get; set; } = new List<PackingDTO>();
     }
 }

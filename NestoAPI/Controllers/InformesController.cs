@@ -919,11 +919,15 @@ namespace NestoAPI.Controllers
             List<PackingDTO> lista = await _servicio
                 .LeerPackingAsync(picking, personas)
                 .ConfigureAwait(false);
+            // Sugerencia 1696: «Este comentario ya salió en la entrega del …» junto al comentario de picking
+            Dictionary<int, string> avisosComentario = await _servicio
+                .LeerAvisosComentarioPackingAsync(picking, lista)
+                .ConfigureAwait(false);
 
             GeneradorPdfPacking generador = new GeneradorPdfPacking();
             HttpResponseMessage result = new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = generador.GenerarPdf(picking, lista)
+                Content = generador.GenerarPdf(picking, lista, avisosComentario)
             };
             result.Content.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
             return result;
