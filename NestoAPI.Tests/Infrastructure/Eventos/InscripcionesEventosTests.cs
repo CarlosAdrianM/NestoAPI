@@ -964,6 +964,227 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             Assert.AreEqual(HttpStatusCode.Forbidden, ex.StatusCode);
         }
 
+        // ---------------- Anular con su enlace de pago (Carlos 16/12/26) ----------------
+
+        private List<Modificacion> modificaciones;
+        private int vecesAnularEnlaces;
+
+        /// <summary>El servicio con el UPDATE de los enlaces en memoria (solo pendientes y TPV virtual, como el SQL) y sin transacción real.</summary>
+        private ServicioInscripcionesEventos ServicioAnularConEnlace(Action antesDeAnular = null)
+        {
+            modificaciones = new List<Modificacion>();
+            DbSet<Modificacion> fakeModificaciones = Crear(modificaciones);
+            A.CallTo(() => fakeModificaciones.Add(A<Modificacion>._)).ReturnsLazily((Modificacion m) => { modificaciones.Add(m); return m; });
+            A.CallTo(() => db.Modificaciones).Returns(fakeModificaciones);
+            ServicioInscripcionesEventos servicio = Servicio();
+            servicio.EnTransaccion = (operacion, trabajo) => trabajo();
+            servicio.AnularEnlacesPago = (empresa, ids) =>
+            {
+                vecesAnularEnlaces++;
+                antesDeAnular?.Invoke();
+                List<int> hechos = pagosTPV.Where(p => ids.Contains(p.Id) && p.Empresa == empresa && p.Tipo == Constantes.TiposPagoTPV.TPV_VIRTUAL
+                    && p.Estado == Constantes.EstadosPagoTPV.PENDIENTE).Select(p => p.Id).ToList();
+                foreach (PagoTPV p in pagosTPV.Where(p => hechos.Contains(p.Id)))
+                {
+                    p.Estado = Constantes.EstadosPagoTPV.CANCELADO;
+                }
+                return Task.FromResult(hechos);
+            };
+            return servicio;
+        }
+
+        private PagoTPV Enlace(int id, string estado, decimal importe = 120, int? original = null)
+        {
+            var p = new PagoTPV
+            {
+                Id = id, Empresa = "1", Tipo = Constantes.TiposPagoTPV.TPV_VIRTUAL, Estado = estado, Importe = importe, Cliente = "15191",
+                Descripcion = "Inscripción Masterclass", NumeroOrden = "INS1", PagoOriginalId = original, TokenAcceso = Guid.NewGuid()
+            };
+            pagosTPV.Add(p);
+            return p;
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_ContestaSi_AnulaLasDosCosasConRastro()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, VENDEDOR, true);
+
+            Assert.AreEqual(EstadoInscripcionEvento.Anulada, dto.Estado);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.CANCELADO, pagosTPV.Single().Estado);
+            Assert.AreEqual(ResultadoEnlaceAlAnularInscripcion.Anulado, dto.ResultadoEnlacePago);
+            StringAssert.Contains(dto.Avisos.Single(), "120,00 €");
+            Modificacion rastro = modificaciones.Single();
+            Assert.AreEqual("PagosTPV", rastro.Tabla);
+            Assert.AreEqual("NUEVAVISION\\Jesus", rastro.Usuario);
+            StringAssert.Contains(rastro.Nuevo, "Anulada la inscripción 1");
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_DenegadoConReintentoPendiente_AnulaElReintento()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.DENEGADO);
+            Enlace(701, Constantes.EstadosPagoTPV.PENDIENTE, original: 700);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, VENDEDOR, true);
+
+            Assert.AreEqual(ResultadoEnlaceAlAnularInscripcion.Anulado, dto.ResultadoEnlacePago);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.DENEGADO, pagosTPV.Single(p => p.Id == 700).Estado);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.CANCELADO, pagosTPV.Single(p => p.Id == 701).Estado);
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_ContestaNo_SinParametro_ElEnlaceSiguePendienteComoHoy()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, VENDEDOR);
+
+            Assert.AreEqual(EstadoInscripcionEvento.Anulada, dto.Estado);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
+            Assert.IsNull(dto.ResultadoEnlacePago);
+            Assert.IsNull(dto.Avisos);
+            Assert.AreEqual(0, vecesAnularEnlaces);
+            Assert.IsFalse(modificaciones.Any());
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_Compartido_SoloLaInscripcionYLoDice()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE, 240);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+            Inscripcion(2, EVENTO_ALCOBENDAS, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+            Inscripcion(3, EVENTO_ALCOBENDAS, "15191", EstadoInscripcionEvento.Anulada, HOY.AddDays(3), pago: 700);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, VENDEDOR, true);
+
+            Assert.AreEqual(EstadoInscripcionEvento.Anulada, dto.Estado);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
+            Assert.AreEqual(ResultadoEnlaceAlAnularInscripcion.Compartido, dto.ResultadoEnlacePago);
+            CollectionAssert.AreEqual(new List<int> { 2 }, dto.EnlacePagoCompartidoCon);
+            StringAssert.Contains(dto.Avisos.Single(), "NO su enlace");
+            Assert.AreEqual(0, vecesAnularEnlaces);
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_PagadoAntesDeLeer_409YNadaCambia()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.AUTORIZADO);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            var ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => ServicioAnularConEnlace().Anular(1, VENDEDOR, true));
+
+            Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
+            Assert.AreEqual("Reservada", inscripciones.Single().Estado);
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_PagadoEntreMedias_409YNadaCambia()
+        {
+            PagoTPV enlace = Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            var ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(
+                () => ServicioAnularConEnlace(() => enlace.Estado = Constantes.EstadosPagoTPV.AUTORIZADO).Anular(1, VENDEDOR, true));
+
+            Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
+            Assert.AreEqual("Reservada", inscripciones.Single().Estado);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.AUTORIZADO, enlace.Estado);
+            Assert.IsFalse(modificaciones.Any());
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_InscripcionYaPagada_409()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.AUTORIZADO);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Pagada, pago: 700);
+
+            var ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => ServicioAnularConEnlace().Anular(1, VENDEDOR, true));
+
+            Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
+            Assert.AreEqual("Pagada", inscripciones.Single().Estado);
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_DenegadoOAnulado_SoloLaInscripcion()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.CANCELADO);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, VENDEDOR, true);
+
+            Assert.AreEqual(EstadoInscripcionEvento.Anulada, dto.Estado);
+            Assert.AreEqual(ResultadoEnlaceAlAnularInscripcion.NoPendiente, dto.ResultadoEnlacePago);
+            Assert.AreEqual(0, vecesAnularEnlaces);
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_SinEnlace_SoloLaInscripcion()
+        {
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Inscrita);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, VENDEDOR, true);
+
+            Assert.AreEqual(EstadoInscripcionEvento.Anulada, dto.Estado);
+            Assert.AreEqual(ResultadoEnlaceAlAnularInscripcion.SinEnlace, dto.ResultadoEnlacePago);
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_ElClienteDeLaTienda_LaSuya()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, ClienteTienda("15191"), true);
+
+            Assert.AreEqual(ResultadoEnlaceAlAnularInscripcion.Anulado, dto.ResultadoEnlacePago);
+        }
+
+        [TestMethod]
+        public async Task LeerInscripcionesEvento_ImporteYEnlaceCompartido()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE, 120);
+            Enlace(710, Constantes.EstadosPagoTPV.PENDIENTE, 240);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+            Inscripcion(2, EVENTO_REINA, "20000", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 710);
+            Inscripcion(3, EVENTO_ALCOBENDAS, "20000", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 710);
+
+            List<InscripcionEventoDTO> lista = await Servicio().LeerInscripcionesEvento(EVENTO_REINA, VENDEDOR);
+
+            Assert.AreEqual(120m, lista.Single(i => i.Id == 1).ImporteEnlacePago);
+            Assert.IsNull(lista.Single(i => i.Id == 1).EnlacePagoCompartidoCon);
+            Assert.AreEqual(240m, lista.Single(i => i.Id == 2).ImporteEnlacePago);
+            CollectionAssert.AreEqual(new List<int> { 3 }, lista.Single(i => i.Id == 2).EnlacePagoCompartidoCon);
+        }
+
+        [TestMethod]
+        public void ReglaAnularEnlace_CompartidoSoloConLasNoAnuladas()
+        {
+            List<int> con = ReglaAnularEnlaceInscripcion.CompartidoCon(new[]
+            {
+                new KeyValuePair<int, string>(5, "Anulada"), new KeyValuePair<int, string>(4, "Caducada"), new KeyValuePair<int, string>(3, "Reservada")
+            });
+
+            CollectionAssert.AreEqual(new List<int> { 3, 4 }, con);
+        }
+
+        [TestMethod]
+        public void Controlador_DeleteSinParametro_NoAnulaElEnlace()
+        {
+            var servicio = A.Fake<IServicioInscripcionesEventos>();
+            var controlador = new EventosController(db, null, servicio);
+
+            _ = controlador.DeleteInscripcion(7).Result;
+
+            A.CallTo(() => servicio.Anular(7, A<IPrincipal>._, false)).MustHaveHappenedOnceExactly();
+        }
+
         // ---------------- Caducidad ----------------
 
         [TestMethod]

@@ -26,6 +26,27 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Un cobro tardío del enlace de una Inscrita no la paga ni factura: ELMAH + aviso de pago fuera de plazo a Administración. Los jobs de aviso,
   liberación y caducidad se saltan los eventos que hoy son gratuitos. `CrearEvento` con productos requeridos y sin importes nace 0/0.
 
+### Anular una inscripción sin pagar con su enlace de pago (Carlos 16/12/26, «que se anule, pero preguntando primero al usuario»)
+- Caso: dos enlaces hechos con el precio viejo; al anular la inscripción, el enlace seguía Pendiente y la clienta lo podía pagar.
+- `DELETE api/Eventos/Inscripciones/{id}?anularEnlace=true` (ADITIVO: sin el parámetro, exactamente lo de antes; Nesto viejo y TNV no lo mandan).
+  Con él: inscripción y enlace en UNA transacción por `UnidadDeTrabajo.TodoONadaAsync` (`AnulacionInscripcionConEnlace.cs`, seams
+  `EnTransaccion` y `AnularEnlacesPago`), con EL UPDATE de `AnulacionEnlacesPago` (el del paso a gratuito y «Anular enlace»): la cadena entera
+  (original y reintentos pendientes, `ReglasPasoAGratuitoEvento.SeAnula`). Rastro de cada enlace en Modificaciones (Tabla PagosTPV,
+  `TextosModificacion`) con el usuario real y motivo automático «Anulada la inscripción N del evento …».
+- Regla pura `ReglaAnularEnlaceInscripcion.Decidir`: Autorizado en la cadena (al leer, o el UPDATE no lo encuentra pendiente) → 409
+  `ENLACE_PAGO_PAGADO` y nada cambia; inscripción ya pagada con el parámetro → 409 (sin él, el 400 de siempre); compartido con otra
+  inscripción sin anular (`CompartidoCon`, NestoAPI#691, pedido de cursos; caducadas y gratuitas también cuentan) → solo la inscripción;
+  denegado/anulado/devuelto sin nada pendiente → solo la inscripción («no hacía falta»); sin enlace → solo la inscripción.
+- Permiso: quien puede anular la inscripción (cualquiera de la casa o la propia clienta desde la tienda) anula su enlace por esta vía; `POST
+  api/Pagos/{id}/Anular` (Administración) no cambia.
+- Respuesta: `ResultadoEnlacePago` (Anulado/Compartido/NoPendiente/SinEnlace), la frase en `Avisos` y `EnlacePagoCompartidoCon`. En las listas
+  (del evento y del cliente), junto a `UrlPago`: `ImporteEnlacePago` (misma consulta) y `EnlacePagoCompartidoCon` (UNA consulta más por lista,
+  solo si hay enlaces que se pueden pagar).
+- Nesto: si `UrlPago` (enlace que se puede pagar), segunda pregunta Sí/No con `ShowConfirmationAnswer` («Esta inscripción tiene un enlace de
+  pago de 120,00 € sin pagar. ¿Anula también el enlace? …»); compartido, no se ofrece y se explica en la primera; al terminar, qué se ha
+  anulado (`TextosAnularInscripcion`). Con una API anterior el parámetro se ignora y Nesto dice que el enlace NO se ha anulado.
+- Pendiente fuera de aquí: NestoApp y la tienda (TNV) siguen llamando sin el parámetro (el enlace se queda pendiente como antes).
+
 ### Lista de asistencia: eventos online y lista sin nadie marcado (NestoAPI#908, Masterclass Rosácea 24/11/26)
 - LA REGLA (pura) `ReglasListaAsistencia` (`Infraestructure/Eventos/ListaAsistenciaEvento.cs`). Evento ONLINE (`FormatosEvento.EsOnline`; el Mixto
   sí pasa lista): `POST api/Eventos/{id}/Asistencia` → 400 `LISTA_EVENTO_ONLINE` sin tocar nada; al día siguiente el job de siempre

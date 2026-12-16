@@ -193,6 +193,26 @@ namespace NestoAPI.Infraestructure.Eventos
         /// inscripción Reservada o Caducada con su PagoTPV pendiente (ni autorizado, ni anulado, ni devuelto). Si no, null.
         /// </summary>
         public string UrlPago { get; set; }
+        /// <summary>
+        /// Carlos 16/12/26 (aditivo): el importe del enlace de pago mientras se puede pagar (cuando sale <see cref="UrlPago"/>), para que
+        /// Nesto pregunte «¿Anula también el enlace de 120,00 €?» al anular la inscripción. Solo en las listas de inscripciones; null en el resto.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public decimal? ImporteEnlacePago { get; set; }
+        /// <summary>
+        /// Carlos 16/12/26 (aditivo, NestoAPI#691): el enlace de pago que se puede pagar lo usan también estas otras inscripciones sin
+        /// anular (pedido de cursos): al anular esta, el enlace NO se anula. Null si no lo comparte (o fuera de las listas).
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<int> EnlacePagoCompartidoCon { get; set; }
+        /// <summary>
+        /// Carlos 16/12/26 (aditivo): solo en la respuesta de DELETE api/Eventos/Inscripciones/{id}?anularEnlace=true: qué ha pasado con el
+        /// enlace de pago (<see cref="ResultadoEnlaceAlAnularInscripcion"/>: Anulado, Compartido, NoPendiente o SinEnlace). Null sin el parámetro.
+        /// La frase para el usuario va en <see cref="Avisos"/>.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        [JsonConverter(typeof(StringEnumConverter))]
+        public ResultadoEnlaceAlAnularInscripcion? ResultadoEnlacePago { get; set; }
         /// <summary>La señal (#591) cuando el dinero entra por transferencia.</summary>
         public int? EventoSenalId { get; set; }
         public string UsuarioCreacion { get; set; }
@@ -324,6 +344,11 @@ namespace NestoAPI.Infraestructure.Eventos
         Task<List<InscripcionEventoDTO>> LeerInscripcionesEvento(int eventoId, IPrincipal usuario);
         Task<List<InscripcionEventoDTO>> LeerInscripcionesCliente(string empresa, string cliente, string contacto, IPrincipal usuario);
         Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario);
+        /// <summary>
+        /// Carlos 16/12/26: con <paramref name="anularEnlace"/>, también su enlace de pago pendiente, en la misma transacción (todo o nada).
+        /// Sin él, como <see cref="Anular(int, IPrincipal)"/>.
+        /// </summary>
+        Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario, bool anularEnlace);
         Task<InscripcionEventoDTO> MarcarPagada(int id, MarcarPagoInscripcionDTO peticion, IPrincipal usuario);
         Task<List<InscripcionEventoDTO>> PasarLista(int eventoId, AsistenciaEventoDTO peticion, IPrincipal usuario);
         /// <summary>NestoAPI#612: relanzar a mano la facturación del curso desde donde se quedó.</summary>
@@ -584,6 +609,9 @@ GROUP BY RTRIM(c.[Nº Cliente])";
                 ?? ((empresa, usuario) => Controllers.ParametrosUsuarioController.LeerParametro(empresa, usuario, PermisosEventos.CLAVE_ALMACEN_USUARIO));
             this.procesador = procesador ?? new ProcesadorInscripcionPagadaPendiente();
             this.facturacion = facturacion;
+            // 16/12/26: anular la inscripción con su enlace (AnulacionInscripcionConEnlace.cs)
+            AnularEnlacesPago = (empresa, ids) => AnulacionEnlacesPago.Anular(this.db, empresa, ids);
+            EnTransaccion = (operacion, trabajo) => UnidadDeTrabajo.TodoONadaAsync(this.db, operacion, u => trabajo());
         }
 
         // ---------------- Inscribir ----------------
@@ -1545,7 +1573,13 @@ GROUP BY RTRIM(c.[Nº Cliente])";
         /// Solo una inscripción sin pagar (Reservada). Pagada no se anula: las normas del evento no devuelven la señal, y el
         /// dinero ya está contabilizado. La puede anular cualquiera de la casa y el propio cliente desde la tienda.
         /// </summary>
-        public async Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario)
+        public Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario) => Anular(id, usuario, false);
+
+        /// <summary>
+        /// Carlos 16/12/26: con <paramref name="anularEnlace"/> (DELETE …?anularEnlace=true, Nesto tras preguntar), también su enlace de pago
+        /// pendiente, en la misma transacción. Ver <see cref="AnularConEnlace"/>. Sin él, exactamente lo de antes.
+        /// </summary>
+        public async Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario, bool anularEnlace)
         {
             EventoInscripcion inscripcion = await LeerInscripcion(id).ConfigureAwait(false);
             string clienteDelToken = PermisosEventos.ClienteDelToken(usuario);
@@ -1557,10 +1591,20 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             // NestoAPI#690: la gratuita (Inscrita) se anula igual: no hay dinero de por medio.
             if (estado != EstadoInscripcionEvento.Reservada && estado != EstadoInscripcionEvento.Inscrita)
             {
-                throw new NestoBusinessException(
-                    $"La inscripción está {ReglasInscripcionEvento.Texto(estado).ToLowerInvariant()}: solo se puede anular una inscripción sin pagar.");
+                // 16/12/26: quien pidió anular también el enlace lo hizo con la inscripción sin pagar en pantalla: si ya está pagada (acaban de
+                // pagar el enlace), 409 y nada cambia.
+                throw new NestoBusinessException(anularEnlace && ReglasInscripcionEvento.EN_LISTA_ASISTENCIA.Contains(estado)
+                    ? ReglaAnularEnlaceInscripcion.MENSAJE_YA_PAGADA
+                    : $"La inscripción está {ReglasInscripcionEvento.Texto(estado).ToLowerInvariant()}: solo se puede anular una inscripción sin pagar.")
+                {
+                    StatusCode = anularEnlace && ReglasInscripcionEvento.EN_LISTA_ASISTENCIA.Contains(estado) ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest
+                };
             }
             Evento evento = await LeerEvento(inscripcion.EventoId).ConfigureAwait(false);
+            if (anularEnlace)
+            {
+                return await AnularConEnlace(inscripcion, evento, UsuarioDe(usuario)).ConfigureAwait(false);
+            }
             Cambiar(inscripcion, EstadoInscripcionEvento.Anulada, UsuarioDe(usuario));
             await db.SaveChangesAsync().ConfigureAwait(false);
             return Componer(inscripcion, evento, null);
@@ -2805,12 +2849,26 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             // 29/10/26: el enlace sale en la lista de inscritos (y en las del cliente) mientras se puede pagar: inscripción sin
             // pagar y PagoTPV pendiente (ni autorizado, ni anulado, ni devuelto). Una sola consulta para toda la lista.
             Dictionary<int, Guid> tokens = new Dictionary<int, Guid>();
+            var importesEnlace = new Dictionary<int, decimal>();
+            ILookup<int, KeyValuePair<int, string>> inscripcionesDelEnlace = Enumerable.Empty<EventoInscripcion>().ToLookup(i => 0, i => default(KeyValuePair<int, string>));
             if (pagosPendientes.Any())
             {
-                tokens = (await db.PagosTPV.Where(p => pagosPendientes.Contains(p.Id))
-                    .Select(p => new { p.Id, p.TokenAcceso, p.Estado }).ToListAsync().ConfigureAwait(false))
+                var sePuedenPagar = (await db.PagosTPV.Where(p => pagosPendientes.Contains(p.Id))
+                    .Select(p => new { p.Id, p.TokenAcceso, p.Estado, p.Importe }).ToListAsync().ConfigureAwait(false))
                     .Where(p => EnlaceSePuedePagar(p.Estado))
-                    .ToDictionary(p => p.Id, p => p.TokenAcceso);
+                    .ToList();
+                tokens = sePuedenPagar.ToDictionary(p => p.Id, p => p.TokenAcceso);
+                // Carlos 16/12/26: el importe (misma consulta) y, en UNA consulta más para toda la lista, qué otras inscripciones usan el
+                // mismo enlace (pedido de cursos, #691), para que Nesto sepa si preguntar «¿Anula también el enlace?» al anular.
+                importesEnlace = sePuedenPagar.ToDictionary(p => p.Id, p => p.Importe);
+                List<int> conEnlace = tokens.Keys.ToList();
+                if (conEnlace.Any())
+                {
+                    inscripcionesDelEnlace = (await db.EventosInscripciones
+                        .Where(i => i.PagoTPVId.HasValue && conEnlace.Contains(i.PagoTPVId.Value))
+                        .Select(i => new { i.Id, i.PagoTPVId, i.Estado }).ToListAsync().ConfigureAwait(false))
+                        .ToLookup(i => i.PagoTPVId.Value, i => new KeyValuePair<int, string>(i.Id, i.Estado));
+                }
             }
 
             Dictionary<int, FacturacionCursoInscripcion> facturaciones = await LeerFacturaciones(inscripciones).ConfigureAwait(false);
@@ -2834,6 +2892,13 @@ GROUP BY RTRIM(c.[Nº Cliente])";
                 if (porPagar.Contains(i.Id) && tokens.TryGetValue(i.PagoTPVId.Value, out Guid token))
                 {
                     dto.UrlPago = ServicioPagos.UrlPaginaPago(token);
+                    dto.ImporteEnlacePago = importesEnlace.TryGetValue(i.PagoTPVId.Value, out decimal importeEnlace) ? importeEnlace : (decimal?)null;
+                    List<int> compartido = ReglaAnularEnlaceInscripcion.CompartidoCon(
+                        inscripcionesDelEnlace[i.PagoTPVId.Value].Where(o => o.Key != i.Id));
+                    if (compartido.Any())
+                    {
+                        dto.EnlacePagoCompartidoCon = compartido;
+                    }
                 }
                 if (facturaciones.TryGetValue(i.Id, out FacturacionCursoInscripcion f))
                 {
