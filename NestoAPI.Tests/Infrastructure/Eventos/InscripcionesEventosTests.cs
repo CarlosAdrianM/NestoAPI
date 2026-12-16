@@ -1147,6 +1147,44 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
         }
 
         [TestMethod]
+        public async Task AnularConEnlace_LaClientaSinElParametro_TambienSeAnulaSuEnlace()
+        {
+            // Las versiones de la app ya instaladas no mandan el parámetro
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, ClienteTienda("15191"), false);
+
+            Assert.AreEqual(EstadoInscripcionEvento.Anulada, dto.Estado);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.CANCELADO, pagosTPV.Single().Estado);
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_UnEmpleadoSinElParametro_ElEnlaceNoSeToca()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            _ = await ServicioAnularConEnlace().Anular(1, VENDEDOR, false);
+
+            Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
+        }
+
+        [TestMethod]
+        public async Task AnularConEnlace_LaClientaConElEnlaceCompartido_SeLoDiceParaElla()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE, 240);
+            Inscripcion(1, EVENTO_REINA, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+            Inscripcion(2, EVENTO_ALCOBENDAS, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago: 700);
+
+            InscripcionEventoDTO dto = await ServicioAnularConEnlace().Anular(1, ClienteTienda("15191"), false);
+
+            Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
+            StringAssert.Contains(dto.Avisos.Single(), "240,00 €");
+            Assert.IsFalse(dto.Avisos.Single().Contains("Administración"));
+        }
+
+        [TestMethod]
         public async Task LeerInscripcionesEvento_ImporteYEnlaceCompartido()
         {
             Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE, 120);

@@ -29,6 +29,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 ### Anular una inscripción sin pagar con su enlace de pago (Carlos 16/12/26, «que se anule, pero preguntando primero al usuario»)
 - Caso: dos enlaces hechos con el precio viejo; al anular la inscripción, el enlace seguía Pendiente y la clienta lo podía pagar.
 - `DELETE api/Eventos/Inscripciones/{id}?anularEnlace=true` (ADITIVO: sin el parámetro, exactamente lo de antes; Nesto viejo y TNV no lo mandan).
+  La CLIENTA con su token (TNV) no necesita el parámetro: su enlace se anula siempre y sin preguntar (Carlos 16/12/26), también en las
+  versiones de la app ya instaladas; si es compartido, `MensajeParaLaClienta` en `Avisos` y la app lo enseña.
   Con él: inscripción y enlace en UNA transacción por `UnidadDeTrabajo.TodoONadaAsync` (`AnulacionInscripcionConEnlace.cs`, seams
   `EnTransaccion` y `AnularEnlacesPago`), con EL UPDATE de `AnulacionEnlacesPago` (el del paso a gratuito y «Anular enlace»): la cadena entera
   (original y reintentos pendientes, `ReglasPasoAGratuitoEvento.SeAnula`). Rastro de cada enlace en Modificaciones (Tabla PagosTPV,

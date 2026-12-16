@@ -115,6 +115,13 @@ namespace NestoAPI.Infraestructure.Eventos
             }
         }
 
+        /// <summary>La frase para la clienta que anula su reserva en la app: solo importa si el enlace sigue vivo por otros cursos.</summary>
+        public static string MensajeParaLaClienta(DecisionEnlaceAlAnularInscripcion decision) =>
+            decision.Resultado == ResultadoEnlaceAlAnularInscripcion.Compartido
+                ? string.Format(es, "Su reserva está anulada. El enlace de pago que le enviamos, de {0:N2} €, incluye también otros cursos y sigue " +
+                    "activo con ese importe: antes de pagarlo, llámenos y se lo cambiamos.", decision.Importe)
+                : "Su reserva está anulada.";
+
         /// <summary>El motivo que queda en Modificaciones (Tabla PagosTPV) de cada enlace anulado.</summary>
         public static string Motivo(EventoInscripcion inscripcion, Evento evento) =>
             $"Anulada la inscripción {inscripcion.Id} del evento {inscripcion.EventoId} «{evento?.Titulo?.Trim()}» (cliente {inscripcion.Cliente?.Trim()}/{inscripcion.Contacto?.Trim()})";
@@ -140,7 +147,7 @@ namespace NestoAPI.Infraestructure.Eventos
         /// </list>
         /// Cada enlace anulado deja su rastro en Modificaciones (Tabla PagosTPV) con el usuario real, en la misma transacción.
         /// </summary>
-        private async Task<InscripcionEventoDTO> AnularConEnlace(EventoInscripcion inscripcion, Evento evento, string usuario)
+        private async Task<InscripcionEventoDTO> AnularConEnlace(EventoInscripcion inscripcion, Evento evento, string usuario, bool esLaClienta)
         {
             DecisionEnlaceAlAnularInscripcion decision;
             var datosEnlaces = new Dictionary<int, EnlaceAAnular>();
@@ -205,7 +212,7 @@ namespace NestoAPI.Infraestructure.Eventos
 
             InscripcionEventoDTO dto = Componer(inscripcion, evento, null);
             dto.ResultadoEnlacePago = decision.Resultado;
-            dto.Avisos = new List<string> { ReglaAnularEnlaceInscripcion.Mensaje(decision) };
+            dto.Avisos = new List<string> { esLaClienta ? ReglaAnularEnlaceInscripcion.MensajeParaLaClienta(decision) : ReglaAnularEnlaceInscripcion.Mensaje(decision) };
             if (decision.Resultado == ResultadoEnlaceAlAnularInscripcion.Compartido)
             {
                 dto.EnlacePagoCompartidoCon = decision.CompartidoCon.ToList();

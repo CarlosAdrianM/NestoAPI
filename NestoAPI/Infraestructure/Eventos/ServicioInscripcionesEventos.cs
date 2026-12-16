@@ -1573,13 +1573,17 @@ GROUP BY RTRIM(c.[Nº Cliente])";
         /// Solo una inscripción sin pagar (Reservada). Pagada no se anula: las normas del evento no devuelven la señal, y el
         /// dinero ya está contabilizado. La puede anular cualquiera de la casa y el propio cliente desde la tienda.
         /// </summary>
-        public Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario) => Anular(id, usuario, false);
+        public Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario) => AnularInscripcion(id, usuario, false);
 
         /// <summary>
         /// Carlos 16/12/26: con <paramref name="anularEnlace"/> (DELETE …?anularEnlace=true, Nesto tras preguntar), también su enlace de pago
-        /// pendiente, en la misma transacción. Ver <see cref="AnularConEnlace"/>. Sin él, exactamente lo de antes.
+        /// pendiente, en la misma transacción. Ver <see cref="AnularConEnlace"/>. Sin él, exactamente lo de antes, salvo la clienta desde la
+        /// app: es su enlace, así que se anula siempre y sin preguntar (aquí, para que valga también en las versiones de la app ya instaladas).
         /// </summary>
-        public async Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario, bool anularEnlace)
+        public Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario, bool anularEnlace) =>
+            AnularInscripcion(id, usuario, anularEnlace || PermisosEventos.ClienteDelToken(usuario) != null);
+
+        private async Task<InscripcionEventoDTO> AnularInscripcion(int id, IPrincipal usuario, bool anularEnlace)
         {
             EventoInscripcion inscripcion = await LeerInscripcion(id).ConfigureAwait(false);
             string clienteDelToken = PermisosEventos.ClienteDelToken(usuario);
@@ -1603,7 +1607,7 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             Evento evento = await LeerEvento(inscripcion.EventoId).ConfigureAwait(false);
             if (anularEnlace)
             {
-                return await AnularConEnlace(inscripcion, evento, UsuarioDe(usuario)).ConfigureAwait(false);
+                return await AnularConEnlace(inscripcion, evento, UsuarioDe(usuario), clienteDelToken != null).ConfigureAwait(false);
             }
             Cambiar(inscripcion, EstadoInscripcionEvento.Anulada, UsuarioDe(usuario));
             await db.SaveChangesAsync().ConfigureAwait(false);
