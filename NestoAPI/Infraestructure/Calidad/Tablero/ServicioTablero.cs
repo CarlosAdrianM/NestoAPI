@@ -261,7 +261,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// <summary>Tira de notas de «Mis indicadores».</summary>
         public const int SEMANAS_TIRA = 8;
         /// <summary>El job recalcula siempre las últimas N semanas cerradas (por si llegan datos tardíos: una resolución, un impagado…).</summary>
-        public const int SEMANAS_RECALCULAR_JOB = 8;
+        public const int SEMANAS_RECALCULAR_JOB = SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
         /// <summary>Y mira hasta estas semanas atrás por si falta alguna sin guardar.</summary>
         public const int SEMANAS_BUSCAR_JOB = 12;
         public const int SEMANAS_MAXIMAS = 104;
@@ -299,7 +299,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// Calcula y guarda las semanas cerradas: de las últimas <paramref name="semanasBuscar"/> de cada KPI, las que no están guardadas, y siempre
         /// las <paramref name="semanasRecalcular"/> más recientes. Además (Carlos 30/11/26), de los KPI que maduran, TODAS las semanas ya terminadas
         /// que aún no están cerradas (provisionales): se recalculan cada vez, y cuando una se cierra su valor definitivo pisa al provisional (está
-        /// entre las más recientes cerradas). Idempotente (cada semana se sustituye entera). Un fallo en una semana no para el resto.
+        /// entre las más recientes cerradas). Idempotente (cada semana se sustituye entera). Un fallo en una semana no para el resto. Las
+        /// <paramref name="semanasRecalcular"/> pedidas se ajustan a cada KPI con <see cref="SemanaKpi.SemanasARecalcular"/> (16/12/26).
         /// </summary>
         public ResultadoCalculoTablero CalcularSemanas(int semanasBuscar, int semanasRecalcular)
         {
@@ -340,10 +341,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                     registrar(new Exception($"[Tablero #914] No se han podido leer las semanas guardadas de {kpi.Clave}: {ex.Message}", ex));
                     continue;
                 }
+                // Cada KPI, las suyas (16/12/26): la cobertura de cartera solo rehace las 2 últimas, porque lee la cartera de hoy
+                int recalcular = SemanaKpi.SemanasARecalcular(kpi, semanasRecalcular);
                 for (int i = Math.Max(1, semanasBuscar) - 1; i >= 0; i--)
                 {
                     DateTime lunes = ultima.AddDays(-7 * i);
-                    if (i >= semanasRecalcular && guardadas.Contains(lunes))
+                    if (i >= recalcular && guardadas.Contains(lunes))
                     {
                         continue;
                     }

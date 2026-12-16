@@ -81,6 +81,7 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         public string PorQueMadura => DiasMaduracion == 0 ? null : "Hay que esperar.";
         public string AvisoProvisional => DiasMaduracion == 0 ? null : "Provisional: aún puede bajar.";
         public bool TieneFuente { get; set; } = true;
+        public int SemanasRecalcularSiempre { get; set; } = SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
         public List<PeriodoKpi> Pedidos { get; } = new List<PeriodoKpi>();
         public Func<PeriodoKpi, List<ValorKpi>> Valores { get; set; } = p => new List<ValorKpi>
         {

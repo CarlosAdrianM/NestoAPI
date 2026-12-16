@@ -1037,6 +1037,25 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // y1. Cobertura de cartera (Carlos 16/12/26): la consulta del correo diario de rapports y del KPI CoberturaCartera, con la ventana
+            // del mes que acaba ayer. Solo lectura.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "y1. Rapports: cobertura de cartera por vendedor (fichas en estado 0 y 9 y las contactadas en un mes)",
+                Camino = "LectorCoberturaCarteraSql.Leer (SQL_COBERTURA_CARTERA: correo diario de rapports y KPI CoberturaCartera del tablero)",
+                Ejecutar = () =>
+                {
+                    Rapports.LecturaCoberturaCartera lectura = Rapports.LectorCoberturaCarteraSql.DesdeConfiguracion()
+                        .Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO, hoy.AddDays(-1));
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = lectura.Vendedores.Count,
+                        Detalle = $"Del {lectura.Desde:dd/MM} al {lectura.Dia:dd/MM}: {lectura.Vendedores.Sum(v => v.Cartera)} fichas, " +
+                            $"{lectura.Vendedores.Sum(v => v.Contactadas)} contactadas."
+                    });
+                }
+            });
+
             // z. Incidencia 1629 (Carlos 10/12/26): las escrituras a medias apuntadas en ELMAH (Application + TimeUtc + Type). Solo lectura.
             lista.Add(new ConsultaAMedir
             {

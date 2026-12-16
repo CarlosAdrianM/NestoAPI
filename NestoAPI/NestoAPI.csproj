@@ -556,6 +556,7 @@
     <Compile Include="Infraestructure\Calidad\Tablero\FuentesKpi.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\IdentidadTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpisCodigosBarras.cs" />
+    <Compile Include="Infraestructure\Calidad\Tablero\KpiCoberturaCartera.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpisTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpiTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\ReglaMedianaResto.cs" />
@@ -1614,6 +1615,7 @@
     <Compile Include="Infraestructure\IndicadoresStock\IndicadoresStockModelos.cs" />
     <Compile Include="Infraestructure\IndicadoresStock\RepositorioIndicadoresStock.cs" />
     <Compile Include="Infraestructure\Rapports\GestorRapports.cs" />
+    <Compile Include="Infraestructure\Rapports\CoberturaCartera.cs" />
     <Compile Include="Infraestructure\Rapports\ContactoDeTrabajo.cs" />
     <Compile Include="Infraestructure\Rapports\RapportsFiltrados.cs" />
     <Compile Include="Infraestructure\Rapports\ResumenRapportsCliente.cs" />

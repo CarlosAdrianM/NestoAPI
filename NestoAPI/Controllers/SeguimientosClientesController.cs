@@ -289,13 +289,16 @@ namespace NestoAPI.Controllers
             List<EquipoDeVentas> equipos = EquiposDeVentas(empresa);
             var resumenes = new List<string>();
 
+            // Cobertura de cartera (Carlos 16/12/26): UNA lectura por petición, la primera vez que un correo la necesite, aunque salgan varios
+            var cobertura = new Lazy<LecturaCoberturaCartera>(() => LeerCoberturaParaCorreo(LectorCoberturaCartera, empresa, fecha.Date, ex => ElmahHelper.Log(ex)));
+
             foreach (EquipoDeVentas equipo in equipos)
             {
-                resumenes.Add(await EnviarCorreoResumenRapportsDia(empresa, fecha, equipo.Vendedores, equipo.Correo, false));
+                resumenes.Add(await EnviarCorreoResumenRapportsDia(empresa, fecha, equipo.Vendedores, equipo.Correo, false, cobertura));
             }
 
             string[] todosLosQueTienenJefe = equipos.SelectMany(e => e.Vendedores).Distinct().ToArray();
-            resumenes.Add(await EnviarCorreoResumenRapportsDia(empresa, fecha, todosLosQueTienenJefe, Constantes.Correos.CORREO_DIRECCION, true));
+            resumenes.Add(await EnviarCorreoResumenRapportsDia(empresa, fecha, todosLosQueTienenJefe, Constantes.Correos.CORREO_DIRECCION, true, cobertura));
 
             return Ok(new { Resumen = string.Join("\n", resumenes) });
         }
@@ -596,7 +599,30 @@ WHERE l.Empresa = @empresa AND l.Tabla = 'Clientes' AND l.Columna = 'Vendedor' A
             return datos;
         }
 
-        private async Task<string> EnviarCorreoResumenRapportsDia(string empresa, DateTime fecha, string[] vendedores, string correo, bool resto)
+        /// <summary>Cobertura de cartera (Carlos 16/12/26): el lector del correo diario de rapports (sustituible en los tests).</summary>
+        internal Func<ILectorCoberturaCartera> LectorCoberturaCartera { get; set; } = () => LectorCoberturaCarteraSql.DesdeConfiguracion();
+
+        /// <summary>
+        /// La cobertura de cartera para el correo diario de rapports. Si falla, null (el correo sale igual, sin la columna) y el fallo a ELMAH,
+        /// como los cambios de vendedor de NestoAPI#836.
+        /// </summary>
+        internal static LecturaCoberturaCartera LeerCoberturaParaCorreo(Func<ILectorCoberturaCartera> lector, string empresa, DateTime dia,
+            Action<Exception> registrar)
+        {
+            try
+            {
+                return lector().Leer(empresa, dia.Date);
+            }
+            catch (Exception ex)
+            {
+                registrar?.Invoke(new Exception($"[Cobertura de cartera] No se ha podido leer para el resumen de rapports del {dia:dd/MM/yyyy}; " +
+                    $"el correo sale sin la columna: {ex.Message}", ex));
+                return null;
+            }
+        }
+
+        private async Task<string> EnviarCorreoResumenRapportsDia(string empresa, DateTime fecha, string[] vendedores, string correo, bool resto,
+            Lazy<LecturaCoberturaCartera> cobertura = null)
         {
             // Resto discrimina entre si vendedores[] son los que enviamos o los que no enviamos
 
@@ -612,7 +638,7 @@ WHERE l.Empresa = @empresa AND l.Tabla = 'Clientes' AND l.Columna = 'Vendedor' A
             IDictionary<string, ResumenRapportsDia.FichaVendedor> fichas = datos.Fichas;
             List<string> esperados = datos.Esperados;
 
-            string cabecera = ResumenRapportsDia.CabeceraHtml(fechaSinHora, seguimientos, fichas, esperados);
+            string cabecera = ResumenRapportsDia.CabeceraHtml(fechaSinHora, seguimientos, fichas, esperados, cobertura?.Value);
 
             // Si ese día solo hay llamadas no contactadas no hay conversaciones que resumir: no se
             // llama a la IA (sugerencia 520)

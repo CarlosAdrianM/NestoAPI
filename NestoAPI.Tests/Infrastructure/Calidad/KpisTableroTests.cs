@@ -43,6 +43,19 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Llamadas.Add($"codigos {desde:dd/MM}-{hasta:dd/MM}");
             return Codigos.Where(c => c.Fecha >= desde && c.Fecha < hasta).ToList();
         }
+
+        /// <summary>Cobertura de cartera (16/12/26): lo que devolvería el lector; null = nada leído.</summary>
+        public NestoAPI.Infraestructure.Rapports.LecturaCoberturaCartera Cobertura { get; set; }
+
+        public NestoAPI.Infraestructure.Rapports.LecturaCoberturaCartera CoberturaCartera(DateTime dia)
+        {
+            Llamadas.Add($"cobertura {dia:dd/MM}");
+            if (Cobertura != null)
+            {
+                Cobertura.Dia = dia.Date;
+            }
+            return Cobertura;
+        }
     }
 
     /// <summary>NestoAPI#914, tablero: cada KPI con sus fuentes simuladas y LA REGLA de quién pierde en las reposiciones.</summary>

@@ -516,6 +516,7 @@ a los trabajadores (ya dicho en la épica).
 | `BultosDeMenosReparto` («Entregas del reparto con bultos de menos») | Repartidor que lo entregó (`HechosPedidoPerfecto.RepartidorRepartoPropio`, 04/12/26; antes Almacén ALG) y empresa («1») | %, menos es mejor | 3 | Del universo «servidos desde Algete», los que fueron por NUESTRO reparto (`PrimerEnvioRepartoPropio` con valor: algún envío de la agencia 14). Incompleto = `EntregaIncompleta` (#880: DetalleEstado «Entregado (reparto propio): …» o `RepartoBultosPendientes`). Solo cuentan los pedidos en los que la regla PUDO mirar el motivo EntregaIncompletaDelReparto (no está en `NoEvaluados`: hay rastro desde el 19/11/26, por la fecha del primer envío de la 14); los demás salen en el Detalle. Sin ninguno evaluado: Valor, Numerador y Denominador null (no se inventan ceros). Una fila por repartidor (ordenadas por nombre) con la misma cuenta sobre sus pedidos; los pedidos sin repartidor conocido (sin prueba de entrega) solo cuentan para la empresa y su Detalle dice cuántos son. Madura 3 días: lo servido el viernes se entrega el lunes o el martes. (30/11/26; por repartidor, 04/12/26) |
 | `PedidoPerfecto` | Vendedor (`CabPedidoVta.Vendedor`) y empresa | %, más es mejor | 21 (`ReglaPedidoPerfecto.DIAS_PLAZO_SIN_SERVIR`, el plazo más largo de la regla) | Pedidos METIDOS en la semana (universo y regla del corte 1), perfectos SIN contar los informativos (`PerfectoSinContarInformativos`: «no se cobró al contado» y «tiene copia» no son culpa de nadie). Detalle = el motivo de error con más pedidos («Lo que más resta: NoSalioAlDiaSiguiente (2 de 4 pedidos)…»). Un impagado que llega cuando la semana ya no se recalcula (más de 8 semanas cerradas) no la cambia. |
 | `ReenviadoSinCoste` | Preparador | € | 14 (provisional) | SIN FUENTE: el indicador `ErrorDeEnvioReclamado` del corte de almacén se programa en otra rama. La clase está registrada, devuelve vacío, el job no la calcula y el tablero la lista como «todavía no disponible». TODO en la clase: el lector a enchufar. |
+| `CoberturaCartera` («Cobertura de cartera», 16/12/26) | Vendedor (solo) | %, más es mejor | 0 | De las fichas que lleva el vendedor HOY (Clientes empresa 1, Vendedor = V, Estado 0 o 9), las distintas (cliente + contacto) con algún rapport vigente (SeguimientoCliente Estado 0) de ese mismo vendedor en el mes que acaba en D = el último día del periodo (el domingo; en curso, hoy). Numerador = contactadas; Denominador = cartera; Valor = % con un decimal. Sin umbrales al nacer. Solo rehace las 2 últimas semanas cerradas. Ver «Cobertura de cartera» abajo. |
 
 #### Entregas: solo Algete (Carlos 30/11/26)
 «Los pedidos incompletos solo son un problema en el almacén Algete, porque cuestan gastos de transporte. En el resto de almacenes no los mediría.»
@@ -590,8 +591,11 @@ madura se calculan y se enseñan como PROVISIONALES. Sin cambiar el esquema: una
   semanas CERRADAS, las que no están guardadas y SIEMPRE las 8 más recientes (datos tardíos: resoluciones de diferencias, impagados, entregas del
   reparto); y además (30/11/26), de los que maduran, TODAS las provisionales (terminadas y sin cerrar, `SemanaKpi.Provisionales`), siempre. Si por
   retraso de la cola arrancase en horario (L-V 8-20), se reprograma a las 21:00. Un fallo en una semana no para el resto (ELMAH).
+- Semanas que se rehacen por KPI (16/12/26): `IKpiTablero.SemanasRecalcularSiempre` (8, `SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO`, en todos
+  menos `CoberturaCartera`, que tiene 2). LA REGLA `SemanaKpi.SemanasARecalcular(kpi, pedidas)`: un KPI con menos de 8 se queda en las suyas aunque se
+  pidan más (el job o el recalcular a mano); los demás, las pedidas. Las que faltan por guardar se calculan igual (una vez).
 - `POST api/Calidad/Tablero/Recalcular?semanas=12[&ahora=true]` (Dirección/Informática; 1-104): recalcula TODAS las semanas cerradas de las últimas N y
-  las provisionales. Se ENCOLA (202 {JobId, Programado, Semanas, Mensaje}); de L a V de 8 a 20 se programa para las 21:00 salvo `ahora=true` (como el
+  las provisionales, salvo las ya guardadas de un KPI que recalcula menos (la cobertura de cartera: solo sus 2 últimas). Se ENCOLA (202 {JobId, Programado, Semanas, Mensaje}); de L a V de 8 a 20 se programa para las 21:00 salvo `ahora=true` (como el
   entrenamiento de impagados).
 
 #### «Quién soy» (`ResolutorIdentidadTablero`)
@@ -645,6 +649,32 @@ Carlos quiere comparar en el gráfico de evolución de Nesto la línea de cada p
 - Rendimiento: ninguna consulta nueva. `Evolucion` hace UNA lectura de todos los dueños del KPI y el tipo en el rango
   (`LeerSemanas(kpi, tipo, null, …)`) y separa en memoria las filas del dueño (antes leía solo las suyas).
 - Permisos sin cambios (el controlador ya decide de quién se puede ver la evolución). `Mios` y el tablero de Dirección no la llevan.
+
+#### Cobertura de cartera (Carlos 16/12/26)
+Para los jefes de ventas: ver si una zona está sobredimensionada (cuántos clientes distintos de su cartera ha contactado cada vendedor en el
+último mes). Sale en dos sitios con LA MISMA regla y EL MISMO lector: el correo diario de rapports (`api/SeguimientosClientes/Resumen`) y el KPI
+`CoberturaCartera` del tablero. Código: `Infraestructure/Rapports/CoberturaCartera.cs` (`ReglaCoberturaCartera` pura, `LectorCoberturaCarteraSql`
+con `SQL_COBERTURA_CARTERA`) y `Infraestructure/Calidad/Tablero/KpiCoberturaCartera.cs`.
+- Cartera de V = filas de `Clientes` (ficha = cliente + contacto, la clave) con Empresa 1, Vendedor = V y Estado 0 (calle) o 9 (teléfono).
+- Contactadas = de ESA cartera, las fichas con algún `SeguimientoCliente` de la empresa 1, Estado 0 (vigente: el 1, «no contactado», no cuenta),
+  Vendedor = V y Fecha en la ventana. Los rapports a fichas de otro vendedor o de otro estado NO cuentan; dos contactos del mismo cliente son dos fichas.
+- Ventana: un mes natural exacto que acaba en D incluido, [D.AddMonths(-1).AddDays(1), D + 1): D = 15/12 → del 16/11 al 15/12; D = 31/03 → del
+  01/03 (AddMonths(-1) da el 28/02). Sin laborables, viernes ni festivos.
+- Vendedores: todos los que tienen cartera y ficha en `Vendedores` con Estado ≥ 0 (de cualquier estado), MENOS el general (NV). También los de 0
+  contactadas: es justo lo que interesa ver.
+- Texto: «158 de 196 (81 %)», porcentaje entero AwayFromZero; sin cartera, sin dato.
+- UNA consulta agrupada por vendedor, NOLOCK y parámetros (medida «y1» en `MedirConsultas`). Valores reales del 16/11 al 15/12/26 para cordura: MRM
+  125 de 145, JE 158 de 196, DV 0 de 274, PA 71 de 334 (9 en estado 0 + 325 en estado 9), LHY 187 de 780.
+- **La cartera es la de HOY: no hay histórico.** Por eso en el tablero solo se rehacen siempre las 2 últimas semanas cerradas (por los rapports que
+  se meten tarde) y no 8; las que falten por guardar se calculan una vez, y `Recalcular` tampoco pisa las viejas ya guardadas. Una semana calculada
+  más de 2 semanas (14 días) después de su domingo lo dice en el Detalle: «…, con la cartera del dd/MM».
+- Tablero: D = el último día del periodo (el domingo; en curso, hoy): la ventana es el mes que acaba ahí, no la semana. Dueño Vendedor solo (lo ve
+  cada vendedor en `Mios`), sin maduración (hay valor en curso). Nace SIN umbrales (sin nota; el correo semanal lo enseña «sin umbral»).
+- Correo diario de rapports: una columna más, la última, «Cobertura de cartera» (vacía en las filas sin vendedor o sin cartera), una línea bajo la
+  tabla («Cobertura de cartera: clientes suyos distintos con los que ha hablado en el último mes (del 16/11 al 15/12), de los que lleva.») y, en
+  «Sin ningún rapport este día», la suya entre lo que se dice («David (DV): 0 de 274 (0 %)»). Se lee UNA vez por petición aunque salgan varios
+  correos (Lazy en `GetResumenSeguimientosClientes`); si falla, el correo sale igual sin la columna y el fallo va a ELMAH («[Cobertura de cartera]»).
+  A la IA no se le pasa.
 
 #### Cómo se aprueban los umbrales
 1. Lanzar el script. 2. `POST …/Recalcular?semanas=26` (se programa para la noche). 3. `GET …/Umbrales/Propuesta?kpi=X` y mirar la distribución.

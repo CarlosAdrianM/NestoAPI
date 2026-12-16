@@ -203,6 +203,24 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
+        public void Tablero_CoberturaCartera_SinUmbrales_SaleSinNotaYNoRompeNada()
+        {
+            // Cobertura de cartera (16/12/26): nace sin umbrales, solo por vendedor
+            var semanas = SemanasPerdidaAlc();
+            semanas.Add(Fila(KpiCoberturaCartera.CLAVE, TipoDuenoKpi.Vendedor, "JE", LUNES, 80.6m));
+            semanas.Add(Fila(KpiCoberturaCartera.CLAVE, TipoDuenoKpi.Vendedor, "DV", LUNES, 0m));
+
+            CorreoResumenSemanal correo = ReglaCorreoResumenSemanal.Componer(Datos(semanas));
+            string html = PintorCorreoResumenSemanal.Pintar(correo);
+
+            KpiCorreo cobertura = correo.Tablero.Kpis.Single(k => k.Clave == KpiCoberturaCartera.CLAVE);
+            Assert.AreEqual(2, cobertura.Filas.Count);
+            Assert.IsTrue(cobertura.Filas.All(f => f.Nota == "sin umbral"));
+            Assert.AreEqual("80,6 %", cobertura.Filas.Single(f => f.Dueno == "Vendedor JE").Valor);
+            StringAssert.Contains(html, "Cobertura de cartera");
+        }
+
+        [TestMethod]
         public void Tablero_KpiQueMadura_DiceCuandoEstaraYEnsenaLaUltimaCerrada()
         {
             DateTime ultimaCerrada = SemanaKpi.UltimaCerrada(21, HOY); // 02/11/2026 (cerrada el 30/11)

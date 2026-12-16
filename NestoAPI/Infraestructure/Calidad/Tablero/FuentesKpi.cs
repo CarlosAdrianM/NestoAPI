@@ -1,5 +1,6 @@
 using NestoAPI.Infraestructure.Calidad.PedidoPerfecto;
 using NestoAPI.Infraestructure.Informes;
+using NestoAPI.Infraestructure.Rapports;
 using NestoAPI.Models;
 using NestoAPI.Models.Informes;
 using System;
@@ -64,6 +65,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// de códigos de barras (09/12/26).
         /// </summary>
         List<CodigoBarrasAnadidoKpi> CodigosBarrasAnadidos(DateTime desde, DateTime hasta);
+
+        /// <summary>
+        /// La cobertura de cartera de cada vendedor con la ventana de un mes que acaba en <paramref name="dia"/> (16/12/26): EL lector del
+        /// correo de rapports (<see cref="LectorCoberturaCarteraSql"/>). La cartera es la del momento de leer (<see cref="LecturaCoberturaCartera.LeidaEl"/>).
+        /// </summary>
+        LecturaCoberturaCartera CoberturaCartera(DateTime dia);
     }
 
     /// <summary>
@@ -129,12 +136,14 @@ ELSE
         private readonly string cadenaConexion;
         private readonly Func<string, DateTime, DateTime, CalculoPedidoPerfecto> calcularPedidos;
         private readonly string empresa;
+        private readonly Func<ILectorCoberturaCartera> lectorCobertura;
         private readonly ConcurrentDictionary<string, Lazy<object>> memoria = new ConcurrentDictionary<string, Lazy<object>>(StringComparer.Ordinal);
 
         public FuentesKpiSql(string cadenaConexion, Func<string, DateTime, DateTime, CalculoPedidoPerfecto> calcularPedidos = null,
-            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO, Func<ILectorCoberturaCartera> lectorCobertura = null)
         {
             this.cadenaConexion = cadenaConexion;
+            this.lectorCobertura = lectorCobertura ?? (() => new LectorCoberturaCarteraSql(cadenaConexion, AhoraMadrid));
             this.calcularPedidos = calcularPedidos ?? ((e, d, h) => new ServicioPedidoPerfecto(ahora: AhoraMadrid).Calcular(e, d, h));
             this.empresa = empresa;
         }
@@ -250,6 +259,9 @@ ELSE
                     }
                 }
             });
+
+        public LecturaCoberturaCartera CoberturaCartera(DateTime dia) =>
+            Recordar($"cobertura|{dia:yyyyMMdd}", () => lectorCobertura().Leer(empresa, dia.Date));
 
         internal static List<CodigoBarrasAnadidoKpi> LeerCodigosBarras(IDataReader r)
         {

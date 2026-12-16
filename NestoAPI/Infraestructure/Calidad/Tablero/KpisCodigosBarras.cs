@@ -141,6 +141,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string PorQueMadura => null;
         public string AvisoProvisional => null;
         public bool TieneFuente => true;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {
@@ -221,6 +222,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             "y, si estaba mal, se dé de baja o se cambie.";
         public string AvisoProvisional => "Provisional: todavía puede subir si se da de baja o se cambia alguno de estos códigos.";
         public bool TieneFuente => true;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {

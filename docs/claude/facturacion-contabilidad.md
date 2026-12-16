@@ -1341,8 +1341,12 @@ No se hace (y se dice en los avisos): vencimientos puestos a mano (EfectosPedido
 más fuera de la espejo (el procedimiento lo rechazaría). Si no se pueden poner los plazos, sale con los suyos (aviso y ELMAH); si no se
 pueden devolver, aviso «póngaselos a mano» y ELMAH «[Resto al contado]».
 
-**Dudas abiertas para Carlos:** la PRIMERA factura parcial por debajo del mínimo (p. ej. 100 € de un pedido de 1.000 €) y una factura
-intermedia pequeña con mucho pendiente siguen con sus plazos (solo se implementa «el resto», lo que coincide en todas las lecturas);
+**Decidido el 16/12/26 (Carlos):** la PRIMERA factura parcial por debajo del mínimo (p. ej. 100 € de un pedido de 1.000 €) sigue a plazos,
+como está: es lo pactado con el vendedor y alguien ya lo autorizó al meterlo en el sistema. La primera entrega está autorizada; el resto de
+después es un «accidente» y ese es el que va al contado.
+
+**Dudas abiertas para Carlos:** una factura intermedia pequeña con mucho pendiente sigue con sus plazos (solo se implementa «el resto», lo
+que coincide en todas las lecturas);
 el mínimo se compara con el Total con IVA de las líneas; la aceptación sigue valiendo si se cambia de modo y se vuelve a «Por entregas»
 con los mismos plazos. Ficheros: `Infraestructure/Facturas/RestoAlContado/` (ReglaRestoAlContado, RepositorioRestoAlContado,
 ServicioRestoAlContado); tests en `NestoAPI.Tests/Infrastructure/Facturas/RestoAlContadoTests.cs`.

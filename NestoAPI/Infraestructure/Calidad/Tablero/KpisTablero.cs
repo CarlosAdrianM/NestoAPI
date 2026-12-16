@@ -42,6 +42,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string PorQueMadura => null;
         public string AvisoProvisional => null;
         public bool TieneFuente => true;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {
@@ -100,6 +101,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string PorQueMadura => null;
         public string AvisoProvisional => null;
         public bool TieneFuente => true;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {
@@ -233,6 +235,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string PorQueMadura => "Hay que esperar a que se resuelvan las diferencias (comprobación en el origen y, si hay discusión, su plazo de 48 horas).";
         public string AvisoProvisional => "Provisional: todavía puede cambiar cuando se resuelvan las diferencias pendientes.";
         public bool TieneFuente => true;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {
@@ -314,6 +317,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string PorQueMadura => "Se dejan tres días por si la nota de entrega de lo pendiente de lo servido al final de la semana se hace después del albarán.";
         public string AvisoProvisional => "Provisional: todavía puede cambiar si se hace alguna nota de entrega de lo pendiente.";
         public bool TieneFuente => true;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {
@@ -373,6 +377,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string PorQueMadura => "Lo servido el viernes se entrega el lunes o el martes: hay que esperar a que el reparto diga si faltó algún bulto.";
         public string AvisoProvisional => "Provisional: todavía puede cambiar mientras el reparto termina de entregar lo de esta semana.";
         public bool TieneFuente => true;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {
@@ -451,6 +456,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             "para saber si se quedó sin servir.";
         public string AvisoProvisional => "Provisional: todavía puede bajar (pedidos que aún pueden quedarse sin servir, impagados, reclamaciones o rectificativas que lleguen después).";
         public bool TieneFuente => true;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {
@@ -515,6 +521,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string PorQueMadura => "Depende de que el cliente reclame: hay que esperar a que le llegue el pedido y lo revise.";
         public string AvisoProvisional => "Provisional: el cliente todavía puede reclamar.";
         public bool TieneFuente => false;
+        public int SemanasRecalcularSiempre => SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO;
 
         public List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes)
         {

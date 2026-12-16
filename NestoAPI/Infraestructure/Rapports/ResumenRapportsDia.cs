@@ -384,8 +384,14 @@ namespace NestoAPI.Infraestructure.Rapports
         /// La cabecera fija del correo: actividad por vendedor, quién no ha metido nada y los
         /// rapports de clientes de un telefónico. No depende de la IA.
         /// </summary>
+        /// <param name="cobertura">
+        /// Cobertura de cartera (Carlos 16/12/26): con ella, una columna más al final de la tabla, su
+        /// explicación debajo y la de cada vendedor sin rapports entre paréntesis. Null (no se ha
+        /// podido leer): el correo sale como antes.
+        /// </param>
         public static string CabeceraHtml(DateTime fecha, IEnumerable<Rapport> rapports,
-            IDictionary<string, FichaVendedor> fichas, IEnumerable<string> esperados)
+            IDictionary<string, FichaVendedor> fichas, IEnumerable<string> esperados,
+            LecturaCoberturaCartera cobertura = null)
         {
             List<Rapport> lista = (rapports ?? Enumerable.Empty<Rapport>()).ToList();
             const string celda = "border:1px solid #ccc;padding:4px 10px;";
@@ -399,6 +405,10 @@ namespace NestoAPI.Infraestructure.Rapports
             {
                 _ = html.Append($"<th style=\"{celda}\">{titulo}</th>");
             }
+            if (cobertura != null)
+            {
+                _ = html.Append($"<th style=\"{celda}\">Cobertura de cartera</th>");
+            }
             _ = html.Append("</tr>");
             foreach (ActividadVendedor actividad in Actividad(lista))
             {
@@ -408,17 +418,26 @@ namespace NestoAPI.Infraestructure.Rapports
                 {
                     _ = html.Append($"<td style=\"{numero}\">{valor}</td>");
                 }
+                if (cobertura != null)
+                {
+                    // Vacía en las filas sin vendedor (alguien de oficina) o sin cartera
+                    _ = html.Append($"<td style=\"{numero}\">{Html(cobertura.De(actividad.Vendedor)?.Texto)}</td>");
+                }
                 _ = html.Append("</tr>");
             }
             _ = html.Append("</table>");
             _ = html.Append("<p style=\"font-size:12px;color:#666;\">Contactados: se habló con la clienta (las columnas siguientes, " +
                 "salvo «No contactados», cuentan solo estos). No contactados: se llamó y no lo cogió; van aparte, no están dentro de los contactados.</p>");
+            if (cobertura != null)
+            {
+                _ = html.Append($"<p style=\"font-size:12px;color:#666;\">{ReglaCoberturaCartera.Leyenda(fecha)}</p>");
+            }
 
             List<string> sinRapports = SinRapports(esperados, lista);
             if (sinRapports.Any())
             {
                 _ = html.Append("<p><strong>Sin ningún rapport este día:</strong> ");
-                _ = html.Append(Html(string.Join(", ", sinRapports.Select(v => NombreVendedor(v, fichas)))));
+                _ = html.Append(Html(string.Join(", ", sinRapports.Select(v => NombreSinRapports(v, fichas, cobertura)))));
                 _ = html.Append(".</p>");
             }
 
@@ -439,6 +458,14 @@ namespace NestoAPI.Infraestructure.Rapports
 
             _ = html.Append("<hr/></div>");
             return html.ToString();
+        }
+
+        /// <summary>«David (DV): 0 de 274 (0 %)» si tiene cartera; si no (o sin la lectura), «David (DV)» como antes.</summary>
+        public static string NombreSinRapports(string vendedor, IDictionary<string, FichaVendedor> fichas, LecturaCoberturaCartera cobertura)
+        {
+            string nombre = NombreVendedor(vendedor, fichas);
+            string texto = cobertura?.De(vendedor)?.Texto;
+            return texto == null ? nombre : $"{nombre}: {texto}";
         }
 
         /// <summary>

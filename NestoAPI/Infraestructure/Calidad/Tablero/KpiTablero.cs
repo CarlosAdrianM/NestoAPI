@@ -90,12 +90,32 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         string AvisoProvisional { get; }
         /// <summary>False = todavía no hay de dónde leerlo (el tablero lo lista como «todavía no disponible»).</summary>
         bool TieneFuente { get; }
+        /// <summary>
+        /// Cuántas de las semanas cerradas más recientes se recalculan SIEMPRE (por si llegan datos tardíos); las anteriores solo se calculan
+        /// si faltan. Lo normal, <see cref="SemanaKpi.SEMANAS_RECALCULAR_POR_DEFECTO"/>. Un KPI con menos lo hace porque su pasado no se puede
+        /// rehacer (lee algo sin histórico, como la cartera de hoy): tampoco el recalcular a mano pasa de ahí (<see cref="SemanaKpi.SemanasARecalcular"/>).
+        /// </summary>
+        int SemanasRecalcularSiempre { get; }
         /// <summary>Lo calcula para el periodo, para todos sus dueños (lee por <paramref name="fuentes"/>, por lotes y con NOLOCK).</summary>
         List<ValorKpi> Calcular(PeriodoKpi periodo, IFuentesKpi fuentes);
     }
 
     public static class SemanaKpi
     {
+        /// <summary>Las semanas cerradas más recientes que se recalculan siempre, salvo que el KPI diga otra cosa (lo de siempre: 8).</summary>
+        public const int SEMANAS_RECALCULAR_POR_DEFECTO = 8;
+
+        /// <summary>
+        /// Cuántas de las semanas cerradas más recientes de <paramref name="kpi"/> se recalculan cuando se piden <paramref name="pedidas"/> (8 el
+        /// job; N el recalcular a mano). Un KPI que recalcula menos de <see cref="SEMANAS_RECALCULAR_POR_DEFECTO"/> se queda en las suyas aunque se
+        /// pidan más (su pasado ya guardado no se pisa); los demás, las pedidas.
+        /// </summary>
+        public static int SemanasARecalcular(IKpiTablero kpi, int pedidas)
+        {
+            int suyas = kpi?.SemanasRecalcularSiempre ?? SEMANAS_RECALCULAR_POR_DEFECTO;
+            return suyas < SEMANAS_RECALCULAR_POR_DEFECTO ? Math.Max(0, Math.Min(pedidas, suyas)) : pedidas;
+        }
+
         /// <summary>El lunes de la semana de <paramref name="dia"/>.</summary>
         public static DateTime LunesDe(DateTime dia)
         {
@@ -161,7 +181,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             new KpiReenviadoSinCoste(),
             new KpiCodigosBarrasFabricante(),
             new KpiCodigosBarrasInternos(),
-            new KpiCodigosBarrasProblemas()
+            new KpiCodigosBarrasProblemas(),
+            new KpiCoberturaCartera()
         };
 
         public static IKpiTablero Buscar(string clave) =>

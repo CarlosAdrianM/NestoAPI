@@ -61,8 +61,8 @@ namespace NestoAPI.Tests.Controllers
 
             var r = await Controller(null, "Vendedores").GetMios() as OkNegotiatedContentResult<List<KpiMioDTO>>;
 
-            // Desde el 30/11/26 las entregas incompletas son del vendedor del pedido (antes, del almacén).
-            CollectionAssert.AreEquivalent(new[] { "EntregasIncompletas", "PedidoPerfecto" }, r.Content.Select(k => k.Kpi).ToList());
+            // Desde el 30/11/26 las entregas incompletas son del vendedor del pedido (antes, del almacén); desde el 16/12/26, su cobertura de cartera.
+            CollectionAssert.AreEquivalent(new[] { "EntregasIncompletas", "PedidoPerfecto", "CoberturaCartera" }, r.Content.Select(k => k.Kpi).ToList());
             KpiMioDTO pp = r.Content.Single(k => k.Kpi == "PedidoPerfecto");
             Assert.AreEqual("IA", pp.Dueno);
             Assert.AreEqual(90m, pp.UltimaSemana.Valor);
