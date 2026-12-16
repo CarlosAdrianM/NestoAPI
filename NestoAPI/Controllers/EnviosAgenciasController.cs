@@ -52,6 +52,12 @@ namespace NestoAPI.Controllers
         /// comprobarlo): para que Almacén lo revise con GLS. Null si no hay nada que revisar.
         /// </summary>
         public string AvisoGls { get; set; }
+        /// <summary>
+        /// Sugerencia 1701 (corte 2, aditivo): incidentados de la 14 del mismo pedido que este envío ha cerrado como devueltos al quedar
+        /// tramitado (los sustituye y sus bultos están en el almacén), o por qué no. Vacía si no hay ninguno.
+        /// </summary>
+        public List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO> EnviosIncidentadosAnteriores { get; set; }
+            = new List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>();
     }
 
     /// <summary>
@@ -110,6 +116,9 @@ namespace NestoAPI.Controllers
         /// Null si no hay nada que revisar.
         /// </summary>
         public string Aviso { get; set; }
+        /// <summary>Sugerencia 1701 (corte 2, aditivo): ver <see cref="TramitarEnvioResultadoDTO.EnviosIncidentadosAnteriores"/>.</summary>
+        public List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO> EnviosIncidentadosAnteriores { get; set; }
+            = new List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>();
 
         internal static ResultadoTramitarEnvioDTO Error(int numero, int? pedido, string mensaje)
             => new ResultadoTramitarEnvioDTO { Numero = numero, Pedido = pedido, Resultado = ERROR, Mensaje = mensaje };
@@ -1256,6 +1265,24 @@ namespace NestoAPI.Controllers
                 await PickingsEnvio.ApuntarDesdeLineasAsync(id, enviosAgencia.Pedido ?? registrado?.Pedido, enviosAgencia.Usuario);
             }
 
+            // Sugerencia 1701 (corte 2): pasado a tramitado a mano, como al tramitar (después de los pickings: los necesita). Nunca hace fallar el PUT.
+            if (registrado != null && registrado.Estado < Constantes.Agencias.ESTADO_TRAMITADO && enviosAgencia.Estado >= Constantes.Agencias.ESTADO_TRAMITADO
+                && enviosAgencia.Estado != Constantes.Agencias.ESTADO_DEVUELTO && CierreTrasTramitar != null)
+            {
+                try
+                {
+                    List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO> anteriores =
+                        await CierreTrasTramitar(id, UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"));
+                    avisos.AddRange((anteriores ?? new List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>())
+                        .Where(a => !string.IsNullOrWhiteSpace(a?.Mensaje)).Select(a => a.Mensaje));
+                }
+                catch (Exception ex)
+                {
+                    ElmahHelper.Log(new Exception($"{Infraestructure.Agencias.RepartoPropio.ServicioCierreAutomaticoRepartoPropio.PREFIJO} Envío {id} pasado a tramitado: " +
+                        $"no se ha podido mirar si sustituye a un incidentado: {ex.Message}", ex));
+                }
+            }
+
             // NestoAPI#595 (slice 2): sombra de la plaza y el código de barras (solo lectura + log; nunca hace fallar el PUT).
             await SombraPlazaYCodigoBarras(enviosAgencia, registrado != null, registrado?.CodigoBarras);
 
@@ -1429,7 +1456,7 @@ namespace NestoAPI.Controllers
                 {
                     return sinCerrar;
                 }
-                return Ok(AResultado(envio, envio.CodigoBarras.Trim(), envio.Bultos, reimpresion, reimpresion: true));
+                return Ok(ConIncidentadosAnteriores(AResultado(envio, envio.CodigoBarras.Trim(), envio.Bultos, reimpresion, reimpresion: true)));
             }
 
             // NestoAPI#546: no se registra en la agencia un envío con un servicio/horario/retorno que no es suyo.
@@ -1509,7 +1536,7 @@ namespace NestoAPI.Controllers
                 return noCerrado;
             }
 
-            return Ok(AResultado(envio, resultado.Albaran, (short)resultado.Bultos, resultado.Etiqueta, reimpresion: false));
+            return Ok(ConIncidentadosAnteriores(AResultado(envio, resultado.Albaran, (short)resultado.Bultos, resultado.Etiqueta, reimpresion: false)));
         }
 
         /// <summary>
@@ -1566,6 +1593,18 @@ namespace NestoAPI.Controllers
             }
         }
 
+        /// <summary>Sugerencia 1701 (corte 2): lo que dejó <see cref="CerrarRepartoPropioSiToca"/> sobre los incidentados anteriores del pedido.</summary>
+        private List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO> incidentadosAnterioresAlTramitar;
+
+        private TramitarEnvioResultadoDTO ConIncidentadosAnteriores(TramitarEnvioResultadoDTO resultado)
+        {
+            if (resultado != null && incidentadosAnterioresAlTramitar != null)
+            {
+                resultado.EnviosIncidentadosAnteriores = incidentadosAnterioresAlTramitar;
+            }
+            return resultado;
+        }
+
         private async Task<IHttpActionResult> CerrarRepartoPropioSiToca(EnviosAgencia envio)
         {
             if (envio.Agencia != Constantes.Agencias.AGENCIA_REPARTO_PROPIO || envio.Estado != Constantes.Agencias.ESTADO_EN_CURSO)
@@ -1575,7 +1614,8 @@ namespace NestoAPI.Controllers
             try
             {
                 ITramitacionEnviosService servicio = tramitacionEnviosService ?? new TramitacionEnviosService(db);
-                _ = await servicio.TramitarAsync(envio.Numero, UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"));
+                ResultadoTramitacionEnvio cierre = await servicio.TramitarAsync(envio.Numero, UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"));
+                incidentadosAnterioresAlTramitar = cierre?.EnviosIncidentadosAnteriores;
                 return null;
             }
             catch (Exception ex)
@@ -1901,7 +1941,9 @@ namespace NestoAPI.Controllers
                 Asiento = cierre?.Asiento ?? 0,
                 Expedicion = grabacion.Resultado.Expedicion,
                 YaEstabaEnGls = grabacion.Resultado.Reimpresion,
-                Aviso = grabacion.Resultado.AvisoGls
+                Aviso = grabacion.Resultado.AvisoGls,
+                EnviosIncidentadosAnteriores = cierre?.EnviosIncidentadosAnteriores
+                    ?? new List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>()
             };
         }
 
@@ -3112,7 +3154,9 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, new { Message = PermisosDevueltos.MENSAJE_ABONAR, Codigo = (string)null });
             }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
-            return RespuestaCircuito(await ServicioAbonos.AbonoHechoAsync(id, peticion, usuario));
+            ResultadoCircuito<EstadoAbonoEnvioDTO> resultado = await ServicioAbonos.AbonoHechoAsync(id, peticion, usuario);
+            _ = await CerrarTrasAbono(id, usuario, resultado.Tipo == TipoResultadoCircuito.Correcto ? resultado.Contenido : null);
+            return RespuestaCircuito(resultado);
         }
 
         /// <summary>
@@ -3135,7 +3179,9 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, new { Message = PermisosDevueltos.MENSAJE_ABONAR, Codigo = (string)null });
             }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
-            return RespuestaCircuito(await ServicioAbonos.NoProcedeAbonarAsync(id, peticion, usuario));
+            ResultadoCircuito<EstadoAbonoEnvioDTO> resultado = await ServicioAbonos.NoProcedeAbonarAsync(id, peticion, usuario);
+            _ = await CerrarTrasAbono(id, usuario, resultado.Tipo == TipoResultadoCircuito.Correcto ? resultado.Contenido : null);
+            return RespuestaCircuito(resultado);
         }
 
         // ========== Circuito de devoluciones, punto 2: abonar escaneando lo que ha vuelto ==========
@@ -3201,7 +3247,60 @@ namespace NestoAPI.Controllers
             peticion = peticion ?? new AbonarEnvioDTO();
             peticion.Forzar = peticion.Forzar || forzar;
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
-            return RespuestaCircuito(await ServicioAbonoEnvio.AbonarAsync(id, peticion, usuario, PermisosDevueltos.PuedeForzarAbono(User)));
+            ResultadoCircuito<AbonoEnvioResultadoDTO> resultado = await ServicioAbonoEnvio.AbonarAsync(id, peticion, usuario, PermisosDevueltos.PuedeForzarAbono(User));
+            AbonoEnvioResultadoDTO abono = resultado.Tipo == TipoResultadoCircuito.Correcto ? resultado.Contenido : null;
+            if (abono != null && !abono.Ensayo && abono.Estado != null && abono.Abonos.Any(a => a.Exitoso))
+            {
+                Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO cierre = await CerrarTrasAbono(id, usuario, abono.Estado);
+                if (cierre != null)
+                {
+                    abono.CierreRepartoPropio = cierre;
+                    abono.Mensaje = Infraestructure.Agencias.RepartoPropio.ReglaCierreAutomaticoRepartoPropio.AnadirAlMensaje(abono.Mensaje, new[] { cierre });
+                    if (!cierre.Cerrado)
+                    {
+                        abono.Avisos.Add(cierre.Mensaje);
+                    }
+                }
+            }
+            return RespuestaCircuito(resultado);
+        }
+
+        /// <summary>Sugerencia 1701 (corte 2): tras apuntar el abono, si cierra el incidentado de la 14 (inyectable en los tests; null = nada).</summary>
+        internal Func<int, string, Task<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>> CierreTrasAbono { get; set; }
+            = Infraestructure.Agencias.RepartoPropio.ServicioCierreAutomaticoRepartoPropio.TrasAbonoConContextoPropio;
+
+        /// <summary>Sugerencia 1701 (corte 2): tras pasar un envío a tramitado en el PUT (inyectable en los tests; null = nada).</summary>
+        internal Func<int, string, Task<List<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>>> CierreTrasTramitar { get; set; }
+            = Infraestructure.Agencias.RepartoPropio.ServicioCierreAutomaticoRepartoPropio.TrasTramitarConContextoPropio;
+
+        /// <summary>
+        /// Sugerencia 1701 (corte 2): apuntado el abono (o «no procede»), el incidentado de la 14 pasa a devuelto si todos sus bultos están
+        /// en el almacén; si no, el porqué. Va en <see cref="EstadoAbonoEnvioDTO.CierreRepartoPropio"/> y al final de su Mensaje. Nunca
+        /// hace fallar el abono, que ya está hecho.
+        /// </summary>
+        private async Task<Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO> CerrarTrasAbono(int id, string usuario, EstadoAbonoEnvioDTO estado)
+        {
+            if (estado == null || CierreTrasAbono == null)
+            {
+                return null;
+            }
+            Infraestructure.Agencias.RepartoPropio.ResultadoCierreAutomaticoRepartoDTO cierre;
+            try
+            {
+                cierre = await CierreTrasAbono(id, usuario);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"{Infraestructure.Agencias.RepartoPropio.ServicioCierreAutomaticoRepartoPropio.PREFIJO} Envío {id}: " +
+                    $"abono apuntado, pero no se ha podido mirar si lo cierra: {ex.Message}", ex));
+                return null;
+            }
+            if (cierre != null)
+            {
+                estado.CierreRepartoPropio = cierre;
+                estado.Mensaje = Infraestructure.Agencias.RepartoPropio.ReglaCierreAutomaticoRepartoPropio.AnadirAlMensaje(estado.Mensaje, new[] { cierre });
+            }
+            return cierre;
         }
 
         // ========== Circuito de devoluciones, punto 3: cambiar lo decidido mientras la caja no ha llegado ==========

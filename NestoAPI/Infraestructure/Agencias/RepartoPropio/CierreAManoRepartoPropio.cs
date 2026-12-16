@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Entity;
@@ -381,15 +381,18 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
 
     public class DatosCierreAManoRepartoSql : IDatosCierreAManoReparto
     {
-        private readonly NVEntities db;
+        protected readonly NVEntities db;
+        private readonly string operacion;
 
-        public DatosCierreAManoRepartoSql(NVEntities db)
+        /// <param name="operacion">Lo que se hace, para el rastro de «todo o nada» («Dar por cerrado» por defecto; {0} = el envío).</param>
+        public DatosCierreAManoRepartoSql(NVEntities db, string operacion = null)
         {
             this.db = db ?? throw new ArgumentNullException(nameof(db));
+            this.operacion = string.IsNullOrWhiteSpace(operacion) ? "Dar por cerrado el envío {0} del reparto propio" : operacion;
         }
 
         public Task<T> EnBloqueo<T>(int envio, Func<Task<T>> trabajo)
-            => UnidadDeTrabajo.TodoONadaAsync(db, $"Dar por cerrado el envío {envio} del reparto propio", async u =>
+            => UnidadDeTrabajo.TodoONadaAsync(db, string.Format(CultureInfo.InvariantCulture, operacion, envio), async u =>
             {
                 if (!await BloqueoEnvioRepartoPropio.Tomar(db, envio).ConfigureAwait(false))
                 {

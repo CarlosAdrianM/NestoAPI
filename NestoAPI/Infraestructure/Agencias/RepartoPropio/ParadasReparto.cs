@@ -430,6 +430,11 @@ SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo." + TABLA + @" WHERE ParadaId = 
         public Notificaciones.IAvisosAlmacen AvisosAlmacen { get; set; }
         /// <summary>NestoAPI#772: la campana de Nesto cuando un repartidor termina con bultos en la furgoneta. Null: sin aviso.</summary>
         public IAvisosFurgoneta AvisosFurgoneta { get; set; }
+        /// <summary>
+        /// Sugerencia 1701 (corte 2): tras descargar bultos (códigos, usuario), si su envío incidentado de la 14 ya está abonado o
+        /// sustituido, se cierra (por Hangfire: <see cref="ServicioCierreAutomaticoRepartoPropio.EncolarTrasDescarga"/>). Null: nada.
+        /// </summary>
+        public Action<IReadOnlyList<string>, string> TrasDescargar { get; set; }
         /// <summary>NestoAPI#880: los avisos de una entrega incompleta. Null: sin aviso.</summary>
         public IAvisosEntregaIncompleta EntregaIncompleta { get; set; }
         /// <summary>NestoAPI#880 (corte 2): apuntar los bultos que faltan como pendientes. Null: no se apuntan.</summary>
@@ -473,6 +478,7 @@ SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo." + TABLA + @" WHERE ParadaId = 
                 RecogidaReposiciones = new RecogidaReposicionesReparto(db),
                 AvisosAlmacen = avisos as Notificaciones.IAvisosAlmacen,
                 AvisosFurgoneta = new AvisosFurgonetaSinDescargar(),
+                TrasDescargar = ServicioCierreAutomaticoRepartoPropio.EncolarTrasDescarga,
                 EntregaIncompleta = new AvisosEntregaIncompleta(),
                 BultosPendientes = new ServicioBultosPendientesReparto(new RepositorioBultosPendientesSql(), new RepositorioFurgoneta(db)),
                 AvisosSinCargar = new AvisosRepartoSinCargar(),

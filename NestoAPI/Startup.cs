@@ -924,6 +924,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'furgoneta-sin-descargar' configurado (L-V a las 22:00)");
 
+            // Sugerencia 1701 (corte 2): de lunes a viernes a las 9:25 (no en festivo de Algete), UN aviso en la campana de Almacén con los
+            // incidentados del reparto propio que llevan 2 días laborables sin decidir (sin Reenviar/Abonar ni envío nuevo) y con todos sus
+            // bultos en el almacén; cada envío una vez (Modificaciones). Interruptor RepartoPropio.AvisoIncidentadosSinDecidir (sin fila, encendido).
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Agencias.RepartoPropio.AvisoIncidentadosSinDecidirJobsService.JOB_ID,
+                () => Infraestructure.Agencias.RepartoPropio.AvisoIncidentadosSinDecidirJobsService.Ejecutar(),
+                Infraestructure.Agencias.RepartoPropio.AvisoIncidentadosSinDecidirJobsService.CRON, // Cron: de lunes a viernes a las 9:25
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'reparto-incidentados-sin-decidir' configurado (L-V 9:25, solo laborables)");
+
             // NestoAPI#880 (corte 2): de lunes a viernes a las 9:00 (no en festivo de Algete), campana a Almacén con los bultos que
             // faltaron en una entrega incompleta y siguen pendientes. Sin la tabla (Issue880_RepartoBultosPendientes.sql), nada.
             RecurringJob.AddOrUpdate(

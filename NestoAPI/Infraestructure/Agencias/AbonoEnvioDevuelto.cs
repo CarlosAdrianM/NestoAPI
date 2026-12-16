@@ -136,6 +136,8 @@ namespace NestoAPI.Infraestructure.Agencias
         public EstadoAbonoEnvioDTO Estado { get; set; }
         public List<string> Avisos { get; set; } = new List<string>();
         public string Mensaje { get; set; }
+        /// <summary>Sugerencia 1701 (corte 2, aditivo): ver <see cref="EstadoAbonoEnvioDTO.CierreRepartoPropio"/>. Null en ensayo o si no aplica.</summary>
+        public RepartoPropio.ResultadoCierreAutomaticoRepartoDTO CierreRepartoPropio { get; set; }
     }
 
     /// <summary>Una línea del pedido del envío, lo justo para saber qué salió en él y dónde está facturado.</summary>

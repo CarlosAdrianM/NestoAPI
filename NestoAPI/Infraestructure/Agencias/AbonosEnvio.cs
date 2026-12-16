@@ -79,6 +79,11 @@ namespace NestoAPI.Infraestructure.Agencias
         public bool AbonoParcial { get; set; }
         public string MotivoAbono { get; set; }
         public string Mensaje { get; set; }
+        /// <summary>
+        /// Sugerencia 1701 (corte 2, aditivo): en un incidentado de la 14, si el abono lo ha dejado devuelto (todos sus bultos en el almacén)
+        /// o por qué no. Null si no aplica. Su mensaje va también al final de <see cref="Mensaje"/>.
+        /// </summary>
+        public RepartoPropio.ResultadoCierreAutomaticoRepartoDTO CierreRepartoPropio { get; set; }
     }
 
     /// <summary>POST api/EnviosAgencias/{id}/AbonoHecho: se abonó por fuera del circuito.</summary>
