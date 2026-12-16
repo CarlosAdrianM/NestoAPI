@@ -126,7 +126,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         /// etiqueta y el código puede ir el nombre corto de la agencia («Nº de seguimiento GLS 1378206148»).
         /// </summary>
         internal static readonly Regex CodigoConEtiqueta = new Regex(
-            @"(?:n[ºo°]\.?\s*de\s*(?:seguimiento|env[ií]o|expedici[oó]n)|n[uú]mero\s+de\s+(?:seguimiento|env[ií]o|expedici[oó]n)|c[oó]digo\s+de\s+(?:seguimiento|env[ií]o)|seguimiento|tracking(?:\s*(?:number|n[ºo°]|id|code))?|localizador|expedici[oó]n|sendungsnummer|awb)(?:\s+MBE)?\s*(?:n[ºo°]\.?)?\s*[:#]?\s*(?:(?:GLS|UPS|DHL|SEUR|MRW|TNT|DPD|CTT|NACEX|TIPSA)\s+)?([A-Za-z0-9][A-Za-z0-9\-]{5,39})\b",
+            @"(?:n[ºo°]\.?\s*de\s*(?:seguimiento|env[ií]o|expedici[oó]n)|n[uú]mero\s+de\s+(?:seguimiento|env[ií]o|expedici[oó]n)|c[oó]digo\s+de\s+(?:seguimiento|env[ií]o)|seguimiento|tracking(?:\s*(?:number|n[ºo°]|id|code))?|localizador|expedici[oó]n|sendungsnummer|awb(?:\s+number)?)(?:\s+MBE)?\s*(?:n[ºo°]\.?)?\s*[:#]?\s*(?:(?:GLS|UPS|DHL|SEUR|MRW|TNT|DPD|CTT|NACEX|TIPSA)\s+)?([A-Za-z0-9][A-Za-z0-9\-]{5,39})\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         public abstract string Nombre { get; }
@@ -732,7 +732,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public override string[] NombresEnTexto => new[] { "DHL", "DHL Express", "DHL Parcel" };
 
         // NestoAPI#897: los avisos de DHL eCommerce traen «Bultos.....: 8» y «Kilos.......: 123» (puntos de relleno hasta los dos puntos)
-        private static readonly Regex BultosDhl = new Regex(@"(?<![\p{L}])bultos\s*\.*\s*:\s*(\d{1,4})(?![\d.,])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex BultosDhl = new Regex(@"(?<![\p{L}])(?:bultos|pieces)\s*\.*\s*:\s*(\d{1,4})(?![\d.,])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex KilosDhl = new Regex(@"(?<![\p{L}])kilos\s*\.*\s*:\s*(\d{1,6}(?:[.,]\d{1,3})?)(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         /// <summary>
@@ -798,7 +798,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             }
             string asunto = ExtractorEntregaEstimada.Normalizar(correo.Asunto ?? string.Empty);
             string texto = ExtractorEntregaEstimada.Normalizar(correo.Texto ?? string.Empty);
-            EstadoEnvioAgencia? estado = EstadoDe(asunto) ?? EstadoDe(texto);
+            EstadoEnvioAgencia? estado = EstadoDelGrupo(correo.Texto) ?? EstadoDe(asunto) ?? EstadoDe(texto);
             switch (estado)
             {
                 case EstadoEnvioAgencia.Entregado:
@@ -807,11 +807,47 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     return new EntregaAgencia { Estado = EstadoEnvioAgencia.EnReparto, Entrega = new EntregaEstimada { Dia = correo.Recibido.Date } };
             }
             EntregaEstimada entrega = ExtractorEntregaEstimada.Extraer(correo.Texto, correo.Recibido);
+            if (entrega == null && SaleDelExtranjero(correo.Texto))
+            {
+                return new EntregaAgencia
+                {
+                    Estado = estado,
+                    Calculada = true,
+                    Entrega = new EntregaEstimada { Dia = PlazoAgenciaEntrada.DiaDeLlegada(correo.Recibido, LABORABLES_DESDE_EL_EXTRANJERO * 24, true) }
+                };
+            }
             if (estado == EstadoEnvioAgencia.EnCamino)
             {
                 return new EntregaAgencia { Estado = EstadoEnvioAgencia.EnCamino, Entrega = entrega };
             }
             return entrega == null ? null : new EntregaAgencia { Entrega = entrega };
+        }
+
+        // 16/12/26 (caso Faby, DHL 1100332225, de Turín): el aviso de DHL Express internacional va en inglés y con otro formato: «Notification for
+        // shipment event group "Picked up" for 16 Dec 26.», «AWB Number: 1100332225», «Pieces: 3», «Cust. Ref: 1100332225IT20261216094302880».
+        private static readonly Regex GrupoDeEvento = new Regex(@"event\s+group\s+[""'“”«]*\s*([a-z][a-z ]*)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        /// <summary>La referencia que pone DHL: AWB + país de origen + fecha y hora.</summary>
+        private static readonly Regex PaisEnReferencia = new Regex(@"cust\.?\s*ref\.?\s*:\s*\d{8,12}([A-Z]{2})\d{12,}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        /// <summary>
+        /// Laborables desde el aviso hasta que llega lo que DHL recoge en otro país y aún no tiene fecha. Estimación prudente (por carretera desde
+        /// Italia, los pedidos de Faby tardan entre 4 y 8 días naturales desde que se piden); con 24 h saldría el día siguiente, que no puede ser.
+        /// </summary>
+        public const int LABORABLES_DESDE_EL_EXTRANJERO = 4;
+
+        private static EstadoEnvioAgencia? EstadoDelGrupo(string texto)
+        {
+            Match m = GrupoDeEvento.Match(texto ?? string.Empty);
+            string grupo = m.Success ? m.Groups[1].Value.Trim().ToLowerInvariant() : string.Empty;
+            return grupo.StartsWith("delivered") ? EstadoEnvioAgencia.Entregado
+                : grupo.StartsWith("out for delivery") || grupo.StartsWith("with delivery courier") ? EstadoEnvioAgencia.EnReparto
+                : grupo.StartsWith("picked up") ? EstadoEnvioAgencia.EnCamino
+                : (EstadoEnvioAgencia?)null;
+        }
+
+        private static bool SaleDelExtranjero(string texto)
+        {
+            Match m = PaisEnReferencia.Match(texto ?? string.Empty);
+            return m.Success && !string.Equals(m.Groups[1].Value, "ES", StringComparison.OrdinalIgnoreCase);
         }
 
         private static EstadoEnvioAgencia? EstadoDe(string normalizado) =>

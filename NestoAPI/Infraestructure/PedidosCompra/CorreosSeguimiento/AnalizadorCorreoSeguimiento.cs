@@ -350,7 +350,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 analisis.EstadoEnvio = noticia?.Estado;
                 analisis.IntentoFallido = noticia?.Estado == EstadoEnvioAgencia.IntentoFallido ? noticia.IntentoFallido : null;
                 analisis.EntregaEstimada = noticia?.Estado == EstadoEnvioAgencia.Entregado ? null : noticia?.Entrega;
-                analisis.OrigenEntrega = analisis.EntregaEstimada != null ? OrigenEntregaCorreo.AGENCIA : null;
+                analisis.OrigenEntrega = analisis.EntregaEstimada == null ? null
+                    : noticia?.Calculada == true ? OrigenEntregaCorreo.CALCULADA : OrigenEntregaCorreo.AGENCIA;
                 return;
             }
             string texto = formato == null || FormatosAvisoSalida.EsGenerico(formato) ? correo.Texto : (correo.Asunto ?? string.Empty) + "\n" + correo.Texto;

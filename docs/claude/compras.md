@@ -877,3 +877,13 @@ Ariadna y `CrearAlbaranYFactura` no cambian.
 
 **`GET api/PedidosCompra/Albaran/PuedeCrear`** (`[Authorize]`) → `true`/`false` para quien llama: Nesto lo pide al abrir el pedido de compra y
 oculta o deshabilita el botón «Crear albarán» si es false. Tests en `AlbaranPedidoCompraTests` (región «Controlador y permisos»).
+
+## DHL Express internacional y «S.R.L.» (Carlos 16/12/26; caso Faby, correo 82, DHL 1100332225 → 221194)
+- Quedó por asignar aunque FABY LINE, S.R.L. (839) solo tenía un pedido en el aire y el cuerpo decía «FABY LINE»: `NombreSinSociedad` quitaba la
+  forma societaria letra a letra y con «S.R.L.» se paraba en la R («FABY LINE S R»). Ahora junta primero 3 o 4 letras sueltas («S.R.L.», «S.P.A.»,
+  «S.A.R.L.»). Afectaba a todos los proveedores extranjeros con esas siglas con puntos.
+- `AgenciaEntradaDhl` lee el aviso de DHL Express en inglés: «AWB Number:» (código), «Pieces:» (bultos) y el estado de «event group "…"» (Picked up →
+  EnCamino, Out for delivery → EnReparto hoy, Delivered → Entregado; los nombres de los dos últimos son supuestos, solo se ha visto «Picked up»).
+- Sin fecha de DHL y recogido en otro país (el de «Cust. Ref: {AWB}{país}{fecha}»), la llegada son 4 laborables
+  (`LABORABLES_DESDE_EL_EXTRANJERO`), no 24 h. Origen `Calculada` (`OrigenEntregaCorreo`, prioridad 0): cualquier fecha de la agencia o del
+  proveedor le gana, y el reenvío lo dice («calculada por Nesto»).

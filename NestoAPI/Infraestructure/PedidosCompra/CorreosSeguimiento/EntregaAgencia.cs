@@ -38,6 +38,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public EntregaEstimada Entrega { get; set; }
         public EstadoEnvioAgencia? Estado { get; set; }
         /// <summary>
+        /// 16/12/26: la agencia no da fecha; <see cref="Entrega"/> es un cálculo nuestro para lo que sale del extranjero (ni las 24 h nacionales ni
+        /// algo que haya dicho ella): se guarda con origen <see cref="OrigenEntregaCorreo.CALCULADA"/> y cualquier fecha de verdad le gana.
+        /// </summary>
+        public bool Calculada { get; set; }
+        /// <summary>
         /// 30/11/26: con <see cref="EstadoEnvioAgencia.IntentoFallido"/>, el día del intento y el motivo. La clase de la agencia no sabe el
         /// calendario: el nuevo día previsto lo pone el servicio (<see cref="ReglaIntentoEntregaFallido.Completar"/>).
         /// </summary>
@@ -56,11 +61,14 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
         public const string AGENCIA = "Agencia";
         public const string PROVEEDOR = "Proveedor";
         public const string CONSULTA = "Consulta";
+        /// <summary>16/12/26: la ha calculado Nesto (envío que sale del extranjero y la agencia no da fecha): la última en mandar.</summary>
+        public const string CALCULADA = "Calculada";
         public const int LONGITUD = 20;
 
-        /// <summary>2 = la agencia (correo o consulta), 1 = el proveedor o sin apuntar (correos de antes de Issue857f).</summary>
+        /// <summary>2 = la agencia (correo o consulta), 1 = el proveedor o sin apuntar (correos de antes de Issue857f), 0 = calculada por Nesto.</summary>
         public static int Prioridad(string origen) =>
-            string.Equals(origen, AGENCIA, StringComparison.OrdinalIgnoreCase) || string.Equals(origen, CONSULTA, StringComparison.OrdinalIgnoreCase) ? 2 : 1;
+            string.Equals(origen, AGENCIA, StringComparison.OrdinalIgnoreCase) || string.Equals(origen, CONSULTA, StringComparison.OrdinalIgnoreCase) ? 2
+            : string.Equals(origen, CALCULADA, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
 
         public static bool EsDeLaAgencia(string origen) => Prioridad(origen) == 2;
     }

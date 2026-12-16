@@ -315,6 +315,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             // La forma societaria entera, también partida en letras sueltas («S. L. U.», «C.B.», «S.COOP.»)
             while (palabras.Count > 1)
             {
+                // 16/12/26 (FABY LINE, S.R.L.): primero las letras sueltas juntas, de más a menos («S.R.L.», «S.P.A.», «S.A.R.L.»). Letra a letra se
+                // quitaba la L y la «R» cortaba: quedaba «FABY LINE S R», que no casaba con ningún correo.
+                int sueltas = palabras.AsEnumerable().Reverse().TakeWhile(p => p.Length == 1).Count();
+                int juntas = Enumerable.Range(0, Math.Min(Math.Min(sueltas, 4), palabras.Count - 1) + 1).Reverse()
+                    .FirstOrDefault(n => n >= 3 && SufijosSociedad.Contains(string.Concat(palabras.Skip(palabras.Count - n))));
+                if (juntas > 0)
+                {
+                    palabras.RemoveRange(palabras.Count - juntas, juntas);
+                    continue;
+                }
                 string ultima = palabras[palabras.Count - 1];
                 if (SufijosSociedad.Contains(ultima))
                 {

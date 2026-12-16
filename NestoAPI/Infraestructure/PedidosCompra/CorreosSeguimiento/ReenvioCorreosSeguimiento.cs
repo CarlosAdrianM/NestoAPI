@@ -205,7 +205,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             }
             if (fila?.EntregaEstimadaDia != null)
             {
-                datos.Add("Entrega que anuncia" + DeQuien(fila.OrigenEntrega) + ": " + Dia(fila.EntregaEstimadaDia));
+                datos.Add((string.Equals(fila.OrigenEntrega, OrigenEntregaCorreo.CALCULADA, StringComparison.OrdinalIgnoreCase) ? "Entrega prevista" : "Entrega que anuncia") + DeQuien(fila.OrigenEntrega) + ": " + Dia(fila.EntregaEstimadaDia));
             }
             // 30/11/26: el intento fallido, con su día y su motivo («intento de entrega fallido el 27/11/2026 (AUSENCIA)»)
             string estado = ReglaIntentoEntregaFallido.Es(fila)
@@ -275,6 +275,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             if (string.Equals(origen, OrigenEntregaCorreo.CONSULTA, StringComparison.OrdinalIgnoreCase))
             {
                 return " (consultada a la agencia)";
+            }
+            if (string.Equals(origen, OrigenEntregaCorreo.CALCULADA, StringComparison.OrdinalIgnoreCase))
+            {
+                return " (calculada por Nesto: sale del extranjero y la agencia aún no da fecha)";
             }
             return OrigenEntregaCorreo.EsDeLaAgencia(origen) ? " (la agencia)" : " (el proveedor)";
         }
