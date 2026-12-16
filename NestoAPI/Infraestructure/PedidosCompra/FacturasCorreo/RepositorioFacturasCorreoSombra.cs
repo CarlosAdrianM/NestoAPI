@@ -117,13 +117,21 @@ SELECT RTRIM(pc.Empresa) AS Empresa, RTRIM(pc.[NºProveedor]) AS Proveedor, " + 
 FROM dbo.PersonasContactoProveedor pc WITH (NOLOCK)
 WHERE pc.Empresa IN (@empresa, @espejo) AND pc.[CorreoElectrónico] LIKE '%@%' AND ({0})";
 
+        /// <summary>
+        /// 16/12/26: el total de la factura de compra registrada: SUM(Importe) de sus apuntes de factura (TipoApunte 1) en ExtractoProveedor
+        /// (fuente comprobada por Carlos; un abono, en negativo). Null si no hay apunte.
+        /// </summary>
+        internal const string TOTAL_REGISTRADO = @"(SELECT CAST(SUM(e.Importe) AS decimal(19, 4)) FROM dbo.ExtractoProveedor e WITH (NOLOCK)
+         WHERE e.Empresa = f.Empresa AND e.[Número] = f.[NºProveedor] AND e.[NºDocumento] = f.[Número] AND e.TipoApunte = '1')";
+
         /// <summary>{0} = proveedores, {1} = claves del número sin separadores (ReglaFacturaCorreo.ClavesNumero): «F1/260765» casa con «F1-260765».</summary>
         internal static readonly string SQL_REGISTRADOS = @"
-SELECT RTRIM(f.Empresa) AS Empresa, RTRIM(f.[NºProveedor]) AS Proveedor, RTRIM(f.[NºDocumentoProv]) AS NumeroDocumentoProv, RTRIM(f.[Número]) AS Factura, CAST(NULL AS int) AS Pedido
+SELECT RTRIM(f.Empresa) AS Empresa, RTRIM(f.[NºProveedor]) AS Proveedor, RTRIM(f.[NºDocumentoProv]) AS NumeroDocumentoProv, RTRIM(f.[Número]) AS Factura, CAST(NULL AS int) AS Pedido,
+       " + TOTAL_REGISTRADO + @" AS Total
 FROM dbo.CabFacturaCmp f WITH (NOLOCK)
 WHERE f.Empresa IN (@empresa, @espejo) AND f.[NºProveedor] IN ({0}) AND " + string.Format(NUMERO_NORMALIZADO, "f") + @" IN ({1})
 UNION ALL
-SELECT RTRIM(c.Empresa), RTRIM(c.[NºProveedor]), RTRIM(c.[NºDocumentoProv]), CAST(NULL AS varchar(10)), c.[Número]
+SELECT RTRIM(c.Empresa), RTRIM(c.[NºProveedor]), RTRIM(c.[NºDocumentoProv]), CAST(NULL AS varchar(10)), c.[Número], CAST(NULL AS decimal(19, 4))
 FROM dbo.CabPedidoCmp c WITH (NOLOCK)
 WHERE c.Empresa IN (@empresa, @espejo) AND c.[NºProveedor] IN ({0}) AND " + string.Format(NUMERO_NORMALIZADO, "c") + @" IN ({1})";
 

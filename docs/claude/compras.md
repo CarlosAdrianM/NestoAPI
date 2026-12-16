@@ -769,6 +769,52 @@ Resultado con la situación de ese día: Segura Uniuso 26-109788 (registrada 892
 NIF en el PDF; 221178 no cuadra) y PostQuam FVC26-060549 a 0,00. Tests: `FacturasCorreoSombraFacturasRealesTests` (una por factura, texto
 recortado, y las trampas).
 
+### Segunda pasada: 30 días de correos reales (Carlos 16/12/26)
+
+Prueba de Carlos con 30 días: 130 adjuntos, 22 Seguras (todas bien), 14 Probables, 27 Dudosas, 67 NoEsFactura. Reglas generales, todo
+sigue EN SOMBRA (no adjunta ni contabiliza; ningún interruptor cambia). Tests: `FacturasCorreoSombraSegundaPasadaTests`.
+
+- **Registrada con un número fiable = Segura** (aunque no se lea el total ni el NIF): proveedor sin dudas por cualquier vía (NIF, correo,
+  dominio), factura clara, un número leído en el PDF que ya está registrado como factura de compra DE ESE proveedor. Número fiable
+  (`MotivoNumeroNoFiable`): 4 cifras significativas como poco (sin los ceros de delante: «000411» no), ni un año, ni una fecha, ni un código
+  postal (5 cifras seguidas de la población en mayúsculas o tras «C.P.»), ni un teléfono (9 cifras que empiezan por 6-9 o tras «Tel./Fax»),
+  ni nuestro NIF, ni uno de nuestros pedidos (pendiente o citado tras «Pedido/Referencia»). Si no es fiable, sigue el camino de antes y se
+  dice por qué. **El total registrado** se compara con el leído: si no coincide, Probable con los dos importes en el motivo.
+  - De dónde sale (fuente comprobada por Carlos): `SUM(Importe)` de `ExtractoProveedor` con `Empresa`, `[Número]` = proveedor,
+    `[NºDocumento]` = la factura de compra y `TipoApunte = '1'` (`RepositorioFacturasCorreoSombraSql.TOTAL_REGISTRADO`, columna `Total`
+    de `SQL_REGISTRADOS`; null en los pedidos y si no hay apunte). Un abono, en negativo.
+- **Totales mal leídos**: un total de etiqueta que no puede ser el total (menor que la base de la terna o igual al tipo: «Total €46,38»
+  con base 452,38 en Mirplay, «Total:\n21,00» en Dduueett) no gana a una terna que cuadra; tampoco si otra etiqueta «total» da el de la
+  terna. Una etiqueta MAYOR (un recargo, «Total factura 126,20» con base 100 + 21) sigue mandando (`TernaGanaALasEtiquetas`).
+- **Terna en la zona del IVA** (`BuscarTernaZona`, si no está en una línea): en como mucho 12 líneas no vacías, la base, el tipo escrito
+  (21/10/4 con «%» o «,00»; 21 o 10 sueltos, «EUROS21 0» de Fama Fabré), la cuota = base × tipo al céntimo y el total = base + cuota, cada uno
+  en un sitio distinto; y «IVA»/«I.V.A.»/«Impuesto» en la zona o en las 6 líneas de encima. Sin esa palabra, nada (una línea de descuento
+  de 21,00 no es un IVA).
+- **Importes pegados** (`SepararImportesPegados`): «225,64186,48» → «225,64 186,48», «3.230,9721,00» → «3.230,97 21,00»; solo para leer
+  importes (no el número ni la fecha). Un precio de 4 decimales («0,2598») no se parte.
+- **Fecha**: nunca posterior a la fecha del correo (un día de margen; `Leer(texto, asunto, fichero, recibido)`; sin la fecha del correo,
+  como antes). La etiquetada «Fecha»/«Fecha factura» antes que ninguna; nunca la de «Vto.», «Vencimiento» ni «Fecha de entrega/albarán/
+  pedido/pago…» (la etiqueta más cercana por delante, hasta 60 caracteres). Sin etiqueta, la última sin etiqueta de vencimiento en los 120
+  días antes del correo. Formatos «18. noviembre 2026», «18 / Noviembre / 2026», «23 de Noviembre de 2026», «07/12/26», «04-12-2026» y
+  pegada por la izquierda («2810407/12/26»). Lector propio (`FECHA_FACTURA`): el de Meta (`ExtractorFacturaMeta`) no se toca.
+- **Números**: con espacios alrededor del separador («FACTURA  2026 / 289» → «2026/289», «Núm: FAC - 949» → «FAC-949»); nunca un año
+  solo («2026»); del fichero, también un tramo del código («FAC-A-2606297-17030720» → «A/2606297» si está en el PDF; `Tramos`).
+- **Proforma citada** («DOCUMENTO ORIGEN\nProforma 2026/162 de…» en Lashbrow): no hace proforma a una factura (`ProformaComoTitulo`:
+  citada = precedida de «documento origen/origen/referencia/según/s/» y seguida de un número). «FACTURA PROFORMA», «PROFORMA Nº 77» siguen
+  siendo proformas.
+- **XML de la misma factura que el PDF del mismo correo** (Weelko «*_ubl_bis3.xml»): NoEsFactura, tipo Xml, «Es la copia electrónica (XML)
+  de la factura N…» (`MarcarCopiasElectronicas`: el número del PDF dentro del nombre del XML). Un XML solo, o con otro número, sigue Dudosa.
+- **Ruido**: «Aviso de pago» / «Relación de facturas» / «Payments.PDF» = tipo `AvisoPago`; el fichero «Pedido_…», «Pedido de cliente…»,
+  «Ped-…» = Pedido. NoEsFactura.
+- **Abonos**: con el TÍTULO de abono o rectificativa al principio de una línea de la cabecera o en el nombre del fichero («Nota abono
+  venta», «Factura rectificativa», «Nota de crédito», «Abono nº…»), rectificativa con base, IVA y total en negativo (REC26-0037: −7,26 como
+  en contabilidad). Citar un abono («Según abono nº 12») no lo hace abono; lo que ya viene en negativo no se da la vuelta.
+
+Antes y después con la regla pura sobre los 45 textos que hay (38 del mes y los 7 de antes; fuera del repo, fichas y registradas
+simuladas desde el resultado de la prueba de Carlos): de 3 Seguras, 14 Probables, 20 Dudosas y 8 NoEsFactura a 17 Seguras, 18 Probables, 0 Dudosas y 10
+NoEsFactura (avisos de pago y pedidos). Ninguna de las 7 de antes empeora. Las Seguras del mes sin texto guardado (Weelko, Maystar…)
+no se han podido repasar.
+
 
 ## Crear solo el albarán de un pedido de compra que ya existe (Carlos 11/12/26; pedido 221022 de Santiago)
 
