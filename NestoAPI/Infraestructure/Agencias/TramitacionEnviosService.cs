@@ -39,7 +39,15 @@ namespace NestoAPI.Infraestructure.Agencias
         public TramitacionEnviosService(NVEntities db)
             : this(db, new FabricaAgenciasRemotas(db), null)
         {
+            // Sugerencia 1701 (corte 2): solo con la BD de verdad (los tests con dobles no tramitan).
+            TrasTramitar = RepartoPropio.ServicioCierreAutomaticoRepartoPropio.TrasTramitarConContextoPropio;
         }
+
+        /// <summary>
+        /// Sugerencia 1701 (corte 2): tras pasar un envío a Tramitado por primera vez, los incidentados de la 14 del mismo pedido que
+        /// sustituye se cierran (o el aviso de por qué no). Null = nada. Nunca debe lanzar (y si lanza, no deshace la tramitación).
+        /// </summary>
+        internal Func<int, string, Task<List<RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>>> TrasTramitar { get; set; }
 
         /// <summary>
         /// NestoAPI#597: con la fábrica de agencias remotas, ModificarDatosAsync reenvía a la agencia los
@@ -147,21 +155,16 @@ namespace NestoAPI.Infraestructure.Agencias
             // El cambio de estado y la contabilización del reembolso van juntos o no van: si el
             // asiento falla, el envío NO puede quedar tramitado (el cliente lo resolvía con un
             // TransactionScope alrededor de los dos contextos).
+            int asiento;
             using (DbContextTransaction transaccion = _db.Database.BeginTransaction())
             {
                 try
                 {
                     // NestoAPI#739/#742: el momento lo decide la agencia (y el interruptor de #742). El reparto propio (14) no
                     // contabiliza al tramitar: lo hace al entregar, con lo que de verdad ha cobrado el repartidor (su caja).
-                    int asiento = await ReembolsoAlTramitarAsync(envio, estadoAnterior, usuario).ConfigureAwait(false);
+                    asiento = await ReembolsoAlTramitarAsync(envio, estadoAnterior, usuario).ConfigureAwait(false);
                     _ = await _db.SaveChangesAsync().ConfigureAwait(false);
                     transaccion.Commit();
-                    return new ResultadoTramitacionEnvio
-                    {
-                        Numero = envio.Numero,
-                        Asiento = asiento,
-                        Mensaje = $"Envío del pedido {envio.Pedido} tramitado correctamente."
-                    };
                 }
                 catch (Exception)
                 {
@@ -171,6 +174,28 @@ namespace NestoAPI.Infraestructure.Agencias
                     throw;
                 }
             }
+            var resultado = new ResultadoTramitacionEnvio
+            {
+                Numero = envio.Numero,
+                Asiento = asiento,
+                Mensaje = $"Envío del pedido {envio.Pedido} tramitado correctamente."
+            };
+            // Sugerencia 1701 (corte 2): ya confirmada la tramitación, fuera de su transacción; un fallo no la deshace.
+            if (estadoAnterior < Constantes.Agencias.ESTADO_TRAMITADO && TrasTramitar != null)
+            {
+                try
+                {
+                    resultado.EnviosIncidentadosAnteriores = await TrasTramitar(envio.Numero, usuario).ConfigureAwait(false)
+                        ?? new List<RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>();
+                    resultado.Mensaje = RepartoPropio.ReglaCierreAutomaticoRepartoPropio.AnadirAlMensaje(resultado.Mensaje, resultado.EnviosIncidentadosAnteriores);
+                }
+                catch (Exception ex)
+                {
+                    ElmahHelper.Log(new Exception($"{RepartoPropio.ServicioCierreAutomaticoRepartoPropio.PREFIJO} Envío {envio.Numero} tramitado; " +
+                        $"no se ha podido mirar si sustituye a un incidentado: {ex.Message}", ex));
+                }
+            }
+            return resultado;
         }
 
         /// <summary>
@@ -1511,6 +1536,11 @@ namespace NestoAPI.Infraestructure.Agencias
         public int Numero { get; set; }
         public int Asiento { get; set; }
         public string Mensaje { get; set; }
+        /// <summary>
+        /// Sugerencia 1701 (corte 2, aditivo): los incidentados de la 14 del mismo pedido que este envío ha cerrado como devueltos (los
+        /// sustituye y sus bultos están en el almacén) o por qué no. Vacía si no hay ninguno. Sus mensajes van también al final de Mensaje.
+        /// </summary>
+        public List<RepartoPropio.ResultadoCierreAutomaticoRepartoDTO> EnviosIncidentadosAnteriores { get; set; } = new List<RepartoPropio.ResultadoCierreAutomaticoRepartoDTO>();
     }
 
     /// <summary>Nesto#415 (A4.3): qué reembolsos paga la agencia y a qué cliente.</summary>

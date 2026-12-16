@@ -153,6 +153,49 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Nesto (Agencias › Incidentados): «Dar por cerrado» activo también en la 14 con el aviso a la vista; los 409 (`EnvioRepartoPropioBloqueadoException`
   con los códigos nuevos; una API vieja con CIERRE_NO_PERMITIDO se ve igual) tal cual. El botón trabaja con UNA fila (la seleccionada).
 
+### Incidentados que se cierran solos: abono, envío nuevo y aviso a Almacén (sugerencia 1701, corte 2, 16/12/26)
+- Carlos («OK a las tres»): que un incidentado de la 14 no se quede olvidado, con la misma condición que el cierre a mano: TODOS sus bultos
+  RP{envío}-1..Bultos con último movimiento «Descargado» (`ReglaCierreAManoRepartoPropio.Bultos`/`MotivoNoCerrar`), sin ninguno en furgoneta y bajo
+  el MISMO bloqueo `RepartoPropioEnvio:{envío}` que Cargar. Si falta un bulto no se cierra y se dice cuál; un fallo al leer los bultos, el
+  interruptor o la decisión = NO se cierra (ELMAH «[Reparto propio, sugerencia 1701]»). Nada de esto tira el abono, la descarga ni el envío nuevo.
+- Estado que deja: **4 Devuelto** (no el 5 «a mano»), DetalleEstado «Devuelto: sus bultos están de vuelta en el almacén (reparto propio)», filas de
+  EnviosHistoria Estado/DetalleEstado/«Bultos» (cada bulto, quién y cuándo lo descargó, y por qué se cierra) y «HaVuelto» (fila en
+  EnviosAgenciaHaVuelto con Como «Lectura», SQL propio sin BEGIN/ROLLBACK para ir dentro de la transacción). Efectos del 4 en la 14 (revisado):
+  GatingEntregaFacturas solo mira agencias con seguimiento; reembolsos: la 14 solo contabiliza al entregar y `ReembolsosCobradosDelPedido` y
+  `AplazamientoPedidoConPicking` ya excluyen el 4; KPI y pedido perfecto: 3/4/5 son «con incidencia»; retrasados y paradas solo 1/3; seguimiento
+  público «Devuelto»; `CandadoFurgonetaEnvio.EsEstadoTerminal` incluye el 4 (no se puede cargar). Sale en Devueltos 60 días, RESUELTO.
+- Código: `CierreAutomaticoRepartoPropio.cs` (`ReglaCierreAutomaticoRepartoPropio` pura, `IDatosCierreAutomaticoReparto`/
+  `DatosCierreAutomaticoRepartoSql`, `ServicioCierreAutomaticoRepartoPropio`). Interruptor `RepartoPropio.CierreAutomaticoDevueltos` en «(defecto)»:
+  sin fila ENCENDIDO, «0»/«no»/«apagado» lo apaga; si no se puede leer, no se cierra nada.
+- **1. Al abonar**: tras «Abono hecho» (`POST …/{id}/AbonoHecho`), «No procede abonar» y el abono escaneando (`POST …/{id}/Abono`, no en ensayo, con
+  alguno Exitoso), si la decisión es «Abonar» y el abono consta (`ReglaDevueltoResuelto`: el abono parcial también cuenta). Aditivo:
+  `CierreRepartoPropio` (`ResultadoCierreAutomaticoRepartoDTO` {Envio, Cerrado, Estado, Motivo Abono|EnvioNuevo, EnvioNuevo, Codigo, Mensaje, Bultos})
+  en `EstadoAbonoEnvioDTO` y `AbonoEnvioResultadoDTO`, y su texto al final de `Mensaje` (y en Avisos del abono escaneando si no se cierra).
+  Al revés: al descargar bultos (`ServicioRepartoPropio.Descargar`, punto único de Ariadna) se encola por Hangfire `TrasDescargaJob` por cada envío
+  RP descargado: si ya consta el abono (o ya salió un envío que lo sustituye, punto 2) se cierra con el último bulto.
+  NO cierra: copiar o rectificar una factura desde Pedidos (no se enlaza con el envío), ni «Reenviar»/«EntregadoPorLaAgencia».
+- **2. Envío nuevo del mismo pedido sin «Reenviar»**: en el momento en que el nuevo pasa a Tramitado (≥ 1, no 4): `TramitacionEnviosService.TramitarAsync`
+  (el único punto: ConfirmarTramitacion, TramitarTodos y Tramitar de la 14) y el PUT que lo pasa de < 1 a ≥ 1. No antes: un pendiente o en curso se
+  puede borrar o anular y su etiqueta no prueba nada. Para cada incidentado de la 14 anterior (Numero menor) de la misma Empresa y Pedido:
+  `ReglaCierreAutomaticoRepartoPropio.Sustituye`: su «Reenviar» con EnvioNuevo = este → sustituye; otro «Reenviar» o «EntregadoPorLaAgencia» → nada;
+  «Abonar» → aviso «se dará por devuelto al apuntar su abono» (`DECISION_ABONAR`); sin decisión, los pickings de EnviosAgenciaPickings (> 0) deben
+  ser EXACTAMENTE los mismos (son «de más»: el nuevo lleva los de todas las líneas en albarán, así que uno de más = puede ser otra mercancía) →
+  si no, aviso `SUSTITUCION_DUDOSA` y no se cierra. Si sustituye y los bultos están: Devuelto, fila «Reenviar» con EnvioNuevo en
+  EnviosAgenciaReenvios (Devueltos lo da por resuelto y nadie lo reenvía otra vez), HaVuelto y línea «Sustituye» en la historia del NUEVO. Si no
+  se cierra: línea «Nota» en la historia del viejo con el porqué. Aditivo en la respuesta: `EnviosIncidentadosAnteriores` en
+  `ResultadoTramitacionEnvio`, `TramitarEnvioResultadoDTO` y `ResultadoTramitarEnvioDTO`, los mensajes al final de Mensaje y en los avisos del PUT.
+  Decisión mía (no pedida): también vale con un «Reenviar» explícito cuyo envío nuevo se tramita.
+- **3. Aviso a Almacén**: job `reparto-incidentados-sin-decidir` (L-V 9:25, `JobsFestivos.SaltarSiFestivo` de Algete; `IncidentadosSinDecidirReparto.cs`).
+  Candidatos (`ReglaIncidentadosSinDecidir.ParaAvisar`): Estado 3 de la 14, sin fila en EnviosAgenciaReenvios (con un envío posterior
+  del pedido también se avisa y se dice: si lo sustituyera sin dudas ya se habría cerrado), no nota de recogida/cobro, TODOS los bultos en el almacén, y 2 laborables cumplidos (`SumarLaborables`) desde el último cambio
+  de Estado en EnviosHistoria (sin él, FechaModificacion o Fecha). UNA campana a cada miembro del grupo Almacén con todos (15 como mucho en el texto),
+  Tipo `RepartoIncidentadosSinDecidir`, Datos «envios». Una vez por envío: Modificaciones Tabla `RepartoIncidentadoSinDecidir`, Anterior
+  `{envío}|{yyyyMMddHHmm del incidentado}` (si vuelve a incidentarse otro día, se avisa otra vez); sin nadie avisado no se apunta (mañana otra vez).
+  Lecturas con NOLOCK, TOP 500. Interruptor `RepartoPropio.AvisoIncidentadosSinDecidir` (sin fila encendido, «0» lo apaga).
+- Lo que NO cierra (huecos): un reenvío de mercancía ya facturada sin pickings en EnviosAgenciaPickings (dudosa); el envío nuevo de otro pedido.
+  Nesto, NestoApp y Ariadna no pintan aún los campos nuevos
+  (sí el texto, que va en Mensaje/Avisos).
+
 ### Envíos internos entre sedes (sugerencia 1277, Alfredo, 20/11/26)
 - Lo que va de una sede a otra y NO es stock (café, folios, aparatos de demostración o de clientes): ni almacenes, ni ExtractoProducto, ni
   cliente/pedido ficticio. `dbo.RepartoEnviosInternos` (`Scripts/RepartoEnviosInternos.sql`, que además amplía la CHECK de TipoCodigo de

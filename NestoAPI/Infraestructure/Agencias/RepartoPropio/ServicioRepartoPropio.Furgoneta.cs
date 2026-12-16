@@ -311,6 +311,18 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             {
                 Avisar(resultado.Tipo, usuario, RepartoCambiadoDTO.MOTIVO_FURGONETA, origen);
             }
+            // Sugerencia 1701 (corte 2): el envío incidentado ya abonado (o sustituido) se cierra al volver su último bulto. Por Hangfire.
+            if (resultado.Tipo == TipoResultadoReparto.Ok && resultado.Contenido?.Descargados?.Count > 0 && paradas?.TrasDescargar != null)
+            {
+                try
+                {
+                    paradas.TrasDescargar(resultado.Contenido.Descargados, usuario);
+                }
+                catch (Exception ex)
+                {
+                    ElmahHelper.Log(new Exception($"{ServicioCierreAutomaticoRepartoPropio.PREFIJO} Tras descargar {string.Join(", ", resultado.Contenido.Descargados)}: {ex.Message}", ex));
+                }
+            }
             return resultado;
         }
 
