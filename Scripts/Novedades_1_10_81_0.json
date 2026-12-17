@@ -13,6 +13,24 @@
     },
     {
       "Categoria": "Nuevo",
+      "Titulo": "Pedidos de compra: «Crear factura»",
+      "Descripcion": "Desde un pedido que ya tiene albarán se puede registrar la factura del proveedor sin ir a Nesto viejo. Antes de contabilizar enseña la base, el IVA, el IRPF, lo que se debe al proveedor y los vencimientos, y avisa si la factura ya está registrada, si el mes está cerrado o si una cuenta está anulada.",
+      "Perfiles": [
+        "Administración",
+        "Compras"
+      ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedidos de compra: «Nuevo pedido» en blanco",
+      "Descripcion": "Se elige el proveedor y el pedido sale con su forma y sus plazos de pago, para ir añadiendo líneas a mano.",
+      "Perfiles": [
+        "Administración",
+        "Compras"
+      ]
+    },
+    {
+      "Categoria": "Nuevo",
       "Titulo": "Pedir autorización también al modificar un pedido",
       "Descripcion": "Si al cambiar o ampliar un pedido que ya existe no pasa la validación, ahora se puede pedir autorización, como en los pedidos nuevos. Quien autoriza ve qué cambia. Si alguien toca el pedido mientras tanto, se avisa y no se guarda encima.",
       "Perfiles": [
@@ -83,6 +101,15 @@
       "Descripcion": "Ahora suma los clientes que cada vendedor lleva por grupo de producto, no solo los de su ficha.",
       "Perfiles": [
         "Vendedores"
+      ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Pedidos de compra: total como el de la factura e «Insertar línea»",
+      "Descripcion": "El total redondea el IVA por tipo y resta el IRPF, igual que la factura. «Insertar línea» ya no da error si no hay ninguna línea seleccionada: la añade al final.",
+      "Perfiles": [
+        "Administración",
+        "Compras"
       ]
     },
     {
