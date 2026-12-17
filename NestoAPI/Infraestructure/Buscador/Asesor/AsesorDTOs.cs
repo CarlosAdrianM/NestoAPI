@@ -67,6 +67,15 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public string PorQue { get; set; }
     }
 
+    /// <summary>Un producto que nombra la respuesta a una duda.</summary>
+    public class NombradoAsesorDTO
+    {
+        public string Producto { get; set; }
+        public string Nombre { get; set; }
+        /// <summary>Unidades disponibles (null si no se ha podido leer).</summary>
+        public int? Disponible { get; set; }
+    }
+
     public class PasoAsesorDTO
     {
         public string Paso { get; set; }
@@ -94,6 +103,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public decimal Coste { get; set; }
         public string Modelo { get; set; }
         public string VersionesTextos { get; set; }
+        /// <summary>Lo que dijo CLASE (tipo, producto, se_puede).</summary>
+        public JToken Clase { get; set; }
+        /// <summary>Las claves de los avisos y contraindicaciones que se mandaron al modelo.</summary>
+        public List<string> AvisosUsados { get; set; } = new List<string>();
+        /// <summary>Duda: la frase en la que se apoya, lo que dijo el juez y la primera respuesta si el juez la corrigió.</summary>
+        public string Cita { get; set; }
+        public JToken Juez { get; set; }
+        public string Corregida { get; set; }
     }
 
     public class RespuestaPreguntarAsesorDTO
@@ -106,6 +123,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public List<SegunRespuestaAsesorDTO> SegunRespuesta { get; set; } = new List<SegunRespuestaAsesorDTO>();
         public List<OpcionAsesorDTO> Opciones { get; set; } = new List<OpcionAsesorDTO>();
         public string Aviso { get; set; }
+        /// <summary>«recomendar» (opciones) o «duda» (respuesta directa). Aditivo.</summary>
+        public string Tipo { get; set; } = TiposPreguntaAsesor.RECOMENDAR;
+        /// <summary>Duda: la respuesta directa, de usted.</summary>
+        public string Respuesta { get; set; }
+        /// <summary>Duda: «si», «parte» o «no» (si lo sabemos con lo que consta).</summary>
+        public string Sabe { get; set; }
+        /// <summary>Duda: los productos que nombra la respuesta.</summary>
+        public List<NombradoAsesorDTO> Nombrados { get; set; } = new List<NombradoAsesorDTO>();
         public long Milisegundos { get; set; }
         public DetalleAsesorDTO Detalle { get; set; }
     }

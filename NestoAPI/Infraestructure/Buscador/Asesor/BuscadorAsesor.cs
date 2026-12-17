@@ -15,6 +15,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public List<int> Criterios { get; set; } = new List<int>();
         /// <summary>Índices de los criterios de personas usados (como mucho 5).</summary>
         public List<int> CriteriosPersonas { get; set; } = new List<int>();
+        /// <summary>Índices de los avisos y contraindicaciones que se mandan (como mucho 14).</summary>
+        public List<int> Avisos { get; set; } = new List<int>();
         public List<string> Preguntas { get; set; } = new List<string>();
         public string MensajeElegir { get; set; }
     }
@@ -35,6 +37,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const double UMBRAL_PERSONAS = .28;
         public const int PREGUNTAS_CURSOS = 8;
         public const int CRITERIOS_MIRADOS_PARA_PREGUNTAS = 80;
+        public const int AVISOS = 14;
 
         public static ResultadoBusquedaAsesor Buscar(CatalogoAsesor catalogo, string pregunta, JObject entendido, float[] vectorPregunta, float[] vectorBusqueda)
         {
@@ -104,7 +107,13 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 }
             }
 
-            string mensaje = "PREGUNTA: " + q + "\nENTENDIDO: " + TextoPython.Dumps(entendido) + "\n\nCRITERIOS DE NUESTRO EQUIPO:\n"
+            // Los avisos que vienen al caso, por lo que se parecen a la pregunta (v3: van delante de todo lo demás)
+            List<int> avisos = Avisos(catalogo, vectorPregunta, AVISOS);
+
+            string mensaje = "PREGUNTA: " + q + "\nENTENDIDO: " + TextoPython.Dumps(entendido)
+                + "\n\nAVISOS Y CONTRAINDICACIONES:\n"
+                + string.Join("\n", avisos.Select(i => "- " + TextoCriterio(catalogo.Criterios[i].Datos)))
+                + "\n\nCRITERIOS DE NUESTRO EQUIPO:\n"
                 + string.Join("\n", personas.Select(i => "- " + TextoCriterio(catalogo.Criterios[i].Datos)))
                 + "\n\nCRITERIOS DE PROTOCOLOS:\n"
                 + string.Join("\n", criterios.Select(i => "- " + TextoCriterio(catalogo.Criterios[i].Datos)))
@@ -118,6 +127,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 Candidatos = candidatos,
                 Criterios = criterios,
                 CriteriosPersonas = personas,
+                Avisos = avisos,
                 Preguntas = preguntas,
                 MensajeElegir = mensaje
             };
@@ -243,10 +253,39 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             JToken perfil = TextoPython.Get(c, "perfil");
             JToken porque = TextoPython.Get(c, "porque");
             JToken condiciones = TextoPython.Get(c, "condiciones");
-            return Lista(TextoPython.Get(c, "necesidades")) + " (" + Lista(TextoPython.Get(perfil, "piel")) + "; " + Lista(TextoPython.Get(c, "zonas")) + "): "
+            string texto = Lista(TextoPython.Get(c, "necesidades")) + " (" + Lista(TextoPython.Get(perfil, "piel")) + "; " + Lista(TextoPython.Get(c, "zonas")) + "): "
                 + TextoPython.Str(TextoPython.Get(c, "sentido")) + " " + TextoPython.Str(TextoPython.Get(c, "que")) + ". "
                 + (TextoPython.Verdad(porque) ? TextoPython.Str(porque) : string.Empty) + " "
                 + (TextoPython.Verdad(condiciones) ? TextoPython.Str(condiciones) : string.Empty);
+            // v3: con qué marca o referencia, y su aviso de seguridad
+            JToken marca = TextoPython.Get(c, "marca");
+            JToken referencia = TextoPython.Get(c, "referencia");
+            if (TextoPython.Verdad(marca) || TextoPython.Verdad(referencia))
+            {
+                texto += (" [con " + (TextoPython.Verdad(marca) ? TextoPython.Str(marca) : string.Empty) + " "
+                    + (TextoPython.Verdad(referencia) ? TextoPython.Str(referencia) : string.Empty) + "]").Replace("  ", " ");
+            }
+            JToken seguridad = TextoPython.Get(c, "seguridad");
+            if (TextoPython.Verdad(seguridad))
+            {
+                texto += " SEGURIDAD: " + TextoPython.Str(seguridad);
+            }
+            return texto;
+        }
+
+        /// <summary>
+        /// Los avisos y contraindicaciones que vienen al caso: los <paramref name="maximo"/> criterios de aviso más parecidos al vector dado,
+        /// de más a menos.
+        /// </summary>
+        public static List<int> Avisos(CatalogoAsesor catalogo, float[] vector, int maximo)
+        {
+            IReadOnlyList<int> indices = catalogo.IndicesAvisos ?? new List<int>();
+            float[] s = new float[indices.Count];
+            for (int j = 0; j < s.Length; j++)
+            {
+                s[j] = Escalar(catalogo.VectoresCriterios[indices[j]], vector);
+            }
+            return Enumerable.Range(0, s.Length).OrderByDescending(j => s[j]).Take(maximo).Select(j => indices[j]).ToList();
         }
     }
 }

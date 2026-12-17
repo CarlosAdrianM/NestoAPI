@@ -71,7 +71,7 @@ GO
 IF OBJECT_ID('dbo.BuscadorAsesorTextos', 'U') IS NULL
 BEGIN
     CREATE TABLE dbo.BuscadorAsesorTextos (
-        Clave varchar(30) NOT NULL,             -- ENTENDER | ELEGIR | REPASO | SIGUE
+        Clave varchar(30) NOT NULL,             -- ENTENDER | ELEGIR | REPASO | SIGUE | CLASE | DUDA | JUEZ | DUDA_REPASO | MEDICACION
         Version int NOT NULL,
         Texto nvarchar(max) NOT NULL,
         Vigente bit NOT NULL,

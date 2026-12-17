@@ -55,7 +55,34 @@ Embeddings: `text-embedding-3-large`. Clave: `OpenAIKey` de appSettings.
 
 1. Lanzar `Scripts/BuscadorAsesor.sql` como sa.
 2. Publicar la API.
-3. `POST …/Importar` con `Ensayo: true` y luego `false` (textos, criterios y fichas; por partes si hace falta).
+3. `POST …/Importar` con `Ensayo: true` y luego `false` (los nueve textos, criterios y fichas; por partes si hace falta). Sin uno de los
+   nueve textos, 503 `BUSCADOR_ASESOR_SIN_DATOS`.
 4. `POST …/Vectores/Recalcular` con `Ensayo: true` (cuántos) y luego `false`; esperar a que `GET …/Estado` diga 0 pendientes.
 5. Probar con Dirección/Informática (sin fila del interruptor) y revisar `GET …/Mensajes`.
 6. Abrir a empleados con `Buscador.Asesor` = `Empleados` cuando se decida.
+
+## Asesor, corte 2: seguridad, referencias y dudas (versión 3 del prototipo, 17/12/26)
+
+Todo aditivo sobre el corte 1. Paridad: `ParidadBuscadorAsesorTests` contra `paridad_v3` (16 casos de recomendar y de duda, más los
+cortes por medicación y la limpieza); los criterios y los textos, de `importar_v3`.
+
+- **Textos nuevos** (en `BuscadorAsesorTextos`, nada en el repositorio): `CLASE`, `DUDA`, `JUEZ`, `DUDA_REPASO` (con `{0}` donde va lo
+  que se pregunta; la importación lo exige) y `MEDICACION` (la expresión regular del corte, un dato importable; la importación comprueba
+  que compila). `ENTENDER` y `ELEGIR` cambian de versión al importar los nuevos. `TextosAsesor.TODOS` son ahora los nueve.
+- **Cortes por programa, antes de llamar al modelo:** medicación o enfermedad (`MEDICACION`) sobre TODA la charla (lo anterior y el
+  mensaje nuevo) y embarazo sobre el mensaje; después, fuera de tema y embarazo con lo que entendió el modelo, también en las dudas.
+- **Avisos y contraindicaciones en ELEGIR:** los 14 criterios con `seguridad` o sentido «evitar» más parecidos a la pregunta, en un bloque
+  delante de los criterios (`BuscadorAsesor.Avisos`, `CatalogoAsesor.IndicesAvisos`). El texto de cada criterio lleva `[con marca
+  referencia]` y `SEGURIDAD: …` (`TextoCriterio`). Los filtros de lo que no se usa hasta que lo mire Formación se aplican al exportar.
+- **Referencias arregladas** (`ReglaRespuestaAsesor.ArreglarReferencias`): si el modelo pone el nombre (o «referencia nombre») en
+  `ref`, se busca entre los productos del mensaje, en opciones y en «según la respuesta».
+- **Limpieza** (`Limpiar`): ningún «por qué» ni respuesta promete «sin contraindicaciones», «sin riesgos», «apto para embarazadas»… Si no
+  queda ninguna opción ni aviso, `AVISO_NO_ENCONTRADO` (`Final`).
+- **Respuesta directa** (`DudaAsesor`, `ReglaDudaAsesor`): CLASE va en paralelo con ENTENDER (y con SIGUE). Si dice «duda»: vectores de
+  la pregunta y de «producto + pregunta», 8 fichas (primero las nombradas por referencia), 22 criterios y hasta 6 avisos; DUDA; el JUEZ
+  solo si dice que sabe «si» y es un «¿se puede?»; si la frase no lo dice, DUDA otra vez con `DUDA_REPASO` y «sabe» pasa a «parte» (o
+  «no»).
+- **Respuesta aditiva** en `POST …/Preguntar`: `Tipo` («recomendar» | «duda»), `Respuesta`, `Sabe` y `Nombrados` (con Disponible). En el
+  detalle: `Clase`, `AvisosUsados`, `Cita`, `Juez` y `Corregida`. Pasos nuevos: `CLASE`, `DUDA`, `JUEZ`, `DUDA (repaso)`.
+- **Constantes en código** (mensajes al usuario, no instrucciones): `AVISO_MEDICACION`, `AVISO_NO_ENCONTRADO` y la expresión de las
+  promesas de seguridad.

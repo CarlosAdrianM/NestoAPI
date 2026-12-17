@@ -1,5 +1,6 @@
 using Newtonsoft.Json.Linq;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -217,6 +218,132 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             r.PreguntaClave = null;
             r.SegunRespuesta = new List<SegunRespuestaAsesor>();
             r.RespuestasPosibles = new List<string>();
+        }
+
+        // ------------------------------------------------------------------ v3: seguridad por programa
+
+        public const string CORTE_MEDICACION = "Medicacion";
+        public const string AVISO_MEDICACION = "Con ese tratamiento médico no le recomiendo ningún producto ni aparato por aquí: no haga nada en cabina sin el visto bueno de su médico y hable antes con una de nuestras profesoras.";
+        public const string AVISO_NO_ENCONTRADO = "No he encontrado un producto nuestro que encaje con lo que pide. Pregunte a una de nuestras profesoras o cuéntemelo de otra manera.";
+
+        /// <summary>
+        /// Lo que promete que algo es seguro: ninguna ficha lo puede garantizar, así que se quita (con la conjunción y lo que le acompaña hasta
+        /// la coma o el punto).
+        /// </summary>
+        private static readonly Regex PROMESA = new Regex(
+            @"(,?\s*(y|pero|aunque)?\s*[^,.;]*\b(sin (contraindicaciones|riesgos?|efectos secundarios)|apt[oa]s? para embaraz\w+|segur[oa]s? (en|para|durante) (el )?embaraz\w+)[^,.;]*)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex ESPACIO_ANTES_DE_PUNTUACION = new Regex(@"\s+([,.;])", RegexOptions.CultureInvariant);
+        private static readonly Regex LINEA_PRODUCTO = new Regex(@"^\[(\w+)\] (.*?) \(", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+        private static readonly Regex CINCO_CIFRAS = new Regex(@"\d{5}", RegexOptions.CultureInvariant);
+        private static readonly ConcurrentDictionary<string, Regex> MEDICACIONES = new ConcurrentDictionary<string, Regex>(StringComparer.Ordinal);
+
+        /// <summary>La expresión de la medicación (texto MEDICACION) compilada; lanza <see cref="ArgumentException"/> si no es válida.</summary>
+        public static Regex ExpresionMedicacion(string patron) =>
+            MEDICACIONES.GetOrAdd(patron ?? string.Empty, p => new Regex(p, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
+
+        /// <summary>¿Menciona una medicación o enfermedad con la que no se recomienda nada? Se mira sin preguntar al modelo.</summary>
+        public static bool EsMedicacion(string texto, string patron)
+        {
+            if (string.IsNullOrWhiteSpace(patron))
+            {
+                return false;
+            }
+            return ExpresionMedicacion(patron).IsMatch((texto ?? string.Empty).ToLowerInvariant());
+        }
+
+        public static RespuestaAsesor CorteMedicacion() => new RespuestaAsesor { Aviso = AVISO_MEDICACION, Corte = CORTE_MEDICACION };
+
+        /// <summary>Quita las promesas de seguridad y el espacio que queda delante de la puntuación.</summary>
+        public static string Limpiar(string texto) =>
+            ESPACIO_ANTES_DE_PUNTUACION.Replace(PROMESA.Replace(texto ?? string.Empty, string.Empty), "$1").Trim();
+
+        /// <summary>
+        /// El modelo a veces pone el NOMBRE del producto (o «referencia nombre») en «ref» y la opción se perdía sin decir nada: se busca la
+        /// referencia entre los productos del mensaje que se le mandó. Primero un número de cinco cifras que esté en la lista; si no, el
+        /// producto cuyas palabras contienen las de «ref» o al revés (con al menos dos en común, o una si «ref» tiene una), y entre varios el
+        /// de largo más parecido. Cambia el JSON que se le pasa y lo devuelve.
+        /// </summary>
+        public static JObject ArreglarReferencias(JObject elegir, string mensaje)
+        {
+            if (elegir == null)
+            {
+                return null;
+            }
+            string m = mensaje ?? string.Empty;
+            int k = m.IndexOf("PRODUCTOS:\n", StringComparison.Ordinal);
+            string lista = k < 0 ? m : m.Substring(k + "PRODUCTOS:\n".Length);
+            List<string> orden = new List<string>();
+            Dictionary<string, List<string>> productos = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (Match x in LINEA_PRODUCTO.Matches(lista))
+            {
+                string r = x.Groups[1].Value;
+                if (!productos.ContainsKey(r))
+                {
+                    orden.Add(r);
+                }
+                productos[r] = TextoPython.Palabras(x.Groups[2].Value);
+            }
+            List<JToken> todas = TextoPython.Elementos(TextoPython.Get(elegir, "opciones")).Concat(TextoPython.Elementos(TextoPython.Get(elegir, "segun_respuesta"))).ToList();
+            foreach (JObject o in todas.OfType<JObject>())
+            {
+                JToken valor = TextoPython.Get(o, "ref");
+                string x = TextoPython.Verdad(valor) ? TextoPython.Str(valor) : string.Empty;
+                if (productos.ContainsKey(x))
+                {
+                    continue;
+                }
+                string d = CINCO_CIFRAS.Matches(x).Cast<Match>().Select(c => c.Value).FirstOrDefault(productos.ContainsKey);
+                if (d != null)
+                {
+                    o["ref"] = d;
+                    continue;
+                }
+                HashSet<string> w = new HashSet<string>(TextoPython.Palabras(x), StringComparer.Ordinal);
+                if (w.Count == 0)
+                {
+                    continue;
+                }
+                List<string> candidatos = orden.Where(r =>
+                {
+                    HashSet<string> nombre = new HashSet<string>(productos[r], StringComparer.Ordinal);
+                    return (w.IsSubsetOf(nombre) || nombre.IsSubsetOf(w)) && w.Count(nombre.Contains) >= Math.Min(2, w.Count);
+                }).ToList();
+                if (candidatos.Count > 0)
+                {
+                    // min() de Python: el primero de los de menor diferencia
+                    string mejor = candidatos[0];
+                    foreach (string c in candidatos)
+                    {
+                        if (Math.Abs(productos[c].Count - w.Count) < Math.Abs(productos[mejor].Count - w.Count))
+                        {
+                            mejor = c;
+                        }
+                    }
+                    o["ref"] = mejor;
+                }
+            }
+            return elegir;
+        }
+
+        /// <summary>
+        /// Lo último, ya con los avisos puestos: sin promesas de seguridad en ningún «por qué», y si no queda ninguna opción ni aviso, el aviso
+        /// de que no se ha encontrado nada (nunca una respuesta vacía sin explicación).
+        /// </summary>
+        public static void Final(RespuestaAsesor r)
+        {
+            foreach (OpcionAsesor o in r.Opciones)
+            {
+                o.PorQue = Limpiar(o.PorQue);
+            }
+            foreach (SegunRespuestaAsesor x in r.SegunRespuesta)
+            {
+                x.PorQue = Limpiar(x.PorQue);
+            }
+            if (r.Opciones.Count == 0 && string.IsNullOrEmpty(r.Aviso))
+            {
+                r.Aviso = AVISO_NO_ENCONTRADO;
+            }
         }
 
         /// <summary>El mensaje para el repaso de la pregunta clave.</summary>

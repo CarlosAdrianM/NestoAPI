@@ -1150,6 +1150,7 @@
     <Compile Include="Infraestructure\RefreshToken.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\AsesorDTOs.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\BuscadorAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\DudaAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\ClienteIaAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\ImportacionAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\ModeloAsesor.cs" />

@@ -12,8 +12,20 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const string ELEGIR = "ELEGIR";
         public const string REPASO = "REPASO";
         public const string SIGUE = "SIGUE";
+        /// <summary>Si la persona pide que le recomienden algo o tiene una duda (cómo se usa, si es compatible, si es normal…).</summary>
+        public const string CLASE = "CLASE";
+        /// <summary>La respuesta directa a una duda.</summary>
+        public const string DUDA = "DUDA";
+        /// <summary>Comprueba que la frase en la que se apoya un «sí» dice de verdad lo que se pregunta.</summary>
+        public const string JUEZ = "JUEZ";
+        /// <summary>Lo que se añade a la duda cuando el juez dice que no consta; «{0}» es lo que se pregunta.</summary>
+        public const string DUDA_REPASO = "DUDA_REPASO";
+        /// <summary>La expresión regular de la medicación o enfermedad con la que se corta sin preguntar al modelo (un dato, no una instrucción).</summary>
+        public const string MEDICACION = "MEDICACION";
 
-        public static readonly IReadOnlyList<string> TODOS = new[] { ENTENDER, ELEGIR, REPASO, SIGUE };
+        public const string MARCADOR_DUDA_REPASO = "{0}";
+
+        public static readonly IReadOnlyList<string> TODOS = new[] { ENTENDER, ELEGIR, REPASO, SIGUE, CLASE, DUDA, JUEZ, DUDA_REPASO, MEDICACION };
     }
 
     /// <summary>Un producto del catálogo del asesor: la ficha importada y lo que se lee EN VIVO de la tabla de productos.</summary>
@@ -47,6 +59,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         /// <summary><c>c.get('quien')</c>: los criterios de personas de nuestro equipo.</summary>
         public bool EsDePersona => TextoPython.Verdad(TextoPython.Get(Datos, "quien"));
         public string Pregunta => TextoPython.Verdad(TextoPython.Get(Datos, "pregunta")) ? TextoPython.Str(TextoPython.Get(Datos, "pregunta")) : null;
+        /// <summary>Un aviso o contraindicación: tiene «seguridad» o su sentido es «evitar».</summary>
+        public bool EsAviso => TextoPython.Verdad(TextoPython.Get(Datos, "seguridad")) || TextoPython.Cadena(TextoPython.Get(Datos, "sentido")) == "evitar";
 
         /// <summary>
         /// La normalización que hace el prototipo al cargar: zonas (o zona, o una sola cadena) como lista, perfil y su piel, y las necesidades
@@ -142,6 +156,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public IReadOnlyList<float[]> VectoresCriterios { get; private set; }
         public IReadOnlyDictionary<string, TextoVigenteAsesor> Textos { get; private set; }
         public LexicoAsesor Lexico { get; private set; }
+        /// <summary>Los índices de los criterios que son avisos o contraindicaciones (<see cref="CriterioAsesor.EsAviso"/>), en su orden.</summary>
+        public IReadOnlyList<int> IndicesAvisos { get; private set; }
         public int Dimension { get; private set; }
         /// <summary>Productos y criterios activos que se han quedado fuera por no tener vector.</summary>
         public int ProductosSinVector { get; private set; }
@@ -208,6 +224,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 VectoresCriterios = vc,
                 Textos = new Dictionary<string, TextoVigenteAsesor>(datos?.Textos ?? new Dictionary<string, TextoVigenteAsesor>(), StringComparer.OrdinalIgnoreCase),
                 Lexico = new LexicoAsesor(productos),
+                IndicesAvisos = Enumerable.Range(0, criterios.Count).Where(i => criterios[i].EsAviso).ToList(),
                 Dimension = dimension,
                 ProductosSinVector = productosSinVector,
                 CriteriosSinVector = criteriosSinVector,

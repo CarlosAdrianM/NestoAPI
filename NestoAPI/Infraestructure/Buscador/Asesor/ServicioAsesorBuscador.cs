@@ -10,9 +10,11 @@ using System.Threading.Tasks;
 namespace NestoAPI.Infraestructure.Buscador.Asesor
 {
     /// <summary>
-    /// La orquestación del asesor: SIGUE (solo si hay charla), ENTENDER, vectores de la pregunta, buscar, ELEGIR y REPASO (solo si hay
-    /// pregunta clave). SIGUE y ENTENDER del texto continuado van a la vez; si resulta que es una pregunta nueva, se rehace ENTENDER. Si
-    /// OpenAI falla o devuelve algo que no es JSON: <see cref="AsesorIaException"/> (503), nunca una respuesta inventada.
+    /// La orquestación del asesor. Antes de gastar nada, los cortes por programa: medicación o enfermedad (en toda la charla) y embarazo.
+    /// Después SIGUE (solo si hay charla), ENTENDER y CLASE a la vez (si resulta que es una pregunta nueva, se rehacen). Si CLASE dice
+    /// «duda»: vectores, DUDA y, si dice que sabe «si» de algo que pregunta si se puede, el JUEZ (y la DUDA otra vez si la frase no lo
+    /// dice). Si no: vectores, buscar, ELEGIR (con las referencias arregladas) y REPASO (solo si hay pregunta clave). Si OpenAI falla o
+    /// devuelve algo que no es JSON: <see cref="AsesorIaException"/> (503), nunca una respuesta inventada.
     /// </summary>
     public class ServicioAsesorBuscador
     {
@@ -167,11 +169,24 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             bool esContinuacion = false;
             string entera = q;
             JObject entendido = null;
+            JObject clase = null;
+            string tipo = TiposPreguntaAsesor.RECOMENDAR;
             RespuestaAsesor respuesta = null;
+            RespuestaDudaAsesor duda = null;
             ResultadoBusquedaAsesor busqueda = null;
+            ResultadoDudaAsesor preparada = null;
             List<ProductoAsesor> candidatos = new List<ProductoAsesor>();
+            string medicacion = Texto(cat, TextosAsesor.MEDICACION);
+            string continuada = h.Count > 0 ? string.Join("\n", h.Concat(new[] { ReglaRespuestaAsesor.MARCA_PERSONA + q })) : q;
 
-            if (ReglaRespuestaAsesor.EsEmbarazo(q))
+            if (EsMedicacion(continuada, medicacion))
+            {
+                // Por programa y sin preguntar al modelo, mirando toda la charla: medicación o enfermedad
+                respuesta = ReglaRespuestaAsesor.CorteMedicacion();
+                esContinuacion = h.Count > 0;
+                entera = continuada;
+            }
+            else if (ReglaRespuestaAsesor.EsEmbarazo(q))
             {
                 // Por programa, sin preguntar al modelo
                 respuesta = ReglaRespuestaAsesor.CorteEmbarazo();
@@ -180,42 +195,69 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             else
             {
                 string entender = Texto(cat, TextosAsesor.ENTENDER);
+                string textoClase = Texto(cat, TextosAsesor.CLASE);
                 if (h.Count > 0)
                 {
-                    string continuada = string.Join("\n", h.Concat(new[] { ReglaRespuestaAsesor.MARCA_PERSONA + q }));
+                    // SIGUE, ENTENDER y CLASE a la vez: la clasificación no suma tiempo
                     Task<JObject> sigue = ChatJson("SIGUE", modelo, Texto(cat, TextosAsesor.SIGUE), string.Join("\n", h) + "\nÚLTIMO MENSAJE: " + q, TOKENS_SIGUE, pasos);
                     Task<JObject> entenderContinuada = ChatJson("ENTENDER", modelo, entender, continuada, TOKENS_ENTENDER, pasos);
-                    await Task.WhenAll(sigue, entenderContinuada).ConfigureAwait(false);
+                    Task<JObject> claseContinuada = ChatJson("CLASE", modelo, textoClase, continuada, ReglaDudaAsesor.TOKENS_CLASE, pasos);
+                    await Task.WhenAll(sigue, entenderContinuada, claseContinuada).ConfigureAwait(false);
                     JToken valor = TextoPython.Get(sigue.Result, "sigue");
                     if (valor != null && valor.Type == JTokenType.Boolean && !valor.Value<bool>())
                     {
-                        entendido = await ChatJson("ENTENDER (pregunta nueva)", modelo, entender, q, TOKENS_ENTENDER, pasos).ConfigureAwait(false);
+                        Task<JObject> entenderNueva = ChatJson("ENTENDER (pregunta nueva)", modelo, entender, q, TOKENS_ENTENDER, pasos);
+                        Task<JObject> claseNueva = ChatJson("CLASE (pregunta nueva)", modelo, textoClase, q, ReglaDudaAsesor.TOKENS_CLASE, pasos);
+                        await Task.WhenAll(entenderNueva, claseNueva).ConfigureAwait(false);
+                        entendido = entenderNueva.Result;
+                        clase = claseNueva.Result;
                     }
                     else
                     {
                         esContinuacion = true;
                         entera = continuada;
                         entendido = entenderContinuada.Result;
+                        clase = claseContinuada.Result;
                     }
                 }
                 else
                 {
-                    entendido = await ChatJson("ENTENDER", modelo, entender, q, TOKENS_ENTENDER, pasos).ConfigureAwait(false);
+                    Task<JObject> entenderNueva = ChatJson("ENTENDER", modelo, entender, q, TOKENS_ENTENDER, pasos);
+                    Task<JObject> claseNueva = ChatJson("CLASE", modelo, textoClase, q, ReglaDudaAsesor.TOKENS_CLASE, pasos);
+                    await Task.WhenAll(entenderNueva, claseNueva).ConfigureAwait(false);
+                    entendido = entenderNueva.Result;
+                    clase = claseNueva.Result;
                 }
+                tipo = TiposPreguntaAsesor.De(clase);
 
                 respuesta = ReglaRespuestaAsesor.Corte(entendido, entera);
-                if (respuesta == null)
+                if (respuesta == null && tipo == TiposPreguntaAsesor.DUDA)
                 {
-                    RespuestaEmbeddingsIa e = await ia.EmbeddingsAsync(PreciosIaAsesor.MODELO_EMBEDDINGS,
-                        new[] { entera, BuscadorAsesor.Busqueda(entendido, entera) }).ConfigureAwait(false);
-                    pasos.Add(new Paso { Nombre = "VECTORES", Embeddings = e });
-                    if (e?.Vectores == null || e.Vectores.Count != 2 || e.Vectores.Any(v => v == null || v.Length != cat.Dimension))
+                    float[][] v = await Vectores(cat, DudaAsesor.TextosVectores(entera, clase), pasos).ConfigureAwait(false);
+                    preparada = DudaAsesor.Preparar(cat, entera, clase, v[0], v[1]);
+                    string textoDuda = Texto(cat, TextosAsesor.DUDA);
+                    JObject primera = await ChatJson("DUDA", modelo, textoDuda, preparada.Mensaje, ReglaDudaAsesor.TOKENS_DUDA, pasos).ConfigureAwait(false);
+                    JObject juez = null;
+                    JObject corregida = null;
+                    if (ReglaDudaAsesor.HayQueJuzgar(primera, clase))
                     {
-                        throw new AsesorIaException("Los vectores de la pregunta no tienen la forma esperada.");
+                        juez = await ChatJson("JUEZ", modelo, Texto(cat, TextosAsesor.JUEZ), ReglaDudaAsesor.MensajeJuez(entera, primera), ReglaDudaAsesor.TOKENS_JUEZ, pasos).ConfigureAwait(false);
+                        if (ReglaDudaAsesor.HayQueCorregir(juez))
+                        {
+                            corregida = await ChatJson("DUDA (repaso)", modelo, textoDuda,
+                                ReglaDudaAsesor.MensajeRepaso(preparada.Mensaje, Texto(cat, TextosAsesor.DUDA_REPASO), juez), ReglaDudaAsesor.TOKENS_DUDA, pasos).ConfigureAwait(false);
+                        }
                     }
-                    busqueda = BuscadorAsesor.Buscar(cat, entera, entendido, e.Vectores[0], e.Vectores[1]);
+                    duda = ReglaDudaAsesor.Procesar(primera, juez, corregida, cat, preparada);
+                    respuesta = new RespuestaAsesor();
+                }
+                else if (respuesta == null)
+                {
+                    float[][] v = await Vectores(cat, new[] { entera, BuscadorAsesor.Busqueda(entendido, entera) }, pasos).ConfigureAwait(false);
+                    busqueda = BuscadorAsesor.Buscar(cat, entera, entendido, v[0], v[1]);
                     candidatos = busqueda.Candidatos.Select(i => cat.Productos[i]).ToList();
                     JObject elegir = await ChatJson("ELEGIR", modelo, Texto(cat, TextosAsesor.ELEGIR), busqueda.MensajeElegir, TOKENS_ELEGIR, pasos).ConfigureAwait(false);
+                    ReglaRespuestaAsesor.ArreglarReferencias(elegir, busqueda.MensajeElegir);
                     respuesta = ReglaRespuestaAsesor.Procesar(elegir, candidatos, entera);
                     if (respuesta.PreguntaClave != null)
                     {
@@ -224,19 +266,31 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                         ReglaRespuestaAsesor.AplicarRepaso(respuesta, repaso);
                     }
                     ReglaRespuestaAsesor.Avisos(respuesta, entendido, candidatos);
+                    ReglaRespuestaAsesor.Final(respuesta);
                 }
             }
+            if (duda == null)
+            {
+                tipo = TiposPreguntaAsesor.RECOMENDAR;
+            }
 
-            Dictionary<string, int?> disponible = LeerDisponibles(respuesta.Opciones.Select(o => o.Producto).ToList());
+            List<string> nombrados = duda?.Nombrados.Select(n => n.Producto).ToList() ?? new List<string>();
+            Dictionary<string, int?> disponible = LeerDisponibles(respuesta.Opciones.Select(o => o.Producto).Concat(nombrados).Distinct().ToList());
             List<PasoAsesorDTO> pasosDTO = pasos.Select(p => p.DTO()).ToList();
             DetalleAsesorDTO detalle = new DetalleAsesorDTO
             {
                 Entendido = entendido,
+                Clase = clase,
                 Candidatos = candidatos.Select(p => new CandidatoAsesorDTO { Producto = p.Producto, Nombre = p.Nombre }).ToList(),
-                CriteriosUsados = busqueda == null ? new List<string>()
-                    : busqueda.CriteriosPersonas.Concat(busqueda.Criterios).Select(i => cat.Criterios[i].Clave).ToList(),
+                CriteriosUsados = busqueda != null
+                    ? busqueda.CriteriosPersonas.Concat(busqueda.Criterios).Select(i => cat.Criterios[i].Clave).ToList()
+                    : duda != null ? duda.Criterios.Select(i => cat.Criterios[i].Clave).ToList() : new List<string>(),
+                AvisosUsados = (busqueda?.Avisos ?? preparada?.Avisos ?? new List<int>()).Select(i => cat.Criterios[i].Clave).ToList(),
                 PreguntaDescartada = respuesta.PreguntaDescartada,
                 Corte = respuesta.Corte,
+                Cita = duda?.Cita,
+                Juez = duda?.Juez,
+                Corregida = duda?.Corregida,
                 Pasos = pasosDTO,
                 Coste = pasosDTO.Sum(p => p.Coste),
                 Modelo = modelo,
@@ -256,7 +310,16 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     PorQue = o.PorQue,
                     Disponible = disponible.TryGetValue(o.Producto, out int? d) ? d : null
                 }).ToList(),
-                Aviso = respuesta.Aviso
+                Aviso = respuesta.Aviso,
+                Tipo = tipo,
+                Respuesta = duda?.Respuesta,
+                Sabe = duda?.Sabe,
+                Nombrados = (duda?.Nombrados ?? new List<NombradoAsesor>()).Select(n => new NombradoAsesorDTO
+                {
+                    Producto = n.Producto,
+                    Nombre = n.Nombre,
+                    Disponible = disponible.TryGetValue(n.Producto, out int? d) ? d : null
+                }).ToList()
             };
             dto.Milisegundos = reloj.ElapsedMilliseconds;
 
@@ -270,8 +333,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     EsContinuacion = esContinuacion,
                     PreguntaClave = dto.PreguntaClave,
                     Entendido = entendido?.ToString(Formatting.None),
-                    Respuesta = JsonConvert.SerializeObject(new { dto.PreguntaClave, dto.SegunRespuesta, dto.Opciones, dto.Aviso }),
-                    Detalle = JsonConvert.SerializeObject(new { detalle.Candidatos, detalle.CriteriosUsados, detalle.PreguntaDescartada, detalle.Corte }),
+                    Respuesta = JsonConvert.SerializeObject(new { dto.PreguntaClave, dto.SegunRespuesta, dto.Opciones, dto.Aviso, dto.Tipo, dto.Respuesta, dto.Sabe, dto.Nombrados }),
+                    Detalle = JsonConvert.SerializeObject(new { detalle.Candidatos, detalle.CriteriosUsados, detalle.AvisosUsados, detalle.PreguntaDescartada, detalle.Corte, detalle.Clase, detalle.Cita, detalle.Juez, detalle.Corregida }),
                     VersionesTextos = cat.Versiones,
                     Modelo = modelo,
                     TokensEntrada = pasosDTO.Sum(p => p.TokensEntrada),
@@ -291,6 +354,33 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 dto.Detalle = detalle;
             }
             return dto;
+        }
+
+        private static bool EsMedicacion(string texto, string patron)
+        {
+            try
+            {
+                return ReglaRespuestaAsesor.EsMedicacion(texto, patron);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new AsesorSinDatosException("El texto MEDICACION del asesor no es una expresión válida: vuelva a importarlo.", ex);
+            }
+        }
+
+        /// <summary>Los vectores de los textos de la pregunta (una llamada), comprobando su forma.</summary>
+        private async Task<float[][]> Vectores(CatalogoAsesor cat, string[] textos, List<Paso> pasos)
+        {
+            RespuestaEmbeddingsIa e = await ia.EmbeddingsAsync(PreciosIaAsesor.MODELO_EMBEDDINGS, textos).ConfigureAwait(false);
+            lock (pasos)
+            {
+                pasos.Add(new Paso { Nombre = "VECTORES", Embeddings = e });
+            }
+            if (e?.Vectores == null || e.Vectores.Count != textos.Length || e.Vectores.Any(v => v == null || v.Length != cat.Dimension))
+            {
+                throw new AsesorIaException("Los vectores de la pregunta no tienen la forma esperada.");
+            }
+            return e.Vectores.ToArray();
         }
 
         /// <summary>El disponible de las opciones finales con el núcleo de GET api/Productos/Disponibles; si falla, null y la respuesta sale igual.</summary>

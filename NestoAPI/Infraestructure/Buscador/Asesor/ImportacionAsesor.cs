@@ -174,6 +174,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     {
                         errores.Add($"Texto «{t.Key}»: está vacío.");
                     }
+                    else if (t.Key.Trim().ToUpperInvariant() == TextosAsesor.DUDA_REPASO && !t.Value.Contains(TextosAsesor.MARCADOR_DUDA_REPASO))
+                    {
+                        errores.Add($"Texto «{t.Key}»: le falta «{TextosAsesor.MARCADOR_DUDA_REPASO}», donde va lo que se pregunta.");
+                    }
+                    else if (t.Key.Trim().ToUpperInvariant() == TextosAsesor.MEDICACION && !EsExpresionValida(t.Value))
+                    {
+                        errores.Add($"Texto «{t.Key}»: no es una expresión regular válida.");
+                    }
                 }
             }
             if (errores.Count > MAXIMO_ERRORES)
@@ -183,6 +191,19 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 errores.Add($"Y {resto} errores más.");
             }
             return errores;
+        }
+
+        private static bool EsExpresionValida(string patron)
+        {
+            try
+            {
+                ReglaRespuestaAsesor.ExpresionMedicacion(patron);
+                return true;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
         }
 
         internal static bool JsonIgual(string guardado, JToken nuevo)

@@ -59,7 +59,7 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             });
             foreach (string t in TextosAsesor.TODOS)
             {
-                datos.Textos[t] = new TextoVigenteAsesor { Clave = t, Version = 1, Texto = "instrucciones de prueba " + t };
+                datos.Textos[t] = new TextoVigenteAsesor { Clave = t, Version = 1, Texto = t == TextosAsesor.MEDICACION ? "farmaco-x|tratamiento-y" : t == TextosAsesor.DUDA_REPASO ? "instrucciones de prueba DUDA_REPASO {0}" : "instrucciones de prueba " + t };
             }
             List<VectorAsesor> vectores = productos.Select((p, i) => new VectorAsesor { Tipo = TiposVectorAsesor.PRODUCTO, Clave = p.Producto, Vector = new[] { 1f, i, 0f, 0f } }).ToList();
             vectores.Add(new VectorAsesor { Tipo = TiposVectorAsesor.CRITERIO, Clave = "C-1", Vector = new[] { 0f, 0f, 1f, 0f } });
@@ -223,6 +223,96 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
     }
 
     [TestClass]
+    public class SeguridadYDudaAsesorTests
+    {
+        private const string MENSAJE = "PREGUNTA: x\n\nPRODUCTOS:\n[11111] Crema Rica Ligera 50 ml (Familia A; Sub): r\n[22222] Crema Rica Ligera 200 ml (Familia A; Sub): r\n[33333] Sérum Calmante (Familia B; Sub): r";
+
+        [TestMethod]
+        public void ArreglarReferencias_NombreReferenciaYNombreOCincoCifras()
+        {
+            JObject e = JObject.Parse("{\"opciones\":[{\"ref\":\"Sérum Calmante\"},{\"ref\":\"33333 SÉRUM CALMANTE\"},{\"ref\":\"la 22222\"},{\"ref\":\"11111\"},{\"ref\":\"Nada que ver\"},{\"ref\":null},{\"ref\":\"crema rica ligera\"}],\"segun_respuesta\":[{\"si\":\"a\",\"ref\":\"Sérum Calmante\"}]}");
+            ReglaRespuestaAsesor.ArreglarReferencias(e, MENSAJE);
+            CollectionAssert.AreEqual(new[] { "33333", "33333", "22222", "11111", "Nada que ver", null, "11111" },
+                e["opciones"].Select(o => (string)o["ref"]).ToArray(), "Entre varios igual de parecidos, el primero de la lista");
+            Assert.AreEqual("33333", (string)e["segun_respuesta"][0]["ref"]);
+        }
+
+        [TestMethod]
+        public void Limpiar_QuitaPromesasDeSeguridad()
+        {
+            Assert.AreEqual("Hidrata mucho.", ReglaRespuestaAsesor.Limpiar("Hidrata mucho, sin contraindicaciones."));
+            Assert.AreEqual("Funciona bien.", ReglaRespuestaAsesor.Limpiar("Funciona bien, aunque es segura en embarazadas y hidrata."));
+            Assert.AreEqual("Calma, y deja la piel suave.", ReglaRespuestaAsesor.Limpiar("Calma , pero sin riesgos para nadie, y deja la piel suave ."));
+            Assert.AreEqual("Nada que limpiar.", ReglaRespuestaAsesor.Limpiar("Nada que limpiar."));
+        }
+
+        [TestMethod]
+        public void EsMedicacion_ConLaExpresionImportada()
+        {
+            Assert.IsTrue(ReglaRespuestaAsesor.EsMedicacion("Toma FARMACO-X desde enero", "farmaco-x|tratamiento-y"));
+            Assert.IsFalse(ReglaRespuestaAsesor.EsMedicacion("Crema de manos", "farmaco-x|tratamiento-y"));
+            Assert.IsFalse(ReglaRespuestaAsesor.EsMedicacion("lo que sea", null));
+        }
+
+        [TestMethod]
+        public void TextoCriterio_V3ConMarcaReferenciaYSeguridad()
+        {
+            JObject c = CriterioAsesor.Normalizar(new JObject { ["necesidades"] = new JArray("a"), ["zonas"] = new JArray("cara"), ["sentido"] = "evitar", ["que"] = "algo", ["porque"] = "p", ["condiciones"] = null, ["marca"] = null, ["referencia"] = "R1", ["seguridad"] = "no en piel irritada" });
+            Assert.AreEqual("a (; cara): evitar algo. p  [con R1] SEGURIDAD: no en piel irritada", BuscadorAsesor.TextoCriterio(c));
+            c["marca"] = "M";
+            c["referencia"] = null;
+            StringAssert.EndsWith(BuscadorAsesor.TextoCriterio(c), " [con M ] SEGURIDAD: no en piel irritada");
+            Assert.IsTrue(new CriterioAsesor { Datos = c }.EsAviso);
+        }
+
+        [TestMethod]
+        public void Duda_LaFichaNombradaVaPrimeroYElJuezSoloConSiYSePuede()
+        {
+            DatosCatalogoAsesor datos = new DatosCatalogoAsesor();
+            datos.Productos.Add(DatosPruebaAsesor.Producto("11111", "Crema"));
+            datos.Productos.Add(DatosPruebaAsesor.Producto("22222", "Sérum"));
+            datos.Criterios.Add(new CriterioAsesor { Clave = "A", Datos = CriterioAsesor.Normalizar(new JObject { ["sentido"] = "evitar", ["que"] = "x", ["porque"] = null, ["condiciones"] = null }) });
+            CatalogoAsesor c = CatalogoAsesor.Construir(datos, new[]
+            {
+                new VectorAsesor { Tipo = "P", Clave = "11111", Vector = new[] { 1f, 0f } },
+                new VectorAsesor { Tipo = "P", Clave = "22222", Vector = new[] { 0f, 1f } },
+                new VectorAsesor { Tipo = "C", Clave = "A", Vector = new[] { 1f, 0f } }
+            });
+            JObject clase = JObject.Parse("{\"tipo\":\"duda\",\"producto\":null,\"se_puede\":true}");
+            ResultadoDudaAsesor r = DudaAsesor.Preparar(c, "¿El 22222 vale para cejas?", clase, new[] { 1f, 0f }, new[] { 1f, 0f });
+            CollectionAssert.AreEqual(new[] { 1, 0 }, r.Fichas);
+            StringAssert.StartsWith(r.Mensaje, "PREGUNTA: ¿El 22222 vale para cejas?\n\nAVISOS:\n\n\nLO QUE SABEMOS:\n0. ");
+            CollectionAssert.AreEqual(new[] { "", " ¿x?" }, DudaAsesor.TextosVectores("¿x?", clase).Select(t => t == "¿x?" ? "" : t).ToArray());
+            Assert.IsTrue(ReglaDudaAsesor.HayQueJuzgar(JObject.Parse("{\"sabe\":\"si\"}"), clase));
+            Assert.IsFalse(ReglaDudaAsesor.HayQueJuzgar(JObject.Parse("{\"sabe\":\"parte\"}"), clase));
+            Assert.IsFalse(ReglaDudaAsesor.HayQueJuzgar(JObject.Parse("{\"sabe\":\"si\"}"), JObject.Parse("{\"se_puede\":false}")));
+            Assert.AreEqual("PREGUNTA: q\nFRASE: None", ReglaDudaAsesor.MensajeJuez("q", new JObject()));
+
+            RespuestaDudaAsesor final = ReglaDudaAsesor.Procesar(JObject.Parse("{\"sabe\":\"si\",\"respuesta\":\"a\",\"cita\":\"c\"}"), JObject.Parse("{\"la_frase_lo_dice\":false}"),
+                JObject.Parse("{\"sabe\":\"no\",\"respuesta\":\"b\",\"refs\":[\"22222\",22222],\"se_apoya_en\":[0,\"0\",5,true]}"), c, r);
+            Assert.AreEqual("no", final.Sabe);
+            Assert.AreEqual("b", final.Respuesta);
+            Assert.AreEqual("a", final.Corregida);
+            Assert.AreEqual("c", final.Cita);
+            CollectionAssert.AreEqual(new[] { 0, 0 }, final.Criterios);
+            CollectionAssert.AreEqual(new[] { "22222" }, final.Nombrados.Select(n => n.Producto).ToArray());
+            Assert.AreEqual(TiposPreguntaAsesor.RECOMENDAR, TiposPreguntaAsesor.De(JObject.Parse("{\"tipo\":\"otra\"}")));
+        }
+
+        [TestMethod]
+        public void Importar_TextosNuevos_ValidaMarcadorYExpresion()
+        {
+            List<string> errores = ReglaImportacionAsesor.Validar(new PeticionImportacionAsesor
+            {
+                Textos = new Dictionary<string, string> { ["DUDA_REPASO"] = "sin marcador", ["MEDICACION"] = "(sin cerrar", ["CLASE"] = "ok", ["JUEZ"] = "ok", ["DUDA"] = "ok" }
+            });
+            Assert.AreEqual(2, errores.Count, string.Join(" | ", errores));
+            Assert.IsTrue(errores.Any(e => e.Contains("DUDA_REPASO") && e.Contains("{0}")));
+            Assert.IsTrue(errores.Any(e => e.Contains("MEDICACION") && e.Contains("expresión")));
+        }
+    }
+
+    [TestClass]
     public class NucleoBuscadorAsesorTests
     {
         [TestMethod]
@@ -235,7 +325,7 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             JObject e = JObject.Parse("{\"busqueda\":\"crema\",\"necesidades\":[],\"uso\":\"casa\"}");
             ResultadoBusquedaAsesor r = BuscadorAsesor.Buscar(c, "crema", e, new[] { 1f, 0f, 0f, 0f }, new[] { 1f, 0f, 0f, 0f });
             CollectionAssert.DoesNotContain(r.Candidatos.Select(i => c.Productos[i].Producto).ToList(), "2");
-            StringAssert.StartsWith(r.MensajeElegir, "PREGUNTA: crema\nENTENDIDO: {\"busqueda\": \"crema\", \"necesidades\": [], \"uso\": \"casa\"}\n\nCRITERIOS DE NUESTRO EQUIPO:\n\n\nCRITERIOS DE PROTOCOLOS:\n- x (; ): recomendar algo.  \n\nPREGUNTAS DE NUESTROS CURSOS:\n\n\nPRODUCTOS:\n");
+            StringAssert.StartsWith(r.MensajeElegir, "PREGUNTA: crema\nENTENDIDO: {\"busqueda\": \"crema\", \"necesidades\": [], \"uso\": \"casa\"}\n\nAVISOS Y CONTRAINDICACIONES:\n\n\nCRITERIOS DE NUESTRO EQUIPO:\n\n\nCRITERIOS DE PROTOCOLOS:\n- x (; ): recomendar algo.  \n\nPREGUNTAS DE NUESTROS CURSOS:\n\n\nPRODUCTOS:\n");
             StringAssert.Contains(r.MensajeElegir, "[3] Aparato (Familia A; Subgrupo; aparato de gama alta)");
             Assert.IsFalse(r.MensajeElegir.Contains("3500"), "Nunca el PVP, solo la gama");
         }
@@ -433,6 +523,7 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             });
             A.CallTo(() => disponibles.Leer(A<IReadOnlyList<string>>._, A<IReadOnlyList<string>>._))
                 .Returns(new List<CantidadesStockAlmacen> { new CantidadesStockAlmacen { Producto = "1", Almacen = "ALG", Stock = 5 } });
+            Contesta("CLASE", "{\"tipo\":\"recomendar\",\"producto\":null,\"se_puede\":false}");
         }
 
         private ServicioAsesorBuscador Servicio(List<Exception> registrados = null) =>
@@ -457,7 +548,8 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             Assert.AreEqual(5, r.Opciones[0].Disponible);
             Assert.IsNull(r.Aviso, "Sin «cuidado», el aviso del modelo no sale");
             Assert.IsFalse(r.EsContinuacion);
-            Assert.AreEqual(4, r.Detalle.Pasos.Count);
+            Assert.AreEqual(5, r.Detalle.Pasos.Count, "ENTENDER, CLASE, VECTORES, ELEGIR y REPASO");
+            Assert.AreEqual(TiposPreguntaAsesor.RECOMENDAR, r.Tipo);
             Assert.AreEqual("¿Para el día?", guardado.PreguntaClave);
             Assert.AreEqual(r.Charla, guardado.Charla);
             Assert.IsTrue(guardado.Coste > 0);
@@ -552,6 +644,92 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             RespuestaPreguntarAsesorDTO r = await Servicio(registrados).PreguntarAsync(null, "crema", "u", false);
             Assert.IsNull(r.Opciones.Single().Disponible);
             Assert.AreEqual(1, registrados.Count);
+        }
+
+        [TestMethod]
+        public async Task Preguntar_Medicacion_SeCortaPorProgramaSinLlamarAlModelo_TambienPorLaCharla()
+        {
+            // El texto MEDICACION de prueba es «farmaco-x|tratamiento-y»: lo menciona la charla, no el mensaje nuevo
+            Guid charla = Guid.NewGuid();
+            A.CallTo(() => repo.LeerCharlaAsync(charla)).Returns(new CharlaAsesor { Id = charla, Usuario = "u" });
+            A.CallTo(() => repo.LeerHistorialAsync(charla)).Returns(new List<MensajeHistorialAsesor>
+            {
+                new MensajeHistorialAsesor { EsContinuacion = false, Pregunta = "Toma FARMACO-X y quiere una limpieza", PreguntaClave = "¿Con aparatos?" }
+            });
+            RespuestaPreguntarAsesorDTO r = await Servicio().PreguntarAsync(charla, "sí, con aparatos", "u", true);
+            Assert.AreEqual(ReglaRespuestaAsesor.AVISO_MEDICACION, r.Aviso);
+            Assert.AreEqual(ReglaRespuestaAsesor.CORTE_MEDICACION, r.Detalle.Corte);
+            Assert.IsTrue(r.EsContinuacion);
+            Assert.AreEqual(0, r.Opciones.Count);
+            A.CallTo(() => ia.ChatJsonAsync(A<string>._, A<string>._, A<string>._, A<int>._)).MustNotHaveHappened();
+            A.CallTo(() => ia.EmbeddingsAsync(A<string>._, A<IList<string>>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Preguntar_ReferenciaConElNombre_SeArreglaYSeLimpiaLaPromesa()
+        {
+            Contesta("ENTENDER", "{\"busqueda\":\"crema\"}");
+            Contesta("ELEGIR", "{\"opciones\":[{\"ref\":\"Sérum Dos\",\"por_que\":\"Le va bien, sin contraindicaciones.\"}]}");
+            RespuestaPreguntarAsesorDTO r = await Servicio().PreguntarAsync(null, "sérum", "u", false);
+            Assert.AreEqual("2", r.Opciones.Single().Producto);
+            Assert.AreEqual("Le va bien.", r.Opciones.Single().PorQue);
+        }
+
+        [TestMethod]
+        public async Task Preguntar_SinOpcionesNiAviso_DiceQueNoHaEncontrado()
+        {
+            Contesta("ENTENDER", "{\"busqueda\":\"crema\"}");
+            Contesta("ELEGIR", "{\"opciones\":[{\"ref\":\"nada que ver\",\"por_que\":\"x\"}]}");
+            RespuestaPreguntarAsesorDTO r = await Servicio().PreguntarAsync(null, "algo raro", "u", false);
+            Assert.AreEqual(0, r.Opciones.Count);
+            Assert.AreEqual(ReglaRespuestaAsesor.AVISO_NO_ENCONTRADO, r.Aviso);
+        }
+
+        [TestMethod]
+        public async Task Preguntar_Duda_ConJuezQueCorrige_RespuestaDirecta()
+        {
+            Contesta("CLASE", "{\"tipo\":\"duda\",\"producto\":\"Sérum Dos\",\"se_puede\":true}");
+            Contesta("ENTENDER", "{\"busqueda\":\"sérum\",\"fuera\":false}");
+            int llamadas = 0;
+            A.CallTo(() => ia.ChatJsonAsync(A<string>._, "instrucciones de prueba DUDA", A<string>._, A<int>._))
+                .ReturnsLazily(() => new RespuestaChatIa
+                {
+                    Contenido = ++llamadas == 1
+                        ? "{\"sabe\":\"si\",\"respuesta\":\"Sí, en cejas.\",\"refs\":[\"2\"],\"cita\":\"Para pestañas.\",\"se_apoya_en\":[0]}"
+                        : "{\"sabe\":\"si\",\"respuesta\":\"En cejas no nos consta, y es apto para embarazadas.\",\"refs\":[\"2\"],\"cita\":\"otra\",\"se_apoya_en\":[]}",
+                    TokensEntrada = 10,
+                    TokensSalida = 5
+                });
+            Contesta("JUEZ", "{\"que_se_pregunta\":\"las cejas\",\"la_frase_lo_dice\":false}");
+
+            RespuestaPreguntarAsesorDTO r = await Servicio().PreguntarAsync(null, "¿El Sérum Dos vale para las cejas?", "u", true);
+
+            Assert.AreEqual(TiposPreguntaAsesor.DUDA, r.Tipo);
+            Assert.AreEqual("parte", r.Sabe, "Si el juez corrige y no dice «no», es «parte»");
+            Assert.AreEqual("En cejas no nos consta.", r.Respuesta);
+            Assert.AreEqual("Sí, en cejas.", r.Detalle.Corregida);
+            Assert.AreEqual("Para pestañas.", r.Detalle.Cita);
+            CollectionAssert.AreEqual(new[] { "2" }, r.Nombrados.Select(n => n.Producto).ToArray());
+            Assert.AreEqual(0, r.Opciones.Count);
+            Assert.IsNull(r.Aviso);
+            A.CallTo(() => ia.ChatJsonAsync(A<string>._, "instrucciones de prueba DUDA", A<string>.That.Contains("instrucciones de prueba DUDA_REPASO"), A<int>._))
+                .MustHaveHappenedOnceExactly();
+            A.CallTo(() => ia.ChatJsonAsync(A<string>._, "instrucciones de prueba ELEGIR", A<string>._, A<int>._)).MustNotHaveHappened();
+            A.CallTo(() => ia.EmbeddingsAsync(A<string>._, A<IList<string>>.That.Matches(l => l.Count == 2 && l[1] == "Sérum Dos ¿El Sérum Dos vale para las cejas?")))
+                .MustHaveHappenedOnceExactly();
+            Assert.IsTrue(guardado.Respuesta.Contains("\"Tipo\":\"duda\""));
+        }
+
+        [TestMethod]
+        public async Task Preguntar_DudaSinSePuede_NoHayJuez()
+        {
+            Contesta("CLASE", "{\"tipo\":\"duda\",\"producto\":null,\"se_puede\":false}");
+            Contesta("ENTENDER", "{\"busqueda\":\"x\"}");
+            Contesta("DUDA", "{\"sabe\":\"si\",\"respuesta\":\"Unos minutos.\",\"refs\":[]}");
+            RespuestaPreguntarAsesorDTO r = await Servicio().PreguntarAsync(null, "¿Cuánto se deja la mascarilla?", "u", false);
+            Assert.AreEqual("si", r.Sabe);
+            Assert.AreEqual("Unos minutos.", r.Respuesta);
+            A.CallTo(() => ia.ChatJsonAsync(A<string>._, "instrucciones de prueba JUEZ", A<string>._, A<int>._)).MustNotHaveHappened();
         }
 
         [TestMethod]
