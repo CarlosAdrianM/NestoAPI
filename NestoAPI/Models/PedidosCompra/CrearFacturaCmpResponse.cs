@@ -12,5 +12,9 @@
         /// <summary>NestoAPI#384: la factura del proveedor YA estaba contabilizada y no se ha
         /// creado nada (idempotencia: reintentar tras un error solo crea lo que falta).</summary>
         public bool YaExistia { get; set; }
+        /// <summary>NestoAPI#930: true si es un ensayo (no se ha creado nada; Exito = false).</summary>
+        public bool Ensayo { get; set; }
+        /// <summary>NestoAPI#930/#929: solo en el ensayo, cómo quedaría la factura (líneas, IVA por tipo, total, vencimientos, asiento y avisos).</summary>
+        public NestoAPI.Infraestructure.PedidosCompra.PrevisualizacionFacturaCompraDTO Previsualizacion { get; set; }
     }
 }

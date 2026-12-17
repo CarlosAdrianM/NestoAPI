@@ -1,4 +1,5 @@
 ﻿using Nesto.Modulos.PedidoCompra.Models;
+using NestoAPI.Infraestructure.PedidosCompra;
 using NestoAPI.Models.PedidosBase;
 using System;
 using System.Collections.Generic;
@@ -30,6 +31,8 @@ namespace NestoAPI.Models.PedidosCompra
         public string PeriodoFacturacion { get; set; }
         public string PathPedido { get; set; }
         public string CorreoRecepcionPedidos { get; set; }
+        /// <summary>NestoAPI#932 (aditivo): la huella del pedido al leerlo; se devuelve en PUT …/{empresa}/{pedido}/Cambios para no pisar a otra persona.</summary>
+        public string Version { get; set; }
         /*
         public decimal BaseImponible { get => Math.Round(Lineas.Sum(l => l.BaseImponible), 2, MidpointRounding.AwayFromZero); }
         public decimal Total { get => Math.Round(Lineas.Sum(l => l.Total), 2, MidpointRounding.AwayFromZero); }
@@ -39,6 +42,23 @@ namespace NestoAPI.Models.PedidosCompra
         // Los setters de DescuentoPP/DescuentoEntidad de la base recorrían SU Lineas (siempre vacía) y el
         // pronto pago de cabecera nunca llegaba a las líneas. Se usa la de la base.
         public IEnumerable<ParametrosIvaBase> ParametrosIva { get; set; }
+
+        /// <summary>
+        /// NestoAPI#933: el total como la factura de compra (bases por tipo, IVA y recargo redondeados por tipo y suma; ReglaIvaPorTipoCompra).
+        /// Con varios tipos de IVA, la suma del total de cada línea podía dar un céntimo distinto del contabilizado.
+        /// </summary>
+        public override decimal Total => ReglaIvaPorTipoCompra.Total(ImportesLineas());
+
+        /// <summary>NestoAPI#933 (aditivo): el desglose por tipo de IVA del que sale <see cref="Total"/>.</summary>
+        public List<ImportePorTipoIvaDTO> ImportesPorTipoIva => ReglaIvaPorTipoCompra.PorTipo(ImportesLineas());
+
+        private IEnumerable<ImporteLineaCompra> ImportesLineas()
+            => (Lineas ?? Enumerable.Empty<LineaPedidoCompraDTO>()).Where(l => l != null).Select(l => new ImporteLineaCompra
+            {
+                BaseImponible = l.BaseImponible,
+                PorcentajeIva = l.PorcentajeIva,
+                PorcentajeRecargo = l.PorcentajeRecargoEquivalencia
+            });
 
 
         internal CabPedidoCmp ToCabPedidoCmp()

@@ -144,6 +144,9 @@ namespace NestoAPI.Controllers
                     p.Cargo == Constantes.Proveedores.PersonasContacto.RECEPCION_PEDIDOS
                 ).ConfigureAwait(false))?.CorreoElectrónico?.Trim();
 
+                // NestoAPI#932: la versión que hay que devolver al guardar los cambios (PUT …/{empresa}/{pedido}/Cambios)
+                pedidoCompra.Version = await LeerVersion(db, empresa, pedido).ConfigureAwait(false);
+
                 return Ok(pedidoCompra);
             } catch (Exception ex)
             {
@@ -464,21 +467,7 @@ namespace NestoAPI.Controllers
 
             // NestoAPI#853 (corte 2): al enviar, la fecha de recepción por el plazo real del proveedor (solo con el interruptor
             // Compras.FechaRecepcionPorPlazoReal = «1» y la tabla de plazos con datos; si no, hoy + DíasEnServir, como siempre). Nunca lanza.
-            FechaRecepcionEstimada fechaAlEnviar = null;
-            if (string.IsNullOrEmpty(cabPedidoCmp.PathPedido) && !string.IsNullOrEmpty(pedido.PathPedido))
-            {
-                cabPedidoCmp.PathPedido = pedido.PathPedido;
-                // NestoAPI#853: también la del modelo ML.NET en sombra (líneas e importe de producto del pedido); solo manda con
-                // Compras.FechaRecepcionQuienManda = «Modelo».
-                List<LinPedidoCmp> deProducto = cabPedidoCmp.LinPedidoCmps.Where(l => l.TipoLínea?.Trim() == "1").ToList();
-                fechaAlEnviar = FechaRecepcionAlEnviar.Calcular(cabPedidoCmp.Empresa, cabPedidoCmp.NºProveedor, cabPedidoCmp.DíasEnServir,
-                    deProducto.Count, (double)deProducto.Sum(l => l.BaseImponible), cabPedidoCmp.Número);
-                foreach (var linea in cabPedidoCmp.LinPedidoCmps)
-                {
-                    linea.Enviado = true;
-                    linea.FechaRecepción = fechaAlEnviar.Fecha;
-                }
-            }
+            FechaRecepcionEstimada fechaAlEnviar = AplicarEnvio(cabPedidoCmp, pedido.PathPedido);
 
             db.Entry(cabPedidoCmp).State = EntityState.Modified;
 
@@ -519,6 +508,137 @@ namespace NestoAPI.Controllers
         
 
 
+        /// <summary>
+        /// Al enviar el pedido (llega PathPedido y aún no lo tenía): todas las líneas, enviadas y con la fecha de recepción (NestoAPI#853: por el
+        /// plazo real del proveedor con el interruptor Compras.FechaRecepcionPorPlazoReal = «1» y la tabla de plazos con datos; si no, hoy +
+        /// DíasEnServir, como siempre; también la del modelo ML.NET en sombra, que solo manda con Compras.FechaRecepcionQuienManda = «Modelo»).
+        /// Null si no es un envío. Nunca lanza. Lo usan el PUT de siempre y el de los cambios (NestoAPI#932).
+        /// </summary>
+        private FechaRecepcionEstimada AplicarEnvio(CabPedidoCmp cabPedidoCmp, string pathPedido)
+        {
+            if (!string.IsNullOrEmpty(cabPedidoCmp.PathPedido) || string.IsNullOrEmpty(pathPedido))
+            {
+                return null;
+            }
+            cabPedidoCmp.PathPedido = pathPedido;
+            List<LinPedidoCmp> deProducto = cabPedidoCmp.LinPedidoCmps.Where(l => l.TipoLínea?.Trim() == "1").ToList();
+            FechaRecepcionEstimada fechaAlEnviar = FechaRecepcionAlEnviar.Calcular(cabPedidoCmp.Empresa, cabPedidoCmp.NºProveedor, cabPedidoCmp.DíasEnServir,
+                deProducto.Count, (double)deProducto.Sum(l => l.BaseImponible), cabPedidoCmp.Número);
+            foreach (var linea in cabPedidoCmp.LinPedidoCmps)
+            {
+                linea.Enviado = true;
+                linea.FechaRecepción = fechaAlEnviar.Fecha;
+            }
+            return fechaAlEnviar;
+        }
+
+        /// <summary>NestoAPI#932: 404 si el pedido no existe; 409 PEDIDO_COMPRA_CAMBIADO si no está como cuando se cargó.</summary>
+        private static void ComprobarVersion(string empresa, int pedido, string versionActual, string versionPedida)
+        {
+            if (versionActual == null)
+            {
+                throw ReglaAlbaranCompra.Error(HttpStatusCode.NotFound, ReglaAlbaranCompra.CODIGO_PEDIDO_NO_EXISTE,
+                    $"No existe el pedido de compra {pedido} en la empresa {empresa}.", empresa, pedido);
+            }
+            if (!string.Equals(versionActual, versionPedida?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                throw ReglaAlbaranCompra.Error(HttpStatusCode.Conflict, ReglaGuardarPedidoCompra.CODIGO_CAMBIADO,
+                    $"El pedido de compra {pedido} ha cambiado desde que lo abrió: vuelva a cargarlo y repita los cambios. No se ha guardado nada.", empresa, pedido);
+            }
+        }
+
+        /// <summary>NestoAPI#932: la huella del pedido tal como está en la BD (sin seguimiento de EF), o null si no existe.</summary>
+        private static async Task<string> LeerVersion(NVEntities contexto, string empresa, int pedido)
+        {
+            CabPedidoCmp cabecera = await contexto.CabPedidosCmp.AsNoTracking().FirstOrDefaultAsync(c => c.Empresa == empresa && c.Número == pedido).ConfigureAwait(false);
+            if (cabecera == null)
+            {
+                return null;
+            }
+            List<LinPedidoCmp> lineas = await contexto.LinPedidoCmps.AsNoTracking().Where(l => l.Empresa == empresa && l.Número == pedido).ToListAsync().ConfigureAwait(false);
+            return HuellaPedidoCompra.Calcular(cabecera, lineas);
+        }
+
+        // PUT api/PedidosCompra/1/221022/Cambios   { "Pedido": { …el DTO del GET… }, "Version": "…la del GET…" }
+        /// <summary>
+        /// NestoAPI#932: guarda los cambios de la cabecera (nº de documento del proveedor, fecha, forma y plazos de pago, primer vencimiento y
+        /// comentarios) y de las líneas (añadir, cambiar y borrar las que no tienen albarán; las que lo tienen no se tocan y se dice por qué en
+        /// LineasNoModificables). 409 PEDIDO_COMPRA_CAMBIADO si el pedido no está como en la Version que dio el GET. Todo o nada. El usuario, el
+        /// del token. Si llega PathPedido y el pedido aún no estaba enviado, hace lo mismo que el PUT de siempre al enviar. El PUT de siempre
+        /// (api/PedidosCompra) no cambia.
+        /// </summary>
+        [HttpPut]
+        [Route("api/PedidosCompra/{empresa}/{pedido:int}/Cambios")]
+        [ResponseType(typeof(ResultadoGuardarPedidoCompraDTO))]
+        public async Task<IHttpActionResult> PutCambiosPedidoCompra(string empresa, int pedido, [FromBody] PeticionGuardarPedidoCompraDTO peticion)
+        {
+            empresa = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+            string error = ReglaGuardarPedidoCompra.Validar(peticion, empresa, pedido);
+            if (error != null)
+            {
+                throw ReglaAlbaranCompra.Error(HttpStatusCode.BadRequest, ReglaGuardarPedidoCompra.CODIGO_PETICION, error, empresa, pedido);
+            }
+            string usuario = UsuarioAuditoriaHelper.ParaAuditoria(UsuarioAuditoriaHelper.Resolver(User, UsuarioAuditoriaHelper.DESCONOCIDO));
+            DateTime ahora = DateTime.Now;
+            // Primero sin bloquear: el 404 y el 409 previsibles no abren transacción (ni llenan ELMAH)
+            ComprobarVersion(empresa, pedido, await LeerVersion(db, empresa, pedido).ConfigureAwait(false), peticion.Version);
+            FechaRecepcionEstimada fechaAlEnviar = null;
+            CabPedidoCmp cabecera = null;
+            List<LineaCompraPromesaRiesgo> lineasAntes = null;
+
+            ResultadoGuardarPedidoCompraDTO resultado = await UnidadDeTrabajo.TodoONadaAsync(db, $"Cambios del pedido de compra {pedido}", async unidad =>
+            {
+                // Bloquea el pedido hasta el final: nadie lo cambia entre la comprobación de la versión y el guardado
+                _ = await db.Database.SqlQuery<int>("SELECT [Número] FROM CabPedidoCmp WITH (UPDLOCK, ROWLOCK) WHERE Empresa = @p0 AND [Número] = @p1",
+                    new SqlParameter("@p0", SqlDbType.Char, 3) { Value = empresa }, new SqlParameter("@p1", SqlDbType.Int) { Value = pedido })
+                    .ToListAsync().ConfigureAwait(false);
+                ComprobarVersion(empresa, pedido, await LeerVersion(db, empresa, pedido).ConfigureAwait(false), peticion.Version);
+                cabecera = await db.CabPedidosCmp.Include(c => c.LinPedidoCmps).SingleAsync(c => c.Empresa == empresa && c.Número == pedido).ConfigureAwait(false);
+                lineasAntes = cabecera.LinPedidoCmps.Select(LineaCompraPromesaRiesgo.De).ToList();
+                PlanGuardarPedidoCompra plan = ReglaGuardarPedidoCompra.Aplicar(cabecera, peticion.Pedido, usuario, ahora);
+                foreach (LinPedidoCmp borrar in plan.Borrar)
+                {
+                    _ = db.LinPedidoCmps.Remove(borrar); // EF la quita también de la colección de la cabecera
+                }
+                foreach (LinPedidoCmp nueva in plan.Nuevas)
+                {
+                    cabecera.LinPedidoCmps.Add(nueva);
+                }
+                fechaAlEnviar = AplicarEnvio(cabecera, peticion.Pedido.PathPedido);
+                _ = await db.SaveChangesAsync().ConfigureAwait(false);
+                return new ResultadoGuardarPedidoCompraDTO
+                {
+                    Empresa = empresa,
+                    Pedido = pedido,
+                    // Leída de la BD (los desencadenadores recalculan importes): la que daría ahora el GET
+                    Version = await LeerVersion(db, empresa, pedido).ConfigureAwait(false),
+                    CabeceraCambiada = plan.CabeceraCambiada,
+                    LineasNuevas = plan.Nuevas.Count,
+                    LineasCambiadas = plan.Cambiadas.Count,
+                    LineasBorradas = plan.Borrar.Count,
+                    LineasNoModificables = plan.NoModificables,
+                    Mensaje = plan.NoModificables.Any()
+                        ? $"Guardado el pedido de compra {pedido}. No se han tocado {plan.NoModificables.Count} línea(s): " +
+                          string.Join(" ", plan.NoModificables.Select(n => $"{n.Id}: {n.Motivo}"))
+                        : $"Guardado el pedido de compra {pedido}."
+                };
+            }).ConfigureAwait(false);
+
+            if (fechaAlEnviar != null)
+            {
+                FechaRecepcionAlEnviar.Registrar(cabecera.Empresa, cabecera.Número, cabecera.NºProveedor, cabecera.DíasEnServir,
+                    fechaAlEnviar, UsuarioAuditoriaHelper.Resolver(User, UsuarioAuditoriaHelper.DESCONOCIDO));
+            }
+            // NestoAPI#693: si retrasa la fecha, baja la cantidad o quita líneas, se recalculan los pedidos de venta afectados (nunca lanza)
+            Dictionary<string, CausaPromesaRiesgo> empeoran = CambiosCompraPromesaRiesgo.QueEmpeora(cabecera.Número, lineasAntes,
+                cabecera.LinPedidoCmps.Select(LineaCompraPromesaRiesgo.De));
+            if (empeoran.Any())
+            {
+                EventosPromesaRiesgo.Anotar(cabecera.Empresa, empeoran.Keys, $"pedido a proveedor {cabecera.Número} modificado", empeoran);
+            }
+            return Ok(resultado);
+        }
+
         // POST: api/PedidosCompra
         [ResponseType(typeof(int))]
         public async Task<IHttpActionResult> PostPedidoCompra(PedidoCompraDTO pedido)
@@ -548,6 +668,12 @@ namespace NestoAPI.Controllers
             // NestoAPI#668: las fechas se fijan UNA vez, antes de los reintentos (AplicarAlPedido cambia
             // la fecha del pedido y el pago tiene que seguir con la del movimiento).
             FechasFacturaCompra fechas = FechasFacturaCompra.Calcular(request.Pedido?.Fecha ?? DateTime.Today, request.FechaFactura);
+
+            if (request.Ensayo)
+            {
+                // NestoAPI#930: no escribe nada; sin Ensayo (lo de siempre) sigue abajo, igual que antes
+                return Ok(await new CreadorFacturaCompra(_servicio, _comprobadorFechas).Ensayar(request, fechas).ConfigureAwait(false));
+            }
 
             try
             {

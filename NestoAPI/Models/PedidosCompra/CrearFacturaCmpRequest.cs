@@ -13,5 +13,12 @@ namespace NestoAPI.Models.PedidosCompra
         /// se queda con la del pedido (la del movimiento del banco). Sin ella, todo como siempre.
         /// </summary>
         public DateTime? FechaFactura { get; set; }
+        /// <summary>
+        /// NestoAPI#930: opcional y por defecto FALSE (la conciliación del banco y las facturas de Amazon y de Meta no lo mandan y siguen
+        /// igual). Con true no se escribe nada y se devuelve en <c>Previsualizacion</c> cómo quedaría la factura.
+        /// </summary>
+        public bool Ensayo { get; set; }
+        /// <summary>NestoAPI#930: opcional, el total que espera quien llama (el del PDF). En el ensayo, aviso TOTAL_DISTINTO si no coincide.</summary>
+        public decimal? TotalEsperado { get; set; }
     }
 }

@@ -887,3 +887,87 @@ oculta o deshabilita el botón «Crear albarán» si es false. Tests en `Albaran
 - Sin fecha de DHL y recogido en otro país (el de «Cust. Ref: {AWB}{país}{fecha}»), la llegada son 4 laborables
   (`LABORABLES_DESDE_EL_EXTRANJERO`), no 24 h. Origen `Calculada` (`OrigenEntregaCorreo`, prioridad 0): cualquier fecha de la agencia o del
   proveedor le gana, y el reenvío lo dice («calculada por Nesto»).
+
+## Factura de proveedor (épica Nesto#660, Carlos 17/12/26)
+
+### El total del pedido de compra, como la factura (NestoAPI#933)
+`PedidoCompraDTO.Total` ya no es la suma del total de cada línea: es `ReglaIvaPorTipoCompra` (pura): bases agrupadas por (% IVA, % recargo),
+IVA y recargo redondeados a 2 POR TIPO y suma de los tipos, que es como factura el procedimiento. Con un tipo da lo mismo que antes; con
+varios podía salir un céntimo distinto. Aditivo: `ImportesPorTipoIva` [{PorcentajeIva, PorcentajeRecargo, BaseImponible, ImporteIva,
+ImporteRecargo, Total}] en el GET. `PedidoBase.Total` pasa a `virtual` (el de venta no cambia). La lista (`GetPedidosCompra`) sigue sumando
+el Total de las líneas guardadas. Nesto calcula lo mismo en su `PedidoCompraDTO`. Tests: `PedidoCompraDTOTests` (región #933).
+
+### Ensayo de CrearAlbaranYFactura (NestoAPI#930)
+`CrearFacturaCmpRequest` gana `Ensayo` (opcional, **false por defecto**: la conciliación del banco y las facturas de Amazon y de Meta no lo
+mandan y siguen EXACTAMENTE igual) y `TotalEsperado` (opcional). Con `Ensayo: true` no se escribe nada ni se abre transacción
+(`CreadorFacturaCompra.Ensayar`): las mismas comprobaciones previas que la real (factura ya registrada por proveedor + nº, fecha de compras
+con su propuesta) y la respuesta de siempre con `Ensayo = true`, `Exito = false`, `ImporteFactura` = el total previsto y
+`Previsualizacion` (aditivo):
+- `Lineas` con la cuenta de cada una: TipoLínea 2 = la que lleva; 1 = `GruposProducto.CtaCompras` de su grupo (sin ella, aviso SIN_CUENTA
+  que no bloquea); 3 (inmovilizado), la pone el procedimiento; 0 (texto) no cuenta. El pedido se toma como lo grabaría CrearPedido (sin
+  productos a cantidad 0 y con el pronto pago del plazo si no lo trae).
+- `ImportesPorTipoIva`, `BaseImponible`, `Total` (#933); `Vencimientos` con el plazo (primero = el de la cabecera si no es anterior a la
+  factura; si no, fecha + días y meses del primer plazo; reparto como la venta, el resto en el último); `Asiento` PREVISTO (gasto o
+  compra al Debe por cuenta, IVA soportado por tipo con `ParametrosIVA.CtaSoportado`/`CtaRecargoSoportado`, el proveedor al Haber; al
+  revés si es negativo). **Vencimientos y asiento son la previsión, no lo que hace el procedimiento por dentro**: no se ha contrastado
+  con `prdCrearFacturaCmp` (no está en el repo).
+- `Avisos` [{Codigo, Mensaje, Bloquea}]: CUENTA_NO_EXISTE y CUENTA_ANULADA (`PlanCuentas.Estado` < 0; de las líneas y del IVA),
+  FACTURA_YA_REGISTRADA, FECHA_COMPRAS_CERRADA (con `FechaPropuesta`) y SIN_LINEAS bloquean; TOTAL_DISTINTO, SIN_CUENTA y PLAZO_NO_EXISTE
+  solo avisan. `PuedeContabilizarse` = ninguno bloquea.
+LA REGLA: `ReglaPrevisualizacionFacturaCompra` (pura), con `PrevisualizadorFacturaCompra` + `LectorDatosFacturaCompraSql` (una consulta por
+tabla: plazo, grupos, ParametrosIVA, PlanCuentas). Tests: `PrevisualizacionFacturaCompraTests`.
+
+### Facturar un pedido de compra que ya tiene albarán (NestoAPI#929)
+**`POST api/PedidosCompra/{empresa}/{pedido}/Factura`** (`PedidosCompraFacturaController`, `[Authorize]` + `[CerradoAClientesTienda]`; los
+mismos permisos que el albarán: Compras, Administración, Dirección e Informática, 403 de usted a los demás) y **`GET
+api/PedidosCompra/Factura/PuedeCrear`** para el botón. Cuerpo: `{ "Ensayo": true, "NumeroFactura": "F-77", "Fecha": "2026-12-17",
+"TotalEsperado": 121.00 }`; `Ensayo` **true por defecto**, `NumeroFactura` obligatorio (≤ 20, el ancho de NºDocumentoProv), `Fecha` null = hoy.
+- Entran las líneas con albarán (estado 2) sin factura; las que no tienen albarán se quedan (`LineasSinAlbaran`, informativo).
+- Respuesta (`ResultadoFacturaCompraDTO`): Ensayo, Empresa, Pedido, Proveedor, NumeroFactura, Fecha, Factura/Asiento (null en el ensayo),
+  ImporteFactura, `Previsualizacion` (la de #930), LineasSinAlbaran, PuedeCrearse, Mensaje.
+- Errores (filtro global `{ error: { code, message, details } }`): 400 PETICION_FACTURA_COMPRA_INVALIDA; 404 PEDIDO_COMPRA_NO_EXISTE; 409
+  PEDIDO_SIN_LINEAS_ALBARANADAS (también en ensayo: «cree antes el albarán»); solo la real: 409 FACTURA_YA_REGISTRADA (proveedor + nº en
+  CabFacturaCmp de esa empresa), FECHA_COMPRAS_CERRADA (`details.fechaPropuesta`, como el 409 de CrearAlbaranYFactura; el ensayo la da en
+  `Previsualizacion.FechaPropuesta`), TOTAL_NO_COINCIDE (solo si se manda TotalEsperado) y FACTURA_COMPRA_NO_CONTABILIZABLE (cuentas que no
+  existen o anuladas).
+- **Todo o nada** (`UnidadDeTrabajo.TodoONadaAsync`): primero sin bloquear; dentro se vuelve a leer con UPDLOCK y a decidir; NºDocumentoProv
+  en la cabecera (si cambia); la factura por `CreadorFacturaCompra.FacturarPedidoExistente` → `PedidosCompraService.CrearFactura` (EL
+  único sitio que llama a prdCrearFacturaCmp; gana `empresa` opcional, null = la 1, y la cabecera de la factura se busca ya con la empresa);
+  postcondición: las líneas que entraban, con ese NºFactura; tras confirmar, el recálculo del precio medio (#547), como CrearAlbaranYFactura.
+- `BuscarFacturaExistente` gana `empresa` opcional (null = la 1). Sin script SQL. Tests: `FacturaPedidoCompraTests`.
+
+### Guardar los cambios de cabecera y líneas (NestoAPI#932)
+El PUT de siempre (`PUT api/PedidosCompra`, el que usa el Nesto publicado con su DTO para enviar el pedido) **no cambia**: con su contrato no
+se distingue al Nesto viejo del nuevo, así que el guardado va por un endpoint NUEVO:
+**`PUT api/PedidosCompra/{empresa}/{pedido}/Cambios`** con `{ "Pedido": {el DTO del GET}, "Version": "la del GET" }`.
+- `Version` (aditivo en el GET de `api/PedidosCompra?empresa=&pedido=`): `HuellaPedidoCompra`, SHA-256 de lo editable de la cabecera y de
+  cada línea (también estado e importes). Obligatoria; si el pedido no está igual, 409 `PEDIDO_COMPRA_CAMBIADO` («vuelva a cargarlo»).
+  Se comprueba antes sin transacción y otra vez dentro con el pedido bloqueado (UPDLOCK). La respuesta trae la `Version` nueva, leída
+  de la BD tras los desencadenadores.
+- Cabecera: NºDocumentoProv (≤ 20), fecha, forma y plazos de pago, primer vencimiento y comentarios, solo si cambian (forma y plazos
+  vacíos no borran). Líneas por NºOrden (`Id`): Id ≤ 0 = nueva, como la crea el POST (`ToCabPedidoCmp`, regalo incluido); la que está y
+  cambia algo editable se reescribe (importes incluidos, los recalcula la BD); la que no viene se borra; la de producto a 0 unidades se
+  borra. Las de estado ≥ 2 (albarán o factura) **no se tocan** y van a `LineasNoModificables` [{Id, Producto, Motivo}] si se querían
+  cambiar o borrar; las que no cambian, ni se mencionan.
+- Todo o nada (`UnidadDeTrabajo.TodoONadaAsync`); usuario = el del token. Si llega `PathPedido` y no estaba enviado, lo mismo que el PUT de
+  siempre (`AplicarEnvio`, compartido: fecha de recepción #853 y su registro) y, después, el aviso de pedidos de venta que se retrasan
+  (#693). Respuesta `ResultadoGuardarPedidoCompraDTO` {Empresa, Pedido, Version, CabeceraCambiada, LineasNuevas, LineasCambiadas,
+  LineasBorradas, LineasNoModificables, Mensaje}. Errores: 400 `PETICION_GUARDAR_PEDIDO_COMPRA_INVALIDA`, 404, 409.
+- LA REGLA: `ReglaGuardarPedidoCompra.Aplicar` (pura, sobre las entidades). Tests: `GuardarPedidoCompraTests` (la parte de EF del
+  controlador no tiene prueba sin BD: probarla con un pedido de prueba antes de usarla en Nesto).
+
+### Facturas anteriores de un proveedor y propuesta (NestoAPI#931)
+**`GET api/PedidosCompra/{empresa}/Proveedores/{proveedor}/FacturasAnteriores?maximo=5`** (en `PedidosCompraFacturaController`; los mismos
+permisos que crear la factura, 403 a los demás; `maximo` 5 por defecto, hasta 20). Devuelve `Facturas` (de la más reciente: Factura, Fecha,
+NumeroDocumentoProv, FormaPago, PlazosPago, CodigoIvaProveedor, Asiento, Pedidos, BaseImponible, Total y Lineas con cuenta/producto, texto,
+IVA, delegación, forma de venta, departamento y centro de coste), `PedidosSinFacturar` (pedidos con líneas en estado −1 a 2, importes y nº
+de líneas) y `Propuesta` (`ReglaPropuestaFacturaProveedor`, pura): de la ÚLTIMA factura, sus líneas de tipo 2 o 3 y su forma y plazos de
+pago, `DeLaFactura`/`DeLaFacturaProveedor`/`DeFecha`, `AnterioresCoinciden` y `Diferencias` (de usted, una por factura que no lleva las
+mismas cuentas, IVA, delegación, forma de venta, departamento, centro de coste o forma y plazos; el texto y los importes no cuentan). Si la
+última es de mercancía, solo forma y plazos. Tests: `FacturasAnterioresProveedorTests`.
+
+**Consultas sin medir** (no se pueden probar contra la base real desde aquí; que las mida Carlos con un proveedor con muchas facturas, p. ej.
+el 1252): `RepositorioFacturasAnterioresProveedorSql.SQL_FACTURAS` (TOP N de CabFacturaCmp por Empresa + NºProveedor ordenado por fecha;
+LinPedidoCmp por Empresa + NºProveedor + NºFactura solo de esas facturas; asiento de ExtractoProveedor por Empresa + Número + TipoApunte 1
++ NºDocumento) y `SQL_PEDIDOS` (CabPedidoCmp por Empresa + NºProveedor con sus líneas sin facturar). Si LinPedidoCmp no tiene índice por
+NºProveedor o NºFactura, la primera puede recorrer la tabla: mirar el plan antes de usarla en Nesto.

@@ -1,6 +1,7 @@
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosCompra;
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace NestoAPI.Infraestructure.PedidosCompra
@@ -40,6 +41,98 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         {
             this.servicio = servicio;
             this.comprobadorFechas = comprobadorFechas;
+        }
+
+        /// <summary>
+        /// NestoAPI#929: la factura de un pedido de compra que YA tiene albarán, dentro de la transacción de quien llama
+        /// (ServicioFacturaPedidoCompra, con su «todo o nada»): prdCrearFacturaCmp por el mismo camino que <see cref="CrearUnaVez"/>. Lanza si el
+        /// procedimiento no la crea.
+        /// </summary>
+        public async Task<CrearFacturaCmpResponse> FacturarPedidoExistente(NVEntities db, string empresa, int pedido, DateTime fecha, string usuario)
+        {
+            CrearFacturaCmpResponse respuesta = await servicio.CrearFactura(pedido, fecha, db, usuario, empresa).ConfigureAwait(false);
+            if (respuesta == null || !respuesta.Exito)
+            {
+                throw new Exception($"No se ha podido crear la factura del pedido de compra {pedido}");
+            }
+            return respuesta;
+        }
+
+        /// <summary>
+        /// NestoAPI#930: el ensayo de CrearAlbaranYFactura. Las MISMAS comprobaciones previas que <see cref="CrearUnaVez"/> (factura ya registrada,
+        /// fecha de compras) y la previsión de la factura (<see cref="ReglaPrevisualizacionFacturaCompra"/>), sin escribir nada ni abrir transacción.
+        /// </summary>
+        public async Task<CrearFacturaCmpResponse> Ensayar(CrearFacturaCmpRequest request, FechasFacturaCompra fechas)
+        {
+            using (var db = new NVEntities())
+            {
+                PedidoCompraDTO pedido = request.Pedido ?? new PedidoCompraDTO();
+                CrearFacturaCmpResponse existente = await servicio.BuscarFacturaExistente(pedido.Proveedor, pedido.FacturaProveedor, db).ConfigureAwait(false);
+                ComprobacionFechaCompra comprobacion = await comprobadorFechas.Comprobar(
+                    Constantes.Empresas.EMPRESA_POR_DEFECTO, fechas.FechaFactura, pedido.Usuario, db).ConfigureAwait(false);
+                fechas.AplicarAlPedido(pedido);
+                var lector = new LectorDatosFacturaCompraSql(db);
+                PlazoPagoCompra plazo = await lector.LeerPlazo(Constantes.Empresas.EMPRESA_POR_DEFECTO, pedido.PlazosPago).ConfigureAwait(false);
+                EntradaPrevisualizacionFacturaCompra entrada = EntradaDesdePedido(pedido, fechas.FechaFactura, plazo, request.TotalEsperado);
+                entrada.YaRegistrada = existente;
+                entrada.ComprobacionFecha = comprobacion;
+                PrevisualizacionFacturaCompraDTO previsualizacion = await PrevisualizadorFacturaCompra
+                    .Previsualizar(lector, entrada, pedido.CodigoIvaProveedor).ConfigureAwait(false);
+                return new CrearFacturaCmpResponse
+                {
+                    Ensayo = true,
+                    Exito = false,
+                    YaExistia = existente != null,
+                    Factura = existente?.Factura ?? 0,
+                    AsientoFactura = existente?.AsientoFactura ?? 0,
+                    Pedido = pedido.Id,
+                    ImporteFactura = previsualizacion.Total,
+                    Previsualizacion = previsualizacion
+                };
+            }
+        }
+
+        /// <summary>
+        /// NestoAPI#930: la entrada de la previsión con el pedido que llega en la petición, como lo grabaría CrearPedido: sin las líneas de
+        /// producto a cantidad 0 y con el pronto pago del plazo si el pedido no lo trae. PURA.
+        /// </summary>
+        internal static EntradaPrevisualizacionFacturaCompra EntradaDesdePedido(PedidoCompraDTO pedido, DateTime fecha, PlazoPagoCompra plazo, decimal? totalEsperado)
+        {
+            if (pedido.DescuentoPP == 0 && plazo != null && plazo.DtoProntoPago > 0)
+            {
+                pedido.DescuentoPP = plazo.DtoProntoPago;
+            }
+            return new EntradaPrevisualizacionFacturaCompra
+            {
+                Empresa = string.IsNullOrWhiteSpace(pedido.Empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : pedido.Empresa.Trim(),
+                Pedido = pedido.Id == 0 ? (int?)null : pedido.Id,
+                Proveedor = pedido.Proveedor,
+                FacturaProveedor = pedido.FacturaProveedor,
+                Fecha = fecha,
+                FormaPago = pedido.FormaPago,
+                Plazo = pedido.PlazosPago,
+                PlazoPago = plazo,
+                PrimerVencimiento = pedido.PrimerVencimiento == default(DateTime) ? (DateTime?)null : pedido.PrimerVencimiento,
+                TotalEsperado = totalEsperado,
+                Lineas = (pedido.Lineas ?? new System.Collections.Generic.List<LineaPedidoCompraDTO>())
+                    .Where(l => l != null && !(l.Cantidad == 0 && l.TipoLinea == Constantes.TiposLineaCompra.PRODUCTO))
+                    .Select(l => new LineaEntradaFacturaCompra
+                    {
+                        Id = l.Id > 0 ? l.Id : 0,
+                        TipoLinea = l.TipoLinea,
+                        Producto = l.Producto,
+                        Grupo = l.Grupo,
+                        Texto = l.Texto,
+                        Cantidad = l.CantidadCobrada ?? l.Cantidad,
+                        BaseImponible = l.BaseImponible,
+                        CodigoIva = l.CodigoIvaProducto,
+                        PorcentajeIva = l.PorcentajeIva,
+                        Delegacion = l.Delegacion ?? Constantes.Empresas.DELEGACION_POR_DEFECTO,
+                        FormaVenta = l.FormaVenta ?? Constantes.Empresas.FORMA_VENTA_POR_DEFECTO,
+                        Departamento = l.Departamento,
+                        CentroCoste = l.CentroCoste
+                    }).ToList()
+            };
         }
 
         public async Task<CrearFacturaCmpResponse> CrearUnaVez(CrearFacturaCmpRequest request, FechasFacturaCompra fechas,

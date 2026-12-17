@@ -87,9 +87,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             return factura;
         }
 
-        public async Task<CrearFacturaCmpResponse> CrearFactura(int pedidoId, DateTime fecha, NVEntities db, string usuario = null)
+        public async Task<CrearFacturaCmpResponse> CrearFactura(int pedidoId, DateTime fecha, NVEntities db, string usuario = null, string empresa = null)
         {
-            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO;
+            // NestoAPI#929: la del pedido que se factura (null = la 1, como siempre)
+            empresa = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
             string numFactura = string.Empty;
             bool contabiliza = true;
 
@@ -138,7 +139,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                 respuesta.Exito = resultadoProcedimiento >= 0;
                 respuesta.Pedido = pedidoId;
                 respuesta.Factura = resultadoProcedimiento;
-                var factura = await db.CabFacturasCmp.SingleAsync(f => f.Número == respuesta.Factura.ToString());
+                string numeroFactura = respuesta.Factura.ToString();
+                var factura = await db.CabFacturasCmp.SingleAsync(f => f.Empresa == empresa && f.Número == numeroFactura);
                 var extracto = await db.ExtractosProveedor
                     .SingleAsync(e => e.Empresa == empresa && e.Número == factura.NºProveedor && e.TipoApunte == Constantes.TiposExtractoCliente.FACTURA && e.NºDocumento == respuesta.Factura.ToString());
                 respuesta.AsientoFactura = extracto.Asiento;
@@ -161,9 +163,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         /// 88130/88131, 17/08/26). La clave natural es proveedor + nº de factura del proveedor
         /// (NºDocumentoProv, que el SP copia del pedido a la factura).
         /// </summary>
-        public async Task<CrearFacturaCmpResponse> BuscarFacturaExistente(string proveedor, string facturaProveedor, NVEntities db)
+        public async Task<CrearFacturaCmpResponse> BuscarFacturaExistente(string proveedor, string facturaProveedor, NVEntities db, string empresa = null)
         {
-            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO;
+            empresa = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
             proveedor = proveedor?.Trim();
             facturaProveedor = facturaProveedor?.Trim();
             if (string.IsNullOrEmpty(proveedor) || string.IsNullOrEmpty(facturaProveedor))
