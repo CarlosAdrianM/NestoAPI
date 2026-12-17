@@ -16,7 +16,12 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         Task<CharlaAsesor> LeerCharlaAsync(Guid charla);
         Task<List<MensajeHistorialAsesor>> LeerHistorialAsync(Guid charla);
         Task<int> PreguntasHoyAsync(string usuario);
+        /// <summary>Lo gastado hoy por los empleados (las preguntas sin cliente).</summary>
         Task<decimal> GastoHoyAsync();
+        /// <summary>Lo gastado hoy por los clientes de la tienda.</summary>
+        Task<decimal> GastoHoyClientesAsync();
+        /// <summary>Las conversaciones que ha empezado hoy un cliente de la tienda.</summary>
+        Task<int> PreguntasNuevasHoyClienteAsync(string cliente);
         Task<int> GuardarMensajeAsync(MensajeAsesorNuevo mensaje);
         /// <summary>Quién hizo la pregunta del mensaje; null si no existe.</summary>
         Task<string> LeerUsuarioMensajeAsync(int mensaje);
@@ -94,10 +99,18 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             }
         }
 
+        internal const string SQL_CHARLA = @"
+SELECT c.Id, RTRIM(c.Usuario), RTRIM(c.Cliente),
+       ISNULL((SELECT MAX(m.Fecha) FROM dbo.BuscadorAsesorMensajes m WHERE m.Charla = c.Id), c.Creada),
+       (SELECT COUNT(*) FROM dbo.BuscadorAsesorMensajes m WHERE m.Charla = c.Id)
+FROM dbo.BuscadorAsesorCharlas c WHERE c.Id = @id";
+
         public Task<CharlaAsesor> LeerCharlaAsync(Guid charla) => Ejecutar(
-            "SELECT Id, RTRIM(Usuario) FROM dbo.BuscadorAsesorCharlas WHERE Id = @id",
+            SQL_CHARLA,
             c => c.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = charla,
-            async l => await l.ReadAsync().ConfigureAwait(false) ? new CharlaAsesor { Id = l.GetGuid(0), Usuario = Cad(l, 1) } : null);
+            async l => await l.ReadAsync().ConfigureAwait(false)
+                ? new CharlaAsesor { Id = l.GetGuid(0), Usuario = Cad(l, 1), Cliente = Cad(l, 2), UltimaActividad = l.GetDateTime(3), Mensajes = l.GetInt32(4) }
+                : null);
 
         public Task<List<MensajeHistorialAsesor>> LeerHistorialAsync(Guid charla) => Ejecutar(
             "SELECT Id, EsContinuacion, Pregunta, PreguntaClave FROM dbo.BuscadorAsesorMensajes WHERE Charla = @id ORDER BY Id",
@@ -118,18 +131,28 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             async l => await l.ReadAsync().ConfigureAwait(false) ? l.GetInt32(0) : 0);
 
         public Task<decimal> GastoHoyAsync() => Ejecutar(
-            "SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date)",
+            "SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NULL",
             null,
             async l => await l.ReadAsync().ConfigureAwait(false) ? l.GetDecimal(0) : 0m);
+
+        public Task<decimal> GastoHoyClientesAsync() => Ejecutar(
+            "SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NOT NULL",
+            null,
+            async l => await l.ReadAsync().ConfigureAwait(false) ? l.GetDecimal(0) : 0m);
+
+        public Task<int> PreguntasNuevasHoyClienteAsync(string cliente) => Ejecutar(
+            "SELECT COUNT(*) FROM dbo.BuscadorAsesorCharlas WHERE Cliente = @cliente AND Creada >= CAST(GETDATE() AS date)",
+            c => c.Parameters.Add("@cliente", SqlDbType.VarChar, 10).Value = Recortar((cliente ?? string.Empty).Trim(), 10),
+            async l => await l.ReadAsync().ConfigureAwait(false) ? l.GetInt32(0) : 0);
 
         internal const string SQL_GUARDAR_MENSAJE = @"
 SET XACT_ABORT ON;
 BEGIN TRAN;
 IF NOT EXISTS (SELECT 1 FROM dbo.BuscadorAsesorCharlas WITH (UPDLOCK, HOLDLOCK) WHERE Id = @charla)
-    INSERT dbo.BuscadorAsesorCharlas (Id, Usuario) VALUES (@charla, @usuario);
-INSERT dbo.BuscadorAsesorMensajes (Charla, Usuario, Pregunta, EsContinuacion, PreguntaClave, Entendido, Respuesta, Detalle, VersionesTextos,
+    INSERT dbo.BuscadorAsesorCharlas (Id, Usuario, Cliente) VALUES (@charla, @usuario, @cliente);
+INSERT dbo.BuscadorAsesorMensajes (Charla, Usuario, Cliente, Pregunta, EsContinuacion, PreguntaClave, Entendido, Respuesta, Detalle, VersionesTextos,
     Modelo, TokensEntrada, TokensSalida, Coste, Pasos, Milisegundos)
-VALUES (@charla, @usuario, @pregunta, @esContinuacion, @preguntaClave, @entendido, @respuesta, @detalle, @versiones,
+VALUES (@charla, @usuario, @cliente, @pregunta, @esContinuacion, @preguntaClave, @entendido, @respuesta, @detalle, @versiones,
     @modelo, @tokensEntrada, @tokensSalida, @coste, @pasos, @milisegundos);
 DECLARE @id int = CAST(SCOPE_IDENTITY() AS int);
 COMMIT;
@@ -141,6 +164,7 @@ SELECT @id;";
             {
                 c.Parameters.Add("@charla", SqlDbType.UniqueIdentifier).Value = m.Charla;
                 c.Parameters.Add("@usuario", SqlDbType.VarChar, 50).Value = Recortar(m.Usuario, 50);
+                c.Parameters.Add("@cliente", SqlDbType.VarChar, 10).Value = string.IsNullOrWhiteSpace(m.Cliente) ? (object)DBNull.Value : Recortar(m.Cliente.Trim(), 10);
                 c.Parameters.Add("@pregunta", SqlDbType.NVarChar, 1000).Value = Recortar(m.Pregunta, 1000);
                 c.Parameters.Add("@esContinuacion", SqlDbType.Bit).Value = m.EsContinuacion;
                 c.Parameters.Add("@preguntaClave", SqlDbType.NVarChar, 500).Value = (object)Recortar(m.PreguntaClave, 500) ?? DBNull.Value;
@@ -284,8 +308,9 @@ SELECT
     (SELECT COUNT(*) FROM dbo.BuscadorAsesorFichas WHERE Activa = 1),
     (SELECT COUNT(*) FROM dbo.BuscadorAsesorCriterios WHERE Activo = 1),
     (SELECT COUNT(*) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date)),
-    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date)),
-    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1));";
+    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NULL),
+    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)),
+    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NOT NULL);";
 
         public Task<EstadoBdAsesor> LeerEstadoAsync() => Ejecutar(
             SQL_ESTADO,
@@ -297,7 +322,8 @@ SELECT
                     CriteriosActivos = l.GetInt32(1),
                     PreguntasHoy = l.GetInt32(2),
                     GastoHoy = l.GetDecimal(3),
-                    GastoMes = l.GetDecimal(4)
+                    GastoMes = l.GetDecimal(4),
+                    GastoHoyClientes = l.GetDecimal(5)
                 }
                 : new EstadoBdAsesor());
 

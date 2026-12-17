@@ -30,8 +30,15 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     {
         public const string CODIGO = "BUSCADOR_ASESOR_TOPE";
 
-        public AsesorTopeException(string mensaje) : base(mensaje)
+        /// <summary>El código del error (por defecto el del tope del día).</summary>
+        public string Codigo { get; }
+        /// <summary>El estado HTTP: 429 los topes, 409 una conversación que ya no se puede retomar.</summary>
+        public int Estado { get; }
+
+        public AsesorTopeException(string mensaje, string codigo = CODIGO, int estado = 429) : base(mensaje)
         {
+            Codigo = codigo ?? CODIGO;
+            Estado = estado;
         }
     }
 
@@ -131,6 +138,12 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public string Sabe { get; set; }
         /// <summary>Duda: los productos que nombra la respuesta.</summary>
         public List<NombradoAsesorDTO> Nombrados { get; set; } = new List<NombradoAsesorDTO>();
+        /// <summary>Las preguntas que le quedan hoy (contando esta). Aditivo.</summary>
+        public int? PreguntasRestantes { get; set; }
+        /// <summary>Su tope de preguntas del día. Aditivo.</summary>
+        public int? TopeDia { get; set; }
+        /// <summary>Clientes de la tienda: "" (sin club o sin saberse), "Oro" o "Platino"; null para los empleados. Aditivo.</summary>
+        public string NivelClub { get; set; }
         public long Milisegundos { get; set; }
         public DetalleAsesorDTO Detalle { get; set; }
     }
@@ -197,8 +210,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public Dictionary<string, int> VersionesTextos { get; set; } = new Dictionary<string, int>();
         public List<string> TextosQueFaltan { get; set; } = new List<string>();
         public int PreguntasHoy { get; set; }
+        /// <summary>Lo gastado hoy por los empleados (el tope de GastoDiaUsd).</summary>
         public decimal GastoHoyUsd { get; set; }
+        /// <summary>Lo gastado hoy por los clientes de la tienda (su tope aparte).</summary>
+        public decimal GastoHoyClientesUsd { get; set; }
         public decimal GastoMesUsd { get; set; }
+        /// <summary>Buscador.Asesor.Clientes: si los clientes de la tienda pueden preguntar.</summary>
+        public bool ClientesAbiertos { get; set; }
+        public decimal TopeGastoDiaClientesUsd { get; set; }
         public string Modo { get; set; }
         public string Modelo { get; set; }
         public int TopePreguntasDia { get; set; }
@@ -214,6 +233,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public int CriteriosActivos { get; set; }
         public int PreguntasHoy { get; set; }
         public decimal GastoHoy { get; set; }
+        public decimal GastoHoyClientes { get; set; }
         public decimal GastoMes { get; set; }
     }
 
@@ -221,6 +241,11 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     {
         public Guid Id { get; set; }
         public string Usuario { get; set; }
+        /// <summary>El cliente de la tienda que la empezó (null si es de un empleado).</summary>
+        public string Cliente { get; set; }
+        /// <summary>El último mensaje (o cuándo empezó).</summary>
+        public DateTime? UltimaActividad { get; set; }
+        public int Mensajes { get; set; }
     }
 
     public class MensajeHistorialAsesor
@@ -235,6 +260,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     {
         public Guid Charla { get; set; }
         public string Usuario { get; set; }
+        /// <summary>El cliente de la tienda (del token); null si pregunta un empleado.</summary>
+        public string Cliente { get; set; }
         public string Pregunta { get; set; }
         public bool EsContinuacion { get; set; }
         public string PreguntaClave { get; set; }

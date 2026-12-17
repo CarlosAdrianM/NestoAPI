@@ -296,6 +296,7 @@
     <Compile Include="Infrastructure\Calidad\EnvioEncuestasTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\BuscadorAsesorTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\ParidadBuscadorAsesorTests.cs" />
+    <Compile Include="Infrastructure\Buscador\Asesor\LimitesClientesAsesorTests.cs" />
     <Compile Include="Infrastructure\Club\ClubTests.cs" />
     <Compile Include="Infrastructure\Club\MiClubTests.cs" />
     <Compile Include="Infrastructure\Club\BeneficiosClubTests.cs" />

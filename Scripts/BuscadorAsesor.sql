@@ -108,6 +108,7 @@ BEGIN
     CREATE TABLE dbo.BuscadorAsesorCharlas (
         Id uniqueidentifier NOT NULL,
         Usuario varchar(50) NOT NULL,
+        Cliente varchar(10) NULL,               -- el cliente de la tienda (del token); NULL = un empleado
         Creada datetime NOT NULL CONSTRAINT DF_BuscadorAsesorCharlas_Creada DEFAULT (GETDATE()),
         CONSTRAINT PK_BuscadorAsesorCharlas PRIMARY KEY CLUSTERED (Id)
     );
@@ -123,6 +124,7 @@ BEGIN
         Id int IDENTITY(1,1) NOT NULL,
         Charla uniqueidentifier NOT NULL,
         Usuario varchar(50) NOT NULL,
+        Cliente varchar(10) NULL,               -- el cliente de la tienda; NULL = un empleado (el gasto de cada uno va aparte)
         Pregunta nvarchar(1000) NOT NULL,
         EsContinuacion bit NOT NULL,            -- 0 = pregunta nueva (la charla se cuenta desde la última)
         PreguntaClave nvarchar(500) NULL,       -- la que hizo la asesora (forma parte de la charla)
@@ -146,6 +148,17 @@ ELSE
     PRINT 'BuscadorAsesorMensajes: ya existía (no se toca).';
 GO
 
+-- Los clientes de la tienda (límites por nivel del club): por si las tablas se crearon con una versión anterior de este script
+IF COL_LENGTH('dbo.BuscadorAsesorCharlas', 'Cliente') IS NULL
+    ALTER TABLE dbo.BuscadorAsesorCharlas ADD Cliente varchar(10) NULL;
+IF COL_LENGTH('dbo.BuscadorAsesorMensajes', 'Cliente') IS NULL
+    ALTER TABLE dbo.BuscadorAsesorMensajes ADD Cliente varchar(10) NULL;
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BuscadorAsesorCharlas_ClienteCreada' AND object_id = OBJECT_ID('dbo.BuscadorAsesorCharlas'))
+    CREATE INDEX IX_BuscadorAsesorCharlas_ClienteCreada ON dbo.BuscadorAsesorCharlas (Cliente, Creada);
+GO
+
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BuscadorAsesorMensajes_Charla' AND object_id = OBJECT_ID('dbo.BuscadorAsesorMensajes'))
     CREATE INDEX IX_BuscadorAsesorMensajes_Charla ON dbo.BuscadorAsesorMensajes (Charla, Id);
 GO
@@ -155,7 +168,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BuscadorAsesorMensajes
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_BuscadorAsesorMensajes_Fecha' AND object_id = OBJECT_ID('dbo.BuscadorAsesorMensajes'))
-    CREATE INDEX IX_BuscadorAsesorMensajes_Fecha ON dbo.BuscadorAsesorMensajes (Fecha) INCLUDE (Coste);
+    CREATE INDEX IX_BuscadorAsesorMensajes_Fecha ON dbo.BuscadorAsesorMensajes (Fecha) INCLUDE (Coste, Cliente);
 GO
 
 IF OBJECT_ID('dbo.BuscadorAsesorValoraciones', 'U') IS NULL

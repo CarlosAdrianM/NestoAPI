@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
 using System.Web.Http;
 using System.Web.Http.Description;
@@ -22,7 +23,8 @@ namespace NestoAPI.Controllers
     /// <summary>
     /// El asesor del buscador («Modo IA»): contesta preguntas de producto con lo que dicen nuestras fichas y criterios (ver
     /// docs/claude/buscador.md). Es aparte de GET api/buscador (Lucene, público), que no cambia. Quién puede preguntar lo dice el
-    /// interruptor Buscador.Asesor (<see cref="ReglaPermisosAsesor"/>); los clientes de la tienda, nunca. La gestión (importar, vectores,
+    /// interruptor Buscador.Asesor (<see cref="ReglaPermisosAsesor"/>); los clientes de la tienda, solo con el suyo propio
+    /// (Buscador.Asesor.Clientes, sin fila = cerrado) y con los límites de su nivel del club (<see cref="ReglaLimitesClientesAsesor"/>). La gestión (importar, vectores,
     /// estado y mensajes) es de Dirección e Informática.
     /// </summary>
     [Authorize]
@@ -77,6 +79,27 @@ namespace NestoAPI.Controllers
 
         private string Usuario => User?.Identity?.Name;
         private bool EsGestion => ReglaPermisosAsesor.EsGestion(User);
+        private bool EsClienteTienda => ValidadorAccesoCliente.EsClienteTienda(User);
+        /// <summary>El cliente del token (claim «cliente»): con un cliente de la tienda es SIEMPRE este, nunca uno que venga en la petición.</summary>
+        private string ClienteDelToken => (User?.Identity as System.Security.Claims.ClaimsIdentity)?.FindFirst("cliente")?.Value?.Trim();
+
+        /// <summary>
+        /// Las acciones abiertas a los clientes de la tienda (Puede, Preguntar y Valoracion) siguen CERRADAS mientras su interruptor
+        /// (Buscador.Asesor.Clientes, sin fila = cerrado) no esté encendido: el mismo 403 que pone <see cref="CerradoAClientesTiendaAttribute"/>.
+        /// Null si se puede seguir.
+        /// </summary>
+        private IHttpActionResult CerradoAClientes()
+        {
+            if (!EsClienteTienda || (parametros.Clientes()?.Abierto ?? false))
+            {
+                return null;
+            }
+            return Request != null
+                ? ResponseMessage(Request.CreateErrorResponse(HttpStatusCode.Forbidden, ValidadorAccesoCliente.MENSAJE_OPERACION_INTERNA))
+                : (IHttpActionResult)Content(HttpStatusCode.Forbidden, ValidadorAccesoCliente.MENSAJE_OPERACION_INTERNA);
+        }
+
+        private PuedeAsesorDTO Puede() => ReglaPermisosAsesor.Puede(parametros.Modo(), User, parametros.Clientes()?.Abierto ?? false);
 
         private IHttpActionResult Error(HttpStatusCode estado, string codigo, string mensaje) =>
             Content(estado, new Dictionary<string, object>
@@ -106,7 +129,7 @@ namespace NestoAPI.Controllers
             }
             catch (AsesorTopeException ex)
             {
-                return Error((HttpStatusCode)429, AsesorTopeException.CODIGO, ex.Message);
+                return Error((HttpStatusCode)ex.Estado, ex.Codigo, ex.Message);
             }
             catch (AsesorNoEncontradoException ex)
             {
@@ -118,15 +141,22 @@ namespace NestoAPI.Controllers
         [HttpGet]
         [Route("api/Buscador/Asesor/Puede")]
         [ResponseType(typeof(PuedeAsesorDTO))]
-        public IHttpActionResult GetPuede() => Ok(ReglaPermisosAsesor.Puede(parametros.Modo(), User));
+        [AbiertoAClientesTienda]
+        public IHttpActionResult GetPuede() => CerradoAClientes() ?? Ok(Puede());
 
         // POST api/Buscador/Asesor/Preguntar {Charla?, Pregunta}
         [HttpPost]
         [Route("api/Buscador/Asesor/Preguntar")]
         [ResponseType(typeof(RespuestaPreguntarAsesorDTO))]
+        [AbiertoAClientesTienda]
         public async Task<IHttpActionResult> PostPreguntar([FromBody] PreguntarAsesorDTO peticion)
         {
-            PuedeAsesorDTO puede = ReglaPermisosAsesor.Puede(parametros.Modo(), User);
+            IHttpActionResult cerrado = CerradoAClientes();
+            if (cerrado != null)
+            {
+                return cerrado;
+            }
+            PuedeAsesorDTO puede = Puede();
             if (!puede.Puede)
             {
                 return Content(HttpStatusCode.Forbidden, puede.Motivo);
@@ -137,17 +167,24 @@ namespace NestoAPI.Controllers
                 return BadRequest(MENSAJE_PREGUNTA);
             }
             return await Atender(async () =>
-                Ok(await servicio().PreguntarAsync(peticion.Charla, pregunta, Usuario, EsGestion).ConfigureAwait(false))).ConfigureAwait(false);
+                Ok(await servicio().PreguntarAsync(peticion.Charla, pregunta, Usuario, EsGestion && !EsClienteTienda, EsClienteTienda ? ClienteDelToken : null)
+                    .ConfigureAwait(false))).ConfigureAwait(false);
         }
 
         // POST api/Buscador/Asesor/Mensajes/{id}/Valoracion
         [HttpPost]
         [Route("api/Buscador/Asesor/Mensajes/{id:int}/Valoracion")]
+        [AbiertoAClientesTienda]
         public async Task<IHttpActionResult> PostValoracion(int id, [FromBody] ValoracionAsesorDTO valoracion)
         {
-            if (!EsGestion && !ReglaPermisosAsesor.Puede(parametros.Modo(), User).Puede)
+            IHttpActionResult cerrado = CerradoAClientes();
+            if (cerrado != null)
             {
-                return Content(HttpStatusCode.Forbidden, ReglaPermisosAsesor.Puede(parametros.Modo(), User).Motivo);
+                return cerrado;
+            }
+            if (!EsGestion && !Puede().Puede)
+            {
+                return Content(HttpStatusCode.Forbidden, Puede().Motivo);
             }
             string nota = NOTAS.FirstOrDefault(n => string.Equals(n, valoracion?.Nota?.Trim(), StringComparison.OrdinalIgnoreCase));
             if (nota == null)
@@ -161,7 +198,7 @@ namespace NestoAPI.Controllers
             valoracion.Nota = nota;
             return await Atender(async () =>
             {
-                await servicio().ValorarAsync(id, Usuario, EsGestion, valoracion).ConfigureAwait(false);
+                await servicio().ValorarAsync(id, Usuario, EsGestion && !EsClienteTienda, valoracion).ConfigureAwait(false);
                 return Ok();
             }).ConfigureAwait(false);
         }

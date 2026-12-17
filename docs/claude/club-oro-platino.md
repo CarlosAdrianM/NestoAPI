@@ -487,6 +487,13 @@ club APAGADO y sin tablas, como lo de antes. Código en `Infraestructure/Club/Pa
 
 No verificado: las consultas nuevas contra la BD real (las tablas del club aún no existen; las mide la medición nocturna, «w3» y «w4»).
 
+## Asesor del buscador: límites según el nivel (17/12/26)
+Las clientas de la tienda, si algún día se les abre el asesor (`Buscador.Asesor.Clientes`, sin fila = cerrado), tienen límites según su
+nivel: resto 5 preguntas nuevas al día, 6 mensajes por conversación y 7 días para retomarla; Oro 20, 15 y 3 meses; Platino 50, sin tope y un
+año; y en el gasto del día de los clientes se corta antes al resto (70 %) que a Oro (90 %) y a Platino (100 %). El nivel sale de
+`IServicioClub.NivelVigente` con el límite de 1,5 s del login (`NivelClubLogin`); apagado, suspendida o sin saberse = el resto. Detalle en
+`buscador.md`.
+
 ## Pendiente (otros cortes)
 2 portes: encender `Club.CondonacionPortes` cuando se cierren sus dudas (hecho el 11/12/26, apagado), 3 Nesto (ficha y pantalla de aprobación), 5
 eventos, 6 cursos, 7 TNV, 8 indicadores, 9 febrero. Todos deben preguntar SOLO a `IServicioClub.NivelVigente`.

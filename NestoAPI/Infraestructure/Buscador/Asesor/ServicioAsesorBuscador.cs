@@ -1,4 +1,6 @@
+using NestoAPI.Infraestructure.Club;
 using NestoAPI.Infraestructure.Productos;
+using NestoAPI.Models;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -32,10 +34,17 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         private readonly IParametrosAsesor parametros;
         private readonly Func<ILectorDisponiblesProductos> disponibles;
         private readonly Action<Exception> registrar;
+        private readonly Func<string, Task<NivelVigenteClub>> nivelClub;
+        private readonly Func<DateTime> ahora;
 
+        /// <param name="nivelClub">El nivel vigente del club de un cliente de la tienda; null = no se sabe. Por defecto, el del login de la tienda
+        /// (<see cref="NivelClubLogin"/>: 1,5 s como mucho y nunca lanza).</param>
         public ServicioAsesorBuscador(IRepositorioAsesor repositorio, IProveedorCatalogoAsesor catalogo, IClienteIaAsesor ia, IParametrosAsesor parametros,
-            Func<ILectorDisponiblesProductos> disponibles, Action<Exception> registrar = null)
+            Func<ILectorDisponiblesProductos> disponibles, Action<Exception> registrar = null, Func<string, Task<NivelVigenteClub>> nivelClub = null,
+            Func<DateTime> ahora = null)
         {
+            this.nivelClub = nivelClub ?? (cliente => NivelClubLogin.Leer(new ServicioClub(), Constantes.Empresas.EMPRESA_POR_DEFECTO, cliente));
+            this.ahora = ahora ?? (() => DateTime.Now);
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.catalogo = catalogo ?? throw new ArgumentNullException(nameof(catalogo));
             this.ia = ia ?? throw new ArgumentNullException(nameof(ia));
@@ -122,7 +131,42 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             return t;
         }
 
-        public async Task<RespuestaPreguntarAsesorDTO> PreguntarAsync(Guid? charla, string pregunta, string usuario, bool conDetalle)
+        /// <summary>El usuario se guarda en 50 caracteres (el correo de un cliente de la tienda puede ser más largo): se compara igual.</summary>
+        internal static bool MismoUsuario(string guardado, string usuario)
+        {
+            string Corto(string s)
+            {
+                string x = (s ?? string.Empty).Trim();
+                return x.Length > 50 ? x.Substring(0, 50).TrimEnd() : x;
+            }
+            return string.Equals(Corto(guardado), Corto(usuario), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Lo que se sabe de los topes de quien pregunta, para la respuesta.</summary>
+        private class Cuota
+        {
+            public int? TopeDia;
+            public int? Restantes;
+            public string NivelClub;
+        }
+
+        /// <summary>El nivel del club, sin lanzar nunca: si falla, no se sabe (y cuenta como el resto).</summary>
+        private async Task<NivelVigenteClub> LeerNivelClub(string cliente)
+        {
+            try
+            {
+                return await nivelClub(cliente).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception("[Buscador asesor] No se ha podido leer el nivel del club: " + ex.Message, ex));
+                return null;
+            }
+        }
+
+        /// <param name="clienteTienda">El cliente del token si pregunta un cliente de la tienda (límites según su nivel del club); null si es
+        /// un empleado.</param>
+        public async Task<RespuestaPreguntarAsesorDTO> PreguntarAsync(Guid? charla, string pregunta, string usuario, bool conDetalle, string clienteTienda = null)
         {
             Stopwatch reloj = Stopwatch.StartNew();
             string q = (pregunta ?? string.Empty).Trim();
@@ -131,27 +175,60 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 throw new ArgumentException("La pregunta tiene que tener entre 1 y 1.000 caracteres.");
             }
 
+            string cliente = string.IsNullOrWhiteSpace(clienteTienda) ? null : clienteTienda.Trim();
             List<MensajeHistorialAsesor> mensajes = new List<MensajeHistorialAsesor>();
+            CharlaAsesor leida = null;
             if (charla.HasValue)
             {
-                CharlaAsesor c = await repositorio.LeerCharlaAsync(charla.Value).ConfigureAwait(false);
-                if (c == null || !string.Equals(c.Usuario?.Trim(), usuario?.Trim(), StringComparison.OrdinalIgnoreCase))
+                leida = await repositorio.LeerCharlaAsync(charla.Value).ConfigureAwait(false);
+                if (leida == null || !MismoUsuario(leida.Usuario, usuario)
+                    || !string.Equals(leida.Cliente?.Trim() ?? string.Empty, cliente ?? string.Empty, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new AsesorNoEncontradoException(MENSAJE_CHARLA_NO_ENCONTRADA);
                 }
-                mensajes = await repositorio.LeerHistorialAsync(charla.Value).ConfigureAwait(false) ?? new List<MensajeHistorialAsesor>();
             }
 
             // Topes, antes de gastar
-            int tope = parametros.PreguntasDia();
-            if (await repositorio.PreguntasHoyAsync(usuario).ConfigureAwait(false) >= tope)
+            Cuota cuota = new Cuota();
+            if (cliente != null)
             {
-                throw new AsesorTopeException($"Ha llegado al máximo de {tope} preguntas al asesor por hoy. Mañana podrá seguir.");
+                // Un cliente de la tienda: según su nivel del club (ReglaLimitesClientesAsesor); su gasto va aparte del de los empleados
+                ParametrosClientesAsesor pc = parametros.Clientes() ?? new ParametrosClientesAsesor();
+                SituacionClienteAsesor situacion = new SituacionClienteAsesor
+                {
+                    Club = await LeerNivelClub(cliente).ConfigureAwait(false),
+                    EsNueva = leida == null,
+                    PreguntasNuevasHoy = await repositorio.PreguntasNuevasHoyClienteAsync(cliente).ConfigureAwait(false),
+                    MensajesConversacion = leida?.Mensajes ?? 0,
+                    UltimaActividadConversacion = leida?.UltimaActividad,
+                    Ahora = ahora(),
+                    GastoClientesHoy = await repositorio.GastoHoyClientesAsync().ConfigureAwait(false)
+                };
+                DecisionLimitesAsesor decision = ReglaLimitesClientesAsesor.Decidir(pc, situacion);
+                if (!decision.Puede)
+                {
+                    throw new AsesorTopeException(decision.Mensaje, decision.Codigo, decision.Estado);
+                }
+                cuota = new Cuota { TopeDia = decision.TopeDia, Restantes = decision.PreguntasRestantes, NivelClub = decision.NivelClub };
             }
-            decimal topeGasto = parametros.GastoDiaUsd();
-            if (await repositorio.GastoHoyAsync().ConfigureAwait(false) >= topeGasto)
+            else
             {
-                throw new AsesorTopeException("El asesor ha llegado al gasto máximo de hoy. Mañana volverá a estar disponible.");
+                int tope = parametros.PreguntasDia();
+                int hoy = await repositorio.PreguntasHoyAsync(usuario).ConfigureAwait(false);
+                if (hoy >= tope)
+                {
+                    throw new AsesorTopeException($"Ha llegado al máximo de {tope} preguntas al asesor por hoy. Mañana podrá seguir.");
+                }
+                decimal topeGasto = parametros.GastoDiaUsd();
+                if (await repositorio.GastoHoyAsync().ConfigureAwait(false) >= topeGasto)
+                {
+                    throw new AsesorTopeException("El asesor ha llegado al gasto máximo de hoy. Mañana volverá a estar disponible.");
+                }
+                cuota = new Cuota { TopeDia = tope, Restantes = Math.Max(0, tope - hoy - 1) };
+            }
+            if (charla.HasValue)
+            {
+                mensajes = await repositorio.LeerHistorialAsync(charla.Value).ConfigureAwait(false) ?? new List<MensajeHistorialAsesor>();
             }
 
             CatalogoAsesor cat = await catalogo.ObtenerAsync().ConfigureAwait(false);
@@ -319,7 +396,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     Producto = n.Producto,
                     Nombre = n.Nombre,
                     Disponible = disponible.TryGetValue(n.Producto, out int? d) ? d : null
-                }).ToList()
+                }).ToList(),
+                PreguntasRestantes = cuota.Restantes,
+                TopeDia = cuota.TopeDia,
+                NivelClub = cuota.NivelClub
             };
             dto.Milisegundos = reloj.ElapsedMilliseconds;
 
@@ -329,6 +409,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 {
                     Charla = dto.Charla,
                     Usuario = usuario,
+                    Cliente = cliente,
                     Pregunta = q,
                     EsContinuacion = esContinuacion,
                     PreguntaClave = dto.PreguntaClave,
@@ -411,7 +492,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public async Task ValorarAsync(int mensaje, string usuario, bool esGestion, ValoracionAsesorDTO valoracion)
         {
             string dueno = await repositorio.LeerUsuarioMensajeAsync(mensaje).ConfigureAwait(false);
-            if (dueno == null || (!esGestion && !string.Equals(dueno.Trim(), usuario?.Trim(), StringComparison.OrdinalIgnoreCase)))
+            if (dueno == null || (!esGestion && !MismoUsuario(dueno, usuario)))
             {
                 throw new AsesorNoEncontradoException(MENSAJE_MENSAJE_NO_ENCONTRADO);
             }
@@ -441,6 +522,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 TextosQueFaltan = TextosAsesor.TODOS.Where(t => !datos.Textos.ContainsKey(t)).ToList(),
                 PreguntasHoy = bd.PreguntasHoy,
                 GastoHoyUsd = bd.GastoHoy,
+                GastoHoyClientesUsd = bd.GastoHoyClientes,
+                ClientesAbiertos = parametros.Clientes()?.Abierto ?? false,
+                TopeGastoDiaClientesUsd = parametros.Clientes()?.GastoDiaUsd ?? ReglaLimitesClientesAsesor.GASTO_DIA_POR_DEFECTO,
                 GastoMesUsd = bd.GastoMes,
                 Modo = parametros.Modo().ToString(),
                 Modelo = parametros.Modelo(),

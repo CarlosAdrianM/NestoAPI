@@ -71,11 +71,19 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public static bool EsGestion(IPrincipal usuario) =>
             usuario != null && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION) || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
 
-        public static PuedeAsesorDTO Puede(ModoAsesor modo, bool esClienteTienda, bool esGestion)
+        /// <summary>
+        /// Los clientes de la tienda solo con su interruptor propio (<see cref="ReglaLimitesClientesAsesor.CLAVE_ABIERTO"/>, sin fila =
+        /// cerrado), que no cambia con «Empleados»; «Apagado» apaga también a los clientes.
+        /// </summary>
+        public static PuedeAsesorDTO Puede(ModoAsesor modo, bool esClienteTienda, bool esGestion, bool clientesAbiertos = false)
         {
             if (esClienteTienda)
             {
-                return new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_TIENDA };
+                if (!clientesAbiertos)
+                {
+                    return new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_TIENDA };
+                }
+                return modo == ModoAsesor.Apagado ? new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_APAGADO } : new PuedeAsesorDTO { Puede = true };
             }
             switch (modo)
             {
@@ -88,8 +96,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             }
         }
 
-        public static PuedeAsesorDTO Puede(ModoAsesor modo, IPrincipal usuario) =>
-            Puede(modo, ValidadorAccesoCliente.EsClienteTienda(usuario), EsGestion(usuario));
+        public static PuedeAsesorDTO Puede(ModoAsesor modo, IPrincipal usuario, bool clientesAbiertos = false) =>
+            Puede(modo, ValidadorAccesoCliente.EsClienteTienda(usuario), EsGestion(usuario), clientesAbiertos);
     }
 
     /// <summary>Los parámetros del asesor (interruptor, topes y modelo).</summary>
@@ -99,6 +107,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         int PreguntasDia();
         decimal GastoDiaUsd();
         string Modelo();
+        /// <summary>Los de los clientes de la tienda: interruptor, gasto del día y límites por nivel del club.</summary>
+        ParametrosClientesAsesor Clientes();
     }
 
     /// <summary>Se leen de ParametrosUsuario empresa 1, «(defecto)», y se recuerdan un minuto. Nunca lanza: si no se puede leer, lo de por defecto.</summary>
@@ -137,5 +147,29 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public int PreguntasDia() => ReglaPermisosAsesor.InterpretarPreguntasDia(Leer(ReglaPermisosAsesor.CLAVE_PREGUNTAS_DIA));
         public decimal GastoDiaUsd() => ReglaPermisosAsesor.InterpretarGastoDia(Leer(ReglaPermisosAsesor.CLAVE_GASTO_DIA));
         public string Modelo() => ReglaPermisosAsesor.InterpretarModelo(Leer(ReglaPermisosAsesor.CLAVE_MODELO));
+
+        public ParametrosClientesAsesor Clientes()
+        {
+            LimitesNivelAsesor Nivel(NivelLimitesAsesor nivel)
+            {
+                LimitesNivelAsesor d = ReglaLimitesClientesAsesor.PorDefecto(nivel);
+                string sufijo = ReglaLimitesClientesAsesor.Sufijo(nivel);
+                return new LimitesNivelAsesor
+                {
+                    PreguntasDia = ReglaLimitesClientesAsesor.InterpretarEntero(Leer(ReglaLimitesClientesAsesor.PREFIJO_PREGUNTAS_DIA + sufijo), d.PreguntasDia),
+                    MensajesConversacion = ReglaLimitesClientesAsesor.InterpretarMensajes(Leer(ReglaLimitesClientesAsesor.PREFIJO_MENSAJES + sufijo), d.MensajesConversacion),
+                    DiasRetomar = ReglaLimitesClientesAsesor.InterpretarEntero(Leer(ReglaLimitesClientesAsesor.PREFIJO_DIAS_RETOMAR + sufijo), d.DiasRetomar),
+                    UmbralGasto = ReglaLimitesClientesAsesor.InterpretarUmbral(Leer(ReglaLimitesClientesAsesor.PREFIJO_UMBRAL_GASTO + sufijo), d.UmbralGasto)
+                };
+            }
+            return new ParametrosClientesAsesor
+            {
+                Abierto = ReglaLimitesClientesAsesor.InterpretarAbierto(Leer(ReglaLimitesClientesAsesor.CLAVE_ABIERTO)),
+                GastoDiaUsd = ReglaLimitesClientesAsesor.InterpretarDecimal(Leer(ReglaLimitesClientesAsesor.CLAVE_GASTO_DIA), ReglaLimitesClientesAsesor.GASTO_DIA_POR_DEFECTO),
+                Resto = Nivel(NivelLimitesAsesor.Resto),
+                Oro = Nivel(NivelLimitesAsesor.Oro),
+                Platino = Nivel(NivelLimitesAsesor.Platino)
+            };
+        }
     }
 }

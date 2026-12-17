@@ -86,3 +86,38 @@ cortes por medicación y la limpieza); los criterios y los textos, de `importar_
   detalle: `Clase`, `AvisosUsados`, `Cita`, `Juez` y `Corregida`. Pasos nuevos: `CLASE`, `DUDA`, `JUEZ`, `DUDA (repaso)`.
 - **Constantes en código** (mensajes al usuario, no instrucciones): `AVISO_MEDICACION`, `AVISO_NO_ENCONTRADO` y la expresión de las
   promesas de seguridad.
+
+## Asesor, corte 3: clientes de la tienda con límites según el nivel del club (17/12/26)
+
+Números aprobados por Carlos. Regla pura `ReglaLimitesClientesAsesor` (`LimitesClientesAsesor.cs`).
+
+- **Siguen cerrados:** `Puede`, `Preguntar` y `Valoracion` llevan `[AbiertoAClientesTienda]`, pero con un token de cliente contestan el
+  MISMO 403 que el filtro mientras `Buscador.Asesor.Clientes` no esté encendido (sin fila = cerrado; `Encendido`/`1` = abierto). No cambia
+  con `Buscador.Asesor` = `Empleados`; `Apagado` apaga también a los clientes. La gestión (Estado, Mensajes, Importar, Vectores) sigue
+  cerrada siempre. El cliente es SIEMPRE el del claim «cliente» del token.
+- **Nivel:** `IServicioClub.NivelVigente` por `NivelClubLogin.Leer` (1,5 s como mucho, nunca lanza). Club apagado o antes de la fecha
+  (no `Sabido`), suspendida, sin nivel o sin saberse = el resto.
+- **Límites por nivel** (resto / Oro / Platino): preguntas nuevas al día (conversaciones que empiezan, contadas en `BuscadorAsesorCharlas`
+  por cliente) 5 / 20 / 50; mensajes en una conversación 6 / 15 / sin tope propio; conversación que se puede retomar desde su último
+  mensaje 7 / 90 / 365 días. Solo se limita lo que se pregunta o se retoma: no se borra nada.
+- **Gasto:** `Buscador.Asesor.GastoDiaUsd` sigue siendo el de los empleados (mensajes sin cliente); el de los clientes va aparte,
+  `Buscador.Asesor.Clientes.GastoDiaUsd` (5), y se corta por orden: el resto al 70 %, Oro al 90 % y Platino al 100 %.
+- **Respuestas:** aditivos `PreguntasRestantes`, `TopeDia` y `NivelClub` («», «Oro», «Platino»; null para empleados, que también
+  reciben su tope y lo que les queda). Topes: 429 `BUSCADOR_ASESOR_TOPE` (día), `…_TOPE_CONVERSACION` y `…_TOPE_GASTO`; 409
+  `BUSCADOR_ASESOR_CONVERSACION_CADUCADA`. Mensajes de usted; al resto se le menciona el club solo si está en vigor (y no a una socia
+  suspendida).
+- **La seguridad no depende del nivel** (embarazo, medicación, avisos): es la misma regla para todos.
+- **Tablas:** `Cliente` en `BuscadorAsesorCharlas` y `BuscadorAsesorMensajes` (en el CREATE y con `ALTER … ADD` si ya existieran),
+  índice `IX_BuscadorAsesorCharlas_ClienteCreada`; el estado da `GastoHoyClientesUsd`, `ClientesAbiertos` y `TopeGastoDiaClientesUsd`.
+
+| Parámetro («(defecto)», empresa 1) | Sin fila |
+|---|---|
+| `Buscador.Asesor.Clientes` | cerrado |
+| `Buscador.Asesor.Clientes.GastoDiaUsd` | 5 |
+| `Buscador.Asesor.Clientes.PreguntasDia.Resto` / `.Oro` / `.Platino` | 5 / 20 / 50 |
+| `Buscador.Asesor.Clientes.MensajesConversacion.Resto` / `.Oro` / `.Platino` | 6 / 15 / sin tope («0» = sin tope) |
+| `Buscador.Asesor.Clientes.DiasRetomar.Resto` / `.Oro` / `.Platino` | 7 / 90 / 365 |
+| `Buscador.Asesor.Clientes.UmbralGasto.Resto` / `.Oro` / `.Platino` | 0,70 / 0,90 / 1,00 (admite «70») |
+
+Sin hacer: no hay una lista de «mis conversaciones» para el cliente (lo que se enseña); cuando la haya, con el mismo plazo de
+`DiasRetomar`.
