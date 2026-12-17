@@ -424,6 +424,7 @@
     <Compile Include="Infraestructure\PedidosVenta\PermisosPedidoTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ListasYBusquedaPedidosTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AutorizacionDuplicadaTests.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\AutorizacionesModificacionPedidoTests.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\InformeRepartoTests.cs" />
     <Compile Include="Infraestructure\Agencias\RepartoPropio\KmJornadasRepartoTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ValidadorFechaEntregaTests.cs" />

@@ -26,6 +26,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public PedidoVentaDTO Pedido { get; set; }
         /// <summary>Opcional, 500 como mucho.</summary>
         public string Comentario { get; set; }
+        /// <summary>
+        /// 17/12/26 (aditivo): ampliar desde la plantilla. El número del pedido al que se añade <see cref="Pedido"/> (la ampliación, con
+        /// número 0), como hace POST api/PedidosVenta/UnirPedidos: la API junta las dos cosas con las MISMAS piezas de la unión y lo que
+        /// se pide es una modificación de ese pedido. Null = como siempre (con <c>Pedido.numero</c> &gt; 0, cambios en ese pedido).
+        /// </summary>
+        public int? AmpliarPedido { get; set; }
     }
 
     /// <summary>POST …/{id}/Autorizar.</summary>
@@ -38,6 +44,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         /// Autorizar contesta 409 AUTORIZACION_POSIBLE_DUPLICADA y no crea nada; con true, se autoriza como siempre.
         /// </summary>
         public bool? ConfirmarDuplicada { get; set; }
+        /// <summary>
+        /// 17/12/26: quien autoriza sabe que son CAMBIOS en un pedido que ya existe (y los ha visto). Sin esto a true, una solicitud de
+        /// modificación da 409 AUTORIZACION_ES_MODIFICACION y no se toca nada: un Nesto o una NestoApp de antes enseñan el pedido como si
+        /// fuera nuevo y no deben aplicar algo distinto de lo que ven. Con las solicitudes de pedidos nuevos no se mira.
+        /// </summary>
+        public bool? ConfirmarModificacion { get; set; }
     }
 
     /// <summary>POST …/{id}/Denegar.</summary>
@@ -63,6 +75,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public List<ErrorAutorizacionPedidoDTO> Errores { get; set; } = new List<ErrorAutorizacionPedidoDTO>();
         /// <summary>A quién le ha llegado (nombres sin dominio).</summary>
         public List<string> Destinatarios { get; set; } = new List<string>();
+        /// <summary>17/12/26 (aditivo): el pedido que se quiere cambiar; null si es un pedido nuevo.</summary>
+        public int? PedidoExistente { get; set; }
+        public bool EsModificacion => PedidoExistente.HasValue;
+        /// <summary>17/12/26: la solicitud pendiente de cambios en el mismo pedido, del mismo solicitante, que esta sustituye (anulada).</summary>
+        public List<int> Sustituye { get; set; } = new List<int>();
     }
 
     /// <summary>GET api/PedidosVenta/Autorizaciones (y, con <see cref="Pedido"/>, GET …/{id}).</summary>
@@ -101,6 +118,31 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public PosibleDuplicadaDTO PosibleDuplicadaDe { get; set; }
         /// <summary>Incidencia 1556: el aviso listo para enseñar (de usted) cuando hay <see cref="PosibleDuplicadaDe"/>; null si no.</summary>
         public string TextoPosibleDuplicada { get; set; }
+        /// <summary>
+        /// 17/12/26 (aditivo): son cambios en este pedido, que ya existe (PUT por el mismo camino al autorizar). Null = un pedido nuevo,
+        /// como siempre.
+        /// </summary>
+        public int? PedidoExistente { get; set; }
+        public bool EsModificacion => PedidoExistente.HasValue;
+        /// <summary>17/12/26: «Cambios en el pedido 931542» (null si es un pedido nuevo), para la lista y el detalle.</summary>
+        public string TextoPedidoExistente { get; set; }
+        /// <summary>
+        /// 17/12/26: solo en una Pendiente de cambios con otra Pendiente de cambios en el MISMO pedido (de otra persona): al autorizar
+        /// una, la otra ya no se podrá aplicar. Null si no.
+        /// </summary>
+        public string TextoOtraPendienteMismoPedido { get; set; }
+        /// <summary>
+        /// 17/12/26: solo en GET …/{id} de una de cambios: qué cambia respecto al pedido de AHORA (líneas añadidas, quitadas y cambiadas).
+        /// Null si es un pedido nuevo o no se ha podido leer el pedido.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public CambiosPedidoDTO Cambios { get; set; }
+        /// <summary>
+        /// 17/12/26: solo en GET …/{id} de una Pendiente de cambios que ya NO se puede aplicar (el pedido ha cambiado, está en preparación,
+        /// servido o ya no existe): el mismo texto que daría el 409 al autorizar. Null si se puede.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string TextoNoAplicable { get; set; }
         /// <summary>Solo en GET …/{id}: el pedido guardado.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public PedidoVentaDTO Pedido { get; set; }
@@ -119,9 +161,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
     {
         public int Id { get; set; }
         public string Estado { get; set; }
-        /// <summary>Solo al autorizar: el número del pedido creado.</summary>
+        /// <summary>Solo al autorizar: el número del pedido creado (o, si eran cambios, el del pedido cambiado).</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public int? Pedido { get; set; }
+        /// <summary>17/12/26 (aditivo): al autorizar unos cambios en un pedido que ya existía (no se ha creado ninguno).</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public bool? EraModificacion { get; set; }
     }
 
     /// <summary>Una fila de la tabla (lo que se lee y escribe por SQL).</summary>
@@ -152,6 +197,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public string Almacenes { get; set; }
         /// <summary>Solo en el listado y en el detalle: Clientes.Nombre.</summary>
         public string NombreCliente { get; set; }
+        /// <summary>
+        /// 17/12/26: el pedido que se quiere cambiar (columna fuera del script original, Scripts/PedidosAutorizacionesSolicitadas_Modificar.sql);
+        /// null = un pedido nuevo. Sin la columna se lee siempre null.
+        /// </summary>
+        public int? PedidoExistente { get; set; }
+        /// <summary>17/12/26: la Version del pedido (#873) con la que se pidió; al autorizar tiene que ser la misma.</summary>
+        public string VersionPedido { get; set; }
 
         public List<string> ListaAlmacenes() => (Almacenes ?? string.Empty).Split(',')
             .Select(a => a.Trim()).Where(a => a.Length > 0).ToList();
@@ -259,6 +311,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             switch (fila.Estado)
             {
                 case EstadosAutorizacionPedido.AUTORIZADA:
+                    if (fila.PedidoExistente.HasValue)
+                    {
+                        return $"Esta solicitud ya está autorizada{(quien == null ? "" : " por " + quien)}: los cambios ya están en el pedido {fila.PedidoExistente.Value}.";
+                    }
                     return fila.PedidoCreado.HasValue
                         ? $"Esta solicitud ya está autorizada{(quien == null ? "" : " por " + quien)}: es el pedido {fila.PedidoCreado.Value}."
                         : $"Esta solicitud ya está autorizada{(quien == null ? "" : " por " + quien)}.";
@@ -297,10 +353,17 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                     (l.oferta ?? 0).ToString(CultureInfo.InvariantCulture),
                     (l.almacen ?? string.Empty).Trim().ToUpperInvariant()))
                 .OrderBy(s => s, StringComparer.Ordinal);
-            string texto = string.Join("\n", new[]
+            // 17/12/26: los cambios en un pedido que ya existe llevan su número (un pedido nuevo con las mismas líneas es otra cosa). Sin
+            // número, la huella es la de siempre.
+            IEnumerable<string> cabecera = new[]
             {
                 (pedido.empresa ?? string.Empty).Trim(), (pedido.cliente ?? string.Empty).Trim(), (pedido.contacto ?? string.Empty).Trim()
-            }.Concat(lineas));
+            };
+            if (pedido.numero > 0)
+            {
+                cabecera = cabecera.Concat(new[] { "N:" + pedido.numero.ToString(CultureInfo.InvariantCulture) });
+            }
+            string texto = string.Join("\n", cabecera.Concat(lineas));
             using (SHA256 sha = SHA256.Create())
             {
                 byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(texto));
@@ -471,8 +534,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             string del = cliente.StartsWith("el ", StringComparison.Ordinal) ? "del " + cliente.Substring(3) : "de " + cliente;
             var n = new NotificacionPushDTO
             {
-                Titulo = $"Autorización de pedido: {quien}",
-                Cuerpo = $"{quien} pide autorización para un pedido {del} ({Importe(f.Importe)}): {primero}{mas}"
+                Titulo = f.PedidoExistente.HasValue ? $"Autorización de cambios en un pedido: {quien}" : $"Autorización de pedido: {quien}",
+                Cuerpo = (f.PedidoExistente.HasValue
+                        ? $"{quien} pide autorización para cambios en el pedido {f.PedidoExistente.Value} {del} ({Importe(f.Importe)}): {primero}{mas}"
+                        : $"{quien} pide autorización para un pedido {del} ({Importe(f.Importe)}): {primero}{mas}")
                     + (string.IsNullOrWhiteSpace(f.Comentario) ? string.Empty : $" Comentario: {f.Comentario.Trim()}"),
                 Tipo = TIPO_PEDIDA,
                 Datos = Datos(TIPO_PEDIDA, f)
@@ -488,7 +553,24 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             string del = cliente.StartsWith("el ", StringComparison.Ordinal) ? "del " + cliente.Substring(3) : "de " + cliente;
             string titulo;
             string cuerpo;
-            if (f.Estado == EstadosAutorizacionPedido.AUTORIZADA)
+            if (f.PedidoExistente.HasValue)
+            {
+                // 17/12/26: cambios en un pedido que ya existía
+                int numero = f.PedidoExistente.Value;
+                if (f.Estado == EstadosAutorizacionPedido.AUTORIZADA)
+                {
+                    titulo = $"Cambios en el pedido {numero} autorizados";
+                    cuerpo = $"{quien} ha autorizado los cambios en su pedido {numero} {del}: ya están guardados."
+                        + (string.IsNullOrWhiteSpace(f.MotivoResolucion) ? string.Empty : $" Comentario: {f.MotivoResolucion.Trim()}");
+                }
+                else
+                {
+                    titulo = $"Cambios en el pedido {numero} no autorizados";
+                    cuerpo = $"{quien} no ha autorizado los cambios en su pedido {numero} {del}: el pedido sigue como estaba."
+                        + (string.IsNullOrWhiteSpace(f.MotivoResolucion) ? string.Empty : $" Motivo: {f.MotivoResolucion.Trim().TrimEnd('.')}.");
+                }
+            }
+            else if (f.Estado == EstadosAutorizacionPedido.AUTORIZADA)
             {
                 titulo = f.PedidoCreado.HasValue ? $"Pedido {f.PedidoCreado.Value} autorizado" : "Pedido autorizado";
                 cuerpo = $"{quien} ha autorizado su pedido {del}" + (f.PedidoCreado.HasValue ? $": es el pedido {f.PedidoCreado.Value}." : ".")
@@ -523,6 +605,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             return cliente.StartsWith("el ", StringComparison.Ordinal) ? "del " + cliente.Substring(3) : "de " + cliente;
         }
 
+        /// <summary>17/12/26: «el pedido del cliente 32690» o, si son cambios, «los cambios en el pedido 931542 del cliente 32690».</summary>
+        private static string QueSePide(FilaAutorizacionPedido f)
+            => f.PedidoExistente.HasValue ? $"los cambios en el pedido {f.PedidoExistente.Value} {DelCliente(f)}" : $"el pedido {DelCliente(f)}";
+
+        /// <summary>17/12/26: «Cambios en el pedido 931542» (null si es un pedido nuevo).</summary>
+        public static string TextoPedidoExistente(int? pedidoExistente)
+            => pedidoExistente.HasValue ? $"Cambios en el pedido {pedidoExistente.Value}" : null;
+
         /// <summary>«el viernes 27/11» (con el año si no es el de <paramref name="ahora"/>).</summary>
         public static string Dia(DateTime fecha, DateTime ahora)
             => "el " + fecha.ToString("dddd", castellano) + " " + fecha.ToString(fecha.Year == ahora.Year ? "dd/MM" : "dd/MM/yyyy", castellano);
@@ -539,7 +629,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             return new NotificacionPushDTO
             {
                 Titulo = $"Autorización de pedido sin resolver: {quien}",
-                Cuerpo = $"Lleva pendiente de autorizar desde {Dia(f.FechaSolicitud, ahora)} el pedido {DelCliente(f)} ({Importe(f.Importe)}), que pidió {quien}.",
+                Cuerpo = $"Lleva pendiente de autorizar desde {Dia(f.FechaSolicitud, ahora)} {QueSePide(f)} ({Importe(f.Importe)}), que pidió {quien}.",
                 Tipo = TIPO_PEDIDA,
                 Datos = datos
             };
@@ -553,7 +643,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             return new NotificacionPushDTO
             {
                 Titulo = "Su pedido sigue pendiente de autorizar",
-                Cuerpo = $"Su pedido {DelCliente(f)} ({Importe(f.Importe)}) lleva pendiente de autorizar desde {Dia(f.FechaSolicitud, ahora)}. "
+                Cuerpo = (f.PedidoExistente.HasValue
+                        ? $"Sus cambios en el pedido {f.PedidoExistente.Value} {DelCliente(f)} ({Importe(f.Importe)}) llevan pendientes de autorizar desde {Dia(f.FechaSolicitud, ahora)}. "
+                        : $"Su pedido {DelCliente(f)} ({Importe(f.Importe)}) lleva pendiente de autorizar desde {Dia(f.FechaSolicitud, ahora)}. ")
                     + (hayQuienAutorice
                         ? "Se lo hemos vuelto a recordar a quien puede autorizarlo."
                         : "No hay nadie que pueda autorizarlo: avise a Dirección."),
@@ -571,20 +663,27 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             string quien = ReglaOmitirValidacionPedido.SinDominio(f.UsuarioResolucion) ?? "alguien";
             string inicio = $"El pedido {DelCliente(f)} que pedía autorización";
             string cuerpo;
-            switch (f.Estado)
+            if (f.PedidoExistente.HasValue)
             {
-                case EstadosAutorizacionPedido.AUTORIZADA:
-                    cuerpo = $"{inicio} ya lo ha autorizado {quien}" + (f.PedidoCreado.HasValue ? $": es el pedido {f.PedidoCreado.Value}." : ".");
-                    break;
-                case EstadosAutorizacionPedido.DENEGADA:
-                    cuerpo = $"{inicio} ya lo ha denegado {quien}.";
-                    break;
-                case EstadosAutorizacionPedido.ANULADA:
-                    cuerpo = $"{inicio} ya no hace falta: lo ha anulado {quien}, que lo pidió.";
-                    break;
-                default:
-                    cuerpo = $"{inicio} ya no está pendiente ({f.Estado}).";
-                    break;
+                cuerpo = CerradaCambios(f, quien);
+            }
+            else
+            {
+                switch (f.Estado)
+                {
+                    case EstadosAutorizacionPedido.AUTORIZADA:
+                        cuerpo = $"{inicio} ya lo ha autorizado {quien}" + (f.PedidoCreado.HasValue ? $": es el pedido {f.PedidoCreado.Value}." : ".");
+                        break;
+                    case EstadosAutorizacionPedido.DENEGADA:
+                        cuerpo = $"{inicio} ya lo ha denegado {quien}.";
+                        break;
+                    case EstadosAutorizacionPedido.ANULADA:
+                        cuerpo = $"{inicio} ya no hace falta: lo ha anulado {quien}, que lo pidió.";
+                        break;
+                    default:
+                        cuerpo = $"{inicio} ya no está pendiente ({f.Estado}).";
+                        break;
+                }
             }
             Dictionary<string, string> datos = Datos(TIPO_CERRADA, f);
             datos["estado"] = f.Estado;
@@ -593,6 +692,23 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 datos["pedido"] = f.PedidoCreado.Value.ToString(CultureInfo.InvariantCulture);
             }
             return new NotificacionPushDTO { Titulo = "Autorización de pedido resuelta", Cuerpo = cuerpo, Tipo = TIPO_CERRADA, Datos = datos };
+        }
+
+        /// <summary>17/12/26: a los demás, cuando eran cambios en un pedido que ya existía.</summary>
+        private static string CerradaCambios(FilaAutorizacionPedido f, string quien)
+        {
+            string cambios = $"Los cambios en el pedido {f.PedidoExistente.Value} {DelCliente(f)} que pedían autorización";
+            switch (f.Estado)
+            {
+                case EstadosAutorizacionPedido.AUTORIZADA:
+                    return $"{cambios} ya los ha autorizado {quien}: ya están guardados.";
+                case EstadosAutorizacionPedido.DENEGADA:
+                    return $"{cambios} ya los ha denegado {quien}.";
+                case EstadosAutorizacionPedido.ANULADA:
+                    return $"{cambios} ya no hacen falta: los ha anulado {quien}, que los pidió.";
+                default:
+                    return $"{cambios} ya no están pendientes ({f.Estado}).";
+            }
         }
 
         /// <summary>«notificacionResuelta» a los demás que podían autorizarla (Nesto la quita de la campana).</summary>
@@ -620,6 +736,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             if (!string.IsNullOrWhiteSpace(f.Contacto))
             {
                 datos["contacto"] = f.Contacto.Trim();
+            }
+            if (f.PedidoExistente.HasValue)
+            {
+                // 17/12/26 (aditivo): son cambios en este pedido
+                datos["pedidoExistente"] = f.PedidoExistente.Value.ToString(CultureInfo.InvariantCulture);
             }
             return datos;
         }

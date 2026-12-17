@@ -893,6 +893,8 @@
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ReglaOmitirValidacionPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\RepositorioAutorizacionesPedido.cs" />
     <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ServicioAutorizacionesPedido.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ServicioAutorizacionesPedido.Modificacion.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\Autorizaciones\ModificacionPedidoAutorizacion.cs" />
     <Compile Include="Controllers\PedidosVentaRetencionPorFaltaController.cs" />
     <Compile Include="Controllers\RetencionNifController.cs" />
     <Compile Include="Controllers\ClientesRiesgoAbandonoController.cs" />

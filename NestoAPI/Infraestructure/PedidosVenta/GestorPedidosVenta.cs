@@ -1617,11 +1617,20 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// </summary>
         internal static void ComprobarPresupuestoAlUnir(PedidoVentaDTO pedidoOriginal, PedidoVentaDTO pedidoAmpliacion)
         {
-            bool ampliacionLlevaPresupuesto = pedidoAmpliacion?.Lineas?.Any(l => l != null && l.estado == Constantes.EstadosLineaVenta.PRESUPUESTO) == true;
-            if (ampliacionLlevaPresupuesto && !EsPresupuestoAlUnir(pedidoOriginal))
+            string motivo = MotivoPresupuestoAlUnir(pedidoOriginal, pedidoAmpliacion);
+            if (motivo != null)
             {
-                throw new NestoBusinessException(string.Format(MENSAJE_PRESUPUESTO_SOBRE_PEDIDO, pedidoOriginal?.numero));
+                throw new NestoBusinessException(motivo);
             }
+        }
+
+        /// <summary>PURA. El motivo de <see cref="ComprobarPresupuestoAlUnir"/> (null = se puede); 17/12/26, también para pedir autorización.</summary>
+        internal static string MotivoPresupuestoAlUnir(PedidoVentaDTO pedidoOriginal, PedidoVentaDTO pedidoAmpliacion)
+        {
+            bool ampliacionLlevaPresupuesto = pedidoAmpliacion?.Lineas?.Any(l => l != null && l.estado == Constantes.EstadosLineaVenta.PRESUPUESTO) == true;
+            return ampliacionLlevaPresupuesto && !EsPresupuestoAlUnir(pedidoOriginal)
+                ? string.Format(MENSAJE_PRESUPUESTO_SOBRE_PEDIDO, pedidoOriginal?.numero)
+                : null;
         }
 
         internal const string MENSAJE_PRESUPUESTO_SOBRE_PEDIDO = "El pedido {0} no es un presupuesto y no se le pueden añadir líneas de un presupuesto. " +

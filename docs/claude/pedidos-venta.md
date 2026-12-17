@@ -28,7 +28,8 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - LA REGLA de quién puede «crearlo de todos modos» = quién puede AUTORIZAR el de otro: `ReglaOmitirValidacionPedido` (`Infraestructure/PedidosVenta/
   Autorizaciones/`), sacada tal cual del POST de PedidosVenta (que ya la usa): Dirección, Almacén o ParametrosUsuario `PermitirCrearPedidoConErroresValidacion`;
   Tiendas si TODAS las líneas son de su `AlmacénPedidoVta`; y el `PermisoNecesario` de la denegación (#501) si lo pide. Los parámetros se leen solo si hace
-  falta (la fila «(defecto)» crea la del usuario). El PUT y `UsuarioPuedeOmitirValidacion` siguen con su copia de siempre (no se han tocado).
+  falta (la fila «(defecto)» crea la del usuario). El PUT y `UsuarioPuedeOmitirValidacion` siguen con su copia de siempre (el PUT, desde el 17/12/26, con
+  los parámetros de `UsuarioPermisosValidacion` al aplicar cambios autorizados).
 - `dbo.PedidosAutorizacionesSolicitadas` (fuera del EDMX, `Scripts/PedidosAutorizacionesSolicitadas.sql`; sin ella los seis endpoints dan 503): PedidoJson
   (el DTO tal como se iba a guardar; `RecogeEnTienda` se guarda como lo mandó el cliente, no calculado), Motivos (JSON {Motivos, Errores}), Estado
   Pendiente/Autorizada/Denegada/Anulada (CHECK) y, además del contrato, Huella, PermisoNecesario, Importe, NumeroLineas, Vendedor y Almacenes.
@@ -93,6 +94,30 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   alta). Con la confirmación, como siempre (ni se consulta). Nesto 1.10.71.0 y NestoApp no mandan el campo: reciben el 409 y enseñan su «Message»
   como error (`ErroresApiReparto.MensajeDelCuerpo` en Nesto), que se lee tal cual; para autorizarla de verdad hará falta la pantalla nueva que
   pregunte y mande la confirmación. Tests: `AutorizacionDuplicadaTests` (regresión `CasoReal1556_LaPeticion9EsDuplicadaDeLa10`).
+
+### Pedir autorización de cambios en un pedido que ya existe (Carlos 17/12/26)
+Antes solo se podía pedir al CREAR; al modificar (detalle, «Modificar con plantilla», ampliar desde la plantilla) el PUT rechazaba y nada más.
+- **Pedirla**: el mismo `POST api/PedidosVenta/Autorizaciones` con `Pedido.numero` > 0 (el cuerpo del PUT, con su `Version` #873 si la trae) o, al ampliar,
+  `Pedido.numero` = 0 + `AmpliarPedido` = N aditivo (la API compone el pedido N con lo añadido con las MISMAS piezas de `UnirPedidos`:
+  `AmpliacionAutorizacion.Componer`). Se valida como el PUT (fecha del pedido guardado); la `Version` que se guarda es la del cliente o, sin ella, la de ese
+  momento. 409 `AUTORIZACION_PEDIDO_CAMBIADO` si ya no es la misma o está en preparación, servido o borrado; 400 si es de otro cliente o con
+  `AmpliacionEnPreparacion`; PermisosModificar para quien la pide. Las preguntas del PUT (fecha lejana, repetidos, sin líneas, resto al contado…) se
+  contestan ANTES (el PUT las hace antes de validar) y viajan en el DTO guardado.
+- Dos columnas fuera del EDMX: `PedidoExistente` y `VersionPedido` (`Scripts/PedidosAutorizacionesSolicitadas_Modificar.sql`, SIN LANZAR). Sin ellas se
+  leen NULL (crear sigue igual) y pedir cambios da 503 (`ColumnasModificacionExisten`, mirado cada 5 min).
+- **Mientras está pendiente** el pedido no se bloquea. Pedir otra vez cambios en el mismo pedido ANULA las pendientes del mismo solicitante («Sustituida por
+  la solicitud N»; `Sustituye` en el 201, `ReglaSustitucionAutorizacionPedido`); las de otra persona se quedan con `TextoOtraPendienteMismoPedido` en la
+  lista. La huella lleva el número y la detección de duplicadas (incidencia 1556) no mira las de cambios (no crean pedido).
+- **Autorizarla**: exige `ConfirmarModificacion = true` (aditivo): sin él, 409 `AUTORIZACION_ES_MODIFICACION` («Esta solicitud son cambios en el pedido N, que ya existe, no un pedido nuevo…») para que un
+  Nesto o NestoApp de antes no lo autorice como si fuera un pedido nuevo. Con el bloqueo cogido, LA REGLA `ReglaModificacionAutorizable` otra vez (Version
+  guardada = la de ahora, sin picking en lo vivo, no servido ni borrado) y, si cambió, 409 «El pedido N ha cambiado desde que se pidió: pida que lo vuelva a
+  solicitar.» y sigue Pendiente (se puede denegar). Si no, EL PUT de siempre (`ModificarPedidoPorElPutDeSiempre`: principal de quien autoriza,
+  `UsuarioPermisosValidacion`, Usuario = solicitante, `CreadoSinPasarValidacion`); lo que diga el PUT si no guarda, tal cual y sigue Pendiente. El PUT ahora
+  mira los parámetros de omitir validación de `UsuarioPermisosValidacion ?? pedido.Usuario` (null salvo aquí: igual que antes).
+- DTO aditivo: `PedidoExistente`, `EsModificacion`, `TextoPedidoExistente` («Cambios en el pedido N»); en el detalle de una pendiente, `Cambios` (añadidas,
+  quitadas y cambiadas por Nº de orden con cantidad, precio y descuento; `ReglaCambiosModificacionPedido`) y `TextoNoAplicable`. Campana, push,
+  recordatorios y el aviso a los demás hablan de «cambios en el pedido N»; `EraModificacion` en la respuesta de autorizar.
+- Tests: `AutorizacionesModificacionPedidoTests`.
 
 ### Recoge en tienda (NestoAPI#571, cortes 1 y 2, 11/11/26)
 - Sin columna: la ruta es la verdad. `TiendasRecogida.EsRutaDeRecogida` (AM, ALC, REI). `PedidoVentaDTO.RecogeEnTienda` (bool?): al leer,
