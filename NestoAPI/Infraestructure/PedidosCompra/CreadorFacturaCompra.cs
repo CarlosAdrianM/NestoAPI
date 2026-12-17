@@ -44,6 +44,21 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         }
 
         /// <summary>
+        /// NestoAPI#929: la factura de un pedido de compra que YA tiene albarán, dentro de la transacción de quien llama
+        /// (ServicioFacturaPedidoCompra, con su «todo o nada»): prdCrearFacturaCmp por el mismo camino que <see cref="CrearUnaVez"/>. Lanza si el
+        /// procedimiento no la crea.
+        /// </summary>
+        public async Task<CrearFacturaCmpResponse> FacturarPedidoExistente(NVEntities db, string empresa, int pedido, DateTime fecha, string usuario)
+        {
+            CrearFacturaCmpResponse respuesta = await servicio.CrearFactura(pedido, fecha, db, usuario, empresa).ConfigureAwait(false);
+            if (respuesta == null || !respuesta.Exito)
+            {
+                throw new Exception($"No se ha podido crear la factura del pedido de compra {pedido}");
+            }
+            return respuesta;
+        }
+
+        /// <summary>
         /// NestoAPI#930: el ensayo de CrearAlbaranYFactura. Las MISMAS comprobaciones previas que <see cref="CrearUnaVez"/> (factura ya registrada,
         /// fecha de compras) y la previsión de la factura (<see cref="ReglaPrevisualizacionFacturaCompra"/>), sin escribir nada ni abrir transacción.
         /// </summary>

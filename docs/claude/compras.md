@@ -916,3 +916,22 @@ con su propuesta) y la respuesta de siempre con `Ensayo = true`, `Exito = false`
   solo avisan. `PuedeContabilizarse` = ninguno bloquea.
 LA REGLA: `ReglaPrevisualizacionFacturaCompra` (pura), con `PrevisualizadorFacturaCompra` + `LectorDatosFacturaCompraSql` (una consulta por
 tabla: plazo, grupos, ParametrosIVA, PlanCuentas). Tests: `PrevisualizacionFacturaCompraTests`.
+
+### Facturar un pedido de compra que ya tiene albarán (NestoAPI#929)
+**`POST api/PedidosCompra/{empresa}/{pedido}/Factura`** (`PedidosCompraFacturaController`, `[Authorize]` + `[CerradoAClientesTienda]`; los
+mismos permisos que el albarán: Compras, Administración, Dirección e Informática, 403 de usted a los demás) y **`GET
+api/PedidosCompra/Factura/PuedeCrear`** para el botón. Cuerpo: `{ "Ensayo": true, "NumeroFactura": "F-77", "Fecha": "2026-12-17",
+"TotalEsperado": 121.00 }`; `Ensayo` **true por defecto**, `NumeroFactura` obligatorio (≤ 20, el ancho de NºDocumentoProv), `Fecha` null = hoy.
+- Entran las líneas con albarán (estado 2) sin factura; las que no tienen albarán se quedan (`LineasSinAlbaran`, informativo).
+- Respuesta (`ResultadoFacturaCompraDTO`): Ensayo, Empresa, Pedido, Proveedor, NumeroFactura, Fecha, Factura/Asiento (null en el ensayo),
+  ImporteFactura, `Previsualizacion` (la de #930), LineasSinAlbaran, PuedeCrearse, Mensaje.
+- Errores (filtro global `{ error: { code, message, details } }`): 400 PETICION_FACTURA_COMPRA_INVALIDA; 404 PEDIDO_COMPRA_NO_EXISTE; 409
+  PEDIDO_SIN_LINEAS_ALBARANADAS (también en ensayo: «cree antes el albarán»); solo la real: 409 FACTURA_YA_REGISTRADA (proveedor + nº en
+  CabFacturaCmp de esa empresa), FECHA_COMPRAS_CERRADA (`details.fechaPropuesta`, como el 409 de CrearAlbaranYFactura; el ensayo la da en
+  `Previsualizacion.FechaPropuesta`), TOTAL_NO_COINCIDE (solo si se manda TotalEsperado) y FACTURA_COMPRA_NO_CONTABILIZABLE (cuentas que no
+  existen o anuladas).
+- **Todo o nada** (`UnidadDeTrabajo.TodoONadaAsync`): primero sin bloquear; dentro se vuelve a leer con UPDLOCK y a decidir; NºDocumentoProv
+  en la cabecera (si cambia); la factura por `CreadorFacturaCompra.FacturarPedidoExistente` → `PedidosCompraService.CrearFactura` (EL
+  único sitio que llama a prdCrearFacturaCmp; gana `empresa` opcional, null = la 1, y la cabecera de la factura se busca ya con la empresa);
+  postcondición: las líneas que entraban, con ese NºFactura; tras confirmar, el recálculo del precio medio (#547), como CrearAlbaranYFactura.
+- `BuscarFacturaExistente` gana `empresa` opcional (null = la 1). Sin script SQL. Tests: `FacturaPedidoCompraTests`.
