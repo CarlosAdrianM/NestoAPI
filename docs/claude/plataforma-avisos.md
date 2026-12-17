@@ -384,3 +384,9 @@ Hecho: el NÚCLEO y el TRINQUETE; desde el 11/12/26, los cinco primeros caminos 
   `EscriturasAMediasLocalDbTests` en un AppDomain aparte: confirma y después los efectos; error a mitad → deshace, registra y relanza la original;
   postcondición dentro; procedimiento que hace ROLLBACK; ROLLBACK sin lanzar en el lote → `TransaccionPerdidaException`; detach; unida a una de
   fuera que confirma o se deshace; anidadas; ambiente con y sin Complete; síncrona).
+
+## La API de pedidos de compra pide identificarse (17/12/26)
+
+`PedidosCompraController` lleva `[Authorize]` y `[CerradoAClientesTienda]` en la clase (decisión de Carlos). Comprobado antes en el código: en Nesto
+todas las llamadas configuran el token (`PedidoCompraService`, también desde `CreadorFacturasConciliacion`, y `CanalExternoFacturasAmazon`), y
+ningún otro cliente usa esas rutas. Test: `SeguridadEndpointsSinAuthorizeTests.PedidosCompra_TodoElControlador_…`.

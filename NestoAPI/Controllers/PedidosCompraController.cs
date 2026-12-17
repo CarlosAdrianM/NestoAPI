@@ -19,6 +19,7 @@ using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Facturas;
 using NestoAPI.Infraestructure.PedidosCompra;
 using NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega;
+using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Models;
 using NestoAPI.Models.Facturas;
 using NestoAPI.Models.PedidosBase;
@@ -26,6 +27,12 @@ using NestoAPI.Models.PedidosCompra;
 
 namespace NestoAPI.Controllers
 {
+    /// <summary>
+    /// Carlos 17/12/26: solo empleados identificados. Nesto manda el token en todas sus llamadas (PedidoCompraService, la conciliación del
+    /// banco y las facturas de Amazon); ningún otro programa usa este controlador. Los clientes de la tienda, 403.
+    /// </summary>
+    [Authorize]
+    [CerradoAClientesTienda]
     public class PedidosCompraController : ApiController
     {
         private readonly IServicioFacturas _servicioFacturas;

@@ -50,6 +50,19 @@ namespace NestoAPI.Tests.Infraestructure
         }
 
         [TestMethod]
+        public void PedidosCompra_TodoElControlador_PideTokenYEstaCerradoALaTienda()
+        {
+            System.Type tipo = typeof(PedidosCompraController);
+            Assert.IsTrue(tipo.GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
+            Assert.IsTrue(tipo.GetCustomAttributes(typeof(NestoAPI.Infraestructure.Seguridad.CerradoAClientesTiendaAttribute), true).Any());
+            foreach (MethodInfo m in tipo.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                Assert.IsFalse(m.GetCustomAttributes(typeof(AllowAnonymousAttribute), true).Any(), m.Name);
+                Assert.IsFalse(m.GetCustomAttributes(typeof(NestoAPI.Infraestructure.Seguridad.AbiertoAClientesTiendaAttribute), true).Any(), m.Name);
+            }
+        }
+
+        [TestMethod]
         public void EnviarCorreoDomiciliacionDia_SigueSinAuthorize_PorqueLaLlamaUnaTareaExterna()
         {
             // Si se cierra, que sea a sabiendas: hoy no hay ningún llamante con token conocido.
