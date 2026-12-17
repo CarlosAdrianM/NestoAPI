@@ -21,6 +21,8 @@ namespace NestoAPI.Models.Clientes
         public string TipoLugar { get; set; }
         public string Piso { get; set; }
         public string Puerta { get; set; }
+        /// <summary>Sugerencia 1716: como <see cref="ClienteCrear.Portal"/> (opcional, solo con Piso).</summary>
+        public string Portal { get; set; }
         public string NumeroLocal { get; set; }
         public string Rotulo { get; set; }
         public string NumeroNave { get; set; }

@@ -96,6 +96,7 @@ namespace NestoAPI.Infraestructure.Clientes
                 TipoLugar = e.TipoLugar,
                 Piso = e.Piso,
                 Puerta = e.Puerta,
+                Portal = e.Portal,
                 NumeroLocal = e.NumeroLocal,
                 Rotulo = e.Rotulo,
                 NumeroNave = e.NumeroNave,

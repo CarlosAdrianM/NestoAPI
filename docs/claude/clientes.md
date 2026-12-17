@@ -71,6 +71,16 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   regla del alta, se valida siempre); `QuitarDireccion2` = borrar; sin nada = NO TOCAR (NestoApp y Nesto viejos); se exige solo si la Dirección
   CAMBIA y `ExigirDireccion2Alta` = 1—. La nueva va a la sesión (`Direccion2EnSesion`) antes del SaveChanges (correo del disparador) y se escribe
   antes de publicar a Odoo (la modificación publica siempre). Nesto: «¿Qué es?» también al modificar (sin tipo elegido, ni aviso ni envío).
+- **Portal, bloque o escalera en un piso (sugerencia 1716, Reina; Carlos 17/12/26: en Nesto, API y NestoApp)**: campo OPCIONAL `Portal`
+  (null = no hay) en `ClienteCrear`, `DireccionEntregaCrear` (y su copia en `AltaConDireccionEntrega.ContactoDeEntrega`) y `CamposDireccion2`
+  (GetClienteCrear lo trae descompuesto). Solo con «Piso»; con otro tipo se ignora. `Direccion2Cliente.Componer(…, portal)` (parámetro
+  opcional al final, `TextoPortal`): «PORTAL 2, 1º D» si es solo un número o una letra; si lleva texto, tal cual en mayúsculas («ESC. B, 1º D»,
+  «BQ 3 ESC A, 1º D»; sin comas ni «;» al final). Sin portal, EXACTAMENTE lo de antes; máximo 100 en total, como siempre. `Descomponer`
+  (`DescomponerPisoConPortal`): prueba cada «, » desde la ÚLTIMA y vale la primera que recompone el mismo texto; «PORTAL 2» vuelve como «2»;
+  ningún trozo de delante puede empezar como un piso («1º D, ENTRADA POR DETRÁS» sigue siendo piso y puerta). Ambigüedad que queda: una
+  Dirección 2 de piso guardada ANTES con una coma y delante algo que no empieza como un piso numérico («BAJO A, ESCALERA 2») se lee con portal «BAJO A»; al
+  guardar sin tocar sale el mismo texto. Sin columnas nuevas ni scripts. Casos de test (los MISMOS en el espejo de Nesto):
+  `Direccion2ModificarTests.Portal_*`. Odoo, etiquetas y correos no cambian: siguen leyendo la Dirección 2 compuesta.
 - **Fiscal (bloque 4a, Carlos 19/11/26)**: `DireccionCompletaCliente.ParaFiscal` = la completa si cabe ENTERA en 200 (CabFacturaVta.DireccionFiscal);
   si no, la Dirección sola. Solo en facturas que se emiten desde hoy (`ServicioFacturas` al guardar los datos fiscales); una factura emitida no
   cambia (la guardada se pinta tal cual; la antigua sin datos guardados, de la ficha SIN Dirección 2). También en pedido/albarán/proforma (fiscal
