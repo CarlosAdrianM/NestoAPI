@@ -36,6 +36,14 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
         public decimal Pvp => Ficha?.PVP ?? 0;
     }
 
+    /// <summary>Incidencia 1715: las unidades de un producto que quedan para la mezcla tras apartar sus N+M completos.</summary>
+    public sealed class RestoOfertaMezclada
+    {
+        public ProductoOfertaMezclada Producto { get; set; }
+        public int Cobradas { get; set; }
+        public int Regaladas { get; set; }
+    }
+
     /// <summary>Resultado de <see cref="ReglaOfertaMezclada.Evaluar"/>.</summary>
     public sealed class ResultadoOfertaMezclada
     {
@@ -68,7 +76,8 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
     /// <item>Las cobradas, como siempre: a precio de ficha y sin descuento (<see cref="ReglasOfertasPermitidas.MotivoCobradoFueraDeTarifa"/>,
     /// con la excepción por dato de AcumulaPrecioEspecial). Un producto del grupo que solo lleva cobradas con su descuento o su
     /// precio especial no forma parte de la oferta (no cuenta); uno que además lleva regalo, tumba la mezcla.</item>
-    /// <item>Se regala el de MENOR valor: el PVP de ficha más alto de lo regalado no puede pasar del más bajo de lo cobrado.</item>
+    /// <item>Se regala el de MENOR valor: el PVP de ficha más alto de lo regalado no puede pasar del más bajo de lo cobrado,
+    /// mirado solo en el RESTO, tras apartar los N+M completos que cada producto cumple él solo (incidencia 1715, <see cref="Resto"/>).</item>
     /// </list>
     /// </summary>
     public static class ReglaOfertaMezclada
@@ -183,16 +192,19 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
             }
 
             List<string> productos = miembros.Select(p => p.Numero).OrderBy(n => n, StringComparer.Ordinal).ToList();
-            ProductoOfertaMezclada regaloMasCaro = miembros.Where(p => p.Regaladas > 0).OrderByDescending(p => p.Pvp).First();
-            ProductoOfertaMezclada cobradoMasBarato = miembros.Where(p => p.Cobradas > 0).OrderBy(p => p.Pvp).First();
-            if (regaloMasCaro.Pvp > cobradoMasBarato.Pvp)
+            // Incidencia 1715 (Carlos 17/12/26): antes de mirar qué se regala, se apartan los grupos N+M completos que cada producto
+            // cumple él solo (sus cobradas con sus regaladas); lo que sobra vuelve al resto y solo en el resto se mira el «menor precio».
+            List<RestoOfertaMezclada> resto = Resto(miembros, clave);
+            RestoOfertaMezclada regaloMasCaro = resto.Where(p => p.Regaladas > 0).OrderByDescending(p => p.Producto.Pvp).FirstOrDefault();
+            RestoOfertaMezclada cobradoMasBarato = resto.Where(p => p.Cobradas > 0).OrderBy(p => p.Producto.Pvp).FirstOrDefault();
+            if (regaloMasCaro != null && cobradoMasBarato != null && regaloMasCaro.Producto.Pvp > cobradoMasBarato.Producto.Pvp)
             {
                 return new ResultadoOfertaMezclada
                 {
                     Admitida = false,
                     MotivoEspecifico = true,
-                    Motivo = "En una oferta mezclada se regala el producto de menor precio: el " + regaloMasCaro.Numero + " ("
-                        + Euros(regaloMasCaro.Pvp) + ") vale más que el " + cobradoMasBarato.Numero + " (" + Euros(cobradoMasBarato.Pvp)
+                    Motivo = "En una oferta mezclada se regala el producto de menor precio: el " + regaloMasCaro.Producto.Numero + " ("
+                        + Euros(regaloMasCaro.Producto.Pvp) + ") vale más que el " + cobradoMasBarato.Producto.Numero + " (" + Euros(cobradoMasBarato.Producto.Pvp)
                         + "), que se cobra. Regale el de menor precio.",
                     CantidadConPrecio = clave.CantidadConPrecio,
                     CantidadRegalo = clave.CantidadRegalo,
@@ -213,6 +225,29 @@ namespace NestoAPI.Infraestructure.ValidadoresPedido
                 Regaladas = regaladas,
                 Productos = productos
             };
+        }
+
+        /// <summary>
+        /// Incidencia 1715: lo que queda de cada miembro tras apartar sus grupos N+M completos (k = mín(cobradas / N, regaladas / M)
+        /// grupos con SUS unidades; ninguna cobrada se usa dos veces y las que sobran vuelven al resto). Apartar todos los grupos
+        /// posibles es siempre lo más favorable y no depende del orden: cada grupo usa solo unidades de su producto, quitar N
+        /// cobradas y M regaladas no cambia cobradas·M − regaladas·N (la cuenta de cantidades del total es la misma que la del
+        /// resto) y quitar productos del resto solo puede bajar el regalo más caro o subir el cobrado más barato.
+        /// </summary>
+        internal static List<RestoOfertaMezclada> Resto(IEnumerable<ProductoOfertaMezclada> miembros, OfertaPermitida clave)
+        {
+            List<RestoOfertaMezclada> resto = new List<RestoOfertaMezclada>();
+            foreach (ProductoOfertaMezclada p in miembros)
+            {
+                int grupos = Math.Min(p.Cobradas / clave.CantidadConPrecio, p.Regaladas / clave.CantidadRegalo);
+                resto.Add(new RestoOfertaMezclada
+                {
+                    Producto = p,
+                    Cobradas = p.Cobradas - (grupos * clave.CantidadConPrecio),
+                    Regaladas = p.Regaladas - (grupos * clave.CantidadRegalo)
+                });
+            }
+            return resto;
         }
 
         private static string Euros(decimal importe) => importe.ToString("N2", ES) + " €";

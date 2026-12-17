@@ -981,6 +981,7 @@ namespace NestoAPI.Infraestructure
                 clienteCrear.TipoLugar = campos.TipoLugar;
                 clienteCrear.Piso = campos.Piso;
                 clienteCrear.Puerta = campos.Puerta;
+                clienteCrear.Portal = campos.Portal;
                 clienteCrear.NumeroLocal = campos.NumeroLocal;
                 clienteCrear.Rotulo = campos.Rotulo;
                 clienteCrear.NumeroNave = campos.NumeroNave;

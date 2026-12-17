@@ -48,6 +48,11 @@ namespace NestoAPI.Models.Clientes
         public string Piso { get; set; }
         /// <summary>NestoAPI#874, Piso: la puerta («D»).</summary>
         public string Puerta { get; set; }
+        /// <summary>
+        /// Sugerencia 1716, Piso: portal, bloque o escalera (OPCIONAL; null = no hay). Va delante: «PORTAL 2, 1º D» si es solo un número o
+        /// una letra; si no, tal cual en mayúsculas («ESC. B, 1º D»). En GetClienteCrear viene descompuesto («2», «ESC. B»).
+        /// </summary>
+        public string Portal { get; set; }
         /// <summary>NestoAPI#874, Local: número de local (opcional).</summary>
         public string NumeroLocal { get; set; }
         /// <summary>NestoAPI#874, Local: lo que pone en el rótulo (obligatorio; no se propone el nombre fiscal).</summary>

@@ -78,6 +78,13 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   sin descuento (con AcumulaPrecioEspecial, el precio especial admitido de 1263); el que solo lleva cobradas con su descuento no cuenta, el que además
   lleva regalo tumba la mezcla. Se regala el de MENOR PVP de ficha: si no, «En una oferta mezclada se regala el producto de menor precio: …». Los demás
   motivos, los de siempre. Sin scripts ni datos: usa las filas de OfertasPermitidas que ya hay. Familia sin N+M autorizado: no se mezcla nada.
+- Se apartan antes los N+M que se cumplen solos (incidencia 1715, Carlos 17/12/26; caso: 3+1 del A y del B a 19,95 € y 2 de 33,95 € + 1 de 30,95 €
+  cobrados con 1 de 30,95 € de regalo, que se rechazaba comparando con los de 19,95 €). `ReglaOfertaMezclada.Resto`: cada producto aparta
+  mín(cobradas / N, regaladas / M) grupos completos con SUS unidades; lo que sobra (cobradas o regalos) vuelve al resto y el «menor precio» se mira
+  SOLO en el resto. La cuenta de cantidades sigue siendo la del total, que es la misma que la del resto (apartar quita N cobradas y M regalos:
+  cobradas·M − regaladas·N no cambia), así que ni se cuenta una cobrada dos veces ni se regala más de lo permitido. Apartar todo lo posible es
+  siempre lo más favorable y no depende del orden (quitar productos del resto solo baja el regalo más caro o sube el cobrado más barato); lo que
+  pasaba sigue pasando y el regalo caro con cobrados baratos de verdad mezclados se rechaza con el mismo mensaje (`OfertaMezcladaTests`, Incidencia1715_*).
 
 ### Campaña en bloque (Black Friday 2026, 20/11/26)
 - `POST api/Campanas/Bloque?ensayo=true&incluirLineas=false` (`[Authorize]`, como crear campañas; ensayo por defecto: no escribe nada) y

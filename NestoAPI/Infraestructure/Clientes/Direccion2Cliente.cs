@@ -37,6 +37,8 @@ namespace NestoAPI.Infraestructure.Clientes
         public string TipoLugar { get; set; }
         public string Piso { get; set; }
         public string Puerta { get; set; }
+        /// <summary>Sugerencia 1716, Piso: portal, bloque o escalera (opcional; null si no hay).</summary>
+        public string Portal { get; set; }
         public string NumeroLocal { get; set; }
         public string Rotulo { get; set; }
         public string NumeroNave { get; set; }
@@ -87,7 +89,8 @@ namespace NestoAPI.Infraestructure.Clientes
     /// NestoAPI#874 (Carlos 17/11/26): la «Dirección 2» del cliente, lo que necesita el repartidor para encontrarlo y que la
     /// calle de Google no dice. Regla PURA y única (alta de Nesto y, con su gemela, NestoApp#286):
     /// <list type="bullet">
-    /// <item>Piso: piso y puerta obligatorios → «1º D».</item>
+    /// <item>Piso: piso y puerta obligatorios → «1º D». Con portal, bloque o escalera (opcional, sugerencia 1716) delante y una coma:
+    /// «PORTAL 2, 1º D» si es solo un número o una letra, si no tal cual en mayúsculas («ESC. B, 1º D»).</item>
     /// <item>Local: número de local opcional y RÓTULO obligatorio → «LOCAL 6 · RÓTULO: EL EDÉN» (o «LOCAL · RÓTULO: EL EDÉN»).
     /// El rótulo no se propone a partir del nombre del cliente: el fiscal no es lo que pone en la puerta.</item>
     /// <item>Casa / chalet → «CASA».</item>
@@ -104,6 +107,12 @@ namespace NestoAPI.Infraestructure.Clientes
         private static readonly CultureInfo ESPANOL = new CultureInfo("es-ES");
         private static readonly Regex PISO_NUMERICO = new Regex(@"^(\d+)\s*[ºª°oO]?$", RegexOptions.Compiled);
         private static readonly Regex ESPACIOS = new Regex(@"\s+", RegexOptions.Compiled);
+        /// <summary>Sugerencia 1716: un portal que es solo un número o una letra («2», «B») lleva «PORTAL» delante.</summary>
+        private static readonly Regex PORTAL_SOLO = new Regex(@"^(\d+|\p{L})$", RegexOptions.Compiled);
+        private static readonly Regex PORTAL_GUARDADO_SOLO = new Regex(@"^PORTAL\s(\d+|\p{L})$", RegexOptions.Compiled);
+        /// <summary>Lo que empieza como un piso ya compuesto («1º …») no es un portal (Dirección 2 de antes, con una coma en la puerta).</summary>
+        private static readonly Regex EMPIEZA_POR_PISO = new Regex(@"^\d+º(\s|$)", RegexOptions.Compiled);
+        internal const string SEPARADOR_PORTAL = ", ";
 
         public const string MOTIVO_SIN_TIPO = "Indique qué es la dirección (piso, local, casa o chalet, nave u otro): " +
             "sin eso el repartidor no la encuentra.";
@@ -120,7 +129,7 @@ namespace NestoAPI.Infraestructure.Clientes
 
         /// <summary>Compone y valida. Un tipo vacío no es válido (quien no exige el tipo no llama aquí: <see cref="ParaDireccion"/>).</summary>
         public static ResultadoDireccion2 Componer(string tipoLugar, string piso, string puerta, string numeroLocal, string rotulo,
-            string numeroNave, string otroTexto)
+            string numeroNave, string otroTexto, string portal = null)
         {
             if (string.IsNullOrWhiteSpace(tipoLugar))
             {
@@ -143,6 +152,11 @@ namespace NestoAPI.Infraestructure.Clientes
                     }
                     Match numerico = PISO_NUMERICO.Match(elPiso);
                     texto = (numerico.Success ? numerico.Groups[1].Value + "º" : elPiso) + " " + laPuerta;
+                    string elPortal = TextoPortal(portal);
+                    if (elPortal != null)
+                    {
+                        texto = elPortal + SEPARADOR_PORTAL + texto;
+                    }
                     break;
                 case TiposLugar.LOCAL:
                     string elRotulo = Limpiar(rotulo);
@@ -182,7 +196,17 @@ namespace NestoAPI.Infraestructure.Clientes
         public static ResultadoDireccion2 Componer(ClienteCrear c)
             => c == null
                 ? ResultadoDireccion2.Mal(null, MOTIVO_SIN_TIPO)
-                : Componer(c.TipoLugar, c.Piso, c.Puerta, c.NumeroLocal, c.Rotulo, c.NumeroNave, c.OtroTexto);
+                : Componer(c.TipoLugar, c.Piso, c.Puerta, c.NumeroLocal, c.Rotulo, c.NumeroNave, c.OtroTexto, c.Portal);
+
+        /// <summary>
+        /// Sugerencia 1716: cómo va el portal en la Dirección 2 (null si no hay): solo un número o una letra → «PORTAL 2»; con texto
+        /// («Esc. B», «Bloque 3», «Bq 3 Esc A») tal cual en mayúsculas. Solo para el tipo Piso.
+        /// </summary>
+        internal static string TextoPortal(string portal)
+        {
+            string limpio = Limpiar(portal)?.TrimEnd(',', ';', ' ');
+            return string.IsNullOrEmpty(limpio) ? null : PORTAL_SOLO.IsMatch(limpio) ? "PORTAL " + limpio : limpio;
+        }
 
         /// <summary>
         /// Lo que decide quien guarda una dirección (hoy el alta; Carlos 17/11/26: también lo hará la modificación cuando CAMBIE
@@ -225,11 +249,7 @@ namespace NestoAPI.Infraestructure.Clientes
             switch (tipo)
             {
                 case TiposLugar.PISO:
-                    int espacio = texto.IndexOf(' ');
-                    if (espacio > 0 && espacio < texto.Length - 1)
-                    {
-                        campos = new CamposDireccion2 { TipoLugar = tipo, Piso = texto.Substring(0, espacio), Puerta = texto.Substring(espacio + 1).Trim() };
-                    }
+                    campos = DescomponerPisoConPortal(texto) ?? DescomponerPiso(texto, null);
                     break;
                 case TiposLugar.LOCAL:
                     Match local = LOCAL_GUARDADO.Match(texto);
@@ -259,13 +279,53 @@ namespace NestoAPI.Infraestructure.Clientes
             }
             campos = campos ?? new CamposDireccion2 { TipoLugar = TiposLugar.OTRO, OtroTexto = texto };
             // Garantía: si al recomponer no sale lo mismo, «Otro» con el texto tal cual
-            ResultadoDireccion2 vuelta = Componer(campos.TipoLugar, campos.Piso, campos.Puerta, campos.NumeroLocal, campos.Rotulo, campos.NumeroNave, campos.OtroTexto);
+            ResultadoDireccion2 vuelta = Componer(campos.TipoLugar, campos.Piso, campos.Puerta, campos.NumeroLocal, campos.Rotulo, campos.NumeroNave, campos.OtroTexto,
+                campos.Portal);
             if (!vuelta.Valida || vuelta.Direccion2 != Limpiar(texto))
             {
                 campos = new CamposDireccion2 { TipoLugar = TiposLugar.OTRO, OtroTexto = texto };
             }
             campos.Direccion2 = texto;
             return campos;
+        }
+
+        /// <summary>«1º D» → piso «1º» y puerta «D» (lo de siempre: hasta el primer espacio); null si no casa.</summary>
+        private static CamposDireccion2 DescomponerPiso(string texto, string portal)
+        {
+            int espacio = texto.IndexOf(' ');
+            return espacio > 0 && espacio < texto.Length - 1
+                ? new CamposDireccion2 { TipoLugar = TiposLugar.PISO, Portal = portal, Piso = texto.Substring(0, espacio), Puerta = texto.Substring(espacio + 1).Trim() }
+                : null;
+        }
+
+        /// <summary>
+        /// Sugerencia 1716: «PORTAL 2, 1º D» → portal «2», piso «1º», puerta «D»; «BLOQUE 3, ESC A, 1º D» → portal «BLOQUE 3, ESC A». Se prueba
+        /// cada «, » empezando por la ÚLTIMA y vale la primera que, al recomponer, da el mismo texto; en lo que hay delante ningún trozo
+        /// puede empezar como un piso («1º D, ENTRADA POR DETRÁS» sigue siendo piso y puerta, como antes). Null si no lleva portal.
+        /// </summary>
+        private static CamposDireccion2 DescomponerPisoConPortal(string texto)
+        {
+            for (int coma = texto.LastIndexOf(SEPARADOR_PORTAL, StringComparison.Ordinal); coma > 0;
+                coma = coma == 0 ? -1 : texto.LastIndexOf(SEPARADOR_PORTAL, coma - 1, StringComparison.Ordinal))
+            {
+                string delante = texto.Substring(0, coma).Trim();
+                if (delante.Length == 0 || delante.Split(new[] { "," }, StringSplitOptions.None).Any(parte => EMPIEZA_POR_PISO.IsMatch(parte.Trim())))
+                {
+                    continue;
+                }
+                Match solo = PORTAL_GUARDADO_SOLO.Match(delante);
+                CamposDireccion2 campos = DescomponerPiso(texto.Substring(coma + SEPARADOR_PORTAL.Length).Trim(), solo.Success ? solo.Groups[1].Value : delante);
+                if (campos == null)
+                {
+                    continue;
+                }
+                ResultadoDireccion2 vuelta = Componer(TiposLugar.PISO, campos.Piso, campos.Puerta, null, null, null, null, campos.Portal);
+                if (vuelta.Valida && vuelta.Direccion2 == Limpiar(texto))
+                {
+                    return campos;
+                }
+            }
+            return null;
         }
 
         /// <summary>

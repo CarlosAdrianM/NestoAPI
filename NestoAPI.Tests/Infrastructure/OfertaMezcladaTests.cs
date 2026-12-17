@@ -393,6 +393,143 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsTrue(Ofertas(pedido).ValidacionSuperada);
         }
 
+        // ------------------------------------------------------------- Incidencia 1715: se apartan los N+M que se cumplen solos
+
+        private const string BARATO_A = "40420"; // 19,95 €
+        private const string BARATO_B = "40421"; // 19,95 €
+        private const string CARO = "40422";     // 33,95 €
+        private const string MEDIO = "40423";    // 30,95 €
+        private const string MEDIO_2 = "40424";  // 30,95 €
+
+        private void FamiliaIncidencia1715()
+        {
+            Producto(BARATO_A, "BARATO A", 19.95M, FAMILIA);
+            Producto(BARATO_B, "BARATO B", 19.95M, FAMILIA);
+            Producto(CARO, "CARO", 33.95M, FAMILIA);
+            Producto(MEDIO, "MEDIO", 30.95M, FAMILIA);
+            Producto(MEDIO_2, "MEDIO 2", 30.95M, FAMILIA);
+            foreach (string numero in new[] { BARATO_A, BARATO_B, CARO, MEDIO, MEDIO_2 })
+            {
+                Ofertas(numero, DeFamilia(FAMILIA, 3, 1));
+            }
+        }
+
+        [TestMethod]
+        public void Incidencia1715_DosTresMasUnoCompletosYOtroMezcladoConElRegaloDelMismoPrecio_Pasa()
+        {
+            // El caso real: 3+1 del A, 3+1 del B y 2 caros + 1 medio cobrados con 1 medio de regalo
+            FamiliaIncidencia1715();
+            PedidoVentaDTO pedido = Pedido(
+                Linea(BARATO_A, 3, 19.95M), Linea(BARATO_A, 1, 0M),
+                Linea(BARATO_B, 3, 19.95M), Linea(BARATO_B, 1, 0M),
+                Linea(CARO, 2, 33.95M), Linea(MEDIO, 1, 30.95M), Linea(MEDIO, 1, 0M));
+
+            RespuestaValidacion ofertas = Ofertas(pedido);
+            Assert.IsTrue(ofertas.ValidacionSuperada, ofertas.Motivo);
+            RespuestaValidacion pedidoEntero = GestorPrecios.EsPedidoValido(pedido, servicio);
+            Assert.IsTrue(pedidoEntero.ValidacionSuperada, pedidoEntero.Motivo);
+        }
+
+        [TestMethod]
+        public void Incidencia1715_ElRegaloEsDeOtroProductoQueSoloVaDeRegalo_Pasa()
+        {
+            FamiliaIncidencia1715();
+            PedidoVentaDTO pedido = Pedido(
+                Linea(BARATO_A, 3, 19.95M), Linea(BARATO_A, 1, 0M),
+                Linea(BARATO_B, 3, 19.95M), Linea(BARATO_B, 1, 0M),
+                Linea(CARO, 2, 33.95M), Linea(MEDIO, 1, 30.95M), Linea(MEDIO_2, 1, 0M));
+
+            RespuestaValidacion descuentos = Descuentos(pedido);
+            Assert.IsTrue(descuentos.ValidacionSuperada, descuentos.Motivo);
+            RespuestaValidacion pedidoEntero = GestorPrecios.EsPedidoValido(pedido, servicio);
+            Assert.IsTrue(pedidoEntero.ValidacionSuperada, pedidoEntero.Motivo);
+        }
+
+        [TestMethod]
+        public void Incidencia1715_ElOrdenDeLasLineasNoCambiaNada()
+        {
+            FamiliaIncidencia1715();
+            PedidoVentaDTO pedido = Pedido(
+                Linea(MEDIO, 1, 0M), Linea(CARO, 2, 33.95M), Linea(BARATO_B, 1, 0M), Linea(MEDIO, 1, 30.95M),
+                Linea(BARATO_A, 1, 0M), Linea(BARATO_B, 3, 19.95M), Linea(BARATO_A, 3, 19.95M));
+
+            RespuestaValidacion pedidoEntero = GestorPrecios.EsPedidoValido(pedido, servicio);
+            Assert.IsTrue(pedidoEntero.ValidacionSuperada, pedidoEntero.Motivo);
+        }
+
+        [TestMethod]
+        public void Incidencia1715_RegaloCaroConCobradosBaratosMezclados_SeSigueDenegando()
+        {
+            // Apartado el 3+1 del A, en el resto el regalo de 30,95 € va con los 3 del B a 19,95 €: se regala el caro
+            FamiliaIncidencia1715();
+            PedidoVentaDTO pedido = Pedido(
+                Linea(BARATO_A, 3, 19.95M), Linea(BARATO_A, 1, 0M),
+                Linea(BARATO_B, 3, 19.95M), Linea(MEDIO, 1, 0M));
+
+            RespuestaValidacion descuentos = Descuentos(pedido);
+            Assert.IsFalse(descuentos.ValidacionSuperada);
+            StringAssert.StartsWith(descuentos.Motivo,
+                "En una oferta mezclada se regala el producto de menor precio: el 40423 (30,95 €) vale más que el 40421 (19,95 €), que se cobra.");
+            Assert.IsFalse(GestorPrecios.EsPedidoValido(pedido, servicio).ValidacionSuperada);
+        }
+
+        [TestMethod]
+        public void Incidencia1715_LasCobradasQueSobranDelApartadoVuelvenAlResto()
+        {
+            // El A lleva 4 cobradas y 1 regalo: aparta 3+1 y la cobrada que sobra (19,95 €) vuelve al resto, con el regalo caro
+            FamiliaIncidencia1715();
+            PedidoVentaDTO pedido = Pedido(
+                Linea(BARATO_A, 4, 19.95M), Linea(BARATO_A, 1, 0M),
+                Linea(CARO, 2, 33.95M), Linea(MEDIO, 1, 0M));
+
+            RespuestaValidacion descuentos = Descuentos(pedido);
+            Assert.IsFalse(descuentos.ValidacionSuperada);
+            StringAssert.StartsWith(descuentos.Motivo,
+                "En una oferta mezclada se regala el producto de menor precio: el 40423 (30,95 €) vale más que el 40420 (19,95 €), que se cobra.");
+        }
+
+        [TestMethod]
+        public void Incidencia1715_LaMismaCobradaNoSirveDosVeces_MasRegalosDeLosPermitidosNoPasa()
+        {
+            // 3+1 del A y 2 caros cobrados con 1 medio de regalo: 5 cobradas y 2 regalos no llegan a dos 3+1
+            FamiliaIncidencia1715();
+            PedidoVentaDTO pedido = Pedido(
+                Linea(BARATO_A, 3, 19.95M), Linea(BARATO_A, 1, 0M),
+                Linea(CARO, 2, 33.95M), Linea(MEDIO, 1, 0M));
+
+            RespuestaValidacion descuentos = Descuentos(pedido);
+            Assert.IsFalse(descuentos.ValidacionSuperada);
+            StringAssert.StartsWith(descuentos.Motivo, "No se encuentra autorizado el descuento del", "el motivo de siempre");
+            Assert.IsFalse(GestorPrecios.EsPedidoValido(pedido, servicio).ValidacionSuperada);
+        }
+
+        [TestMethod]
+        public void Incidencia1715_ApartarNoDejaRegalarDeMasEnElResto()
+        {
+            // Apartados los dos 3+1, el resto lleva 3 cobradas y 2 regalos: no es un 3+1
+            FamiliaIncidencia1715();
+            PedidoVentaDTO pedido = Pedido(
+                Linea(BARATO_A, 3, 19.95M), Linea(BARATO_A, 1, 0M),
+                Linea(BARATO_B, 3, 19.95M), Linea(BARATO_B, 1, 0M),
+                Linea(CARO, 2, 33.95M), Linea(MEDIO, 1, 30.95M), Linea(MEDIO, 1, 0M), Linea(MEDIO_2, 1, 0M));
+
+            Assert.IsFalse(GestorPrecios.EsPedidoValido(pedido, servicio).ValidacionSuperada);
+        }
+
+        [TestMethod]
+        public void Regla_Resto_AparteGruposCompletosConSusUnidades()
+        {
+            OfertaPermitida tresMasUno = DeFamilia(FAMILIA, 3, 1);
+            var resto = ReglaOfertaMezclada.Resto(new[] { Datos(TONICO, 7, 1), Datos(GEL, 3, 3), Datos(CREMA_6_2, 2, 1) }, tresMasUno);
+
+            Assert.AreEqual(4, resto[0].Cobradas, "7 cobradas y 1 regalo: aparta un 3+1 y vuelven 4");
+            Assert.AreEqual(0, resto[0].Regaladas);
+            Assert.AreEqual(0, resto[1].Cobradas, "3 cobradas y 3 regalos: aparta un 3+1 y quedan 2 regalos");
+            Assert.AreEqual(2, resto[1].Regaladas);
+            Assert.AreEqual(2, resto[2].Cobradas, "2+1 no es un grupo completo");
+            Assert.AreEqual(1, resto[2].Regaladas);
+        }
+
         // ------------------------------------------------------------- La regla pura
 
         private ProductoOfertaMezclada Datos(string numero, int cobradas, int regaladas, decimal precio = 10M, decimal descuento = 0, params OfertaPermitida[] ofertas)

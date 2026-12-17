@@ -110,10 +110,22 @@ Related files:
   todas sus llamadas a `api/PlantillaVentas`; nada interno de la API la llama por HTTP. Única salvedad en Nesto: `ServicioDireccionesEntrega` con
   el constructor de un argumento crea un `HttpClient` sin token, pero en producción el contenedor usa el de dos (con la fábrica); solo lo usan
   tests. Ninguna acción lleva `[AllowAnonymous]` (test `PlantillaVentasController_ExigeTokenYSinRastroNiAllowAnonymous`). El atributo
-  `RastroSinTokenAttribute` se queda en el código SIN uso (por si hace falta para otro controlador); `RastroLlamadasSinToken.Apuntar` sigue
+  `RastroSinTokenAttribute` se quedó en el código (por si hacía falta para otro controlador; desde el 17/12/26, en los GET de `api/ExtractosCliente`, abajo); `RastroLlamadasSinToken.Apuntar` sigue
   en uso en los dos endpoints de arriba. Los filtros `[CerradoAClientesTienda]`/`[AbiertoAClientesTienda]` no cambian: los clientes de la tienda
   traen token y siguen con su 403. Las acciones `Get/Put/Post/DeleteLinPedidoVta` del final del controlador están COMENTADAS (`/* … */`): no
   existen y ningún cliente las llama.
+- **Los GET de `api/ExtractosCliente` sin `[Authorize]`: rastro, SIN cerrar (Carlos 17/12/26: «registrar y luego cerrar»)**. Las cuatro acciones
+  `GetExtractosCliente(cliente…)`, `GetExtractosCliente(empresa, cliente, tipoApunte, fechas…)`, `GetExtractoCliente(id)` y
+  `GetExtractoCliente(empresa, asiento)` llevan `[RastroSinToken]`: «[Sin token] GET api/ExtractosCliente (acción) desde {IP}, User-Agent {…}».
+  Además, `RastroLlamadasSinToken.ApuntarSiOtroCliente` apunta «[Otro cliente] …» cuando un token de cliente de la tienda (claim «cliente») pide
+  OTRO cliente: el atributo lo mira en el argumento `cliente`; por id y por asiento, la acción con los clientes que ha leído. Sin números de
+  cliente en el texto, el mismo tope (una vez al día por endpoint e IP, clave aparte) y la respuesta no cambia. Test
+  `ExtractosClienteController_LosGetSinAuthorizeLlevanElRastro`. Quién los llama (leyendo el código): Nesto (Cajas: `?cliente=`, `?empresa&asiento`;
+  `SelectorFacturas`: `?empresa&cliente&tipoApunte`), NestoApp (`extracto-cliente.service.ts`) y TiendasNuevaVision (`EstadoPagosService`,
+  `FacturasService`, con el cliente de su token). **Para cerrarlo falta**: unos días de ELMAH sin «[Sin token] GET api/ExtractosCliente» de
+  clientes reales (o avisar a quien salga) y sin «[Otro cliente]»; entonces `[Authorize]` en las cuatro, 403 `MENSAJE_OTRO_CLIENTE`
+  (`ValidadorAccesoCliente.PuedeVerDatosDeCliente`) en las dos con `cliente` y `[CerradoAClientesTienda]` en las de id y asiento (la tienda no
+  las usa), quitar el rastro y su test pasa a exigir `[Authorize]`.
 
 ### Medir de noche las consultas nuevas del día (POST api/Diagnostico/MedirConsultas, 01/12/26)
 - Carlos: «que las lance el servidor de noche». Las consultas nuevas que no se han podido medir contra datos reales (en horario no se recorren tablas
@@ -372,3 +384,14 @@ Hecho: el NÚCLEO y el TRINQUETE; desde el 11/12/26, los cinco primeros caminos 
   `EscriturasAMediasLocalDbTests` en un AppDomain aparte: confirma y después los efectos; error a mitad → deshace, registra y relanza la original;
   postcondición dentro; procedimiento que hace ROLLBACK; ROLLBACK sin lanzar en el lote → `TransaccionPerdidaException`; detach; unida a una de
   fuera que confirma o se deshace; anidadas; ambiente con y sin Complete; síncrona).
+
+## Compras y contabilidad piden identificarse (17/12/26)
+
+`[Authorize]` en la clase (decisión de Carlos): `PedidosCompra`, `Contabilidades`, `PreContabilidades`, `PlanCuentas`, `Proveedores`,
+`ExtractoProveedores` y `ParametrosIva`. Todos menos `ParametrosIva` llevan además `[CerradoAClientesTienda]`.
+
+Comprobado antes con los registros de IIS (columna `cs-username`, que trae el usuario del token) del 01/10 al 17/12/26: salvo pruebas nuestras, todas
+las lecturas y escrituras que funcionaron llegaban identificadas. Las usa Nesto, y `ParametrosIva` también NestoApp. Ese es el método para cerrar lo que queda: contar por ruta
+las llamadas con `cs-username` = «-», quitando las `OPTIONS` (el preflight de NestoApp nunca lleva token y no pasa por `[Authorize]`).
+
+Test: `SeguridadEndpointsSinAuthorizeTests.ComprasYContabilidad_TodoElControlador_PideToken`.

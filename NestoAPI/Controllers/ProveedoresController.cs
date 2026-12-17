@@ -13,6 +13,9 @@ using NestoAPI.Models;
 
 namespace NestoAPI.Controllers
 {
+    // Carlos 17/12/26: solo con token (ver docs/claude/plataforma-avisos.md)
+    [Authorize]
+    [NestoAPI.Infraestructure.Seguridad.CerradoAClientesTienda]
     public class ProveedoresController : ApiController
     {
         private NVEntities db = new NVEntities();

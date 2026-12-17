@@ -18,6 +18,9 @@ using System.Web.Http.Description;
 
 namespace NestoAPI.Controllers
 {
+    // Carlos 17/12/26: solo con token (ver docs/claude/plataforma-avisos.md)
+    [Authorize]
+    [NestoAPI.Infraestructure.Seguridad.CerradoAClientesTienda]
     public class ContabilidadesController : ApiController
     {
         private readonly NVEntities db = new NVEntities();

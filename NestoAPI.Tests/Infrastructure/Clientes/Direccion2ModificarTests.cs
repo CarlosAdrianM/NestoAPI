@@ -126,5 +126,104 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             Assert.IsNull(sin.TipoLugar);
             Assert.IsNull(sin.Direccion2);
         }
+
+        // ---- Sugerencia 1716: portal, bloque o escalera en un piso (los MISMOS casos que el espejo de Nesto) ----
+
+        [DataTestMethod]
+        [DataRow("2", "PORTAL 2, 1º D")]
+        [DataRow("12", "PORTAL 12, 1º D")]
+        [DataRow("b", "PORTAL B, 1º D")]
+        [DataRow("Esc. B", "ESC. B, 1º D")]
+        [DataRow("Bloque 3", "BLOQUE 3, 1º D")]
+        [DataRow("Bq 3  Esc A", "BQ 3 ESC A, 1º D")]
+        [DataRow("Portal 2", "PORTAL 2, 1º D")]
+        [DataRow("Esc B,", "ESC B, 1º D")]
+        [DataRow(null, "1º D")]
+        [DataRow("   ", "1º D")]
+        public void Portal_Componer(string portal, string esperada)
+        {
+            ResultadoDireccion2 r = Direccion2Cliente.Componer("Piso", "1", "d", null, null, null, null, portal);
+
+            Assert.IsTrue(r.Valida, r.Motivo);
+            Assert.AreEqual(esperada, r.Direccion2);
+        }
+
+        [TestMethod]
+        public void Portal_SinPortalEsExactamenteLoDeHoy()
+        {
+            Assert.AreEqual(Direccion2Cliente.Componer("Piso", "bajo", "izq", null, null, null, null).Direccion2,
+                Direccion2Cliente.Componer("Piso", "bajo", "izq", null, null, null, null, null).Direccion2);
+            Assert.AreEqual("BAJO IZQ", Direccion2Cliente.Componer(new ClienteCrear { TipoLugar = "Piso", Piso = "bajo", Puerta = "izq" }).Direccion2);
+        }
+
+        [TestMethod]
+        public void Portal_SoloEnUnPiso_YSinPisoOPuertaNoVale()
+        {
+            Assert.AreEqual("LOCAL · RÓTULO: EL EDÉN", Direccion2Cliente.Componer("Local", null, null, null, "El Edén", null, null, "2").Direccion2);
+            Assert.AreEqual("CASA", Direccion2Cliente.Componer("Casa", null, null, null, null, null, null, "2").Direccion2);
+            Assert.AreEqual(Direccion2Cliente.MOTIVO_PISO, Direccion2Cliente.Componer("Piso", null, "D", null, null, null, null, "2").Motivo);
+        }
+
+        [TestMethod]
+        public void Portal_LongitudMaxima100()
+        {
+            ResultadoDireccion2 r = Direccion2Cliente.Componer("Piso", "1", "D", null, null, null, null, new string('A', 95));
+
+            Assert.IsFalse(r.Valida);
+            StringAssert.StartsWith(r.Motivo, "La dirección 2");
+        }
+
+        [TestMethod]
+        public void Portal_EnElAltaYEnLaDireccionDeEntrega()
+        {
+            Assert.AreEqual("ESC. B, 1º D",
+                Direccion2Cliente.Componer(new ClienteCrear { TipoLugar = "Piso", Piso = "1", Puerta = "D", Portal = "Esc. B" }).Direccion2);
+            ClienteCrear entrega = AltaConDireccionEntrega.ContactoDeEntrega(new ClienteCrear
+            {
+                Empresa = "1",
+                DireccionEntrega = new DireccionEntregaCrear { Direccion = "C/ MAYOR, 1", TipoLugar = "Piso", Piso = "1", Puerta = "D", Portal = "2" }
+            });
+            Assert.AreEqual("2", entrega.Portal);
+            Assert.AreEqual("PORTAL 2, 1º D", Direccion2Cliente.Componer(entrega).Direccion2);
+        }
+
+        [DataTestMethod]
+        [DataRow("PORTAL 2, 1º D", "2", "1º", "D")]
+        [DataRow("PORTAL B, BAJO IZQ", "B", "BAJO", "IZQ")]
+        [DataRow("ESC. B, 1º D", "ESC. B", "1º", "D")]
+        [DataRow("BQ 3 ESC A, 1º D", "BQ 3 ESC A", "1º", "D")]
+        [DataRow("BLOQUE 3, ESC A, 1º D", "BLOQUE 3, ESC A", "1º", "D")]
+        [DataRow("PORTAL B, 1º D, ENTRADA POR DETRÁS", "B", "1º", "D, ENTRADA POR DETRÁS")]
+        [DataRow("1º D, ENTRADA POR DETRÁS", null, "1º", "D, ENTRADA POR DETRÁS")]
+        [DataRow("1º D", null, "1º", "D")]
+        [DataRow("BAJO IZQ", null, "BAJO", "IZQ")]
+        public void Portal_Descomponer_IdaYVuelta(string guardada, string portal, string piso, string puerta)
+        {
+            CamposDireccion2 campos = Direccion2Cliente.Descomponer("Piso", guardada);
+
+            Assert.AreEqual("Piso", campos.TipoLugar);
+            Assert.AreEqual(portal, campos.Portal);
+            Assert.AreEqual(piso, campos.Piso);
+            Assert.AreEqual(puerta, campos.Puerta);
+            Assert.AreEqual(guardada, Direccion2Cliente.Componer(campos.TipoLugar, campos.Piso, campos.Puerta, null, null, null, null, campos.Portal).Direccion2);
+        }
+
+        [DataTestMethod]
+        [DataRow("2", "1º", "D")]
+        [DataRow("B", "BAJO", "IZQ")]
+        [DataRow("ESC. B", "1º", "D")]
+        [DataRow("BLOQUE 3, ESC A", "2º", "B")]
+        [DataRow("B", "1º", "D, ENTRADA POR DETRÁS")]
+        [DataRow(null, "1º", "D, ENTRADA POR DETRÁS")]
+        public void Portal_ComponerYDescomponer_DaLosMismosCampos(string portal, string piso, string puerta)
+        {
+            string guardada = Direccion2Cliente.Componer("Piso", piso, puerta, null, null, null, null, portal).Direccion2;
+
+            CamposDireccion2 campos = Direccion2Cliente.Descomponer("Piso", guardada);
+
+            Assert.AreEqual(portal, campos.Portal, guardada);
+            Assert.AreEqual(piso, campos.Piso, guardada);
+            Assert.AreEqual(puerta, campos.Puerta, guardada);
+        }
     }
 }
