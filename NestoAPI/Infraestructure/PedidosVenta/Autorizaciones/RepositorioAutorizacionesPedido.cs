@@ -14,6 +14,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
     public interface IRepositorioAutorizacionesPedido
     {
         bool TablaExiste();
+        /// <summary>
+        /// 17/12/26: las columnas PedidoExistente y VersionPedido (Scripts/PedidosAutorizacionesSolicitadas_Modificar.sql). Sin ellas se lee
+        /// PedidoExistente null (todo como antes) y pedir cambios en un pedido que ya existe da 503.
+        /// </summary>
+        bool ColumnasModificacionExisten();
         Task<int> Insertar(FilaAutorizacionPedido fila);
         /// <summary>La Pendiente del mismo solicitante con la misma huella desde <paramref name="desde"/>, o null.</summary>
         Task<int?> PendienteIdentica(string solicitante, string huella, DateTime desde);
@@ -101,6 +106,27 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
 
         internal const string SQL_RASTRO = "INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@tabla, @anterior, @nuevo, @usuario)";
 
+        /// <summary>17/12/26: las dos columnas de los cambios en un pedido que ya existe, o null si falta alguna.</summary>
+        internal const string SQL_COLUMNAS_MODIFICACION = "SELECT CASE WHEN COL_LENGTH(N'dbo." + TABLA + "', N'PedidoExistente') IS NULL " +
+            "OR COL_LENGTH(N'dbo." + TABLA + "', N'VersionPedido') IS NULL THEN 0 ELSE 1 END";
+        internal const string COLUMNAS_MODIFICACION = ", a.PedidoExistente, RTRIM(a.VersionPedido) AS VersionPedido";
+        internal const string COLUMNAS_MODIFICACION_SIN_SCRIPT = ", CAST(NULL AS int) AS PedidoExistente, CAST(NULL AS varchar(32)) AS VersionPedido";
+        internal const string SQL_INSERTAR_MODIFICACION = "INSERT INTO dbo." + TABLA + " (Empresa, Cliente, Contacto, Solicitante, FechaSolicitud, PedidoJson, Motivos, " +
+            "Comentario, Estado, Huella, PermisoNecesario, Importe, NumeroLineas, Vendedor, Almacenes, PedidoExistente, VersionPedido) VALUES (@empresa, @cliente, " +
+            "@contacto, @solicitante, @fecha, @json, @motivos, @comentario, 'Pendiente', @huella, @permiso, @importe, @lineas, @vendedor, @almacenes, @pedidoExistente, " +
+            "@versionPedido); SELECT CAST(SCOPE_IDENTITY() AS int)";
+
+        /// <summary>
+        /// 17/12/26: la consulta con las columnas de los cambios en un pedido (las de verdad o, sin el script, null): se añaden tras
+        /// <see cref="COLUMNAS"/>. Así ninguna consulta falla por no haber lanzado el script.
+        /// </summary>
+        internal static string ConColumnasModificacion(string sql, bool existen)
+            => sql.Replace(COLUMNAS, COLUMNAS + (existen ? COLUMNAS_MODIFICACION : COLUMNAS_MODIFICACION_SIN_SCRIPT));
+
+        private static readonly object candadoColumnas = new object();
+        private static bool columnasExisten;
+        private static DateTime ultimaComprobacionColumnas = DateTime.MinValue;
+
         private static readonly object candado = new object();
         private static bool existe;
         private static DateTime ultimaComprobacion = DateTime.MinValue;
@@ -160,8 +186,67 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             return ahora;
         }
 
+        public bool ColumnasModificacionExisten()
+        {
+            lock (candadoColumnas)
+            {
+                if (columnasExisten || DateTime.Now - ultimaComprobacionColumnas < cadaCuanto)
+                {
+                    return columnasExisten;
+                }
+                ultimaComprobacionColumnas = DateTime.Now;
+            }
+            bool ahora;
+            try
+            {
+                using (NVEntities db = crearContexto())
+                {
+                    ahora = db.Database.SqlQuery<int>(SQL_COLUMNAS_MODIFICACION).FirstOrDefault() == 1;
+                }
+            }
+            catch
+            {
+                ahora = false;
+            }
+            lock (candadoColumnas)
+            {
+                columnasExisten = ahora;
+            }
+            return ahora;
+        }
+
+        private string Sql(string sql) => ConColumnasModificacion(sql, ColumnasModificacionExisten());
+
         public async Task<int> Insertar(FilaAutorizacionPedido f)
         {
+            if (f.PedidoExistente.HasValue)
+            {
+                if (!ColumnasModificacionExisten())
+                {
+                    throw new InvalidOperationException(TextosModificacionAutorizacion.ERROR_SIN_COLUMNAS);
+                }
+                using (NVEntities db = crearContexto())
+                {
+                    return await db.Database.SqlQuery<int>(SQL_INSERTAR_MODIFICACION,
+                        Char("@empresa", f.Empresa ?? Constantes.Empresas.EMPRESA_POR_DEFECTO, 3),
+                        Texto("@cliente", f.Cliente, 10, SqlDbType.VarChar),
+                        Texto("@contacto", f.Contacto, 3, SqlDbType.VarChar),
+                        Texto("@solicitante", f.Solicitante ?? string.Empty, 50, SqlDbType.VarChar),
+                        new SqlParameter("@fecha", SqlDbType.DateTime) { Value = f.FechaSolicitud },
+                        new SqlParameter("@json", SqlDbType.NVarChar, -1) { Value = (object)f.PedidoJson ?? DBNull.Value },
+                        new SqlParameter("@motivos", SqlDbType.NVarChar, -1) { Value = (object)f.Motivos ?? DBNull.Value },
+                        Texto("@comentario", f.Comentario, ReglasAutorizacionPedido.LARGO_TEXTO, SqlDbType.NVarChar),
+                        Texto("@huella", f.Huella, 64, SqlDbType.VarChar),
+                        Texto("@permiso", f.PermisoNecesario, 100, SqlDbType.VarChar),
+                        new SqlParameter("@importe", SqlDbType.Decimal) { Precision = 18, Scale = 2, Value = f.Importe },
+                        new SqlParameter("@lineas", SqlDbType.Int) { Value = f.NumeroLineas },
+                        Texto("@vendedor", f.Vendedor, 3, SqlDbType.VarChar),
+                        Texto("@almacenes", f.Almacenes, 100, SqlDbType.VarChar),
+                        new SqlParameter("@pedidoExistente", SqlDbType.Int) { Value = f.PedidoExistente.Value },
+                        Texto("@versionPedido", f.VersionPedido, 32, SqlDbType.VarChar))
+                        .FirstOrDefaultAsync().ConfigureAwait(false);
+                }
+            }
             using (NVEntities db = crearContexto())
             {
                 return await db.Database.SqlQuery<int>(SQL_INSERTAR,
@@ -200,7 +285,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         {
             using (NVEntities db = crearContexto())
             {
-                return await db.Database.SqlQuery<FilaAutorizacionPedido>(SQL_LEER, new SqlParameter("@id", SqlDbType.Int) { Value = id })
+                return await db.Database.SqlQuery<FilaAutorizacionPedido>(Sql(SQL_LEER), new SqlParameter("@id", SqlDbType.Int) { Value = id })
                     .FirstOrDefaultAsync().ConfigureAwait(false);
             }
         }
@@ -209,7 +294,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         {
             using (NVEntities db = crearContexto())
             {
-                return await db.Database.SqlQuery<FilaAutorizacionPedido>(SQL_LISTADO,
+                return await db.Database.SqlQuery<FilaAutorizacionPedido>(Sql(SQL_LISTADO),
                     new SqlParameter("@desde", SqlDbType.DateTime) { Value = desde },
                     new SqlParameter("@soloPendientes", SqlDbType.Bit) { Value = soloPendientes })
                     .ToListAsync().ConfigureAwait(false);
@@ -289,7 +374,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         {
             using (NVEntities db = crearContexto())
             {
-                return await db.Database.SqlQuery<FilaAutorizacionPedido>(SQL_PAREJAS_DUPLICADAS,
+                return await db.Database.SqlQuery<FilaAutorizacionPedido>(Sql(SQL_PAREJAS_DUPLICADAS),
                     new SqlParameter("@minutos", SqlDbType.Int) { Value = (int)ReglaAutorizacionDuplicada.VENTANA.TotalMinutes },
                     new SqlParameter("@id", SqlDbType.Int) { Value = (object)idPendiente ?? DBNull.Value })
                     .ToListAsync().ConfigureAwait(false);

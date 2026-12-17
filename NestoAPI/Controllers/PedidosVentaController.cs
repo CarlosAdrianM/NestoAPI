@@ -2211,17 +2211,20 @@ namespace NestoAPI.Controllers
             bool grupoTiendasConAlmacenCorrecto = false;
             // NestoAPI#324: con el controller instanciado a mano (UnirPedidos) User es null
             IPrincipal usuarioValidacion = PrincipalParaValidacion();
+            // 17/12/26: al aplicar los cambios de una autorización, los parámetros que permiten modificarlo de todos modos son los de quien la
+            // autoriza (UsuarioPermisosValidacion), no los del solicitante (pedido.Usuario). Null (siempre, salvo ahí) = como hasta ahora.
+            string usuarioPermisosValidacionPut = UsuarioPermisosValidacion ?? pedido.Usuario;
             try
             {
                 // Dirección y Almacén pueden modificar sin validación sin importar el almacén
                 grupoPermitidoSinValidacion = usuarioValidacion.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION) ||
                                              usuarioValidacion.IsInRoleSinDominio(Constantes.GruposSeguridad.ALMACEN) ||
-                                             TieneParametroPermitirOmitirValidacion(Constantes.Empresas.EMPRESA_POR_DEFECTO, pedido.Usuario);
+                                             TieneParametroPermitirOmitirValidacion(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuarioPermisosValidacionPut);
 
                 // Tiendas puede modificar sin validación solo si todas las líneas están en su almacén
                 if (!grupoPermitidoSinValidacion && usuarioValidacion.IsInRoleSinDominio(Constantes.GruposSeguridad.TIENDAS))
                 {
-                    string usuarioParam = UsuarioSinDominio(pedido.Usuario);
+                    string usuarioParam = UsuarioSinDominio(usuarioPermisosValidacionPut);
                     string almacenUsuario = ParametrosUsuarioController.LeerParametro(pedido.empresa, usuarioParam, "AlmacénPedidoVta");
 
                     if (!string.IsNullOrWhiteSpace(almacenUsuario) && pedido.Lineas.Any())
@@ -2935,7 +2938,7 @@ namespace NestoAPI.Controllers
                 // - Tiene rol Tiendas Y todas las líneas están en su almacén
                 bool puedeOmitirValidacion = (grupoPermitidoSinValidacion || grupoTiendasConAlmacenCorrecto)
                     // NestoAPI#501: y, si la denegación exige un permiso propio, tenerlo también.
-                    && PuedeSaltarseEstaDenegacion(respuestaValidacion, pedido.empresa, pedido.Usuario);
+                    && PuedeSaltarseEstaDenegacion(respuestaValidacion, pedido.empresa, usuarioPermisosValidacionPut);
 
                 if (!pedido.CreadoSinPasarValidacion || !puedeOmitirValidacion)
                 {

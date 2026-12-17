@@ -28,6 +28,12 @@ namespace NestoAPI.Controllers
         /// </summary>
         internal Func<PedidoVentaDTO, string, Task<IHttpActionResult>> CrearPedido { get; set; }
 
+        /// <summary>
+        /// 17/12/26: los cambios en un pedido que ya existe: el PUT de PedidosVenta con el principal de esta petición (quien autoriza) y sus
+        /// parámetros para «modificarlo de todos modos». Sustituible en los tests.
+        /// </summary>
+        internal Func<PedidoVentaDTO, string, Task<IHttpActionResult>> ModificarPedido { get; set; }
+
         private ServicioAutorizacionesPedido servicio;
         private ServicioAutorizacionesPedido Servicio => servicio ?? (servicio = CrearServicio());
 
@@ -81,8 +87,8 @@ namespace NestoAPI.Controllers
             {
                 return SinTabla();
             }
-            ResultadoAutorizacionPedido resultado = await Servicio.Autorizar(User, id, peticion, CrearPedido ?? CrearPedidoPorElPostDeSiempre)
-                .ConfigureAwait(true);
+            ResultadoAutorizacionPedido resultado = await Servicio.Autorizar(User, id, peticion, CrearPedido ?? CrearPedidoPorElPostDeSiempre,
+                ModificarPedido ?? ModificarPedidoPorElPutDeSiempre).ConfigureAwait(true);
             return resultado.RespuestaAlta ?? Traducir(resultado);
         }
 
@@ -136,6 +142,30 @@ namespace NestoAPI.Controllers
             }
         }
 
+        /// <summary>
+        /// 17/12/26: el PUT de PedidosVenta con esta petición (principal = quien autoriza; sus parámetros para «modificarlo de todos modos»).
+        /// El pedido va a nombre de quien lo pidió (pedido.Usuario).
+        /// </summary>
+        private async Task<IHttpActionResult> ModificarPedidoPorElPutDeSiempre(PedidoVentaDTO pedido, string autorizador)
+        {
+            using (var controller = new PedidosVentaController
+            {
+                RequestContext = RequestContext,
+                UsuarioPermisosValidacion = autorizador
+            })
+            {
+                if (Request != null)
+                {
+                    controller.Request = Request;
+                }
+                if (Configuration != null)
+                {
+                    controller.Configuration = Configuration;
+                }
+                return await controller.PutPedidoVenta(pedido).ConfigureAwait(true);
+            }
+        }
+
         private IHttpActionResult SinTabla() => Error(HttpStatusCode.ServiceUnavailable, TextosAutorizacionPedido.ERROR_SIN_TABLA);
 
         private IHttpActionResult Traducir(ResultadoAutorizacionPedido r)
@@ -158,6 +188,11 @@ namespace NestoAPI.Controllers
                     Codigo = ReglaAutorizacionDuplicada.CODIGO,
                     r.PosibleDuplicadaDe
                 });
+            }
+            if (r.Mensaje != null && r.CodigoApi != null)
+            {
+                // 17/12/26: AUTORIZACION_PEDIDO_CAMBIADO y AUTORIZACION_ES_MODIFICACION, con el mismo formato que YA_SOLICITADA
+                return Content(r.Codigo, new { Message = r.Mensaje, Codigo = r.CodigoApi });
             }
             if (r.Mensaje != null)
             {

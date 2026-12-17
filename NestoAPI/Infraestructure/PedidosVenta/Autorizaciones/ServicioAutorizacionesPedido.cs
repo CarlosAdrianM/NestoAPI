@@ -24,6 +24,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public int? IdExistente { get; set; }
         /// <summary>Incidencia 1556: solo con 409 AUTORIZACION_POSIBLE_DUPLICADA, la autorizada de la que parece la misma petición.</summary>
         public PosibleDuplicadaDTO PosibleDuplicadaDe { get; set; }
+        /// <summary>17/12/26: con un error, su código para el cuerpo ({ Message, Codigo }); null = solo { Message }.</summary>
+        public string CodigoApi { get; set; }
         public object Cuerpo { get; set; }
         /// <summary>Al autorizar, si el alta del pedido no ha ido bien: la respuesta tal cual del POST de PedidosVenta.</summary>
         public IHttpActionResult RespuestaAlta { get; set; }
@@ -38,7 +40,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
     /// la campana con el pedido listo, y al autorizarlo se crea por el MISMO POST de PedidosVenta, a nombre del solicitante.
     /// </summary>
     /// <remarks>ConfigureAwait(true): el alta del pedido (PostPedidoVenta) usa HttpContext.Current.</remarks>
-    public class ServicioAutorizacionesPedido
+    public partial class ServicioAutorizacionesPedido
     {
         private readonly IRepositorioAutorizacionesPedido repositorio;
         private readonly IDestinatariosAutorizacionPedido destinatarios;
@@ -48,10 +50,19 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         private readonly Func<IPrincipal, string, string> usuarioDe;
         private readonly Func<DateTime> ahora;
 
+        /// <param name="lectorPedido">17/12/26: el pedido que ya existe y su Version (cambios en un pedido).</param>
+        /// <param name="comprobarPermisoModificar">17/12/26: PermisosModificar para quien PIDE los cambios (lanza el 403 PEDIDO_AJENO si toca).</param>
+        /// <param name="validarModificacion">17/12/26: la validación del PUT (con la fecha del pedido guardado).</param>
         public ServicioAutorizacionesPedido(IRepositorioAutorizacionesPedido repositorio, IDestinatariosAutorizacionPedido destinatarios,
             IAvisosAutorizacionPedido avisos, Func<PedidoVentaDTO, IPrincipal, RespuestaValidacion> validar = null,
-            Func<string, string, string, string> leerParametro = null, Func<IPrincipal, string, string> usuarioDe = null, Func<DateTime> ahora = null)
+            Func<string, string, string, string> leerParametro = null, Func<IPrincipal, string, string> usuarioDe = null, Func<DateTime> ahora = null,
+            ILectorPedidoExistente lectorPedido = null, Func<IPrincipal, EstadoPedidoExistente, Task> comprobarPermisoModificar = null,
+            Func<PedidoVentaDTO, DateTime?, IPrincipal, RespuestaValidacion> validarModificacion = null)
         {
+            this.lectorPedido = lectorPedido ?? new LectorPedidoExistente();
+            this.comprobarPermisoModificar = comprobarPermisoModificar ?? ComprobarPermisoModificarDeProduccion;
+            this.validarModificacion = validarModificacion ?? ((p, fecha, u) => GestorPrecios.EsPedidoValidoConFechaDelPedido(p, fecha,
+                VigenciaPedidoTienda.PuedeValidarConDiaDelPedido(u)));
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.destinatarios = destinatarios ?? throw new ArgumentNullException(nameof(destinatarios));
             this.avisos = avisos ?? throw new ArgumentNullException(nameof(avisos));
@@ -96,7 +107,20 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             pedido.Usuario = solicitante;
             pedido.VincularLineas();
 
-            RespuestaValidacion validacion = validar(pedido, principal);
+            // 17/12/26: cambios en un pedido que ya existe (con número, o una ampliación desde la plantilla): sus comprobaciones, el pedido
+            // tal como quedaría y la validación del PUT. Un pedido nuevo, como siempre.
+            PreparacionModificacion modificacion = null;
+            if (pedido.numero > 0 || (peticion.AmpliarPedido ?? 0) > 0)
+            {
+                modificacion = await PrepararModificacion(principal, peticion, pedido).ConfigureAwait(true);
+                if (modificacion.Error != null)
+                {
+                    return modificacion.Error;
+                }
+                pedido = modificacion.Pedido;
+            }
+
+            RespuestaValidacion validacion = modificacion != null ? modificacion.Validacion : validar(pedido, principal);
             if (validacion == null || validacion.ValidacionSuperada)
             {
                 return ResultadoAutorizacionPedido.Error(HttpStatusCode.BadRequest, TextosAutorizacionPedido.ERROR_NO_NECESITA);
@@ -132,9 +156,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 Importe = ImporteSeguro(pedido),
                 NumeroLineas = pedido.Lineas.Count,
                 Vendedor = pedido.vendedor?.Trim(),
-                Almacenes = ReglasAutorizacionPedido.Almacenes(pedido)
+                Almacenes = ReglasAutorizacionPedido.Almacenes(pedido),
+                PedidoExistente = modificacion?.Numero,
+                VersionPedido = modificacion?.Version
             };
             fila.Id = await repositorio.Insertar(fila).ConfigureAwait(true);
+            // 17/12/26: la nueva petición de cambios en el mismo pedido sustituye a la suya que siga pendiente
+            List<int> sustituidas = modificacion != null
+                ? await SustituirPendientesDelMismoPedido(fila).ConfigureAwait(true)
+                : new List<int>();
 
             List<string> quienes = await destinatarios.Leer(fila.Empresa, fila.ListaAlmacenes(), fila.PermisoNecesario, solicitante).ConfigureAwait(true)
                 ?? new List<string>();
@@ -155,7 +185,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 Estado = EstadosAutorizacionPedido.PENDIENTE,
                 Motivos = motivos.Motivos,
                 Errores = motivos.Errores,
-                Destinatarios = quienes.Select(ReglaOmitirValidacionPedido.SinDominio).ToList()
+                Destinatarios = quienes.Select(ReglaOmitirValidacionPedido.SinDominio).ToList(),
+                PedidoExistente = fila.PedidoExistente,
+                Sustituye = sustituidas
             }, HttpStatusCode.Created);
         }
 
@@ -171,6 +203,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 .Where(f => ReglasAutorizacionPedido.EsDe(f.Solicitante, usuario) || (!mias && PuedeAutorizar(principal, usuario, f, lector)))
                 .Select(f => ConPermisos(ADto(f, conPedido: false), f, principal, usuario, lector))
                 .ToList();
+            // 17/12/26: otra pendiente de cambios en el mismo pedido (sin consultas: con las filas leídas)
+            foreach (AutorizacionPedidoDTO dto in lista)
+            {
+                ConOtraPendienteMismoPedido(dto, filas);
+            }
             if (lista.Any(d => d.Estado == EstadosAutorizacionPedido.PENDIENTE))
             {
                 // Incidencia 1556: UNA consulta más para todo el listado (nunca una por fila), y solo si hay alguna pendiente
@@ -193,7 +230,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             {
                 List<FilaAutorizacionPedido> parejas = await repositorio.ParejasPosiblesDuplicadas(idPendiente).ConfigureAwait(true)
                     ?? new List<FilaAutorizacionPedido>();
-                return ReglaAutorizacionDuplicada.Duplicadas(parejas.Select(SolicitudComparable.De));
+                // 17/12/26: los cambios en un pedido que ya existe no son «el pedido dos veces» (los protege su Version): fuera
+                return ReglaAutorizacionDuplicada.Duplicadas(parejas.Where(f => f != null && !f.PedidoExistente.HasValue).Select(SolicitudComparable.De));
             }
             catch (Exception ex)
             {
@@ -232,6 +270,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             {
                 ConPosibleDuplicada(detalle, await Duplicadas(id).ConfigureAwait(true));
             }
+            if (fila.PedidoExistente.HasValue)
+            {
+                await ConCambios(detalle, fila).ConfigureAwait(true);
+            }
             return ResultadoAutorizacionPedido.Bien(detalle);
         }
 
@@ -252,8 +294,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         // ----- POST …/{id}/Autorizar -----
 
         /// <param name="crearPedido">El POST de PedidosVenta (el pedido, quien lo autoriza): el MISMO camino que «crearlo de todos modos».</param>
+        /// <param name="modificarPedido">17/12/26: el PUT de PedidosVenta (el pedido, quien lo autoriza), para las solicitudes de cambios.</param>
         public async Task<ResultadoAutorizacionPedido> Autorizar(IPrincipal principal, int id, AutorizarPedidoRequest peticion,
-            Func<PedidoVentaDTO, string, Task<IHttpActionResult>> crearPedido)
+            Func<PedidoVentaDTO, string, Task<IHttpActionResult>> crearPedido,
+            Func<PedidoVentaDTO, string, Task<IHttpActionResult>> modificarPedido = null)
         {
             string motivoComentario = ReglasAutorizacionPedido.MotivoTextoNoValido(peticion?.Comentario, "El comentario");
             if (motivoComentario != null)
@@ -275,6 +319,17 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             {
                 return ResultadoAutorizacionPedido.Error(HttpStatusCode.Conflict, noPendiente);
             }
+            // 17/12/26: unos cambios en un pedido que ya existe solo los autoriza quien sabe que lo son (un Nesto o una NestoApp de antes
+            // lo enseñarían como un pedido nuevo)
+            if (fila.PedidoExistente.HasValue && peticion?.ConfirmarModificacion != true)
+            {
+                return new ResultadoAutorizacionPedido
+                {
+                    Codigo = HttpStatusCode.Conflict,
+                    Mensaje = TextosModificacionAutorizacion.EsModificacion(fila.PedidoExistente.Value),
+                    CodigoApi = TextosModificacionAutorizacion.CODIGO_ES_MODIFICACION
+                };
+            }
 
             using (IDisposable bloqueo = repositorio.BloquearParaAutorizar(id))
             {
@@ -288,6 +343,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 if (noPendiente != null)
                 {
                     return ResultadoAutorizacionPedido.Error(HttpStatusCode.Conflict, noPendiente);
+                }
+                if (fila.PedidoExistente.HasValue)
+                {
+                    // 17/12/26: los cambios en un pedido que ya existe, por el PUT de siempre y solo si el pedido sigue siendo el de entonces
+                    return await AutorizarModificacion(fila, autorizador, peticion, modificarPedido).ConfigureAwait(true);
                 }
                 // Incidencia 1556: si parece la misma petición que otra ya autorizada, no se crea nada sin la confirmación expresa
                 if (peticion?.ConfirmarDuplicada != true)
@@ -319,34 +379,50 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                     return new ResultadoAutorizacionPedido { Codigo = HttpStatusCode.BadRequest, RespuestaAlta = alta };
                 }
 
-                string comentario = string.IsNullOrWhiteSpace(peticion?.Comentario) ? null : peticion.Comentario.Trim();
-                DateTime cuando = ahora();
-                try
-                {
-                    if (!await repositorio.Resolver(id, EstadosAutorizacionPedido.AUTORIZADA, autorizador, cuando, comentario, numero).ConfigureAwait(true))
-                    {
-                        ElmahHelper.Log(new Exception($"[Autorizaciones de pedidos, Novedades 1258] Solicitud {id}: el pedido {numero} se ha creado pero la " +
-                            "solicitud ya no estaba pendiente al marcarla autorizada."));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    ElmahHelper.Log(new Exception($"[Autorizaciones de pedidos, Novedades 1258] Solicitud {id}: el pedido {numero} se ha creado pero no se ha " +
-                        $"podido marcar autorizada: {ex.Message}", ex));
-                }
-                await repositorio.Rastro(RepositorioAutorizacionesPedido.TABLA_RASTRO,
-                    JsonConvert.SerializeObject(new { Solicitud = id, fila.Empresa, fila.Cliente, fila.Contacto, fila.Solicitante, Motivos = MotivosAutorizacionPedido.DeJson(fila.Motivos).Motivos }),
-                    JsonConvert.SerializeObject(new { Pedido = numero, Autorizo = autorizador, Comentario = comentario }),
-                    autorizador).ConfigureAwait(true);
-
-                fila.Estado = EstadosAutorizacionPedido.AUTORIZADA;
-                fila.UsuarioResolucion = autorizador;
-                fila.FechaResolucion = cuando;
-                fila.MotivoResolucion = comentario;
-                fila.PedidoCreado = numero;
-                await AvisarResuelta(fila, autorizador).ConfigureAwait(true);
-                return ResultadoAutorizacionPedido.Bien(new ResolucionAutorizacionPedidoDTO { Id = id, Estado = EstadosAutorizacionPedido.AUTORIZADA, Pedido = numero });
+                return await MarcarAutorizada(fila, autorizador, peticion, numero.Value).ConfigureAwait(true);
             }
+        }
+
+        /// <summary>
+        /// Tras crear el pedido (o aplicar los cambios, 17/12/26): la solicitud Autorizada con su número, el rastro y los avisos. Lo que falle
+        /// aquí va a ELMAH: el pedido ya está.
+        /// </summary>
+        private async Task<ResultadoAutorizacionPedido> MarcarAutorizada(FilaAutorizacionPedido fila, string autorizador, AutorizarPedidoRequest peticion, int numero)
+        {
+            int id = fila.Id;
+            string comentario = string.IsNullOrWhiteSpace(peticion?.Comentario) ? null : peticion.Comentario.Trim();
+            DateTime cuando = ahora();
+            try
+            {
+                if (!await repositorio.Resolver(id, EstadosAutorizacionPedido.AUTORIZADA, autorizador, cuando, comentario, numero).ConfigureAwait(true))
+                {
+                    ElmahHelper.Log(new Exception($"[Autorizaciones de pedidos, Novedades 1258] Solicitud {id}: el pedido {numero} se ha creado (o cambiado) pero la " +
+                        "solicitud ya no estaba pendiente al marcarla autorizada."));
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Autorizaciones de pedidos, Novedades 1258] Solicitud {id}: el pedido {numero} se ha creado pero no se ha " +
+                    $"podido marcar autorizada: {ex.Message}", ex));
+            }
+            await repositorio.Rastro(RepositorioAutorizacionesPedido.TABLA_RASTRO,
+                JsonConvert.SerializeObject(new { Solicitud = id, fila.Empresa, fila.Cliente, fila.Contacto, fila.Solicitante, Motivos = MotivosAutorizacionPedido.DeJson(fila.Motivos).Motivos }),
+                JsonConvert.SerializeObject(new { Pedido = numero, Autorizo = autorizador, Comentario = comentario, EraModificacion = fila.PedidoExistente.HasValue }),
+                autorizador).ConfigureAwait(true);
+
+            fila.Estado = EstadosAutorizacionPedido.AUTORIZADA;
+            fila.UsuarioResolucion = autorizador;
+            fila.FechaResolucion = cuando;
+            fila.MotivoResolucion = comentario;
+            fila.PedidoCreado = numero;
+            await AvisarResuelta(fila, autorizador).ConfigureAwait(true);
+            return ResultadoAutorizacionPedido.Bien(new ResolucionAutorizacionPedidoDTO
+            {
+                Id = id,
+                Estado = EstadosAutorizacionPedido.AUTORIZADA,
+                Pedido = numero,
+                EraModificacion = fila.PedidoExistente.HasValue ? true : (bool?)null
+            });
         }
 
         // ----- POST …/{id}/Denegar -----
@@ -629,7 +705,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 FechaResolucion = f.FechaResolucion,
                 MotivoResolucion = f.MotivoResolucion,
                 PedidoCreado = f.PedidoCreado,
-                Pedido = pedido
+                Pedido = pedido,
+                PedidoExistente = f.PedidoExistente,
+                TextoPedidoExistente = TextosAutorizacionPedido.TextoPedidoExistente(f.PedidoExistente)
             };
         }
 
