@@ -279,6 +279,10 @@ columnas ni endpoints apagados).
   solo cambia el texto de la baja de stock de la nota de reposición («Reposición envío N perdido por X», `TextoBajaStockNota`). El control
   de lo perdido sale de la tabla, no del diario.
 - Pedido perfecto: la nota de reposición no cuenta como entrega incompleta (`LectorPedidoPerfectoSql`).
-- Script: `Scripts/EnviosAgenciaPerdidos.sql` (tabla y parámetros; SIN LANZAR; sin él, 503 `SIN_SCRIPT`). El diario `_PerdAgen` no está
-  dado de alta en ninguna tabla de la API: si `prdContabilizar` lo exige, el registro falla entero (todo o nada) y hay que darlo de alta.
+- Script: `Scripts/EnviosAgenciaPerdidos.sql` (tabla, parámetros y alta idempotente del diario `_PerdAgen` en `dbo.Diarios` para las
+  empresas 1 y 3, con Sistema = 1, Caja = 0, Predefinido = 0 y Estado = 0, que es de donde lo lee `prdContabilizar`; SIN LANZAR). Sin la
+  tabla o sin el diario de la empresa (`IDatosEnviosPerdidos.DiarioDisponibleAsync`), 503 `SIN_SCRIPT` antes de escribir nada, y la
+  preparación sale con `PuedeRegistrar = false` y ese código.
+- «Abonar» y «Ha vuelto» siguen bloqueados con 409, y la preparación y cada fila ya lo dicen de antemano para que la pantalla no deje
+  elegirlos: `PuedeAbonar`/`MotivoNoPuedeAbonar` y `PuedeHaVuelto`/`MotivoNoPuedeHaVuelto` (siempre false, aditivos).
 - Tests: `EnviosPerdidosTests` y `CaminosTodoONadaLocalDbTests.EnvioPerdido_*` (LocalDB: fallo del rastro o del asiento no deja nada).

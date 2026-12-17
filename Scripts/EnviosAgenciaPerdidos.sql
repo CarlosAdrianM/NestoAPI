@@ -22,10 +22,9 @@
     GRANT: SELECT, INSERT y UPDATE a la cuenta con la que corre la API ([NUEVAVISION\RDS2016$], ver feedback_scripts_sql_grants_por_bd).
     Sin DELETE: lo anulado se queda como rastro (Estado «Anulada»).
 
-    El diario contable _PerdAgen (9 caracteres, cabe en PreContabilidad.Diario char(10)) NO se da de alta en ninguna tabla: en el modelo de
-    la API no hay tabla de diarios contables (DiariosProducto es la de productos). Si prdContabilizar exigiera un diario dado de alta, el
-    primer registro fallaría ENTERO (todo o nada: ni nota, ni asiento, ni fila) con el error en ELMAH «[Todo o nada]»; entonces, alta del
-    diario donde lo pida prdContabilizar y volver a registrar.
+    El diario contable _PerdAgen (9 caracteres, cabe en PreContabilidad.Diario char(10)) se da de alta en dbo.Diarios para las empresas 1
+    y 3 (Sistema = 1, Caja = 0, Predefinido = 0, Estado = 0), de donde lo lee prdContabilizar. Sin esa fila, la API contesta 503 SIN_SCRIPT
+    igual que sin la tabla, antes de escribir nada.
 
     Parámetros en ParametrosUsuario (empresa '1', usuario «(defecto)»), los mismos que la API usa por defecto si faltan:
       Agencias.CuentaPerdidas.{agencia}       la cuenta de gasto de lo que pierde cada agencia (sin fila: 62400000)
@@ -91,6 +90,16 @@ WHERE NOT EXISTS (SELECT 1 FROM ParametrosUsuario p WHERE p.Empresa = '1' AND p.
 PRINT 'Cuentas de gasto: ' + CAST(@@ROWCOUNT AS varchar(5)) + ' filas nuevas (las que ya estaban no se tocan).';
 GO
 
+-- El diario contable propio de los asientos del coste (_PerdAgen), en las empresas 1 y 3. prdContabilizar lee de dbo.Diarios
+-- @SóloLiquidado (Caja), @Predefinido, @Estado y @Sistema: con Sistema = 1 respeta el usuario de PreContabilidad. Idempotente.
+-- Sin él la API no registra nada: 503 SIN_SCRIPT, igual que sin la tabla.
+INSERT INTO dbo.Diarios (Empresa, [Número], [Descripción], Sistema, Caja, Predefinido, Estado, Usuario, [Fecha Modificación])
+SELECT e.Empresa, '_PerdAgen', N'Envíos perdidos por la agencia', 1, 0, 0, 0, LEFT(SYSTEM_USER, COLUMNPROPERTY(OBJECT_ID('dbo.Diarios'), 'Usuario', 'CharMaxLen')), GETDATE()
+FROM (VALUES ('1'), ('3')) e (Empresa)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Diarios d WHERE d.Empresa = e.Empresa AND d.[Número] = '_PerdAgen');
+PRINT 'Diario _PerdAgen: ' + CAST(@@ROWCOUNT AS varchar(5)) + ' filas nuevas (las que ya estaban no se tocan).';
+GO
+
 -- Comprobación
 SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE
 FROM INFORMATION_SCHEMA.COLUMNS
@@ -99,6 +108,7 @@ ORDER BY ORDINAL_POSITION;
 SELECT Clave, Valor FROM ParametrosUsuario
 WHERE Empresa = '1' AND Usuario = '(defecto)' AND Clave LIKE 'Agencias.CuentaPerdidas.%'
 ORDER BY Clave;
+SELECT Empresa, [Número], [Descripción], Sistema, Caja, Predefinido, Estado FROM dbo.Diarios WHERE [Número] = '_PerdAgen';
 GO
 
 /*

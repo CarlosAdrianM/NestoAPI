@@ -38,6 +38,12 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
         public string NombreAgencia { get; set; }
         public bool Registrado { get; set; }
         public bool PuedeRegistrar { get; set; }
+        /// <summary>«Abonar» (sin reponer) sigue bloqueado con 409 ABONAR_PENDIENTE: siempre false, para que la pantalla no deje elegirlo.</summary>
+        public bool PuedeAbonar => false;
+        public string MotivoNoPuedeAbonar => ServicioEnviosPerdidos.MENSAJE_ABONAR_PENDIENTE;
+        /// <summary>«Ha aparecido: ha vuelto al almacén» sigue bloqueado con 409 HA_VUELTO_PENDIENTE: siempre false (se hace a mano).</summary>
+        public bool PuedeHaVuelto => false;
+        public string MotivoNoPuedeHaVuelto => ServicioEnviosPerdidos.MENSAJE_HA_VUELTO_PENDIENTE;
         /// <summary>Aditivo: si quien pregunta puede registrar y apuntar que ha aparecido (Administración, Almacén, Dirección e Informática).</summary>
         public bool PuedeGestionar { get; set; }
         /// <summary>Si quien pregunta ve los costes (Dirección, Informática y Compras). Sin él, todos los Coste van a null.</summary>
@@ -139,6 +145,12 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
         /// <summary>Fecha del envío perdido (la que cuenta para el KPI por agencia).</summary>
         public DateTime? FechaEnvio { get; set; }
         public bool PuedeAparecer { get; set; }
+        /// <summary>«Abonar» (sin reponer) sigue bloqueado con 409 ABONAR_PENDIENTE: siempre false, para que la pantalla no deje elegirlo.</summary>
+        public bool PuedeAbonar => false;
+        public string MotivoNoPuedeAbonar => ServicioEnviosPerdidos.MENSAJE_ABONAR_PENDIENTE;
+        /// <summary>«Ha aparecido: ha vuelto al almacén» sigue bloqueado con 409 HA_VUELTO_PENDIENTE: siempre false (se hace a mano).</summary>
+        public bool PuedeHaVuelto => false;
+        public string MotivoNoPuedeHaVuelto => ServicioEnviosPerdidos.MENSAJE_HA_VUELTO_PENDIENTE;
         /// <summary>Si quien pregunta ve los costes (Dirección, Informática y Compras).</summary>
         public bool VeCoste { get; set; }
     }

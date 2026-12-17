@@ -86,7 +86,7 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
     {
         private static readonly CultureInfo ES = CultureInfo.GetCultureInfo("es-ES");
 
-        internal const string MENSAJE_SIN_SCRIPT = "Falta lanzar el script Scripts/EnviosAgenciaPerdidos.sql: todavía no se puede dar un envío por perdido.";
+        internal const string MENSAJE_SIN_SCRIPT = "Falta lanzar el script Scripts/EnviosAgenciaPerdidos.sql (la tabla dbo.EnviosAgenciaPerdidos y el diario _PerdAgen en dbo.Diarios): todavía no se puede dar un envío por perdido.";
 
         internal const string MENSAJE_ABONAR_PENDIENTE = "Abonar un envío perdido todavía no se puede hacer desde aquí: la rectificativa tendría que salir por " +
             "el mismo camino que «Copiar factura» pero SIN devolver la mercancía al stock (lo perdido no vuelve), y ese camino hoy siempre mete las " +
@@ -211,6 +211,7 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
                 return ResultadoCircuito<EnvioPerdidoPreparacionDTO>.NoEncontrado(id);
             }
             Analisis a = await AnalizarAsync(envio).ConfigureAwait(false);
+            bool scriptListo = datos.Perdidos.TablaDisponible() && await datos.DiarioDisponibleAsync(a.Empresa ?? envio.Empresa).ConfigureAwait(false);
             var dto = new EnvioPerdidoPreparacionDTO
             {
                 Envio = envio.Numero,
@@ -222,9 +223,9 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
                 NombreAgencia = a.NombreAgencia,
                 AgenciaPerdio = a.NombreAgencia,
                 Registrado = a.Registro != null,
-                PuedeRegistrar = a.Motivo == null && datos.Perdidos.TablaDisponible(),
-                MotivoNoPuede = a.Motivo?.Mensaje ?? (datos.Perdidos.TablaDisponible() ? null : MENSAJE_SIN_SCRIPT),
-                CodigoNoPuede = a.Motivo?.Codigo ?? (datos.Perdidos.TablaDisponible() ? null : CodigosEnvioPerdido.SIN_SCRIPT),
+                PuedeRegistrar = a.Motivo == null && scriptListo,
+                MotivoNoPuede = a.Motivo?.Mensaje ?? (scriptListo ? null : MENSAJE_SIN_SCRIPT),
+                CodigoNoPuede = a.Motivo?.Codigo ?? (scriptListo ? null : CodigosEnvioPerdido.SIN_SCRIPT),
                 Lineas = a.Lineas.Select(l => new EnvioPerdidoLineaDTO
                 {
                     NumeroOrden = l.NumeroOrden,
@@ -276,6 +277,10 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
             if (solucion == SolucionesEnvioPerdido.ABONAR)
             {
                 return Error<EnvioPerdidoResultadoDTO>(TipoResultadoCircuito.Conflicto, CodigosEnvioPerdido.ABONAR_PENDIENTE, MENSAJE_ABONAR_PENDIENTE);
+            }
+            if (!peticion.Ensayo && !await datos.DiarioDisponibleAsync(a.Empresa).ConfigureAwait(false))
+            {
+                return SinScript<EnvioPerdidoResultadoDTO>();
             }
             List<LineaAReponer> lineas = ReglasEnvioPerdido.Elegir(a.Lineas, peticion.Lineas, out string errorLineas);
             if (lineas == null)
@@ -538,6 +543,10 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
                         (registro.EfectosRetenidos.Count > 0 && !registro.EfectosLiberados.HasValue ? " y se devolverían los recibos a su estado" : string.Empty) +
                         ". El envío perdido quedaría anulado.";
                     return ResultadoCircuito<EnvioPerdidoResultadoDTO>.Correcto(resultado);
+                }
+                if (registro.AsientoCoste.HasValue && !await datos.DiarioDisponibleAsync(registro.Empresa).ConfigureAwait(false))
+                {
+                    return SinScript<EnvioPerdidoResultadoDTO>();
                 }
                 int? contraasiento;
                 try

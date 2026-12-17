@@ -348,6 +348,42 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         }
 
         [TestMethod]
+        public async Task SinElDiarioDadoDeAlta_503SinScript_SinEscribir_YLaPreparacionLoDice()
+        {
+            (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos datos, IEscrituraEnviosPerdidos escritura) = Servicio();
+            A.CallTo(() => datos.DiarioDisponibleAsync(A<string>._)).Returns(Task.FromResult(false));
+
+            ResultadoCircuito<EnvioPerdidoResultadoDTO> r = await servicio.RegistrarAsync(ENVIO, new EnvioPerdidoPeticionDTO { Solucion = "Reponer", Ensayo = false }, "Aida");
+            ResultadoCircuito<EnvioPerdidoPreparacionDTO> p = await servicio.PrepararAsync(ENVIO);
+
+            Assert.AreEqual(TipoResultadoCircuito.SinScript, r.Tipo);
+            StringAssert.Contains(r.Mensaje, "_PerdAgen");
+            A.CallTo(() => escritura.RegistrarReponerAsync(A<PlanReponerPerdido>._)).MustNotHaveHappened();
+            Assert.IsFalse(p.Contenido.PuedeRegistrar);
+            Assert.AreEqual(CodigosEnvioPerdido.SIN_SCRIPT, p.Contenido.CodigoNoPuede);
+        }
+
+        [TestMethod]
+        public async Task Preparar_YFila_AbonarYHaVueltoBloqueadosDeAntemano()
+        {
+            (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos _, IEscrituraEnviosPerdidos _) = Servicio();
+
+            EnvioPerdidoPreparacionDTO p = (await servicio.PrepararAsync(ENVIO)).Contenido;
+
+            Assert.IsFalse(p.PuedeAbonar);
+            Assert.IsFalse(p.PuedeHaVuelto);
+            Assert.AreEqual(ServicioEnviosPerdidos.MENSAJE_ABONAR_PENDIENTE, p.MotivoNoPuedeAbonar);
+            Assert.AreEqual(ServicioEnviosPerdidos.MENSAJE_HA_VUELTO_PENDIENTE, p.MotivoNoPuedeHaVuelto);
+            var fila = new EnvioPerdidoDTO();
+            Assert.IsFalse(fila.PuedeAbonar);
+            Assert.IsFalse(fila.PuedeHaVuelto);
+            Assert.IsFalse(string.IsNullOrEmpty(fila.MotivoNoPuedeHaVuelto));
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(fila);
+            StringAssert.Contains(json, "\"PuedeHaVuelto\":false");
+            StringAssert.Contains(json, "\"Usuario\"");
+        }
+
+        [TestMethod]
         public async Task Preparar_RepartoPropio_NoPuede()
         {
             (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos datos, IEscrituraEnviosPerdidos _) = Servicio();
@@ -503,6 +539,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             var perdidos = A.Fake<IRepositorioEnviosPerdidos>();
             A.CallTo(() => datos.Perdidos).Returns(perdidos);
             A.CallTo(() => perdidos.TablaDisponible()).Returns(true);
+            A.CallTo(() => datos.DiarioDisponibleAsync(A<string>._)).Returns(Task.FromResult(true));
             A.CallTo(() => perdidos.LeerAsync(A<int>._)).Returns(Task.FromResult<EnvioPerdidoDTO>(null));
             A.CallTo(() => datos.LeerEnvioAsync(ENVIO)).Returns(Task.FromResult(Envio(1)));
             A.CallTo(() => datos.NombreAgenciaAsync(A<int>._)).Returns(Task.FromResult("GLS"));

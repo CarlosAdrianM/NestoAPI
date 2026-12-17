@@ -40,6 +40,8 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
         Task<int?> OrigenDelReenvioAsync(int envioNuevo);
         string LeerParametro(string clave);
         Task<string> NombreCuentaAsync(string empresa, string cuenta);
+        /// <summary>¿Está dado de alta el diario contable <see cref="ReglasEnvioPerdido.DIARIO"/> en dbo.Diarios para esa empresa? (lo da el script)</summary>
+        Task<bool> DiarioDisponibleAsync(string empresa);
         /// <summary>Grupo → GruposProducto.CtaVariación.</summary>
         Task<Dictionary<string, string>> CuentasVariacionAsync(string empresa, IEnumerable<string> grupos);
         /// <summary>Producto → nombre. Una consulta.</summary>
@@ -220,6 +222,20 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
             string c = cuenta?.Trim();
             return (await db.PlanCuentas.AsNoTracking().Where(p => p.Empresa == e && p.Nº_Cuenta == c).Select(p => p.Concepto)
                 .FirstOrDefaultAsync().ConfigureAwait(false))?.Trim();
+        }
+
+        public async Task<bool> DiarioDisponibleAsync(string empresa)
+        {
+            try
+            {
+                int n = await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.Diarios WITH (NOLOCK) WHERE Empresa = @p0 AND [Número] = @p1",
+                    (empresa ?? Constantes.Empresas.EMPRESA_POR_DEFECTO).Trim(), ReglasEnvioPerdido.DIARIO).FirstOrDefaultAsync().ConfigureAwait(false);
+                return n > 0;
+            }
+            catch (System.Data.SqlClient.SqlException)
+            {
+                return false;
+            }
         }
 
         public async Task<Dictionary<string, string>> CuentasVariacionAsync(string empresa, IEnumerable<string> grupos)
