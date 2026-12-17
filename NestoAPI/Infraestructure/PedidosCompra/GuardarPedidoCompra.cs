@@ -291,7 +291,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             a.ImporteDto = de.ImporteDto;
             a.BaseImponible = de.BaseImponible;
             a.ImporteIVA = de.ImporteIVA;
-            a.Total = de.Total;
+            // NestoAPI#933: el [% IRPF] de la línea guardada NO se toca (no se edita en Nesto y un Nesto anterior no lo manda); el total
+            // se rehace con él, como lo guarda la BD (total = base + IVA − base × % IRPF).
+            a.Total = de.Total + de.BaseImponible * de.C__IRPF - de.BaseImponible * a.C__IRPF;
         }
 
         private static string Vacio(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

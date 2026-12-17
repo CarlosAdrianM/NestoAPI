@@ -126,6 +126,7 @@ namespace NestoAPI.Controllers
                     DescuentoProducto = l.DescuentoProducto,
                     DescuentoProveedor = l.DescuentoProveedor,
                     DescuentoPP = l.DescuentoPP, // NestoAPI#510
+                    PorcentajeIrpf = l.C__IRPF, // NestoAPI#933
                     CodigoIvaProducto = l.IVA,
                     PorcentajeIva = parametros.Where(p => p.CodigoIvaProducto == l.IVA).FirstOrDefault() != null ? parametros.Where(p => p.CodigoIvaProducto == l.IVA).FirstOrDefault().PorcentajeIvaProducto : 0,
                     PrecioTarifa = (decimal)(l.PrecioTarifa == null ? 0 : l.PrecioTarifa),

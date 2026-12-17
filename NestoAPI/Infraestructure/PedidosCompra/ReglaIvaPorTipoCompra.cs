@@ -9,6 +9,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public decimal BaseImponible { get; set; }
         public decimal PorcentajeIva { get; set; }
         public decimal PorcentajeRecargo { get; set; }
+        /// <summary>Tanto por uno de IRPF de la línea (LinPedidoCmp.[% IRPF]; 0,15 = 15 %).</summary>
+        public decimal PorcentajeIrpf { get; set; }
     }
 
     /// <summary>Las bases y el IVA de un tipo de IVA (y de recargo) de la factura.</summary>
@@ -53,6 +55,25 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                 })
                 .ToList();
 
-        public static decimal Total(IEnumerable<ImporteLineaCompra> lineas) => PorTipo(lineas).Sum(t => t.Total);
+        /// <summary>Bases más IVA y recargo, por tipo (ANTES de restar el IRPF).</summary>
+        public static decimal TotalAntesIrpf(IEnumerable<ImporteLineaCompra> lineas) => PorTipo(lineas).Sum(t => t.Total);
+
+        /// <summary>
+        /// El IRPF de la factura como prdCrearFacturaCmp: round(sum(BaseImponible * [% IRPF]), 2), una sola vez sobre la suma de todos los
+        /// porcentajes. Positivo = se retiene (se debe menos al proveedor).
+        /// </summary>
+        public static decimal Irpf(IEnumerable<ImporteLineaCompra> lineas)
+            => RoundingHelper.DosDecimalesRound((lineas ?? Enumerable.Empty<ImporteLineaCompra>()).Where(l => l != null)
+                .GroupBy(l => l.PorcentajeIrpf).Sum(g => g.Sum(l => l.BaseImponible * g.Key)));
+
+        /// <summary>
+        /// Lo que se debe al proveedor, como el procedimiento (y como LinPedidoCmp.Total, que ya resta el IRPF): bases e IVA por tipo menos
+        /// el IRPF. Sin IRPF, lo mismo que la suma de los tipos.
+        /// </summary>
+        public static decimal Total(IEnumerable<ImporteLineaCompra> lineas)
+        {
+            List<ImporteLineaCompra> lista = (lineas ?? Enumerable.Empty<ImporteLineaCompra>()).Where(l => l != null).ToList();
+            return TotalAntesIrpf(lista) - Irpf(lista);
+        }
     }
 }

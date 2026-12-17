@@ -59,6 +59,23 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.AreEqual(0, plan.Nuevas.Count + plan.Cambiadas.Count + plan.Borrar.Count + plan.NoModificables.Count);
         }
 
+        // NestoAPI#933: el [% IRPF] de una línea guardada no se pierde aunque el DTO no lo traiga (Nesto anterior), y el total lo resta
+        [TestMethod]
+        public void Aplicar_LineaConIrpfQueCambia_ConservaElIrpfYElTotalLoResta()
+        {
+            LinPedidoCmp guardada = Guardada(1, "62300000", 2000M);
+            guardada.C__IRPF = 0.15M;
+            CabPedidoCmp c = Cabecera(guardada);
+            LineaPedidoCompraDTO dto = Dto(1, "62300000", 2625M);
+            dto.PorcentajeIva = 0M;
+
+            PlanGuardarPedidoCompra plan = ReglaGuardarPedidoCompra.Aplicar(c, Pedido(dto), "Carlos", AHORA);
+
+            Assert.AreEqual(1, plan.Cambiadas.Count);
+            Assert.AreEqual(0.15M, guardada.C__IRPF);
+            Assert.AreEqual(2231.25M, guardada.Total, "2.625 − 15 % de IRPF, como la BD");
+        }
+
         [TestMethod]
         public void Aplicar_Cabecera_GuardaDocumentoFechaPlazosVencimientoYComentarios()
         {

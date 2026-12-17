@@ -148,6 +148,34 @@ namespace NestoAPI.Tests.Models.PedidosCompra
             Assert.AreEqual(0, new PedidoCompraDTO().ImportesPorTipoIva.Count);
         }
 
+        // Líneas reales de LinPedidoCmp (17/12/26): el Total de la BD ya resta el IRPF
+        [TestMethod]
+        public void Total_ProfesionalConIrpf_RestaElIrpfComoLaBD()
+        {
+            var linea = Linea(2625M, 0M);
+            linea.PorcentajeIrpf = 0.15M;
+            var pedido = new PedidoCompraDTO { Lineas = new List<LineaPedidoCompraDTO> { linea } };
+
+            Assert.AreEqual(2231.25M, linea.Total, "Como LinPedidoCmp.Total");
+            Assert.AreEqual(393.75M, pedido.ImporteIrpf);
+            Assert.AreEqual(2231.25M, pedido.Total);
+            Assert.AreEqual(0.15M, pedido.ToCabPedidoCmp().LinPedidoCmps.Single().C__IRPF, "Se guarda el [% IRPF]");
+            Assert.AreEqual(2231.25M, pedido.ToCabPedidoCmp().LinPedidoCmps.Single().Total);
+        }
+
+        [TestMethod]
+        public void Total_LineaConDescuentoDeProducto_ComoLaBD()
+        {
+            // Bruto 230,40 con 62,5 %: base 86,40, IVA 18,144 → total de la línea 104,544 y del pedido 104,54
+            var linea = new LineaPedidoCompraDTO { TipoLinea = Constantes.TiposLineaCompra.PRODUCTO, Producto = "1", Cantidad = 1, PrecioUnitario = 230.40M, DescuentoProducto = 0.625M, PorcentajeIva = 0.21M };
+            var pedido = new PedidoCompraDTO { Lineas = new List<LineaPedidoCompraDTO> { linea } };
+
+            Assert.AreEqual(86.40M, linea.BaseImponible);
+            Assert.AreEqual(104.544M, linea.Total);
+            Assert.AreEqual(104.54M, pedido.Total);
+            Assert.AreEqual(0M, pedido.ImporteIrpf);
+        }
+
         private static PedidoCompraDTO CrearPedidoConLinea(string texto, int cantidad, int? cantidadRegalo)
         {
             return new PedidoCompraDTO

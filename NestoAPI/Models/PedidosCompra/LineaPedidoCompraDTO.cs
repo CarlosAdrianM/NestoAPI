@@ -55,6 +55,13 @@ namespace NestoAPI.Models.PedidosCompra
             set => DescuentoEntidad = value; 
         }
         public string CodigoIvaProducto { get; set; }
+        /// <summary>
+        /// NestoAPI#933 (aditivo): LinPedidoCmp.[% IRPF] en tanto por uno (0,15 = 15 %). El total de la línea lo resta, como en la BD
+        /// (base 2.625, IRPF 0,15 → total 2.231,25).
+        /// </summary>
+        public decimal PorcentajeIrpf { get; set; }
+        public decimal ImporteIrpf => BaseImponible * PorcentajeIrpf;
+        public override decimal Total => base.Total - ImporteIrpf;
         public int StockMaximo { get; set; }
         public int PendienteEntregar { get; set; }
         public int PendienteRecibir { get; set; }

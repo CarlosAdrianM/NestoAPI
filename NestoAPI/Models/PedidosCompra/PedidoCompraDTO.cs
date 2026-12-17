@@ -52,12 +52,19 @@ namespace NestoAPI.Models.PedidosCompra
         /// <summary>NestoAPI#933 (aditivo): el desglose por tipo de IVA del que sale <see cref="Total"/>.</summary>
         public List<ImportePorTipoIvaDTO> ImportesPorTipoIva => ReglaIvaPorTipoCompra.PorTipo(ImportesLineas());
 
+        /// <summary>
+        /// NestoAPI#933 (aditivo): el IRPF que se retiene (round(sum(base × % IRPF), 2), como prdCrearFacturaCmp). <see cref="Total"/> ya lo
+        /// resta, como LinPedidoCmp.Total: es lo que se debe al proveedor.
+        /// </summary>
+        public decimal ImporteIrpf => ReglaIvaPorTipoCompra.Irpf(ImportesLineas());
+
         private IEnumerable<ImporteLineaCompra> ImportesLineas()
             => (Lineas ?? Enumerable.Empty<LineaPedidoCompraDTO>()).Where(l => l != null).Select(l => new ImporteLineaCompra
             {
                 BaseImponible = l.BaseImponible,
                 PorcentajeIva = l.PorcentajeIva,
-                PorcentajeRecargo = l.PorcentajeRecargoEquivalencia
+                PorcentajeRecargo = l.PorcentajeRecargoEquivalencia,
+                PorcentajeIrpf = l.PorcentajeIrpf
             });
 
 
@@ -122,6 +129,7 @@ namespace NestoAPI.Models.PedidosCompra
                     PorcentajeIVA = linea.PorcentajeIva,
                     ImporteIVA = linea.ImporteIva,
                     Total = linea.Total,
+                    C__IRPF = linea.PorcentajeIrpf, // NestoAPI#933: el IRPF de la línea (Total ya lo resta)
                     Enviado = linea.Enviado,
                     Usuario = cabecera.Usuario,
                     Fecha_Modificación = DateTime.Now
