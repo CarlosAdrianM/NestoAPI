@@ -656,6 +656,10 @@ Para los jefes de ventas: ver si una zona está sobredimensionada (cuántos clie
 `CoberturaCartera` del tablero. Código: `Infraestructure/Rapports/CoberturaCartera.cs` (`ReglaCoberturaCartera` pura, `LectorCoberturaCarteraSql`
 con `SQL_COBERTURA_CARTERA`) y `Infraestructure/Calidad/Tablero/KpiCoberturaCartera.cs`.
 - Cartera de V = filas de `Clientes` (ficha = cliente + contacto, la clave) con Empresa 1, Vendedor = V y Estado 0 (calle) o 9 (teléfono).
+  MÁS, desde el 17/12/26 (Carlos: Israel salía «0 de 1»), las que lleva por grupo de producto (`VendedoresClienteGrupoProducto`, peluquería) con
+  el Estado DE ESA FILA 0 o 9 y la ficha sin anular (Estado ≥ 0), aunque la ficha sea de otro vendedor o esté en otro estado: cada estado vale
+  para su asignación, como en `RepositorioCarteraContactoSql`. Una ficha por los dos sitios cuenta una vez. Del 17/11 al 16/12: IF 0 de 1 → 109 de
+  151; PA 333 → 421 fichas, MPP 779 → 821, LHY 767 → 773; aparece PI (47, todas de peluquería).
 - Contactadas = de ESA cartera, las fichas con algún `SeguimientoCliente` de la empresa 1, Estado 0 (vigente: el 1, «no contactado», no cuenta),
   Vendedor = V y Fecha en la ventana. Los rapports a fichas de otro vendedor o de otro estado NO cuentan; dos contactos del mismo cliente son dos fichas.
 - Ventana: un mes natural exacto que acaba en D incluido, [D.AddMonths(-1).AddDays(1), D + 1): D = 15/12 → del 16/11 al 15/12; D = 31/03 → del

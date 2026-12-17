@@ -18,7 +18,8 @@ namespace NestoAPI.Infraestructure.Rapports
     public class CoberturaCarteraVendedor
     {
         public string Vendedor { get; set; }
-        /// <summary>Fichas (cliente + contacto) de la empresa con ese vendedor y estado 0 (calle) o 9 (teléfono), HOY: no hay histórico.</summary>
+        /// <summary>Fichas (cliente + contacto) de la empresa que lleva ese vendedor, por la ficha o por grupo de producto (peluquería), en estado
+        /// 0 (calle) o 9 (teléfono), HOY: no hay histórico. Una ficha que lleva por los dos sitios cuenta una vez.</summary>
         public int Cartera { get; set; }
         /// <summary>De esa cartera, las fichas con algún rapport vigente (Estado 0) de ese mismo vendedor en la ventana.</summary>
         public int Contactadas { get; set; }
@@ -126,22 +127,32 @@ namespace NestoAPI.Infraestructure.Rapports
         internal const int TIMEOUT_SEGUNDOS = 120;
 
         /// <summary>
-        /// Cartera = Clientes de la empresa con Vendedor = V y Estado 0 o 9 (la clave es empresa + cliente + contacto: una fila, una ficha).
+        /// Cartera = Clientes de la empresa con Vendedor = V y Estado 0 o 9 (la clave es empresa + cliente + contacto: una fila, una ficha) MÁS
+        /// las que lleva por grupo de producto (VendedoresClienteGrupoProducto, el de peluquería) con el Estado DE ESA FILA 0 o 9 y la ficha sin
+        /// anular (Estado ≥ 0): cada estado vale para su asignación, como en la cartera de sugerencias (RepositorioCarteraContactoSql). La que
+        /// está en los dos sitios cuenta una vez (UNION). Israel lleva su cartera solo así (Carlos 17/12/26: salía «0 de 1»).
         /// Contactadas = de ESA cartera, las fichas con algún SeguimientoCliente vigente (Estado 0) de V en [@desde, @hasta). Los rapports a
         /// fichas de otro vendedor o en otro estado no cuentan. Solo vendedores con ficha en Vendedores y Estado ≥ 0, sin el general.
         /// </summary>
         public const string SQL_COBERTURA_CARTERA = @"
-SELECT RTRIM(c.Vendedor) AS Vendedor, COUNT(*) AS Cartera, COUNT(s.Numero) AS Contactadas
-FROM Clientes c WITH (NOLOCK)
-INNER JOIN Vendedores v WITH (NOLOCK) ON v.Empresa = c.Empresa AND v.[Número] = c.Vendedor
+SELECT RTRIM(a.Vendedor) AS Vendedor, COUNT(*) AS Cartera, COUNT(s.Numero) AS Contactadas
+FROM (SELECT c.[Nº Cliente] AS Cliente, c.Contacto, c.Vendedor
+      FROM Clientes c WITH (NOLOCK)
+      WHERE c.Empresa = @empresa AND c.Estado IN (@estadoCalle, @estadoTelefono)
+      UNION
+      SELECT g.Cliente, g.Contacto, g.Vendedor
+      FROM VendedoresClienteGrupoProducto g WITH (NOLOCK)
+      INNER JOIN Clientes f WITH (NOLOCK) ON f.Empresa = g.Empresa AND f.[Nº Cliente] = g.Cliente AND f.Contacto = g.Contacto
+      WHERE g.Empresa = @empresa AND g.Estado IN (@estadoCalle, @estadoTelefono) AND f.Estado >= 0) a
+INNER JOIN Vendedores v WITH (NOLOCK) ON v.Empresa = @empresa AND v.[Número] = a.Vendedor
 LEFT JOIN (SELECT DISTINCT sc.[Número] AS Numero, sc.Contacto, sc.Vendedor
            FROM SeguimientoCliente sc WITH (NOLOCK)
            WHERE sc.Empresa = @empresa AND sc.Estado = @estadoVigente AND sc.Fecha >= @desde AND sc.Fecha < @hasta
              AND sc.[Número] IS NOT NULL AND sc.Vendedor IS NOT NULL) s
-       ON s.Numero = c.[Nº Cliente] AND s.Contacto = c.Contacto AND s.Vendedor = c.Vendedor
-WHERE c.Empresa = @empresa AND c.Estado IN (@estadoCalle, @estadoTelefono) AND v.Estado >= 0 AND c.Vendedor <> @general
-GROUP BY RTRIM(c.Vendedor)
-ORDER BY RTRIM(c.Vendedor)";
+       ON s.Numero = a.Cliente AND s.Contacto = a.Contacto AND s.Vendedor = a.Vendedor
+WHERE v.Estado >= 0 AND a.Vendedor <> @general
+GROUP BY RTRIM(a.Vendedor)
+ORDER BY RTRIM(a.Vendedor)";
 
         private readonly string cadenaConexion;
         private readonly Func<DateTime> ahora;

@@ -18,7 +18,7 @@ namespace NestoAPI.Tests.Infraestructure.Rapports
     public class CoberturaCarteraLocalDbTests
     {
         private const string SERVIDOR = @"Data Source=(localdb)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=30";
-        private static readonly string[] TABLAS = { "Clientes", "SeguimientoCliente", "Vendedores" };
+        private static readonly string[] TABLAS = { "Clientes", "SeguimientoCliente", "Vendedores", "VendedoresClienteGrupoProducto" };
         private static readonly DateTime D = new DateTime(2026, 12, 15);
 
         private static string baseDatos;
@@ -50,6 +50,7 @@ namespace NestoAPI.Tests.Infraestructure.Rapports
 INSERT dbo.Vendedores (Empresa, [Número], Descripción, Estado, VendedorAnterior, Usuario) VALUES
  ('1', 'JE', 'Jesús', 0, '', 'x'),
  ('1', 'OT', 'Otro', 9, '', 'x'),
+ ('1', 'IF', 'Peluquería', 4, '', 'x'),
  ('1', 'NV', 'General', 0, '', 'x'),
  ('1', 'BA', 'De baja', -1, '', 'x'),
  ('3', 'JE', 'Jesús', 0, '', 'x');
@@ -63,7 +64,19 @@ INSERT dbo.Clientes (Empresa, [Nº Cliente], Contacto, Nombre, Vendedor, Estado,
  ('1', '300', '0', 'DEL GENERAL', 'NV', 0, 'x'),
  ('1', '400', '0', 'DE BAJA', 'BA', 0, 'x'),
  ('1', '500', '0', 'SIN FICHA DE VENDEDOR', 'ZZ', 0, 'x'),
+ ('1', '700', '0', 'PELUQUERÍA CONTACTADA', 'NV', 11, 'x'),
+ ('1', '701', '0', 'PELUQUERÍA SIN CONTACTAR', 'NV', 5, 'x'),
+ ('1', '702', '0', 'PELUQUERÍA EN ESTADO 11', 'NV', 5, 'x'),
+ ('1', '703', '0', 'ANULADA', 'NV', -1, 'x'),
+ ('1', '704', '0', 'POR LOS DOS SITIOS', 'IF', 0, 'x'),
  ('3', '600', '0', 'OTRA EMPRESA', 'JE', 0, 'x');
+INSERT dbo.VendedoresClienteGrupoProducto (Empresa, Cliente, Contacto, GrupoProducto, Vendedor, Estado, Usuario, FechaModificacion) VALUES
+ ('1', '700', '0', 'PEL', 'IF', 0, 'x', '2026-01-01'),
+ ('1', '701', '0', 'PEL', 'IF', 9, 'x', '2026-01-01'),
+ ('1', '702', '0', 'PEL', 'IF', 11, 'x', '2026-01-01'),
+ ('1', '703', '0', 'PEL', 'IF', 0, 'x', '2026-01-01'),
+ ('1', '704', '0', 'PEL', 'IF', 0, 'x', '2026-01-01'),
+ ('1', '101', '0', 'PEL', 'NV', 0, 'x', '2026-01-01');
 INSERT dbo.SeguimientoCliente (Empresa, [Número], Contacto, Fecha, Tipo, Vendedor, Estado, Usuario) VALUES
  ('1', '100', '0', '2026-12-01T10:00:00', 'V', 'JE', 0, 'x'),
  ('1', '100', '0', '2026-12-02T10:00:00', 'T', 'JE', 0, 'x'),
@@ -76,6 +89,10 @@ INSERT dbo.SeguimientoCliente (Empresa, [Número], Contacto, Fecha, Tipo, Vended
  ('1', '200', '0', '2026-12-06T10:00:00', 'V', 'JE', 0, 'x'),
  ('1', '300', '0', '2026-12-07T10:00:00', 'V', 'NV', 0, 'x'),
  ('1', '400', '0', '2026-12-08T10:00:00', 'V', 'BA', 0, 'x'),
+ ('1', '700', '0', '2026-12-09T10:00:00', 'V', 'IF', 0, 'x'),
+ ('1', '702', '0', '2026-12-09T10:00:00', 'V', 'IF', 0, 'x'),
+ ('1', '703', '0', '2026-12-09T10:00:00', 'V', 'IF', 0, 'x'),
+ ('1', '704', '0', '2026-12-09T10:00:00', 'V', 'IF', 0, 'x'),
  ('3', '600', '0', '2026-12-09T10:00:00', 'V', 'JE', 0, 'x');");
             }
             catch (Exception ex)
@@ -126,7 +143,7 @@ INSERT dbo.SeguimientoCliente (Empresa, [Número], Contacto, Fecha, Tipo, Vended
         {
             LecturaCoberturaCartera lectura = Leer();
 
-            CollectionAssert.AreEqual(new[] { "JE", "OT" }, lectura.Vendedores.Select(v => v.Vendedor).ToList());
+            CollectionAssert.AreEqual(new[] { "IF", "JE", "OT" }, lectura.Vendedores.Select(v => v.Vendedor).ToList());
             Assert.AreEqual(new DateTime(2026, 12, 16, 7, 0, 0), lectura.LeidaEl);
         }
 
@@ -141,6 +158,18 @@ INSERT dbo.SeguimientoCliente (Empresa, [Número], Contacto, Fecha, Tipo, Vended
             // ventana; su no contactado no cuenta). La 103 tiene rapports justo fuera (15/11 23:59 y 16/12 00:00); 102 y 200 no son de su cartera.
             Assert.AreEqual(3, je.Contactadas);
             Assert.AreEqual("3 de 4 (75 %)", je.Texto);
+        }
+
+        // Carlos 17/12/26: Israel no es el vendedor de la ficha, sino el de peluquería (VendedoresClienteGrupoProducto), y salía «0 de 1»
+        [TestMethod]
+        public void Consulta_VendedorDePeluqueria_SuCarteraEsLaDelGrupo_ConElEstadoDelGrupo()
+        {
+            CoberturaCarteraVendedor israel = Leer().De("IF");
+
+            // 700 (la ficha está en 11, pero su fila de peluquería en 0), 701 y 704 (por los dos sitios: una vez). La 702 (fila en 11) y la 703
+            // (ficha anulada) no son cartera, aunque tengan rapport.
+            Assert.AreEqual(3, israel.Cartera);
+            Assert.AreEqual(2, israel.Contactadas);
         }
 
         [TestMethod]
