@@ -1,0 +1,364 @@
+using NestoAPI.Infraestructure.Productos;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace NestoAPI.Infraestructure.Buscador.Asesor
+{
+    /// <summary>
+    /// La orquestación del asesor: SIGUE (solo si hay charla), ENTENDER, vectores de la pregunta, buscar, ELEGIR y REPASO (solo si hay
+    /// pregunta clave). SIGUE y ENTENDER del texto continuado van a la vez; si resulta que es una pregunta nueva, se rehace ENTENDER. Si
+    /// OpenAI falla o devuelve algo que no es JSON: <see cref="AsesorIaException"/> (503), nunca una respuesta inventada.
+    /// </summary>
+    public class ServicioAsesorBuscador
+    {
+        public const int LARGO_MAXIMO_PREGUNTA = 1000;
+        public const int TOKENS_ENTENDER = 350;
+        public const int TOKENS_ELEGIR = 1500;
+        public const int TOKENS_REPASO = 120;
+        public const int TOKENS_SIGUE = 30;
+        public const string MENSAJE_CHARLA_NO_ENCONTRADA = "No se encuentra esa conversación.";
+        public const string MENSAJE_MENSAJE_NO_ENCONTRADO = "No se encuentra ese mensaje.";
+
+        private readonly IRepositorioAsesor repositorio;
+        private readonly IProveedorCatalogoAsesor catalogo;
+        private readonly IClienteIaAsesor ia;
+        private readonly IParametrosAsesor parametros;
+        private readonly Func<ILectorDisponiblesProductos> disponibles;
+        private readonly Action<Exception> registrar;
+
+        public ServicioAsesorBuscador(IRepositorioAsesor repositorio, IProveedorCatalogoAsesor catalogo, IClienteIaAsesor ia, IParametrosAsesor parametros,
+            Func<ILectorDisponiblesProductos> disponibles, Action<Exception> registrar = null)
+        {
+            this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
+            this.catalogo = catalogo ?? throw new ArgumentNullException(nameof(catalogo));
+            this.ia = ia ?? throw new ArgumentNullException(nameof(ia));
+            this.parametros = parametros ?? throw new ArgumentNullException(nameof(parametros));
+            this.disponibles = disponibles;
+            this.registrar = registrar ?? (ex => ElmahHelper.Log(ex, "Sistema (asesor)"));
+        }
+
+        private class Paso
+        {
+            public string Nombre;
+            public RespuestaChatIa Chat;
+            public RespuestaEmbeddingsIa Embeddings;
+            public string Modelo;
+
+            public PasoAsesorDTO DTO() => new PasoAsesorDTO
+            {
+                Paso = Nombre,
+                Milisegundos = Chat?.Milisegundos ?? Embeddings?.Milisegundos ?? 0,
+                TokensEntrada = Chat?.TokensEntrada ?? Embeddings?.Tokens ?? 0,
+                TokensSalida = Chat?.TokensSalida ?? 0,
+                Coste = Chat != null ? PreciosIaAsesor.Chat(Modelo, Chat.TokensEntrada, Chat.TokensSalida) : PreciosIaAsesor.Embeddings(Embeddings?.Tokens ?? 0)
+            };
+        }
+
+        /// <summary>Las líneas de la charla desde la última pregunta nueva («Persona: …» y «Asesora: …»).</summary>
+        public static List<string> Historial(IReadOnlyList<MensajeHistorialAsesor> mensajes)
+        {
+            List<string> h = new List<string>();
+            if (mensajes == null || mensajes.Count == 0)
+            {
+                return h;
+            }
+            int desde = 0;
+            for (int i = mensajes.Count - 1; i >= 0; i--)
+            {
+                if (!mensajes[i].EsContinuacion)
+                {
+                    desde = i;
+                    break;
+                }
+            }
+            foreach (MensajeHistorialAsesor m in mensajes.Skip(desde))
+            {
+                h.Add(ReglaRespuestaAsesor.MARCA_PERSONA + m.Pregunta);
+                if (!string.IsNullOrEmpty(m.PreguntaClave))
+                {
+                    h.Add(ReglaRespuestaAsesor.MARCA_ASESORA + m.PreguntaClave);
+                }
+            }
+            return h;
+        }
+
+        private async Task<JObject> ChatJson(string paso, string modelo, string sistema, string usuario, int tokens, List<Paso> pasos)
+        {
+            RespuestaChatIa r = await ia.ChatJsonAsync(modelo, sistema, usuario, tokens).ConfigureAwait(false);
+            lock (pasos)
+            {
+                pasos.Add(new Paso { Nombre = paso, Chat = r, Modelo = modelo });
+            }
+            JToken token;
+            try
+            {
+                token = TextoPython.Leer(r.Contenido);
+            }
+            catch (JsonException ex)
+            {
+                throw new AsesorIaException($"El paso {paso} ha devuelto algo que no es JSON.", null, ex);
+            }
+            if (!(token is JObject))
+            {
+                throw new AsesorIaException($"El paso {paso} no ha devuelto un objeto JSON.");
+            }
+            return (JObject)TextoPython.SinNull(token);
+        }
+
+        private string Texto(CatalogoAsesor c, string clave)
+        {
+            string t = c.Texto(clave);
+            if (string.IsNullOrWhiteSpace(t))
+            {
+                throw new AsesorSinDatosException($"Falta el texto {clave} del asesor: impórtelo antes de usarlo.");
+            }
+            return t;
+        }
+
+        public async Task<RespuestaPreguntarAsesorDTO> PreguntarAsync(Guid? charla, string pregunta, string usuario, bool conDetalle)
+        {
+            Stopwatch reloj = Stopwatch.StartNew();
+            string q = (pregunta ?? string.Empty).Trim();
+            if (q.Length == 0 || q.Length > LARGO_MAXIMO_PREGUNTA)
+            {
+                throw new ArgumentException("La pregunta tiene que tener entre 1 y 1.000 caracteres.");
+            }
+
+            List<MensajeHistorialAsesor> mensajes = new List<MensajeHistorialAsesor>();
+            if (charla.HasValue)
+            {
+                CharlaAsesor c = await repositorio.LeerCharlaAsync(charla.Value).ConfigureAwait(false);
+                if (c == null || !string.Equals(c.Usuario?.Trim(), usuario?.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new AsesorNoEncontradoException(MENSAJE_CHARLA_NO_ENCONTRADA);
+                }
+                mensajes = await repositorio.LeerHistorialAsync(charla.Value).ConfigureAwait(false) ?? new List<MensajeHistorialAsesor>();
+            }
+
+            // Topes, antes de gastar
+            int tope = parametros.PreguntasDia();
+            if (await repositorio.PreguntasHoyAsync(usuario).ConfigureAwait(false) >= tope)
+            {
+                throw new AsesorTopeException($"Ha llegado al máximo de {tope} preguntas al asesor por hoy. Mañana podrá seguir.");
+            }
+            decimal topeGasto = parametros.GastoDiaUsd();
+            if (await repositorio.GastoHoyAsync().ConfigureAwait(false) >= topeGasto)
+            {
+                throw new AsesorTopeException("El asesor ha llegado al gasto máximo de hoy. Mañana volverá a estar disponible.");
+            }
+
+            CatalogoAsesor cat = await catalogo.ObtenerAsync().ConfigureAwait(false);
+            if (cat.Productos.Count == 0)
+            {
+                throw new AsesorSinDatosException("El asesor todavía no tiene productos con los que contestar.");
+            }
+            foreach (string clave in TextosAsesor.TODOS)
+            {
+                Texto(cat, clave);
+            }
+            string modelo = parametros.Modelo();
+            List<Paso> pasos = new List<Paso>();
+            List<string> h = Historial(mensajes);
+            bool esContinuacion = false;
+            string entera = q;
+            JObject entendido = null;
+            RespuestaAsesor respuesta = null;
+            ResultadoBusquedaAsesor busqueda = null;
+            List<ProductoAsesor> candidatos = new List<ProductoAsesor>();
+
+            if (ReglaRespuestaAsesor.EsEmbarazo(q))
+            {
+                // Por programa, sin preguntar al modelo
+                respuesta = ReglaRespuestaAsesor.CorteEmbarazo();
+                esContinuacion = h.Count > 0;
+            }
+            else
+            {
+                string entender = Texto(cat, TextosAsesor.ENTENDER);
+                if (h.Count > 0)
+                {
+                    string continuada = string.Join("\n", h.Concat(new[] { ReglaRespuestaAsesor.MARCA_PERSONA + q }));
+                    Task<JObject> sigue = ChatJson("SIGUE", modelo, Texto(cat, TextosAsesor.SIGUE), string.Join("\n", h) + "\nÚLTIMO MENSAJE: " + q, TOKENS_SIGUE, pasos);
+                    Task<JObject> entenderContinuada = ChatJson("ENTENDER", modelo, entender, continuada, TOKENS_ENTENDER, pasos);
+                    await Task.WhenAll(sigue, entenderContinuada).ConfigureAwait(false);
+                    JToken valor = TextoPython.Get(sigue.Result, "sigue");
+                    if (valor != null && valor.Type == JTokenType.Boolean && !valor.Value<bool>())
+                    {
+                        entendido = await ChatJson("ENTENDER (pregunta nueva)", modelo, entender, q, TOKENS_ENTENDER, pasos).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        esContinuacion = true;
+                        entera = continuada;
+                        entendido = entenderContinuada.Result;
+                    }
+                }
+                else
+                {
+                    entendido = await ChatJson("ENTENDER", modelo, entender, q, TOKENS_ENTENDER, pasos).ConfigureAwait(false);
+                }
+
+                respuesta = ReglaRespuestaAsesor.Corte(entendido, entera);
+                if (respuesta == null)
+                {
+                    RespuestaEmbeddingsIa e = await ia.EmbeddingsAsync(PreciosIaAsesor.MODELO_EMBEDDINGS,
+                        new[] { entera, BuscadorAsesor.Busqueda(entendido, entera) }).ConfigureAwait(false);
+                    pasos.Add(new Paso { Nombre = "VECTORES", Embeddings = e });
+                    if (e?.Vectores == null || e.Vectores.Count != 2 || e.Vectores.Any(v => v == null || v.Length != cat.Dimension))
+                    {
+                        throw new AsesorIaException("Los vectores de la pregunta no tienen la forma esperada.");
+                    }
+                    busqueda = BuscadorAsesor.Buscar(cat, entera, entendido, e.Vectores[0], e.Vectores[1]);
+                    candidatos = busqueda.Candidatos.Select(i => cat.Productos[i]).ToList();
+                    JObject elegir = await ChatJson("ELEGIR", modelo, Texto(cat, TextosAsesor.ELEGIR), busqueda.MensajeElegir, TOKENS_ELEGIR, pasos).ConfigureAwait(false);
+                    respuesta = ReglaRespuestaAsesor.Procesar(elegir, candidatos, entera);
+                    if (respuesta.PreguntaClave != null)
+                    {
+                        JObject repaso = await ChatJson("REPASO", modelo, Texto(cat, TextosAsesor.REPASO),
+                            ReglaRespuestaAsesor.MensajeRepaso(entera, respuesta), TOKENS_REPASO, pasos).ConfigureAwait(false);
+                        ReglaRespuestaAsesor.AplicarRepaso(respuesta, repaso);
+                    }
+                    ReglaRespuestaAsesor.Avisos(respuesta, entendido, candidatos);
+                }
+            }
+
+            Dictionary<string, int?> disponible = LeerDisponibles(respuesta.Opciones.Select(o => o.Producto).ToList());
+            List<PasoAsesorDTO> pasosDTO = pasos.Select(p => p.DTO()).ToList();
+            DetalleAsesorDTO detalle = new DetalleAsesorDTO
+            {
+                Entendido = entendido,
+                Candidatos = candidatos.Select(p => new CandidatoAsesorDTO { Producto = p.Producto, Nombre = p.Nombre }).ToList(),
+                CriteriosUsados = busqueda == null ? new List<string>()
+                    : busqueda.CriteriosPersonas.Concat(busqueda.Criterios).Select(i => cat.Criterios[i].Clave).ToList(),
+                PreguntaDescartada = respuesta.PreguntaDescartada,
+                Corte = respuesta.Corte,
+                Pasos = pasosDTO,
+                Coste = pasosDTO.Sum(p => p.Coste),
+                Modelo = modelo,
+                VersionesTextos = cat.Versiones
+            };
+            RespuestaPreguntarAsesorDTO dto = new RespuestaPreguntarAsesorDTO
+            {
+                Charla = charla ?? Guid.NewGuid(),
+                EsContinuacion = esContinuacion,
+                PreguntaClave = respuesta.PreguntaClave,
+                SegunRespuesta = respuesta.SegunRespuesta.Select(x => new SegunRespuestaAsesorDTO { Si = x.Si, Producto = x.Producto, Nombre = x.Nombre, PorQue = x.PorQue }).ToList(),
+                Opciones = respuesta.Opciones.Select(o => new OpcionAsesorDTO
+                {
+                    Producto = o.Producto,
+                    Nombre = o.Nombre,
+                    Familia = o.Familia,
+                    PorQue = o.PorQue,
+                    Disponible = disponible.TryGetValue(o.Producto, out int? d) ? d : null
+                }).ToList(),
+                Aviso = respuesta.Aviso
+            };
+            dto.Milisegundos = reloj.ElapsedMilliseconds;
+
+            try
+            {
+                dto.Mensaje = await repositorio.GuardarMensajeAsync(new MensajeAsesorNuevo
+                {
+                    Charla = dto.Charla,
+                    Usuario = usuario,
+                    Pregunta = q,
+                    EsContinuacion = esContinuacion,
+                    PreguntaClave = dto.PreguntaClave,
+                    Entendido = entendido?.ToString(Formatting.None),
+                    Respuesta = JsonConvert.SerializeObject(new { dto.PreguntaClave, dto.SegunRespuesta, dto.Opciones, dto.Aviso }),
+                    Detalle = JsonConvert.SerializeObject(new { detalle.Candidatos, detalle.CriteriosUsados, detalle.PreguntaDescartada, detalle.Corte }),
+                    VersionesTextos = cat.Versiones,
+                    Modelo = modelo,
+                    TokensEntrada = pasosDTO.Sum(p => p.TokensEntrada),
+                    TokensSalida = pasosDTO.Sum(p => p.TokensSalida),
+                    Coste = detalle.Coste,
+                    Pasos = JsonConvert.SerializeObject(pasosDTO.Select(p => new { p.Paso, p.Milisegundos })),
+                    Milisegundos = (int)Math.Min(int.MaxValue, dto.Milisegundos)
+                }).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // La respuesta ya está pagada: sale igual, sin número de mensaje
+                registrar(new Exception("[Buscador asesor] No se ha podido guardar el mensaje: " + ex.Message, ex));
+            }
+            if (conDetalle)
+            {
+                dto.Detalle = detalle;
+            }
+            return dto;
+        }
+
+        /// <summary>El disponible de las opciones finales con el núcleo de GET api/Productos/Disponibles; si falla, null y la respuesta sale igual.</summary>
+        private Dictionary<string, int?> LeerDisponibles(List<string> productos)
+        {
+            Dictionary<string, int?> r = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
+            if (productos.Count == 0 || disponibles == null)
+            {
+                return r;
+            }
+            try
+            {
+                List<string> lista = ReglaDisponiblesProductos.Normalizar(productos);
+                List<CantidadesStockAlmacen> filas = disponibles().Leer(lista, ReglaDisponiblesProductos.ALMACENES);
+                foreach (DisponibleProductoDTO d in ReglaDisponiblesProductos.Montar(lista, ReglaDisponiblesProductos.ALMACENES, filas))
+                {
+                    r[d.Producto] = d.CantidadDisponibleTotal;
+                }
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception("[Buscador asesor] No se ha podido leer el disponible: " + ex.Message, ex));
+            }
+            return r;
+        }
+
+        /// <summary>Valorar un mensaje: quien lo preguntó o Dirección e Informática. Idempotente por usuario (la segunda vez la cambia).</summary>
+        public async Task ValorarAsync(int mensaje, string usuario, bool esGestion, ValoracionAsesorDTO valoracion)
+        {
+            string dueno = await repositorio.LeerUsuarioMensajeAsync(mensaje).ConfigureAwait(false);
+            if (dueno == null || (!esGestion && !string.Equals(dueno.Trim(), usuario?.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new AsesorNoEncontradoException(MENSAJE_MENSAJE_NO_ENCONTRADO);
+            }
+            await repositorio.GuardarValoracionAsync(mensaje, usuario, valoracion).ConfigureAwait(false);
+        }
+
+        public Task<PaginaMensajesAsesorDTO> MensajesAsync(DateTime desde, DateTime hastaExclusive, string nota, int pagina, int tamano) =>
+            repositorio.LeerMensajesAsync(desde, hastaExclusive, nota, pagina, tamano);
+
+        public async Task<EstadoAsesorDTO> EstadoAsync()
+        {
+            EstadoBdAsesor bd = await repositorio.LeerEstadoAsync().ConfigureAwait(false);
+            DatosCatalogoAsesor datos = await repositorio.LeerDatosCatalogoAsync().ConfigureAwait(false);
+            List<HuellaVectorAsesor> huellas = await repositorio.LeerHuellasVectoresAsync().ConfigureAwait(false);
+            List<VectorPendienteAsesor> pendientes = ReglaVectoresAsesor.Pendientes(datos, huellas, PreciosIaAsesor.MODELO_EMBEDDINGS);
+            CatalogoAsesor actual = catalogo.Actual;
+            return new EstadoAsesorDTO
+            {
+                FichasActivas = bd.FichasActivas,
+                CriteriosActivos = bd.CriteriosActivos,
+                FichasFuera = datos.FichasFuera.Count,
+                ProductosEnCatalogo = actual?.Productos.Count ?? 0,
+                CriteriosEnCatalogo = actual?.Criterios.Count ?? 0,
+                VectoresProductosPendientes = pendientes.Count(p => p.Tipo == TiposVectorAsesor.PRODUCTO),
+                VectoresCriteriosPendientes = pendientes.Count(p => p.Tipo == TiposVectorAsesor.CRITERIO),
+                VersionesTextos = datos.Textos.Values.ToDictionary(t => t.Clave, t => t.Version),
+                TextosQueFaltan = TextosAsesor.TODOS.Where(t => !datos.Textos.ContainsKey(t)).ToList(),
+                PreguntasHoy = bd.PreguntasHoy,
+                GastoHoyUsd = bd.GastoHoy,
+                GastoMesUsd = bd.GastoMes,
+                Modo = parametros.Modo().ToString(),
+                Modelo = parametros.Modelo(),
+                TopePreguntasDia = parametros.PreguntasDia(),
+                TopeGastoDiaUsd = parametros.GastoDiaUsd(),
+                CatalogoCargadoUtc = actual?.CargadoUtc,
+                RecalculandoVectores = ServicioVectoresAsesor.EnMarcha
+            };
+        }
+    }
+}

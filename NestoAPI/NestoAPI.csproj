@@ -593,6 +593,7 @@
     <Compile Include="Controllers\PaisesController.cs" />
     <Compile Include="Controllers\CodigosPostalesController.cs" />
     <Compile Include="Controllers\BaseApiController.cs" />
+    <Compile Include="Controllers\BuscadorAsesorController.cs" />
     <Compile Include="Controllers\BuscadorController.cs" />
     <Compile Include="Controllers\CabRemesasPagoController.cs" />
     <Compile Include="Controllers\ChequesRegaloController.cs" />
@@ -1147,6 +1148,18 @@
     <Compile Include="Infraestructure\ApplicationUser.cs" />
     <Compile Include="Infraestructure\ApplicationUserManager.cs" />
     <Compile Include="Infraestructure\RefreshToken.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\AsesorDTOs.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\BuscadorAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ClienteIaAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ImportacionAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ModeloAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ParametrosAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ProveedorCatalogoAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ReglaRespuestaAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\RepositorioAsesorSql.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ServicioAsesorBuscador.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\TextoPython.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\VectoresAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\BuscadorJobsService.cs" />
     <Compile Include="Infraestructure\Buscador\RankingClientes.cs" />
     <Compile Include="Infraestructure\Buscador\BuscadorClientes.cs" />

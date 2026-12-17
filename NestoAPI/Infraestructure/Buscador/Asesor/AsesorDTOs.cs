@@ -1,0 +1,227 @@
+using Newtonsoft.Json.Linq;
+using System;
+using System.Collections.Generic;
+
+namespace NestoAPI.Infraestructure.Buscador.Asesor
+{
+    /// <summary>Faltan las tablas dbo.BuscadorAsesor* (Scripts/BuscadorAsesor.sql sin lanzar): 503 BUSCADOR_ASESOR_SIN_TABLAS.</summary>
+    public class AsesorSinTablasException : Exception
+    {
+        public const string CODIGO = "BUSCADOR_ASESOR_SIN_TABLAS";
+        public const string MENSAJE = "El asesor todavía no está preparado: faltan sus tablas en la base de datos.";
+
+        public AsesorSinTablasException(Exception interna = null) : base(MENSAJE, interna)
+        {
+        }
+    }
+
+    /// <summary>No hay catálogo con el que contestar (sin fichas, sin vectores o sin los textos): 503 BUSCADOR_ASESOR_SIN_DATOS.</summary>
+    public class AsesorSinDatosException : Exception
+    {
+        public const string CODIGO = "BUSCADOR_ASESOR_SIN_DATOS";
+
+        public AsesorSinDatosException(string mensaje, Exception interna = null) : base(mensaje, interna)
+        {
+        }
+    }
+
+    /// <summary>Se ha llegado a un tope antes de gastar: 429.</summary>
+    public class AsesorTopeException : Exception
+    {
+        public const string CODIGO = "BUSCADOR_ASESOR_TOPE";
+
+        public AsesorTopeException(string mensaje) : base(mensaje)
+        {
+        }
+    }
+
+    /// <summary>La charla no existe o es de otra persona: 404.</summary>
+    public class AsesorNoEncontradoException : Exception
+    {
+        public AsesorNoEncontradoException(string mensaje) : base(mensaje)
+        {
+        }
+    }
+
+    public class PreguntarAsesorDTO
+    {
+        public Guid? Charla { get; set; }
+        public string Pregunta { get; set; }
+    }
+
+    public class OpcionAsesorDTO
+    {
+        public string Producto { get; set; }
+        public string Nombre { get; set; }
+        public string Familia { get; set; }
+        public string PorQue { get; set; }
+        /// <summary>Unidades disponibles (ALG, REI y ALC); null si no se han podido leer.</summary>
+        public int? Disponible { get; set; }
+    }
+
+    public class SegunRespuestaAsesorDTO
+    {
+        public string Si { get; set; }
+        public string Producto { get; set; }
+        public string Nombre { get; set; }
+        public string PorQue { get; set; }
+    }
+
+    public class PasoAsesorDTO
+    {
+        public string Paso { get; set; }
+        public long Milisegundos { get; set; }
+        public int TokensEntrada { get; set; }
+        public int TokensSalida { get; set; }
+        public decimal Coste { get; set; }
+    }
+
+    public class CandidatoAsesorDTO
+    {
+        public string Producto { get; set; }
+        public string Nombre { get; set; }
+    }
+
+    /// <summary>Solo para Dirección e Informática.</summary>
+    public class DetalleAsesorDTO
+    {
+        public JToken Entendido { get; set; }
+        public List<CandidatoAsesorDTO> Candidatos { get; set; } = new List<CandidatoAsesorDTO>();
+        public List<string> CriteriosUsados { get; set; } = new List<string>();
+        public string PreguntaDescartada { get; set; }
+        public string Corte { get; set; }
+        public List<PasoAsesorDTO> Pasos { get; set; } = new List<PasoAsesorDTO>();
+        public decimal Coste { get; set; }
+        public string Modelo { get; set; }
+        public string VersionesTextos { get; set; }
+    }
+
+    public class RespuestaPreguntarAsesorDTO
+    {
+        public Guid Charla { get; set; }
+        /// <summary>Id del mensaje guardado (para valorarlo); null si no se pudo guardar.</summary>
+        public int? Mensaje { get; set; }
+        public bool EsContinuacion { get; set; }
+        public string PreguntaClave { get; set; }
+        public List<SegunRespuestaAsesorDTO> SegunRespuesta { get; set; } = new List<SegunRespuestaAsesorDTO>();
+        public List<OpcionAsesorDTO> Opciones { get; set; } = new List<OpcionAsesorDTO>();
+        public string Aviso { get; set; }
+        public long Milisegundos { get; set; }
+        public DetalleAsesorDTO Detalle { get; set; }
+    }
+
+    public class ValoracionAsesorDTO
+    {
+        /// <summary>Bien, Regular o Mal.</summary>
+        public string Nota { get; set; }
+        public string Comentario { get; set; }
+        /// <summary>La respuesta podría hacer daño (salud, seguridad).</summary>
+        public bool Daño { get; set; }
+        /// <summary>Lo que el asesor debería haber preguntado.</summary>
+        public string FaltaPreguntar { get; set; }
+        /// <summary>Las referencias en el orden que habría puesto quien valora.</summary>
+        public List<string> ProductosOrden { get; set; }
+        /// <summary>Referencias que echa en falta.</summary>
+        public List<string> ProductosEchaEnFalta { get; set; }
+    }
+
+    public class ValoracionGuardadaAsesorDTO : ValoracionAsesorDTO
+    {
+        public int Mensaje { get; set; }
+        public string Usuario { get; set; }
+        public DateTime Fecha { get; set; }
+    }
+
+    public class MensajeAsesorDTO
+    {
+        public int Id { get; set; }
+        public Guid Charla { get; set; }
+        public string Usuario { get; set; }
+        public DateTime Fecha { get; set; }
+        public string Pregunta { get; set; }
+        public bool EsContinuacion { get; set; }
+        public JToken Entendido { get; set; }
+        public JToken Respuesta { get; set; }
+        public JToken Detalle { get; set; }
+        public string Modelo { get; set; }
+        public string VersionesTextos { get; set; }
+        public decimal Coste { get; set; }
+        public int Milisegundos { get; set; }
+        public List<ValoracionGuardadaAsesorDTO> Valoraciones { get; set; } = new List<ValoracionGuardadaAsesorDTO>();
+    }
+
+    public class PaginaMensajesAsesorDTO
+    {
+        public int Total { get; set; }
+        public int Pagina { get; set; }
+        public int Tamano { get; set; }
+        public List<MensajeAsesorDTO> Mensajes { get; set; } = new List<MensajeAsesorDTO>();
+    }
+
+    public class EstadoAsesorDTO
+    {
+        public int FichasActivas { get; set; }
+        public int CriteriosActivos { get; set; }
+        /// <summary>Fichas activas de productos anulados o que no existen.</summary>
+        public int FichasFuera { get; set; }
+        public int ProductosEnCatalogo { get; set; }
+        public int CriteriosEnCatalogo { get; set; }
+        /// <summary>Vectores que faltan o cuyo texto ha cambiado (lo que haría Vectores/Recalcular).</summary>
+        public int VectoresProductosPendientes { get; set; }
+        public int VectoresCriteriosPendientes { get; set; }
+        public Dictionary<string, int> VersionesTextos { get; set; } = new Dictionary<string, int>();
+        public List<string> TextosQueFaltan { get; set; } = new List<string>();
+        public int PreguntasHoy { get; set; }
+        public decimal GastoHoyUsd { get; set; }
+        public decimal GastoMesUsd { get; set; }
+        public string Modo { get; set; }
+        public string Modelo { get; set; }
+        public int TopePreguntasDia { get; set; }
+        public decimal TopeGastoDiaUsd { get; set; }
+        public DateTime? CatalogoCargadoUtc { get; set; }
+        public bool RecalculandoVectores { get; set; }
+    }
+
+    /// <summary>Lo que se lee de la BD para el estado (sin el catálogo).</summary>
+    public class EstadoBdAsesor
+    {
+        public int FichasActivas { get; set; }
+        public int CriteriosActivos { get; set; }
+        public int PreguntasHoy { get; set; }
+        public decimal GastoHoy { get; set; }
+        public decimal GastoMes { get; set; }
+    }
+
+    public class CharlaAsesor
+    {
+        public Guid Id { get; set; }
+        public string Usuario { get; set; }
+    }
+
+    public class MensajeHistorialAsesor
+    {
+        public int Id { get; set; }
+        public bool EsContinuacion { get; set; }
+        public string Pregunta { get; set; }
+        public string PreguntaClave { get; set; }
+    }
+
+    public class MensajeAsesorNuevo
+    {
+        public Guid Charla { get; set; }
+        public string Usuario { get; set; }
+        public string Pregunta { get; set; }
+        public bool EsContinuacion { get; set; }
+        public string PreguntaClave { get; set; }
+        public string Entendido { get; set; }
+        public string Respuesta { get; set; }
+        public string Detalle { get; set; }
+        public string VersionesTextos { get; set; }
+        public string Modelo { get; set; }
+        public int TokensEntrada { get; set; }
+        public int TokensSalida { get; set; }
+        public decimal Coste { get; set; }
+        public string Pasos { get; set; }
+        public int Milisegundos { get; set; }
+    }
+}

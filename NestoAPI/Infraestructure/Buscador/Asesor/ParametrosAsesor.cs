@@ -1,0 +1,141 @@
+using NestoAPI.Infraestructure.Seguridad;
+using NestoAPI.Infrastructure;
+using NestoAPI.Models;
+using System;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Security.Principal;
+
+namespace NestoAPI.Infraestructure.Buscador.Asesor
+{
+    public enum ModoAsesor
+    {
+        /// <summary>Solo Dirección e Informática (sin fila, o «Gestion»).</summary>
+        Gestion,
+        /// <summary>Cualquier empleado.</summary>
+        Empleados,
+        /// <summary>Nadie.</summary>
+        Apagado
+    }
+
+    public class PuedeAsesorDTO
+    {
+        public bool Puede { get; set; }
+        public string Motivo { get; set; }
+    }
+
+    /// <summary>
+    /// LA REGLA de quién puede preguntar al asesor (pura). Interruptor «Buscador.Asesor» en ParametrosUsuario «(defecto)»: sin fila o
+    /// «Gestion» = solo Dirección e Informática; «Empleados» = cualquier empleado; «Apagado» = nadie. Los clientes de la tienda, nunca.
+    /// </summary>
+    public static class ReglaPermisosAsesor
+    {
+        public const string CLAVE_MODO = "Buscador.Asesor";
+        public const string CLAVE_PREGUNTAS_DIA = "Buscador.Asesor.PreguntasDia";
+        public const string CLAVE_GASTO_DIA = "Buscador.Asesor.GastoDiaUsd";
+        public const string CLAVE_MODELO = "Buscador.Asesor.Modelo";
+        public const int PREGUNTAS_DIA_POR_DEFECTO = 200;
+        public const decimal GASTO_DIA_POR_DEFECTO = 5m;
+        public const string MODELO_POR_DEFECTO = "gpt-4.1-mini";
+
+        public const string MOTIVO_TIENDA = "El asesor no está disponible para clientes de la tienda.";
+        public const string MOTIVO_APAGADO = "El asesor está apagado.";
+        public const string MOTIVO_SOLO_GESTION = "Por ahora el asesor solo está abierto a Dirección e Informática.";
+
+        public static ModoAsesor InterpretarModo(string valor)
+        {
+            switch ((valor ?? string.Empty).Trim().ToUpperInvariant())
+            {
+                case "EMPLEADOS":
+                    return ModoAsesor.Empleados;
+                case "APAGADO":
+                case "0":
+                    return ModoAsesor.Apagado;
+                default:
+                    return ModoAsesor.Gestion;
+            }
+        }
+
+        public static int InterpretarPreguntasDia(string valor) =>
+            int.TryParse((valor ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n >= 0 ? n : PREGUNTAS_DIA_POR_DEFECTO;
+
+        public static decimal InterpretarGastoDia(string valor)
+        {
+            string v = (valor ?? string.Empty).Trim().Replace(',', '.');
+            return decimal.TryParse(v, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal d) && d >= 0 ? d : GASTO_DIA_POR_DEFECTO;
+        }
+
+        public static string InterpretarModelo(string valor) => string.IsNullOrWhiteSpace(valor) ? MODELO_POR_DEFECTO : valor.Trim();
+
+        /// <summary>Dirección e Informática: gestionan el asesor (importar, vectores, estado, mensajes y el detalle de cada respuesta).</summary>
+        public static bool EsGestion(IPrincipal usuario) =>
+            usuario != null && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION) || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
+
+        public static PuedeAsesorDTO Puede(ModoAsesor modo, bool esClienteTienda, bool esGestion)
+        {
+            if (esClienteTienda)
+            {
+                return new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_TIENDA };
+            }
+            switch (modo)
+            {
+                case ModoAsesor.Apagado:
+                    return new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_APAGADO };
+                case ModoAsesor.Empleados:
+                    return new PuedeAsesorDTO { Puede = true };
+                default:
+                    return esGestion ? new PuedeAsesorDTO { Puede = true } : new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_SOLO_GESTION };
+            }
+        }
+
+        public static PuedeAsesorDTO Puede(ModoAsesor modo, IPrincipal usuario) =>
+            Puede(modo, ValidadorAccesoCliente.EsClienteTienda(usuario), EsGestion(usuario));
+    }
+
+    /// <summary>Los parámetros del asesor (interruptor, topes y modelo).</summary>
+    public interface IParametrosAsesor
+    {
+        ModoAsesor Modo();
+        int PreguntasDia();
+        decimal GastoDiaUsd();
+        string Modelo();
+    }
+
+    /// <summary>Se leen de ParametrosUsuario empresa 1, «(defecto)», y se recuerdan un minuto. Nunca lanza: si no se puede leer, lo de por defecto.</summary>
+    public class ParametrosAsesorUsuario : IParametrosAsesor
+    {
+        private static readonly TimeSpan DURACION = TimeSpan.FromMinutes(1);
+        private static readonly ConcurrentDictionary<string, Tuple<DateTime, string>> cache = new ConcurrentDictionary<string, Tuple<DateTime, string>>();
+        private readonly ILectorParametrosUsuario lector;
+
+        public ParametrosAsesorUsuario(ILectorParametrosUsuario lector = null)
+        {
+            this.lector = lector ?? new LectorParametrosUsuario();
+        }
+
+        private string Leer(string clave)
+        {
+            DateTime ahora = DateTime.UtcNow;
+            if (cache.TryGetValue(clave, out Tuple<DateTime, string> c) && ahora - c.Item1 < DURACION)
+            {
+                return c.Item2;
+            }
+            string valor;
+            try
+            {
+                valor = lector.LeerParametroSinDefecto(Constantes.Empresas.EMPRESA_POR_DEFECTO, Constantes.ParametrosUsuario.USUARIO_POR_DEFECTO, clave);
+            }
+            catch
+            {
+                return c?.Item2;
+            }
+            cache[clave] = Tuple.Create(ahora, valor);
+            return valor;
+        }
+
+        public ModoAsesor Modo() => ReglaPermisosAsesor.InterpretarModo(Leer(ReglaPermisosAsesor.CLAVE_MODO));
+        public int PreguntasDia() => ReglaPermisosAsesor.InterpretarPreguntasDia(Leer(ReglaPermisosAsesor.CLAVE_PREGUNTAS_DIA));
+        public decimal GastoDiaUsd() => ReglaPermisosAsesor.InterpretarGastoDia(Leer(ReglaPermisosAsesor.CLAVE_GASTO_DIA));
+        public string Modelo() => ReglaPermisosAsesor.InterpretarModelo(Leer(ReglaPermisosAsesor.CLAVE_MODELO));
+    }
+}
