@@ -549,6 +549,12 @@ namespace NestoAPI.Controllers
             // la fecha del pedido y el pago tiene que seguir con la del movimiento).
             FechasFacturaCompra fechas = FechasFacturaCompra.Calcular(request.Pedido?.Fecha ?? DateTime.Today, request.FechaFactura);
 
+            if (request.Ensayo)
+            {
+                // NestoAPI#930: no escribe nada; sin Ensayo (lo de siempre) sigue abajo, igual que antes
+                return Ok(await new CreadorFacturaCompra(_servicio, _comprobadorFechas).Ensayar(request, fechas).ConfigureAwait(false));
+            }
+
             try
             {
                 // NestoAPI#384: reintento ante deadlock de la operación COMPLETA (transacción y

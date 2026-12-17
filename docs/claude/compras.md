@@ -896,3 +896,23 @@ IVA y recargo redondeados a 2 POR TIPO y suma de los tipos, que es como factura 
 varios podía salir un céntimo distinto. Aditivo: `ImportesPorTipoIva` [{PorcentajeIva, PorcentajeRecargo, BaseImponible, ImporteIva,
 ImporteRecargo, Total}] en el GET. `PedidoBase.Total` pasa a `virtual` (el de venta no cambia). La lista (`GetPedidosCompra`) sigue sumando
 el Total de las líneas guardadas. Nesto calcula lo mismo en su `PedidoCompraDTO`. Tests: `PedidoCompraDTOTests` (región #933).
+
+### Ensayo de CrearAlbaranYFactura (NestoAPI#930)
+`CrearFacturaCmpRequest` gana `Ensayo` (opcional, **false por defecto**: la conciliación del banco y las facturas de Amazon y de Meta no lo
+mandan y siguen EXACTAMENTE igual) y `TotalEsperado` (opcional). Con `Ensayo: true` no se escribe nada ni se abre transacción
+(`CreadorFacturaCompra.Ensayar`): las mismas comprobaciones previas que la real (factura ya registrada por proveedor + nº, fecha de compras
+con su propuesta) y la respuesta de siempre con `Ensayo = true`, `Exito = false`, `ImporteFactura` = el total previsto y
+`Previsualizacion` (aditivo):
+- `Lineas` con la cuenta de cada una: TipoLínea 2 = la que lleva; 1 = `GruposProducto.CtaCompras` de su grupo (sin ella, aviso SIN_CUENTA
+  que no bloquea); 3 (inmovilizado), la pone el procedimiento; 0 (texto) no cuenta. El pedido se toma como lo grabaría CrearPedido (sin
+  productos a cantidad 0 y con el pronto pago del plazo si no lo trae).
+- `ImportesPorTipoIva`, `BaseImponible`, `Total` (#933); `Vencimientos` con el plazo (primero = el de la cabecera si no es anterior a la
+  factura; si no, fecha + días y meses del primer plazo; reparto como la venta, el resto en el último); `Asiento` PREVISTO (gasto o
+  compra al Debe por cuenta, IVA soportado por tipo con `ParametrosIVA.CtaSoportado`/`CtaRecargoSoportado`, el proveedor al Haber; al
+  revés si es negativo). **Vencimientos y asiento son la previsión, no lo que hace el procedimiento por dentro**: no se ha contrastado
+  con `prdCrearFacturaCmp` (no está en el repo).
+- `Avisos` [{Codigo, Mensaje, Bloquea}]: CUENTA_NO_EXISTE y CUENTA_ANULADA (`PlanCuentas.Estado` < 0; de las líneas y del IVA),
+  FACTURA_YA_REGISTRADA, FECHA_COMPRAS_CERRADA (con `FechaPropuesta`) y SIN_LINEAS bloquean; TOTAL_DISTINTO, SIN_CUENTA y PLAZO_NO_EXISTE
+  solo avisan. `PuedeContabilizarse` = ninguno bloquea.
+LA REGLA: `ReglaPrevisualizacionFacturaCompra` (pura), con `PrevisualizadorFacturaCompra` + `LectorDatosFacturaCompraSql` (una consulta por
+tabla: plazo, grupos, ParametrosIVA, PlanCuentas). Tests: `PrevisualizacionFacturaCompraTests`.
