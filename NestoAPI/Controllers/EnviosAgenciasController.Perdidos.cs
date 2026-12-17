@@ -129,7 +129,7 @@ namespace NestoAPI.Controllers
 
         /// <summary>
         /// Ha aparecido: «AntesDeReponer» (borra la nota sin picking, deshace el coste y devuelve los recibos; la fila queda Anulada),
-        /// «Entregado» (se apunta y se avisa: el cliente tiene dos) o «HaVuelto» (409 HA_VUELTO_PENDIENTE). <c>Ensayo</c> por defecto.
+        /// «Entregado» (se apunta y se avisa: el cliente tiene dos) o «HaVuelto» (la caja entera vuelve: entra el stock por el diario de productos _PerdAgen y se deshace el coste; 400 si no son todas las líneas, 503 sin el diario). <c>Ensayo</c> por defecto.
         /// </summary>
         [HttpPost]
         [Route("api/EnviosAgencias/{id:int}/Perdido/Aparecido")]

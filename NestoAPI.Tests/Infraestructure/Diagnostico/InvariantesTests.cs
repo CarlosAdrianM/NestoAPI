@@ -115,7 +115,7 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
                 CollectionAssert.DoesNotContain(CatalogoInvariantes.DIARIOS_PRODUCTO_AL_MOMENTO, pendienteAProposito);
             }
             string sql = CatalogoInvariantes.Crear().Single(i => i.Clave == "preextr-pendiente").Sql;
-            StringAssert.Contains(sql, "p.Diario IN ('_EntregFac', '_MontarKit', '_Ficticio', '_SacaPieza', '_BajaIncom', '_ErrRepo')");
+            StringAssert.Contains(sql, "p.Diario IN ('_EntregFac', '_MontarKit', '_Ficticio', '_SacaPieza', '_BajaIncom', '_ErrRepo', '_PerdAgen')");
             StringAssert.Contains(sql, "DATEADD(minute, -15, @Ahora)");
         }
 

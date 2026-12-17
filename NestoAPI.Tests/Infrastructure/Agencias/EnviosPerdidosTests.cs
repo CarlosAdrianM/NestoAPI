@@ -366,23 +366,70 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         }
 
         [TestMethod]
-        public async Task Preparar_YFila_AbonarYHaVueltoBloqueadosDeAntemano()
+        public async Task Preparar_YFila_AbonarBloqueadoYHaVueltoSegunElRegistro()
         {
             (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos _, IEscrituraEnviosPerdidos _) = Servicio();
 
             EnvioPerdidoPreparacionDTO p = (await servicio.PrepararAsync(ENVIO)).Contenido;
 
             Assert.IsFalse(p.PuedeAbonar);
-            Assert.IsFalse(p.PuedeHaVuelto);
             Assert.AreEqual(ServicioEnviosPerdidos.MENSAJE_ABONAR_PENDIENTE, p.MotivoNoPuedeAbonar);
-            Assert.AreEqual(ServicioEnviosPerdidos.MENSAJE_HA_VUELTO_PENDIENTE, p.MotivoNoPuedeHaVuelto);
+            // Sin registro, «Ha vuelto» no tiene sentido
+            Assert.IsFalse(p.PuedeHaVuelto);
+            Assert.IsFalse(string.IsNullOrEmpty(p.MotivoNoPuedeHaVuelto));
             var fila = new EnvioPerdidoDTO();
             Assert.IsFalse(fila.PuedeAbonar);
             Assert.IsFalse(fila.PuedeHaVuelto);
-            Assert.IsFalse(string.IsNullOrEmpty(fila.MotivoNoPuedeHaVuelto));
             string json = Newtonsoft.Json.JsonConvert.SerializeObject(fila);
             StringAssert.Contains(json, "\"PuedeHaVuelto\":false");
             StringAssert.Contains(json, "\"Usuario\"");
+        }
+
+        [TestMethod]
+        public async Task Lista_HaVuelto_SoloConElDiarioDeProductosYSinAparecer()
+        {
+            (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos datos, IEscrituraEnviosPerdidos _) = Servicio();
+            EnvioPerdidoDTO vivo = Registro();
+            EnvioPerdidoDTO yaAparecido = Registro();
+            yaAparecido.Envio = ENVIO + 1;
+            yaAparecido.Aparecido = AparicionesEnvioPerdido.ENTREGADO;
+            A.CallTo(() => datos.Perdidos.ListarAsync(A<bool>._))
+                .Returns(Task.FromResult(new List<EnvioPerdidoDTO> { vivo, yaAparecido }));
+
+            A.CallTo(() => datos.DiarioProductosDisponibleAsync("1")).Returns(Task.FromResult(false));
+            List<EnvioPerdidoDTO> sinScript = await servicio.ListarAsync(false);
+            Assert.IsFalse(sinScript.Single(f => f.Envio == ENVIO).PuedeHaVuelto);
+            Assert.AreEqual(ReglasEnvioPerdido.MENSAJE_HA_VUELTO_SIN_SCRIPT, sinScript.Single(f => f.Envio == ENVIO).MotivoNoPuedeHaVuelto);
+
+            A.CallTo(() => datos.DiarioProductosDisponibleAsync("1")).Returns(Task.FromResult(true));
+            List<EnvioPerdidoDTO> conScript = await servicio.ListarAsync(false);
+            Assert.IsTrue(conScript.Single(f => f.Envio == ENVIO).PuedeHaVuelto);
+            Assert.IsNull(conScript.Single(f => f.Envio == ENVIO).MotivoNoPuedeHaVuelto);
+            Assert.IsFalse(conScript.Single(f => f.Envio == ENVIO + 1).PuedeHaVuelto);
+        }
+
+        [TestMethod]
+        public void HaVuelto_SoloLaCajaEntera()
+        {
+            EnvioPerdidoDTO r = Registro();
+            r.Lineas.Add(new LineaPerdida { NumeroOrden = 2, Producto = "P2", Cantidad = 1, CosteUnitario = 10m, Grupo = "COS" });
+
+            Assert.IsNull(ReglasEnvioPerdido.ErrorLineasHaVuelto(r, null));
+            Assert.IsNull(ReglasEnvioPerdido.ErrorLineasHaVuelto(r, new List<EnvioPerdidoLineaPeticionDTO>()));
+            Assert.IsNull(ReglasEnvioPerdido.ErrorLineasHaVuelto(r, new List<EnvioPerdidoLineaPeticionDTO>
+            {
+                new EnvioPerdidoLineaPeticionDTO { NumeroOrden = 2, Cantidad = 1 },
+                new EnvioPerdidoLineaPeticionDTO { NumeroOrden = 1, Cantidad = 2 }
+            }));
+            // A medias: una línea de menos o menos unidades
+            Assert.IsNotNull(ReglasEnvioPerdido.ErrorLineasHaVuelto(r, new List<EnvioPerdidoLineaPeticionDTO> { new EnvioPerdidoLineaPeticionDTO { NumeroOrden = 1, Cantidad = 2 } }));
+            Assert.IsNotNull(ReglasEnvioPerdido.ErrorLineasHaVuelto(r, new List<EnvioPerdidoLineaPeticionDTO>
+            {
+                new EnvioPerdidoLineaPeticionDTO { NumeroOrden = 1, Cantidad = 1 },
+                new EnvioPerdidoLineaPeticionDTO { NumeroOrden = 2, Cantidad = 1 }
+            }));
+            StringAssert.Contains(ReglasEnvioPerdido.TextoEntradaHaVuelto(252192, "GLS"), "252192");
+            Assert.IsTrue(ReglasEnvioPerdido.TextoEntradaHaVuelto(252192, new string('X', 80)).Length <= 50);
         }
 
         [TestMethod]
@@ -398,15 +445,93 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         }
 
         [TestMethod]
-        public async Task Aparecido_HaVuelto_409Pendiente()
+        public async Task Aparecido_HaVuelto_Ensayo_NoEscribe_YDiceQueEntraYQueSeDeshaceElCoste()
         {
-            (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos datos, IEscrituraEnviosPerdidos _) = Servicio();
+            (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos datos, IEscrituraEnviosPerdidos escritura) = Servicio();
             A.CallTo(() => datos.Perdidos.LeerAsync(ENVIO)).Returns(Task.FromResult(Registro()));
+
+            ResultadoCircuito<EnvioPerdidoResultadoDTO> r = await servicio.AparecidoAsync(ENVIO,
+                new EnvioPerdidoAparecidoDTO { Que = AparicionesEnvioPerdido.HA_VUELTO }, "Andre");
+
+            Assert.AreEqual(TipoResultadoCircuito.Correcto, r.Tipo, r.Mensaje);
+            StringAssert.Contains(r.Contenido.Mensaje, "2 unidades");
+            StringAssert.Contains(r.Contenido.Mensaje, "ALG");
+            StringAssert.Contains(r.Contenido.Mensaje, "asiento 12");
+            Assert.IsFalse(r.Contenido.Mensaje.Contains("€"), r.Contenido.Mensaje);
+            A.CallTo(() => escritura.HaVueltoAsync(A<EnvioPerdidoDTO>._, A<string>._, A<List<LineaAReponer>>._, A<string>._,
+                A<IReadOnlyDictionary<string, string>>._, A<string>._, A<string>._, A<DateTime>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Aparecido_HaVuelto_DeVerdad_MeteLasLineasDelRegistroConSuAlmacenYDeshaceElCoste()
+        {
+            (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos datos, IEscrituraEnviosPerdidos escritura) = Servicio();
+            A.CallTo(() => datos.Perdidos.LeerAsync(ENVIO)).Returns(Task.FromResult(Registro()));
+            List<LineaAReponer> lineas = null;
+            string cuenta = null;
+            A.CallTo(() => escritura.HaVueltoAsync(A<EnvioPerdidoDTO>._, "GLS", A<List<LineaAReponer>>._, A<string>._,
+                    A<IReadOnlyDictionary<string, string>>._, "Andre", "En el muelle", HOY))
+                .Invokes((EnvioPerdidoDTO _, string __, List<LineaAReponer> l, string c, IReadOnlyDictionary<string, string> ___, string ____, string _____, DateTime ______) =>
+                {
+                    lineas = l;
+                    cuenta = c;
+                })
+                .Returns(Task.FromResult(new HaVueltoPerdidoHecho { Traspaso = 81234, Contraasiento = 13, PendientesDeUbicar = 2 }));
+
+            ResultadoCircuito<EnvioPerdidoResultadoDTO> r = await servicio.AparecidoAsync(ENVIO,
+                new EnvioPerdidoAparecidoDTO { Que = "havuelto", Ensayo = false, Motivo = "En el muelle" }, "Andre");
+
+            Assert.AreEqual(TipoResultadoCircuito.Correcto, r.Tipo, r.Mensaje);
+            Assert.AreEqual(1, lineas.Count);
+            Assert.AreEqual("P1", lineas[0].Linea.Producto);
+            Assert.AreEqual("ALG", lineas[0].Linea.Almacen);
+            Assert.AreEqual(2, lineas[0].Cantidad);
+            Assert.AreEqual(10m, lineas[0].Linea.Coste);
+            Assert.AreEqual("62400016", cuenta);
+            StringAssert.Contains(r.Contenido.Mensaje, "traspaso 81234");
+            StringAssert.Contains(r.Contenido.Mensaje, "pendientes de ubicar");
+            StringAssert.Contains(r.Contenido.Mensaje, "asiento 13");
+            StringAssert.Contains(r.Contenido.Mensaje, "nota 950001");
+        }
+
+        [TestMethod]
+        public async Task Aparecido_HaVuelto_AMedias_400_YSinElDiarioDeProductos_503AunEnEnsayo()
+        {
+            (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos datos, IEscrituraEnviosPerdidos escritura) = Servicio();
+            A.CallTo(() => datos.Perdidos.LeerAsync(ENVIO)).Returns(Task.FromResult(Registro()));
+
+            ResultadoCircuito<EnvioPerdidoResultadoDTO> aMedias = await servicio.AparecidoAsync(ENVIO, new EnvioPerdidoAparecidoDTO
+            {
+                Que = AparicionesEnvioPerdido.HA_VUELTO,
+                Ensayo = false,
+                Lineas = new List<EnvioPerdidoLineaPeticionDTO> { new EnvioPerdidoLineaPeticionDTO { NumeroOrden = 1, Cantidad = 1 } }
+            }, "Andre");
+            Assert.AreEqual(TipoResultadoCircuito.Invalido, aMedias.Tipo);
+            Assert.AreEqual(CodigosEnvioPerdido.LINEAS_INVALIDAS, aMedias.Codigo);
+
+            A.CallTo(() => datos.DiarioProductosDisponibleAsync(A<string>._)).Returns(Task.FromResult(false));
+            ResultadoCircuito<EnvioPerdidoResultadoDTO> sinScript = await servicio.AparecidoAsync(ENVIO,
+                new EnvioPerdidoAparecidoDTO { Que = AparicionesEnvioPerdido.HA_VUELTO }, "Andre");
+            Assert.AreEqual(TipoResultadoCircuito.SinScript, sinScript.Tipo);
+            Assert.AreEqual(CodigosEnvioPerdido.SIN_SCRIPT, sinScript.Codigo);
+            A.CallTo(() => escritura.HaVueltoAsync(A<EnvioPerdidoDTO>._, A<string>._, A<List<LineaAReponer>>._, A<string>._,
+                A<IReadOnlyDictionary<string, string>>._, A<string>._, A<string>._, A<DateTime>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Aparecido_HaVuelto_ConflictoDeLaEscritura_409ConSuCodigo()
+        {
+            (ServicioEnviosPerdidos servicio, IDatosEnviosPerdidos datos, IEscrituraEnviosPerdidos escritura) = Servicio();
+            A.CallTo(() => datos.Perdidos.LeerAsync(ENVIO)).Returns(Task.FromResult(Registro()));
+            A.CallTo(() => escritura.HaVueltoAsync(A<EnvioPerdidoDTO>._, A<string>._, A<List<LineaAReponer>>._, A<string>._,
+                    A<IReadOnlyDictionary<string, string>>._, A<string>._, A<string>._, A<DateTime>._))
+                .ThrowsAsync(EscrituraEnviosPerdidosSql.Conflicto(CodigosEnvioPerdido.PASO_NO_PERMITIDO, "ya"));
 
             ResultadoCircuito<EnvioPerdidoResultadoDTO> r = await servicio.AparecidoAsync(ENVIO,
                 new EnvioPerdidoAparecidoDTO { Que = AparicionesEnvioPerdido.HA_VUELTO, Ensayo = false }, "Andre");
 
-            Assert.AreEqual(CodigosEnvioPerdido.HA_VUELTO_PENDIENTE, r.Codigo);
+            Assert.AreEqual(TipoResultadoCircuito.Conflicto, r.Tipo);
+            Assert.AreEqual(CodigosEnvioPerdido.PASO_NO_PERMITIDO, r.Codigo);
         }
 
         [TestMethod]
@@ -542,6 +667,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             A.CallTo(() => datos.Perdidos).Returns(perdidos);
             A.CallTo(() => perdidos.TablaDisponible()).Returns(true);
             A.CallTo(() => datos.DiarioDisponibleAsync(A<string>._)).Returns(Task.FromResult(true));
+            A.CallTo(() => datos.DiarioProductosDisponibleAsync(A<string>._)).Returns(Task.FromResult(true));
             A.CallTo(() => perdidos.LeerAsync(A<int>._)).Returns(Task.FromResult<EnvioPerdidoDTO>(null));
             A.CallTo(() => datos.LeerEnvioAsync(ENVIO)).Returns(Task.FromResult(Envio(1)));
             A.CallTo(() => datos.NombreAgenciaAsync(A<int>._)).Returns(Task.FromResult("GLS"));
@@ -597,7 +723,8 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Grupo = grupo,
             CentroCoste = "CA",
             Departamento = "ADM",
-            Delegacion = "ALG"
+            Delegacion = "ALG",
+            Almacen = "ALG"
         };
 
         private static EfectoEnvioPerdidoLeido Efecto(int id, decimal pendiente, int? remesa, string estado) => new EfectoEnvioPerdidoLeido

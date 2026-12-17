@@ -1,7 +1,11 @@
 using NestoAPI.Infraestructure.Contabilidad;
+using NestoAPI.Infraestructure.Contadores;
+using NestoAPI.Infraestructure.ExtractosProducto;
 using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.NotasEntrega;
 using NestoAPI.Infraestructure.PedidosVenta;
+using NestoAPI.Infraestructure.Reposiciones;
+using NestoAPI.Infraestructure.Ubicaciones;
 using NestoAPI.Models;
 using Newtonsoft.Json;
 using System;
@@ -38,6 +42,17 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
         public List<string> Avisos { get; set; } = new List<string>();
     }
 
+    /// <summary>Lo que ha quedado escrito al apuntar que la caja ha vuelto.</summary>
+    public class HaVueltoPerdidoHecho
+    {
+        /// <summary>El NºTraspaso de la entrada de stock (ExtractoProducto, diario <see cref="ReglasEnvioPerdido.DIARIO_PRODUCTOS"/>).</summary>
+        public int Traspaso { get; set; }
+        /// <summary>El contraasiento del coste (null si no había coste).</summary>
+        public int? Contraasiento { get; set; }
+        /// <summary>Unidades que han quedado «pendientes de ubicar» en un almacén con ubicaciones.</summary>
+        public int PendientesDeUbicar { get; set; }
+    }
+
     /// <summary>Las escrituras de los envíos perdidos, cada una todo o nada (sustituible en los tests).</summary>
     public interface IEscrituraEnviosPerdidos
     {
@@ -52,6 +67,13 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
             IReadOnlyDictionary<string, string> cuentasVariacion, string usuario, string motivo, DateTime hoy);
         /// <summary>Devuelve los recibos retenidos a su estado anterior (solo los que siguen en RTN). Devuelve cuántos.</summary>
         Task<int> LiberarEfectosAsync(EnvioPerdidoDTO registro, string usuario, string motivo);
+        /// <summary>
+        /// «Ha aparecido» › «Ha vuelto» (17/12/26): la caja perdida vuelve entera al almacén. Entra el stock de sus líneas (prdExtrProducto por
+        /// su único punto, diario de productos <see cref="ReglasEnvioPerdido.DIARIO_PRODUCTOS"/>, pendiente de ubicar si el almacén lleva
+        /// ubicaciones), se deshace el coste de esas líneas y la fila queda «HaVuelto». El extracto del cliente y la nota de reposición no se tocan.
+        /// </summary>
+        Task<HaVueltoPerdidoHecho> HaVueltoAsync(EnvioPerdidoDTO registro, string nombreAgencia, List<LineaAReponer> lineas, string cuentaGasto,
+            IReadOnlyDictionary<string, string> cuentasVariacion, string usuario, string motivo, DateTime hoy);
     }
 
     /// <summary>
@@ -73,12 +95,19 @@ WHERE Empresa = @empresa AND [Nº Orden] = @id AND Estado = @rtn";
         private readonly NVEntities db;
         private readonly IContabilidadService contabilidad;
         private readonly GestorPedidosVenta gestorPedidos;
+        private readonly IServicioExtractoProducto extractos;
+        private readonly INumeradorTraspasos numerador;
+        private readonly IPuertaUbicaciones puerta;
 
-        public EscrituraEnviosPerdidosSql(NVEntities db, IContabilidadService contabilidad = null, GestorPedidosVenta gestorPedidos = null)
+        public EscrituraEnviosPerdidosSql(NVEntities db, IContabilidadService contabilidad = null, GestorPedidosVenta gestorPedidos = null,
+            IServicioExtractoProducto extractos = null, INumeradorTraspasos numerador = null, IPuertaUbicaciones puerta = null)
         {
             this.db = db ?? throw new ArgumentNullException(nameof(db));
             this.contabilidad = contabilidad ?? new ContabilidadService();
             this.gestorPedidos = gestorPedidos ?? new GestorPedidosVenta(new ServicioPedidosVenta());
+            this.extractos = extractos ?? new ServicioExtractoProducto();
+            this.numerador = numerador ?? new NumeradorTraspasosSql();
+            this.puerta = puerta ?? new PuertaUbicacionesSql(db);
         }
 
         /// <summary>La fecha de entrega de la reposición (hora de corte, ruta y festivos). Sustituible en los tests.</summary>
@@ -290,6 +319,115 @@ WHERE Empresa = @empresa AND [Nº Orden] = @id AND Estado = @rtn";
                 return notaSigue ? $"la nota {registro.NotaReposicion} sigue existiendo" : null;
             }).ConfigureAwait(false);
         }
+
+        public async Task<HaVueltoPerdidoHecho> HaVueltoAsync(EnvioPerdidoDTO registro, string nombreAgencia, List<LineaAReponer> lineas, string cuentaGasto,
+            IReadOnlyDictionary<string, string> cuentasVariacion, string usuario, string motivo, DateTime hoy)
+        {
+            string quien = Usuario30(usuario);
+            var hecho = new HaVueltoPerdidoHecho();
+            List<LineaMovimientoTraspaso> movimientos = (lineas ?? new List<LineaAReponer>())
+                .Where(l => l.Cantidad > 0)
+                .GroupBy(l => new { Almacen = l.Linea.Almacen?.Trim(), Producto = l.Linea.Producto?.Trim() })
+                .Select(g => new LineaMovimientoTraspaso
+                {
+                    Almacen = g.Key.Almacen,
+                    Producto = g.Key.Producto,
+                    Cantidad = g.Sum(l => l.Cantidad),
+                    Texto = ReglasEnvioPerdido.TextoEntradaHaVuelto(registro.Envio, nombreAgencia)
+                }).ToList();
+            if (movimientos.Count == 0)
+            {
+                throw Conflicto(CodigosEnvioPerdido.LINEAS_INVALIDAS, $"El envío perdido {registro.Envio} no tiene líneas que meter en el almacén.");
+            }
+            if (movimientos.Any(m => string.IsNullOrEmpty(m.Almacen) || string.IsNullOrEmpty(m.Producto)))
+            {
+                throw Conflicto(CodigosEnvioPerdido.LINEAS_INVALIDAS, $"No se sabe en qué almacén entra alguna línea del envío perdido {registro.Envio}: hable con Informática.");
+            }
+            db.Database.CommandTimeout = 120;
+            return await UnidadDeTrabajo.TodoONadaAsync(db, $"Envío perdido {registro.Envio}: la caja ha vuelto", async u =>
+            {
+                await BloquearAsync(registro.Envio).ConfigureAwait(false);
+                EnvioPerdidoDTO fila = await new RepositorioEnviosPerdidos(db).LeerAsync(registro.Envio).ConfigureAwait(false);
+                if (!ReglasEnvioPerdido.PuedeAparecer(fila))
+                {
+                    throw Conflicto(CodigosEnvioPerdido.PASO_NO_PERMITIDO, $"El envío perdido {registro.Envio} ya tiene apuntado que ha aparecido o está anulado.");
+                }
+
+                // 1. La mercancía entra en el almacén de cada línea (el núcleo de los movimientos con traspaso: prdExtrProducto por su único punto)
+                hecho.Traspaso = await numerador.Siguiente(db).ConfigureAwait(false);
+                _ = await MovimientoTraspasoStockSql.Contabilizar(db, extractos, registro.Empresa, ReglasEnvioPerdido.DIARIO_PRODUCTOS, hecho.Traspaso,
+                    movimientos, quien).ConfigureAwait(false);
+                // Desde la API prdExtrProducto no toca Ubicaciones: lo que entra en un almacén con ubicaciones, «pendiente de ubicar» por la puerta
+                foreach (LineaMovimientoTraspaso m in movimientos)
+                {
+                    bool conUbicaciones = await db.Database.SqlQuery<bool>(TransaccionDiferenciasReposicionSql.SQL_CON_UBICACIONES,
+                        new SqlParameter("@p0", SqlDbType.Char, 3) { Value = registro.Empresa.Trim() },
+                        new SqlParameter("@p1", SqlDbType.Char, 3) { Value = m.Almacen },
+                        new SqlParameter("@p2", SqlDbType.Char, 15) { Value = m.Producto }).SingleAsync().ConfigureAwait(false);
+                    if (conUbicaciones)
+                    {
+                        _ = await puerta.EntradaPorEnvioPerdidoVuelto(registro.Empresa, m.Almacen, m.Producto, m.Cantidad, hecho.Traspaso, quien).ConfigureAwait(false);
+                        hecho.PendientesDeUbicar += m.Cantidad;
+                    }
+                }
+
+                // 2. El coste de esas líneas, al revés
+                if (registro.AsientoCoste.HasValue)
+                {
+                    var cabecera = new ReglasEnvioPerdido.CabeceraAsiento
+                    {
+                        Empresa = registro.Empresa, Envio = registro.Envio, Pedido = registro.Pedido, NombreAgencia = nombreAgencia, Usuario = quien, Hoy = hoy
+                    };
+                    List<PreContabilidad> asiento = ReglasEnvioPerdido.AsientoCoste(cabecera, cuentaGasto, lineas, cuentasVariacion, true, out string error);
+                    if (asiento == null)
+                    {
+                        throw Conflicto(CodigosEnvioPerdido.SIN_CUENTA, error);
+                    }
+                    if (asiento.Count > 0)
+                    {
+                        int numero = await contabilidad.CrearLineasYContabilizarDiario(asiento, db).ConfigureAwait(false);
+                        if (numero <= 0)
+                        {
+                            throw new InvalidOperationException($"prdContabilizar no ha dado asiento para deshacer el coste del envío {registro.Envio}.");
+                        }
+                        hecho.Contraasiento = numero;
+                    }
+                }
+
+                // 3. La fila (la reposición sigue su curso: el cliente sigue esperando lo suyo), la historia y el rastro, sin importes
+                bool apuntado = await RepositorioEnviosPerdidos.ApuntarAparecidoAsync(db, registro.Envio, AparicionesEnvioPerdido.HA_VUELTO, quien, motivo,
+                    false, hecho.Contraasiento).ConfigureAwait(false);
+                if (!apuntado)
+                {
+                    throw Conflicto(CodigosEnvioPerdido.PASO_NO_PERMITIDO, $"El envío perdido {registro.Envio} ya tiene apuntado que ha aparecido o está anulado.");
+                }
+                await HistoriaEnvios.AnotarAsync(db, registro.Envio, ReglasEnvioPerdido.CAMPO_HISTORIA, "Aparecido",
+                    $"La caja ha vuelto al almacén: entrada de stock en el traspaso {hecho.Traspaso}" +
+                    (hecho.Contraasiento.HasValue ? $" y coste deshecho en el asiento {hecho.Contraasiento}" : string.Empty) +
+                    (string.IsNullOrWhiteSpace(motivo) ? "." : $". {motivo.Trim()}"), quien).ConfigureAwait(false);
+                await RastroAsync(ReglasEnvioPerdido.TABLA_RASTRO, registro.Envio.ToString(CultureInfo.InvariantCulture), JsonConvert.SerializeObject(new
+                {
+                    Aparecido = AparicionesEnvioPerdido.HA_VUELTO, registro.Pedido, Traspaso = hecho.Traspaso, Contraasiento = hecho.Contraasiento,
+                    Lineas = movimientos.Select(m => new { m.Almacen, m.Producto, m.Cantidad })
+                }), quien).ConfigureAwait(false);
+                return hecho;
+            }, async () =>
+            {
+                EnvioPerdidoDTO fila = await new RepositorioEnviosPerdidos(db).LeerAsync(registro.Envio).ConfigureAwait(false);
+                if (fila?.Aparecido != AparicionesEnvioPerdido.HA_VUELTO)
+                {
+                    return $"el envío perdido {registro.Envio} no ha quedado como «ha vuelto»";
+                }
+                // prdExtrProducto se lleva lo que contabiliza: si algo del traspaso sigue en PreExtrProducto, el stock no ha entrado
+                int sinContabilizar = (await db.Database.SqlQuery<int>(SQL_SIN_CONTABILIZAR_HA_VUELTO,
+                    new SqlParameter("@p0", SqlDbType.Char, 3) { Value = registro.Empresa.Trim() },
+                    new SqlParameter("@p1", SqlDbType.Char, 10) { Value = ReglasEnvioPerdido.DIARIO_PRODUCTOS },
+                    new SqlParameter("@p2", SqlDbType.Int) { Value = hecho.Traspaso }).ToListAsync().ConfigureAwait(false)).Single();
+                return sinContabilizar == 0 ? null : $"el traspaso {hecho.Traspaso} tiene {sinContabilizar} líneas sin contabilizar en PreExtrProducto";
+            }).ConfigureAwait(false);
+        }
+
+        internal const string SQL_SIN_CONTABILIZAR_HA_VUELTO = "SELECT COUNT(*) FROM dbo.PreExtrProducto WHERE Empresa = @p0 AND Diario = @p1 AND [NºTraspaso] = @p2";
 
         public async Task<int> LiberarEfectosAsync(EnvioPerdidoDTO registro, string usuario, string motivo)
         {

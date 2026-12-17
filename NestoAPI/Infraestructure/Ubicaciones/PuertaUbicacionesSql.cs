@@ -602,6 +602,9 @@ ORDER BY FechaCreación, [NºOrden]";
         public Task<ResumenUbicaciones> EntradaPorProductoIncompleto(string empresa, string almacen, string producto, int cantidad, int numeroTraspaso, string usuario) =>
             EntradaPendienteDeUbicar(empresa, almacen, producto, cantidad, numeroTraspaso, usuario, TipoMovimientoUbicacion.ProductoIncompleto);
 
+        public Task<ResumenUbicaciones> EntradaPorEnvioPerdidoVuelto(string empresa, string almacen, string producto, int cantidad, int numeroTraspaso, string usuario) =>
+            EntradaPendienteDeUbicar(empresa, almacen, producto, cantidad, numeroTraspaso, usuario, TipoMovimientoUbicacion.EnvioPerdidoVuelto);
+
         public async Task<ResumenUbicaciones> SalidaPorProductoIncompleto(string empresa, string almacen, string producto, HuecoUbicacion hueco,
             int cantidad, int numeroTraspaso, string usuario)
         {

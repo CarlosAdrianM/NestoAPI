@@ -126,7 +126,8 @@ ORDER BY i.[Fecha Modificación]";
             AlmacenesFicticios.ReglasAlmacenesFicticios.DIARIO,         // _Ficticio: MovimientoTraspasoStockSql
             ProductosIncompletos.ReglasProductosIncompletos.DIARIO,     // _SacaPieza
             ProductosIncompletos.ReglasProductosIncompletos.DIARIO_BAJA,// _BajaIncom
-            Reposiciones.TransaccionDiferenciasReposicionSql.DIARIO     // _ErrRepo: diferencias de reposición
+            Reposiciones.TransaccionDiferenciasReposicionSql.DIARIO,    // _ErrRepo: diferencias de reposición
+            Agencias.Perdidos.ReglasEnvioPerdido.DIARIO_PRODUCTOS       // _PerdAgen: la caja de un envío perdido que vuelve (17/12/26)
         };
 
         public const int MINUTOS_MARGEN_STOCK = 15;

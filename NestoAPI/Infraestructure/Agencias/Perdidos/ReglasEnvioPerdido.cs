@@ -161,6 +161,13 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
         /// </summary>
         public const string DIARIO = "_PerdAgen";
 
+        /// <summary>
+        /// 17/12/26: el diario de PRODUCTOS (DiariosProducto, lo da el script) de la entrada de stock cuando la caja perdida vuelve al almacén
+        /// («Ha aparecido» › «Ha vuelto»). Propio y con el mismo nombre que el contable: no es _EntregFac (prdExtrProducto le da un trato
+        /// especial a sus líneas de pedido), lleva NºTraspaso (fuera de la pérdida desconocida) y se contabiliza en el acto.
+        /// </summary>
+        public const string DIARIO_PRODUCTOS = "_PerdAgen";
+
         public const string PARAMETRO_CUENTA = "Agencias.CuentaPerdidas.";
         public const string CUENTA_POR_DEFECTO = "62400000";
 
@@ -358,6 +365,48 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
         // ---------------------------------------------------------------- transiciones
 
         public static bool PuedeAparecer(EnvioPerdidoDTO r) => r != null && r.Estado != EstadosEnvioPerdido.ANULADA && string.IsNullOrEmpty(r.Aparecido);
+
+        public const string MENSAJE_HA_VUELTO_SIN_SCRIPT = "Para apuntar que la caja ha vuelto falta el diario de productos _PerdAgen (Scripts/EnviosAgenciaPerdidos.sql).";
+
+        /// <summary>
+        /// «Ha vuelto» (17/12/26): la caja perdida vuelve ENTERA al almacén. Se puede si aún no ha aparecido ni está anulado y está el diario de
+        /// productos. Null = se puede; si no, el motivo de usted.
+        /// </summary>
+        public static string MotivoNoPuedeHaVuelto(EnvioPerdidoDTO r, bool diarioProductos)
+        {
+            if (r == null)
+            {
+                return "El envío no está dado por perdido.";
+            }
+            if (!PuedeAparecer(r))
+            {
+                return $"El envío perdido {r.Envio} ya tiene apuntado que ha aparecido o está anulado.";
+            }
+            return diarioProductos ? null : MENSAJE_HA_VUELTO_SIN_SCRIPT;
+        }
+
+        /// <summary>
+        /// «Ha vuelto» es la caja entera: sin <paramref name="pedidas"/>, todas; con ellas, tienen que ser exactamente las del registro y sus
+        /// cantidades. Una caja que vuelve a medias cambia el coste y el KPI de la agencia: no se apunta desde aquí. Null si vale.
+        /// </summary>
+        public static string ErrorLineasHaVuelto(EnvioPerdidoDTO r, IEnumerable<EnvioPerdidoLineaPeticionDTO> pedidas)
+        {
+            List<EnvioPerdidoLineaPeticionDTO> lista = (pedidas ?? Enumerable.Empty<EnvioPerdidoLineaPeticionDTO>()).Where(p => p != null).ToList();
+            if (lista.Count == 0)
+            {
+                return null;
+            }
+            Dictionary<int, int> registradas = (r?.Lineas ?? new List<LineaPerdida>()).GroupBy(l => l.NumeroOrden).ToDictionary(g => g.Key, g => g.Sum(l => l.Cantidad));
+            Dictionary<int, int> pedidasPorLinea = lista.GroupBy(p => p.NumeroOrden).ToDictionary(g => g.Key, g => g.Sum(p => p.Cantidad));
+            bool iguales = registradas.Count == pedidasPorLinea.Count
+                && registradas.All(kv => pedidasPorLinea.TryGetValue(kv.Key, out int c) && c == kv.Value);
+            return iguales ? null : "Solo se puede apuntar que ha vuelto la caja ENTERA (todas sus líneas y unidades). Si ha vuelto a medias, " +
+                "hable con Administración: el coste de lo que falta sigue siendo de la agencia.";
+        }
+
+        /// <summary>El texto de la entrada de stock (ExtractoProducto, 50 caracteres): con el envío y la agencia.</summary>
+        public static string TextoEntradaHaVuelto(int envio, string agencia)
+            => Recortar($"Vuelve envío {envio} perdido por {agencia}", 50);
 
         // ---------------------------------------------------------------- textos
 

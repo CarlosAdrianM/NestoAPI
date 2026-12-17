@@ -92,9 +92,6 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
             "el mismo camino que «Copiar factura» pero SIN devolver la mercancía al stock (lo perdido no vuelve), y ese camino hoy siempre mete las " +
             "líneas en el almacén. Use «Reponer» o, si el cliente no quiere la mercancía, hable con Administración.";
 
-        internal const string MENSAJE_HA_VUELTO_PENDIENTE = "Que la caja vuelva al almacén después de reponer todavía no se puede apuntar desde aquí: habría " +
-            "que meter la mercancía en el stock (prdExtrProducto) y deshacer el coste de esas líneas, y ese camino aún no está probado. Avise a " +
-            "Administración y a Almacén para darla de alta a mano.";
 
         private readonly IDatosEnviosPerdidos datos;
         private readonly IEscrituraEnviosPerdidos escritura;
@@ -443,6 +440,12 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
             Dictionary<int, string> agencias = await datos.NombresAgenciasAsync().ConfigureAwait(false) ?? new Dictionary<int, string>();
             Dictionary<int, SituacionNotaReposicion> notas = await datos.NotasAsync(filas.Where(f => f.NotaReposicion.HasValue).Select(f => f.NotaReposicion.Value))
                 .ConfigureAwait(false) ?? new Dictionary<int, SituacionNotaReposicion>();
+            // «Ha vuelto»: el diario de productos, una lectura por empresa (solo si alguna fila podría)
+            var diarioProductos = new Dictionary<string, bool>();
+            foreach (string empresa in filas.Where(ReglasEnvioPerdido.PuedeAparecer).Select(f => f.Empresa?.Trim() ?? string.Empty).Distinct())
+            {
+                diarioProductos[empresa] = await datos.DiarioProductosDisponibleAsync(empresa).ConfigureAwait(false);
+            }
             foreach (EnvioPerdidoDTO f in filas)
             {
                 envios.TryGetValue(f.Envio, out EnviosAgencia envio);
@@ -455,6 +458,9 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
                 f.ReposicionTerminada = ReglasEnvioPerdido.ReposicionTerminada(f, nota?.Existe ?? false, nota?.EstadoEnvio);
                 f.FechaEnvio = f.FechaEnvio ?? envio?.Fecha;
                 f.PuedeAparecer = ReglasEnvioPerdido.PuedeAparecer(f);
+                f.MotivoNoPuedeHaVuelto = ReglasEnvioPerdido.MotivoNoPuedeHaVuelto(f,
+                    diarioProductos.TryGetValue(f.Empresa?.Trim() ?? string.Empty, out bool hayDiario) && hayDiario);
+                f.PuedeHaVuelto = f.MotivoNoPuedeHaVuelto == null;
             }
             return filas;
         }
@@ -484,10 +490,6 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
                 return Error<EnvioPerdidoResultadoDTO>(TipoResultadoCircuito.Conflicto, CodigosEnvioPerdido.PASO_NO_PERMITIDO,
                     $"El envío perdido {id} ya tiene apuntado que ha aparecido o está anulado.");
             }
-            if (que == AparicionesEnvioPerdido.HA_VUELTO)
-            {
-                return Error<EnvioPerdidoResultadoDTO>(TipoResultadoCircuito.Conflicto, CodigosEnvioPerdido.HA_VUELTO_PENDIENTE, MENSAJE_HA_VUELTO_PENDIENTE);
-            }
             string nombreAgencia = ReglasEnvioPerdido.NombreAgencia(await datos.NombreAgenciaAsync(registro.Agencia).ConfigureAwait(false), registro.Agencia);
             var resultado = new EnvioPerdidoResultadoDTO
             {
@@ -498,7 +500,15 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
                 AsientoCoste = registro.AsientoCoste,
                 Coste = registro.Coste
             };
-            if (que == AparicionesEnvioPerdido.ENTREGADO)
+            if (que == AparicionesEnvioPerdido.HA_VUELTO)
+            {
+                ResultadoCircuito<EnvioPerdidoResultadoDTO> vuelta = await HaVueltoAsync(registro, peticion, nombreAgencia, usuario, resultado).ConfigureAwait(false);
+                if (vuelta != null)
+                {
+                    return vuelta;
+                }
+            }
+            else if (que == AparicionesEnvioPerdido.ENTREGADO)
             {
                 string texto = $"La agencia ha acabado entregando el envío {id} (pedido {registro.Pedido}) que se dio por perdido, y la reposición " +
                     (registro.NotaReposicion.HasValue ? $"(nota {registro.NotaReposicion}) " : string.Empty) +
@@ -564,6 +574,58 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
             return ResultadoCircuito<EnvioPerdidoResultadoDTO>.Correcto(resultado);
         }
 
+        /// <summary>
+        /// «Ha vuelto» (17/12/26): la caja entera vuelve al almacén. Entra el stock y se deshace el coste de sus líneas; la nota de reposición y
+        /// el extracto del cliente no se tocan. Devuelve el error, o null si ha ido bien (el mensaje queda en <paramref name="resultado"/>).
+        /// </summary>
+        private async Task<ResultadoCircuito<EnvioPerdidoResultadoDTO>> HaVueltoAsync(EnvioPerdidoDTO registro, EnvioPerdidoAparecidoDTO peticion,
+            string nombreAgencia, string usuario, EnvioPerdidoResultadoDTO resultado)
+        {
+            string errorLineas = ReglasEnvioPerdido.ErrorLineasHaVuelto(registro, peticion.Lineas);
+            if (errorLineas != null)
+            {
+                return Error<EnvioPerdidoResultadoDTO>(TipoResultadoCircuito.Invalido, CodigosEnvioPerdido.LINEAS_INVALIDAS, errorLineas);
+            }
+            List<LineaAReponer> lineas = await LineasDelRegistroAsync(registro).ConfigureAwait(false);
+            if (lineas.Count == 0)
+            {
+                return Error<EnvioPerdidoResultadoDTO>(TipoResultadoCircuito.Conflicto, CodigosEnvioPerdido.SIN_LINEAS,
+                    $"El envío perdido {registro.Envio} no tiene líneas guardadas: no se sabe qué meter en el almacén.");
+            }
+            // Antes del ensayo: si falta el script, que la pantalla no pida confirmar algo que no se va a poder hacer
+            if (!await datos.DiarioProductosDisponibleAsync(registro.Empresa).ConfigureAwait(false)
+                || (registro.AsientoCoste.HasValue && !await datos.DiarioDisponibleAsync(registro.Empresa).ConfigureAwait(false)))
+            {
+                return Error<EnvioPerdidoResultadoDTO>(TipoResultadoCircuito.SinScript, CodigosEnvioPerdido.SIN_SCRIPT, ReglasEnvioPerdido.MENSAJE_HA_VUELTO_SIN_SCRIPT);
+            }
+            int unidades = lineas.Sum(l => l.Cantidad);
+            string textoUnidades = unidades == 1 ? "1 unidad" : $"{unidades} unidades";
+            string almacenes = string.Join(", ", lineas.Select(l => l.Linea.Almacen?.Trim()).Where(a => !string.IsNullOrEmpty(a)).Distinct());
+            if (peticion.Ensayo)
+            {
+                resultado.Mensaje = $"Entrarían {textoUnidades} en el almacén ({almacenes}), pendientes de ubicar si se ubican" +
+                    (registro.AsientoCoste.HasValue ? $", y se desharía el coste del asiento {registro.AsientoCoste}" : string.Empty) +
+                    (registro.NotaReposicion.HasValue ? $". La reposición (nota {registro.NotaReposicion}) sigue su curso." : ".");
+                return null;
+            }
+            Dictionary<string, string> cuentasVariacion = await datos.CuentasVariacionAsync(registro.Empresa, lineas.Select(l => l.Linea.Grupo)).ConfigureAwait(false);
+            string cuenta = string.IsNullOrWhiteSpace(registro.CuentaCoste) ? ReglasEnvioPerdido.CuentaPorDefecto(registro.Agencia) : registro.CuentaCoste;
+            HaVueltoPerdidoHecho hecho;
+            try
+            {
+                hecho = await escritura.HaVueltoAsync(registro, nombreAgencia, lineas, cuenta, cuentasVariacion, usuario, peticion.Motivo, hoy()).ConfigureAwait(false);
+            }
+            catch (NestoBusinessException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+            {
+                return Error<EnvioPerdidoResultadoDTO>(TipoResultadoCircuito.Conflicto, ex.Context?.ErrorCode, ex.Message);
+            }
+            resultado.Mensaje = $"Apuntado: han entrado {textoUnidades} en el almacén ({almacenes}; traspaso {hecho.Traspaso})" +
+                (hecho.PendientesDeUbicar > 0 ? ", pendientes de ubicar" : string.Empty) +
+                (hecho.Contraasiento.HasValue ? $", y el coste se ha deshecho en el asiento {hecho.Contraasiento}" : string.Empty) +
+                (registro.NotaReposicion.HasValue ? $". La reposición (nota {registro.NotaReposicion}) sigue su curso." : ".");
+            return null;
+        }
+
         /// <summary>Las líneas guardadas en la fila, con el coste que se apuntó (para deshacerlo igual) y el centro de coste de hoy.</summary>
         private async Task<List<LineaAReponer>> LineasDelRegistroAsync(EnvioPerdidoDTO registro)
         {
@@ -584,6 +646,7 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
                         Coste = l.CosteUnitario ?? 0m,
                         Cantidad = l.Cantidad,
                         CentroCoste = d.CentroCoste,
+                        Almacen = d.Almacen,
                         Departamento = d.Departamento,
                         Delegacion = d.Delegacion,
                         FormaVenta = d.FormaVenta

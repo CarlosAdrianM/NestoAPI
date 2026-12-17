@@ -41,9 +41,12 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
         /// <summary>«Abonar» (sin reponer) sigue bloqueado con 409 ABONAR_PENDIENTE: siempre false, para que la pantalla no deje elegirlo.</summary>
         public bool PuedeAbonar => false;
         public string MotivoNoPuedeAbonar => ServicioEnviosPerdidos.MENSAJE_ABONAR_PENDIENTE;
-        /// <summary>«Ha aparecido: ha vuelto al almacén» sigue bloqueado con 409 HA_VUELTO_PENDIENTE: siempre false (se hace a mano).</summary>
-        public bool PuedeHaVuelto => false;
-        public string MotivoNoPuedeHaVuelto => ServicioEnviosPerdidos.MENSAJE_HA_VUELTO_PENDIENTE;
+        /// <summary>
+        /// «Ha aparecido: ha vuelto al almacén» (17/12/26): el del registro, si lo hay (entra el stock y se deshace el coste). Sin registro,
+        /// false con el motivo.
+        /// </summary>
+        public bool PuedeHaVuelto => Registro?.PuedeHaVuelto ?? false;
+        public string MotivoNoPuedeHaVuelto => Registro == null ? "El envío no está dado por perdido." : Registro.MotivoNoPuedeHaVuelto;
         /// <summary>Aditivo: si quien pregunta puede registrar y apuntar que ha aparecido (Administración, Almacén, Dirección e Informática).</summary>
         public bool PuedeGestionar { get; set; }
         /// <summary>Si quien pregunta ve los costes (Dirección, Informática y Compras). Sin él, todos los Coste van a null.</summary>
@@ -148,9 +151,12 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
         /// <summary>«Abonar» (sin reponer) sigue bloqueado con 409 ABONAR_PENDIENTE: siempre false, para que la pantalla no deje elegirlo.</summary>
         public bool PuedeAbonar => false;
         public string MotivoNoPuedeAbonar => ServicioEnviosPerdidos.MENSAJE_ABONAR_PENDIENTE;
-        /// <summary>«Ha aparecido: ha vuelto al almacén» sigue bloqueado con 409 HA_VUELTO_PENDIENTE: siempre false (se hace a mano).</summary>
-        public bool PuedeHaVuelto => false;
-        public string MotivoNoPuedeHaVuelto => ServicioEnviosPerdidos.MENSAJE_HA_VUELTO_PENDIENTE;
+        /// <summary>
+        /// «Ha aparecido: ha vuelto al almacén» (17/12/26): la caja entera vuelve, entra el stock (diario de productos _PerdAgen) y se deshace
+        /// el coste. False con el motivo si ya apareció, está anulado o falta el diario (<see cref="ReglasEnvioPerdido.MotivoNoPuedeHaVuelto"/>).
+        /// </summary>
+        public bool PuedeHaVuelto { get; set; }
+        public string MotivoNoPuedeHaVuelto { get; set; }
         /// <summary>Si quien pregunta ve los costes (Dirección, Informática y Compras).</summary>
         public bool VeCoste { get; set; }
     }

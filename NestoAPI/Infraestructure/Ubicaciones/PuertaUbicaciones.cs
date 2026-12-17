@@ -66,6 +66,8 @@ namespace NestoAPI.Infraestructure.Ubicaciones
         TraspasoAlmacenFicticio,
         /// <summary>NestoAPI#902: la pieza sacada de un producto (o la que lo completa) y la unidad incompleta que vuelve a su almacén.</summary>
         ProductoIncompleto,
+        /// <summary>17/12/26: la caja de un envío que la agencia perdió vuelve al almacén (pendiente de ubicar).</summary>
+        EnvioPerdidoVuelto,
         // Kits
         MontarKit,
         DesmontarKit,
@@ -327,6 +329,12 @@ namespace NestoAPI.Infraestructure.Ubicaciones
         /// «pendiente de ubicar» (estado 2, sin hueco), para que el mozo lo ubique con la PDA.
         /// </summary>
         Task<ResumenUbicaciones> EntradaPorProductoIncompleto(string empresa, string almacen, string producto, int cantidad, int numeroTraspaso, string usuario);
+
+        /// <summary>
+        /// 17/12/26: la caja de un envío que la agencia dio por perdido vuelve al almacén: «pendiente de ubicar» (estado 2, sin hueco),
+        /// como cualquier entrada, para que el mozo la ubique con la PDA.
+        /// </summary>
+        Task<ResumenUbicaciones> EntradaPorEnvioPerdidoVuelto(string empresa, string almacen, string producto, int cantidad, int numeroTraspaso, string usuario);
 
         /// <summary>
         /// NestoAPI#902: lo que SALE por un producto incompleto (la unidad donante, de su hueco; la pieza que la completa). Con hueco,
