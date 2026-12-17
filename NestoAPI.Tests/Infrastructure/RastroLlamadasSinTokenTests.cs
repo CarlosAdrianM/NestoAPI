@@ -152,6 +152,78 @@ namespace NestoAPI.Tests.Infrastructure
             new RastroSinTokenAttribute().OnActionExecuting(null);
         }
 
+        // ---------------------------------------------------------------- 17/12/26: GET de api/ExtractosCliente
+
+        private static ClaimsPrincipal ClienteTienda(string cliente)
+            => new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Email, "cliente@test.com"), new Claim("cliente", cliente) }, "JWT"));
+
+        private static HttpRequestMessage Peticion()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost/api/ExtractosCliente?cliente=2");
+            request.Headers.UserAgent.ParseAdd("TiendasNuevaVision/75");
+            return request;
+        }
+
+        [TestMethod]
+        public void ApuntarSiOtroCliente_ClienteDeLaTiendaConOtroCliente_ApuntaUnaVezSinLosNumeros()
+        {
+            string ruta = "GET api/ExtractosCliente (GetExtractosCliente)" + Guid.NewGuid().ToString("N");
+
+            List<string> apuntados = Capturar(() =>
+            {
+                RastroLlamadasSinToken.ApuntarSiOtroCliente(Peticion(), ClienteTienda("1111"), ruta, new[] { "2222" });
+                RastroLlamadasSinToken.ApuntarSiOtroCliente(Peticion(), ClienteTienda("1111"), ruta, new[] { "3333" });
+            });
+
+            Assert.AreEqual($"[Otro cliente] {ruta} desde (IP desconocida), User-Agent TiendasNuevaVision/75", apuntados.Single(),
+                "Una vez al día por endpoint e IP");
+            Assert.IsFalse(apuntados.Single().Contains("1111") || apuntados.Single().Contains("2222"), "Sin números de cliente");
+        }
+
+        [TestMethod]
+        public void ApuntarSiOtroCliente_ElSuyoEmpleadoOSinToken_NoApunta()
+        {
+            string ruta = "GET api/ExtractosCliente (GetExtractosCliente)" + Guid.NewGuid().ToString("N");
+            var empleado = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "NUEVAVISION\\Carlos"), new Claim("IsEmployee", "true") }, "Bearer"));
+
+            List<string> apuntados = Capturar(() =>
+            {
+                RastroLlamadasSinToken.ApuntarSiOtroCliente(Peticion(), ClienteTienda("1111"), ruta, new[] { "1111  " });
+                RastroLlamadasSinToken.ApuntarSiOtroCliente(Peticion(), ClienteTienda("1111"), ruta, new[] { "1111", null });
+                RastroLlamadasSinToken.ApuntarSiOtroCliente(Peticion(), empleado, ruta, new[] { "2222" });
+                RastroLlamadasSinToken.ApuntarSiOtroCliente(Peticion(), null, ruta, new[] { "2222" });
+                RastroLlamadasSinToken.ApuntarSiOtroCliente(null, null, ruta, null);
+            });
+
+            Assert.AreEqual(0, apuntados.Count);
+        }
+
+        [TestMethod]
+        public void RastroSinToken_ClienteDeLaTiendaPideOtroCliente_ApuntaSinTocarLaRespuesta()
+        {
+            string plantilla = "api/ExtractosCliente" + Guid.NewGuid().ToString("N");
+            HttpActionContext contexto = Contexto(ClienteTienda("1111"), plantilla);
+            contexto.ActionArguments["cliente"] = "2222";
+
+            List<string> apuntados = Capturar(() => new RastroSinTokenAttribute().OnActionExecuting(contexto));
+
+            StringAssert.StartsWith(apuntados.Single(), $"[Otro cliente] GET {plantilla}");
+            Assert.IsNull(contexto.Response);
+        }
+
+        [TestMethod]
+        public void ExtractosClienteController_LosGetSinAuthorizeLlevanElRastro()
+        {
+            // Registrar y luego cerrar (Carlos 17/12/26): mientras no lleven [Authorize], todos con [RastroSinToken]
+            List<MethodInfo> sinAuthorize = typeof(ExtractosClienteController)
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(m => m.Name.StartsWith("Get") && m.GetCustomAttribute<AuthorizeAttribute>() == null)
+                .ToList();
+
+            Assert.AreEqual(4, sinAuthorize.Count, string.Join(", ", sinAuthorize.Select(m => m.Name)));
+            Assert.IsTrue(sinAuthorize.All(m => m.GetCustomAttribute<RastroSinTokenAttribute>() != null));
+        }
+
         [TestMethod]
         public void Apuntar_NuncaLanza()
         {

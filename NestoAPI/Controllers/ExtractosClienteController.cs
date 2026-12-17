@@ -315,6 +315,9 @@ namespace NestoAPI.Controllers
         // movimientos ya liquidados (pendiente 0) desde liquidadosDesde (por defecto, 3 meses), los más recientes y como mucho 500
         // (ReglaExtractoLiquidados), detrás de los pendientes. Solo para empleados: un token de cliente de la tienda (o sin token) ve lo
         // de siempre aunque lo pida.
+        // 17/12/26 (decisión de Carlos: registrar y luego cerrar): sin [Authorize] todavía; [RastroSinToken] apunta en ELMAH quién lo llama
+        // sin token y el cliente de la tienda que pide el extracto de otro cliente. La respuesta no cambia.
+        [Infraestructure.RastroSinToken]
         public IQueryable<ExtractoClienteDTO> GetExtractosCliente(string cliente, bool incluirEquivalentes = false, bool incluirLiquidados = false,
             DateTime? liquidadosDesde = null)
         {
@@ -383,6 +386,9 @@ namespace NestoAPI.Controllers
         // true para ver solo movimientos de la empresa 1.
         // Carlos 27/11/26 (NestoAPI#876): incluirEquivalentes opcional, false por defecto: con true, también los movimientos de sus fichas
         // equivalentes (cada uno con su «cliente»).
+        // 17/12/26 (decisión de Carlos: registrar y luego cerrar): sin [Authorize] todavía; [RastroSinToken] apunta en ELMAH quién lo llama
+        // sin token y el cliente de la tienda que pide el extracto de otro cliente. La respuesta no cambia.
+        [Infraestructure.RastroSinToken]
         public IQueryable<ExtractoClienteDTO> GetExtractosCliente(string empresa, string cliente, string tipoApunte, DateTime fechaDesde, DateTime fechaHasta, bool filtrarPorEmpresa = false,
             bool incluirEquivalentes = false)
         {
@@ -590,14 +596,22 @@ namespace NestoAPI.Controllers
         }
 
         // GET: api/ExtractosCliente/5
+        // 17/12/26 (decisión de Carlos: registrar y luego cerrar): sin [Authorize] todavía; [RastroSinToken] apunta en ELMAH quién lo llama
+        // sin token y el cliente de la tienda que pide el extracto de otro cliente. La respuesta no cambia.
+        [Infraestructure.RastroSinToken]
         [ResponseType(typeof(ExtractoCliente))]
         public async Task<IHttpActionResult> GetExtractoCliente(int id)
         {
             ExtractoCliente extractoCliente = await db.ExtractosCliente.FindAsync(id);
+            Infraestructure.RastroLlamadasSinToken.ApuntarSiOtroCliente(Request, User, Infraestructure.RastroSinTokenAttribute.Ruta(ActionContext),
+                new[] { extractoCliente?.Número });
             return extractoCliente == null ? NotFound() : (IHttpActionResult)Ok(extractoCliente);
         }
 
         // GET: api/ExtractosCliente?empresa=1&asiento=123
+        // 17/12/26 (decisión de Carlos: registrar y luego cerrar): sin [Authorize] todavía; [RastroSinToken] apunta en ELMAH quién lo llama
+        // sin token y el cliente de la tienda que pide el extracto de otro cliente. La respuesta no cambia.
+        [Infraestructure.RastroSinToken]
         [ResponseType(typeof(List<ExtractoClienteDTO>))]
         public async Task<IHttpActionResult> GetExtractoCliente(string empresa, int asiento)
         {
@@ -626,6 +640,8 @@ namespace NestoAPI.Controllers
                     formaPago = e.FormaPago.Trim()
                 })
                 .ToListAsync();
+            Infraestructure.RastroLlamadasSinToken.ApuntarSiOtroCliente(Request, User, Infraestructure.RastroSinTokenAttribute.Ruta(ActionContext),
+                extractoCliente?.Select(x => x.cliente));
 
             if (extractoCliente == null || !extractoCliente.Any())
             {
