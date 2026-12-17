@@ -43,7 +43,8 @@ namespace NestoAPI.Models.PedidosBase
 
         // Propiedades Calculadas
         public decimal BaseImponible => RoundingHelper.DosDecimalesRound(Lineas.Sum(l => l.BaseImponible));
-        public decimal Total => RoundingHelper.DosDecimalesRound(Lineas.Sum(l => l.Total));
+        // NestoAPI#933: virtual para que el de compra lo calcule como su factura (IVA redondeado por tipo)
+        public virtual decimal Total => RoundingHelper.DosDecimalesRound(Lineas.Sum(l => l.Total));
 
         // Colecciones
         public virtual ICollection<T> Lineas { get; set; }

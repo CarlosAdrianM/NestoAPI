@@ -1,4 +1,5 @@
-using Microsoft.VisualStudio.TestTools.UnitTesting;
+﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NestoAPI.Infraestructure.PedidosCompra;
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosCompra;
 using System.Collections.Generic;
@@ -96,6 +97,55 @@ namespace NestoAPI.Tests.Models.PedidosCompra
             Assert.IsTrue(cabecera.LinPedidoCmps.All(l => l.DescuentoPP == 0.05M), "Producto y regalo llevan el PP del pedido");
             LinPedidoCmp producto = cabecera.LinPedidoCmps.Single(l => l.Cantidad == 5);
             Assert.AreEqual(26.12M, producto.BaseImponible, "50,00 − ROUND(50,00 × 0,4775 = 23,875 → 23,88): la base grabada ya lleva el PP restado");
+        }
+
+        // ===== NestoAPI#933: el total como la factura (IVA redondeado por tipo) =====
+
+        private static LineaPedidoCompraDTO Linea(decimal precio, decimal iva, decimal descuento = 0, int cantidad = 1)
+            => new LineaPedidoCompraDTO { TipoLinea = Constantes.TiposLineaCompra.CUENTA_CONTABLE, Producto = "62900000", Cantidad = cantidad, PrecioUnitario = precio, PorcentajeIva = iva, DescuentoLinea = descuento };
+
+        [TestMethod]
+        public void Total_VariosTiposDeIva_RedondeaElIvaPorTipoComoLaFactura()
+        {
+            // 21 %: 10,02 → 2,1042 → 2,10; 10 %: 5,04 → 0,504 → 0,50. Sumando el IVA sin redondear salía 17,67.
+            var pedido = new PedidoCompraDTO { Lineas = new List<LineaPedidoCompraDTO> { Linea(10.02M, 0.21M), Linea(5.04M, 0.10M) } };
+
+            Assert.AreEqual(17.66M, pedido.Total);
+            Assert.AreEqual(15.06M, pedido.BaseImponible);
+            Assert.AreEqual(2, pedido.ImportesPorTipoIva.Count);
+            ImportePorTipoIvaDTO del21 = pedido.ImportesPorTipoIva.First();
+            Assert.AreEqual(0.21M, del21.PorcentajeIva);
+            Assert.AreEqual(10.02M, del21.BaseImponible);
+            Assert.AreEqual(2.10M, del21.ImporteIva);
+            Assert.AreEqual(0.50M, pedido.ImportesPorTipoIva.Last().ImporteIva);
+        }
+
+        [TestMethod]
+        public void Total_UnSoloTipo_SumaLasBasesYRedondeaUnaVez()
+        {
+            // Tres líneas de 0,35 al 21 %: 0,0735 cada una; por línea redondeada serían 0,21, por tipo 1,05 × 0,21 = 0,2205 → 0,22.
+            var pedido = new PedidoCompraDTO { Lineas = new List<LineaPedidoCompraDTO> { Linea(0.35M, 0.21M), Linea(0.35M, 0.21M), Linea(0.35M, 0.21M) } };
+
+            Assert.AreEqual(1.27M, pedido.Total);
+            Assert.AreEqual(0.22M, pedido.ImportesPorTipoIva.Single().ImporteIva);
+        }
+
+        [TestMethod]
+        public void Total_ConDescuentos_UsaLaBaseConElDescuentoRestado()
+        {
+            // 3 × 33,33 = 99,99 con un 10 %: dto 10,00 (9,999 → 10,00), base 89,99; IVA 21 % = 18,8979 → 18,90; exento: 12,00.
+            var pedido = new PedidoCompraDTO { Lineas = new List<LineaPedidoCompraDTO> { Linea(33.33M, 0.21M, 0.10M, 3), Linea(12M, 0M) } };
+
+            Assert.AreEqual(101.99M, pedido.BaseImponible);
+            Assert.AreEqual(120.89M, pedido.Total);
+            Assert.AreEqual(0M, pedido.ImportesPorTipoIva.Single(t => t.PorcentajeIva == 0).ImporteIva);
+        }
+
+        [TestMethod]
+        public void Total_SinLineas_EsCero()
+        {
+            Assert.AreEqual(0M, new PedidoCompraDTO().Total);
+            Assert.AreEqual(0, new PedidoCompraDTO().ImportesPorTipoIva.Count);
         }
 
         private static PedidoCompraDTO CrearPedidoConLinea(string texto, int cantidad, int? cantidadRegalo)

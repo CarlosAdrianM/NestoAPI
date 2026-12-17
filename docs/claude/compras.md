@@ -887,3 +887,12 @@ oculta o deshabilita el botón «Crear albarán» si es false. Tests en `Albaran
 - Sin fecha de DHL y recogido en otro país (el de «Cust. Ref: {AWB}{país}{fecha}»), la llegada son 4 laborables
   (`LABORABLES_DESDE_EL_EXTRANJERO`), no 24 h. Origen `Calculada` (`OrigenEntregaCorreo`, prioridad 0): cualquier fecha de la agencia o del
   proveedor le gana, y el reenvío lo dice («calculada por Nesto»).
+
+## Factura de proveedor (épica Nesto#660, Carlos 17/12/26)
+
+### El total del pedido de compra, como la factura (NestoAPI#933)
+`PedidoCompraDTO.Total` ya no es la suma del total de cada línea: es `ReglaIvaPorTipoCompra` (pura): bases agrupadas por (% IVA, % recargo),
+IVA y recargo redondeados a 2 POR TIPO y suma de los tipos, que es como factura el procedimiento. Con un tipo da lo mismo que antes; con
+varios podía salir un céntimo distinto. Aditivo: `ImportesPorTipoIva` [{PorcentajeIva, PorcentajeRecargo, BaseImponible, ImporteIva,
+ImporteRecargo, Total}] en el GET. `PedidoBase.Total` pasa a `virtual` (el de venta no cambia). La lista (`GetPedidosCompra`) sigue sumando
+el Total de las líneas guardadas. Nesto calcula lo mismo en su `PedidoCompraDTO`. Tests: `PedidoCompraDTOTests` (región #933).
