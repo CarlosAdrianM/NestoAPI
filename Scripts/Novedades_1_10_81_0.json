@@ -1,0 +1,91 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-17",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Agencias: «Perdido por la agencia…»",
+      "Descripcion": "Cuando una agencia pierde un envío, se apunta en un solo paso y sale la reposición al cliente en una nota de entrega. La factura del cliente se queda como está: no hay que hacer abonos, facturas nuevas ni mover stock a mano. La reposición no se propone por la agencia que lo perdió. En la pestaña «Perdidos» se ve cómo va cada una. De momento no están «abonárselo al cliente» ni «la caja ha vuelto».",
+      "Perfiles": ["Almacén", "Administración"]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedir autorización también al modificar un pedido",
+      "Descripcion": "Si al cambiar o ampliar un pedido que ya existe no pasa la validación, ahora se puede pedir autorización, como en los pedidos nuevos. Quien autoriza ve qué cambia. Si alguien toca el pedido mientras tanto, se avisa y no se guarda encima.",
+      "Perfiles": ["Vendedores", "Tiendas"]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Extracto de Cliente: «Desliquidar» y ver también los liquidados",
+      "Descripcion": "Se puede deshacer una liquidación desde el Extracto de Cliente: primero enseña lo que va a pasar y después pide confirmación. Con «Ver también los liquidados» salen en gris los movimientos ya liquidados desde la fecha que elija. Lo pidió Laura.",
+      "Perfiles": ["Administración"],
+      "SugerenciaId": 1714
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Agencias, Retrasados: botón «Excel»",
+      "Descripcion": "Guarda en un Excel los envíos que se ven en la pestaña. Lo pidió Aida.",
+      "Perfiles": ["Almacén", "Administración"],
+      "SugerenciaId": 1713
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Direcciones de un piso: portal, bloque o escalera",
+      "Descripcion": "Al dar de alta o modificar un cliente que vive en un piso hay una casilla opcional para el portal, el bloque o la escalera. Lo pidió Reina.",
+      "Perfiles": ["Vendedores", "Tiendas", "Administración"],
+      "SugerenciaId": 1716
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pagar todo y servir lo que falta: «No se lo lleva hoy»",
+      "Descripcion": "En la ventana de lo que falta en la tienda se puede marcar lo que el cliente no se lleva hoy aunque esté en la tienda. Además, si un producto no tiene stock en Algete ya no se promete para la siguiente reposición: dice cuándo se espera su compra o que no hay fecha. Lo pidió Reina.",
+      "Perfiles": ["Tiendas"],
+      "SugerenciaId": 1711
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pedidos: aviso si la cuenta de un prepago está anulada",
+      "Descripcion": "No deja guardar un prepago nuevo con una cuenta anulada o que no existe, y dice cuál es.",
+      "Perfiles": ["Administración", "Tiendas"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Correo de rapports: la cobertura de cartera cuenta también los clientes de peluquería",
+      "Descripcion": "Ahora suma los clientes que cada vendedor lleva por grupo de producto, no solo los de su ficha.",
+      "Perfiles": ["Vendedores"]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Cajas: lo que sobra de un cobro va a la empresa de sus facturas",
+      "Descripcion": "Antes se quedaba a cuenta siempre en la misma empresa, aunque las facturas fueran de la otra. Lo avisó Aida.",
+      "Perfiles": ["Administración", "Tiendas"],
+      "SugerenciaId": 1710
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Ofertas 3+1 mezclando productos de la misma familia",
+      "Descripcion": "Los productos que ya cumplen la oferta por sí solos no cuentan al mirar cuál es el más barato de la mezcla, así que ya no se rechazan pedidos correctos. Lo avisó María José.",
+      "Perfiles": ["Vendedores", "Tiendas"],
+      "SugerenciaId": 1715
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Lista de pedidos: ya no sale una ficha vacía llena de avisos",
+      "Descripcion": "Si no hay ningún pedido elegido, la parte de la derecha se queda en blanco. Lo avisó María José.",
+      "Perfiles": ["Vendedores", "Tiendas"],
+      "SugerenciaId": 1717
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Cuadre de banco: reglas que no contabilizaban nada",
+      "Descripcion": "Ocho reglas, entre ellas la de pago a proveedor, se encendían pero no creaban el apunte si no había un movimiento de contabilidad elegido. Ya funcionan.",
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Pedidos de la tienda online: precio de los regalos y céntimos de redondeo",
+      "Descripcion": "Los regalos de Ganavisiones entran con el precio que vio el cliente en la tienda, y las diferencias de céntimos entre la tienda y la factura se regularizan solas al facturar.",
+      "Perfiles": ["Administración"]
+    }
+  ]
+}
