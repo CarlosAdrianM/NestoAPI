@@ -1402,6 +1402,8 @@ antes qué se va a deshacer, con rastro de quién lo hizo y los mismos permisos 
   una sola liquidación, esa; con varias, hay que elegir. De verdad deshace UNA. 404 si el movimiento no existe; 409
   `{Message, Codigo}` (`MOVIMIENTO_NO_LIQUIDADO`, `DESLIQUIDAR_HAY_QUE_ELEGIR`, `DESLIQUIDAR_NO_LIQUIDADO_CON`, `DESLIQUIDAR_NO_SE_PUEDE`,
   `DESLIQUIDAR_HA_CAMBIADO`); 500 si la postcondición no se cumple (deshecho entero).
+- **Liquidar** (`POST api/ExtractosCliente/Liquidar`) también lleva `[CerradoAClientesTienda]` desde el 17/12/26 (Carlos): antes solo
+  `[Authorize]` y un token de cliente de la tienda lo pasaba; los empleados, igual (TNV no lo llama).
 - Código: `Infraestructure/ExtractosCliente/` — `ReglaDesliquidar` (pura), `ServicioDesliquidarEfectos`, `RepositorioDesliquidarSql` y
   `ProcedimientoDesliquidar`, **el único call site de prdDesliquidar** (también lo usa la modificación del reembolso de un envío,
   `ProcedimientosExtractoCliente.DesliquidarAsync`, sin cambiar su comportamiento; test `SoloElNucleo_LanzaPrdDesliquidar`).

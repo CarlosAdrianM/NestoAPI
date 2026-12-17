@@ -51,7 +51,10 @@ namespace NestoAPI.Controllers
         // extracto. Validaciones del SP adelantadas en C# (varios raiserror van con severidad 1
         // = silenciosos desde EF); liquidación parcial nativa (el mayor absorbe, el menor a 0);
         // usuario de auditoría del JWT server-side.
+        // Carlos 17/12/26: cerrado a los clientes de la tienda (un token con claim «cliente» pasaba el [Authorize]), como Desliquidar. Los
+        // empleados, igual que antes.
         [Authorize]
+        [Infraestructure.Seguridad.CerradoAClientesTienda]
         [HttpPost]
         [Route("api/ExtractosCliente/Liquidar")]
         [ResponseType(typeof(Infraestructure.ExtractosCliente.ResultadoLiquidacionEfectos))]

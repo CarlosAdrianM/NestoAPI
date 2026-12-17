@@ -874,13 +874,19 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
-        public void Controlador_Liquidar_SigueSinFiltroDeClientes()
+        public void Controlador_Liquidar_CerradoAClientesDeLaTienda_EmpleadoComoSiempre()
         {
-            // Sugerencia 1714: los permisos de Liquidar no se tocan (un token de cliente de la tienda hoy pasaría el [Authorize]).
+            // Carlos 17/12/26: Liquidar también se cierra a los clientes de la tienda (antes, un token con claim «cliente» pasaba el
+            // [Authorize]); a los empleados no les cambia nada. El filtro va en la acción, no en el controlador (los GET siguen abiertos).
             MethodInfo accion = typeof(ExtractosClienteController).GetMethod(nameof(ExtractosClienteController.Liquidar));
 
-            Assert.IsFalse(accion.GetCustomAttributes(typeof(CerradoAClientesTiendaAttribute), true).Any());
+            Assert.IsTrue(accion.GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
+            Assert.IsTrue(accion.GetCustomAttributes(typeof(CerradoAClientesTiendaAttribute), true).Any());
             Assert.IsFalse(typeof(ExtractosClienteController).GetCustomAttributes(typeof(CerradoAClientesTiendaAttribute), true).Any());
+            HttpResponseMessage cliente = PasarPorElFiltro(accion, ClienteTienda());
+            Assert.IsNotNull(cliente);
+            Assert.AreEqual(HttpStatusCode.Forbidden, cliente.StatusCode);
+            Assert.IsNull(PasarPorElFiltro(accion, Empleado()), "Un empleado pasa como antes");
         }
 
         private static HttpResponseMessage PasarPorElFiltro(MethodInfo accion, IPrincipal usuario)
