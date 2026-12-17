@@ -1209,6 +1209,7 @@
     <Compile Include="Infrastructure\PedidosCompra\FacturaPedidoCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\GuardarPedidoCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturasAnterioresProveedorTests.cs" />
+    <Compile Include="Infrastructure\PedidosCompra\PedidoCompraNuevoTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\HistoricoCorreosComprasTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\FotosFechaEntregaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\AplazamientoPedidoConPickingTests.cs" />

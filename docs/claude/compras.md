@@ -998,3 +998,18 @@ el 1252): `RepositorioFacturasAnterioresProveedorSql.SQL_FACTURAS` (TOP N de Cab
 LinPedidoCmp por Empresa + NºProveedor + NºFactura solo de esas facturas; asiento de ExtractoProveedor por Empresa + Número + TipoApunte 1
 + NºDocumento) y `SQL_PEDIDOS` (CabPedidoCmp por Empresa + NºProveedor con sus líneas sin facturar). Si LinPedidoCmp no tiene índice por
 NºProveedor o NºFactura, la primera puede recorrer la tabla: mirar el plan antes de usarla en Nesto.
+
+### Pedido de compra nuevo, en blanco (Nesto#661)
+**`GET api/PedidosCompra/{empresa}/Nuevo?proveedor=1252&contacto=0`** (`PedidosCompraNuevoController`, `[Authorize]` +
+`[CerradoAClientesTienda]`; cualquier empleado, como el POST de siempre; `contacto` opcional = el principal): el pedido con Id 0 y sin líneas,
+con los datos que pone `prdCrearPedidoCmpAuto` (contrastado con su copia): forma y plazos de pago de **CondPagoProveedores** (fuera del EDMX,
+SQL parametrizado char(3)/char(10)/char(3)) en su fila de **importe mínimo 0**; IVA, periodo de facturación, días en servir, nombre y
+dirección de Proveedores; primer vencimiento de **`prdCalcularFechaPrimerVtoProveedor`** (parámetro de salida); y además, como el GET de un
+pedido, el pronto pago del plazo, ParametrosIva y el correo de recepción de pedidos. **No graba nada**: Nesto lo enseña en el detalle y lo
+guarda por el POST de siempre (`api/PedidosCompra`, `CrearPedido`) cuando tiene al menos una línea.
+- 400 sin proveedor; 404 PROVEEDOR_NO_EXISTE; 409 **PROVEEDOR_SIN_CONDICIONES_PAGO** (sin fila de importe mínimo 0: no se inventan plazos;
+  el detalle no deja elegirlos a mano, así que hay que ponérselos en la ficha) y PRIMER_VENCIMIENTO_NO_CALCULADO.
+- LA REGLA: `ReglaPedidoCompraNuevo` + `ServicioPedidoCompraNuevo` + `LectorPedidoCompraNuevoSql`. Tests: `PedidoCompraNuevoTests`.
+- **Sin probar contra la base real**: `SQL_CONDICIONES` (nombres de columna `[NºProveedor]`, `[ImporteMínimo]`, como en el procedimiento) y
+  la llamada `EXEC prdCalcularFechaPrimerVtoProveedor @p0…@p5 OUTPUT` (por posición: empresa, proveedor, contacto, fecha, plazos y la
+  fecha de salida, como en `prdCrearPedidoCmpAuto`).
