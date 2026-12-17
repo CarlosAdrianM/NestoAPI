@@ -14,6 +14,9 @@ using NestoAPI.Models.Cajas;
 
 namespace NestoAPI.Controllers
 {
+    // Carlos 17/12/26: solo con token (ver docs/claude/plataforma-avisos.md)
+    [Authorize]
+    [NestoAPI.Infraestructure.Seguridad.CerradoAClientesTienda]
     public class PlanCuentasController : ApiController
     {
         private NVEntities db = new NVEntities();

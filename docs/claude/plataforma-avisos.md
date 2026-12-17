@@ -385,8 +385,13 @@ Hecho: el NÚCLEO y el TRINQUETE; desde el 11/12/26, los cinco primeros caminos 
   postcondición dentro; procedimiento que hace ROLLBACK; ROLLBACK sin lanzar en el lote → `TransaccionPerdidaException`; detach; unida a una de
   fuera que confirma o se deshace; anidadas; ambiente con y sin Complete; síncrona).
 
-## La API de pedidos de compra pide identificarse (17/12/26)
+## Compras y contabilidad piden identificarse (17/12/26)
 
-`PedidosCompraController` lleva `[Authorize]` y `[CerradoAClientesTienda]` en la clase (decisión de Carlos). Comprobado antes en el código: en Nesto
-todas las llamadas configuran el token (`PedidoCompraService`, también desde `CreadorFacturasConciliacion`, y `CanalExternoFacturasAmazon`), y
-ningún otro cliente usa esas rutas. Test: `SeguridadEndpointsSinAuthorizeTests.PedidosCompra_TodoElControlador_…`.
+`[Authorize]` en la clase (decisión de Carlos): `PedidosCompra`, `Contabilidades`, `PreContabilidades`, `PlanCuentas`, `Proveedores`,
+`ExtractoProveedores` y `ParametrosIva`. Todos menos `ParametrosIva` llevan además `[CerradoAClientesTienda]`.
+
+Comprobado antes con los registros de IIS (columna `cs-username`, que trae el usuario del token) del 01/10 al 17/12/26: salvo pruebas nuestras, todas
+las lecturas y escrituras que funcionaron llegaban identificadas. Las usa Nesto, y `ParametrosIva` también NestoApp. Ese es el método para cerrar lo que queda: contar por ruta
+las llamadas con `cs-username` = «-», quitando las `OPTIONS` (el preflight de NestoApp nunca lleva token y no pasa por `[Authorize]`).
+
+Test: `SeguridadEndpointsSinAuthorizeTests.ComprasYContabilidad_TodoElControlador_PideToken`.

@@ -49,12 +49,19 @@ namespace NestoAPI.Tests.Infraestructure
             Assert.IsTrue(TieneAuthorize(typeof(AlbaranesVentaController), nameof(AlbaranesVentaController.GetAlbaran)));
         }
 
-        [TestMethod]
-        public void PedidosCompra_TodoElControlador_PideTokenYEstaCerradoALaTienda()
+        // ParametrosIva no se cierra a los clientes de la tienda (no lleva datos de nadie); lo demás, solo empleados.
+        [DataTestMethod]
+        [DataRow(typeof(PedidosCompraController), true)]
+        [DataRow(typeof(ContabilidadesController), true)]
+        [DataRow(typeof(PreContabilidadesController), true)]
+        [DataRow(typeof(PlanCuentasController), true)]
+        [DataRow(typeof(ProveedoresController), true)]
+        [DataRow(typeof(ExtractoProveedoresController), true)]
+        [DataRow(typeof(ParametrosIvaController), false)]
+        public void ComprasYContabilidad_TodoElControlador_PideToken(System.Type tipo, bool cerradoALaTienda)
         {
-            System.Type tipo = typeof(PedidosCompraController);
             Assert.IsTrue(tipo.GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
-            Assert.IsTrue(tipo.GetCustomAttributes(typeof(NestoAPI.Infraestructure.Seguridad.CerradoAClientesTiendaAttribute), true).Any());
+            Assert.AreEqual(cerradoALaTienda, tipo.GetCustomAttributes(typeof(NestoAPI.Infraestructure.Seguridad.CerradoAClientesTiendaAttribute), true).Any());
             foreach (MethodInfo m in tipo.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
             {
                 Assert.IsFalse(m.GetCustomAttributes(typeof(AllowAnonymousAttribute), true).Any(), m.Name);
