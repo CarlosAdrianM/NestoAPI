@@ -286,7 +286,7 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
                 pasada.Fin = ahora();
                 if (modoActual == ModoInvariantes.Avisos)
                 {
-                    Avisar(pasada);
+                    Avisar(pasada, new HashSet<string>(invariantes.Where(i => i.SinCorreo).Select(i => i.Clave)));
                 }
                 pasada.Texto = MedidorInvariantes.Texto(pasada);
                 registrar(new Exception(pasada.Texto));
@@ -314,7 +314,8 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
             }
         }
 
-        private void Avisar(PasadaInvariantesDTO pasada)
+        /// <param name="sinCorreo">Las claves que se miden pero no se avisan (<see cref="Invariante.SinCorreo"/>).</param>
+        private void Avisar(PasadaInvariantesDTO pasada, HashSet<string> sinCorreo)
         {
             List<string> para = destinatarios() ?? new List<string>();
             if (!para.Any())
@@ -323,7 +324,7 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
             }
             HashSet<string> avisados = yaAvisados() ?? new HashSet<string>();
             var nuevos = new List<(ResultadoInvarianteDTO Resultado, List<EjemploInvarianteDTO> Filas)>();
-            foreach (ResultadoInvarianteDTO r in pasada.Resultados.Where(r => r.Total > 0))
+            foreach (ResultadoInvarianteDTO r in pasada.Resultados.Where(r => r.Total > 0 && !sinCorreo.Contains(r.Clave)))
             {
                 List<EjemploInvarianteDTO> filas = r.Ejemplos.Where(e => !avisados.Contains(MedidorInvariantes.Huella(r.Clave, e.Referencia))).ToList();
                 r.Nuevos = filas.Count;

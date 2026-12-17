@@ -305,6 +305,35 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
             StringAssert.Contains(registradas.Single().Message, "Correo con lo nuevo a informatica@ejemplo.es.");
         }
 
+        /// <summary>Carlos 17/12/26: lo que se ha decidido dejar como está se mide, pero no va al correo.</summary>
+        [TestMethod]
+        public void Avisos_SinCorreo_SeMidePeroNoSeAvisa()
+        {
+            modo = ModoInvariantes.Avisos;
+            ejecutor.Respuestas["c"] = () => Filas(1, "9");
+            List<Invariante> reglas = Tres();
+            reglas[0].SinCorreo = true;
+
+            PasadaInvariantesDTO p = Vigilante().Ejecutar(reglas, true, null, null);
+
+            Assert.AreEqual(3, p.Resultados[0].Total);
+            StringAssert.Contains(registradas.Single().Message, "- a (Stock): 3 en");
+            Assert.IsFalse(enviados.Single().Body.Contains("Regla a"));
+            StringAssert.Contains(enviados.Single().Body, "Detalle 9");
+            CollectionAssert.AreEqual(new[] { "c|9" }, avisados.ToList());
+
+            ejecutor.Respuestas["c"] = () => new List<FilaInvariante>();
+            _ = Vigilante().Ejecutar(reglas, true, null, null);
+            Assert.AreEqual(1, enviados.Count, "Si solo hay filas de una regla sin correo, no se manda nada");
+        }
+
+        [TestMethod]
+        public void Catalogo_SoloLosPedidosSinLineasVanSinCorreo()
+        {
+            CollectionAssert.AreEqual(new[] { "pedido-sin-lineas" },
+                CatalogoInvariantes.Crear().Where(i => i.SinCorreo).Select(i => i.Clave).ToList());
+        }
+
         [TestMethod]
         public void Avisos_Idempotente_LaSegundaPasadaNoVuelveAEnviar()
         {

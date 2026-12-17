@@ -45,6 +45,10 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
         [JsonIgnore]
         public Func<DateTime, int, List<FilaInvariante>> Medir { get; set; }
         public string QueHacer { get; set; }
+        /// <summary>
+        /// Se mide y se ve en GET api/Diagnostico/Invariantes y en ELMAH, pero no va al correo de avisos: lo que ya se ha decidido dejar como está.
+        /// </summary>
+        public bool SinCorreo { get; set; }
     }
 
     /// <summary>
@@ -373,6 +377,8 @@ ORDER BY m.Fecha",
                     Nombre = "Pedidos sin ninguna línea ni prepago de hace más de 2 horas",
                     Area = AreasInvariante.PEDIDOS,
                     Desde = DESDE_VIGILANTE,
+                    // Carlos (14/12/26 y 17/12/26): las cabeceras vacías sin dinero a su nombre no se borran, así que no van al correo.
+                    SinCorreo = true,
                     Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
        RTRIM(c.Empresa) + '|' + CAST(c.[Número] AS varchar(20)) AS Referencia,
        'Pedido ' + CAST(c.[Número] AS varchar(20)) + ' (empresa ' + RTRIM(c.Empresa) + ') del cliente ' + RTRIM(ISNULL(c.[Nº Cliente], '')) +
