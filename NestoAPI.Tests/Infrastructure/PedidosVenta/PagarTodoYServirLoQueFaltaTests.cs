@@ -271,6 +271,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             A.CallTo(() => repo.LeerStocks(A<IEnumerable<string>>._, "ALC")).Returns(Stocks(("P1", 12, 41), ("P2", 5, 2)));
             A.CallTo(() => repo.LeerRutaFicha("1", "99001", "0")).Returns("16");
             A.CallTo(() => repo.LeerProximaLlegada("ALG", "ALC")).Returns(new DateTime(2026, 12, 14));
+            // Novedad 1711: lo que falta (29 de P1) está en Algete: la siguiente reposición, como siempre
+            A.CallTo(() => repo.LeerStocks(A<IEnumerable<string>>._, "ALG")).Returns(Stocks(("P1", 100, 10)));
         }
 
         private ServicioPagarTodoYServirLoQueFalta Servicio() => new ServicioPagarTodoYServirLoQueFalta(repo, () => modo);

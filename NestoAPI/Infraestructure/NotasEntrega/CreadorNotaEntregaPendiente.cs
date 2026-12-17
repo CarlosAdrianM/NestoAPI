@@ -218,7 +218,11 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
             else if (entregaTienda?.Entrega == EntregasLoQueFalta.RECOGE_EN_TIENDA)
             {
                 llegadaTienda = await LlegadaSinLanzar(pendientes[0].Almacén).ConfigureAwait(false);
-                nota.Comentarios = ComentarioNota(original.Comentarios, original.Número, albaran, AvisoRecogeEnTienda(pendientes[0].Almacén, llegadaTienda));
+                // Novedad 1711: lo que no estaba en Algete al pagarlo no llega en esa reposición: el comentario lo separa (la fecha de las
+                // líneas NO cambia, ver docs/claude/pedidos-venta.md). Elección anterior o todo con stock: el aviso de siempre.
+                string aviso = ReglaLoQueFaltaEnAlgete.AvisoNota(pendientes[0].Almacén, pendientes.Select(l => l.Producto), entregaTienda,
+                    llegadaTienda, AVISO_SIN_FECHA) ?? AvisoRecogeEnTienda(pendientes[0].Almacén, llegadaTienda);
+                nota.Comentarios = ComentarioNota(original.Comentarios, original.Número, albaran, aviso);
             }
             ClienteFinalLeasing leasing = await buscarLeasing(empresa, pedido, original.Nº_Cliente?.Trim(), original.Contacto?.Trim()).ConfigureAwait(false);
             if (leasing != null)

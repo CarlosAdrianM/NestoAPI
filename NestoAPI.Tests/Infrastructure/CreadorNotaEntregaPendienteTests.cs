@@ -455,6 +455,25 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
+        public async Task Crear_Tienda_RecogeEnTienda_LoQueNoEstabaEnAlgete_ElComentarioNoPrometeLaReposicion_YLaFechaNoCambia()
+        {
+            // Novedad 1711 (caso 933411): el producto estaba solo en un pedido de compra al pagarlo todo
+            LineaTienda();
+            ConEntregaTienda(new EntregaGuardadaRecogerTienda
+            {
+                Entrega = EntregasLoQueFalta.RECOGE_EN_TIENDA, Almacen = "ALC", AlgeteComprobado = true,
+                PendientesCompra = new List<PendienteCompraRecogerTienda> { new PendienteCompraRecogerTienda { Producto = "P1", LlegadaCompra = new DateTime(2026, 12, 24) } }
+            }, new DateTime(2026, 12, 14));
+
+            CabPedidoVta nota = await creador.Crear("1", 926346, ALBARAN, "u", ModoNotaEntregaAutomatica.Encendido);
+
+            Assert.AreEqual(new DateTime(2026, 12, 14), lineasAnadidas.Single().Fecha_Entrega, "La fecha de las líneas no se toca (decide Carlos)");
+            StringAssert.Contains(nota.Comentarios, "SE RECOGE EN LA TIENDA DE ALCOBENDAS: P1: NO HAY STOCK EN ALGETE, pendiente de compra (llegada a " +
+                "Algete hacia el 24/12/2026, aproximada); después irá a la tienda en una reposición.");
+            Assert.IsFalse(nota.Comentarios.Contains("llega en la reposición de Algete del 14/12/2026"));
+        }
+
+        [TestMethod]
         public async Task Crear_Tienda_RecogeEnTiendaSinCalendario_SinFechaYConElAviso()
         {
             LineaTienda();

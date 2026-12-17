@@ -1,4 +1,6 @@
 using NestoAPI.Infraestructure.NotasEntrega;
+using NestoAPI.Infraestructure.PedidosCompra;
+using NestoAPI.Infraestructure.PedidosCompra.PlazosEntrega;
 using NestoAPI.Infraestructure.Reposiciones;
 using NestoAPI.Infraestructure.ValidadoresServirJunto;
 using NestoAPI.Infrastructure;
@@ -63,6 +65,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public int Queda { get; set; }
         /// <summary>El Recoger que tenía la línea antes.</summary>
         public int RecogerAntes { get; set; }
+        /// <summary>
+        /// Novedad 1711, solo «RecogeEnTienda» y si queda algo: true si en Algete hay disponible para lo que queda del producto (llega en la
+        /// siguiente reposición), false si no; null si no aplica o no se pudo comprobar.
+        /// </summary>
+        public bool? EnAlgete { get; set; }
+        /// <summary>Novedad 1711: lo que queda no está en Algete: depende de una compra.</summary>
+        public bool PendienteDeCompra { get; set; }
+        /// <summary>Novedad 1711: la llegada prevista a Algete del pedido de compra (aproximada); null sin compra con fecha.</summary>
+        public DateTime? LlegadaCompraAlgete { get; set; }
     }
 
     /// <summary>Novedad 1564: respuesta del ensayo y de la escritura.</summary>
@@ -78,8 +89,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public string Tienda { get; set; }
         /// <summary>La ruta con la que saldrá la nota de entrega (solo por ruta: la de la ficha del cliente).</summary>
         public string RutaNota { get; set; }
-        /// <summary>Solo «RecogeEnTienda»: el día previsto de llegada de la próxima reposición de Algete a la tienda (null si no se sabe).</summary>
+        /// <summary>
+        /// Solo «RecogeEnTienda»: el día previsto en que llega a la tienda TODO lo que falta = la próxima reposición de Algete a la tienda.
+        /// Novedad 1711: null si no se sabe, si algo depende de una compra (no está en Algete) o si no se pudo comprobar el stock de Algete.
+        /// </summary>
         public DateTime? LlegadaEstimada { get; set; }
+        /// <summary>Novedad 1711, solo «RecogeEnTienda»: la próxima reposición de Algete a la tienda, la haya para todo o no (null si no se sabe).</summary>
+        public DateTime? ProximaReposicion { get; set; }
+        /// <summary>Novedad 1711: algo de lo que falta no está en Algete y depende de una compra.</summary>
+        public bool HayPendienteDeCompra { get; set; }
         public int UnidadesSeLleva { get; set; }
         public int UnidadesQuedan { get; set; }
         public List<LineaPagarTodoYServirLoQueFaltaDTO> Lineas { get; set; } = new List<LineaPagarTodoYServirLoQueFaltaDTO>();
@@ -134,6 +152,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public string Almacen { get; set; }
         public List<LineaPagarTodoYServirLoQueFaltaDTO> Lineas { get; set; } = new List<LineaPagarTodoYServirLoQueFaltaDTO>();
         public List<string> Avisos { get; set; } = new List<string>();
+        /// <summary>
+        /// Novedad 1711 (<see cref="ReglaLoQueFaltaEnAlgete"/>): null = no se ha mirado Algete (por ruta, o quien no lo clasifica: texto de
+        /// siempre), true = comprobado, false = no se pudo leer (no se promete fecha).
+        /// </summary>
+        public bool? AlgeteComprobado { get; set; }
         public int UnidadesSeLleva => Lineas.Sum(l => l.SeLleva);
         public int UnidadesQuedan => Lineas.Sum(l => l.Queda);
     }
@@ -147,6 +170,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public string Entrega { get; set; }
         public string Almacen { get; set; }
         public string RutaNota { get; set; }
+        /// <summary>Novedad 1711: null en las elecciones anteriores (la nota, como antes); true comprobado; false no se pudo comprobar.</summary>
+        public bool? AlgeteComprobado { get; set; }
+        /// <summary>Novedad 1711: lo que no estaba en Algete al pagarlo, con la llegada prevista de su compra.</summary>
+        public List<PendienteCompraRecogerTienda> PendientesCompra { get; set; } = new List<PendienteCompraRecogerTienda>();
     }
 
     /// <summary>
@@ -313,24 +340,28 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             string lineas = string.Join("\r\n", d.Lineas.Select(l => l.Queda == 0
                 ? $"  · {l.Producto}: se lleva las {l.Cantidad}."
                 : $"  · {l.Producto}: se lleva {l.SeLleva} de {l.Cantidad}; quedan {l.Queda}."));
+            // Novedad 1711: con «Recoge en tienda», la siguiente reposición solo para lo que hay en Algete (llegada = la próxima reposición)
             string loQueFalta = entrega == EntregasLoQueFalta.RUTA
                 ? $"Lo que falta se le enviará por ruta ({rutaNota}) desde Algete en cuanto haya stock de todo."
-                : $"Lo que falta lo recogerá en la tienda de {tienda}: le llegará en la siguiente reposición de Algete a {tienda}" +
-                  (llegada.HasValue ? $" (prevista el {llegada.Value.ToString("dd/MM/yyyy", CultureInfo.GetCultureInfo("es-ES"))})." : ".");
+                : ReglaLoQueFaltaEnAlgete.TextoRecogeEnTienda(d, llegada);
             if (ensayo)
             {
                 return $"Se facturará y se cobrará todo el pedido {pedido}, pero hoy se entregan {d.UnidadesSeLleva} unidades y quedan " +
                     $"{d.UnidadesQuedan} por servir:\r\n{lineas}\r\n{loQueFalta}\r\nAl crear el albarán se hará la nota de entrega con lo que " +
                     "falta. ¿Continuar?";
             }
-            return $"Hecho: en el pedido {pedido} quedan {d.UnidadesQuedan} unidades por servir. {loQueFalta} Ahora cree el albarán y la " +
+            string separador = loQueFalta.Contains("\r\n") ? "\r\n" : " ";
+            return $"Hecho: en el pedido {pedido} quedan {d.UnidadesQuedan} unidades por servir. {loQueFalta}{separador}Ahora cree el albarán y la " +
                 "factura como siempre: se cobra todo y se entrega lo que hay.";
         }
 
         /// <summary>La clave del rastro: «Empresa 1 · pedido 931000». Con ella lee la entrega <see cref="CreadorNotaEntregaPendiente"/>.</summary>
         public static string RastroAnterior(string empresa, int pedido) => $"Empresa {empresa?.Trim()} · pedido {pedido}";
 
-        /// <summary>El JSON del rastro: la entrega (para la nota) y las unidades (para medir).</summary>
+        /// <summary>
+        /// El JSON del rastro: la entrega (para la nota) y las unidades (para medir). Novedad 1711: si se miró Algete, AlgeteComprobado y lo
+        /// pendiente de compra (lo lee la nota); <paramref name="llegada"/> es la LlegadaEstimada (null si algo depende de una compra).
+        /// </summary>
         public static string RastroNuevo(DecisionRecogerTienda d, string entrega, string rutaNota, DateTime? llegada)
         {
             return JsonConvert.SerializeObject(new
@@ -339,6 +370,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 Almacen = d.Almacen,
                 RutaNota = rutaNota,
                 LlegadaEstimada = llegada?.ToString("yyyy-MM-dd"),
+                d.AlgeteComprobado,
+                PendientesCompra = d.AlgeteComprobado == true ? ReglaLoQueFaltaEnAlgete.PendientesCompra(d) : null,
                 UnidadesSeLleva = d.UnidadesSeLleva,
                 UnidadesQuedan = d.UnidadesQuedan,
                 Lineas = d.Lineas.Select(l => new { l.NumeroOrden, l.Producto, l.Cantidad, l.SeLleva, l.Queda, l.RecogerAntes })
@@ -410,6 +443,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         /// <summary>El día de llegada de la próxima reposición de <paramref name="origen"/> a <paramref name="destino"/>; null si no se sabe.</summary>
         Task<DateTime?> LeerProximaLlegada(string origen, string destino);
+
+        /// <summary>
+        /// Novedad 1711: las líneas de compra en el aire de Algete (empresas 1 + 3) de cada producto, por <see cref="ReglaRecogerTienda.Clave"/>:
+        /// la misma lectura que «Próxima entrada» (<see cref="RepositorioProximaEntradaSql.EnElAire"/>). Puede lanzar: el servicio lo recoge.
+        /// </summary>
+        Task<Dictionary<string, List<LineaCompraEnElAire>>> LeerComprasAlgete(IEnumerable<string> productos);
 
         /// <summary>
         /// En UNA transacción: Recoger de cada línea (solo si sigue viva y con la cantidad leída; si no, <see cref="PedidoRecogerTiendaCambiadoException"/>
@@ -503,6 +542,25 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             return await LectorProximaReposicionTienda.Leer(origen, destino).ConfigureAwait(false);
         }
 
+        public Task<Dictionary<string, List<LineaCompraEnElAire>>> LeerComprasAlgete(IEnumerable<string> productos)
+        {
+            var resultado = new Dictionary<string, List<LineaCompraEnElAire>>();
+            List<string> lista = (productos ?? Enumerable.Empty<string>()).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!lista.Any())
+            {
+                return Task.FromResult(resultado);
+            }
+            // Solo los productos que no están en Algete (casi siempre uno o dos): una consulta corta por producto, la de «Próxima entrada»
+            RepositorioProximaEntradaSql compras = RepositorioProximaEntradaSql.DesdeConfiguracion();
+            foreach (string producto in lista)
+            {
+                resultado[ReglaRecogerTienda.Clave(producto)] = compras.EnElAire(Constantes.Empresas.EMPRESA_POR_DEFECTO, producto, Constantes.Almacenes.ALGETE)
+                    ?? new List<LineaCompraEnElAire>();
+            }
+            return Task.FromResult(resultado);
+        }
+
         public async Task Guardar(string empresa, int pedido, IEnumerable<LineaPagarTodoYServirLoQueFaltaDTO> lineas, string usuario,
             string rastroAnterior, string rastroNuevo)
         {
@@ -578,6 +636,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         private readonly IRepositorioRecogerTienda repositorio;
         private readonly Func<ModoNotaEntregaAutomatica> modoNota;
 
+        /// <summary>Novedad 1711: hoy (para las fechas de compra). Sustituible en tests.</summary>
+        internal Func<DateTime> Hoy { get; set; } = () => DateTime.Today;
+
+        /// <summary>Novedad 1711: los pedidos de compra confirmados a mano (<see cref="ConfirmacionesPedidoCompra.Actuales"/>). Sustituible en tests.</summary>
+        internal Func<IReadOnlyDictionary<string, DateTime>> Confirmaciones { get; set; } = ConfirmacionesPedidoCompra.Actuales;
+
+        /// <summary>Novedad 1711: a ELMAH lo que no se pudo leer (no bloquea). Sustituible en tests.</summary>
+        internal Action<Exception> Registrar { get; set; } = ElmahHelper.Log;
+
         public ServicioPagarTodoYServirLoQueFalta(IRepositorioRecogerTienda repositorio, Func<ModoNotaEntregaAutomatica> modoNota = null)
         {
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
@@ -641,7 +708,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 {
                     decision.Avisos.Add("No se sabe cuándo es la próxima reposición de Algete a la tienda: la nota de entrega nacerá sin fecha.");
                 }
+                await ClasificarEnAlgete(pedido, decision).ConfigureAwait(false);
             }
+            DateTime? llegadaEstimada = entrega == EntregasLoQueFalta.RECOGE_EN_TIENDA ? ReglaLoQueFaltaEnAlgete.LlegadaEstimada(decision, llegada) : null;
 
             var resultado = new ResultadoPagarTodoYServirLoQueFaltaDTO
             {
@@ -652,7 +721,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 Almacen = decision.Almacen,
                 Tienda = TextosServirJuntoTienda.Sede(decision.Almacen),
                 RutaNota = rutaNota,
-                LlegadaEstimada = llegada,
+                LlegadaEstimada = llegadaEstimada,
+                ProximaReposicion = llegada,
+                HayPendienteDeCompra = decision.Lineas.Any(l => l.Queda > 0 && l.PendienteDeCompra),
                 UnidadesSeLleva = decision.UnidadesSeLleva,
                 UnidadesQuedan = decision.UnidadesQuedan,
                 Lineas = decision.Lineas,
@@ -667,13 +738,51 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             try
             {
                 await repositorio.Guardar(emp, pedido, decision.Lineas, usuarioAuditoria,
-                    ReglaRecogerTienda.RastroAnterior(emp, pedido), ReglaRecogerTienda.RastroNuevo(decision, entrega, rutaNota, llegada)).ConfigureAwait(false);
+                    ReglaRecogerTienda.RastroAnterior(emp, pedido), ReglaRecogerTienda.RastroNuevo(decision, entrega, rutaNota, llegadaEstimada)).ConfigureAwait(false);
             }
             catch (PedidoRecogerTiendaCambiadoException ex)
             {
                 return ResultadoServicioRecogerTienda.Error(409, ex.Message, CODIGO_PEDIDO_CAMBIADO);
             }
             return new ResultadoServicioRecogerTienda { Datos = resultado };
+        }
+
+        /// <summary>
+        /// Novedad 1711: ¿hay en Algete lo que queda? Dos lecturas cortas (el stock de ALG con la misma lectura que el de la tienda y, solo
+        /// para lo que no está, sus compras). Si falla una, a ELMAH, un aviso y sin fecha: nunca bloquea.
+        /// </summary>
+        private async Task ClasificarEnAlgete(int pedido, DecisionRecogerTienda decision)
+        {
+            List<string> quedan = decision.Lineas.Where(l => l.Queda > 0).Select(l => l.Producto?.Trim()).Where(p => !string.IsNullOrEmpty(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            Dictionary<string, StockTiendaProducto> stocksAlgete = null;
+            try
+            {
+                stocksAlgete = await repositorio.LeerStocks(quedan, Constantes.Almacenes.ALGETE).ConfigureAwait(false)
+                    ?? new Dictionary<string, StockTiendaProducto>();
+            }
+            catch (Exception ex)
+            {
+                Registrar(new Exception($"[Pagar todo y servir lo que falta] No se ha podido leer el stock de Algete del pedido {pedido}: {ex.Message}. " +
+                    "Se sigue sin prometer fecha.", ex));
+                decision.Avisos.Add(ReglaLoQueFaltaEnAlgete.AVISO_SIN_STOCK_ALGETE);
+            }
+            Dictionary<string, List<LineaCompraEnElAire>> compras = null;
+            List<string> sinStock = ReglaLoQueFaltaEnAlgete.ProductosSinStockEnAlgete(decision.Lineas, stocksAlgete);
+            if (sinStock.Any())
+            {
+                try
+                {
+                    compras = await repositorio.LeerComprasAlgete(sinStock).ConfigureAwait(false) ?? new Dictionary<string, List<LineaCompraEnElAire>>();
+                }
+                catch (Exception ex)
+                {
+                    Registrar(new Exception($"[Pagar todo y servir lo que falta] No se han podido leer las compras de Algete del pedido {pedido}: " +
+                        $"{ex.Message}. Lo que no hay en Algete sale sin fecha.", ex));
+                    decision.Avisos.Add(ReglaLoQueFaltaEnAlgete.AVISO_SIN_COMPRAS);
+                }
+            }
+            ReglaLoQueFaltaEnAlgete.Clasificar(decision, stocksAlgete, compras, Hoy(), Confirmaciones);
         }
     }
 

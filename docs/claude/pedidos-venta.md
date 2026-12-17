@@ -976,6 +976,52 @@ sirve después. Hasta hoy se escribía a mano la columna «recoger» en Nesto vi
 - Tests: `PagarTodoYServirLoQueFaltaTests` (regla, servicio y controlador), `CreadorNotaEntregaPendienteTests` (las dos entregas, sin
   elección, Algete y lectura que falla); en Nesto, `DetallePedidoViewModelPagarTodoTests`.
 
+### Lo que no hay en Algete no llega en la siguiente reposición (novedad 1711, 17/12/26)
+
+Caso: pedido 933411 de Reina, «Recoge en tienda». El mensaje decía «le llegará en la siguiente reposición de Algete a Reina (prevista el
+18/12/2026)» para todo, pero el 43951 no tenía stock en ningún almacén (solo pedidos de compra para el 24/12 y el 27/12). Carlos: «hay que
+cambiar el mensaje, no puede dar esa fecha».
+- **LA REGLA** (`ReglaLoQueFaltaEnAlgete`, `Infraestructure/PedidosVenta/LoQueFaltaEnAlgete.cs`, pura), por producto que queda (todas sus
+  líneas): con disponible en Algete (el criterio de `ColorStock`: stock de ALG, empresas 1 + 3, − lo pendiente de entregar en ALG ≥ lo que
+  queda) → la siguiente reposición, como antes; sin él → pendiente de compra con la llegada a Algete de sus compras (las mismas líneas que
+  «Próxima entrada», `RepositorioProximaEntradaSql.EnElAire`, con `ReglaPedidoCompraViejo`: las de más de 6 meses no dan fecha; de hoy en
+  adelante; la primera fecha en la que lo que llega cubre lo que falta, contando lo que ya esperan otros pedidos de Algete) o «sin fecha
+  prevista». La fecha de compra se dice aproximada y que después tiene que ir a la tienda.
+- **Mensaje** (ensayo y de verdad), separando las dos cosas con sus referencias, p. ej.: «Lo que falta lo recogerá en la tienda de Reina:
+  · 43748 y 40400: le llegarán en la siguiente reposición de Algete a Reina (prevista el 18/12/2026). · 43951: sin stock en Algete,
+  pendiente de compra; llegada a Algete prevista hacia el 24/12/2026 (fecha aproximada) y, después, a Reina en la siguiente reposición.»
+  (una línea por viñeta). Si todo está en Algete, el texto es EXACTAMENTE el de antes. «Ruta» no cambia.
+- **Lecturas**: el stock de ALG con la MISMA lectura que el de la tienda (`LeerStocks(…, "ALG")`) y, solo para los productos sin stock en
+  Algete, sus compras (`IRepositorioRecogerTienda.LeerComprasAlgete`, una consulta corta por producto). Si falla el stock: no se promete
+  fecha («le llegará en una reposición de Algete a Reina, sin fecha prevista (no se ha podido comprobar el stock de Algete)»), aviso
+  `AVISO_SIN_STOCK_ALGETE` y ELMAH; si fallan las compras: lo de compra «sin fecha prevista», aviso `AVISO_SIN_COMPRAS` y ELMAH. Nunca bloquea.
+- **DTO (aditivo)**: por línea `EnAlgete` (null si se lo lleva o no se pudo mirar), `PendienteDeCompra`, `LlegadaCompraAlgete`; en la
+  respuesta `ProximaReposicion` (la siguiente reposición ALG → tienda, siempre) y `HayPendienteDeCompra`. **`LlegadaEstimada`** pasa a ser
+  «cuándo está TODO en la tienda»: la siguiente reposición solo si todo está en Algete comprobado; null si algo depende de una compra o no se
+  pudo comprobar (no se calcula la reposición posterior a la compra: sería otra fecha encadenada sobre una aproximada). Nesto solo la
+  deserializa (no la enseña): enseña el `Mensaje` y los `Avisos`.
+- **Rastro**: el JSON de Modificaciones lleva además `AlgeteComprobado` y `PendientesCompra` [{Producto, LlegadaCompra}]; su
+  `LlegadaEstimada` es la nueva (null si algo depende de una compra).
+- **La nota** (`CreadorNotaEntregaPendiente`, «Recoge en tienda»): el comentario lo hace `ReglaLoQueFaltaEnAlgete.AvisoNota` con lo guardado
+  en el rastro (lo que el usuario vio y confirmó): «SE RECOGE EN LA TIENDA DE REINA: 43748 y 40400 llegan en la reposición de Algete del
+  18/12/2026 (prevista). 43951: NO HAY STOCK EN ALGETE, pendiente de compra (llegada a Algete hacia el 24/12/2026, aproximada); después irá a
+  la tienda en una reposición.»; sin comprobar, «llega en una reposición de Algete (no se pudo comprobar el stock de Algete: sin fecha
+  prevista).». Elección anterior a esto (sin `AlgeteComprobado`) o todo con stock: el comentario de siempre.
+- **La `Fecha_Entrega` de las líneas de la nota NO cambia** (sigue la siguiente reposición, o 2099 sin calendario). Qué pasaría si se
+  cambiase a 2099 o a la fecha de la compra para lo que no está en Algete, para que decida Carlos:
+  - 2099 (sin fecha): al hacer el albarán desde el detalle, Nesto preguntaría la fecha de esa nota (`GestorFechaEntregaNotas.NotasSinFecha`
+    busca las líneas a 2099) y alguien tendría que acordarse de ponerla cuando llegue la compra; el pedido perfecto la trata como «no
+    evaluado». `prdRellenarReposicionStock2` no está en el repositorio: la documentación dice que suma como pendientes del destino las líneas
+    −1/1 de la tienda sin hablar de la fecha, pero no está comprobado; si filtrase por fecha, el producto no se pediría a Algete cuando llegue
+    la compra, que es justo lo que no puede pasar.
+  - La fecha de la compra (24/12): es aproximada y, sin la reposición posterior, la nota «vencería» antes de llegar a la tienda; con la
+    reposición encadenada, otra fecha más sobre una estimación.
+  - Recomendación: dejarla como está (decidido el 17/12: no se toca) y, si hiciera falta, una segunda fase que, al recibir la compra en ALG,
+    recoloque la fecha de esas líneas con la siguiente reposición (`LectorProximaReposicionTienda`), solo después de comprobar el SP en la BD.
+- Tests: `LoQueFaltaEnAlgeteTests` (caso real con dos en Algete y uno con compra el 24/12, sin compras, compra de más de 6 meses, todo con
+  stock con el texto idéntico al de antes —ensayo y de verdad—, nada con stock, lecturas que fallan, la regla de la fecha de compra y el
+  aviso de la nota) y `CreadorNotaEntregaPendienteTests` (comentario sin prometer la reposición y fecha de la línea sin cambiar).
+
 ## Pedidos pendientes de recoger en una tienda (sugerencia 1627 de Paloma, 10/12/26): análisis y opción (B) construida
 
 Paloma (Alcobendas) quiere ver los pedidos con almacén ALC pendientes de que vengan a recogerlos, también las notas de entrega. Carlos
