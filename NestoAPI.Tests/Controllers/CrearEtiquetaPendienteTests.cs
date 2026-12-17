@@ -350,6 +350,43 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(System.Net.HttpStatusCode.Conflict, (System.Net.HttpStatusCode)resultado.GetType().GetProperty("StatusCode").GetValue(resultado));
         }
 
+        // 17/12/26: el reenvío de un original INCIDENTADO dice la salida de verdad (dar por cerrado el original), con su número.
+        [TestMethod]
+        public async Task DeleteEnviosAgencia_ReenvioConElOriginalIncidentado_DiceQueSeDePorCerradoElOriginal()
+        {
+            var envio = new EnviosAgencia { Numero = 251026, Estado = -1, Empresa = "1  " };
+            A.CallTo(() => fakeEnvios.FindAsync(251026)).Returns(Task.FromResult(envio));
+            var sut = new ControllerSinHistoria(db)
+            {
+                Papel = EnviosAgenciasController.PAPEL_REENVIO_NUEVO,
+                Original = new EnviosAgencia { Numero = 250953, Pedido = 900001, Agencia = 1, Estado = Constantes.Agencias.ESTADO_INCIDENTADO },
+                ResolverReenvioSobrante = (o, u, m) => throw new System.InvalidOperationException("no debe llamarse")
+            };
+
+            var resultado = await sut.DeleteEnviosAgencia(251026);
+
+            Assert.AreEqual(System.Net.HttpStatusCode.Conflict, (System.Net.HttpStatusCode)resultado.GetType().GetProperty("StatusCode").GetValue(resultado));
+            object contenido = resultado.GetType().GetProperty("Content").GetValue(resultado);
+            string cuerpo = (string)contenido.GetType().GetProperty("Message").GetValue(contenido);
+            StringAssert.Contains(cuerpo, "dé por cerrado el envío 250953");
+            StringAssert.Contains(cuerpo, "pedido 900001");
+            Assert.IsFalse(cuerpo.Contains("Informática"));
+            // Sin la clave de la FK: Nesto la cambiaría por su texto fijo y se perdería el número
+            Assert.IsFalse(cuerpo.Contains("FK_EnviosAgenciaReenvios"));
+            A.CallTo(() => fakeEnvios.Remove(A<EnviosAgencia>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void MensajeBorrarReenvioNuevo_OriginalDevueltoOEnRepartoPropio_ElDeSiempre()
+        {
+            Assert.AreEqual(EnviosAgenciasController.MENSAJE_BORRAR_REENVIO_NUEVO, EnviosAgenciasController.MensajeBorrarReenvioNuevo(null));
+            Assert.AreEqual(EnviosAgenciasController.MENSAJE_BORRAR_REENVIO_NUEVO, EnviosAgenciasController.MensajeBorrarReenvioNuevo(
+                new EnviosAgencia { Numero = 2, Agencia = 1, Estado = Constantes.Agencias.ESTADO_DEVUELTO }));
+            // En el reparto propio el cierre a mano NO anula el reenvío (los bultos han vuelto): no se ofrece ese camino
+            Assert.AreEqual(EnviosAgenciasController.MENSAJE_BORRAR_REENVIO_NUEVO, EnviosAgenciasController.MensajeBorrarReenvioNuevo(
+                new EnviosAgencia { Numero = 2, Agencia = Constantes.Agencias.AGENCIA_REPARTO_PROPIO, Estado = Constantes.Agencias.ESTADO_INCIDENTADO }));
+        }
+
         // Incidencia 1191: un envío de EnviosAgenciaReenvios no se puede borrar (FK); 409 con un mensaje claro en vez del genérico de EF.
         [TestMethod]
         public async Task DeleteEnviosAgencia_EnvioNuevoDeUnReenvio_409ConLaClaveQueReconoceNesto()

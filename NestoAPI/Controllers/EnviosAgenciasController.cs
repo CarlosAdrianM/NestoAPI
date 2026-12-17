@@ -4541,18 +4541,19 @@ namespace NestoAPI.Controllers
 
             // Incidencia 1191: la BD lo impide con FK_EnviosAgenciaReenvios y al usuario le llegaba el genérico de EF en inglés.
             string papel = await LeerPapelEnReenvio(id);
+            EnviosAgencia originalDelReenvio = null;
             if (papel == PAPEL_REENVIO_NUEVO)
             {
                 // Novedad 1366 (envíos 250953 y 251026): el reenvío que sobra porque el original ya está entregado o cerrado a mano se
                 // anula con la misma anulación que el seguimiento (borra el envío y su historia y deja la decisión en EntregadoPorLaAgencia).
-                EnviosAgencia original = await LeerOrigenDelReenvio(id);
-                if (original != null && ReenvioEntregadoPorLaAgencia.EstaTerminado(original.Estado)
-                    && await AnularReenvioSobrante(original, UsuarioAuditoriaHelper.Resolver(User, "NestoAPI")) == ResultadoReenvioEntregado.ReenvioAnulado)
+                originalDelReenvio = await LeerOrigenDelReenvio(id);
+                if (originalDelReenvio != null && ReenvioEntregadoPorLaAgencia.EstaTerminado(originalDelReenvio.Estado)
+                    && await AnularReenvioSobrante(originalDelReenvio, UsuarioAuditoriaHelper.Resolver(User, "NestoAPI")) == ResultadoReenvioEntregado.ReenvioAnulado)
                 {
                     return Ok(enviosAgencia);
                 }
             }
-            string mensajeReenvio = MensajeBorradoConReenvio(papel);
+            string mensajeReenvio = MensajeBorradoConReenvio(papel, originalDelReenvio);
             if (mensajeReenvio != null)
             {
                 return Content(HttpStatusCode.Conflict, new { Message = mensajeReenvio });
@@ -4739,17 +4740,37 @@ namespace NestoAPI.Controllers
         internal const string MENSAJE_BORRAR_REENVIO_ORIGEN = "Este envío no se puede borrar porque es un envío devuelto sobre el que ya se ha decidido qué hacer. " +
             "Avise a Informática.";
 
-        internal static string MensajeBorradoConReenvio(string papel)
+        internal static string MensajeBorradoConReenvio(string papel, EnviosAgencia origen = null)
         {
             switch (papel)
             {
                 case PAPEL_REENVIO_NUEVO:
-                    return MENSAJE_BORRAR_REENVIO_NUEVO;
+                    return MensajeBorrarReenvioNuevo(origen);
                 case PAPEL_REENVIO_ORIGEN:
                     return MENSAJE_BORRAR_REENVIO_ORIGEN;
                 default:
                     return null;
             }
+        }
+
+        /// <summary>
+        /// 17/12/26: el reenvío pendiente no se borra, pero tiene una salida que no pasa por Informática: «Dar por cerrado» el envío
+        /// original en Incidentados lo anula solo (DarPorCerrado → <see cref="ReenvioEntregadoPorLaAgencia"/>, novedad 1366). Solo se
+        /// ofrece cuando ese camino existe: el original sigue incidentado (DarPorCerrado no admite otro estado) y no es del reparto propio
+        /// (allí el cierre a mano no anula el reenvío porque los bultos han vuelto). Este texto NO lleva la clave de la FK: con ella, Nesto
+        /// lo cambiaría por su texto fijo y se perdería el número del original. En los demás casos, el de siempre.
+        /// </summary>
+        internal static string MensajeBorrarReenvioNuevo(EnviosAgencia origen)
+        {
+            if (origen == null || origen.Estado != Constantes.Agencias.ESTADO_INCIDENTADO
+                || Infraestructure.Agencias.RepartoPropio.CandadoFurgonetaEnvio.Aplica(origen))
+            {
+                return MENSAJE_BORRAR_REENVIO_NUEVO;
+            }
+            string pedido = origen.Pedido.HasValue ? $" (pedido {origen.Pedido})" : string.Empty;
+            return $"Este envío no se puede borrar porque nació de la decisión de volver a enviar el envío {origen.Numero}{pedido}. " +
+                $"Si ya no se va a reenviar, dé por cerrado el envío {origen.Numero} en «Incidentados» («Dar por cerrado», con el motivo): " +
+                "al cerrarlo, este envío pendiente se anula solo.";
         }
 
         /// <summary>

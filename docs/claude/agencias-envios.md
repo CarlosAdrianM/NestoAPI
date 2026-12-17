@@ -286,3 +286,11 @@ columnas ni endpoints apagados).
 - «Abonar» y «Ha vuelto» siguen bloqueados con 409, y la preparación y cada fila ya lo dicen de antemano para que la pantalla no deje
   elegirlos: `PuedeAbonar`/`MotivoNoPuedeAbonar` y `PuedeHaVuelto`/`MotivoNoPuedeHaVuelto` (siempre false, aditivos).
 - Tests: `EnviosPerdidosTests` y `CaminosTodoONadaLocalDbTests.EnvioPerdido_*` (LocalDB: fallo del rastro o del asiento no deja nada).
+
+## Borrar el reenvío pendiente de un original incidentado: «Dar por cerrado» el original (17/12/26)
+
+`DELETE api/EnviosAgencias/{id}` de un envío que es `EnvioNuevo` de un reenvío (#699) sigue en 409, pero si el original sigue
+INCIDENTADO y no es del reparto propio, el mensaje ya no dice «avise a Informática»: dice que se dé por cerrado ese envío (con su número
+y pedido) en Incidentados, porque `DarPorCerrado` anula solo el reenvío pendiente (novedad 1366). Ese texto NO lleva la clave
+`FK_EnviosAgenciaReenvios` (Nesto la cambiaría por su texto fijo y se perdería el número). Devuelto, reparto propio o sin original: el
+mensaje de siempre. `EnviosAgenciasController.MensajeBorrarReenvioNuevo`; tests en `CrearEtiquetaPendienteTests`.
