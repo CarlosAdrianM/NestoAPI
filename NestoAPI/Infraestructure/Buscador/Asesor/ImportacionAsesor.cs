@@ -182,6 +182,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     {
                         errores.Add($"Texto «{t.Key}»: no es una expresión regular válida.");
                     }
+                    else if (t.Key.Trim().ToUpperInvariant() == TextosAsesor.NOTA_SIN && !t.Value.Contains(TextosAsesor.MARCADOR_NOTA_SIN))
+                    {
+                        errores.Add($"Texto «{t.Key}»: le falta «{TextosAsesor.MARCADOR_NOTA_SIN}», donde van los ingredientes.");
+                    }
+                    else if (t.Key.Trim().ToUpperInvariant() == TextosAsesor.FAMILIAS_INGREDIENTES && !SonFamiliasValidas(t.Value, out string motivo))
+                    {
+                        errores.Add($"Texto «{t.Key}»: {motivo}");
+                    }
                 }
             }
             if (errores.Count > MAXIMO_ERRORES)
@@ -191,6 +199,21 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 errores.Add($"Y {resto} errores más.");
             }
             return errores;
+        }
+
+        private static bool SonFamiliasValidas(string json, out string motivo)
+        {
+            try
+            {
+                ReglaFiltrosAsesor.Familias(json);
+                motivo = null;
+                return true;
+            }
+            catch (ArgumentException ex)
+            {
+                motivo = ex.Message;
+                return false;
+            }
         }
 
         private static bool EsExpresionValida(string patron)

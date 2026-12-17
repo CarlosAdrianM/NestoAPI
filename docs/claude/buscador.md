@@ -55,8 +55,8 @@ Embeddings: `text-embedding-3-large`. Clave: `OpenAIKey` de appSettings.
 
 1. Lanzar `Scripts/BuscadorAsesor.sql` como sa.
 2. Publicar la API.
-3. `POST …/Importar` con `Ensayo: true` y luego `false` (los nueve textos, criterios y fichas; por partes si hace falta). Sin uno de los
-   nueve textos, 503 `BUSCADOR_ASESOR_SIN_DATOS`.
+3. `POST …/Importar` con `Ensayo: true` y luego `false` (los once textos desde el corte 4, criterios y fichas, de `importar_v4`; por
+   partes si hace falta). Sin uno de los once textos, 503 `BUSCADOR_ASESOR_SIN_DATOS`.
 4. `POST …/Vectores/Recalcular` con `Ensayo: true` (cuántos) y luego `false`; esperar a que `GET …/Estado` diga 0 pendientes.
 5. Probar con Dirección/Informática (sin fila del interruptor) y revisar `GET …/Mensajes`.
 6. Abrir a empleados con `Buscador.Asesor` = `Empleados` cuando se decida.
@@ -121,3 +121,24 @@ Números aprobados por Carlos. Regla pura `ReglaLimitesClientesAsesor` (`Limites
 
 Sin hacer: no hay una lista de «mis conversaciones» para el cliente (lo que se enseña); cuando la haya, con el mismo plazo de
 `DiasRetomar`.
+
+## Asesor, corte 4: «sin X» y «ya tengo el aparato» por programa (versión 4 del prototipo, 17/12/26)
+
+Regla pura `ReglaFiltrosAsesor` (`FiltrosAsesor.cs`), solo en el camino de recomendar. Paridad: `ParidadBuscadorAsesorTests` contra
+`paridad_v4` (22 casos, 14 con productos quitados, y por separado lleva/confirma, familias y frases quitadas); textos de `importar_v4`.
+
+- **ENTENDER** (texto importado) devuelve además `sin` (ingredientes que no quiere), `busca` (`producto` / `aparato` / null) y
+  `con_aparato`. `TOKENS_ENTENDER` pasa a 400.
+- **Antes de buscar:** fuera los productos cuya ficha (nombre, texto y activos del resumen) dice que llevan lo de `sin` o algo de su
+  familia, sin contar lo que va detrás de «sin», «libre de», «no contiene/lleva/incluye» o «exento de»; si `busca` = `producto`, los de
+  grupo APA; y con `con_aparato`, el uso pasa a cabina (sale así en el ENTENDIDO de ELEGIR). El BM25 se calcula SOLO con los que quedan,
+  como el prototipo, pero sobre el índice ya hecho (`LexicoAsesor.Puntuar(consulta, dentro)`): los filtros cuestan ~7 ms por pregunta y
+  la búsqueda tarda lo mismo con ellos que sin ellos (medido en la paridad).
+- **ELEGIR** lleva al final la nota `NOTA_SIN` (texto importado, `{0}` = los ingredientes) si hay `sin`.
+- **Después de elegir** (tras `Final`): si la ficha de una opción no dice expresamente que no lo lleva, se quita el trozo del porqué que lo
+  afirma y se añade «(Su ficha no confirma que no lleve X: mire la composición en el envase.)»; con `cuidado`, se quita lo que el porqué
+  diga de enfermedades (`ReglaFiltrosAsesor.SALUD`, en código como la de las promesas).
+- **Textos nuevos:** `NOTA_SIN` y `FAMILIAS_INGREDIENTES` (JSON «ingrediente» → [su familia], un dato; la importación comprueba el
+  marcador y el JSON; si aun así no vale, sin familias y a ELMAH). Detalle: `Sin` y `Quitados` aditivos.
+- **Token de la tienda sin cliente:** `Puede`, `Preguntar` y `Valoracion` contestan el 403 de siempre a un token de la tienda (claim
+  «cliente» o «nif») cuyo «cliente» venga vacío, antes de llamar al servicio: si no, contaría como un empleado.

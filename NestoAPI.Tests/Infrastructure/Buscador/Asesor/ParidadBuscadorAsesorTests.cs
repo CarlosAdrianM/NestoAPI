@@ -10,19 +10,20 @@ using System.Text;
 namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
 {
     /// <summary>
-    /// Paridad con el prototipo en Python (v3: buscar_v3 + seguridad + duda): con lo que entendió el modelo y los vectores de la pregunta de
+    /// Paridad con el prototipo en Python (v4: filtros_v4 sobre buscar_v3 + seguridad + duda): con lo que entendió el modelo, los mismos
+    /// productos quitados por «sin X» y por pedir un producto (con el léxico recalculado solo con los que quedan), y los vectores de la pregunta de
     /// cada caso, el C# tiene que sacar los mismos 30 candidatos en el mismo orden, los mismos criterios y EXACTAMENTE el mismo mensaje
     /// para el modelo (con sus avisos); con lo que habría contestado el modelo (inventado por el exportador, con nombres en vez de
     /// referencias y promesas de seguridad), la misma respuesta final. En las dudas, el mismo mensaje, el del juez, el del repaso y la misma
     /// respuesta; y los mismos cortes por medicación y la misma limpieza. Los datos NO están en el repositorio (son de la empresa): se leen
-    /// de la carpeta de la variable BUSCADOR_ASESOR_PARIDAD (por defecto paridad_v3 del prototipo); sin ella, Inconclusive. Los criterios y
-    /// los textos se leen de la carpeta hermana «importar_v3».
+    /// de la carpeta de la variable BUSCADOR_ASESOR_PARIDAD (por defecto paridad_v4 del prototipo); sin ella, Inconclusive. Los criterios y
+    /// los textos se leen de la carpeta hermana «importar_v4». También lleva(), confirma(), familia() y sin_frases() por separado.
     /// </summary>
     [TestClass]
     public class ParidadBuscadorAsesorTests
     {
         public const string VARIABLE = "BUSCADOR_ASESOR_PARIDAD";
-        private const string CARPETA_POR_DEFECTO = @"C:\Users\Carlos\Documents\Buscador\paridad_v3";
+        private const string CARPETA_POR_DEFECTO = @"C:\Users\Carlos\Documents\Buscador\paridad_v4";
         private const int DIMENSION = 3072;
 
         public TestContext TestContext { get; set; }
@@ -73,10 +74,10 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
 
         [TestMethod]
         [TestCategory("Paridad")]
-        public void Paridad_CasosDelPrototipoV3_MismosCandidatosMensajesYRespuestas()
+        public void Paridad_CasosDelPrototipoV4_MismosCandidatosMensajesYRespuestas()
         {
             string carpeta = Carpeta();
-            string importar = Path.Combine(Path.GetDirectoryName(carpeta.TrimEnd('\\', '/')) ?? carpeta, "importar_v3");
+            string importar = Path.Combine(Path.GetDirectoryName(carpeta.TrimEnd('\\', '/')) ?? carpeta, "importar_v4");
             if (!File.Exists(Path.Combine(carpeta, "casos.json")) || !File.Exists(Path.Combine(importar, "criterios.json")))
             {
                 Assert.Inconclusive($"No está la carpeta de paridad ({carpeta}): no se comprueba.");
@@ -104,6 +105,12 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             });
             fallos.AddRange(erroresImportacion.Select(e => "Importación de los textos: " + e));
             string medicacion = (string)textos[TextosAsesor.MEDICACION];
+            IReadOnlyDictionary<string, List<string>> familias = ReglaFiltrosAsesor.Familias((string)textos[TextosAsesor.FAMILIAS_INGREDIENTES]);
+            string nota = (string)textos[TextosAsesor.NOTA_SIN];
+            System.Diagnostics.Stopwatch reloj = new System.Diagnostics.Stopwatch();
+            System.Diagnostics.Stopwatch relojFiltros = new System.Diagnostics.Stopwatch();
+            System.Diagnostics.Stopwatch relojSinFiltro = new System.Diagnostics.Stopwatch();
+            int conFiltro = 0;
 
             DatosCatalogoAsesor datos = new DatosCatalogoAsesor();
             List<VectorAsesor> vectores = new List<VectorAsesor>();
@@ -162,7 +169,23 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
                 JObject esperada = (JObject)caso["Respuesta"];
                 if ((string)caso["Tipo"] == "recomendar")
                 {
-                    ResultadoBusquedaAsesor r = BuscadorAsesor.Buscar(catalogo, pregunta, (JObject)caso["Entendido"], Vector(v[0]), Vector(v[1]));
+                    // v4: los filtros antes de buscar (cambian el uso si pide un producto para su aparato)
+                    JObject entendido = (JObject)caso["EntendidoCrudo"].DeepClone();
+                    // El tiempo: la primera vez de cada expresión se compila; se mide la segunda, como en la API con el catálogo ya cargado
+                    ReglaFiltrosAsesor.Preparar(catalogo, (JObject)entendido.DeepClone(), familias);
+                    relojFiltros.Start();
+                    FiltroAsesor filtro = ReglaFiltrosAsesor.Preparar(catalogo, entendido, familias);
+                    relojFiltros.Stop();
+                    reloj.Start();
+                    ResultadoBusquedaAsesor r = BuscadorAsesor.Buscar(catalogo, pregunta, entendido, Vector(v[0]), Vector(v[1]), filtro.Dentro);
+                    reloj.Stop();
+                    relojSinFiltro.Start();
+                    BuscadorAsesor.Buscar(catalogo, pregunta, entendido, Vector(v[0]), Vector(v[1]));
+                    relojSinFiltro.Stop();
+                    if (filtro.Dentro != null) conFiltro++;
+                    r.MensajeElegir = ReglaFiltrosAsesor.MensajeElegir(r.MensajeElegir, filtro, nota);
+                    Comparar("entendido tras los filtros", caso["Entendido"], entendido, problemas);
+                    Comparar("quitados", caso["Quitados"], new JValue(filtro.Quitados), problemas);
                     List<string> top = r.Candidatos.Select(i => catalogo.Productos[i].Producto).ToList();
                     List<string> topEsperado = caso["Top"].Select(x => (string)x).ToList();
                     if (!top.SequenceEqual(topEsperado))
@@ -193,8 +216,9 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
                         }
                         ReglaRespuestaAsesor.AplicarRepaso(final, new JObject { ["hacerla"] = true });
                     }
-                    ReglaRespuestaAsesor.Avisos(final, (JObject)caso["Entendido"], candidatos);
+                    ReglaRespuestaAsesor.Avisos(final, entendido, candidatos);
                     ReglaRespuestaAsesor.Final(final);
+                    ReglaFiltrosAsesor.Aplicar(final, entendido, filtro, catalogo);
                     Comparar("pregunta_clave", esperada["pregunta_clave"], Cadena(final.PreguntaClave), problemas);
                     Comparar("aviso", esperada["aviso"], Cadena(final.Aviso), problemas);
                     Comparar("opciones", esperada["opciones"], new JArray(final.Opciones.Select(o => new JObject { ["ref"] = o.Producto, ["por_que"] = o.PorQue })), problemas);
@@ -250,6 +274,36 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
                 }
             }
 
+            // Las piezas sueltas de filtros_v4
+            Dictionary<string, int> porRef = Enumerable.Range(0, catalogo.Productos.Count).ToDictionary(i => catalogo.Productos[i].Producto, i => i);
+            int lleva = 0;
+            foreach (JObject c in todo["Lleva"])
+            {
+                int i = porRef[(string)c["Producto"]];
+                string x = (string)c["Ingrediente"];
+                bool l = ReglaFiltrosAsesor.Lleva(catalogo.PlanosLleva[i], x);
+                bool co = ReglaFiltrosAsesor.Confirma(catalogo.PlanosConfirma[i], x);
+                if (l == (bool)c["Lleva"] && co == (bool)c["Confirma"]) lleva++;
+                else fallos.Add($"lleva/confirma {c["Producto"]} «{x}»: esperado {c["Lleva"]}/{c["Confirma"]}, obtenido {l}/{co}");
+            }
+            int familiasBien = 0;
+            foreach (JObject c in todo["Familias"])
+            {
+                List<string> f = ReglaFiltrosAsesor.Familia((string)c["Texto"], familias);
+                if (f.SequenceEqual(c["Familia"].Select(y => (string)y))) familiasBien++;
+                else fallos.Add($"Familia «{c["Texto"]}»: esperado {c["Familia"].ToString(Newtonsoft.Json.Formatting.None)}, obtenido {string.Join(",", f)}");
+            }
+            int frases = 0;
+            foreach (JObject c in todo["SinFrases"])
+            {
+                string t = (string)c["Texto"];
+                string obtenido = c["Falta"].Type == JTokenType.Null
+                    ? ReglaFiltrosAsesor.SinFrasesSalud(t)
+                    : ReglaFiltrosAsesor.SinFrases(t, ReglaFiltrosAsesor.PatronFalta(c["Falta"].Select(y => (string)y)));
+                if (obtenido == (string)c["Resultado"]) frases++;
+                else fallos.Add($"sin_frases «{t}» ({c["Falta"].ToString(Newtonsoft.Json.Formatting.None)}): esperado «{c["Resultado"]}», obtenido «{obtenido}»");
+            }
+
             int cortes = 0;
             foreach (JObject c in todo["Cortes"])
             {
@@ -269,7 +323,11 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
                 fallos.Add("El aviso del corte por medicación no es el del prototipo.");
             }
 
-            string resumen = $"Paridad v3: {cuadran} de {casos.Count} casos cuadran; cortes {cortes} de {todo["Cortes"].Count()}; limpiezas {limpias} de {todo["Limpias"].Count()}.";
+            int recomendar = casos.Count(c => (string)c["Tipo"] == "recomendar");
+            string resumen = $"Paridad v4: {cuadran} de {casos.Count} casos cuadran ({conFiltro} con productos quitados); lleva/confirma {lleva} de {todo["Lleva"].Count()}; "
+                + $"familias {familiasBien} de {todo["Familias"].Count()}; sin_frases {frases} de {todo["SinFrases"].Count()}; cortes {cortes} de {todo["Cortes"].Count()}; "
+                + $"limpiezas {limpias} de {todo["Limpias"].Count()}. De media por pregunta: filtros {relojFiltros.Elapsed.TotalMilliseconds / Math.Max(1, recomendar):0.0} ms, "
+                + $"búsqueda con ellos {reloj.Elapsed.TotalMilliseconds / Math.Max(1, recomendar):0.0} ms y sin ellos {relojSinFiltro.Elapsed.TotalMilliseconds / Math.Max(1, recomendar):0.0} ms.";
             TestContext?.WriteLine(resumen);
             Console.WriteLine(resumen);
             Assert.AreEqual(0, fallos.Count, resumen + "\n" + string.Join("\n", fallos));

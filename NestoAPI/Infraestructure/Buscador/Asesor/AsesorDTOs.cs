@@ -118,6 +118,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public string Cita { get; set; }
         public JToken Juez { get; set; }
         public string Corregida { get; set; }
+        /// <summary>v4: lo que no quería que llevase y cuántos productos se quitaron antes de buscar (por «sin» o por ser aparatos).</summary>
+        public List<string> Sin { get; set; }
+        public int Quitados { get; set; }
     }
 
     public class RespuestaPreguntarAsesorDTO

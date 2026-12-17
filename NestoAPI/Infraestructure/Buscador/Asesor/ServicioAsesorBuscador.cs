@@ -21,7 +21,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     public class ServicioAsesorBuscador
     {
         public const int LARGO_MAXIMO_PREGUNTA = 1000;
-        public const int TOKENS_ENTENDER = 350;
+        public const int TOKENS_ENTENDER = 400;
         public const int TOKENS_ELEGIR = 1500;
         public const int TOKENS_REPASO = 120;
         public const int TOKENS_SIGUE = 30;
@@ -150,6 +150,20 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             public string NivelClub;
         }
 
+        /// <summary>Las familias de ingredientes; si el texto no es válido (la importación no lo deja), sin familias y a ELMAH.</summary>
+        private IReadOnlyDictionary<string, List<string>> Familias(CatalogoAsesor cat)
+        {
+            try
+            {
+                return ReglaFiltrosAsesor.Familias(Texto(cat, TextosAsesor.FAMILIAS_INGREDIENTES));
+            }
+            catch (ArgumentException ex)
+            {
+                registrar(new Exception("[Buscador asesor] Las familias de ingredientes no son válidas: " + ex.Message, ex));
+                return new Dictionary<string, List<string>>();
+            }
+        }
+
         /// <summary>El nivel del club, sin lanzar nunca: si falla, no se sabe (y cuenta como el resto).</summary>
         private async Task<NivelVigenteClub> LeerNivelClub(string cliente)
         {
@@ -252,6 +266,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             RespuestaDudaAsesor duda = null;
             ResultadoBusquedaAsesor busqueda = null;
             ResultadoDudaAsesor preparada = null;
+            FiltroAsesor filtro = null;
             List<ProductoAsesor> candidatos = new List<ProductoAsesor>();
             string medicacion = Texto(cat, TextosAsesor.MEDICACION);
             string continuada = h.Count > 0 ? string.Join("\n", h.Concat(new[] { ReglaRespuestaAsesor.MARCA_PERSONA + q })) : q;
@@ -330,8 +345,11 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 }
                 else if (respuesta == null)
                 {
+                    // v4: fuera lo que lleva lo que no quiere y, si pide un producto, los aparatos (por programa)
+                    filtro = ReglaFiltrosAsesor.Preparar(cat, entendido, Familias(cat));
                     float[][] v = await Vectores(cat, new[] { entera, BuscadorAsesor.Busqueda(entendido, entera) }, pasos).ConfigureAwait(false);
-                    busqueda = BuscadorAsesor.Buscar(cat, entera, entendido, v[0], v[1]);
+                    busqueda = BuscadorAsesor.Buscar(cat, entera, entendido, v[0], v[1], filtro.Dentro);
+                    busqueda.MensajeElegir = ReglaFiltrosAsesor.MensajeElegir(busqueda.MensajeElegir, filtro, Texto(cat, TextosAsesor.NOTA_SIN));
                     candidatos = busqueda.Candidatos.Select(i => cat.Productos[i]).ToList();
                     JObject elegir = await ChatJson("ELEGIR", modelo, Texto(cat, TextosAsesor.ELEGIR), busqueda.MensajeElegir, TOKENS_ELEGIR, pasos).ConfigureAwait(false);
                     ReglaRespuestaAsesor.ArreglarReferencias(elegir, busqueda.MensajeElegir);
@@ -344,6 +362,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     }
                     ReglaRespuestaAsesor.Avisos(respuesta, entendido, candidatos);
                     ReglaRespuestaAsesor.Final(respuesta);
+                    ReglaFiltrosAsesor.Aplicar(respuesta, entendido, filtro, cat);
                 }
             }
             if (duda == null)
@@ -368,6 +387,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 Cita = duda?.Cita,
                 Juez = duda?.Juez,
                 Corregida = duda?.Corregida,
+                Sin = filtro?.Sin,
+                Quitados = filtro?.Quitados ?? 0,
                 Pasos = pasosDTO,
                 Coste = pasosDTO.Sum(p => p.Coste),
                 Modelo = modelo,
@@ -415,7 +436,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     PreguntaClave = dto.PreguntaClave,
                     Entendido = entendido?.ToString(Formatting.None),
                     Respuesta = JsonConvert.SerializeObject(new { dto.PreguntaClave, dto.SegunRespuesta, dto.Opciones, dto.Aviso, dto.Tipo, dto.Respuesta, dto.Sabe, dto.Nombrados }),
-                    Detalle = JsonConvert.SerializeObject(new { detalle.Candidatos, detalle.CriteriosUsados, detalle.AvisosUsados, detalle.PreguntaDescartada, detalle.Corte, detalle.Clase, detalle.Cita, detalle.Juez, detalle.Corregida }),
+                    Detalle = JsonConvert.SerializeObject(new { detalle.Candidatos, detalle.CriteriosUsados, detalle.AvisosUsados, detalle.PreguntaDescartada, detalle.Corte, detalle.Clase, detalle.Cita, detalle.Juez, detalle.Corregida, detalle.Sin, detalle.Quitados }),
                     VersionesTextos = cat.Versiones,
                     Modelo = modelo,
                     TokensEntrada = pasosDTO.Sum(p => p.TokensEntrada),

@@ -209,6 +209,34 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
         }
 
         [TestMethod]
+        public async Task Abierto_TokenDeLaTiendaSinCliente_403EnLasTres_SinLlamarAlServicio()
+        {
+            bool llamado = false;
+            Func<ServicioAsesorBuscador> servicio = () => { llamado = true; return Servicio(); };
+            IPrincipal[] tokens =
+            {
+                new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "clienta@correo.es"), new Claim("nif", "00000000T"), new Claim("cliente", "") }, "prueba")),
+                new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "clienta@correo.es"), new Claim("nif", "00000000T"), new Claim("cliente", "   ") }, "prueba")),
+                new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "clienta@correo.es"), new Claim("nif", "00000000T") }, "prueba"))
+            };
+            foreach (IPrincipal token in tokens)
+            {
+                BuscadorAsesorController c() => new BuscadorAsesorController(servicio, parametros, null, catalogo, null, null, _ => { })
+                {
+                    Request = new HttpRequestMessage(),
+                    Configuration = new HttpConfiguration(),
+                    User = token
+                };
+                Assert.AreEqual(HttpStatusCode.Forbidden, (await Ejecutar(c().PostPreguntar(new PreguntarAsesorDTO { Pregunta = "crema" }))).StatusCode);
+                Assert.AreEqual(HttpStatusCode.Forbidden, (await c().GetPuede().ExecuteAsync(CancellationToken.None)).StatusCode);
+                Assert.AreEqual(HttpStatusCode.Forbidden, (await Ejecutar(c().PostValoracion(9, new ValoracionAsesorDTO { Nota = "Bien" }))).StatusCode);
+            }
+            Assert.IsFalse(llamado, "Ni se llega al servicio: si no, contaría como un empleado (su tope y su gasto)");
+            A.CallTo(() => repo.PreguntasHoyAsync(A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => ia.ChatJsonAsync(A<string>._, A<string>._, A<string>._, A<int>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
         public async Task Abierto_ElClienteEsElDelToken_YLaRespuestaTraeSuCuota()
         {
             HttpResponseMessage r = await Ejecutar(Controlador(Cliente("12345")).PostPreguntar(new PreguntarAsesorDTO { Pregunta = "crema" }));

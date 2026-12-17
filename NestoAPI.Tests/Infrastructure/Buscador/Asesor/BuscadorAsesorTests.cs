@@ -59,11 +59,24 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             });
             foreach (string t in TextosAsesor.TODOS)
             {
-                datos.Textos[t] = new TextoVigenteAsesor { Clave = t, Version = 1, Texto = t == TextosAsesor.MEDICACION ? "farmaco-x|tratamiento-y" : t == TextosAsesor.DUDA_REPASO ? "instrucciones de prueba DUDA_REPASO {0}" : "instrucciones de prueba " + t };
+                datos.Textos[t] = new TextoVigenteAsesor { Clave = t, Version = 1, Texto = Texto(t) };
             }
             List<VectorAsesor> vectores = productos.Select((p, i) => new VectorAsesor { Tipo = TiposVectorAsesor.PRODUCTO, Clave = p.Producto, Vector = new[] { 1f, i, 0f, 0f } }).ToList();
             vectores.Add(new VectorAsesor { Tipo = TiposVectorAsesor.CRITERIO, Clave = "C-1", Vector = new[] { 0f, 0f, 1f, 0f } });
             return CatalogoAsesor.Construir(datos, vectores);
+        }
+
+        /// <summary>Los textos de prueba (inventados): las instrucciones son «instrucciones de prueba CLAVE»; los datos, válidos.</summary>
+        public static string Texto(string clave)
+        {
+            switch (clave)
+            {
+                case TextosAsesor.MEDICACION: return "farmaco-x|tratamiento-y";
+                case TextosAsesor.DUDA_REPASO: return "instrucciones de prueba DUDA_REPASO {0}";
+                case TextosAsesor.NOTA_SIN: return "instrucciones de prueba NOTA_SIN {0}";
+                case TextosAsesor.FAMILIAS_INGREDIENTES: return "{\"ingrediente-a\": [\"ingrediente-a\", \"ingrediente-b\"], \"ingrediente-b\": [\"ingrediente-a\", \"ingrediente-b\"]}";
+                default: return "instrucciones de prueba " + clave;
+            }
         }
 
         public static IPrincipal Empleado(params string[] grupos)

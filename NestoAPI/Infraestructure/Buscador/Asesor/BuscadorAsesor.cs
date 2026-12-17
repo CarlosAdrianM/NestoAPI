@@ -39,7 +39,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const int CRITERIOS_MIRADOS_PARA_PREGUNTAS = 80;
         public const int AVISOS = 14;
 
-        public static ResultadoBusquedaAsesor Buscar(CatalogoAsesor catalogo, string pregunta, JObject entendido, float[] vectorPregunta, float[] vectorBusqueda)
+        /// <param name="dentro">Los productos que quedan tras los filtros v4 (<see cref="ReglaFiltrosAsesor.Preparar"/>); null = todos. Los
+        /// de fuera no compiten y el léxico se calcula solo con los que quedan, como el prototipo.</param>
+        public static ResultadoBusquedaAsesor Buscar(CatalogoAsesor catalogo, string pregunta, JObject entendido, float[] vectorPregunta, float[] vectorBusqueda, bool[] dentro = null)
         {
             if (catalogo == null) throw new ArgumentNullException(nameof(catalogo));
             if (vectorPregunta == null || vectorBusqueda == null) throw new ArgumentNullException(nameof(vectorPregunta));
@@ -50,10 +52,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
 
             // s = (VP@vq0 + VP@vq1)/2 en float32, + .12 * léxico en doble
             string consultaLexico = q + " " + busqueda + " " + string.Join(" ", TextoPython.Elementos(TextoPython.Get(entendido, "necesidades")).Select(TextoPython.Str));
-            double[] lexico = catalogo.Lexico.Puntuar(consultaLexico);
+            double[] lexico = catalogo.Lexico.Puntuar(consultaLexico, dentro);
             double[] s = new double[n];
             for (int i = 0; i < n; i++)
             {
+                if (dentro != null && !dentro[i])
+                {
+                    continue;
+                }
                 float a = Escalar(catalogo.VectoresProductos[i], vectorPregunta);
                 float b = Escalar(catalogo.VectoresProductos[i], vectorBusqueda);
                 float media = (float)((float)(a + b) / 2f);
@@ -84,6 +90,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             // Para casa, lo de cabina no compite; y al revés
             string otro = usoPedido == "casa" ? "cabina" : usoPedido == "cabina" ? "casa" : null;
             List<int> candidatos = Enumerable.Range(0, n)
+                .Where(i => dentro == null || dentro[i])
                 .OrderByDescending(i => s[i])
                 .Where(i => otro == null || Uso(P[i]) != otro)
                 .Take(CANDIDATOS)

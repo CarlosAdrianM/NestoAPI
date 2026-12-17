@@ -22,10 +22,15 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const string DUDA_REPASO = "DUDA_REPASO";
         /// <summary>La expresión regular de la medicación o enfermedad con la que se corta sin preguntar al modelo (un dato, no una instrucción).</summary>
         public const string MEDICACION = "MEDICACION";
+        /// <summary>Lo que se añade al mensaje de ELEGIR cuando la persona pide «sin X»; «{0}» son los ingredientes (v4).</summary>
+        public const string NOTA_SIN = "NOTA_SIN";
+        /// <summary>Las familias de ingredientes en JSON (ingrediente → los que hay que evitar con él), un dato, no una instrucción (v4).</summary>
+        public const string FAMILIAS_INGREDIENTES = "FAMILIAS_INGREDIENTES";
 
         public const string MARCADOR_DUDA_REPASO = "{0}";
+        public const string MARCADOR_NOTA_SIN = "{0}";
 
-        public static readonly IReadOnlyList<string> TODOS = new[] { ENTENDER, ELEGIR, REPASO, SIGUE, CLASE, DUDA, JUEZ, DUDA_REPASO, MEDICACION };
+        public static readonly IReadOnlyList<string> TODOS = new[] { ENTENDER, ELEGIR, REPASO, SIGUE, CLASE, DUDA, JUEZ, DUDA_REPASO, MEDICACION, NOTA_SIN, FAMILIAS_INGREDIENTES };
     }
 
     /// <summary>Un producto del catálogo del asesor: la ficha importada y lo que se lee EN VIVO de la tabla de productos.</summary>
@@ -156,6 +161,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public IReadOnlyList<float[]> VectoresCriterios { get; private set; }
         public IReadOnlyDictionary<string, TextoVigenteAsesor> Textos { get; private set; }
         public LexicoAsesor Lexico { get; private set; }
+        /// <summary>Por producto, nombre + ficha + activos sin tildes y en minúsculas (lo que mira «lleva» de los filtros v4).</summary>
+        public IReadOnlyList<string> PlanosLleva { get; private set; }
+        /// <summary>Por producto, nombre + ficha sin tildes y en minúsculas (lo que mira «confirma» de los filtros v4).</summary>
+        public IReadOnlyList<string> PlanosConfirma { get; private set; }
         /// <summary>Los índices de los criterios que son avisos o contraindicaciones (<see cref="CriterioAsesor.EsAviso"/>), en su orden.</summary>
         public IReadOnlyList<int> IndicesAvisos { get; private set; }
         public int Dimension { get; private set; }
@@ -224,6 +233,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 VectoresCriterios = vc,
                 Textos = new Dictionary<string, TextoVigenteAsesor>(datos?.Textos ?? new Dictionary<string, TextoVigenteAsesor>(), StringComparer.OrdinalIgnoreCase),
                 Lexico = new LexicoAsesor(productos),
+                PlanosLleva = productos.Select(ReglaFiltrosAsesor.TextoLleva).ToList(),
+                PlanosConfirma = productos.Select(ReglaFiltrosAsesor.TextoConfirma).ToList(),
                 IndicesAvisos = Enumerable.Range(0, criterios.Count).Where(i => criterios[i].EsAviso).ToList(),
                 Dimension = dimension,
                 ProductosSinVector = productosSinVector,
@@ -272,10 +283,76 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             }
             double media = n == 0 ? 1 : (double)longitudes.Sum() / n;
             longitudRelativa = longitudes.Select(l => l / media).ToArray();
+            this.longitudes = longitudes;
         }
 
-        public double[] Puntuar(string consulta)
+        private readonly long[] longitudes;
+
+        private double[] PuntuarDentro(string consulta, bool[] dentro)
         {
+            if (dentro.Length != n)
+            {
+                throw new ArgumentException("Hace falta un valor por producto.", nameof(dentro));
+            }
+            double[] s = new double[n];
+            int m = 0;
+            long suma = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (dentro[i])
+                {
+                    m++;
+                    suma += longitudes[i];
+                }
+            }
+            if (m == 0)
+            {
+                return s;
+            }
+            double media = (double)suma / m;
+            HashSet<string> vistas = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string w in TextoPython.Palabras(consulta))
+            {
+                if (!vistas.Add(w) || !indice.TryGetValue(w, out List<KeyValuePair<int, int>> docs))
+                {
+                    continue;
+                }
+                int df = docs.Count(d => dentro[d.Key]);
+                if (df == 0)
+                {
+                    continue;
+                }
+                double idf = Math.Log(1 + (m - df + .5) / (df + .5));
+                foreach (KeyValuePair<int, int> d in docs)
+                {
+                    if (!dentro[d.Key])
+                    {
+                        continue;
+                    }
+                    double tf = d.Value;
+                    s[d.Key] += idf * tf * 2.2 / (tf + 1.2 * (.25 + .75 * (longitudes[d.Key] / media)));
+                }
+            }
+            double maximo = s.Max();
+            if (maximo > 0)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    s[i] /= maximo;
+                }
+            }
+            return s;
+        }
+
+        /// <param name="dentro">Si no es null, el BM25 se calcula SOLO con los productos que quedan (los de true), como el prototipo v4 al
+        /// recalcular el léxico tras los filtros: su número, su largo medio y en cuántos sale cada palabra. Los de fuera puntúan 0. Sale del
+        /// índice precalculado, sin rehacerlo.</param>
+        public double[] Puntuar(string consulta, bool[] dentro = null)
+        {
+            if (dentro != null)
+            {
+                return PuntuarDentro(consulta, dentro);
+            }
             double[] s = new double[n];
             HashSet<string> vistas = new HashSet<string>(StringComparer.Ordinal);
             foreach (string w in TextoPython.Palabras(consulta))

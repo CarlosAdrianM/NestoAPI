@@ -82,15 +82,28 @@ namespace NestoAPI.Controllers
         private bool EsClienteTienda => ValidadorAccesoCliente.EsClienteTienda(User);
         /// <summary>El cliente del token (claim «cliente»): con un cliente de la tienda es SIEMPRE este, nunca uno que venga en la petición.</summary>
         private string ClienteDelToken => (User?.Identity as System.Security.Claims.ClaimsIdentity)?.FindFirst("cliente")?.Value?.Trim();
+        /// <summary>
+        /// Un token de la tienda (AuthController: lleva «cliente» y «nif»), aunque el claim «cliente» venga vacío: entonces
+        /// <see cref="ValidadorAccesoCliente.EsClienteTienda"/> diría que no y se le trataría como a un empleado.
+        /// </summary>
+        private bool EsTokenTienda
+        {
+            get
+            {
+                System.Security.Claims.ClaimsIdentity identidad = User?.Identity as System.Security.Claims.ClaimsIdentity;
+                return EsClienteTienda || identidad?.FindFirst("cliente") != null || identidad?.FindFirst("nif") != null;
+            }
+        }
 
         /// <summary>
         /// Las acciones abiertas a los clientes de la tienda (Puede, Preguntar y Valoracion) siguen CERRADAS mientras su interruptor
         /// (Buscador.Asesor.Clientes, sin fila = cerrado) no esté encendido: el mismo 403 que pone <see cref="CerradoAClientesTiendaAttribute"/>.
-        /// Null si se puede seguir.
+        /// Y también si el token de un cliente de la tienda no trae el claim «cliente»: sin él se le trataría como a un empleado (su tope y
+        /// su gasto). Null si se puede seguir.
         /// </summary>
         private IHttpActionResult CerradoAClientes()
         {
-            if (!EsClienteTienda || (parametros.Clientes()?.Abierto ?? false))
+            if (!EsTokenTienda || ((parametros.Clientes()?.Abierto ?? false) && !string.IsNullOrWhiteSpace(ClienteDelToken)))
             {
                 return null;
             }
