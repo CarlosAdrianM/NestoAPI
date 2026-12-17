@@ -32,6 +32,18 @@ ORDER BY x.NumOrden";
 
         internal const string SQL_TOTAL_PREPAGOS = "SELECT ISNULL(SUM(Importe), 0) FROM dbo.Prepagos WHERE Empresa = @empresa AND Factura = @factura";
 
+        /// <summary>
+        /// NestoAPI#928: una fila por prepago facturado en la factura, con su origen (columna fuera del EDMX, Scripts/Prepagos_Origen.sql) y su
+        /// concepto, y en cada fila las unidades facturadas: |Cantidad| de las líneas de producto (TipoLinea 1) de esa factura con Total distinto
+        /// de cero (un regalo a 0 no redondea nada). Solo se lanza con una diferencia de más de un céntimo y no más de 0,10 €.
+        /// </summary>
+        internal const string SQL_DATOS_TOLERANCIA = @"SELECT RTRIM(p.Origen) AS Origen, p.ConceptoAdicional AS Concepto, u.Unidades
+FROM dbo.Prepagos p
+CROSS JOIN (SELECT ISNULL(SUM(ABS(CAST(l.Cantidad AS int))), 0) AS Unidades
+            FROM dbo.LinPedidoVta l
+            WHERE l.Empresa = @empresa AND l.[Nº Factura] = @factura AND l.TipoLinea = @tipoProducto AND l.Total <> 0) u
+WHERE p.Empresa = @empresa AND p.Factura = @factura";
+
         internal const string SQL_RASTRO = "INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@Tabla, @Anterior, @Nuevo, @Usuario)";
 
         private readonly NVEntities db;
@@ -49,6 +61,26 @@ ORDER BY x.NumOrden";
             => (await db.Database.SqlQuery<decimal>(SQL_TOTAL_PREPAGOS,
                     new SqlParameter("@empresa", empresa ?? string.Empty), new SqlParameter("@factura", factura ?? string.Empty))
                 .ToListAsync().ConfigureAwait(false)).FirstOrDefault();
+
+        public async Task<DatosToleranciaPrepago> DatosToleranciaFactura(string empresa, string factura)
+        {
+            List<FilaDatosTolerancia> filas = await db.Database.SqlQuery<FilaDatosTolerancia>(SQL_DATOS_TOLERANCIA,
+                    new SqlParameter("@empresa", empresa ?? string.Empty), new SqlParameter("@factura", factura ?? string.Empty),
+                    new SqlParameter("@tipoProducto", Constantes.TiposLineaVenta.PRODUCTO))
+                .ToListAsync().ConfigureAwait(false);
+            return new DatosToleranciaPrepago
+            {
+                Prepagos = filas.Select(f => new PrepagoOrigen { Origen = f.Origen, Concepto = f.Concepto }).ToList(),
+                Unidades = filas.Count == 0 ? 0 : filas[0].Unidades
+            };
+        }
+
+        internal class FilaDatosTolerancia
+        {
+            public string Origen { get; set; }
+            public string Concepto { get; set; }
+            public int Unidades { get; set; }
+        }
 
         public Task<List<ApunteRedondeo>> ApuntesFactura(string empresa, string factura)
             => db.Database.SqlQuery<ApunteRedondeo>(SQL_APUNTES_FACTURA,

@@ -1207,7 +1207,7 @@ clientes con ficha propia que compran en la tienda.
   SQL: el procedimiento no cambia (el cuerpo de producción volcado el 11/12/26 coincide en el tramo de prepagos con
   `Scripts/Issue860_Prepagos_AsientoAparte.sql`).
 - LA regla pura `ReglaCentimoPrepagoFactura.QueRegularizar`: con prepagos facturados en esa factura (`Prepagos.Factura`), total de los
-  efectos (tipo 2, en positivo) − prepagos = ±0,01 (distinto de 0; tope `MAXIMA` = 0,01, no la tolerancia de 0,05 de #824) y, de los
+  efectos (tipo 2, en positivo) − prepagos = ±0,01 (distinto de 0; tope `MAXIMA` = 0,01, no la tolerancia de 0,05 de #824; desde #928, hasta 0,10 con prepagos de la tienda online, ver abajo) y, de los
   efectos y pagos (tipo 3) del documento, UNO solo con pendiente y justo esa diferencia. Si no, nada (más de un céntimo, pagada en parte,
   abono, dos apuntes con pendiente…).
 - Cómo (EL núcleo de los redondeos, `RegularizacionRedondeoExtracto.Lineas`, el mismo de #824 y de «Pasar el curso a cupón», que ahora lo
@@ -1238,6 +1238,36 @@ clientes con ficha propia que compran en la tienda.
   permisos del endpoint, la llamada tras el procedimiento y la invariante).
 - Sin verificar contra la BD: que `prdContabilizar` acepte 65900004 sin centro de coste en `_FRAVTA` (en `_CobrosTPV` ya lo hacen #824 y el
   curso a cupón) y la forma real de los apuntes del 31517 que se van a limpiar (hacer primero el ensayo).
+
+### Hasta 0,10 € de redondeo en las facturas de la tienda online (NestoAPI#928, 17/12/26)
+
+PrestaShop (`round_type 1`) redondea el precio CON IVA de cada unidad; Nesto calcula el IVA sobre la base de la línea. La base cuadra, pero
+el total puede diferir varios céntimos, más cuantas más unidades (tienda de pruebas: 30 unidades a 4,40 € y un cheque de 50 €, cobrado
+99,15 € y facturado 99,22 €). Desde octubre, 38 facturas de la tienda con 2 céntimos o más (la mayor, 7) se quedaban pendientes.
+
+- **Tolerancia** (`ReglaCentimoPrepagoFactura.Tolerancia`, pura): `min(0,10, max(0,01, 0,005 × unidades))`, redondeada HACIA ABAJO al
+  céntimo (3 unidades = 0,015 → 0,01; 5 → 0,02; 20 o más → 0,10). Constantes `MAXIMA` (0,01, la de siempre y el mínimo),
+  `TOLERANCIA_POR_UNIDAD` (0,005) y `TOLERANCIA_MAXIMA_TIENDA` (0,10). `QueRegularizar(apuntes, prepagos, tolerancia)` nunca pasa de 0,10
+  aunque se le pida más.
+- **Unidades**: suma de |Cantidad| de las líneas de PRODUCTO (`LinPedidoVta.TipoLinea` = `TiposLineaVenta.PRODUCTO`) de la factura
+  (`[Nº Factura]`) con `Total` distinto de cero (un regalo a 0 no redondea nada).
+- **Solo si TODOS los prepagos de la factura son de la tienda online** (`ReglaCentimoPrepagoFactura.EsPrepagoTiendaOnline`, la única
+  función que lo reconoce): `Prepagos.Origen` = `CANAL_EXTERNO` (`OrigenesPrepago`) **y** `ConceptoAdicional` que empieza por «Tienda
+  Online» (`PREFIJO_CONCEPTO_TIENDA`; lo pone Nesto en `TiendaPrestashop.ConceptoPrepago`: «Tienda Online PayPal», «Tienda Online Card via
+  Stripe», «Tienda Online Eva Visnú …»). El origen solo no basta: Amazon también lleva `CANAL_EXTERNO` (medido en producción el 17/12/26);
+  su concepto empieza por «Amazon.». Enlace de pago, transferencia, Amazon, mezcla u Origen nulo: el 0,01 de siempre.
+- **Sin consultas de más**: la lectura nueva (`IRepositorioRegularizacionCentimos.DatosToleranciaFactura`, `SQL_DATOS_TOLERANCIA`: una fila
+  por prepago con origen y concepto, y las unidades en cada fila por un `CROSS JOIN`) solo se lanza si la diferencia pasa de 0,01 y no de
+  0,10 (`NecesitaDatosTienda`). Con el céntimo de siempre no se lee nada nuevo. Si la lectura falla, ELMAH «[Céntimo del extracto] … se
+  sigue con la tolerancia de un céntimo» y la factura sigue como hoy: nunca lanza ni se pierde el céntimo.
+- **Lo demás no cambia**: un solo apunte pendiente y exactamente igual a la diferencia, mismo asiento (65900004 a cobrar / 75900004 a
+  favor, diario `_FRAVTA`), mismo concepto «Redondeo prepago NV…» y mismo rastro (`ExtractoClienteCentimoPrepago`), nunca impide facturar.
+  Una diferencia mayor sigue a la vista en el extracto.
+- **La limpieza `POST api/ExtractosCliente/RegularizarCentimos` NO cambia** (`ReglaCentimosExtracto.TOPE` = 0,01): trabaja apunte a
+  apunte del extracto y no sabe de unidades ni de prepagos. Lo que ya quedó pendiente de más de un céntimo antes de #928 se mira a mano.
+- Tests: `RegularizacionCentimosTests` (`Tienda_*`: tolerancia por unidades, orígenes, 1/7/10 céntimos sí, 11 y 7 con 5 unidades no,
+  Amazon/enlace/mezcla/Origen nulo no, los dos sentidos, fallo de la lectura) y `RegularizacionCentimosLocalDbTests` (la consulta contra
+  LocalDB con tablas del SSDL: regalos a 0, cuentas contables, texto, otra empresa y abonos en valor absoluto).
 
 ## La deuda del cliente: solo empresas 1 y 3, y la 3 cuenta como la 1 (Carlos 11/12/26)
 

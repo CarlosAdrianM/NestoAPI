@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -112,36 +113,86 @@ namespace NestoAPI.Infraestructure.ExtractosCliente
     /// <summary>
     /// Novedad 1659 (Carlos 11/12/26): el céntimo entre la factura y lo cobrado por prepagos. Desde #860 el prepago se contabiliza en un asiento
     /// aparte por SU importe y se liquida contra el efecto; si la factura (redondeo línea a línea) sale un céntimo por encima o por debajo de lo
-    /// cobrado en la tienda, queda +0,01 en el efecto o −0,01 en el pago (NV2619913 / NV2619916, cliente 31517).
+    /// cobrado en la tienda, queda +0,01 en el efecto o −0,01 en el pago (NV2619913 / NV2619916, cliente 31517). NestoAPI#928 (17/12/26):
+    /// si todos los prepagos son de la tienda online, hasta 0,005 € por unidad facturada con tope de 0,10 € (99,15 cobrado y 99,22 facturado
+    /// con 30 unidades).
     /// </summary>
     public static class ReglaCentimoPrepagoFactura
     {
-        /// <summary>Solo el céntimo: una diferencia mayor no es de redondeo de la tienda y no se toca.</summary>
+        /// <summary>El céntimo de siempre: la tolerancia de cualquier factura con prepagos (y el mínimo de la de la tienda online).</summary>
         public const decimal MAXIMA = 0.01m;
+        /// <summary>NestoAPI#928: lo que puede desviarse cada unidad facturada de un pedido de la tienda online (PrestaShop redondea el
+        /// precio con IVA de cada unidad; Nesto, el IVA de la línea).</summary>
+        public const decimal TOLERANCIA_POR_UNIDAD = 0.005m;
+        /// <summary>NestoAPI#928: el tope de la tolerancia de la tienda online; una diferencia mayor sigue a la vista en el extracto.</summary>
+        public const decimal TOLERANCIA_MAXIMA_TIENDA = 0.10m;
         /// <summary>El diario de la factura: así prdDeshacerFacturaVta (tramo de #860) lo deshace junto al cobro del prepago.</summary>
         public const string DIARIO = "_FRAVTA";
         public const string TABLA_RASTRO = "ExtractoClienteCentimoPrepago";
+        /// <summary>El principio de <c>Prepagos.ConceptoAdicional</c> de la tienda online (lo pone Nesto, TiendaPrestashop.ConceptoPrepago:
+        /// «Tienda Online PayPal», «Tienda Online Card via Stripe», «Tienda Online Eva Visnú …»). Amazon empieza por «Amazon.».</summary>
+        public const string PREFIJO_CONCEPTO_TIENDA = "Tienda Online";
 
         /// <summary>
-        /// Pura. El apunte que hay que regularizar, o null. Solo si la factura (efectos, tipo 2, en positivo) está pagada entera con prepagos
-        /// salvo el céntimo: total de efectos − prepagos = ±0,01 (distinto de 0) y, de los efectos y pagos (tipo 3) del documento, UNO solo
-        /// tiene pendiente y es exactamente esa diferencia (+0,01 en el efecto o −0,01 en el pago).
+        /// Pura (NestoAPI#928). ¿Este prepago viene de la tienda online? Origen CANAL_EXTERNO (Amazon y la tienda lo llevan los dos) Y concepto
+        /// que empieza por «Tienda Online». Origen nulo (a mano), enlace de pago, Amazon… no.
         /// </summary>
-        public static ApunteRedondeo QueRegularizar(IEnumerable<ApunteRedondeo> apuntesFactura, decimal totalPrepagos)
+        public static bool EsPrepagoTiendaOnline(string origen, string concepto)
+            => OrigenesPrepago.Normalizar(origen) == OrigenesPrepago.CANAL_EXTERNO
+                && concepto != null && concepto.TrimStart().StartsWith(PREFIJO_CONCEPTO_TIENDA, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Pura (NestoAPI#928). La tolerancia de la diferencia entre la factura y sus prepagos: 0,01 € salvo que TODOS los prepagos (y haya
+        /// alguno) sean de la tienda online; entonces 0,005 € por unidad facturada, redondeado hacia abajo al céntimo, entre 0,01 y 0,10 €.
+        /// </summary>
+        public static decimal Tolerancia(DatosToleranciaPrepago datos)
         {
-            List<ApunteRedondeo> apuntes = (apuntesFactura ?? Enumerable.Empty<ApunteRedondeo>()).Where(a => a != null).ToList();
+            if (datos == null || datos.Prepagos == null || datos.Prepagos.Count == 0
+                || !datos.Prepagos.All(p => p != null && EsPrepagoTiendaOnline(p.Origen, p.Concepto)))
+            {
+                return MAXIMA;
+            }
+            decimal porUnidades = Math.Floor(TOLERANCIA_POR_UNIDAD * Math.Max(0, datos.Unidades) * 100m) / 100m;
+            return Math.Min(TOLERANCIA_MAXIMA_TIENDA, Math.Max(MAXIMA, porUnidades));
+        }
+
+        /// <summary>
+        /// Pura. Total de los efectos (tipo 2, en positivo) − prepagos, o null si no hay prepagos o la factura no tiene efectos en positivo.
+        /// </summary>
+        public static decimal? Diferencia(IEnumerable<ApunteRedondeo> apuntesFactura, decimal totalPrepagos)
+        {
             if (totalPrepagos <= 0)
             {
                 return null;
             }
-            List<ApunteRedondeo> efectos = apuntes.Where(a => a.TipoApunte?.Trim() == Constantes.TiposExtractoCliente.CARTERA).ToList();
+            List<ApunteRedondeo> efectos = (apuntesFactura ?? Enumerable.Empty<ApunteRedondeo>())
+                .Where(a => a != null && a.TipoApunte?.Trim() == Constantes.TiposExtractoCliente.CARTERA).ToList();
             decimal totalEfectos = RoundingHelper.DosDecimalesRound(efectos.Sum(e => e.Importe));
-            if (efectos.Count == 0 || totalEfectos <= 0)
+            return efectos.Count == 0 || totalEfectos <= 0 ? (decimal?)null : RoundingHelper.DosDecimalesRound(totalEfectos - totalPrepagos);
+        }
+
+        /// <summary>¿Hace falta saber de dónde vienen los prepagos y cuántas unidades tiene la factura? Solo entre 0,01 y 0,10 €.</summary>
+        public static bool NecesitaDatosTienda(decimal? diferencia)
+            => diferencia.HasValue && Math.Abs(diferencia.Value) > MAXIMA && Math.Abs(diferencia.Value) <= TOLERANCIA_MAXIMA_TIENDA;
+
+        /// <summary>
+        /// Pura. El apunte que hay que regularizar, o null. Solo si la factura (efectos, tipo 2, en positivo) está pagada entera con prepagos
+        /// salvo la diferencia de redondeo: total de efectos − prepagos distinto de 0 y, en valor absoluto, no mayor que
+        /// <paramref name="tolerancia"/> (por defecto el céntimo; la de la tienda online, <see cref="Tolerancia"/>) y, de los efectos y pagos
+        /// (tipo 3) del documento, UNO solo tiene pendiente y es exactamente esa diferencia (en el efecto si es a cobrar, en el pago si es a favor).
+        /// </summary>
+        public static ApunteRedondeo QueRegularizar(IEnumerable<ApunteRedondeo> apuntesFactura, decimal totalPrepagos, decimal tolerancia = MAXIMA)
+        {
+            List<ApunteRedondeo> apuntes = (apuntesFactura ?? Enumerable.Empty<ApunteRedondeo>()).Where(a => a != null).ToList();
+            decimal? calculada = Diferencia(apuntes, totalPrepagos);
+            if (!calculada.HasValue)
             {
                 return null;
             }
-            decimal diferencia = RoundingHelper.DosDecimalesRound(totalEfectos - totalPrepagos);
-            if (diferencia == 0 || Math.Abs(diferencia) > MAXIMA)
+            decimal diferencia = calculada.Value;
+            // Nunca más del tope de la tienda, aunque alguien pase otra tolerancia.
+            decimal tope = Math.Min(Math.Max(tolerancia, MAXIMA), TOLERANCIA_MAXIMA_TIENDA);
+            if (diferencia == 0 || Math.Abs(diferencia) > tope)
             {
                 return null;
             }
@@ -222,12 +273,31 @@ namespace NestoAPI.Infraestructure.ExtractosCliente
         public List<ApunteRedondeo> Apuntes { get; set; } = new List<ApunteRedondeo>();
     }
 
+    /// <summary>NestoAPI#928: un prepago facturado en la factura, para saber si es de la tienda online.</summary>
+    public class PrepagoOrigen
+    {
+        /// <summary><c>Prepagos.Origen</c> (fuera del EDMX; null = a mano).</summary>
+        public string Origen { get; set; }
+        /// <summary><c>Prepagos.ConceptoAdicional</c>.</summary>
+        public string Concepto { get; set; }
+    }
+
+    /// <summary>NestoAPI#928: lo que hace falta para la tolerancia de la tienda online.</summary>
+    public class DatosToleranciaPrepago
+    {
+        public List<PrepagoOrigen> Prepagos { get; set; } = new List<PrepagoOrigen>();
+        /// <summary>Suma de |Cantidad| de las líneas de producto de la factura con importe distinto de cero (los regalos a 0 no cuentan).</summary>
+        public int Unidades { get; set; }
+    }
+
     public interface IRepositorioRegularizacionCentimos
     {
         /// <summary>Lo cobrado por prepagos facturados en esa factura (Prepagos.Factura); 0 si no tiene.</summary>
         Task<decimal> TotalPrepagosFactura(string empresa, string factura);
         /// <summary>Los efectos (tipo 2) y pagos (tipo 3) del documento.</summary>
         Task<List<ApunteRedondeo>> ApuntesFactura(string empresa, string factura);
+        /// <summary>NestoAPI#928: origen y concepto de los prepagos de la factura y sus unidades facturadas (una consulta).</summary>
+        Task<DatosToleranciaPrepago> DatosToleranciaFactura(string empresa, string factura);
         /// <summary>Los apuntes del cliente con pendiente de ±0,01 € (como mucho <paramref name="maximo"/>), por Nº Orden.</summary>
         Task<List<ApunteRedondeo>> ApuntesCentimo(string empresa, string cliente, int maximo);
         /// <summary>¿Hay una transacción abierta (del contexto o ambiente)? Entonces el céntimo de la factura no se toca (no puede tumbarla).</summary>
@@ -270,8 +340,8 @@ namespace NestoAPI.Infraestructure.ExtractosCliente
         }
 
         /// <summary>
-        /// Tras crear la factura: si se queda un céntimo entre la factura y sus prepagos, se regulariza como redondeo en el diario de la
-        /// factura. NUNCA lanza: si no aplica, hay una transacción abierta o falla, la factura sigue como hoy (lo recogen la invariante
+        /// Tras crear la factura: si se queda un céntimo entre la factura y sus prepagos (o hasta 0,10 € con prepagos de la tienda online,
+        /// NestoAPI#928), se regulariza como redondeo en el diario de la factura. NUNCA lanza: si no aplica, hay una transacción abierta o falla, la factura sigue como hoy (lo recogen la invariante
         /// «extracto-tienda-con-pendiente» y POST api/ExtractosCliente/RegularizarCentimos). Devuelve lo regularizado o null.
         /// </summary>
         public async Task<RegularizacionHecha> RegularizarCentimoPrepago(string empresa, string factura, string usuario)
@@ -287,8 +357,13 @@ namespace NestoAPI.Infraestructure.ExtractosCliente
                 {
                     return null;
                 }
-                ApunteRedondeo apunte = ReglaCentimoPrepagoFactura.QueRegularizar(
-                    await repositorio.ApuntesFactura(empresa.Trim(), factura.Trim()).ConfigureAwait(false), prepagos);
+                List<ApunteRedondeo> apuntes = await repositorio.ApuntesFactura(empresa.Trim(), factura.Trim()).ConfigureAwait(false);
+                decimal tolerancia = ReglaCentimoPrepagoFactura.MAXIMA;
+                if (ReglaCentimoPrepagoFactura.NecesitaDatosTienda(ReglaCentimoPrepagoFactura.Diferencia(apuntes, prepagos)))
+                {
+                    tolerancia = await ToleranciaTienda(empresa.Trim(), factura.Trim()).ConfigureAwait(false);
+                }
+                ApunteRedondeo apunte = ReglaCentimoPrepagoFactura.QueRegularizar(apuntes, prepagos, tolerancia);
                 if (apunte == null)
                 {
                     return null;
@@ -309,6 +384,23 @@ namespace NestoAPI.Infraestructure.ExtractosCliente
                 Log(new Exception($"{PREFIJO} No se ha podido regularizar el céntimo del prepago de la factura {factura.Trim()} (empresa " +
                     $"{empresa.Trim()}); la factura está bien hecha y el céntimo queda en el extracto: {ex.Message}", ex));
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// NestoAPI#928: la tolerancia de la tienda online para esa factura. Si falla la lectura, el céntimo de siempre (y ELMAH): nunca lanza.
+        /// </summary>
+        private async Task<decimal> ToleranciaTienda(string empresa, string factura)
+        {
+            try
+            {
+                return ReglaCentimoPrepagoFactura.Tolerancia(await repositorio.DatosToleranciaFactura(empresa, factura).ConfigureAwait(false));
+            }
+            catch (Exception ex)
+            {
+                Log(new Exception($"{PREFIJO} No se ha podido leer el origen de los prepagos ni las unidades de la factura {factura} (empresa " +
+                    $"{empresa}); se sigue con la tolerancia de un céntimo: {ex.Message}", ex));
+                return ReglaCentimoPrepagoFactura.MAXIMA;
             }
         }
 

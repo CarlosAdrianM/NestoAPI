@@ -7,6 +7,7 @@ using NestoAPI.Infraestructure.Eventos;
 using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.ExtractosCliente;
 using NestoAPI.Infraestructure.Facturas;
+using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -172,6 +173,16 @@ namespace NestoAPI.Tests.Infraestructure.Centimos
                 new List<(string, List<ApunteRedondeo>, string, string, string, string)>();
 
             public Task<decimal> TotalPrepagosFactura(string empresa, string factura) => Falla != null ? throw Falla : Task.FromResult(Prepagos);
+
+            public DatosToleranciaPrepago Datos;
+            public Exception FallaDatos;
+            public int LecturasDatos;
+
+            public Task<DatosToleranciaPrepago> DatosToleranciaFactura(string empresa, string factura)
+            {
+                LecturasDatos++;
+                return FallaDatos != null ? throw FallaDatos : Task.FromResult(Datos);
+            }
 
             public Task<List<ApunteRedondeo>> ApuntesFactura(string empresa, string factura)
             {
@@ -386,6 +397,197 @@ namespace NestoAPI.Tests.Infraestructure.Centimos
             Assert.AreEqual(1, repo.Llamadas.Count);
         }
 
+        // ---------- NestoAPI#928: la tolerancia de la tienda online ----------
+
+        private const string TIENDA_PAYPAL = "Tienda Online PayPal";
+
+        private static DatosToleranciaPrepago Datos(int unidades, params (string Origen, string Concepto)[] prepagos) => new DatosToleranciaPrepago
+        {
+            Unidades = unidades,
+            Prepagos = prepagos.Select(p => new PrepagoOrigen { Origen = p.Origen, Concepto = p.Concepto }).ToList()
+        };
+
+        private static DatosToleranciaPrepago DatosTienda(int unidades) => Datos(unidades, (OrigenesPrepago.CANAL_EXTERNO, TIENDA_PAYPAL));
+
+        [DataTestMethod]
+        [DataRow(OrigenesPrepago.CANAL_EXTERNO, "Tienda Online PayPal", true)]
+        [DataRow(OrigenesPrepago.CANAL_EXTERNO, "Tienda Online Card via Stripe", true)]
+        [DataRow("canal_externo ", "Tienda Online Eva Visnú PayPal", true)]
+        [DataRow(OrigenesPrepago.CANAL_EXTERNO, "Amazon.es 408-1234567-1234567", false)]
+        [DataRow(OrigenesPrepago.ENLACE_TPV, "Tienda Online PayPal", false)]
+        [DataRow(OrigenesPrepago.APP, "Tienda Online PayPal", false)]
+        [DataRow(null, "Tienda Online PayPal", false)]
+        [DataRow(OrigenesPrepago.CANAL_EXTERNO, null, false)]
+        [DataRow(OrigenesPrepago.CANAL_EXTERNO, "Transferencia", false)]
+        public void Tienda_EsPrepagoTiendaOnline(string origen, string concepto, bool esperado)
+        {
+            Assert.AreEqual(esperado, ReglaCentimoPrepagoFactura.EsPrepagoTiendaOnline(origen, concepto));
+        }
+
+        [DataTestMethod]
+        [DataRow(1, 0.01)]
+        [DataRow(3, 0.01)]   // 0,015 → hacia abajo
+        [DataRow(5, 0.02)]   // 0,025 → 0,02
+        [DataRow(14, 0.07)]
+        [DataRow(20, 0.10)]
+        [DataRow(30, 0.10)]  // 0,15 → tope
+        [DataRow(100, 0.10)]
+        [DataRow(0, 0.01)]
+        public void Tienda_Tolerancia_PorUnidades(int unidades, double esperada)
+        {
+            Assert.AreEqual((decimal)esperada, ReglaCentimoPrepagoFactura.Tolerancia(DatosTienda(unidades)));
+        }
+
+        [TestMethod]
+        public void Tienda_Tolerancia_OtrosOrigenesOMezcla_ElCentimo()
+        {
+            Assert.AreEqual(0.01m, ReglaCentimoPrepagoFactura.Tolerancia(null));
+            Assert.AreEqual(0.01m, ReglaCentimoPrepagoFactura.Tolerancia(Datos(30)));
+            Assert.AreEqual(0.01m, ReglaCentimoPrepagoFactura.Tolerancia(Datos(30, (OrigenesPrepago.CANAL_EXTERNO, "Amazon.es 408-1"))));
+            Assert.AreEqual(0.01m, ReglaCentimoPrepagoFactura.Tolerancia(Datos(30, (OrigenesPrepago.ENLACE_TPV, "Enlace de pago"))));
+            Assert.AreEqual(0.01m, ReglaCentimoPrepagoFactura.Tolerancia(Datos(30, (null, TIENDA_PAYPAL))));
+            Assert.AreEqual(0.01m, ReglaCentimoPrepagoFactura.Tolerancia(Datos(30,
+                (OrigenesPrepago.CANAL_EXTERNO, TIENDA_PAYPAL), (OrigenesPrepago.ENLACE_TPV, "Enlace de pago"))));
+            Assert.AreEqual(0.10m, ReglaCentimoPrepagoFactura.Tolerancia(Datos(30,
+                (OrigenesPrepago.CANAL_EXTERNO, TIENDA_PAYPAL), (OrigenesPrepago.CANAL_EXTERNO, "Tienda Online Card via Stripe"))));
+        }
+
+        /// <summary>La factura con su efecto y el pago del prepago, con la diferencia en el efecto (a cobrar) o en el pago (a favor).</summary>
+        private static List<ApunteRedondeo> FacturaConDiferencia(decimal facturado, decimal cobrado)
+        {
+            decimal diferencia = facturado - cobrado;
+            return new List<ApunteRedondeo>
+            {
+                Apunte(1, "2", facturado, diferencia > 0 ? diferencia : 0m),
+                Apunte(2, "3", -cobrado, diferencia < 0 ? diferencia : 0m)
+            };
+        }
+
+        [DataTestMethod]
+        [DataRow(0.01, 1, true, "un céntimo con una unidad, como hoy")]
+        [DataRow(0.07, 30, true, "siete céntimos con 30 unidades")]
+        [DataRow(0.10, 20, true, "diez céntimos con 20 unidades")]
+        [DataRow(0.11, 100, false, "once céntimos: por encima del tope")]
+        [DataRow(0.07, 5, false, "siete céntimos con 5 unidades: tolerancia 0,02")]
+        [DataRow(0.02, 5, true, "dos céntimos con 5 unidades")]
+        public async Task Tienda_AlFacturar_EnLosDosSentidos(double centimos, int unidades, bool seRegulariza, string caso)
+        {
+            foreach (int signo in new[] { 1, -1 })
+            {
+                decimal cobrado = 99.15m;
+                decimal facturado = cobrado + (signo * (decimal)centimos);
+                var repo = new RepositorioFalso { Prepagos = cobrado, Datos = DatosTienda(unidades) };
+                repo.Factura.AddRange(FacturaConDiferencia(facturado, cobrado));
+                var (servicio, elmah) = Servicio(repo);
+
+                RegularizacionHecha r = await servicio.RegularizarCentimoPrepago("1", "NV2619999", "u");
+
+                string sentido = signo > 0 ? "a cobrar" : "a favor";
+                if (seRegulariza)
+                {
+                    Assert.IsNotNull(r, $"{caso} ({sentido})");
+                    ApunteRedondeo regularizado = repo.Llamadas.Single().Apuntes.Single();
+                    Assert.AreEqual(signo > 0 ? 1 : 2, regularizado.NumOrden, $"{caso} ({sentido})");
+                    Assert.AreEqual(signo * (decimal)centimos, regularizado.ImportePdte, $"{caso} ({sentido})");
+                    Assert.AreEqual("_FRAVTA", repo.Llamadas.Single().Diario);
+                }
+                else
+                {
+                    Assert.IsNull(r, $"{caso} ({sentido})");
+                    Assert.AreEqual(0, repo.Llamadas.Count, $"{caso} ({sentido})");
+                }
+                Assert.AreEqual(0, elmah.Count, $"{caso} ({sentido})");
+                // Las unidades y los orígenes solo se leen con más de un céntimo y no más de 0,10
+                Assert.AreEqual((decimal)centimos > 0.01m && (decimal)centimos <= 0.10m ? 1 : 0, repo.LecturasDatos, $"{caso} ({sentido})");
+            }
+        }
+
+        [TestMethod]
+        public async Task Tienda_CasoReal_99_15Cobrado_99_22Facturado_30Unidades()
+        {
+            var repo = new RepositorioFalso { Prepagos = 99.15m, Datos = DatosTienda(30) };
+            repo.Factura.AddRange(FacturaConDiferencia(99.22m, 99.15m));
+
+            RegularizacionHecha r = await Servicio(repo).Servicio.RegularizarCentimoPrepago("1", "NV2619999", "u");
+
+            Assert.IsNotNull(r);
+            Assert.AreEqual(0.07m, repo.Llamadas.Single().Apuntes.Single().ImportePdte);
+            Assert.AreEqual("Redondeo prepago NV2619999", repo.Llamadas.Single().Concepto);
+        }
+
+        [TestMethod]
+        public async Task Tienda_SieteCentimosCon30Unidades_PrepagoDeOtroOrigen_NoSeToca()
+        {
+            var casos = new Dictionary<string, DatosToleranciaPrepago>
+            {
+                ["Amazon"] = Datos(30, (OrigenesPrepago.CANAL_EXTERNO, "Amazon.es 408-1234567-1234567")),
+                ["enlace de pago"] = Datos(30, (OrigenesPrepago.ENLACE_TPV, "Tienda Online PayPal")),
+                ["mezcla"] = Datos(30, (OrigenesPrepago.CANAL_EXTERNO, TIENDA_PAYPAL), (OrigenesPrepago.ENLACE_TPV, "Enlace de pago")),
+                ["Origen nulo"] = Datos(30, (null, TIENDA_PAYPAL))
+            };
+            foreach (KeyValuePair<string, DatosToleranciaPrepago> caso in casos)
+            {
+                foreach (int signo in new[] { 1, -1 })
+                {
+                    var repo = new RepositorioFalso { Prepagos = 99.15m, Datos = caso.Value };
+                    repo.Factura.AddRange(FacturaConDiferencia(99.15m + (signo * 0.07m), 99.15m));
+
+                    Assert.IsNull(await Servicio(repo).Servicio.RegularizarCentimoPrepago("1", "NV2619999", "u"), caso.Key);
+                    Assert.AreEqual(0, repo.Llamadas.Count, caso.Key);
+                }
+            }
+        }
+
+        [TestMethod]
+        public async Task Tienda_FallaLaLecturaNueva_ElCentimoSeRegulariza_SinLeerla()
+        {
+            var repo = new RepositorioFalso { Prepagos = 37.94m, FallaDatos = new InvalidOperationException("Invalid column name 'Origen'") };
+            repo.Factura.AddRange(FacturaConDiferencia(37.95m, 37.94m));
+            var (servicio, elmah) = Servicio(repo);
+
+            Assert.IsNotNull(await servicio.RegularizarCentimoPrepago("1", "NV2619913", "u"));
+            Assert.AreEqual(0, repo.LecturasDatos);
+            Assert.AreEqual(0, elmah.Count);
+        }
+
+        [TestMethod]
+        public async Task Tienda_FallaLaLecturaNueva_ConSieteCentimos_SigueConElCentimo_NoLanza_YQuedaEnElmah()
+        {
+            var repo = new RepositorioFalso { Prepagos = 99.15m, FallaDatos = new InvalidOperationException("Invalid column name 'Origen'") };
+            repo.Factura.AddRange(FacturaConDiferencia(99.22m, 99.15m));
+            var (servicio, elmah) = Servicio(repo);
+
+            Assert.IsNull(await servicio.RegularizarCentimoPrepago("1", "NV2619999", "u"));
+            Assert.AreEqual(1, repo.LecturasDatos);
+            Assert.AreEqual(0, repo.Llamadas.Count);
+            StringAssert.Contains(elmah.Single().Message, "tolerancia de un céntimo");
+        }
+
+        [TestMethod]
+        public void Tienda_QueRegularizar_NuncaPasaDelTope_AunqueSeLePida()
+        {
+            Assert.IsNull(ReglaCentimoPrepagoFactura.QueRegularizar(FacturaConDiferencia(99.30m, 99.15m), 99.15m, 1m));
+            Assert.IsNotNull(ReglaCentimoPrepagoFactura.QueRegularizar(FacturaConDiferencia(99.25m, 99.15m), 99.15m, 1m));
+        }
+
+        [TestMethod]
+        public void Tienda_LaLimpiezaNoCambia_SigueConElCentimo()
+        {
+            Assert.AreEqual(0.01m, ReglaCentimosExtracto.TOPE);
+            Assert.IsFalse(ReglaCentimosExtracto.EsCentimo(0.07m));
+        }
+
+        [TestMethod]
+        public void Sql_DatosTolerancia_LineasDeProductoConImporteYPrepagosDeLaFactura()
+        {
+            string sql = RepositorioRegularizacionCentimosSql.SQL_DATOS_TOLERANCIA;
+            StringAssert.Contains(sql, "l.TipoLinea = @tipoProducto");
+            StringAssert.Contains(sql, "l.Total <> 0");
+            StringAssert.Contains(sql, "ABS(");
+            StringAssert.Contains(sql, "p.Factura = @factura");
+            StringAssert.Contains(sql, "p.Origen");
+        }
+
         // ---------- La consulta (forma) ----------
 
         [TestMethod]
@@ -457,6 +659,118 @@ namespace NestoAPI.Tests.Infraestructure.Centimos
             StringAssert.Contains(i.Sql, "DATEADD(day, -1, @Ahora)");
             StringAssert.Contains(i.QueHacer, "RegularizarCentimos");
             Assert.IsFalse(Regex.IsMatch(i.Sql, @"\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|TRUNCATE)\b", RegexOptions.IgnoreCase));
+        }
+    }
+
+    /// <summary>
+    /// NestoAPI#928: la consulta de la tolerancia de la tienda (<see cref="RepositorioRegularizacionCentimosSql.SQL_DATOS_TOLERANCIA"/>)
+    /// contra un SQL Server DE VERDAD (LocalDB; sin ella, Inconclusive), con las tablas creadas desde el SSDL y la columna Origen de fuera del EDMX.
+    /// </summary>
+    [TestClass]
+    public class RegularizacionCentimosLocalDbTests
+    {
+        private const string SERVIDOR = @"Data Source=(localdb)\MSSQLLocalDB;Integrated Security=True;Connect Timeout=30";
+        private static string baseDatos;
+        private static string motivoSinProbar;
+
+        [ClassInitialize]
+        public static void CrearBase(TestContext contexto)
+        {
+            try
+            {
+                baseDatos = "NestoApiTest_Centimos_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                Ejecutar("master", $"CREATE DATABASE [{baseDatos}]");
+                System.Xml.Linq.XDocument ssdl = EsquemaDesdeSsdl.Leer();
+                foreach (string tabla in new[] { "LinPedidoVta", "Prepagos" })
+                {
+                    Ejecutar(baseDatos, EsquemaDesdeSsdl.CrearTabla(ssdl, tabla));
+                }
+                // Fuera del EDMX: Scripts/Prepagos_Origen.sql
+                Ejecutar(baseDatos, "ALTER TABLE dbo.Prepagos ADD Origen varchar(20) NULL");
+            }
+            catch (Exception ex)
+            {
+                motivoSinProbar = "Sin LocalDB ((localdb)\\MSSQLLocalDB) no se puede probar la consulta contra SQL de verdad: " + ex.Message;
+                baseDatos = null;
+            }
+        }
+
+        [ClassCleanup]
+        public static void BorrarBase()
+        {
+            if (baseDatos != null)
+            {
+                System.Data.SqlClient.SqlConnection.ClearAllPools();
+                Ejecutar("master", $"ALTER DATABASE [{baseDatos}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{baseDatos}]");
+            }
+        }
+
+        private static void Ejecutar(string catalogo, string sql)
+        {
+            using (var conexion = new System.Data.SqlClient.SqlConnection(SERVIDOR + ";Initial Catalog=" + catalogo))
+            using (var comando = new System.Data.SqlClient.SqlCommand(sql, conexion))
+            {
+                conexion.Open();
+                _ = comando.ExecuteNonQuery();
+            }
+        }
+
+        private static List<(string Origen, string Concepto, int Unidades)> Leer(string factura)
+        {
+            var filas = new List<(string, string, int)>();
+            using (var conexion = new System.Data.SqlClient.SqlConnection(SERVIDOR + ";Initial Catalog=" + baseDatos))
+            using (var comando = new System.Data.SqlClient.SqlCommand(RepositorioRegularizacionCentimosSql.SQL_DATOS_TOLERANCIA, conexion))
+            {
+                _ = comando.Parameters.AddWithValue("@empresa", "1");
+                _ = comando.Parameters.AddWithValue("@factura", factura);
+                _ = comando.Parameters.AddWithValue("@tipoProducto", Constantes.TiposLineaVenta.PRODUCTO);
+                conexion.Open();
+                using (System.Data.SqlClient.SqlDataReader r = comando.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        filas.Add((r.IsDBNull(0) ? null : r.GetString(0), r.GetString(1), r.GetInt32(2)));
+                    }
+                }
+            }
+            return filas;
+        }
+
+        [TestMethod]
+        public void DatosTolerancia_UnidadesDeProductoConImporte_YLosPrepagosDeEsaFactura()
+        {
+            if (motivoSinProbar != null)
+            {
+                Assert.Inconclusive(motivoSinProbar);
+            }
+            Ejecutar(baseDatos, @"
+SET IDENTITY_INSERT dbo.LinPedidoVta ON;
+INSERT INTO dbo.LinPedidoVta (Empresa, [Número], [Nº Orden], Estado, TipoLinea, Cantidad, Total, [Nº Factura]) VALUES
+    ('1', 900, 1, 4, 1, 20, 88.00, 'NV2699001'),
+    ('1', 900, 2, 4, 1, 10, 44.00, 'NV2699001'),
+    ('1', 900, 3, 4, 1, -2, -8.80, 'NV2699001'),
+    ('1', 900, 4, 4, 1, 3, 0, 'NV2699001'),
+    ('1', 900, 5, 4, 2, 1, 4.95, 'NV2699001'),
+    ('1', 900, 6, 4, 0, 0, 0, 'NV2699001'),
+    ('1', 901, 1, 4, 1, 50, 10.00, 'NV2699002'),
+    ('3', 902, 1, 4, 1, 70, 10.00, 'NV2699001');
+SET IDENTITY_INSERT dbo.LinPedidoVta OFF;
+INSERT INTO dbo.Prepagos (Empresa, Pedido, Importe, Factura, CuentaContable, ConceptoAdicional, Usuario, Origen) VALUES
+    ('1', 900, 50.00, 'NV2699001', '57200013', 'Tienda Online PayPal', 'u', 'CANAL_EXTERNO'),
+    ('1', 900, 49.15, 'NV2699001', '57200013', 'Tienda Online Card via Stripe', 'u', NULL),
+    ('1', 901, 10.00, 'NV2699002', '57200013', 'Amazon.es 408-1', 'u', 'CANAL_EXTERNO'),
+    ('1', 903, 10.00, NULL, '57200013', 'Tienda Online PayPal', 'u', 'CANAL_EXTERNO');");
+
+            List<(string Origen, string Concepto, int Unidades)> filas = Leer("NV2699001");
+
+            Assert.AreEqual(2, filas.Count);
+            // 20 + 10 + |−2| de producto con importe; ni el regalo a 0, ni la cuenta contable, ni el texto, ni otra empresa
+            Assert.IsTrue(filas.All(f => f.Unidades == 32));
+            CollectionAssert.AreEquivalent(new[] { "Tienda Online PayPal", "Tienda Online Card via Stripe" }, filas.Select(f => f.Concepto).ToList());
+            Assert.AreEqual("CANAL_EXTERNO", filas.Single(f => f.Concepto == "Tienda Online PayPal").Origen);
+            Assert.IsNull(filas.Single(f => f.Concepto == "Tienda Online Card via Stripe").Origen);
+            Assert.AreEqual(0, Leer("NV2699999").Count);
+            Assert.AreEqual(50, Leer("NV2699002").Single().Unidades);
         }
     }
 }
