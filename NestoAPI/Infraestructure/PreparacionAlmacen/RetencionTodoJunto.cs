@@ -379,6 +379,12 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             this.avisos = avisos;
         }
 
+        /// <summary>
+        /// Novedad 1711: ¿el pedido es una nota «Ruta» todo junto de «Pagar todo y servir lo que falta»? Entonces no se sirve solo lo que hay.
+        /// Null (los tests de antes): no se comprueba.
+        /// </summary>
+        public Func<string, int, Task<bool>> EsNotaRutaTodoJunto { get; set; }
+
         public static bool EsDeLosGrupos(IPrincipal usuario) => usuario != null && GRUPOS.Any(g => usuario.IsInRoleSinDominio(g));
 
         /// <summary>Quien hizo el pedido, uno de sus vendedores (claim «Vendedor» o usuario del vendedor) o los grupos.</summary>
@@ -467,6 +473,13 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                     "Solo puede decidirlo quien hizo el pedido, su vendedor, Almacén, Administración, Dirección o Informática.");
             }
             string quien = UsuarioAuditoriaHelper.ParaAuditoria(usuario?.Identity?.Name);
+            if (decision == EstadosRetencionPorFalta.SERVIR_LO_QUE_HAY && EsNotaRutaTodoJunto != null
+                && await EsNotaRutaTodoJunto(emp, pedido).ConfigureAwait(false))
+            {
+                // Novedad 1711: lo pagado entero en la tienda que sale de Algete por ruta no se sirve por partes
+                return ResultadoRetencionPorFalta<RetencionPorFaltaDTO>.Mal(HttpStatusCode.BadRequest,
+                    ReglaNotaRutaTodoJunto.MensajeServirLoQueHay(pedido));
+            }
             if (decision == EstadosRetencionPorFalta.SERVIR_LO_QUE_HAY)
             {
                 if (!await repositorio.ServirLoQueHay(retencion.Id, quien).ConfigureAwait(false))

@@ -821,6 +821,7 @@
     <Compile Include="Controllers\PedidosVentaRegaloPrimerPedidoController.cs" />
     <Compile Include="Controllers\PedidosVentaRecogerTiendaController.cs" />
     <Compile Include="Infraestructure\PedidosVenta\LoQueFaltaEnAlgete.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\NoSeLlevaHoy.cs" />
     <Compile Include="Infraestructure\PedidosVenta\PagarTodoYServirLoQueFalta.cs" />
     <Compile Include="Controllers\CorreoBienvenidaClientesController.cs" />
     <Compile Include="Controllers\EnvioDocumentosCorreoController.cs" />

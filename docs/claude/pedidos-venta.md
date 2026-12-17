@@ -1022,6 +1022,64 @@ cambiar el mensaje, no puede dar esa fecha».
   stock con el texto idéntico al de antes —ensayo y de verdad—, nada con stock, lecturas que fallan, la regla de la fecha de compra y el
   aviso de la nota) y `CreadorNotaEntregaPendienteTests` (comentario sin prometer la reposición y fecha de la línea sin cambiar).
 
+### «No se lo lleva hoy»: lo que la clienta no se lleva aunque haya stock (novedad 1711, 17/12/26)
+
+Caso: pedido 933411 de Reina. El 33253 tenía stock en la tienda pero la clienta no se lo llevaba: tenía que salir en la misma factura y
+quedar pendiente. Escribieron «recoger» a mano en Nesto viejo. LÍMITE de Carlos (literal): «La opción de pagar todo e ir a recogerlo a tienda
+cuando quiera la clienta, me parece bien. Pagarlo todo y que se lleve lo que quiera de tienda ahora y el resto de Algete de una vez también me
+parece bien. Lo que no permitimos de ninguna manera es pagarlo todo, que se lleve una parte de tienda y el resto mandarlo de Algete poco a poco.»
+- **API (aditivo)**: `NoSeLlevaHoy` en la petición, `[{NumeroOrden, Unidades}]` (sin unidades, la línea entera). Validación (400 de usted):
+  línea viva de ESE pedido (sin picking, albarán ni facturar), una sola vez, unidades entre 1 y la cantidad. Por línea, Queda = máximo entre
+  lo que falta por stock y lo que no se lleva (sin contar dos veces; el disponible se reparte como siempre). DTO por línea: `NoSeLleva`
+  (de lo que queda, lo que tenía stock) y `Falta` (= Queda − NoSeLleva). Sin la lista (null o vacía), EXACTAMENTE lo de antes: mismas
+  cuentas, mismos textos y el mismo JSON del rastro (los campos nuevos solo se añaden con la lista). La lista viaja en el ensayo y en el de
+  verdad; el rastro lleva `NoSeLlevaHoy` (la lista validada) y `NoSeLleva` [{Producto, Unidades, Falta}] (lo lee la nota).
+- **El 400 de «hay stock para todo»** no aplica con algo marcado. **No se lleva NADA**: con «Recoge en tienda» se permite (es «pagar todo e
+  ir a recogerlo cuando quiera»; ya pasaba sin stock ninguno); con «Ruta» y stock de TODO en la tienda, 400 `MENSAJE_NADA_POR_RUTA` («La
+  clienta no se lleva nada y en la tienda hay stock de todo: para enviárselo por ruta, hágalo como un pedido del almacén de Algete. Si lo va a
+  recoger en la tienda cuando quiera, elija «Recoge en tienda».»), la misma decisión del 10/12; con algo que falte por stock, sí (como hoy
+  sin stock).
+- **Textos** (`ReglaNoSeLlevaHoy`, `Infraestructure/PedidosVenta/NoSeLlevaHoy.cs`): viñeta «· 33253: se lleva 0 de 2; quedan 2 (2 no se las
+  lleva hoy aunque hay en la tienda).» (con falta: «… y N faltan en la tienda»). «Recoge en tienda»: «Lo que no se lleva hoy (33253) se queda
+  en la tienda de Reina para cuando venga a recogerlo.» sin prometer reposición y, si además falta algo, el texto de 1711 debajo; a Algete
+  solo se le pregunta por lo que falta. `LlegadaEstimada` = hoy si no falta nada por stock. «Ruta»: «Lo que no se lleva hoy (33253) no sale
+  de la tienda: se le enviará por ruta (16) desde Algete con lo que falta, todo junto, en cuanto haya stock de todo.» (sin falta, sin «con
+  lo que falta»).
+- **La nota** (`CreadorNotaEntregaPendiente`): NO cambia cómo nace (una nota, misma fecha: la siguiente reposición o 2099). Comentario con
+  «Recoge en tienda»: «SE RECOGE EN LA TIENDA DE REINA: 33253 (2 uds.): NO SE LO LLEVÓ y se queda en la tienda (había stock) para cuando
+  venga a recogerlo. Lo demás: …» (lo demás, el aviso de siempre o el de 1711). Con «Ruta»: «SE ENVÍA POR RUTA DESDE ALGETE, TODO JUNTO: es
+  lo que faltaba en la tienda de Reina y lo que la clienta no se llevó aunque había en la tienda (33253). No se sirve por partes.» Sin nada
+  marcado, los comentarios de siempre.
+  - **¿Da problemas la misma fecha con «Recoge en tienda»?** Lo que se queda en la tienda nace con la fecha de la siguiente reposición: si
+    viene antes, «Entregar ahora» la entrega (no espera a la fecha); si no viene nunca, la nota sigue viva como cualquier «Recoge en tienda»
+    (y, cuando pasa la fecha, la promesa en riesgo/pedido perfecto la podrían ver tarde: es lo mismo que ya pasa hoy si no viene a por lo
+    que llegó). Sin calendario, 2099 y el aviso «SIN FECHA…», como siempre. Las unidades no se mueven con el albarán (Recoger), así que el
+    stock de la tienda las sigue teniendo y la nota las tiene reservadas; la reposición no pide nada de más (pendiente = stock).
+- **Nota «Ruta» nunca por partes** (`ReglaNotaRutaTodoJunto`, `GuardaNotaRutaTodoJunto`): al crear la nota con «Ruta», una fila en
+  Modificaciones (Tabla `NotaEntregaRutaTodoJunto`, Anterior «Empresa e · pedido NOTA», Nuevo {PedidoOrigen, AlbaranOrigen, Almacen}) en el
+  mismo SaveChanges. Para las nacidas antes, vale la última elección «Ruta» del pedido de origen (rastro `PedidoRecogerTienda`). Nunca por el
+  comentario. Una consulta, y solo para notas.
+  - **PUT del pedido/nota**: pasar una de estas notas a «Según vaya entrando», «Tras reponer de tiendas» o «Ahora lo que hay, el resto de una
+    vez» → 400 «La nota de entrega N es lo que faltaba de un pedido pagado entero en la tienda y se envía por ruta desde Algete todo junto:
+    no se puede pasar a «…». Lo que se paga todo en la tienda y se manda desde Algete sale de una vez, nunca por partes.» Todo junto (1),
+    junto con lo pendiente (6) y retenido (5) sí. Sin consulta si no es nota, si el modo no cambia o si el nuevo no la parte.
+  - **Retenido por falta en el picking** (#858): «ServirLoQueHay» de una de estas notas → 400 «… no se puede servir solo lo que hay. Elija
+    «Esperar»: saldrá cuando esté todo.» (`ServicioRetencionesPorFalta.EsNotaRutaTodoJunto`, dos lecturas cortas solo en esa decisión).
+  - Ya cubierto: «Ampliar» y unir no aceptan notas (el PUT rechaza cambiar líneas de una nota, también dentro de UnirPedidos); desmarcar
+    «Servir en cuanto haya stock» solo cambia la fecha (no el modo); el picking no parte un «todo junto».
+  - **Caminos por los que aún podría salir a trozos (no tocados)**: (1) Nesto viejo escribe `ServirJunto` en CabPedidoVta sin pasar por la
+    API (haría falta un disparador como los de #590); (2) una falta física en el picking con la retención «todo junto» apagada
+    (`Picking.TodoJuntoRetener` = 0) o en una línea que no retiene (base 0, ficticio): lo cogido sale y la falta queda pendiente, como en
+    cualquier «todo junto»; (3) el «No está» con falta definitiva, que pasa por la misma retención.
+- **Nesto**: en «Lo que falta en la tienda» (detalle del pedido), debajo de las dos entregas, la lista de las líneas vivas con la casilla «No
+  se lo lleva hoy» (sin marcar) y las unidades (por defecto, la línea entera; se ajustan entre 1 y la cantidad). El apartado se ve aunque
+  haya stock de todo (como antes: lo que decide es la API). Al recargar o cambiar de pedido, desmarcado. Las líneas son las que había al
+  cargar el pedido: una línea añadida sin recargar no sale hasta recargar (si se manda una que ya no es viva, 400 de la API).
+- Tests: `NoSeLlevaHoyTests` (regla, validación, sin la lista igual, rastro, servicio con las dos entregas y la nota «Ruta»),
+  `CreadorNotaEntregaPendienteTests` (marca, comentarios, una nota y misma fecha), `RetencionTodoJuntoTests` («ServirLoQueHay» de la nota
+  «Ruta»); en Nesto, `DetallePedidoViewModelPagarTodoTests` (lista, desmarcado al recargar, misma lista en el ensayo y de verdad, cuerpo
+  sin la lista igual que antes).
+
 ## Pedidos pendientes de recoger en una tienda (sugerencia 1627 de Paloma, 10/12/26): análisis y opción (B) construida
 
 Paloma (Alcobendas) quiere ver los pedidos con almacén ALC pendientes de que vengan a recogerlos, también las notas de entrega. Carlos

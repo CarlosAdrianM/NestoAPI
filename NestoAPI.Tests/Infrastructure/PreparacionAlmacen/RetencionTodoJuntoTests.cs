@@ -343,6 +343,34 @@ namespace NestoAPI.Tests.Infrastructure.PreparacionAlmacen
         }
 
         [TestMethod]
+        public async Task Decidir_ServirLoQueHay_NotaRutaDePagarTodo_400YNoSeSirve()
+        {
+            // Novedad 1711: lo pagado entero en la tienda que sale de Algete por ruta no se sirve por partes
+            var repo = new RepositorioFalso();
+            ServicioRetencionesPorFalta servicio = Servicio(repo);
+            servicio.EsNotaRutaTodoJunto = (e, p) => Task.FromResult(e == "1" && p == 930500);
+
+            ResultadoRetencionPorFalta<RetencionPorFaltaDTO> r = await servicio.Decidir("1", 930500, Decision("ServirLoQueHay"), Usuario("NUEVAVISION\\Ana"));
+
+            Assert.AreEqual(HttpStatusCode.BadRequest, r.Codigo);
+            Assert.AreEqual(0, repo.Servidas.Count);
+        }
+
+        [TestMethod]
+        public async Task Decidir_Esperar_NotaRutaDePagarTodo_SiSePuede_YNiSePregunta()
+        {
+            var repo = new RepositorioFalso();
+            ServicioRetencionesPorFalta servicio = Servicio(repo);
+            int preguntas = 0;
+            servicio.EsNotaRutaTodoJunto = (e, p) => { preguntas++; return Task.FromResult(true); };
+
+            ResultadoRetencionPorFalta<RetencionPorFaltaDTO> r = await servicio.Decidir("1", 930500, Decision("Esperar"), Usuario("NUEVAVISION\\Ana"));
+
+            Assert.AreEqual(HttpStatusCode.OK, r.Codigo);
+            Assert.AreEqual(0, preguntas);
+        }
+
+        [TestMethod]
         public async Task Decidir_Esperar_SaleDelPickingYDiceQueHayQueUbicar()
         {
             var repo = new RepositorioFalso();

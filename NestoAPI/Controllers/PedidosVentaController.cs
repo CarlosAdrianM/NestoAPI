@@ -1559,6 +1559,14 @@ namespace NestoAPI.Controllers
             return error == null ? (IHttpActionResult)Ok() : BadRequest(error);
         }
 
+        /// <summary>Novedad 1711: ¿la nota es «Ruta» todo junto? (empresa, nota, pedido de origen). Sustituible en tests.</summary>
+        internal Func<string, int, int?, Task<bool>> EsNotaRutaTodoJunto
+        {
+            get => esNotaRutaTodoJunto ?? ((e, n, o) => Infraestructure.PedidosVenta.GuardaNotaRutaTodoJunto.EsNotaRuta(db, e, n, o));
+            set => esNotaRutaTodoJunto = value;
+        }
+        private Func<string, int, int?, Task<bool>> esNotaRutaTodoJunto;
+
         /// <summary>NestoAPI#688: la fecha mínima de las notas (sustituible en tests; null = la de siempre).</summary>
         internal Func<DateTime, string, string, DateTime> FechaEntregaAjustadaNotas { get; set; }
 
@@ -2355,6 +2363,14 @@ namespace NestoAPI.Controllers
                 {
                     throw new Infraestructure.PedidosVenta.ModoConPickingException(motivoConPicking, pedido.empresa, pedido.numero);
                 }
+            }
+            // Novedad 1711: la nota «Ruta» de «Pagar todo y servir lo que falta» sale de Algete todo junto, nunca por partes. Solo consulta si
+            // es una nota y el modo nuevo la partiría.
+            string motivoNotaRuta = await Infraestructure.PedidosVenta.GuardaNotaRutaTodoJunto.MotivoCambioModo(cabPedidoVta, modoEfectivoAnterior,
+                Constantes.Pedidos.ModosServicio.Efectivo(pedido.modoServicio, pedido.servirJunto), EsNotaRutaTodoJunto).ConfigureAwait(true);
+            if (motivoNotaRuta != null)
+            {
+                return BadRequest(motivoNotaRuta);
             }
             // NestoAPI#518: solo si el modo CAMBIA; un pedido que no toca el modo no se bloquea por el stock.
             ComprobarModoServicioAlModificar(pedido, modoEfectivoAnterior);

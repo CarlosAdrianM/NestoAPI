@@ -1206,6 +1206,7 @@
     <Compile Include="Infrastructure\PedidosVenta\AplazamientoPedidoConPickingTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\AbonoSoloLoCompradoTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\LoQueFaltaEnAlgeteTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\NoSeLlevaHoyTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\PagarTodoYServirLoQueFaltaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\AplazamientoEnvioEnAgenciaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\RetencionPedidosTests.cs" />

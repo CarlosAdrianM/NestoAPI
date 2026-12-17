@@ -48,6 +48,23 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         /// <summary>Null o true (por defecto): solo calcula y dice qué pasaría. False: lo escribe.</summary>
         public bool? Ensayo { get; set; }
+
+        /// <summary>
+        /// Novedad 1711 (Carlos 17/12/26), opcional y aditiva: las líneas (o unidades) que la clienta NO se lleva hoy aunque haya stock en
+        /// la tienda. Se suman a lo que falta por stock sin contar dos veces (Queda = máximo entre lo que falta y lo que no se lleva). Sin
+        /// ella (null o vacía), exactamente lo de antes.
+        /// </summary>
+        public List<LineaNoSeLlevaHoyDTO> NoSeLlevaHoy { get; set; }
+    }
+
+    /// <summary>Novedad 1711: una línea que la clienta no se lleva hoy.</summary>
+    public class LineaNoSeLlevaHoyDTO
+    {
+        /// <summary>El Nº de orden de la línea (viva) del pedido.</summary>
+        public int NumeroOrden { get; set; }
+
+        /// <summary>Las unidades que no se lleva (entre 1 y la cantidad de la línea); null = toda la línea.</summary>
+        public int? Unidades { get; set; }
     }
 
     /// <summary>Novedad 1564: una línea del pedido, con lo que se lleva hoy y lo que queda.</summary>
@@ -63,6 +80,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public int SeLleva { get; set; }
         /// <summary>Lo que queda (= el Recoger de la línea: se factura, no se entrega con el albarán).</summary>
         public int Queda { get; set; }
+        /// <summary>
+        /// Novedad 1711: de lo que queda, las unidades que la clienta no se lleva hoy aunque HAY stock en la tienda (0 sin la lista). Con
+        /// «Recoge en tienda» se quedan en la tienda para cuando venga; con «Ruta» salen de Algete con lo demás, todo junto.
+        /// </summary>
+        public int NoSeLleva { get; set; }
+        /// <summary>Novedad 1711: de lo que queda, lo que falta porque no hay stock en la tienda (= Queda − NoSeLleva; sin la lista, = Queda).</summary>
+        public int Falta => Queda - NoSeLleva;
         /// <summary>El Recoger que tenía la línea antes.</summary>
         public int RecogerAntes { get; set; }
         /// <summary>
@@ -159,6 +183,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public bool? AlgeteComprobado { get; set; }
         public int UnidadesSeLleva => Lineas.Sum(l => l.SeLleva);
         public int UnidadesQuedan => Lineas.Sum(l => l.Queda);
+        /// <summary>Novedad 1711: lo que no se lleva hoy habiendo stock en la tienda.</summary>
+        public int UnidadesNoSeLleva => Lineas.Sum(l => l.NoSeLleva);
+        /// <summary>Novedad 1711: la lista de la petición ya validada, con las unidades de cada línea (para el rastro); vacía sin ella.</summary>
+        public List<LineaNoSeLlevaHoyDTO> NoSeLlevaPedido { get; set; } = new List<LineaNoSeLlevaHoyDTO>();
     }
 
     /// <summary>
@@ -174,6 +202,21 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public bool? AlgeteComprobado { get; set; }
         /// <summary>Novedad 1711: lo que no estaba en Algete al pagarlo, con la llegada prevista de su compra.</summary>
         public List<PendienteCompraRecogerTienda> PendientesCompra { get; set; } = new List<PendienteCompraRecogerTienda>();
+        /// <summary>
+        /// Novedad 1711 («No se lo lleva hoy»): lo que la clienta no se llevó habiendo stock en la tienda, por producto. Vacía en las
+        /// elecciones anteriores o sin la lista: la nota, como antes.
+        /// </summary>
+        public List<NoSeLlevaRecogerTienda> NoSeLleva { get; set; } = new List<NoSeLlevaRecogerTienda>();
+    }
+
+    /// <summary>Novedad 1711: un producto que la clienta no se llevó habiendo stock en la tienda (en el rastro, para la nota).</summary>
+    public class NoSeLlevaRecogerTienda
+    {
+        public string Producto { get; set; }
+        /// <summary>Las unidades con stock en la tienda que no se llevó.</summary>
+        public int Unidades { get; set; }
+        /// <summary>Las unidades del mismo producto que faltaban por stock (las que llegan de Algete o de una compra).</summary>
+        public int Falta { get; set; }
     }
 
     /// <summary>
@@ -240,6 +283,16 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// un producto que no está = sin stock.
         /// </summary>
         public static DecisionRecogerTienda Decidir(PedidoRecogerTienda pedido, IDictionary<string, StockTiendaProducto> stocks)
+            => Decidir(pedido, stocks, null);
+
+        /// <summary>
+        /// Novedad 1711: con <paramref name="noSeLlevaHoy"/> (opcional), lo que la clienta no se lleva hoy aunque haya stock: Queda de cada
+        /// línea = máximo entre lo que falta por stock y lo que no se lleva (el disponible se reparte como siempre). Cada línea de la lista
+        /// tiene que ser una línea viva de ESTE pedido, una sola vez, con entre 1 y su cantidad (sin unidades, toda la línea). Con algo
+        /// marcado, el 400 de «hay stock para todo» no aplica. Sin la lista (null o vacía), exactamente lo de antes.
+        /// </summary>
+        public static DecisionRecogerTienda Decidir(PedidoRecogerTienda pedido, IDictionary<string, StockTiendaProducto> stocks,
+            IEnumerable<LineaNoSeLlevaHoyDTO> noSeLlevaHoy)
         {
             if (pedido == null)
             {
@@ -265,7 +318,17 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     $"Reina, y este tiene {string.Join(", ", almacenes.Select(a => string.IsNullOrEmpty(a) ? "(sin almacén)" : a))}.");
             }
             string almacen = almacenes[0];
-            var decision = new DecisionRecogerTienda { Almacen = almacen };
+            string motivoNoSeLleva = ValidarNoSeLlevaHoy(vivas, noSeLlevaHoy, out Dictionary<int, int> noSeLlevaPorLinea);
+            if (motivoNoSeLleva != null)
+            {
+                return Error(400, motivoNoSeLleva);
+            }
+            var decision = new DecisionRecogerTienda
+            {
+                Almacen = almacen,
+                NoSeLlevaPedido = noSeLlevaPorLinea.OrderBy(kv => kv.Key)
+                    .Select(kv => new LineaNoSeLlevaHoyDTO { NumeroOrden = kv.Key, Unidades = kv.Value }).ToList()
+            };
             stocks = stocks ?? new Dictionary<string, StockTiendaProducto>();
 
             foreach (IGrouping<string, LineaRecogerTienda> grupo in vivas.GroupBy(l => Clave(l.Producto)))
@@ -284,6 +347,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     int disponible = Math.Max(0, restante);
                     int seLleva = Math.Min(cantidad, disponible);
                     restante -= seLleva;
+                    // Novedad 1711: lo que no se lleva hoy se suma a lo que falta sin contar dos veces
+                    int falta = cantidad - seLleva;
+                    noSeLlevaPorLinea.TryGetValue(linea.NumeroOrden, out int noSeLlevaPedido);
+                    int queda = Math.Max(falta, noSeLlevaPedido);
                     decision.Lineas.Add(new LineaPagarTodoYServirLoQueFaltaDTO
                     {
                         NumeroOrden = linea.NumeroOrden,
@@ -291,8 +358,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         Texto = linea.Texto?.Trim(),
                         Cantidad = cantidad,
                         Disponible = disponible,
-                        SeLleva = seLleva,
-                        Queda = cantidad - seLleva,
+                        SeLleva = cantidad - queda,
+                        Queda = queda,
+                        NoSeLleva = queda - falta,
                         RecogerAntes = linea.Recoger
                     });
                     if (linea.Estado == Constantes.EstadosLineaVenta.PENDIENTE)
@@ -309,6 +377,59 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             return decision;
         }
+
+        /// <summary>
+        /// Novedad 1711: valida la lista de «no se lo lleva hoy». Null si vale (y <paramref name="porLinea"/> con las unidades de cada Nº de
+        /// orden; sin unidades, la cantidad entera); si no, el motivo de usted.
+        /// </summary>
+        internal static string ValidarNoSeLlevaHoy(IEnumerable<LineaRecogerTienda> vivas, IEnumerable<LineaNoSeLlevaHoyDTO> noSeLlevaHoy,
+            out Dictionary<int, int> porLinea)
+        {
+            porLinea = new Dictionary<int, int>();
+            var vivasPorOrden = new Dictionary<int, LineaRecogerTienda>();
+            foreach (LineaRecogerTienda viva in vivas ?? Enumerable.Empty<LineaRecogerTienda>())
+            {
+                vivasPorOrden[viva.NumeroOrden] = viva;
+            }
+            foreach (LineaNoSeLlevaHoyDTO pedida in noSeLlevaHoy ?? Enumerable.Empty<LineaNoSeLlevaHoyDTO>())
+            {
+                if (pedida == null)
+                {
+                    continue;
+                }
+                if (!vivasPorOrden.TryGetValue(pedida.NumeroOrden, out LineaRecogerTienda linea))
+                {
+                    return $"La línea {pedida.NumeroOrden} no es una línea de producto pendiente de este pedido (sin picking ni albarán): no se " +
+                        "puede marcar como «No se lo lleva hoy». Recargue el pedido y vuelva a intentarlo.";
+                }
+                if (porLinea.ContainsKey(pedida.NumeroOrden))
+                {
+                    return $"La línea {pedida.NumeroOrden} ({linea.Producto?.Trim()}) está dos veces en «No se lo lleva hoy».";
+                }
+                int cantidad = linea.Cantidad ?? 0;
+                int unidades = pedida.Unidades ?? cantidad;
+                if (unidades < 1 || unidades > cantidad)
+                {
+                    return $"En la línea {pedida.NumeroOrden} ({linea.Producto?.Trim()}) indique entre 1 y {cantidad} unidades que no se lleva hoy.";
+                }
+                porLinea[pedida.NumeroOrden] = unidades;
+            }
+            return null;
+        }
+
+        public const string MENSAJE_NADA_POR_RUTA =
+            "La clienta no se lleva nada y en la tienda hay stock de todo: para enviárselo por ruta, hágalo como un pedido del almacén de Algete. " +
+            "Si lo va a recoger en la tienda cuando quiera, elija «Recoge en tienda».";
+
+        /// <summary>
+        /// Novedad 1711: por ruta, si la clienta no se lleva NADA y en la tienda hay stock de todo, es un pedido de Algete pagado en la tienda:
+        /// lo mismo que el 400 de <see cref="MENSAJE_HAY_STOCK"/> (Carlos 10/12/26). Con algo que falte por stock (como hasta hoy sin stock
+        /// ninguno) o con «Recoge en tienda» («pagar todo e ir a recogerlo cuando quiera», Carlos 17/12/26), vale.
+        /// </summary>
+        public static string MotivoNadaPorRuta(DecisionRecogerTienda d, string entrega)
+            => entrega == EntregasLoQueFalta.RUTA && d != null && d.Lineas.Any() && d.UnidadesSeLleva == 0 && d.Lineas.All(l => l.Falta == 0)
+                ? MENSAJE_NADA_POR_RUTA
+                : null;
 
         /// <summary>
         /// Por ruta: la ruta de la ficha del cliente es la de la nota. Null si vale; si no, el motivo (sin ruta o de recogida en tienda, que no
@@ -337,13 +458,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public static string Mensaje(int pedido, DecisionRecogerTienda d, string entrega, string rutaNota, DateTime? llegada, bool ensayo)
         {
             string tienda = TextosServirJuntoTienda.Sede(d.Almacen);
-            string lineas = string.Join("\r\n", d.Lineas.Select(l => l.Queda == 0
-                ? $"  · {l.Producto}: se lleva las {l.Cantidad}."
-                : $"  · {l.Producto}: se lleva {l.SeLleva} de {l.Cantidad}; quedan {l.Queda}."));
-            // Novedad 1711: con «Recoge en tienda», la siguiente reposición solo para lo que hay en Algete (llegada = la próxima reposición)
+            string lineas = string.Join("\r\n", d.Lineas.Select(LineaMensaje));
+            // Novedad 1711: con «Recoge en tienda», la siguiente reposición solo para lo que hay en Algete (llegada = la próxima reposición).
+            // Lo que no se lleva hoy habiendo stock se dice aparte («No se lo lleva hoy»); sin la lista, los textos de antes.
             string loQueFalta = entrega == EntregasLoQueFalta.RUTA
-                ? $"Lo que falta se le enviará por ruta ({rutaNota}) desde Algete en cuanto haya stock de todo."
-                : ReglaLoQueFaltaEnAlgete.TextoRecogeEnTienda(d, llegada);
+                ? ReglaNoSeLlevaHoy.TextoRuta(d, rutaNota)
+                : ReglaNoSeLlevaHoy.TextoRecogeEnTienda(d, llegada);
             if (ensayo)
             {
                 return $"Se facturará y se cobrará todo el pedido {pedido}, pero hoy se entregan {d.UnidadesSeLleva} unidades y quedan " +
@@ -355,6 +475,24 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 "factura como siempre: se cobra todo y se entrega lo que hay.";
         }
 
+        /// <summary>Una viñeta del mensaje. Sin «No se lo lleva hoy», la de antes.</summary>
+        private static string LineaMensaje(LineaPagarTodoYServirLoQueFaltaDTO l)
+        {
+            if (l.Queda == 0)
+            {
+                return $"  · {l.Producto}: se lleva las {l.Cantidad}.";
+            }
+            if (l.NoSeLleva == 0)
+            {
+                return $"  · {l.Producto}: se lleva {l.SeLleva} de {l.Cantidad}; quedan {l.Queda}.";
+            }
+            string noSeLleva = l.NoSeLleva == 1
+                ? "1 no se la lleva hoy aunque hay en la tienda"
+                : $"{l.NoSeLleva} no se las lleva hoy aunque hay en la tienda";
+            string falta = l.Falta == 0 ? string.Empty : $" y {l.Falta} {(l.Falta == 1 ? "falta" : "faltan")} en la tienda";
+            return $"  · {l.Producto}: se lleva {l.SeLleva} de {l.Cantidad}; quedan {l.Queda} ({noSeLleva}{falta}).";
+        }
+
         /// <summary>La clave del rastro: «Empresa 1 · pedido 931000». Con ella lee la entrega <see cref="CreadorNotaEntregaPendiente"/>.</summary>
         public static string RastroAnterior(string empresa, int pedido) => $"Empresa {empresa?.Trim()} · pedido {pedido}";
 
@@ -364,7 +502,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// </summary>
         public static string RastroNuevo(DecisionRecogerTienda d, string entrega, string rutaNota, DateTime? llegada)
         {
-            return JsonConvert.SerializeObject(new
+            var rastro = Newtonsoft.Json.Linq.JObject.FromObject(new
             {
                 Entrega = entrega,
                 Almacen = d.Almacen,
@@ -376,6 +514,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 UnidadesQuedan = d.UnidadesQuedan,
                 Lineas = d.Lineas.Select(l => new { l.NumeroOrden, l.Producto, l.Cantidad, l.SeLleva, l.Queda, l.RecogerAntes })
             });
+            // Novedad 1711: solo con la lista de «No se lo lleva hoy» (sin ella, el JSON de antes, campo por campo)
+            if (d.NoSeLlevaPedido.Any())
+            {
+                rastro["NoSeLlevaHoy"] = Newtonsoft.Json.Linq.JToken.FromObject(d.NoSeLlevaPedido);
+                rastro["NoSeLleva"] = Newtonsoft.Json.Linq.JToken.FromObject(ReglaNoSeLlevaHoy.PorProducto(d));
+            }
+            return rastro.ToString(Formatting.None);
         }
 
         /// <summary>Lee la entrega del JSON del rastro; null si no se entiende.</summary>
@@ -684,10 +829,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 ? await repositorio.LeerStocks(productos, almacenTienda).ConfigureAwait(false)
                 : new Dictionary<string, StockTiendaProducto>();
 
-            DecisionRecogerTienda decision = ReglaRecogerTienda.Decidir(leido, stocks);
+            DecisionRecogerTienda decision = ReglaRecogerTienda.Decidir(leido, stocks, peticion?.NoSeLlevaHoy);
             if (decision.Estado != 200)
             {
                 return ResultadoServicioRecogerTienda.Error(decision.Estado, decision.Motivo);
+            }
+            string motivoNada = ReglaRecogerTienda.MotivoNadaPorRuta(decision, entrega);
+            if (motivoNada != null)
+            {
+                return ResultadoServicioRecogerTienda.Error(400, motivoNada);
             }
 
             string rutaNota = null;
@@ -710,7 +860,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 }
                 await ClasificarEnAlgete(pedido, decision).ConfigureAwait(false);
             }
-            DateTime? llegadaEstimada = entrega == EntregasLoQueFalta.RECOGE_EN_TIENDA ? ReglaLoQueFaltaEnAlgete.LlegadaEstimada(decision, llegada) : null;
+            DateTime? llegadaEstimada = entrega == EntregasLoQueFalta.RECOGE_EN_TIENDA
+                ? ReglaNoSeLlevaHoy.LlegadaEstimada(decision, llegada, Hoy())
+                : null;
 
             var resultado = new ResultadoPagarTodoYServirLoQueFaltaDTO
             {
@@ -753,8 +905,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// </summary>
         private async Task ClasificarEnAlgete(int pedido, DecisionRecogerTienda decision)
         {
-            List<string> quedan = decision.Lineas.Where(l => l.Queda > 0).Select(l => l.Producto?.Trim()).Where(p => !string.IsNullOrEmpty(p))
+            // Novedad 1711: lo que no se lleva hoy habiendo stock se queda en la tienda: a Algete solo se le pregunta por lo que falta
+            List<string> quedan = decision.Lineas.Where(l => l.Falta > 0).Select(l => l.Producto?.Trim()).Where(p => !string.IsNullOrEmpty(p))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!quedan.Any())
+            {
+                return; // AlgeteComprobado null: nada que mirar en Algete (el texto lo dice ReglaNoSeLlevaHoy)
+            }
             Dictionary<string, StockTiendaProducto> stocksAlgete = null;
             try
             {

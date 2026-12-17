@@ -213,15 +213,30 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
                 {
                     nota.Ruta = entregaTienda.RutaNota.Trim();
                 }
-                nota.Comentarios = nota.Comentarios + "\r\n" + AvisoPorRuta(pendientes[0].Almacén);
+                // Novedad 1711: lo que la clienta no se llevó habiendo stock también va en la nota, y se dice (sin eso, el aviso de siempre)
+                nota.Comentarios = nota.Comentarios + "\r\n" + (ReglaNoSeLlevaHoy.AvisoNotaRuta(pendientes[0].Almacén, entregaTienda)
+                    ?? AvisoPorRuta(pendientes[0].Almacén));
+                // Novedad 1711: la marca de «nota Ruta todo junto» (en el mismo SaveChanges): con ella el PUT y «Servir lo que hay» no la parten
+                db.Modificaciones.Add(new Modificacion
+                {
+                    Tabla = ReglaNotaRutaTodoJunto.TABLA_MARCA,
+                    Anterior = ReglaNotaRutaTodoJunto.Clave(empresa, numero),
+                    Nuevo = ReglaNotaRutaTodoJunto.MarcaNueva(pedido, albaran, pendientes[0].Almacén),
+                    Usuario = usuario,
+                    Fecha = DateTime.Now
+                });
             }
             else if (entregaTienda?.Entrega == EntregasLoQueFalta.RECOGE_EN_TIENDA)
             {
                 llegadaTienda = await LlegadaSinLanzar(pendientes[0].Almacén).ConfigureAwait(false);
                 // Novedad 1711: lo que no estaba en Algete al pagarlo no llega en esa reposición: el comentario lo separa (la fecha de las
                 // líneas NO cambia, ver docs/claude/pedidos-venta.md). Elección anterior o todo con stock: el aviso de siempre.
-                string aviso = ReglaLoQueFaltaEnAlgete.AvisoNota(pendientes[0].Almacén, pendientes.Select(l => l.Producto), entregaTienda,
-                    llegadaTienda, AVISO_SIN_FECHA) ?? AvisoRecogeEnTienda(pendientes[0].Almacén, llegadaTienda);
+                string almacenTienda = pendientes[0].Almacén;
+                Func<IList<string>, string> avisoDeLoQueFalta = productos => ReglaLoQueFaltaEnAlgete.AvisoNota(almacenTienda, productos, entregaTienda,
+                    llegadaTienda, AVISO_SIN_FECHA) ?? AvisoRecogeEnTienda(almacenTienda, llegadaTienda);
+                // Novedad 1711 («No se lo lleva hoy»): lo que se queda en la tienda se dice aparte; la nota y su fecha, como siempre
+                string aviso = ReglaNoSeLlevaHoy.AvisoNotaRecogeEnTienda(almacenTienda, pendientes.Select(l => l.Producto), entregaTienda,
+                    llegadaTienda, AVISO_SIN_FECHA, avisoDeLoQueFalta) ?? avisoDeLoQueFalta(pendientes.Select(l => l.Producto).ToList());
                 nota.Comentarios = ComentarioNota(original.Comentarios, original.Número, albaran, aviso);
             }
             ClienteFinalLeasing leasing = await buscarLeasing(empresa, pedido, original.Nº_Cliente?.Trim(), original.Contacto?.Trim()).ConfigureAwait(false);

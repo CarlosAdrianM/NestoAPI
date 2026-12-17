@@ -57,7 +57,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 return new List<string>();
             }
             return QuedanPorProducto(lineas)
-                .Where(g => !HayStockEnAlgete(Stock(stocksAlgete, g.Key), g.Sum(l => l.Queda)))
+                .Where(g => !HayStockEnAlgete(Stock(stocksAlgete, g.Key), g.Sum(l => l.Falta)))
                 .Select(g => g.First().Producto?.Trim())
                 .ToList();
         }
@@ -82,7 +82,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             foreach (IGrouping<string, LineaPagarTodoYServirLoQueFaltaDTO> grupo in QuedanPorProducto(decision.Lineas))
             {
                 StockTiendaProducto algete = Stock(stocksAlgete, grupo.Key);
-                int queda = grupo.Sum(l => l.Queda);
+                int queda = grupo.Sum(l => l.Falta);
                 bool hay = HayStockEnAlgete(algete, queda);
                 DateTime? llegada = null;
                 if (!hay && compras != null && compras.TryGetValue(grupo.Key, out List<LineaCompraEnElAire> lineasCompra))
@@ -129,7 +129,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public static string TextoRecogeEnTienda(DecisionRecogerTienda d, DateTime? proximaReposicion)
         {
             string tienda = TextosServirJuntoTienda.Sede(d.Almacen);
-            List<LineaPagarTodoYServirLoQueFaltaDTO> quedan = d.Lineas.Where(l => l.Queda > 0).ToList();
+            List<LineaPagarTodoYServirLoQueFaltaDTO> quedan = d.Lineas.Where(l => l.Falta > 0).ToList();
             if (d.AlgeteComprobado == false)
             {
                 return $"Lo que falta lo recogerá en la tienda de {tienda}: le llegará en una reposición de Algete a {tienda}, sin fecha prevista " +
@@ -165,11 +165,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// si algo depende de una compra o no se pudo comprobar, null.
         /// </summary>
         public static DateTime? LlegadaEstimada(DecisionRecogerTienda d, DateTime? proximaReposicion)
-            => d != null && d.AlgeteComprobado != false && !d.Lineas.Any(l => l.Queda > 0 && l.PendienteDeCompra) ? proximaReposicion : null;
+            => d != null && d.AlgeteComprobado != false && !d.Lineas.Any(l => l.Falta > 0 && l.PendienteDeCompra) ? proximaReposicion : null;
 
         /// <summary>Lo pendiente de compra, para el rastro (un producto una vez).</summary>
         public static List<PendienteCompraRecogerTienda> PendientesCompra(DecisionRecogerTienda d)
-            => (d?.Lineas ?? new List<LineaPagarTodoYServirLoQueFaltaDTO>()).Where(l => l.Queda > 0 && l.PendienteDeCompra)
+            => (d?.Lineas ?? new List<LineaPagarTodoYServirLoQueFaltaDTO>()).Where(l => l.Falta > 0 && l.PendienteDeCompra)
                 .GroupBy(l => ReglaRecogerTienda.Clave(l.Producto))
                 .Select(g => new PendienteCompraRecogerTienda { Producto = g.First().Producto?.Trim(), LlegadaCompra = g.First().LlegadaCompraAlgete })
                 .ToList();
@@ -242,7 +242,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 .GroupBy(ReglaRecogerTienda.Clave).Select(g => g.First()).ToList();
 
         private static IEnumerable<IGrouping<string, LineaPagarTodoYServirLoQueFaltaDTO>> QuedanPorProducto(IEnumerable<LineaPagarTodoYServirLoQueFaltaDTO> lineas)
-            => (lineas ?? Enumerable.Empty<LineaPagarTodoYServirLoQueFaltaDTO>()).Where(l => l != null && l.Queda > 0)
+            => (lineas ?? Enumerable.Empty<LineaPagarTodoYServirLoQueFaltaDTO>()).Where(l => l != null && l.Falta > 0)
                 .GroupBy(l => ReglaRecogerTienda.Clave(l.Producto));
 
         private static StockTiendaProducto Stock(IDictionary<string, StockTiendaProducto> stocks, string clave)

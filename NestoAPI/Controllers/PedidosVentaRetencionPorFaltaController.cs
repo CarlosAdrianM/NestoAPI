@@ -18,7 +18,11 @@ namespace NestoAPI.Controllers
         /// <summary>El servicio (sustituible en los tests).</summary>
         internal Func<ServicioRetencionesPorFalta> CrearServicio { get; set; } = () =>
             new ServicioRetencionesPorFalta(new RepositorioRetencionesPorFaltaSql(), RetencionesPorFaltaJobsService.LeerComerciales,
-                avisos: new Infraestructure.Notificaciones.AvisosAlmacenSignalR()); // NestoAPI#858: refresca el packing de las PDA
+                avisos: new Infraestructure.Notificaciones.AvisosAlmacenSignalR()) // NestoAPI#858: refresca el packing de las PDA
+            {
+                // Novedad 1711: la nota «Ruta» de «Pagar todo y servir lo que falta» no sirve solo lo que hay
+                EsNotaRutaTodoJunto = Infraestructure.PedidosVenta.GuardaNotaRutaTodoJunto.EsNotaRutaDelPedido
+            };
 
         // GET api/PedidosVenta/RetenidosPorFalta
         /// <summary>
