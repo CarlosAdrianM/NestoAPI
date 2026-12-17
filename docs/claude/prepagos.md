@@ -269,3 +269,38 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
   LocalDB (2), `ReglaBorrarPedidoVentaTests` y `PedidoSinLineasTests` (3), `InvariantesTests` e `InvariantesLocalDbTests` (5),
   `ReglaTraspasoConPrepagosTests` (6: la regla, el aviso, el rastro y, sobre el fuente, que el servicio lee los enlaces antes del DELETE; el
   traspaso entero no se puede probar sin la BD real).
+
+## Un prepago no se guarda con una cuenta anulada o que no existe (Carlos 17/12/26)
+
+Caso: la 55500049 (Amazon UK) de la empresa 1 se anuló el 17/12/26 (`PlanCuentas.Estado` = −1) y nada impedía poner un prepago en ella: al
+facturar, el cobro iría a una cuenta muerta. Anulada = `PlanCuentas.Estado < Constantes.Cuentas.ESTADO_ACTIVA` (0), como en
+`api/PlanCuentas`.
+
+- **Dónde**: en el POST y el PUT de `api/PedidosVenta`, antes de tocar nada (en el PUT, junto a las otras reglas de los prepagos, tras
+  `MotivoPrepagoAutomaticoAlModificar` y `MotivoFechaCobroPrepagoFacturadoAlModificar`). 400 de usted:
+  «La cuenta 55500049 (Amazon UK) del prepago «Transferencia» está anulada en el plan de cuentas: elija otra cuenta para el prepago.» o
+  «La cuenta 5720001 del prepago «…» no existe en el plan de cuentas de la empresa 1: elija otra cuenta para el prepago.» (sin concepto,
+  «del prepago de 1.234,50 €»; si hay varios, todos en el mismo mensaje).
+- **Qué se mira** (`ReglaCuentaPrepago.AComprobar`, pura): solo lo que cambia. Un prepago NUEVO (sin factura y sin otro guardado sin
+  factura con su concepto, que es como los casa `AplicarPrepagosAlModificar`) o uno guardado sin factura al que le cambia la cuenta. Lo
+  guardado que no cambia NO se mira: los pedidos viejos con un prepago en una cuenta ya anulada se siguen guardando. Los facturados y los
+  que vienen sin cuenta, como antes.
+- **Cobros automáticos** (`ReglaPrepagoAutomatico.EsAutomatico`: `CANAL_EXTERNO`, `APP`, `ENLACE_TPV`, `PAGO_PLAZOS`): NUNCA se pierden.
+  Si llega uno con la cuenta anulada o que no existe, se guarda igual y se apunta en ELMAH «[Prepago con cuenta anulada] Pedido N
+  (empresa 1), prepago automático (CANAL_EXTERNO): La cuenta … Se ha guardado igual para no perder el cobro: corrija la cuenta (o
+  reactívela) antes de facturar.». Por el POST solo pasan los de canal externo (Amazon, Miravia, la tienda online, que manda Nesto
+  CanalesExternos con su cuenta fija): **si se anula la cuenta fija de un canal, los pedidos entran y avisan**. Los enlaces de pago, la
+  app y la financiera crean su prepago fuera de este camino (`ServicioPagos`, `RepositorioPagoAPlazos`) y no se comprueban; un PUT
+  posterior del pedido los trae sin cambios y tampoco. Cambiarle la cuenta a uno automático ya lo impide la medida 3.
+- **Una consulta** (`ComprobacionCuentasPrepago.DesdeBd`: `PlanCuentas` de la empresa del pedido con las cuentas a mirar), y solo si hay
+  algún prepago que mirar. Si la lectura falla, se guarda como antes y se apunta en ELMAH: no se bloquea un pedido por no poder
+  comprobarlo. Se mira el plan de la empresa del pedido (en la 3 el suyo).
+- Lo que no se toca: unir pedidos (el traslado de prepagos va por entidades, `TrasladoPrepagos`), el cambio de cliente (el PUT trae los
+  prepagos sin cambios) y el traspaso a la empresa espejo.
+- **Nesto**: el mensaje de la API llega tal cual al guardar («Error al modificar el pedido: La cuenta …»). La casilla de la cuenta del
+  prepago (y la de las líneas de cuenta contable) ya se ponía en rojo con una anulada porque `api/PlanCuentas/Buscar` no las devuelve;
+  ahora su aviso dice «La cuenta no existe o está anulada en el plan de cuentas» (`CuentaContableBehavior.MENSAJE_CUENTA_NO_ENCONTRADA`).
+  No se bloquea antes de guardar en Nesto (haría falta otra llamada por prepago; el 400 ya lo para).
+- Tests: `CuentaPrepagoTests` (regla, servicio con lector falso: sin nada que mirar ni se consulta, una consulta sin repetir cuentas,
+  fallo de lectura, canal externo a ELMAH, el automático no tapa al puesto a mano, y el POST da 400 sin guardar) y en Nesto
+  `CuentaContableHelperTests.CuentaNoEncontrada_DiceQuePuedeEstarAnulada`.

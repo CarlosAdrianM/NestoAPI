@@ -1084,6 +1084,14 @@ namespace NestoAPI.Controllers
             return ReglaPrepagoAutomatico.MotivoAlGuardarPedido(guardados, pedido?.Prepagos, versionComprobada);
         }
 
+        /// <summary>Prepagos (Carlos 17/12/26): la comprobación de la cuenta de los prepagos (no existe o anulada). Sustituible en los tests.</summary>
+        internal ComprobacionCuentasPrepago ComprobacionCuentasPrepago
+        {
+            get => comprobacionCuentasPrepago ?? (comprobacionCuentasPrepago = ComprobacionCuentasPrepago.DesdeBd(db));
+            set => comprobacionCuentasPrepago = value;
+        }
+        private ComprobacionCuentasPrepago comprobacionCuentasPrepago;
+
         /// <summary>
         /// Carlos 04/12/26: ¿el guardado cambia la fecha de cobro de un prepago YA FACTURADO? Motivo de usted para un 400 antes de tocar nada,
         /// o null. Solo lee las fechas si el guardado trae algún facturado con fecha. Si no se pueden leer, como antes (se ignoran, y ELMAH).
@@ -2968,6 +2976,14 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(motivoPrepagoFacturado);
             }
+            // Prepagos (Carlos 17/12/26): uno nuevo, o sin facturar al que le cambia la cuenta, no va a una cuenta que no existe o anulada.
+            // Lo guardado que no cambia, como siempre; los cobros automáticos se guardan igual (ELMAH). Una consulta, solo si hay qué mirar.
+            string motivoCuentaPrepago = ComprobacionCuentasPrepago.Motivo(cabPedidoVta.Empresa, cabPedidoVta.Número, pedido.Prepagos,
+                cabPedidoVta.Prepagos.Where(p => p.Factura == null));
+            if (motivoCuentaPrepago != null)
+            {
+                return BadRequest(motivoCuentaPrepago);
+            }
 
             // NestoAPI#860: las fechas de cobro que traen los prepagos se escriben tras guardar (columna fuera del EDMX)
             FechasCobroPrepagosAGuardar fechasCobroPrepagos = new FechasCobroPrepagosAGuardar();
@@ -3889,6 +3905,14 @@ namespace NestoAPI.Controllers
             if (motivoFechaCobro != null)
             {
                 return BadRequest(motivoFechaCobro);
+            }
+            // Prepagos (Carlos 17/12/26): ni a una cuenta que no existe ni a una anulada (los cobros automáticos, canales externos incluidos,
+            // se guardan igual y se avisa por ELMAH). Antes de tocar nada; una consulta, solo si trae prepagos sin factura con cuenta.
+            string motivoCuentaPrepago = pedido == null ? null
+                : ComprobacionCuentasPrepago.Motivo(pedido.empresa, pedido.numero, pedido.Prepagos, null);
+            if (motivoCuentaPrepago != null)
+            {
+                return BadRequest(motivoCuentaPrepago);
             }
             if (pedido?.Lineas == null || ValidarDatosObligatoriosPedido(pedido) != null)
             {
