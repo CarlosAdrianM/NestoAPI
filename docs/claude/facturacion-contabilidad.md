@@ -1433,9 +1433,34 @@ antes qué se va a deshacer, con rastro de quién lo hizo y los mismos permisos 
   fila seleccionada; nunca de otra ficha): ensayo; sin liquidaciones lo dice; si ninguna se puede, los motivos; si no, el diálogo
   `DesliquidarDialog` con cada liquidación (las que no se pueden, en gris con el motivo) y lo que se desharía; el botón «Desliquidar» es
   la confirmación (Cancelar es el botón por defecto). Después recarga y avisa a Remesas como al liquidar.
-- **Limitación**: la vista de Nesto solo trae lo pendiente (`GET api/ExtractosCliente?cliente=`, ImportePdte ≠ 0); una liquidación en la
-  que los dos han quedado a 0 no se puede elegir desde ahí. Propuesta pendiente de Carlos: casilla «Solo pendientes» como la de Nesto
-  viejo (parámetro aditivo en la API con un límite de fechas).
+- ~~Limitación~~ resuelta el mismo día con «Ver también los liquidados» (sección siguiente).
 - Tests: `DesliquidarEfectosTests` (regla, servicio con repositorio en memoria, controlador y permisos, único call site) y
   `DesliquidarLocalDbTests` (LocalDB con el procedimiento real copiado: feliz con asiento, ensayo, dos cobros, fallo del rastro, fallo
   del procedimiento con su «rollback commit», remesado y la modificación del reembolso por el núcleo).
+
+### «Ver también los liquidados» en el Extracto de Cliente (sugerencia 1714, 17/12/26)
+
+Para desliquidar un movimiento que ha quedado a 0 hay que poder verlo. Aprobado por Carlos: casilla DESMARCADA por defecto con límite de
+fechas (por defecto, los últimos 3 meses, editable), solo lectura y sin consultas pesadas.
+
+- **API**: el GET de siempre, `GET api/ExtractosCliente?cliente=` (el que usan Nesto, NestoApp y TNV), con dos parámetros ADITIVOS:
+  `incluirLiquidados` (false por defecto: sin él, la respuesta de siempre) y `liquidadosDesde` (opcional). Con `incluirLiquidados=true`,
+  detrás de lo pendiente (igual que siempre), los movimientos con `ImportePdte = 0` desde esa fecha, con los mismos filtros que lo
+  pendiente (empresas de la deuda 1 y 3, sin la deuda vencida «DVD», `incluirEquivalentes` igual) y la misma proyección (`tieneFactura`).
+  `ReglaExtractoLiquidados` (pura): sin fecha, hoy − 3 meses; como mucho 24 meses atrás (una fecha anterior se sube); nunca después de
+  hoy; como mucho los **500** liquidados más recientes (`Fecha` y `Nº Orden` descendentes). Se reutilizó este GET (no el de
+  `empresa/tipoApunte/fechaDesde/fechaHasta`, que es por tipo de apunte y sin los filtros de la cartera) porque Nesto ya lo usa.
+- **Quién**: solo un empleado identificado (`PuedeVerLiquidados`). Un token de cliente de la tienda (claim «cliente») o una llamada sin
+  token reciben lo de siempre aunque manden `incluirLiquidados=true` (este GET no lleva `[Authorize]`, de antes; no se ha tocado).
+- **Nesto**: casilla «Ver también los liquidados desde» con un `DatePicker` (hace 3 meses) junto a «Incluir fichas equivalentes»; marcarla
+  o cambiar la fecha con ella marcada recarga. Debajo: «N movimientos liquidados desde el dd/MM/yyyy (en gris). Como mucho se ven los 500
+  más recientes y hasta 24 meses atrás.» o, en el tope, «Se ven los 500 liquidados más recientes desde el …; hay más. Acerque la fecha
+  para ver los demás.». Las filas liquidadas (`ExtractoClienteModel.EsLiquidado` = pendiente 0) van en gris y cursiva con el motivo
+  «Movimiento liquidado: solo para consultar o para deshacer su liquidación con «Desliquidar». No se puede liquidar ni marcar como
+  señal.»; no suman en «Total pendiente», no se marcan para liquidar (`Seleccionado`, `SePuedeTocar`, `CanLiquidar`), no se marcan ni se
+  quitan como señal de evento; sí se abre su factura y se desliquidan con la fila seleccionada. El mensaje a Remesas
+  (`ClienteSigueConNegativos`) solo mira pendientes negativos, así que no cambia. La nota de cobro (`NotaCobroDialogViewModel`) sigue
+  pidiendo solo lo pendiente.
+- Tests: `ExtractosClienteControllerTests` (sin el parámetro igual, por defecto 3 meses, desde la fecha, cliente de la tienda y sin token
+  igual que siempre, la regla) y en Nesto `ExtractoClienteViewModelTests` (casilla desmarcada = la llamada de siempre, total sin
+  liquidados, no se marcan, se desliquidan, textos y URL).

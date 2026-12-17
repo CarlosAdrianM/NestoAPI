@@ -578,6 +578,92 @@ namespace NestoAPI.Tests.Controllers
                 Usuario = ""
             };
 
+        // ----- Sugerencia 1714 (17/12/26): «Ver también los liquidados» -----
+
+        private List<ExtractoCliente> PendienteYLiquidados()
+        {
+            ExtractoCliente pendiente = Crear("1", "39346", "1", new DateTime(2026, 12, 1));
+            pendiente.Nº_Orden = 10;
+            pendiente.ImportePdte = 50m;
+            ExtractoCliente liquidadoReciente = Crear("1", "39346", "1", new DateTime(2026, 11, 20));
+            liquidadoReciente.Nº_Orden = 11;
+            liquidadoReciente.Importe = 30m;
+            ExtractoCliente liquidadoViejo = Crear("1", "39346", "1", new DateTime(2026, 8, 1));
+            liquidadoViejo.Nº_Orden = 12;
+            ExtractoCliente liquidadoEmpresa4 = Crear("4", "39346", "1", new DateTime(2026, 12, 2));
+            liquidadoEmpresa4.Nº_Orden = 13;
+            ExtractoCliente liquidadoDeudaVencida = Crear("1", "39346", "1", new DateTime(2026, 12, 3));
+            liquidadoDeudaVencida.Nº_Orden = 14;
+            liquidadoDeudaVencida.Estado = Constantes.ExtractosCliente.Estados.DEUDA_VENCIDA;
+            return new List<ExtractoCliente> { pendiente, liquidadoReciente, liquidadoViejo, liquidadoEmpresa4, liquidadoDeudaVencida };
+        }
+
+        private void ComoEmpleado()
+        {
+            var identidad = new System.Security.Claims.ClaimsIdentity("Bearer");
+            identidad.AddClaim(new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "NUEVAVISION\\Laura"));
+            controller.User = new System.Security.Claims.ClaimsPrincipal(identidad);
+            controller.Hoy = () => new DateTime(2026, 12, 17);
+        }
+
+        [TestMethod]
+        public void GetExtractosCliente_Pendiente_SinIncluirLiquidados_ComoSiempre()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, PendienteYLiquidados().AsQueryable());
+            ComoEmpleado();
+
+            CollectionAssert.AreEqual(new[] { 10 }, controller.GetExtractosCliente("39346").Select(e => e.id).ToList());
+            CollectionAssert.AreEqual(new[] { 10 }, controller.GetExtractosCliente("39346", false, false, new DateTime(2026, 1, 1)).Select(e => e.id).ToList(),
+                "La fecha sola no cambia nada");
+        }
+
+        [TestMethod]
+        public void GetExtractosCliente_ConLiquidados_PorDefectoTresMesesDetrasDeLosPendientes_SinEmpresa4NiDeudaVencida()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, PendienteYLiquidados().AsQueryable());
+            ComoEmpleado();
+
+            List<ExtractoClienteDTO> r = controller.GetExtractosCliente("39346", incluirLiquidados: true).ToList();
+
+            CollectionAssert.AreEqual(new[] { 10, 11 }, r.Select(e => e.id).ToList(), "Desde el 17/09: el del 01/08 no; empresa 4 y deuda vencida, como en lo pendiente");
+            Assert.AreEqual(0m, r.Single(e => e.id == 11).importePendiente);
+        }
+
+        [TestMethod]
+        public void GetExtractosCliente_ConLiquidados_DesdeLaFechaPedida()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, PendienteYLiquidados().AsQueryable());
+            ComoEmpleado();
+
+            CollectionAssert.AreEqual(new[] { 10, 11, 12 },
+                controller.GetExtractosCliente("39346", incluirLiquidados: true, liquidadosDesde: new DateTime(2026, 7, 1)).Select(e => e.id).ToList());
+        }
+
+        [TestMethod]
+        public void GetExtractosCliente_ConLiquidados_TokenDeClienteDeLaTiendaOSinToken_ComoSiempre()
+        {
+            ConfigurarFakeDbSet(fakeExtractos, PendienteYLiquidados().AsQueryable());
+            controller.Hoy = () => new DateTime(2026, 12, 17);
+            var identidad = new System.Security.Claims.ClaimsIdentity("Bearer");
+            identidad.AddClaim(new System.Security.Claims.Claim("cliente", "39346"));
+            controller.User = new System.Security.Claims.ClaimsPrincipal(identidad);
+
+            CollectionAssert.AreEqual(new[] { 10 }, controller.GetExtractosCliente("39346", incluirLiquidados: true).Select(e => e.id).ToList());
+
+            controller.User = null;
+            CollectionAssert.AreEqual(new[] { 10 }, controller.GetExtractosCliente("39346", incluirLiquidados: true).Select(e => e.id).ToList());
+        }
+
+        [TestMethod]
+        public void ReglaExtractoLiquidados_PorDefectoTresMeses_ComoMucho24YNuncaDespuesDeHoy()
+        {
+            DateTime hoy = new DateTime(2026, 12, 17, 10, 30, 0);
+            Assert.AreEqual(new DateTime(2026, 9, 17), NestoAPI.Infraestructure.ExtractosCliente.ReglaExtractoLiquidados.Desde(null, hoy));
+            Assert.AreEqual(new DateTime(2026, 1, 5), NestoAPI.Infraestructure.ExtractosCliente.ReglaExtractoLiquidados.Desde(new DateTime(2026, 1, 5, 8, 0, 0), hoy));
+            Assert.AreEqual(new DateTime(2024, 12, 17), NestoAPI.Infraestructure.ExtractosCliente.ReglaExtractoLiquidados.Desde(new DateTime(2020, 1, 1), hoy));
+            Assert.AreEqual(new DateTime(2026, 12, 17), NestoAPI.Infraestructure.ExtractosCliente.ReglaExtractoLiquidados.Desde(new DateTime(2027, 3, 1), hoy));
+        }
+
         private void ConfigurarFakeDbSet<T>(DbSet<T> fakeDbSet, IQueryable<T> data) where T : class
         {
             A.CallTo(() => ((IDbAsyncEnumerable<T>)fakeDbSet).GetAsyncEnumerator())

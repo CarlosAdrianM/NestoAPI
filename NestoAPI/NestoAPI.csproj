@@ -1157,6 +1157,7 @@
     <Compile Include="Infraestructure\ExtractosCliente\RepositorioDesliquidarSql.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\EmpresasDeLaDeuda.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\RegularizacionCentimos.cs" />
+    <Compile Include="Infraestructure\ExtractosCliente\ReglaExtractoLiquidados.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\RepositorioRegularizacionCentimosSql.cs" />
     <Compile Include="Infraestructure\Remesas\CrearRemesaService.cs" />
     <Compile Include="Infraestructure\Remesas\SelectorEfectosCobrables.cs" />

@@ -308,12 +308,44 @@ namespace NestoAPI.Controllers
         // GET: api/ExtractosCliente
         // Carlos 27/11/26 (NestoAPI#876): incluirEquivalentes opcional, false por defecto (Nesto, NestoApp y TNV no cambian): con true,
         // también lo pendiente de sus fichas equivalentes; cada movimiento dice de qué ficha es en «cliente».
-        public IQueryable<ExtractoClienteDTO> GetExtractosCliente(string cliente, bool incluirEquivalentes = false)
+        // Sugerencia 1714 (17/12/26): incluirLiquidados opcional, false por defecto (la respuesta de siempre): con true, además los
+        // movimientos ya liquidados (pendiente 0) desde liquidadosDesde (por defecto, 3 meses), los más recientes y como mucho 500
+        // (ReglaExtractoLiquidados), detrás de los pendientes. Solo para empleados: un token de cliente de la tienda (o sin token) ve lo
+        // de siempre aunque lo pida.
+        public IQueryable<ExtractoClienteDTO> GetExtractosCliente(string cliente, bool incluirEquivalentes = false, bool incluirLiquidados = false,
+            DateTime? liquidadosDesde = null)
         {
             // Carlos 11/12/26: la cartera pendiente es la de las empresas 1 y 3 (EmpresasDeLaDeuda): lo que quede en otras (la 4) no sale.
             string[] empresasDeuda = Infraestructure.ExtractosCliente.EmpresasDeLaDeuda.Todas;
-            List<ExtractoClienteDTO> extracto = DelCliente(Constantes.Empresas.EMPRESA_POR_DEFECTO, cliente, incluirEquivalentes)
-                .Where(e => e.ImportePdte != 0 && e.Estado != Constantes.ExtractosCliente.Estados.DEUDA_VENCIDA && empresasDeuda.Contains(e.Empresa))
+            IQueryable<ExtractoCliente> delCliente = DelCliente(Constantes.Empresas.EMPRESA_POR_DEFECTO, cliente, incluirEquivalentes);
+            List<ExtractoClienteDTO> extracto = ProyectarCartera(delCliente
+                .Where(e => e.ImportePdte != 0 && e.Estado != Constantes.ExtractosCliente.Estados.DEUDA_VENCIDA && empresasDeuda.Contains(e.Empresa)))
+                .ToList();
+            if (incluirLiquidados && PuedeVerLiquidados(User))
+            {
+                DateTime desde = Infraestructure.ExtractosCliente.ReglaExtractoLiquidados.Desde(liquidadosDesde, Hoy());
+                extracto.AddRange(ProyectarCartera(delCliente
+                    .Where(e => e.ImportePdte == 0 && e.Fecha >= desde && e.Estado != Constantes.ExtractosCliente.Estados.DEUDA_VENCIDA
+                        && empresasDeuda.Contains(e.Empresa))
+                    .OrderByDescending(e => e.Fecha).ThenByDescending(e => e.Nº_Orden)
+                    .Take(Infraestructure.ExtractosCliente.ReglaExtractoLiquidados.TOPE))
+                    .ToList());
+            }
+            MarcarCobrosReservados(extracto);
+            return extracto.AsQueryable();
+        }
+
+        /// <summary>Sugerencia 1714: hoy (para la fecha por defecto de los liquidados). Sustituible en los tests.</summary>
+        internal Func<DateTime> Hoy { get; set; } = () => DateTime.Today;
+
+        /// <summary>Sugerencia 1714: los liquidados, solo para un empleado identificado (ni sin token ni con el de un cliente de la tienda).</summary>
+        internal static bool PuedeVerLiquidados(System.Security.Principal.IPrincipal usuario)
+            => usuario?.Identity?.IsAuthenticated == true && !Infraestructure.Seguridad.ValidadorAccesoCliente.EsClienteTienda(usuario);
+
+        /// <summary>La proyección de la cartera (la de siempre de GET api/ExtractosCliente?cliente=), para los pendientes y los liquidados.</summary>
+        private IQueryable<ExtractoClienteDTO> ProyectarCartera(IQueryable<ExtractoCliente> movimientos)
+        {
+            return movimientos
                 .Select(extractoEncontrado => new ExtractoClienteDTO
                 {
                     id = extractoEncontrado.Nº_Orden,
@@ -339,9 +371,7 @@ namespace NestoAPI.Controllers
                     usuario = extractoEncontrado.Usuario.Trim(),
                     // NestoAPI#492: una subconsulta correlacionada, sin N+1.
                     tieneFactura = db.CabsFacturasVtas.Any(f => f.Empresa == extractoEncontrado.Empresa && f.Número == extractoEncontrado.Nº_Documento)
-                }).ToList();
-            MarcarCobrosReservados(extracto);
-            return extracto.AsQueryable();
+                });
         }
 
         // GET: api/ExtractosCliente
