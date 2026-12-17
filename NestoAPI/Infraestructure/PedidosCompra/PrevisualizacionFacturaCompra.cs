@@ -71,7 +71,15 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public List<LineaPrevisualizacionFacturaCompraDTO> Lineas { get; set; } = new List<LineaPrevisualizacionFacturaCompraDTO>();
         public List<ImportePorTipoIvaDTO> ImportesPorTipoIva { get; set; } = new List<ImportePorTipoIvaDTO>();
         public decimal BaseImponible { get; set; }
+        /// <summary>
+        /// Lo que se debe al proveedor: bases e IVA por tipo MENOS el IRPF (como prdCrearFacturaCmp y como LinPedidoCmp.Total). Sin IRPF,
+        /// la suma de los tipos de siempre.
+        /// </summary>
         public decimal Total { get; set; }
+        /// <summary>NestoAPI#933 (aditivo): bases más IVA, antes de restar el IRPF (el «total factura» de un profesional).</summary>
+        public decimal TotalAntesIrpf { get; set; }
+        /// <summary>NestoAPI#933 (aditivo): el IRPF retenido, round(sum(base × % IRPF), 2); va al proveedor de IRPF de la empresa.</summary>
+        public decimal ImporteIrpf { get; set; }
         /// <summary>El que indicó quien llama (el del PDF), si lo indicó.</summary>
         public decimal? TotalEsperado { get; set; }
         public List<VencimientoPrevisualizacionDTO> Vencimientos { get; set; } = new List<VencimientoPrevisualizacionDTO>();
@@ -100,6 +108,14 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public string CodigoIva { get; set; }
         /// <summary>El que trae la línea (0,21); se usa si ParametrosIVA no tiene la combinación.</summary>
         public decimal PorcentajeIva { get; set; }
+        /// <summary>Bruto (precio × cantidad) y descuentos en tanto por uno, tal como los usa el procedimiento para el asiento.</summary>
+        public decimal Bruto { get; set; }
+        public decimal DescuentoProducto { get; set; }
+        public decimal DescuentoProveedor { get; set; }
+        public decimal DescuentoLinea { get; set; }
+        public decimal DescuentoPP { get; set; }
+        /// <summary>LinPedidoCmp.[% IRPF] (0,15 = 15 %).</summary>
+        public decimal PorcentajeIrpf { get; set; }
         public string Delegacion { get; set; }
         public string FormaVenta { get; set; }
         public string Departamento { get; set; }
@@ -111,6 +127,25 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public string Cuenta { get; set; }
         public string Nombre { get; set; }
         public short Estado { get; set; }
+    }
+
+    /// <summary>Las cuentas de un grupo de producto para compras (GruposProducto).</summary>
+    public class CuentasGrupoCompra
+    {
+        public string Grupo { get; set; }
+        public string CtaCompras { get; set; }
+        public string CtaAbonosCmp { get; set; }
+        public string CtaDescuentosCmp { get; set; }
+    }
+
+    /// <summary>Las cuentas de la empresa que usa el procedimiento (Empresas): descuentos y proveedor de IRPF.</summary>
+    public class CuentasEmpresaCompra
+    {
+        public string CtaDtoProveedor { get; set; }
+        public string CtaDescuentoCmp { get; set; }
+        public string CtaDtoPPCmp { get; set; }
+        public string ProveedorIrpf { get; set; }
+        public string ContactoProveedorIrpf { get; set; }
     }
 
     public class ParametroIvaCompra
@@ -155,6 +190,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public List<CuentaPlanCompra> CuentasPlan { get; set; } = new List<CuentaPlanCompra>();
         /// <summary>Grupo de producto → su cuenta de compras (GruposProducto.CtaCompras).</summary>
         public Dictionary<string, string> CuentasComprasGrupo { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Grupo de producto → sus cuentas de abonos y de descuentos de compra (puede faltar: entonces no se prevén esos apuntes).</summary>
+        public Dictionary<string, CuentasGrupoCompra> CuentasGrupo { get; set; } = new Dictionary<string, CuentasGrupoCompra>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Null = no se ha leído (los descuentos de proveedor, compra y pronto pago y el IRPF quedan sin cuenta).</summary>
+        public CuentasEmpresaCompra CuentasEmpresa { get; set; }
         /// <summary>ParametrosIVA del IVA de la cabecera (el del proveedor).</summary>
         public List<ParametroIvaCompra> ParametrosIva { get; set; } = new List<ParametroIvaCompra>();
         /// <summary>La factura ya contabilizada con ese proveedor y número, si la hay.</summary>
@@ -179,6 +218,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public const string FECHA_COMPRAS_CERRADA = "FECHA_COMPRAS_CERRADA";
         public const string PLAZO_NO_EXISTE = "PLAZO_NO_EXISTE";
         public const string SIN_LINEAS = "SIN_LINEAS";
+        public const string INMOVILIZADO_CON_DESCUENTOS = "INMOVILIZADO_CON_DESCUENTOS";
+        public const string RECARGO_EN_COMPRAS = "RECARGO_EN_COMPRAS";
+        public const string IVA_SIN_CUENTA = "IVA_SIN_CUENTA";
+        public const string IRPF_SIN_PROVEEDOR = "IRPF_SIN_PROVEEDOR";
+        public const string DESCUENTO_PROVEEDOR_SIN_PREVER = "DESCUENTO_PROVEEDOR_SIN_PREVER";
         public const string TIPO_CUENTA_PROVEEDOR = "Proveedor";
         public const string TIPO_CUENTA_CONTABLE = "Contable";
 
@@ -236,6 +280,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             var grupos = new Dictionary<string, string>(e.CuentasComprasGrupo ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
 
             var importes = new List<(LineaPrevisualizacionFacturaCompraDTO Linea, ImporteLineaCompra Importe, ParametroIvaCompra Iva)>();
+            var entradas = new List<LineaEntradaFacturaCompra>();
             var cuentasAvisadas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (LineaEntradaFacturaCompra l in (e.Lineas ?? new List<LineaEntradaFacturaCompra>()).Where(x => x != null && LlevaImporte(x.TipoLinea)))
             {
@@ -259,7 +304,23 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                     CentroCoste = Limpia(l.CentroCoste)
                 };
                 r.Lineas.Add(linea);
-                importes.Add((linea, new ImporteLineaCompra { BaseImponible = l.BaseImponible, PorcentajeIva = linea.PorcentajeIva, PorcentajeRecargo = iva?.PorcentajeRecargo ?? 0 }, iva));
+                importes.Add((linea, new ImporteLineaCompra
+                {
+                    BaseImponible = l.BaseImponible,
+                    PorcentajeIva = linea.PorcentajeIva,
+                    PorcentajeRecargo = iva?.PorcentajeRecargo ?? 0,
+                    PorcentajeIrpf = l.PorcentajeIrpf
+                }, iva));
+                entradas.Add(l);
+                if (linea.TipoLinea == Constantes.TiposLineaCompra.INMOVILIZADO && TieneDescuentos(l))
+                {
+                    r.Avisos.Add(new AvisoFacturaCompraDTO
+                    {
+                        Codigo = INMOVILIZADO_CON_DESCUENTOS,
+                        Mensaje = $"La línea de inmovilizado «{linea.Texto ?? linea.Producto}» lleva descuentos: el procedimiento no admite inmovilizado con descuentos. Quíteselos y ponga el precio neto.",
+                        Bloquea = true
+                    });
+                }
                 AvisoCuenta(r, cuenta, plan, cuentasAvisadas, $"de la línea «{linea.Texto ?? linea.Producto}»");
                 if (cuenta == null && linea.TipoLinea == Constantes.TiposLineaCompra.PRODUCTO)
                 {
@@ -279,19 +340,47 @@ namespace NestoAPI.Infraestructure.PedidosCompra
 
             r.ImportesPorTipoIva = ReglaIvaPorTipoCompra.PorTipo(importes.Select(i => i.Importe));
             r.BaseImponible = r.ImportesPorTipoIva.Sum(t => t.BaseImponible);
-            r.Total = r.ImportesPorTipoIva.Sum(t => t.Total);
+            r.TotalAntesIrpf = ReglaIvaPorTipoCompra.TotalAntesIrpf(importes.Select(i => i.Importe));
+            r.ImporteIrpf = ReglaIvaPorTipoCompra.Irpf(importes.Select(i => i.Importe));
+            r.Total = r.TotalAntesIrpf - r.ImporteIrpf;
 
-            // Cuentas del IVA que se van a usar
-            foreach (ParametroIvaCompra iva in importes.Where(i => i.Iva != null && i.Importe.PorcentajeIva != 0).Select(i => i.Iva).Distinct())
+            // Cuentas del IVA que se van a usar, y lo que el procedimiento rechaza con su IVA
+            foreach (ParametroIvaCompra iva in importes.Where(i => i.Iva != null).Select(i => i.Iva).Distinct())
             {
-                AvisoCuenta(r, Limpia(iva.CuentaSoportado), plan, cuentasAvisadas, $"del IVA soportado {Limpia(iva.CodigoIva)}");
-                if (iva.PorcentajeRecargo != 0)
+                if (Limpia(iva.CuentaRecargoSoportado) != null || iva.PorcentajeRecargo != 0)
                 {
-                    AvisoCuenta(r, Limpia(iva.CuentaRecargoSoportado), plan, cuentasAvisadas, $"del recargo soportado {Limpia(iva.CodigoIva)}");
+                    r.Avisos.Add(new AvisoFacturaCompraDTO
+                    {
+                        Codigo = RECARGO_EN_COMPRAS,
+                        Mensaje = $"El IVA {Limpia(iva.CodigoIva)} del proveedor lleva recargo de equivalencia y el recargo no se admite en compras. Revise el IVA del pedido o de ParametrosIVA.",
+                        Bloquea = true
+                    });
+                }
+                if (iva.PorcentajeIva != 0 && Limpia(iva.CuentaSoportado) == null)
+                {
+                    r.Avisos.Add(new AvisoFacturaCompraDTO
+                    {
+                        Codigo = IVA_SIN_CUENTA,
+                        Mensaje = $"El IVA {Limpia(iva.CodigoIva)} ({iva.PorcentajeIva * 100:0.##} %) no tiene cuenta de IVA soportado en ParametrosIVA: el procedimiento no puede contabilizarlo.",
+                        Bloquea = true
+                    });
+                }
+                else if (iva.PorcentajeIva != 0)
+                {
+                    AvisoCuenta(r, Limpia(iva.CuentaSoportado), plan, cuentasAvisadas, $"del IVA soportado {Limpia(iva.CodigoIva)}");
                 }
             }
+            if (r.ImporteIrpf != 0 && (Limpia(e.CuentasEmpresa?.ProveedorIrpf) == null || Limpia(e.CuentasEmpresa?.ContactoProveedorIrpf) == null))
+            {
+                r.Avisos.Add(new AvisoFacturaCompraDTO
+                {
+                    Codigo = IRPF_SIN_PROVEEDOR,
+                    Mensaje = $"La factura lleva {Euros(r.ImporteIrpf)} de IRPF y la empresa {r.Empresa} no tiene proveedor de IRPF (Empresas.ProveedorIRPF): el procedimiento no puede contabilizarlo.",
+                    Bloquea = true
+                });
+            }
 
-            r.Asiento = Asiento(r, importes.Select(i => (i.Linea, i.Iva)).ToList());
+            r.Asiento = Asiento(r, importes.Select(i => (i.Linea, i.Iva)).ToList(), entradas, e, plan, cuentasAvisadas);
 
             if (e.YaRegistrada != null)
             {
@@ -304,7 +393,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                 });
             }
 
-            if (e.TotalEsperado.HasValue && e.TotalEsperado.Value != r.Total)
+            if (e.TotalEsperado.HasValue && !CoincideTotal(r, e.TotalEsperado.Value))
             {
                 r.Avisos.Add(new AvisoFacturaCompraDTO
                 {
@@ -335,6 +424,23 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public static string MensajeTotalDistinto(decimal total, decimal esperado)
             => $"El total calculado ({Euros(total)}) no coincide con el indicado ({Euros(esperado)}): diferencia de {Euros(total - esperado)}.";
 
+        /// <summary>
+        /// ¿El total indicado (el del PDF) es el de la previsión? Vale lo que se debe al proveedor y, si hay IRPF, también el total antes de
+        /// restarlo (las facturas de profesionales dicen los dos).
+        /// </summary>
+        public static bool CoincideTotal(PrevisualizacionFacturaCompraDTO r, decimal esperado)
+            => r != null && (esperado == r.Total || (r.ImporteIrpf != 0 && esperado == r.TotalAntesIrpf));
+
+        /// <summary>¿La línea lleva algún descuento (el procedimiento no los admite en inmovilizado)?</summary>
+        public static bool TieneDescuentos(LineaEntradaFacturaCompra l)
+            => l != null && (l.DescuentoProducto != 0 || l.DescuentoProveedor != 0 || l.DescuentoLinea != 0 || l.DescuentoPP != 0);
+
+        private static decimal R2(decimal importe) => RoundingHelper.DosDecimalesRound(importe);
+
+        /// <summary>Un bruto de 0 con base (una línea que no lo trae): se toma la base, sin descuentos que separar.</summary>
+        private static decimal BrutoDe(LineaEntradaFacturaCompra l)
+            => l.Bruto == 0 && l.BaseImponible != 0 && !TieneDescuentos(l) ? l.BaseImponible : l.Bruto;
+
         private static void AvisoCuenta(PrevisualizacionFacturaCompraDTO r, string cuenta, Dictionary<string, CuentaPlanCompra> plan, HashSet<string> avisadas, string deQue)
         {
             if (cuenta == null || avisadas.Contains(cuenta))
@@ -364,14 +470,95 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             }
         }
 
-        private static List<ApunteAsientoPrevisualizacionDTO> Asiento(PrevisualizacionFacturaCompraDTO r, List<(LineaPrevisualizacionFacturaCompraDTO Linea, ParametroIvaCompra Iva)> lineas)
+        /// <summary>
+        /// El asiento como prdCrearFacturaCmp: líneas de producto con el BRUTO (round por línea) a la cuenta de compras del grupo (los negativos
+        /// al Haber en su cuenta de abonos), el descuento de producto al Haber en la de descuentos del grupo, los de proveedor, compra y pronto
+        /// pago en las de la empresa (con sus mismas fórmulas en cadena), las líneas de cuenta con su base, el inmovilizado con su base, el IVA por
+        /// tipo, el IRPF al proveedor de IRPF y el proveedor por lo que se le debe (todo al otro lado en un abono).
+        /// </summary>
+        private static List<ApunteAsientoPrevisualizacionDTO> Asiento(PrevisualizacionFacturaCompraDTO r, List<(LineaPrevisualizacionFacturaCompraDTO Linea, ParametroIvaCompra Iva)> lineas,
+            List<LineaEntradaFacturaCompra> entradas, EntradaPrevisualizacionFacturaCompra e, Dictionary<string, CuentaPlanCompra> plan, HashSet<string> cuentasAvisadas)
         {
             var apuntes = new List<ApunteAsientoPrevisualizacionDTO>();
             string concepto = $"S/Fra. {r.FacturaProveedor}".Trim();
-            foreach (var g in lineas.GroupBy(x => x.Linea.Cuenta ?? "?"))
+            var grupos = e.CuentasGrupo ?? new Dictionary<string, CuentasGrupoCompra>(StringComparer.OrdinalIgnoreCase);
+            CuentasGrupoCompra Grupo(LineaEntradaFacturaCompra l) => Limpia(l.Grupo) != null && grupos.TryGetValue(Limpia(l.Grupo), out CuentasGrupoCompra g) ? g : null;
+
+            var productos = new List<(LineaPrevisualizacionFacturaCompraDTO Linea, LineaEntradaFacturaCompra Entrada)>();
+            for (int i = 0; i < lineas.Count; i++)
             {
-                apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, g.Key == "?" ? null : g.Key, concepto, g.Sum(x => x.Linea.BaseImponible), alDebe: true));
+                if (lineas[i].Linea.TipoLinea == Constantes.TiposLineaCompra.PRODUCTO)
+                {
+                    productos.Add((lineas[i].Linea, entradas[i]));
+                }
             }
+
+            // Compras: el bruto de cada línea redondeado, por cuenta (los positivos al Debe en la de compras; los negativos al Haber en la de abonos)
+            foreach (var g in productos.Where(x => R2(BrutoDe(x.Entrada)) >= 0).GroupBy(x => x.Linea.Cuenta ?? "?"))
+            {
+                apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, g.Key == "?" ? null : g.Key, concepto, g.Sum(x => R2(BrutoDe(x.Entrada))), alDebe: true));
+            }
+            foreach (var g in productos.Where(x => R2(BrutoDe(x.Entrada)) < 0).GroupBy(x => Limpia(Grupo(x.Entrada)?.CtaAbonosCmp) ?? x.Linea.Cuenta ?? "?"))
+            {
+                apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, g.Key == "?" ? null : g.Key, $"{concepto} abono", -g.Sum(x => R2(BrutoDe(x.Entrada))), alDebe: false));
+            }
+
+            // Descuento de producto: al Haber en la cuenta de descuentos de compra del grupo
+            foreach (var g in productos.GroupBy(x => Limpia(Grupo(x.Entrada)?.CtaDescuentosCmp) ?? "?"))
+            {
+                decimal dto = g.Sum(x => R2(BrutoDe(x.Entrada) * x.Entrada.DescuentoProducto));
+                if (dto != 0)
+                {
+                    string cuenta = g.Key == "?" ? null : g.Key;
+                    AvisoCuenta(r, cuenta, plan, cuentasAvisadas, "de descuentos de compra del grupo");
+                    apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, cuenta, $"{concepto} descuento producto", dto, alDebe: false));
+                }
+            }
+
+            // Proveedor, compra y pronto pago, en cadena como el procedimiento
+            List<LineaEntradaFacturaCompra> conDto = productos.Select(x => x.Entrada).ToList();
+            decimal producto = conDto.Sum(l => R2(BrutoDe(l) * l.DescuentoProducto));
+            decimal a = conDto.Sum(l => R2(BrutoDe(l) * (1 - (1 - l.DescuentoProducto) * (1 - l.DescuentoProveedor))));
+            decimal b = conDto.Sum(l => R2(BrutoDe(l) * (1 - (1 - l.DescuentoProducto) * (1 - l.DescuentoProveedor) * (1 - l.DescuentoLinea))));
+            decimal c = conDto.Sum(l => R2(BrutoDe(l) * (1 - (1 - l.DescuentoProducto) * (1 - l.DescuentoProveedor) * (1 - l.DescuentoLinea) * (1 - l.DescuentoPP))));
+            if (conDto.Any(l => l.DescuentoProveedor != 0))
+            {
+                // El procedimiento lo cuenta también dentro del de compra: no se sabe con seguridad cómo quedará
+                r.Avisos.Add(new AvisoFacturaCompraDTO
+                {
+                    Codigo = DESCUENTO_PROVEEDOR_SIN_PREVER,
+                    Mensaje = "Hay líneas con descuento de proveedor: el asiento previsto no incluye los apuntes de descuento de proveedor ni de compra, que hará el procedimiento a su manera. Revise el asiento después de contabilizar.",
+                    Bloquea = false
+                });
+            }
+            else if (b - producto != 0)
+            {
+                string cuenta = Limpia(e.CuentasEmpresa?.CtaDescuentoCmp);
+                AvisoCuenta(r, cuenta, plan, cuentasAvisadas, "de descuentos de compra de la empresa");
+                apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, cuenta, $"{concepto} descuento compra", b - producto, alDebe: false));
+            }
+            if (c - b != 0)
+            {
+                string cuenta = Limpia(e.CuentasEmpresa?.CtaDtoPPCmp);
+                AvisoCuenta(r, cuenta, plan, cuentasAvisadas, "de descuento por pronto pago de la empresa");
+                apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, cuenta, $"{concepto} descuento pronto pago", c - b, alDebe: false));
+            }
+
+            // Líneas de cuenta (una por línea, con su base) e inmovilizado (con su base; la cuenta la pone el procedimiento)
+            for (int i = 0; i < lineas.Count; i++)
+            {
+                LineaPrevisualizacionFacturaCompraDTO l = lineas[i].Linea;
+                if (l.TipoLinea == Constantes.TiposLineaCompra.CUENTA_CONTABLE && R2(l.BaseImponible) != 0)
+                {
+                    apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, l.Cuenta, l.Texto ?? concepto, R2(l.BaseImponible), alDebe: true));
+                }
+            }
+            foreach (var g in lineas.Where(x => x.Linea.TipoLinea != Constantes.TiposLineaCompra.PRODUCTO && x.Linea.TipoLinea != Constantes.TiposLineaCompra.CUENTA_CONTABLE)
+                .GroupBy(x => x.Linea.Cuenta ?? "?"))
+            {
+                apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, g.Key == "?" ? null : g.Key, concepto, g.Sum(x => R2(x.Linea.BaseImponible)), alDebe: true));
+            }
+
             foreach (ImportePorTipoIvaDTO tipo in r.ImportesPorTipoIva.Where(t => t.ImporteIva != 0 || t.ImporteRecargo != 0))
             {
                 ParametroIvaCompra iva = lineas.Where(x => x.Linea.PorcentajeIva == tipo.PorcentajeIva && x.Iva != null && x.Iva.PorcentajeRecargo == tipo.PorcentajeRecargo)
@@ -384,6 +571,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                 {
                     apuntes.Add(Apunte(TIPO_CUENTA_CONTABLE, Limpia(iva?.CuentaRecargoSoportado), $"{concepto} recargo {tipo.PorcentajeRecargo * 100:0.##} %", tipo.ImporteRecargo, alDebe: true));
                 }
+            }
+            if (r.ImporteIrpf != 0)
+            {
+                // Al Haber del proveedor de IRPF si se retiene; con el signo cambiado al Debe si es negativo (como el procedimiento)
+                apuntes.Add(Apunte(TIPO_CUENTA_PROVEEDOR, Limpia(e.CuentasEmpresa?.ProveedorIrpf), $"{concepto} IRPF", r.ImporteIrpf, alDebe: false));
             }
             apuntes.Add(Apunte(TIPO_CUENTA_PROVEEDOR, r.Proveedor, concepto, r.Total, alDebe: false));
             return apuntes;
@@ -443,7 +635,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra
     public interface ILectorDatosFacturaCompra
     {
         Task<PlazoPagoCompra> LeerPlazo(string empresa, string plazo);
-        Task<Dictionary<string, string>> LeerCuentasComprasGrupos(string empresa, IReadOnlyCollection<string> grupos);
+        /// <summary>Las cuentas de compras, abonos y descuentos de compra de los grupos (GruposProducto).</summary>
+        Task<List<CuentasGrupoCompra>> LeerCuentasGrupos(string empresa, IReadOnlyCollection<string> grupos);
+        /// <summary>Las cuentas de descuentos y el proveedor de IRPF de la empresa (Empresas); null si no se encuentra.</summary>
+        Task<CuentasEmpresaCompra> LeerCuentasEmpresa(string empresa);
         Task<List<ParametroIvaCompra>> LeerParametrosIva(string empresa, string ivaCabecera);
         Task<List<CuentaPlanCompra>> LeerCuentas(string empresa, IReadOnlyCollection<string> cuentas);
     }
@@ -477,21 +672,37 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                 }).FirstOrDefaultAsync().ConfigureAwait(false);
         }
 
-        public async Task<Dictionary<string, string>> LeerCuentasComprasGrupos(string empresa, IReadOnlyCollection<string> grupos)
+        public async Task<List<CuentasGrupoCompra>> LeerCuentasGrupos(string empresa, IReadOnlyCollection<string> grupos)
         {
-            var resultado = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             List<string> lista = (grupos ?? new List<string>()).Where(g => g != null).Distinct().ToList();
             if (!lista.Any())
             {
-                return resultado;
+                return new List<CuentasGrupoCompra>();
             }
             var filas = await db.GruposProductoes.AsNoTracking().Where(g => g.Empresa == empresa && lista.Contains(g.Número))
-                .Select(g => new { g.Número, g.CtaCompras }).ToListAsync().ConfigureAwait(false);
-            foreach (var f in filas.Where(f => ReglaPrevisualizacionFacturaCompra.Limpia(f.CtaCompras) != null))
+                .Select(g => new { g.Número, g.CtaCompras, g.CtaAbonosCmp, g.CtaDescuentosCmp }).ToListAsync().ConfigureAwait(false);
+            return filas.Select(f => new CuentasGrupoCompra
             {
-                resultado[f.Número.Trim()] = f.CtaCompras.Trim();
-            }
-            return resultado;
+                Grupo = f.Número?.Trim(),
+                CtaCompras = ReglaPrevisualizacionFacturaCompra.Limpia(f.CtaCompras),
+                CtaAbonosCmp = ReglaPrevisualizacionFacturaCompra.Limpia(f.CtaAbonosCmp),
+                CtaDescuentosCmp = ReglaPrevisualizacionFacturaCompra.Limpia(f.CtaDescuentosCmp)
+            }).ToList();
+        }
+
+        public async Task<CuentasEmpresaCompra> LeerCuentasEmpresa(string empresa)
+        {
+            var fila = await db.Empresas.AsNoTracking().Where(x => x.Número == empresa)
+                .Select(x => new { x.CtaDtoProveedor, x.CtaDescuentoCmp, x.CtaDtoPPCmp, x.ProveedorIRPF, x.ContactoProveedorIRPF })
+                .FirstOrDefaultAsync().ConfigureAwait(false);
+            return fila == null ? null : new CuentasEmpresaCompra
+            {
+                CtaDtoProveedor = ReglaPrevisualizacionFacturaCompra.Limpia(fila.CtaDtoProveedor),
+                CtaDescuentoCmp = ReglaPrevisualizacionFacturaCompra.Limpia(fila.CtaDescuentoCmp),
+                CtaDtoPPCmp = ReglaPrevisualizacionFacturaCompra.Limpia(fila.CtaDtoPPCmp),
+                ProveedorIrpf = ReglaPrevisualizacionFacturaCompra.Limpia(fila.ProveedorIRPF),
+                ContactoProveedorIrpf = ReglaPrevisualizacionFacturaCompra.Limpia(fila.ContactoProveedorIRPF)
+            };
         }
 
         public async Task<List<ParametroIvaCompra>> LeerParametrosIva(string empresa, string ivaCabecera)
@@ -537,9 +748,17 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             }
             List<string> grupos = entrada.Lineas.Where(l => ReglaPrevisualizacionFacturaCompra.Limpia(l.TipoLinea) == Constantes.TiposLineaCompra.PRODUCTO)
                 .Select(l => ReglaPrevisualizacionFacturaCompra.Limpia(l.Grupo)).Where(g => g != null).Distinct().ToList();
-            entrada.CuentasComprasGrupo = await lector.LeerCuentasComprasGrupos(empresa, grupos).ConfigureAwait(false);
+            List<CuentasGrupoCompra> cuentasGrupos = await lector.LeerCuentasGrupos(empresa, grupos).ConfigureAwait(false) ?? new List<CuentasGrupoCompra>();
+            entrada.CuentasGrupo = cuentasGrupos.Where(g => ReglaPrevisualizacionFacturaCompra.Limpia(g?.Grupo) != null)
+                .GroupBy(g => g.Grupo.Trim(), StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            entrada.CuentasComprasGrupo = entrada.CuentasGrupo.Values.Where(g => g.CtaCompras != null)
+                .ToDictionary(g => g.Grupo.Trim(), g => g.CtaCompras, StringComparer.OrdinalIgnoreCase);
+            entrada.CuentasEmpresa = await lector.LeerCuentasEmpresa(empresa).ConfigureAwait(false);
             entrada.ParametrosIva = await lector.LeerParametrosIva(empresa, ivaCabecera).ConfigureAwait(false);
-            List<string> cuentas = ReglaPrevisualizacionFacturaCompra.CuentasALeer(entrada.Lineas, entrada.CuentasComprasGrupo, entrada.ParametrosIva);
+            List<string> cuentas = ReglaPrevisualizacionFacturaCompra.CuentasALeer(entrada.Lineas, entrada.CuentasComprasGrupo, entrada.ParametrosIva)
+                .Concat(entrada.CuentasGrupo.Values.SelectMany(g => new[] { g.CtaAbonosCmp, g.CtaDescuentosCmp }))
+                .Concat(new[] { entrada.CuentasEmpresa?.CtaDescuentoCmp, entrada.CuentasEmpresa?.CtaDtoPPCmp, entrada.CuentasEmpresa?.CtaDtoProveedor })
+                .Select(ReglaPrevisualizacionFacturaCompra.Limpia).Where(c => c != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             entrada.CuentasPlan = await lector.LeerCuentas(empresa, cuentas).ConfigureAwait(false);
             return ReglaPrevisualizacionFacturaCompra.Construir(entrada);
         }

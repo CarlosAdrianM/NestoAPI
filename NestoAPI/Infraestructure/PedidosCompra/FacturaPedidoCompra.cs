@@ -69,6 +69,13 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public int Cantidad { get; set; }
         public short Estado { get; set; }
         public decimal BaseImponible { get; set; }
+        /// <summary>Para el asiento como el procedimiento: el bruto a la cuenta de compras y los descuentos a sus cuentas.</summary>
+        public decimal Bruto { get; set; }
+        public decimal DescuentoProducto { get; set; }
+        public decimal DescuentoProveedor { get; set; }
+        public decimal DescuentoLinea { get; set; }
+        public decimal DescuentoPP { get; set; }
+        public decimal PorcentajeIrpf { get; set; }
         public string Iva { get; set; }
         public decimal PorcentajeIva { get; set; }
         public string Delegacion { get; set; }
@@ -138,6 +145,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                     BaseImponible = l.BaseImponible,
                     CodigoIva = l.Iva,
                     PorcentajeIva = l.PorcentajeIva,
+                    Bruto = l.Bruto,
+                    DescuentoProducto = l.DescuentoProducto,
+                    DescuentoProveedor = l.DescuentoProveedor,
+                    DescuentoLinea = l.DescuentoLinea,
+                    DescuentoPP = l.DescuentoPP,
+                    PorcentajeIrpf = l.PorcentajeIrpf,
                     Delegacion = l.Delegacion,
                     FormaVenta = l.FormaVenta,
                     Departamento = l.Departamento,
@@ -281,7 +294,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                 ex.Context.WithData("fecha", r.Fecha).WithData("fechaPropuesta", p.FechaPropuesta);
                 throw ex;
             }
-            if (totalEsperado.HasValue && totalEsperado.Value != p.Total)
+            if (totalEsperado.HasValue && !ReglaPrevisualizacionFacturaCompra.CoincideTotal(p, totalEsperado.Value))
             {
                 var ex = ReglaFacturaPedidoCompra.Error(HttpStatusCode.Conflict, ReglaFacturaPedidoCompra.CODIGO_TOTAL,
                     ReglaPrevisualizacionFacturaCompra.MensajeTotalDistinto(p.Total, totalEsperado.Value) + " No se ha creado nada.", empresa, pedido);
@@ -324,6 +337,9 @@ FROM CabPedidoCmp c WHERE c.Empresa = @p0 AND c.[Número] = @p1";
         internal const string SQL_LINEAS = @"
 SELECT l.[NºOrden] AS Id, RTRIM(l.[TipoLínea]) AS TipoLinea, RTRIM(l.Producto) AS Producto, RTRIM(l.Grupo) AS Grupo, RTRIM(l.Texto) AS Texto,
        CAST(ISNULL(l.Cantidad, 0) AS int) AS Cantidad, l.Estado AS Estado, CAST(l.BaseImponible AS decimal(19, 4)) AS BaseImponible,
+       CAST(l.Bruto AS decimal(19, 4)) AS Bruto, CAST(l.DescuentoProducto AS decimal(19, 4)) AS DescuentoProducto,
+       CAST(l.DescuentoProveedor AS decimal(19, 4)) AS DescuentoProveedor, CAST(l.Descuento AS decimal(19, 4)) AS DescuentoLinea,
+       CAST(l.DescuentoPP AS decimal(19, 4)) AS DescuentoPP, CAST(l.[% IRPF] AS decimal(19, 4)) AS PorcentajeIrpf,
        RTRIM(l.IVA) AS Iva, CAST(0 AS decimal(19, 4)) AS PorcentajeIva, RTRIM(l.[Delegación]) AS Delegacion, RTRIM(l.FormaVenta) AS FormaVenta,
        RTRIM(l.Departamento) AS Departamento, RTRIM(l.CentroCoste) AS CentroCoste, RTRIM(l.[NºFactura]) AS Factura
 FROM LinPedidoCmp l{BLOQUEO}

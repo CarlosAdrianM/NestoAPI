@@ -897,6 +897,14 @@ varios podía salir un céntimo distinto. Aditivo: `ImportesPorTipoIva` [{Porcen
 ImporteRecargo, Total}] en el GET. `PedidoBase.Total` pasa a `virtual` (el de venta no cambia). La lista (`GetPedidosCompra`) sigue sumando
 el Total de las líneas guardadas. Nesto calcula lo mismo en su `PedidoCompraDTO`. Tests: `PedidoCompraDTOTests` (región #933).
 
+**IRPF (17/12/26, tras contrastar con `prdCrearFacturaCmp` y líneas reales).** `LinPedidoCmp.Total` YA resta el IRPF (base 2.625, IVA 0,
+[% IRPF] 0,15 → Total 2.231,25). El total del pedido también: `ReglaIvaPorTipoCompra.Total` = bases + IVA por tipo − `Irpf`, con
+`Irpf` = round(sum(base × % IRPF) agrupado por porcentaje, 2), como el procedimiento. Antes NO lo restaba (ni el #933 ni la suma de antes
+en la API; en Nesto, la suma de los totales de línea de la API, que tampoco lo restaban): un pedido con IRPF salía por el total sin retener.
+Aditivos: `LineaPedidoCompraDTO.PorcentajeIrpf` (el [% IRPF] de la línea, en el GET) e `ImporteIrpf`, y `PedidoCompraDTO.ImporteIrpf`.
+`ToCabPedidoCmp` guarda el [% IRPF] de cada línea (antes el POST lo dejaba a 0). En el `PUT …/Cambios` (#932) el [% IRPF] de una línea
+guardada **no se toca** (un Nesto que no lo mande no lo borra) y su Total se recalcula restándolo; el PUT de siempre solo toca la cabecera.
+
 ### Ensayo de CrearAlbaranYFactura (NestoAPI#930)
 `CrearFacturaCmpRequest` gana `Ensayo` (opcional, **false por defecto**: la conciliación del banco y las facturas de Amazon y de Meta no lo
 mandan y siguen EXACTAMENTE igual) y `TotalEsperado` (opcional). Con `Ensayo: true` no se escribe nada ni se abre transacción
@@ -909,13 +917,32 @@ con su propuesta) y la respuesta de siempre con `Ensayo = true`, `Exito = false`
 - `ImportesPorTipoIva`, `BaseImponible`, `Total` (#933); `Vencimientos` con el plazo (primero = el de la cabecera si no es anterior a la
   factura; si no, fecha + días y meses del primer plazo; reparto como la venta, el resto en el último); `Asiento` PREVISTO (gasto o
   compra al Debe por cuenta, IVA soportado por tipo con `ParametrosIVA.CtaSoportado`/`CtaRecargoSoportado`, el proveedor al Haber; al
-  revés si es negativo). **Vencimientos y asiento son la previsión, no lo que hace el procedimiento por dentro**: no se ha contrastado
-  con `prdCrearFacturaCmp` (no está en el repo).
+  revés si es negativo). Contrastado el 17/12/26 con `prdCrearFacturaCmp` y dos asientos reales (ver «Previsión contra el procedimiento»).
 - `Avisos` [{Codigo, Mensaje, Bloquea}]: CUENTA_NO_EXISTE y CUENTA_ANULADA (`PlanCuentas.Estado` < 0; de las líneas y del IVA),
   FACTURA_YA_REGISTRADA, FECHA_COMPRAS_CERRADA (con `FechaPropuesta`) y SIN_LINEAS bloquean; TOTAL_DISTINTO, SIN_CUENTA y PLAZO_NO_EXISTE
   solo avisan. `PuedeContabilizarse` = ninguno bloquea.
 LA REGLA: `ReglaPrevisualizacionFacturaCompra` (pura), con `PrevisualizadorFacturaCompra` + `LectorDatosFacturaCompraSql` (una consulta por
 tabla: plazo, grupos, ParametrosIVA, PlanCuentas). Tests: `PrevisualizacionFacturaCompraTests`.
+
+### Previsión contra el procedimiento: IRPF, descuentos y lo que rechaza (17/12/26)
+Contrastada la previsión de #930/#929 con `prdCrearFacturaCmp` (copia leída fuera del repo) y dos asientos reales:
+- **IRPF.** `Total` = lo que se debe al proveedor (después del IRPF); aditivos `TotalAntesIrpf` e `ImporteIrpf`. Apunte del IRPF al
+  proveedor de IRPF de la empresa (`Empresas.ProveedorIRPF`/`ContactoProveedorIRPF`) al Haber (al Debe si es negativo) y el proveedor por
+  lo que se le debe; los vencimientos, por ese importe. Real: base 2.625,00, IVA 0, IRPF 15 % → 2.625,00 Debe, 393,75 Haber IRPF,
+  2.231,25 Haber proveedor y efecto 2.231,25. `TotalEsperado` (y el 409 TOTAL_NO_COINCIDE de #929) vale con cualquiera de los dos totales
+  (`CoincideTotal`): las facturas de profesionales dicen los dos.
+- **Descuentos.** Las líneas de producto van con su BRUTO (round por línea) a `GruposProducto.CtaCompras` por cuenta (las negativas al
+  Haber en `CtaAbonosCmp`), el descuento de producto al Haber en `GruposProducto.CtaDescuentosCmp` y el de compra y el de pronto pago en
+  `Empresas.CtaDescuentoCmp` / `CtaDtoPPCmp`, con las mismas fórmulas en cadena del procedimiento. Real: 850,80 Debe 60000000, 531,75 Haber
+  60000100, portes 8,50 Debe 62400000, IVA 68,79 y proveedor 396,34. **El descuento de proveedor no se reproduce**: el procedimiento lo
+  cuenta también dentro del de compra; con alguna línea con `DescuentoProveedor` ≠ 0 no se prevén esos dos apuntes y sale el aviso
+  DESCUENTO_PROVEEDOR_SIN_PREVER, que no bloquea. Las líneas de cuenta van una a una (como el procedimiento).
+- **Lo que el procedimiento rechaza, como avisos que bloquean**: INMOVILIZADO_CON_DESCUENTOS, RECARGO_EN_COMPRAS (IVA con cuenta o
+  % de recargo), IVA_SIN_CUENTA (% ≠ 0 sin cuenta de soportado) e IRPF_SIN_PROVEEDOR. «Proveedor sin condiciones de pago» está en un
+  bloque comentado del procedimiento: no se comprueba.
+- Lo que sigue sin reproducirse: `prdAjustarDíasPagoProveedor` en los vencimientos y los asientos de regularización de los albaranes de
+  otro mes (cuenta transitoria). El lector lee además `GruposProducto` (tres cuentas) y `Empresas` (cuentas y proveedor de IRPF). Las
+  líneas de #929 traen Bruto, descuentos y [% IRPF] (`SQL_LINEAS`).
 
 ### Facturar un pedido de compra que ya tiene albarán (NestoAPI#929)
 **`POST api/PedidosCompra/{empresa}/{pedido}/Factura`** (`PedidosCompraFacturaController`, `[Authorize]` + `[CerradoAClientesTienda]`; los

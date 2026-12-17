@@ -40,8 +40,10 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             };
 
             public Task<PlazoPagoCompra> LeerPlazo(string empresa, string plazo) => Task.FromResult(new PlazoPagoCompra { Plazo = plazo, NumeroPlazos = 1 });
-            public Task<Dictionary<string, string>> LeerCuentasComprasGrupos(string empresa, IReadOnlyCollection<string> grupos)
-                => Task.FromResult(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+            public Task<List<CuentasGrupoCompra>> LeerCuentasGrupos(string empresa, IReadOnlyCollection<string> grupos)
+                => Task.FromResult(new List<CuentasGrupoCompra>());
+            public CuentasEmpresaCompra CuentasEmpresa = new CuentasEmpresaCompra { ProveedorIrpf = "IRPF", ContactoProveedorIrpf = "0" };
+            public Task<CuentasEmpresaCompra> LeerCuentasEmpresa(string empresa) => Task.FromResult(CuentasEmpresa);
             public Task<List<ParametroIvaCompra>> LeerParametrosIva(string empresa, string ivaCabecera)
                 => Task.FromResult(new List<ParametroIvaCompra> { new ParametroIvaCompra { CodigoIva = "G21", PorcentajeIva = 0.21M, CuentaSoportado = "47200021" } });
             public Task<List<CuentaPlanCompra>> LeerCuentas(string empresa, IReadOnlyCollection<string> cuentas)
