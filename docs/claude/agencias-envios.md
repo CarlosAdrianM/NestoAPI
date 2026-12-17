@@ -294,3 +294,16 @@ INCIDENTADO y no es del reparto propio, el mensaje ya no dice «avise a Informá
 y pedido) en Incidentados, porque `DarPorCerrado` anula solo el reenvío pendiente (novedad 1366). Ese texto NO lleva la clave
 `FK_EnviosAgenciaReenvios` (Nesto la cambiaría por su texto fijo y se perdería el número). Devuelto, reparto propio o sin original: el
 mensaje de siempre. `EnviosAgenciasController.MensajeBorrarReenvioNuevo`; tests en `CrearEtiquetaPendienteTests`.
+
+## Borrar un pendiente de GLS con código de barras: lo decide el servidor preguntando a GLS (envío 251983, 17/12/26)
+
+En GLS el código de barras lo calcula Nesto al crear el envío, así que un pendiente con código no tiene por qué estar en GLS. Nesto lo
+bloqueaba siempre. `GET api/EnviosAgencias/{id}/PuedeBorrarPendiente` → `{Envio, PuedeBorrar, Codigo, Motivo}` (aditivo; el DELETE no
+cambia). Solo `PuedeBorrar = true` si: sin código (`SIN_CODIGO`), o GLS (`AgenciasGls.Es`: 1 y 5) sin grabación aceptada en
+AgenciasLlamadasWeb (`CambiosGrabacionGls.DesdeLaBD`) Y GetExpCli (la consulta de solo lectura del seguimiento) sin expedición Y, en la
+misma pasada, GLS SÍ devuelve el envío de control (el tramitado más reciente de esa agencia en 30 días): sin control, una respuesta vacía
+podría ser de una uid equivocada (`NO_LO_TIENE`). Si no: `GRABADO_EN_GLS`, `GLS_LO_TIENE`, `GLS_NO_RESPONDE` («pruebe más tarde»),
+`NO_SE_PUEDE_SABER` (sin leer la grabación, sin control o control vacío), `NO_ES_GLS` (otras agencias sin anulación remota, como antes),
+`NO_PENDIENTE`. `ReglaBorrarPendienteGls` (pura) y `ComprobacionBorradoPendienteGls` (`Infraestructure/Agencias/Gls/BorradoPendienteGls.cs`).
+Nesto lo pregunta antes de borrar un pendiente con código de una agencia sin anulación remota; con API vieja, como siempre.
+Tests: `BorradoPendienteGlsTests` (cliente falso, nunca llama a GLS) y `CrearEtiquetaPendienteTests.GetPuedeBorrarPendiente_*`.

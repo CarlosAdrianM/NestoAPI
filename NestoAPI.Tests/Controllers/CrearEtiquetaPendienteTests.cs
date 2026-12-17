@@ -350,6 +350,34 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(System.Net.HttpStatusCode.Conflict, (System.Net.HttpStatusCode)resultado.GetType().GetProperty("StatusCode").GetValue(resultado));
         }
 
+        // 17/12/26 (envío 251983): GET …/PuedeBorrarPendiente decide en el servidor (sin llamar a GLS en el test)
+        [TestMethod]
+        public async Task GetPuedeBorrarPendiente_GlsNoLoTiene_PuedeBorrar()
+        {
+            var envio = new EnviosAgencia { Numero = 251983, Agencia = Constantes.Agencias.AGENCIA_GLS, CodigoBarras = "6177", Estado = -1, Empresa = "1  " };
+            A.CallTo(() => fakeEnvios.FindAsync(251983)).Returns(Task.FromResult(envio));
+            var consulta = A.Fake<NestoAPI.Infraestructure.Agencias.Gls.IConsultaExpedicionGls>();
+            A.CallTo(() => consulta.ConsultarAsync("6177")).Returns(NestoAPI.Infraestructure.Agencias.Gls.RespuestaExpedicionGls.SinExpedicion);
+            A.CallTo(() => consulta.ConsultarAsync("CONTROL")).Returns(NestoAPI.Infraestructure.Agencias.Gls.RespuestaExpedicionGls.LaTiene);
+            controller.ComprobacionBorradoGls = new NestoAPI.Infraestructure.Agencias.Gls.ComprobacionBorradoPendienteGls(
+                e => Task.FromResult<System.Xml.Linq.XElement>(null), consulta, e => Task.FromResult("CONTROL"));
+
+            var resultado = await controller.GetPuedeBorrarPendiente(251983)
+                as OkNegotiatedContentResult<NestoAPI.Infraestructure.Agencias.Gls.PuedeBorrarPendienteDTO>;
+
+            Assert.IsNotNull(resultado);
+            Assert.IsTrue(resultado.Content.PuedeBorrar);
+            Assert.AreEqual(251983, resultado.Content.Envio);
+        }
+
+        [TestMethod]
+        public async Task GetPuedeBorrarPendiente_NoExiste_404()
+        {
+            A.CallTo(() => fakeEnvios.FindAsync(5)).Returns(Task.FromResult((EnviosAgencia)null));
+
+            Assert.IsInstanceOfType(await controller.GetPuedeBorrarPendiente(5), typeof(NotFoundResult));
+        }
+
         // 17/12/26: el reenvío de un original INCIDENTADO dice la salida de verdad (dar por cerrado el original), con su número.
         [TestMethod]
         public async Task DeleteEnviosAgencia_ReenvioConElOriginalIncidentado_DiceQueSeDePorCerradoElOriginal()

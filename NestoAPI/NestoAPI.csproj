@@ -651,6 +651,7 @@
     <Compile Include="Controllers\AgenciasTarifasController.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.GestionEnTransito.cs" />
+    <Compile Include="Controllers\EnviosAgenciasController.BorrarPendiente.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.Perdidos.cs" />
     <Compile Include="Infraestructure\Agencias\GestionEnTransitoEnvio.cs" />
     <Compile Include="Controllers\ExtractoProveedoresController.cs" />
@@ -988,6 +989,7 @@
     <Compile Include="Infraestructure\Agencias\Gls\PeticionGls.cs" />
     <Compile Include="Infraestructure\Agencias\Gls\SombraPeticionesGls.cs" />
     <Compile Include="Infraestructure\Agencias\Gls\AnulacionGls.cs" />
+    <Compile Include="Infraestructure\Agencias\Gls\BorradoPendienteGls.cs" />
     <Compile Include="Infraestructure\Agencias\Gls\CambiosGrabacionGls.cs" />
     <Compile Include="Infraestructure\Agencias\Gls\EtiquetaGls.cs" />
     <Compile Include="Infraestructure\Agencias\Gls\ClienteGrabaServiciosGls.cs" />
