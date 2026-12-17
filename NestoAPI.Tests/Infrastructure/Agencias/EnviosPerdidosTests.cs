@@ -156,6 +156,8 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.AreEqual("62400099", ReglasEnvioPerdido.CuentaGasto("62400099", 1));
             Assert.AreEqual("62400016", ReglasEnvioPerdido.CuentaGasto("raro", 1));
             Assert.AreEqual("62400016", ReglasEnvioPerdido.CuentaGasto(null, 1));
+            Assert.AreEqual("62400016", ReglasEnvioPerdido.CuentaGasto(null, 2), "La 2 es una GLS, no OnTime");
+            Assert.AreEqual("62400015", ReglasEnvioPerdido.CuentaGasto(null, 4), "OnTime");
             Assert.AreEqual(ReglasEnvioPerdido.CUENTA_POR_DEFECTO, ReglasEnvioPerdido.CuentaGasto(null, 77));
         }
 

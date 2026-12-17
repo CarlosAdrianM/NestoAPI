@@ -81,7 +81,7 @@ GO
 
 -- 2. Cuenta de gasto de cada agencia (lo que la API usa por defecto si falta la fila)
 DECLARE @cuentas TABLE (Agencia int, Cuenta varchar(10));
-INSERT INTO @cuentas VALUES (1, '62400016'), (2, '62400015'), (8, '62400005'), (10, '62400006'), (12, '62400019'), (13, '62400020');
+INSERT INTO @cuentas VALUES (1, '62400016'), (5, '62400016'), (4, '62400015'), (6, '62400015'), (8, '62400005'), (10, '62400006'), (12, '62400019'), (13, '62400020');
 INSERT INTO ParametrosUsuario (Empresa, Clave, Usuario, Valor, Usuario2, [Fecha Modificación])
 SELECT '1', 'Agencias.CuentaPerdidas.' + CAST(c.Agencia AS varchar(5)), '(defecto)', c.Cuenta, 'EnviosPerdidos', GETDATE()
 FROM @cuentas c

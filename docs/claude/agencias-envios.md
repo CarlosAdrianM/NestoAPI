@@ -271,8 +271,8 @@ columnas ni endpoints apagados).
 - Quién: registrar y «ha aparecido», quien puede abonar un envío (`PermisosDevueltos.PuedeAbonarEnvio`). El COSTE (líneas, total, importe
   del asiento) solo lo ven Dirección, Informática y Compras: UNA regla `ReglasEnvioPerdido.VeCoste` y `Ocultar` en todas las respuestas
   (campo `VeCoste`); historia, Modificaciones, avisos y mensajes no llevan importes para nadie. El número de asiento sí lo ven todos.
-- Cuenta del gasto: parámetro `Agencias.CuentaPerdidas.{agencia}` en «(defecto)» o, sin él, la de la agencia (1 y 5 GLS 62400016,
-  2 OnTime 62400015, 8 62400005, 10 62400006, 12 62400019, 13 62400020); sin cuenta, 409 `SIN_CUENTA`.
+- Cuenta del gasto: parámetro `Agencias.CuentaPerdidas.{agencia}` en «(defecto)» o, sin él, la de la agencia (1, 2, 3 y 5 GLS 62400016,
+  4 y 6 OnTime 62400015, 8 y 9 Correos Express 62400005, 10 62400006, 12 62400019, 13 62400020); sin cuenta, 409 `SIN_CUENTA`.
 - Bloqueados con 409 claro (no se hacen a medias): `ABONAR_PENDIENTE` (abonar sin reponer: `CopiarFactura` siempre mete el stock de
   vuelta, y lo perdido no vuelve), `CON_REEMBOLSO`, `REPARTO_PROPIO`, `HA_VUELTO_PENDIENTE`.
 - Diario de productos: se queda `_EntregFac` (lo usan invariantes, guardias de la nota, `TerminarNotaEntrega` y `prdCrearAlbaranVta`);

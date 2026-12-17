@@ -171,10 +171,15 @@ namespace NestoAPI.Infraestructure.Agencias.Perdidos
 
         private static readonly Dictionary<int, string> CUENTAS = new Dictionary<int, string>
         {
-            [1] = "62400016",  // GLS
-            [5] = "62400016",  // GLS de la empresa espejo (la misma agencia)
-            [2] = "62400015",  // Ontime
-            [8] = "62400005",  // Correos Express
+            // Numero de AgenciasTransporte (comprobado en la BD el 17/12/26): una agencia tiene un número por empresa
+            [1] = "62400016",  // GLS (ASM) de la empresa 1
+            [2] = "62400016",  // GLS de la 5
+            [3] = "62400016",  // GLS de la 4
+            [5] = "62400016",  // GLS de la 3
+            [4] = "62400015",  // OnTime de la 1
+            [6] = "62400015",  // OnTime de la 3
+            [8] = "62400005",  // Correos Express de la 1
+            [9] = "62400005",  // Correos Express de la 4
             [10] = "62400006", // Sending
             [12] = "62400019", // Innovatrans
             [13] = "62400020"  // CTT
