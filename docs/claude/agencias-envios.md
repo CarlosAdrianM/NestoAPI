@@ -261,8 +261,7 @@ columnas ni endpoints apagados).
   ENVÍO; sin fechas, el último año).
 - `POST api/EnviosAgencias/{id}/Perdido/Aparecido` con `{Que: AntesDeReponer|Entregado|HaVuelto, Lineas, Motivo, Ensayo}`:
   AntesDeReponer anula la nota y deshace el asiento (409 `NOTA_EN_MARCHA` si la nota ya está en picking o servida); Entregado solo apunta y
-  avisa (el cliente se queda con los dos); HaVuelto → 409 `HA_VUELTO_PENDIENTE` (la entrada de stock positiva por `prdExtrProducto` no está
-  probada: se hace a mano).
+  avisa (el cliente se queda con los dos); HaVuelto: ver «La caja perdida vuelve al almacén» más abajo (antes 409 `HA_VUELTO_PENDIENTE`).
 - Retrasados, Incidentados, Devueltos e Incidentados/Decisiones quitan los envíos perdidos registrados; con `incluirPerdidos=true` salen
   marcados (`Perdido`, aditivo).
 - La propuesta de envío de la nota de reposición no ofrece la agencia que lo perdió (aviso `REPOSICION_ENVIO_PERDIDO`).
@@ -274,7 +273,7 @@ columnas ni endpoints apagados).
 - Cuenta del gasto: parámetro `Agencias.CuentaPerdidas.{agencia}` en «(defecto)» o, sin él, la de la agencia (1, 2, 3 y 5 GLS 62400016,
   4 y 6 OnTime 62400015, 8 y 9 Correos Express 62400005, 10 62400006, 12 62400019, 13 62400020); sin cuenta, 409 `SIN_CUENTA`.
 - Bloqueados con 409 claro (no se hacen a medias): `ABONAR_PENDIENTE` (abonar sin reponer: `CopiarFactura` siempre mete el stock de
-  vuelta, y lo perdido no vuelve), `CON_REEMBOLSO`, `REPARTO_PROPIO`, `HA_VUELTO_PENDIENTE`.
+  vuelta, y lo perdido no vuelve; qué hay que decidir, en «Abonar un envío perdido: por qué sigue en 409»), `CON_REEMBOLSO`, `REPARTO_PROPIO`.
 - Diario de productos: se queda `_EntregFac` (lo usan invariantes, guardias de la nota, `TerminarNotaEntrega` y `prdCrearAlbaranVta`);
   solo cambia el texto de la baja de stock de la nota de reposición («Reposición envío N perdido por X», `TextoBajaStockNota`). El control
   de lo perdido sale de la tabla, no del diario.
@@ -283,9 +282,47 @@ columnas ni endpoints apagados).
   empresas 1 y 3, con Sistema = 1, Caja = 0, Predefinido = 0 y Estado = 0, que es de donde lo lee `prdContabilizar`; SIN LANZAR). Sin la
   tabla o sin el diario de la empresa (`IDatosEnviosPerdidos.DiarioDisponibleAsync`), 503 `SIN_SCRIPT` antes de escribir nada, y la
   preparación sale con `PuedeRegistrar = false` y ese código.
-- «Abonar» y «Ha vuelto» siguen bloqueados con 409, y la preparación y cada fila ya lo dicen de antemano para que la pantalla no deje
-  elegirlos: `PuedeAbonar`/`MotivoNoPuedeAbonar` y `PuedeHaVuelto`/`MotivoNoPuedeHaVuelto` (siempre false, aditivos).
+- «Abonar» sigue bloqueado con 409 y la preparación y cada fila lo dicen de antemano: `PuedeAbonar`/`MotivoNoPuedeAbonar` (siempre false).
+  `PuedeHaVuelto`/`MotivoNoPuedeHaVuelto` dicen si se puede apuntar que la caja ha vuelto (aditivos).
 - Tests: `EnviosPerdidosTests` y `CaminosTodoONadaLocalDbTests.EnvioPerdido_*` (LocalDB: fallo del rastro o del asiento no deja nada).
+
+### La caja perdida vuelve al almacén («Ha aparecido» › «Ha vuelto», 17/12/26)
+
+`POST api/EnviosAgencias/{id}/Perdido/Aparecido` con `{Que: "HaVuelto", Motivo, Ensayo = true}`. Solo la caja ENTERA: sin `Lineas`, todas
+las del registro; con `Lineas`, tienen que ser exactamente las del registro y sus unidades (si no, 400 `LINEAS_INVALIDAS`: una caja a
+medias cambia el coste y el KPI de la agencia, que con «HaVuelto» quita el coste entero y la cuenta como recuperada). De verdad, TODO O NADA
+con el mismo `sp_getapplock` por envío (`EscrituraEnviosPerdidosSql.HaVueltoAsync`):
+- entra el stock de cada línea en SU almacén (el de la línea del pedido) por el núcleo `MovimientoTraspasoStockSql` → `prdExtrProducto`
+  (su único punto), con un NºTraspaso nuevo y el diario de PRODUCTOS propio `_PerdAgen` (texto «Vuelve envío N perdido por X»). No es
+  `_EntregFac` a propósito: prdExtrProducto trata aparte sus líneas con LinPedido. Lleva NºTraspaso, así que no cuenta como pérdida
+  desconocida; está en la lista blanca de `preextr-pendiente` (`CatalogoInvariantes.DIARIOS_PRODUCTO_AL_MOMENTO`).
+- en un almacén con ubicaciones y producto que se ubica, «pendiente de ubicar» por la puerta (`IPuertaUbicaciones.EntradaPorEnvioPerdidoVuelto`,
+  tipo `EnvioPerdidoVuelto`), porque prdExtrProducto llamado desde la API no toca Ubicaciones.
+- el coste de esas líneas, al revés, en el diario contable `_PerdAgen` (`ReglasEnvioPerdido.AsientoCoste(…, deshacer: true)`), con la
+  cuenta del registro; la fila queda `Aparecido = HaVuelto` y `AsientoDeshecho` = el contraasiento; historia y rastro sin importes.
+- NO se tocan: la nota de reposición (el cliente sigue esperando lo suyo), los recibos (se liberan como siempre al entregarse la
+  reposición) ni el extracto del cliente.
+- Postcondición: la fila en «HaVuelto» y nada del traspaso en PreExtrProducto.
+- 503 `SIN_SCRIPT` (también en ensayo, para que la pantalla no pida confirmar) sin el diario de productos: alta idempotente en
+  `Scripts/EnviosAgenciaPerdidos.sql` (`DiariosProducto`, empresas 1 y 3, Sistema = 1, RecalculaPrecioMedio = 0). La lista lo lee una vez
+  por empresa (`IDatosEnviosPerdidos.DiarioProductosDisponibleAsync`) para `PuedeHaVuelto`.
+- Riesgos contables vistos: el stock entra al coste medio del momento por prdExtrProducto (como cualquier traspaso de sistema, sin
+  recalcular el precio medio), y el contraasiento usa el coste guardado en la fila, el mismo del asiento original: se anulan exactos.
+- Tests: `EnviosPerdidosTests` (Aparecido_HaVuelto_*, HaVuelto_SoloLaCajaEntera, Lista_HaVuelto_*) y
+  `CaminosTodoONadaLocalDbTests.EnvioPerdidoHaVuelto_*` (falla prdExtrProducto o el contraasiento: no queda nada, ni el número de traspaso).
+
+### Abonar un envío perdido: por qué sigue en 409 (17/12/26)
+
+«Abonar» (devolver el dinero en vez de reponer) se ha estudiado y NO se ha hecho; sigue el 409 `ABONAR_PENDIENTE`. Lo que hay que decidir:
+- `CopiarFactura` NO es todo o nada: crea el pedido por EF y luego `prdCrearAlbaranVta` y `prdCrearFacturaVta` por separado (los «pasos
+  reanudables» que Carlos dejó pendientes). Un fallo a medias dejaría una rectificativa sin la otra mitad.
+- Sus líneas negativas de producto meten el stock de vuelta, y lo perdido no vuelve. Dos salidas, las dos con riesgo:
+  (A) rectificativa con líneas de cuenta en lugar de productos: no devuelve stock, pero cambia comisiones, ventas y KPI por producto, el
+  RE de esas líneas, `MotivoYaAbonado` por producto y lo que lee Verifactu de la vinculación con la factura original;
+  (B) rectificativa normal de productos + una salida de stock compensatoria en `_PerdAgen`: el stock queda bien, pero son tres pasos en
+  SP distintos sin transacción común y las ubicaciones quedarían «pendiente de ubicar» de algo que no está.
+- Lo que no cambia en ninguna de las dos: el coste sigue al gasto de la agencia, y si la factura lleva varios pedidos solo se abonan las
+  líneas del envío. Hace falta que Carlos elija A o B y, mejor, el diseño de pasos reanudables de la facturación.
 
 ## Borrar el reenvío pendiente de un original incidentado: «Dar por cerrado» el original (17/12/26)
 

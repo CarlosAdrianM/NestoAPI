@@ -40,7 +40,8 @@ namespace NestoAPI.Tests.Infraestructure
 
         /// <summary>Las tablas del EDMX que tocan los caminos migrados (nombre del EntitySet del SSDL).</summary>
         internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
-            "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria" };
+            "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria",
+            "Productos", "ExtractoProducto" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -274,6 +275,19 @@ RETURN 1";
 
         [TestMethod]
         public void EnvioPerdido_YaRegistrado_409YNoSeCreaOtraNota() => Escenario(nameof(EnvioPerdido_YaRegistrado_409YNoSeCreaOtraNota));
+
+        // «Ha vuelto» (17/12/26): la entrada de stock, «pendiente de ubicar», el contraasiento y la fila van juntos o no van
+        [TestMethod]
+        public void EnvioPerdidoHaVuelto_Bien_StockUbicacionContraasientoYFila() => Escenario(nameof(EnvioPerdidoHaVuelto_Bien_StockUbicacionContraasientoYFila));
+
+        [TestMethod]
+        public void EnvioPerdidoHaVuelto_FallaPrdExtrProducto_NoQuedaNada() => Escenario(nameof(EnvioPerdidoHaVuelto_FallaPrdExtrProducto_NoQuedaNada));
+
+        [TestMethod]
+        public void EnvioPerdidoHaVuelto_FallaElContraasiento_NoEntraElStock() => Escenario(nameof(EnvioPerdidoHaVuelto_FallaElContraasiento_NoEntraElStock));
+
+        [TestMethod]
+        public void EnvioPerdidoHaVuelto_YaAparecido_409SinTocarNada() => Escenario(nameof(EnvioPerdidoHaVuelto_YaAparecido_409SinTocarNada));
 
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
@@ -1248,6 +1262,130 @@ RETURN 1";
 
             Assert.IsNotNull(error);
             Assert.AreEqual(0, NadaDelPerdido());
+        }
+
+        // ---- Envío perdido: la caja ha vuelto ----
+
+        private void PerdidoRegistrado(string aparecido = null)
+        {
+            Sql("INSERT INTO dbo.ContadoresGlobales (id, TraspasoAlmacén) VALUES (1, 100)");
+            Sql("INSERT INTO dbo.Almacenes (Empresa, [Número], ControlUbicaciones) VALUES ('1', 'ALG', 1)");
+            Sql("INSERT INTO dbo.Productos (Empresa, [Número], Grupo, Ubicar) VALUES ('1', 'P1', 'COS', 1), ('1', 'P2', 'COS', 0)");
+            Sql("INSERT INTO dbo.EnviosAgenciaPerdidos (Envio, Empresa, Pedido, Cliente, Contacto, Agencia, Solucion, Estado, NotaReposicion, AsientoCoste, " +
+                "Aparecido, UsuarioRegistro) VALUES (@p0, @p1, @p2, @p3, '0', 1, 'Reponer', 'Registrado', 950001, 77, @p4, 'otra')",
+                ENVIO_PERDIDO, EMPRESA, PEDIDO_PERDIDO, CLIENTE, (object)aparecido ?? DBNull.Value);
+        }
+
+        private async Task<HaVueltoPerdidoHecho> HaVuelto(bool fallarAsiento = false)
+        {
+            using (NVEntities db = Contexto())
+            {
+                var escritura = new EscrituraEnviosPerdidosSql(db, new ContabilidadPrueba { Fallar = fallarAsiento },
+                    new GestorPedidosVenta(new ServicioPedidosVentaSinBase()), new ServicioExtractoProducto(), new NumeradorTraspasosSql());
+                LineaEnvioPerdidoLeida p1 = LineaPerdida(1, "P1", 2, 6m);
+                p1.Almacen = "ALG";
+                LineaEnvioPerdidoLeida p2 = LineaPerdida(2, "P2", 1, 2m);
+                p2.Almacen = "ALG";
+                var lineas = new List<LineaAReponer>
+                {
+                    new LineaAReponer { Linea = p1, Cantidad = 2 },
+                    new LineaAReponer { Linea = p2, Cantidad = 1 }
+                };
+                var registro = new EnvioPerdidoDTO
+                {
+                    Envio = ENVIO_PERDIDO, Empresa = EMPRESA, Pedido = PEDIDO_PERDIDO, Cliente = CLIENTE, Contacto = "0", Agencia = 1,
+                    Solucion = SolucionesEnvioPerdido.REPONER, Estado = EstadosEnvioPerdido.REGISTRADO, NotaReposicion = 950001, AsientoCoste = 77
+                };
+                return await escritura.HaVueltoAsync(registro, "GLS", lineas, "62400016", new Dictionary<string, string> { ["COS"] = "61000001" },
+                    "NUEVAVISION\\Andre", "En el muelle", new DateTime(2026, 12, 17)).ConfigureAwait(false);
+            }
+        }
+
+        private int NadaDelHaVuelto() =>
+            Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto")
+            + Contar("SELECT COUNT(*) FROM dbo.Ubicaciones")
+            + Contar("SELECT COUNT(*) FROM dbo.AsientosPrueba")
+            + Contar("SELECT COUNT(*) FROM dbo.EnviosHistoria")
+            + Contar("SELECT COUNT(*) FROM dbo.EnviosAgenciaPerdidos WHERE Aparecido IS NOT NULL")
+            + (Contar("SELECT TraspasoAlmacén FROM dbo.ContadoresGlobales WHERE id = 1") - 100);
+
+        private async Task EnvioPerdidoHaVuelto_Bien_StockUbicacionContraasientoYFila()
+        {
+            PerdidoRegistrado();
+
+            HaVueltoPerdidoHecho hecho = await HaVuelto().ConfigureAwait(false);
+
+            Assert.AreEqual(101, hecho.Traspaso);
+            Assert.AreEqual(77, hecho.Contraasiento);
+            Assert.AreEqual(2, hecho.PendientesDeUbicar, "Solo P1 se ubica");
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"), "prdExtrProducto se las ha llevado");
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Ubicaciones WHERE [Número] = 'P1' AND Cantidad = 2 AND Estado = 2"), "P1 pendiente de ubicar");
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Ubicaciones"), "P2 no se ubica");
+            Assert.AreEqual(14, Contar("SELECT CAST(SUM(Haber) AS int) FROM dbo.AsientosPrueba WHERE Diario = '_PerdAgen' AND Cuenta = '62400016'"),
+                "El coste, al revés: al Haber de la cuenta de la agencia");
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.EnviosAgenciaPerdidos WHERE Envio = @p0 AND Aparecido = 'HaVuelto' AND AsientoDeshecho = 77 " +
+                "AND Estado = 'Registrado' AND NotaReposicion = 950001", ENVIO_PERDIDO));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.EnviosHistoria WHERE NumeroEnvio = @p0 AND Campo = 'Perdido' AND Observaciones NOT LIKE '%€%'", ENVIO_PERDIDO));
+            Assert.AreEqual(1, Rastros(ReglasEnvioPerdido.TABLA_RASTRO));
+            Assert.AreEqual(0, registradas.Count);
+        }
+
+        private async Task EnvioPerdidoHaVuelto_FallaPrdExtrProducto_NoQuedaNada()
+        {
+            PerdidoRegistrado();
+            Fallar("prdExtrProducto");
+
+            Exception error = null;
+            try
+            {
+                _ = await HaVuelto().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+
+            Assert.IsNotNull(error, "Tiene que relanzar");
+            Assert.AreEqual(0, NadaDelHaVuelto());
+        }
+
+        private async Task EnvioPerdidoHaVuelto_FallaElContraasiento_NoEntraElStock()
+        {
+            PerdidoRegistrado();
+
+            Exception error = null;
+            try
+            {
+                _ = await HaVuelto(fallarAsiento: true).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+
+            Assert.IsNotNull(error);
+            Assert.AreEqual(0, NadaDelHaVuelto());
+        }
+
+        private async Task EnvioPerdidoHaVuelto_YaAparecido_409SinTocarNada()
+        {
+            PerdidoRegistrado(AparicionesEnvioPerdido.ENTREGADO);
+
+            NestoAPI.Infraestructure.Exceptions.NestoBusinessException error = null;
+            try
+            {
+                _ = await HaVuelto().ConfigureAwait(false);
+            }
+            catch (NestoAPI.Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                error = ex;
+            }
+
+            Assert.IsNotNull(error);
+            Assert.AreEqual(System.Net.HttpStatusCode.Conflict, error.StatusCode);
+            Assert.AreEqual(CodigosEnvioPerdido.PASO_NO_PERMITIDO, error.Context?.ErrorCode);
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto") + Contar("SELECT COUNT(*) FROM dbo.Ubicaciones") + Contar("SELECT COUNT(*) FROM dbo.AsientosPrueba"));
+            Assert.AreEqual(100, Contar("SELECT TraspasoAlmacén FROM dbo.ContadoresGlobales WHERE id = 1"));
         }
 
         private async Task EnvioPerdido_YaRegistrado_409YNoSeCreaOtraNota()

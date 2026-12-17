@@ -100,6 +100,16 @@ WHERE NOT EXISTS (SELECT 1 FROM dbo.Diarios d WHERE d.Empresa = e.Empresa AND d.
 PRINT 'Diario _PerdAgen: ' + CAST(@@ROWCOUNT AS varchar(5)) + ' filas nuevas (las que ya estaban no se tocan).';
 GO
 
+-- 17/12/26: el diario de PRODUCTOS _PerdAgen, para la entrada de stock cuando la caja perdida vuelve al almacén («Ha aparecido» › «Ha vuelto»).
+-- Sistema = 1 (lo escribe la API y lo contabiliza en el acto con prdExtrProducto), sin recalcular el precio medio. Idempotente.
+-- Sin él, «Ha vuelto» contesta 503 SIN_SCRIPT (y PuedeHaVuelto = false); lo demás funciona igual.
+INSERT INTO DiariosProducto (Empresa, [Número], [Descripción], Sistema, RecalculaPrecioMedio, Usuario, [Fecha Modificación])
+SELECT e.Empresa, '_PerdAgen', 'Envío perdido que vuelve (API)', 1, 0, 'Perdidos', GETDATE()
+FROM (VALUES ('1'), ('3')) e (Empresa)
+WHERE NOT EXISTS (SELECT 1 FROM DiariosProducto d WHERE d.Empresa = e.Empresa AND d.[Número] = '_PerdAgen');
+PRINT 'Diario de productos _PerdAgen: ' + CAST(@@ROWCOUNT AS varchar(5)) + ' filas nuevas (las que ya estaban no se tocan).';
+GO
+
 -- Comprobación
 SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE
 FROM INFORMATION_SCHEMA.COLUMNS
@@ -109,6 +119,7 @@ SELECT Clave, Valor FROM ParametrosUsuario
 WHERE Empresa = '1' AND Usuario = '(defecto)' AND Clave LIKE 'Agencias.CuentaPerdidas.%'
 ORDER BY Clave;
 SELECT Empresa, [Número], [Descripción], Sistema, Caja, Predefinido, Estado FROM dbo.Diarios WHERE [Número] = '_PerdAgen';
+SELECT Empresa, [Número], [Descripción], Sistema, RecalculaPrecioMedio FROM DiariosProducto WHERE [Número] = '_PerdAgen';
 GO
 
 /*
