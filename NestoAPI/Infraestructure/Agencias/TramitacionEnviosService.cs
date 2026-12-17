@@ -1617,9 +1617,8 @@ namespace NestoAPI.Infraestructure.Agencias
     {
         public async Task DesliquidarAsync(NVEntities db, string empresa, int numOrden)
         {
-            _ = await db.Database.ExecuteSqlCommandAsync("EXEC prdDesliquidar @Empresa, @NumOrden",
-                new SqlParameter("@Empresa", SqlDbType.Char, 3) { Value = empresa },
-                new SqlParameter("@NumOrden", SqlDbType.Int) { Value = numOrden }).ConfigureAwait(false);
+            // Sugerencia 1714: por EL núcleo (único call site de prdDesliquidar); mismo comportamiento que antes.
+            _ = await NestoAPI.Infraestructure.ExtractosCliente.ProcedimientoDesliquidar.EjecutarAsync(db, empresa, numOrden).ConfigureAwait(false);
             await RecargarExtractosEnMemoriaAsync(db).ConfigureAwait(false);
         }
 

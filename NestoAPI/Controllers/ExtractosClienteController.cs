@@ -76,6 +76,64 @@ namespace NestoAPI.Controllers
             return Ok(resultado);
         }
 
+        /// <summary>Sugerencia 1714 (solo tests): sustituye las lecturas y la escritura de «Desliquidar». Null = SQL con este contexto.</summary>
+        internal Infraestructure.ExtractosCliente.IRepositorioDesliquidar RepositorioDesliquidar { get; set; }
+
+        /// <summary>
+        /// Sugerencia 1714 (Laura; Carlos 17/12/26): «Desliquidar» del Extracto de Cliente: deshace UNA liquidación entre dos movimientos con
+        /// prdDesliquidar. Ensayo por defecto: la lista de liquidaciones del movimiento con lo que se desharía, cómo quedarían los pendientes, el
+        /// asiento que se borraría y, si no se puede, por qué. De verdad: todo o nada, con rastro en Modificaciones. Los mismos permisos que
+        /// Liquidar (cualquier empleado) y cerrado a los clientes de la tienda. 404 si no existe el movimiento; 409 con el motivo de usted.
+        /// </summary>
+        [Authorize]
+        [Infraestructure.Seguridad.CerradoAClientesTienda]
+        [HttpPost]
+        [Route("api/ExtractosCliente/Desliquidar")]
+        [ResponseType(typeof(Infraestructure.ExtractosCliente.ResultadoDesliquidarDTO))]
+        public async Task<IHttpActionResult> Desliquidar([FromBody] Infraestructure.ExtractosCliente.DesliquidarRequest peticion)
+        {
+            if (peticion == null || string.IsNullOrWhiteSpace(peticion.Empresa) || peticion.Movimiento <= 0)
+            {
+                return BadRequest("Indique la empresa y el movimiento.");
+            }
+            if (peticion.Con.HasValue && (peticion.Con.Value <= 0 || peticion.Con.Value == peticion.Movimiento))
+            {
+                return BadRequest("El otro movimiento de la liquidación no es válido.");
+            }
+            string usuario = Infraestructure.UsuarioAuditoriaHelper.Resolver(User, null);
+            var servicio = new Infraestructure.ExtractosCliente.ServicioDesliquidarEfectos(
+                RepositorioDesliquidar ?? new Infraestructure.ExtractosCliente.RepositorioDesliquidarSql(db));
+            try
+            {
+                return Ok(await servicio.Desliquidar(peticion, usuario).ConfigureAwait(true));
+            }
+            catch (Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                return Content(ex.StatusCode, new ErrorDesliquidar { Message = ex.Message, Codigo = ex.Context?.ErrorCode });
+            }
+            catch (Exception ex) when (ex is Infraestructure.PostcondicionIncumplidaException || ex is Infraestructure.TransaccionPerdidaException)
+            {
+                // Ya en ELMAH por el núcleo («[Todo o nada] …»); su texto ya dice que no se ha guardado nada.
+                return Content(HttpStatusCode.InternalServerError, new ErrorDesliquidar { Message = "No se ha desliquidado. " + ex.Message });
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"{Infraestructure.ExtractosCliente.ServicioDesliquidarEfectos.PREFIJO} Movimiento {peticion.Movimiento} " +
+                    $"(empresa {peticion.Empresa?.Trim()}): {ex.Message}", ex));
+                return Content(HttpStatusCode.InternalServerError, new ErrorDesliquidar
+                {
+                    Message = "No se ha podido desliquidar: no se ha cambiado nada (todo o nada). El detalle está en ELMAH."
+                });
+            }
+        }
+
+        /// <summary>El error de Desliquidar: «Message» como los de Web API (lo lee Nesto) y el código.</summary>
+        public class ErrorDesliquidar
+        {
+            public string Message { get; set; }
+            public string Codigo { get; set; }
+        }
+
         public class LiquidarEfectosRequest
         {
             public string Empresa { get; set; }

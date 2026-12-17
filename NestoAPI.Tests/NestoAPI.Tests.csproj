@@ -266,6 +266,7 @@
     <Compile Include="Infraestructure\UnidadDeTrabajoTests.cs" />
     <Compile Include="Infraestructure\UnidadDeTrabajoLocalDbTests.cs" />
     <Compile Include="Infraestructure\CaminosTodoONadaLocalDbTests.cs" />
+    <Compile Include="Infraestructure\DesliquidarLocalDbTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\MedicionConsultasTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMediasTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMediasLocalDbTests.cs" />
@@ -895,6 +896,7 @@
     <Compile Include="Infrastructure\AvisosFacturasVencidasJobsServiceTests.cs" />
     <Compile Include="Infrastructure\CadenciaAvisosFacturasVencidasTests.cs" />
     <Compile Include="Infrastructure\ServicioLiquidarEfectosTests.cs" />
+    <Compile Include="Infrastructure\DesliquidarEfectosTests.cs" />
     <Compile Include="Infrastructure\ProveedorCertificadoAeatTests.cs" />
     <Compile Include="Infrastructure\DiagnosticoBloqueosDeadlockTests.cs" />
     <Compile Include="Infrastructure\ResolutorSecuenciasCccTests.cs" />

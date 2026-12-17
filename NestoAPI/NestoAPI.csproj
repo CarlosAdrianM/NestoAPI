@@ -1150,6 +1150,10 @@
     <Compile Include="Infraestructure\Contabilidad\ReglaNombreProveedorBanco.cs" />
     <Compile Include="Infraestructure\Contabilidad\GeneradorContraasiento.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\ServicioLiquidarEfectos.cs" />
+    <Compile Include="Infraestructure\ExtractosCliente\ProcedimientoDesliquidar.cs" />
+    <Compile Include="Infraestructure\ExtractosCliente\ReglaDesliquidar.cs" />
+    <Compile Include="Infraestructure\ExtractosCliente\ServicioDesliquidarEfectos.cs" />
+    <Compile Include="Infraestructure\ExtractosCliente\RepositorioDesliquidarSql.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\EmpresasDeLaDeuda.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\RegularizacionCentimos.cs" />
     <Compile Include="Infraestructure\ExtractosCliente\RepositorioRegularizacionCentimosSql.cs" />

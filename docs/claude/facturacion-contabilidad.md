@@ -1387,3 +1387,55 @@ ServicioRestoAlContado); tests en `NestoAPI.Tests/Infrastructure/Facturas/RestoA
 - `GET api/Bancos/LeerProveedorPorNombre`: primero como siempre (el nombre contiene el texto tal cual y solo hay uno) y, si no,
   `ReglaNombreProveedorBanco`: solo letras y cifras, sin tildes, Ñ = N, y un carácter ilegible del fichero (U+FFFD, «DISE�O») vale por
   cualquiera. Mínimo 8 letras. Con varios: el de nombre igual entero, luego el único que no esté a nulo y, si no, ninguno (antes, con varios, 500).
+
+## Desliquidar en el Extracto de Cliente (sugerencia 1714, 17/12/26)
+
+Laura: en el Extracto de Cliente de Nesto faltaba «Desliquidar», que sí está en Nesto viejo: deshacer el cruce entre dos movimientos para
+que los dos vuelvan a quedar pendientes. Decidido por Carlos: por la API, con el procedimiento que ya existe (prdDesliquidar), enseñando
+antes qué se va a deshacer, con rastro de quién lo hizo y los mismos permisos que Liquidar.
+
+- **POST `api/ExtractosCliente/Desliquidar`** `{Empresa, Movimiento, Con (opcional), Ensayo (true por defecto)}`. `[Authorize]` (cualquier
+  empleado, como Liquidar) y `[CerradoAClientesTienda]` (un token de cliente de la tienda, 403). Respuesta `ResultadoDesliquidarDTO`:
+  `Liquidaciones[]` (una por cada otro movimiento con el que está liquidado: `Con`, su documento, concepto y fecha, `Fecha` de la
+  liquidación, `Importe` que vuelve al pendiente del movimiento, pendientes antes y después de los dos, `Asiento`, `ApuntesAsiento`,
+  `ImporteAsiento`, `SePuede`, `Motivos`/`Motivo` y `Resumen` de usted), `Elegida`, `HayQueElegir`, `Hecho` y `Mensaje`. Sin `Con` y con
+  una sola liquidación, esa; con varias, hay que elegir. De verdad deshace UNA. 404 si el movimiento no existe; 409
+  `{Message, Codigo}` (`MOVIMIENTO_NO_LIQUIDADO`, `DESLIQUIDAR_HAY_QUE_ELEGIR`, `DESLIQUIDAR_NO_LIQUIDADO_CON`, `DESLIQUIDAR_NO_SE_PUEDE`,
+  `DESLIQUIDAR_HA_CAMBIADO`); 500 si la postcondición no se cumple (deshecho entero).
+- Código: `Infraestructure/ExtractosCliente/` — `ReglaDesliquidar` (pura), `ServicioDesliquidarEfectos`, `RepositorioDesliquidarSql` y
+  `ProcedimientoDesliquidar`, **el único call site de prdDesliquidar** (también lo usa la modificación del reembolso de un envío,
+  `ProcedimientosExtractoCliente.DesliquidarAsync`, sin cambiar su comportamiento; test `SoloElNucleo_LanzaPrdDesliquidar`).
+- Lo que hace prdDesliquidar: coge UNA fila de LiquidacionesClientes (la tabla SÍ está en el EDMX, `LiquidacionCliente`) buscando primero
+  por `[Nº Orden]` y, si no hay, por `[Nº Orden Liq]`; devuelve su importe a los dos pendientes; borra las filas de la pareja en los dos
+  sentidos y, si la fila tiene `Asiento`, **todo ese asiento** de Contabilidad. prdLiquidar deja siempre dos filas, (A, B, x) y (B, A, −x),
+  y el asiento solo cuando las cuentas de los dos tipos de apunte son distintas (diario `_LIQ`, dos apuntes, fecha de hoy).
+- Lo que se comprueba antes, liquidación por liquidación (`ReglaDesliquidar.Analizar`), cada «no» con su motivo de usted:
+  1. **Ambigüedad**: el procedimiento se llama por el extremo que la resuelve SIN duda (`PuedeLlamarsePor`: por `[Nº Orden]` tiene que haber
+     una sola fila y ser de la pareja; sin ninguna, una sola por `[Nº Orden Liq]`). Una factura pagada con dos cobros se deshace llamando
+     por el cobro. Si ningún extremo es inequívoco, no. Filas repetidas de la misma pareja (el procedimiento sumaría una y borraría todas) o
+     las dos filas que no cuadran (importe o asiento distintos): no.
+  2. **Asiento**: solo si es SOLO de esta liquidación: como mucho dos apuntes, todos del diario `_LIQ` y cada uno por el importe
+     (|Debe − Haber|), ninguna otra pareja de LiquidacionesClientes con ese asiento, y del año de hoy (otro ejercicio = cerrado). Si el
+     asiento ya no está en Contabilidad, se sigue (no borra nada). El ensayo dice el nº de asiento, los apuntes y el importe.
+  3. **Remesas**: ninguno de los DOS puede tener `Remesa` (el procedimiento solo mira el que se le pasa y deja pasar a un usuario).
+  4. **Cobros reservados**: no si alguno de los dos es el efecto o el cobro de una reserva viva (Reservado/Avisado: quedaría descolgada;
+     que la libere Administración), ni si la pareja es el cobro con su impagado o sus gastos de una reserva ya liquidada (seguiría
+     «Liquidado»). Sin la tabla `dbo.CobrosReservados`, ninguna.
+  5. **Pendientes**: el otro movimiento tiene que existir y ninguno de los dos puede quedar con más pendiente que su importe en valor
+     absoluto ni con el signo cambiado.
+- De verdad: `UnidadDeTrabajo.TodoONadaAsync` con `sp_getapplock` por cada Nº Orden, se VUELVE a leer y analizar con el bloqueo (si algo ha
+  cambiado desde el ensayo, 409 `DESLIQUIDAR_HA_CAMBIADO`), EXEC por el núcleo y rastro en `Modificaciones` (Tabla `LiquidacionDeshecha`,
+  JSON con empresa, los dos Nº Orden, fecha, importe, asiento y pendientes antes/después, usuario de `UsuarioAuditoriaHelper`) en la
+  misma transacción. Postcondición: la pareja ya no está, los dos pendientes han cambiado EXACTAMENTE en el importe y ninguno se pasa de
+  su importe ni cambia de signo. El «rollback commit» del procedimiento (deshace también la transacción de fuera y suelta un 3902) lo
+  recoge el núcleo; el mensaje, sin el ruido (`MensajesErrorSql.EsRuido`): «No se ha podido desliquidar: … No se ha cambiado nada.».
+- Nesto (Extracto de Cliente): botón **«Desliquidar»** junto a «Liquidar seleccionados». Con un movimiento marcado (o, sin marcas, la
+  fila seleccionada; nunca de otra ficha): ensayo; sin liquidaciones lo dice; si ninguna se puede, los motivos; si no, el diálogo
+  `DesliquidarDialog` con cada liquidación (las que no se pueden, en gris con el motivo) y lo que se desharía; el botón «Desliquidar» es
+  la confirmación (Cancelar es el botón por defecto). Después recarga y avisa a Remesas como al liquidar.
+- **Limitación**: la vista de Nesto solo trae lo pendiente (`GET api/ExtractosCliente?cliente=`, ImportePdte ≠ 0); una liquidación en la
+  que los dos han quedado a 0 no se puede elegir desde ahí. Propuesta pendiente de Carlos: casilla «Solo pendientes» como la de Nesto
+  viejo (parámetro aditivo en la API con un límite de fechas).
+- Tests: `DesliquidarEfectosTests` (regla, servicio con repositorio en memoria, controlador y permisos, único call site) y
+  `DesliquidarLocalDbTests` (LocalDB con el procedimiento real copiado: feliz con asiento, ensayo, dos cobros, fallo del rastro, fallo
+  del procedimiento con su «rollback commit», remesado y la modificación del reembolso por el núcleo).
