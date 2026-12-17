@@ -563,6 +563,7 @@
     <Compile Include="Infraestructure\Calidad\Tablero\IdentidadTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpisCodigosBarras.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpiCoberturaCartera.cs" />
+    <Compile Include="Infraestructure\Calidad\Tablero\KpisEnviosRepuestos.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpisTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\KpiTablero.cs" />
     <Compile Include="Infraestructure\Calidad\Tablero\ReglaMedianaResto.cs" />

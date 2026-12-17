@@ -50,13 +50,31 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
     public static class ReglaTiposDuenoGuardables
     {
         public const string SCRIPT = "Scripts/Issue914u_CalidadTablero_TipoDuenoRepartidor.sql";
+        /// <summary>El de la agencia (17/12/26): amplía los mismos CHECK con 'Agencia' (y 'Repartidor' si faltaba).</summary>
+        public const string SCRIPT_AGENCIA = "Scripts/CalidadTablero_TipoDuenoAgencia.sql";
         public const string CHECK_SEMANAS = "CK_CalidadKpiSemanas_TipoDueno";
         public const string CHECK_UMBRALES = "CK_CalidadKpiUmbrales_TipoDueno";
         /// <summary>Número de error de SQL Server de un conflicto con una restricción (CHECK, FOREIGN KEY…).</summary>
         public const int ERROR_RESTRICCION = 547;
 
         /// <summary>Los tipos que necesitan <see cref="SCRIPT"/>.</summary>
-        public static readonly IReadOnlyList<TipoDuenoKpi> NUEVOS = new[] { TipoDuenoKpi.Repartidor };
+        public static readonly IReadOnlyList<TipoDuenoKpi> NUEVOS = new[] { TipoDuenoKpi.Repartidor, TipoDuenoKpi.Agencia };
+
+        /// <summary>El script que admite ese tipo nuevo.</summary>
+        public static string ScriptDe(TipoDuenoKpi tipo) => tipo == TipoDuenoKpi.Agencia ? SCRIPT_AGENCIA : SCRIPT;
+
+        /// <summary>Los tipos nuevos que lleva una semana (los sospechosos cuando el CHECK la rechaza).</summary>
+        public static List<TipoDuenoKpi> NuevosEn(IEnumerable<ValorKpi> valores) =>
+            (valores ?? Enumerable.Empty<ValorKpi>()).Where(v => v != null && NecesitaScript(v.TipoDueno)).Select(v => v.TipoDueno).Distinct().ToList();
+
+        /// <summary>Las filas sin los tipos de <paramref name="excluidos"/>; en <paramref name="fuera"/>, cuántas se quedan fuera.</summary>
+        public static List<ValorKpi> Sin(IEnumerable<ValorKpi> valores, ICollection<TipoDuenoKpi> excluidos, out int fuera)
+        {
+            List<ValorKpi> todas = (valores ?? Enumerable.Empty<ValorKpi>()).ToList();
+            List<ValorKpi> guardables = todas.Where(v => v == null || excluidos == null || !excluidos.Contains(v.TipoDueno)).ToList();
+            fuera = todas.Count - guardables.Count;
+            return guardables;
+        }
 
         public static bool NecesitaScript(TipoDuenoKpi tipo) => NUEVOS.Contains(tipo);
 
@@ -73,12 +91,18 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             return guardables;
         }
 
-        public static string MensajeFilasFuera(string kpi, DateTime lunes, int fuera) =>
-            $"[Tablero #914] {kpi} de la semana del {lunes:dd/MM/yyyy}: {fuera} filas de tipo {string.Join("/", NUEVOS)} no se han guardado porque el CHECK " +
-            $"de dbo.CalidadKpiSemanas todavía no las admite; las demás sí. Hay que lanzar {SCRIPT} (como sa) y recalcular. Este aviso sale una vez por proceso.";
+        public static string MensajeFilasFuera(string kpi, DateTime lunes, int fuera) => MensajeFilasFuera(kpi, lunes, fuera, new[] { TipoDuenoKpi.Repartidor });
+
+        public static string MensajeFilasFuera(string kpi, DateTime lunes, int fuera, IEnumerable<TipoDuenoKpi> tipos)
+        {
+            List<TipoDuenoKpi> lista = (tipos ?? NUEVOS).ToList();
+            return $"[Tablero #914] {kpi} de la semana del {lunes:dd/MM/yyyy}: {fuera} filas de tipo {string.Join("/", lista)} no se han guardado porque el CHECK " +
+                $"de dbo.CalidadKpiSemanas todavía no las admite; las demás sí. Hay que lanzar {string.Join(" y ", lista.Select(ScriptDe).Distinct())} (como sa) y recalcular. " +
+                "Este aviso sale una vez por proceso y tipo.";
+        }
 
         public static string MensajeUmbrales(TipoDuenoKpi tipo) =>
-            $"Todavía no se pueden guardar umbrales de tipo {tipo}: falta lanzar {SCRIPT} en la base de datos. Avise a Informática.";
+            $"Todavía no se pueden guardar umbrales de tipo {tipo}: falta lanzar {ScriptDe(tipo)} en la base de datos. Avise a Informática.";
     }
 
     /// <summary>NestoAPI#914: dbo.CalidadKpiSemanas y dbo.CalidadKpiUmbrales (fuera del EDMX). Lecturas con NOLOCK; escrituras, en transacción.</summary>
@@ -89,13 +113,14 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public const string TABLA_SEMANAS = "dbo.CalidadKpiSemanas";
         public const string TABLA_UMBRALES = "dbo.CalidadKpiUmbrales";
 
-        /// <summary>El aviso de «falta Issue914u» sale una vez por proceso.</summary>
-        private static bool sinScriptTiposAvisado;
+        /// <summary>El aviso de «falta el script» sale una vez por proceso y tipo.</summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<TipoDuenoKpi, bool> sinScriptTiposAvisado =
+            new System.Collections.Concurrent.ConcurrentDictionary<TipoDuenoKpi, bool>();
         /// <summary>
         /// En esta instancia (una por ejecución del job o por petición) ya se ha visto que el CHECK no admite los tipos nuevos: no se vuelve a
         /// intentar. Al ser por instancia, tras lanzar el script la siguiente ejecución vuelve a guardarlos sin reiniciar nada.
         /// </summary>
-        private bool checkSinTiposNuevos;
+        private readonly HashSet<TipoDuenoKpi> tiposSinCheck = new HashSet<TipoDuenoKpi>();
         private readonly Action<Exception> registrar;
 
         internal const string SQL_TABLAS = @"
@@ -163,29 +188,26 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@Tabla,
         public void GuardarSemana(string kpi, DateTime lunes, IReadOnlyList<ValorKpi> valores, DateTime calculadoEl)
         {
             List<ValorKpi> filas = (valores ?? new List<ValorKpi>()).Where(x => x != null && !string.IsNullOrWhiteSpace(x.Dueno)).ToList();
-            if (checkSinTiposNuevos)
-            {
-                Guardar(kpi, lunes, ReglaTiposDuenoGuardables.ConCheckViejo(filas, out _), calculadoEl);
-                return;
-            }
             try
             {
-                Guardar(kpi, lunes, filas, calculadoEl);
+                Guardar(kpi, lunes, ReglaTiposDuenoGuardables.Sin(filas, tiposSinCheck, out _), calculadoEl);
             }
             catch (SqlException ex) when (ReglaTiposDuenoGuardables.EsCheckTipoDueno(ex.Number, ex.Message, ReglaTiposDuenoGuardables.CHECK_SEMANAS))
             {
-                // La transacción ya se ha deshecho: se guardan las demás filas y se deja fuera lo que el CHECK viejo no admite.
-                List<ValorKpi> guardables = ReglaTiposDuenoGuardables.ConCheckViejo(filas, out int fuera);
-                if (fuera == 0)
+                // La transacción ya se ha deshecho: los tipos nuevos de ESTA semana son los que el CHECK no admite (cada KPI lleva como mucho uno);
+                // se guardan las demás filas y, en esta instancia, ya no se intentan esos tipos (los de otros KPI, sí).
+                List<TipoDuenoKpi> sospechosos = ReglaTiposDuenoGuardables.NuevosEn(filas).Where(t => !tiposSinCheck.Contains(t)).ToList();
+                if (sospechosos.Count == 0)
                 {
                     throw;
                 }
-                checkSinTiposNuevos = true;
+                tiposSinCheck.UnionWith(sospechosos);
+                List<ValorKpi> guardables = ReglaTiposDuenoGuardables.Sin(filas, tiposSinCheck, out int fuera);
                 Guardar(kpi, lunes, guardables, calculadoEl);
-                if (!sinScriptTiposAvisado)
+                List<TipoDuenoKpi> nuevosAvisos = sospechosos.Where(t => sinScriptTiposAvisado.TryAdd(t, true)).ToList();
+                if (nuevosAvisos.Count > 0)
                 {
-                    sinScriptTiposAvisado = true;
-                    registrar(new Exception(ReglaTiposDuenoGuardables.MensajeFilasFuera(kpi, lunes, fuera), ex));
+                    registrar(new Exception(ReglaTiposDuenoGuardables.MensajeFilasFuera(kpi, lunes, fuera, nuevosAvisos), ex));
                 }
             }
         }

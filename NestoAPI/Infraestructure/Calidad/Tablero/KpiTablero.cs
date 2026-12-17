@@ -19,7 +19,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// Quien entregó en nuestro reparto (Carlos 04/12/26: «Los KPI de reparto no deben ser de Algete […]. Deben colgar del repartidor»).
         /// Necesita Scripts/Issue914u en los CHECK de las tablas; sin él, sus filas no se guardan (ReglaTiposDuenoGuardables).
         /// </summary>
-        Repartidor
+        Repartidor,
+        /// <summary>
+        /// La agencia de transporte (su número en AgenciasTransporte), para los envíos que pierde (Carlos 17/12/26). Necesita
+        /// Scripts/CalidadTablero_TipoDuenoAgencia.sql en los CHECK; sin él, sus filas no se guardan (ReglaTiposDuenoGuardables).
+        /// </summary>
+        Agencia
     }
 
     public enum UnidadKpi
@@ -182,7 +187,9 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             new KpiCodigosBarrasFabricante(),
             new KpiCodigosBarrasInternos(),
             new KpiCodigosBarrasProblemas(),
-            new KpiCoberturaCartera()
+            new KpiCoberturaCartera(),
+            new KpiEnviosRepuestos(),
+            new KpiCosteEnviosRepuestos()
         };
 
         public static IKpiTablero Buscar(string clave) =>

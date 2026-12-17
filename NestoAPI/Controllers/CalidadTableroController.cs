@@ -37,6 +37,7 @@ namespace NestoAPI.Controllers
         public const string MENSAJE_SIN_PERMISO_RECALCULAR = "Solo Dirección o Informática pueden recalcular el tablero.";
         public const string MENSAJE_NO_SE_PUEDE_LEER = "No se ha podido leer el tablero de indicadores ahora mismo. Inténtelo de nuevo en unos minutos y, si sigue, avise a Informática.";
         public const int SEMANAS_POR_DEFECTO = 12;
+        public const string MENSAJE_SIN_PERMISO_COSTE = "Este indicador es de coste: solo lo ven Dirección, Informática y Compras.";
 
         private readonly Func<IRepositorioTablero> repositorio;
         private readonly Func<IFuentesKpi> fuentes;
@@ -127,7 +128,8 @@ namespace NestoAPI.Controllers
                 return error;
             }
             IdentidadTablero quien = await identidad(User).ConfigureAwait(false);
-            return Leer(() => Ok(Servicio(repo).Mios(quien)));
+            // Los KPI de coste, solo a Dirección, Informática y Compras (ReglaKpiCoste, 17/12/26)
+            return Leer(() => Ok(Servicio(repo).Mios(quien).Where(k => ReglaKpiCoste.PuedeVer(k.Kpi, User)).ToList()));
         }
 
         // GET api/Calidad/Tablero/PedidoPerfecto/Semanas?semanas=12&tipoDueno=Vendedor&dueno=JE
@@ -144,6 +146,10 @@ namespace NestoAPI.Controllers
             if (indicador == null)
             {
                 return Content(HttpStatusCode.NotFound, $"No existe el indicador «{kpi}». Son: {string.Join(", ", CatalogoKpiTablero.Todos.Select(k => k.Clave))}.");
+            }
+            if (!ReglaKpiCoste.PuedeVer(indicador, User))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_COSTE);
             }
             if (semanas < 1 || semanas > ServicioTablero.SEMANAS_MAXIMAS)
             {
@@ -206,7 +212,12 @@ namespace NestoAPI.Controllers
             {
                 return error;
             }
-            return Leer(() => Ok(Servicio(repo).Tablero(lunes)));
+            return Leer(() =>
+            {
+                TableroSemanaDTO tablero = Servicio(repo).Tablero(lunes);
+                tablero.Kpis = tablero.Kpis.Where(k => ReglaKpiCoste.PuedeVer(k.Kpi, User)).ToList();
+                return Ok(tablero);
+            });
         }
 
         // GET api/Calidad/Tablero/Umbrales/Propuesta?kpi=PedidoPerfecto[&tipoDueno=Vendedor]
@@ -261,6 +272,48 @@ namespace NestoAPI.Controllers
             string usuario = UsuarioAuditoriaHelper.ParaAuditoria(UsuarioAuditoriaHelper.Resolver(User, null));
             return Leer(() => Ok(UmbralesDTO.De(Servicio(repo).Aprobar(peticion, usuario))));
         }
+
+        // GET api/Calidad/Agencias?desde=2026-10-01&hasta=2026-12-31
+        /// <summary>
+        /// Envíos perdidos por la agencia (17/12/26): por agencia, los envíos tramitados entre <paramref name="desde"/> y <paramref name="hasta"/>
+        /// (incluidos, por la fecha del envío; sin fechas, los últimos 90 días), cuántos se repusieron por pérdida y el porcentaje. El coste solo
+        /// para Dirección, Informática y Compras (<see cref="Infraestructure.Agencias.Perdidos.ReglasEnvioPerdido.VeCoste"/>); a los demás, null.
+        /// Los mismos datos que los KPI EnviosRepuestos y CosteEnviosRepuestos. Sin Scripts/EnviosAgenciaPerdidos.sql, 503.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Calidad/Agencias")]
+        [ResponseType(typeof(List<CalidadAgenciaDTO>))]
+        public IHttpActionResult GetAgencias(DateTime? desde = null, DateTime? hasta = null)
+        {
+            if (Infraestructure.Seguridad.ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return Content(HttpStatusCode.Forbidden, "Esta información es solo para el personal de Nueva Visión.");
+            }
+            DateTime fin = (hasta ?? ahoraMadrid()).Date;
+            DateTime inicio = (desde ?? fin.AddDays(-DIAS_AGENCIAS_POR_DEFECTO)).Date;
+            if (inicio > fin)
+            {
+                return BadRequest("«desde» no puede ser posterior a «hasta».");
+            }
+            if ((fin - inicio).TotalDays > DIAS_AGENCIAS_MAXIMOS)
+            {
+                return BadRequest($"Pida como mucho {DIAS_AGENCIAS_MAXIMOS} días de una vez.");
+            }
+            bool veCoste = Infraestructure.Agencias.Perdidos.ReglasEnvioPerdido.VeCoste(User);
+            return Leer(() =>
+            {
+                LecturaEnviosAgenciasKpi lectura = fuentes().EnviosAgencias(inicio, fin.AddDays(1));
+                if (lectura == null || !lectura.Disponible)
+                {
+                    return Content(HttpStatusCode.ServiceUnavailable, Infraestructure.Agencias.Perdidos.ServicioEnviosPerdidos.MENSAJE_SIN_SCRIPT);
+                }
+                return Ok(lectura.Agencias.Where(x => x != null && x.Envios > 0).OrderBy(x => x.Agencia)
+                    .Select(x => ReglaEnviosRepuestos.Fila(x, veCoste)).ToList());
+            });
+        }
+
+        public const int DIAS_AGENCIAS_POR_DEFECTO = 90;
+        public const int DIAS_AGENCIAS_MAXIMOS = 731;
 
         // POST api/Calidad/Tablero/Recalcular?semanas=12&ahora=false
         /// <summary>

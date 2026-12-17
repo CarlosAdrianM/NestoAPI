@@ -15,7 +15,8 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
     /// <summary>Lo que ya está guardado del tablero (las semanas de la ventana y los umbrales).</summary>
     public class DatosTableroResumen
     {
-        public IReadOnlyList<IKpiTablero> Catalogo { get; set; } = CatalogoKpiTablero.Todos;
+        /// <summary>Sin los KPI de coste (17/12/26): el correo va a una dirección y no se sabe si quien lo lee puede ver los euros.</summary>
+        public IReadOnlyList<IKpiTablero> Catalogo { get; set; } = ReglaKpiCoste.SinCoste(CatalogoKpiTablero.Todos);
         public List<SemanaKpiGuardada> Semanas { get; set; } = new List<SemanaKpiGuardada>();
         public List<UmbralesKpi> Umbrales { get; set; } = new List<UmbralesKpi>();
     }
@@ -170,7 +171,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
         /// <summary>Desde qué lunes hay que leer dbo.CalidadKpiSemanas para la tira (8) y la tendencia (4 anteriores) de todos los KPI.</summary>
         public static DateTime DesdeLectura(IEnumerable<IKpiTablero> catalogo, DateTime semana, DateTime hoy)
         {
-            DateTime primera = (catalogo ?? CatalogoKpiTablero.Todos).Where(k => k.TieneFuente)
+            DateTime primera = (catalogo ?? ReglaKpiCoste.SinCoste(CatalogoKpiTablero.Todos)).Where(k => k.TieneFuente)
                 .Select(k => SemanaMostrada(k, semana, hoy)).DefaultIfEmpty(SemanaKpi.LunesDe(semana)).Min();
             return primera.AddDays(-7 * (ServicioTablero.SEMANAS_TIRA - 1 + ReglaNotaKpi.SEMANAS_TENDENCIA));
         }
@@ -597,6 +598,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 case TipoDuenoKpi.Vendedor: return "Vendedor " + dueno?.Trim();
                 case TipoDuenoKpi.Repartidor: return NombrePersona(dueno);
                 case TipoDuenoKpi.Preparador: return NombrePersona(dueno);
+                case TipoDuenoKpi.Agencia: return "Agencia " + dueno?.Trim();
                 default: return dueno?.Trim();
             }
         }
@@ -618,6 +620,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 case TipoDuenoKpi.Vendedor: return "del vendedor " + dueno?.Trim();
                 case TipoDuenoKpi.Repartidor: return "del repartidor " + NombrePersona(dueno);
                 case TipoDuenoKpi.Preparador: return "de " + NombrePersona(dueno);
+                case TipoDuenoKpi.Agencia: return "de la agencia " + dueno?.Trim();
                 default: return "de " + dueno?.Trim();
             }
         }
@@ -630,6 +633,7 @@ namespace NestoAPI.Infraestructure.Calidad.ResumenSemanal
                 case TipoDuenoKpi.Empresa: return "de la empresa";
                 case TipoDuenoKpi.Vendedor: return "por vendedor";
                 case TipoDuenoKpi.Repartidor: return "por repartidor";
+                case TipoDuenoKpi.Agencia: return "por agencia";
                 default: return "por preparador";
             }
         }

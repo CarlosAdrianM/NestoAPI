@@ -280,6 +280,7 @@
     <Compile Include="Infrastructure\Calidad\ClientesFueraDeCalidadTests.cs" />
     <Compile Include="Infrastructure\Calidad\KpisCodigosBarrasTests.cs" />
     <Compile Include="Infrastructure\Calidad\KpisTableroTests.cs" />
+    <Compile Include="Infrastructure\Calidad\KpisEnviosRepuestosTests.cs" />
     <Compile Include="Infrastructure\Calidad\LectorCalidadAlmacenSqlTests.cs" />
     <Compile Include="Infrastructure\Calidad\RegistroCalidadTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaCalidadAlmacenTests.cs" />

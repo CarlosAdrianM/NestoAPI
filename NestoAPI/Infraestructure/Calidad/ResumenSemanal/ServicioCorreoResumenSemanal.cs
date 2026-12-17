@@ -6,6 +6,7 @@ using NestoAPI.Models;
 using System;
 using System.Configuration;
 using System.Data;
+using System.Linq;
 using System.Data.SqlClient;
 using System.Net.Mail;
 using System.Text;
@@ -215,7 +216,8 @@ ORDER BY m.Fecha;";
                 else
                 {
                     var t = new DatosTableroResumen();
-                    t.Semanas = repo.LeerSemanas(null, null, null, ReglaCorreoResumenSemanal.DesdeLectura(t.Catalogo, lunes, datos.Hoy), lunes.AddDays(7));
+                    t.Semanas = repo.LeerSemanas(null, null, null, ReglaCorreoResumenSemanal.DesdeLectura(t.Catalogo, lunes, datos.Hoy), lunes.AddDays(7))
+                        .Where(s => !ReglaKpiCoste.SoloConPermiso(CatalogoKpiTablero.Buscar(s.Kpi))).ToList();
                     t.Umbrales = repo.LeerUmbrales();
                     datos.Tablero = t;
                 }

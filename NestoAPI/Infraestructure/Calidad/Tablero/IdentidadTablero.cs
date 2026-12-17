@@ -81,6 +81,9 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                             duenos.Add(new DuenoKpi(tipo, Repartidor));
                         }
                         break;
+                    case TipoDuenoKpi.Agencia:
+                        // Una agencia no es nadie de la casa: sus KPI solo se ven en la vista de Dirección (17/12/26).
+                        break;
                 }
             }
             return duenos;

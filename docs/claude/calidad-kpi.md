@@ -517,6 +517,8 @@ a los trabajadores (ya dicho en la épica).
 | `PedidoPerfecto` | Vendedor (`CabPedidoVta.Vendedor`) y empresa | %, más es mejor | 21 (`ReglaPedidoPerfecto.DIAS_PLAZO_SIN_SERVIR`, el plazo más largo de la regla) | Pedidos METIDOS en la semana (universo y regla del corte 1), perfectos SIN contar los informativos (`PerfectoSinContarInformativos`: «no se cobró al contado» y «tiene copia» no son culpa de nadie). Detalle = el motivo de error con más pedidos («Lo que más resta: NoSalioAlDiaSiguiente (2 de 4 pedidos)…»). Un impagado que llega cuando la semana ya no se recalcula (más de 8 semanas cerradas) no la cambia. |
 | `ReenviadoSinCoste` | Preparador | € | 14 (provisional) | SIN FUENTE: el indicador `ErrorDeEnvioReclamado` del corte de almacén se programa en otra rama. La clase está registrada, devuelve vacío, el job no la calcula y el tablero la lista como «todavía no disponible». TODO en la clase: el lector a enchufar. |
 | `CoberturaCartera` («Cobertura de cartera», 16/12/26) | Vendedor (solo) | %, más es mejor | 0 | De las fichas que lleva el vendedor HOY (Clientes empresa 1, Vendedor = V, Estado 0 o 9), las distintas (cliente + contacto) con algún rapport vigente (SeguimientoCliente Estado 0) de ese mismo vendedor en el mes que acaba en D = el último día del periodo (el domingo; en curso, hoy). Numerador = contactadas; Denominador = cartera; Valor = % con un decimal. Sin umbrales al nacer. Solo rehace las 2 últimas semanas cerradas. Ver «Cobertura de cartera» abajo. |
+| `EnviosRepuestos` («Envíos repuestos por pérdida de la agencia», 17/12/26) | Agencia (su número) y empresa («1», todas las agencias) | %, menos es mejor | 28 | Envíos TRAMITADOS (Estado ≥ 1) con la fecha del ENVÍO en la semana, de todas las empresas, sin el reparto propio (14); repuestos = los que están en `dbo.EnviosAgenciaPerdidos` sin anular (ver «Envíos perdidos» en agencias-envios.md). Numerador = repuestos, Denominador = envíos, Valor = %. Sin umbrales al nacer. |
+| `CosteEnviosRepuestos` («Coste de los envíos repuestos», 17/12/26) | Agencia y empresa | €, menos es mejor | 28 | Lo mismo en euros a coste (`Coste` de la fila), sin los que vuelven al almacén («HaVuelto»: cuentan como repuestos pero no como coste, y el Detalle lo dice). SOLO Dirección, Informática y Compras (`ReglaKpiCoste`). |
 
 #### Entregas: solo Algete (Carlos 30/11/26)
 «Los pedidos incompletos solo son un problema en el almacén Algete, porque cuestan gastos de transporte. En el resto de almacenes no los mediría.»
@@ -818,3 +820,25 @@ Se irán ajustando con datos.
   el color lo pone quien pinta.
 - Sitios revisados que NO enseñan las notas en color: `GET api/Calidad/Encuestas/Resultados` (recuentos Mal/Regular/Bien/Excelente en JSON, sin
   pantalla) y los DTO del tablero (`NotaTexto`): sin HTML que pintar.
+
+## Envíos repuestos por pérdida de la agencia (17/12/26)
+
+Carlos: medir por agencia cuántos envíos pierde (en % de los tramitados) y cuánto nos cuesta reponerlos (las agencias no pagan nunca).
+Código: `Infraestructure/Calidad/Tablero/KpisEnviosRepuestos.cs` (`ReglaEnviosRepuestos` pura, `KpiEnviosRepuestos`, `KpiCosteEnviosRepuestos`,
+`ReglaKpiCoste`) y la fuente `FuentesKpiSql.EnviosAgencias` (UNA consulta, `SQL_ENVIOS_AGENCIAS`).
+- Dueño nuevo `Agencia` (`TipoDuenoKpi.Agencia`, el número de AgenciasTransporte) y la empresa. Nadie es «dueño» de una agencia: solo se ven en la
+  vista de Dirección (`GET api/Calidad/Tablero`) y en la evolución con `dueno=` (Dirección e Informática).
+- Fecha = la del ENVÍO, no la del registro. Madura 28 días (un envío se da por perdido semanas después) y se rehacen siempre las 8 últimas
+  semanas cerradas (lo que se da por perdido tarde entra al recalcular). Sin umbrales: los decide Carlos.
+- Los euros (`CosteEnviosRepuestos`) los ven solo Dirección, Informática y Compras: LA MISMA regla que el coste de los perdidos
+  (`ReglasEnvioPerdido.VeCoste`, por `ReglaKpiCoste.PuedeVer`). `Mios` y el tablero los quitan a los demás y `{kpi}/Semanas` da 403
+  (`MENSAJE_SIN_PERMISO_COSTE`). El correo semanal NO lo lleva (`ReglaKpiCoste.SinCoste`: va a una dirección y no se sabe quién lo lee);
+  el % sí («Agencia 1»).
+- CHECK del tipo de dueño: `Scripts/CalidadTablero_TipoDuenoAgencia.sql` (como sa, idempotente, «ya aplicado» si ya nombra Agencia; SIN LANZAR).
+  Sin él, las filas de tipo Agencia no se guardan y la de la empresa sí; `RepositorioTableroSql` deja fuera solo los tipos nuevos de la semana que
+  choca (`ReglaTiposDuenoGuardables.NuevosEn`/`Sin`), así que un CHECK sin Agencia no le quita las filas del repartidor a otro KPI; un aviso en
+  ELMAH por proceso y tipo con su script.
+- `GET api/Calidad/Agencias?desde=&hasta=` (fechas del envío, incluidas; sin ellas, 90 días; como mucho 731) → [{Agencia, NombreAgencia, Envios,
+  Repuestos, PorcentajeRepuestos, Coste (null salvo VeCoste), Recuperados}], la misma fuente que los KPI. Clientes de la tienda 403; sin
+  Scripts/EnviosAgenciaPerdidos.sql, 503.
+- Tests: `KpisEnviosRepuestosTests`.

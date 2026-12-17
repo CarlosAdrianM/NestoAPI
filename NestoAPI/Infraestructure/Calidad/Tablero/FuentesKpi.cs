@@ -71,6 +71,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// correo de rapports (<see cref="LectorCoberturaCarteraSql"/>). La cartera es la del momento de leer (<see cref="LecturaCoberturaCartera.LeidaEl"/>).
         /// </summary>
         LecturaCoberturaCartera CoberturaCartera(DateTime dia);
+
+        /// <summary>
+        /// Envíos perdidos por la agencia (17/12/26): por agencia, los envíos tramitados con Fecha en [desde, hasta) (sin el reparto propio) y
+        /// cuántos de ellos están dados por perdidos, con su coste. Una consulta.
+        /// </summary>
+        LecturaEnviosAgenciasKpi EnviosAgencias(DateTime desde, DateTime hasta);
     }
 
     /// <summary>
@@ -262,6 +268,66 @@ ELSE
 
         public LecturaCoberturaCartera CoberturaCartera(DateTime dia) =>
             Recordar($"cobertura|{dia:yyyyMMdd}", () => lectorCobertura().Leer(empresa, dia.Date));
+
+        /// <summary>
+        /// Envíos perdidos (17/12/26): los envíos TRAMITADOS (Estado ≥ 1) por la fecha del envío, de todas las empresas, sin el reparto propio
+        /// (agencia 14), con los dados por perdidos no anulados. Sin la tabla de perdidos, Disponible = 0 y nada más (resolución diferida).
+        /// </summary>
+        internal static readonly string SQL_ENVIOS_AGENCIAS = @"
+IF OBJECT_ID('dbo.EnviosAgenciaPerdidos', 'U') IS NULL
+    SELECT CAST(0 AS bit) AS Disponible;
+ELSE
+BEGIN
+    SELECT CAST(1 AS bit) AS Disponible;
+    SELECT e.Agencia, MAX(RTRIM(a.Nombre)) AS NombreAgencia, COUNT(*) AS Envios,
+           SUM(CASE WHEN p.Envio IS NULL THEN 0 ELSE 1 END) AS Repuestos,
+           CAST(ISNULL(SUM(CASE WHEN p.Envio IS NOT NULL AND ISNULL(p.Aparecido, '') <> 'HaVuelto' THEN p.Coste END), 0) AS decimal(19, 4)) AS Coste,
+           SUM(CASE WHEN p.Aparecido = 'HaVuelto' THEN 1 ELSE 0 END) AS Recuperados
+    FROM dbo.EnviosAgencia e WITH (NOLOCK)
+    LEFT JOIN dbo.AgenciasTransporte a WITH (NOLOCK) ON a.Numero = e.Agencia
+    LEFT JOIN dbo.EnviosAgenciaPerdidos p WITH (NOLOCK) ON p.Envio = e.Numero AND p.Estado <> 'Anulada'
+    WHERE e.Fecha >= @desde AND e.Fecha < @hasta AND e.Estado >= " + Models.Constantes.Agencias.ESTADO_TRAMITADO + @"
+      AND e.Agencia <> " + Models.Constantes.Agencias.AGENCIA_REPARTO_PROPIO + @"
+    GROUP BY e.Agencia;
+END";
+
+        public LecturaEnviosAgenciasKpi EnviosAgencias(DateTime desde, DateTime hasta) =>
+            Recordar($"agencias|{desde:yyyyMMdd}|{hasta:yyyyMMdd}", () =>
+            {
+                using (var conexion = new SqlConnection(cadenaConexion))
+                using (var comando = new SqlCommand(SQL_ENVIOS_AGENCIAS, conexion) { CommandTimeout = TIMEOUT_SEGUNDOS })
+                {
+                    AnadirPeriodo(comando, desde, hasta);
+                    conexion.Open();
+                    using (SqlDataReader r = comando.ExecuteReader())
+                    {
+                        return LeerEnviosAgencias(r);
+                    }
+                }
+            });
+
+        internal static LecturaEnviosAgenciasKpi LeerEnviosAgencias(IDataReader r)
+        {
+            var lectura = new LecturaEnviosAgenciasKpi();
+            lectura.Disponible = r.Read() && Convert.ToBoolean(r["Disponible"]);
+            if (!lectura.Disponible || !r.NextResult())
+            {
+                return lectura;
+            }
+            while (r.Read())
+            {
+                lectura.Agencias.Add(new EnviosAgenciaKpi
+                {
+                    Agencia = Convert.ToInt32(r["Agencia"]),
+                    NombreAgencia = Texto(r, "NombreAgencia"),
+                    Envios = Convert.ToInt32(r["Envios"]),
+                    Repuestos = Convert.ToInt32(r["Repuestos"]),
+                    Coste = r["Coste"] is DBNull ? 0m : Convert.ToDecimal(r["Coste"]),
+                    Recuperados = Convert.ToInt32(r["Recuperados"])
+                });
+            }
+            return lectura;
+        }
 
         internal static List<CodigoBarrasAnadidoKpi> LeerCodigosBarras(IDataReader r)
         {

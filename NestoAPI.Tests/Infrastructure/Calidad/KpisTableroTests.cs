@@ -56,6 +56,15 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             }
             return Cobertura;
         }
+
+        /// <summary>Envíos perdidos por la agencia (17/12/26): lo que devolvería la consulta.</summary>
+        public LecturaEnviosAgenciasKpi EnviosDeAgencias { get; set; } = new LecturaEnviosAgenciasKpi();
+
+        public LecturaEnviosAgenciasKpi EnviosAgencias(DateTime desde, DateTime hasta)
+        {
+            Llamadas.Add($"agencias {desde:dd/MM}-{hasta:dd/MM}");
+            return EnviosDeAgencias;
+        }
     }
 
     /// <summary>NestoAPI#914, tablero: cada KPI con sus fuentes simuladas y LA REGLA de quién pierde en las reposiciones.</summary>
