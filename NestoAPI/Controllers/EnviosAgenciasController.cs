@@ -245,6 +245,8 @@ namespace NestoAPI.Controllers
     public class EnvioAgenciaListadoDTO
     {
         public int Numero { get; set; }
+        /// <summary>Envíos perdidos (17/12/26), aditivo: dado por perdido (solo sale con incluirPerdidos=true; si no, la lista no lo trae).</summary>
+        public bool Perdido { get; set; }
         public string Empresa { get; set; }
         public int Agencia { get; set; }
         public string NombreAgencia { get; set; }
@@ -624,7 +626,7 @@ namespace NestoAPI.Controllers
         [Route("api/EnviosAgencias/Retrasados")]
         [ResponseType(typeof(List<EnvioRetrasadoDTO>))]
         public async Task<IHttpActionResult> GetEnviosRetrasados(int diasUmbral = 3, int diasMaximo = 60,
-            int? agencia = null, string vendedor = null)
+            int? agencia = null, string vendedor = null, bool incluirPerdidos = false)
         {
             if (ValidadorAccesoCliente.EsClienteTienda(User))
             {
@@ -690,6 +692,8 @@ namespace NestoAPI.Controllers
                 envio.DiasTranscurridos = DiasDesde(envio.Fecha, hoy);
             }
 
+            // Envíos perdidos (17/12/26): fuera (o marcados con incluirPerdidos), una consulta para toda la lista
+            envios = await FiltrarPerdidos(envios, e => e.Numero, e => e.Perdido = true, incluirPerdidos);
             return Ok(envios);
         }
 
@@ -787,7 +791,7 @@ namespace NestoAPI.Controllers
         [HttpGet]
         [Route("api/EnviosAgencias/Incidentados")]
         [ResponseType(typeof(List<EnvioAgenciaListadoDTO>))]
-        public async Task<IHttpActionResult> GetEnviosIncidentados(string empresa)
+        public async Task<IHttpActionResult> GetEnviosIncidentados(string empresa, bool incluirPerdidos = false)
         {
             if (ValidadorAccesoCliente.EsClienteTienda(User))
             {
@@ -797,6 +801,8 @@ namespace NestoAPI.Controllers
                 .Where(e => e.Empresa == empresa && e.Estado == Constantes.Agencias.ESTADO_INCIDENTADO)
                 .OrderByDescending(e => e.Fecha))
                 .ToListAsync();
+            // Envíos perdidos (17/12/26): fuera (o marcados con incluirPerdidos), una consulta para toda la lista
+            envios = await FiltrarPerdidos(envios, e => e.Numero, e => e.Perdido = true, incluirPerdidos);
             return Ok(envios);
         }
 
@@ -2949,7 +2955,7 @@ namespace NestoAPI.Controllers
         [HttpGet]
         [Route("api/EnviosAgencias/Devueltos")]
         [ResponseType(typeof(List<EnvioDevueltoDTO>))]
-        public async Task<IHttpActionResult> GetEnviosDevueltos(string empresa, int? pedido = null, bool soloVuelven = false)
+        public async Task<IHttpActionResult> GetEnviosDevueltos(string empresa, int? pedido = null, bool soloVuelven = false, bool incluirPerdidos = false)
         {
             if (ValidadorAccesoCliente.EsClienteTienda(User))
             {
@@ -2967,6 +2973,8 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(ServicioReenviosEnvio.MENSAJE_SIN_TABLA);
             }
+            // Envíos perdidos (17/12/26): no se pide decisión al vendedor de lo que se ha dado por perdido
+            envios = await FiltrarPerdidos(envios, e => e.Numero, e => e.Perdido = true, incluirPerdidos);
             return Ok(envios);
         }
 
@@ -2978,7 +2986,7 @@ namespace NestoAPI.Controllers
         [HttpGet]
         [Route("api/EnviosAgencias/Incidentados/Decisiones")]
         [ResponseType(typeof(List<EnvioDevueltoDTO>))]
-        public async Task<IHttpActionResult> GetIncidentadosConDecision(string empresa)
+        public async Task<IHttpActionResult> GetIncidentadosConDecision(string empresa, bool incluirPerdidos = false)
         {
             if (ValidadorAccesoCliente.EsClienteTienda(User))
             {
@@ -2993,6 +3001,8 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(ServicioReenviosEnvio.MENSAJE_SIN_TABLA);
             }
+            // Envíos perdidos (17/12/26): fuera (o marcados con incluirPerdidos)
+            envios = await FiltrarPerdidos(envios, e => e.Numero, e => e.Perdido = true, incluirPerdidos);
             return Ok(envios);
         }
 

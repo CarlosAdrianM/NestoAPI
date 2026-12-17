@@ -317,7 +317,8 @@ namespace NestoAPI.Infraestructure.NotasEntrega
                 Fecha = DateTime.Now,
                 Nº_Cliente = pedido.Nº_Cliente,
                 ContactoCliente = pedido.Contacto,
-                Texto = $"Entrega de productos ya facturados pedido {pedido.Número}",
+                // Envíos perdidos (17/12/26): la nota de REPOSICIÓN lleva la agencia y el envío en el texto (el diario sigue siendo _EntregFac)
+                Texto = Agencias.Perdidos.ReglasEnvioPerdido.TextoBajaStockNota(pedido.Comentarios) ?? $"Entrega de productos ya facturados pedido {pedido.Número}",
                 Almacén = linea.Almacén,
                 Grupo = linea.Grupo,
                 Cantidad = (short)-linea.Cantidad.GetValueOrDefault(), // NEGATIVO para dar de baja stock

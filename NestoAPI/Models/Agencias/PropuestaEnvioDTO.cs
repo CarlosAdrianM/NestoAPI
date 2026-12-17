@@ -149,6 +149,11 @@ namespace NestoAPI.Models.Agencias
         /// de cobro. Bloqueante: no se graba hasta que se ponga el reembolso en el pendiente.
         /// </summary>
         public const string REEMBOLSO_CERO_CONTRA_REEMBOLSO = "ReembolsoCeroContraReembolso";
+        /// <summary>
+        /// Envíos perdidos (17/12/26): el pedido es la nota de reposición de un envío que perdió una agencia y se propone otra (o no hay otra).
+        /// Informativo.
+        /// </summary>
+        public const string REPOSICION_ENVIO_PERDIDO = "ReposicionEnvioPerdido";
     }
 
     /// <summary>NestoAPI#595 (slice 2, 20/10/26): qué tiene que hacer quien llama con cada aviso.</summary>

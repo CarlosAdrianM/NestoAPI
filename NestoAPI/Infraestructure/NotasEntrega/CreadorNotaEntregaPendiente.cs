@@ -306,6 +306,19 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
         internal static CabPedidoVta ConstruirCabecera(CabPedidoVta original, int numero, int albaran, string usuario, DateTime hoy,
             bool servirAlHaberStock = false)
         {
+            byte modoHeredado = servirAlHaberStock ? Constantes.Pedidos.ModosServicio.TODO_JUNTO : ModoServicioHeredado(original);
+            return CabeceraNota(original, numero, albaran, usuario, hoy, modoHeredado,
+                ComentarioNota(original.Comentarios, original.Número, albaran, conFecha: servirAlHaberStock));
+        }
+
+        /// <summary>
+        /// EL núcleo de la cabecera de una nota de entrega que nace de otro pedido (la de lo pendiente de #542 y la reposición de un envío
+        /// perdido por la agencia): la del original (ruta, forma de pago, plazos y vendedor), marcada como nota, sin modo de facturación ni
+        /// nada que retener, con su modo de servicio, su origen y su comentario.
+        /// </summary>
+        internal static CabPedidoVta CabeceraNota(CabPedidoVta original, int numero, int? albaranOrigen, string usuario, DateTime hoy,
+            byte modoServicio, string comentarios)
+        {
             CabPedidoVta nota = original.ClonarParaEmpresa(original.Empresa);
             nota.Número = numero;
             nota.Fecha = hoy;
@@ -314,12 +327,11 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
             // Una nota no se factura: sin modo de facturación y sin retener nada
             nota.MantenerJunto = false;
             nota.ModoFacturacion = null;
-            byte modoHeredado = servirAlHaberStock ? Constantes.Pedidos.ModosServicio.TODO_JUNTO : ModoServicioHeredado(original);
-            nota.ModoServicio = modoHeredado;
-            nota.ServirJunto = Constantes.Pedidos.ModosServicio.EsTodoJunto(modoHeredado);
+            nota.ModoServicio = modoServicio;
+            nota.ServirJunto = Constantes.Pedidos.ModosServicio.EsTodoJunto(modoServicio);
             nota.PedidoOrigen = original.Número;
-            nota.AlbaranOrigen = albaran;
-            nota.Comentarios = ComentarioNota(original.Comentarios, original.Número, albaran, conFecha: servirAlHaberStock);
+            nota.AlbaranOrigen = albaranOrigen;
+            nota.Comentarios = comentarios;
             nota.AvisarConImporteAlCogerPicking = false; // no hay nada que cobrar al entregar
             nota.Agrupada = false;
             nota.FijarPrimerVto = false;
@@ -413,10 +425,18 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
         /// antigüedad con la que el picking reparte el stock.
         /// </summary>
         internal static LinPedidoVta ConstruirLinea(LinPedidoVta original, CabPedidoVta nota, string usuario, DateTime? fechaEntrega = null)
+            => LineaNota(original, nota, (short)original.Recoger, usuario, fechaEntrega);
+
+        /// <summary>
+        /// EL núcleo de la línea de una nota de entrega que nace de otra línea: la original con <paramref name="cantidad"/> unidades, ya
+        /// facturada (YaFacturado: la nota da de baja el stock al procesarse), limpia de albarán, factura y picking. Sin fecha, la de «sin
+        /// determinar» (no entra en el picking hasta que alguien la ponga).
+        /// </summary>
+        internal static LinPedidoVta LineaNota(LinPedidoVta original, CabPedidoVta nota, short cantidad, string usuario, DateTime? fechaEntrega)
         {
             LinPedidoVta linea = original.ClonarParaEmpresa(nota.Empresa, nota.Número);
             linea.Nº_Orden = 0; // identidad: lo pone la BD
-            linea.Cantidad = (short)original.Recoger;
+            linea.Cantidad = cantidad;
             linea.Recoger = 0;
             linea.YaFacturado = true;
             linea.Estado = Constantes.EstadosLineaVenta.EN_CURSO;

@@ -78,6 +78,11 @@ namespace NestoAPI.Infraestructure.Agencias
         Task<DateTime?> FechaEntregaPicking(string empresa, int pedido);
         /// <summary>El comparador del servidor (GET Agencias/MasEconomica y /{numero}/Coste).</summary>
         ComparadorAgencias Comparador();
+        /// <summary>
+        /// Envíos perdidos (17/12/26): si el pedido es la nota de reposición de un envío perdido, la agencia que lo perdió (null si no lo es,
+        /// o sin la tabla dbo.EnviosAgenciaPerdidos).
+        /// </summary>
+        Task<int?> AgenciaQuePerdioReposicion(string empresa, int pedido);
     }
 
     public class PropuestaEnvioService : IPropuestaEnvioService
@@ -336,6 +341,8 @@ namespace NestoAPI.Infraestructure.Agencias
                 {
                     agencia = Constantes.Agencias.AGENCIA_REPARTO_PROPIO;
                 }
+                // Envíos perdidos (17/12/26): la reposición de un envío perdido no va por la agencia que lo perdió, si hay otra posible
+                agencia = await SinLaAgenciaQueLoPerdio(propuesta, empresa, pedido.Numero, agencia, reembolsoPedido, paisIso, agencias).ConfigureAwait(false);
             }
             propuesta.Agencia = agencia;
 
@@ -372,6 +379,45 @@ namespace NestoAPI.Infraestructure.Agencias
             => RepartoPropio.RutasRepartoPropio.EsRutaPropia(ruta)
             && (agencias ?? Enumerable.Empty<AgenciaTransporte>()).Any(a => a.Numero == Constantes.Agencias.AGENCIA_REPARTO_PROPIO)
             && RepartoPropioActivo();
+
+        /// <summary>
+        /// Envíos perdidos (17/12/26): si el pedido es la reposición de un envío que perdió una agencia y la propuesta es esa misma agencia, la
+        /// siguiente más barata del comparador que no sea ella (<see cref="Perdidos.ReglaAgenciaReposicion"/>), con un aviso que lo dice. Si no
+        /// hay otra, se queda y se dice. Nunca lanza: si algo falla, la propuesta de siempre.
+        /// </summary>
+        private async Task<int> SinLaAgenciaQueLoPerdio(PropuestaEnvioDTO propuesta, string empresa, int pedido, int agencia, decimal reembolso,
+            string paisIso, List<AgenciaTransporte> agencias)
+        {
+            try
+            {
+                if (agencia == Constantes.Agencias.AGENCIA_REPARTO_PROPIO)
+                {
+                    return agencia;
+                }
+                int? perdio = await datos.AgenciaQuePerdioReposicion(empresa, pedido).ConfigureAwait(false);
+                if (!perdio.HasValue)
+                {
+                    return agencia;
+                }
+                Func<int, string> nombre = n => agencias.FirstOrDefault(a => a.Numero == n)?.Nombre?.Trim();
+                if (!Perdidos.ReglaAgenciaReposicion.MismaAgencia(agencia, perdio.Value, nombre))
+                {
+                    return agencia;
+                }
+                IEnumerable<int> ranking = (datos.Comparador().Ranking(empresa, propuesta.CodPostal, propuesta.Peso, reembolso, paisIso)
+                    ?? new List<OpcionEnvioAgencia>()).Select(o => AgenciaDeLaEmpresa(o.AgenciaId, empresa, agencias));
+                int? otra = Perdidos.ReglaAgenciaReposicion.Otra(perdio.Value, ranking, nombre);
+                string agenciaPerdio = nombre(perdio.Value) ?? $"la agencia {perdio.Value}";
+                Avisar(propuesta, CodigosAvisoPropuestaEnvio.REPOSICION_ENVIO_PERDIDO, TiposAvisoPropuestaEnvio.DATO,
+                    Perdidos.ReglaAgenciaReposicion.Aviso(agenciaPerdio, otra.HasValue ? nombre(otra.Value) ?? $"la agencia {otra.Value}" : null));
+                return otra ?? agencia;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Envío perdido] Propuesta de envío del pedido {pedido}: no se ha podido mirar si es una reposición: {ex.Message}", ex));
+                return agencia;
+            }
+        }
 
         private int AgenciaMasEconomica(string empresa, string codPostal, decimal peso, decimal reembolso, string paisIso,
             List<AgenciaTransporte> agencias)
@@ -840,6 +886,18 @@ namespace NestoAPI.Infraestructure.Agencias
     /// <summary>Los datos de la propuesta desde la BD, reutilizando los gestores que ya sirven a Agencias de Nesto.</summary>
     public class DatosPropuestaEnvioEF : IDatosPropuestaEnvio
     {
+        public async Task<int?> AgenciaQuePerdioReposicion(string empresa, int pedido)
+        {
+            if (!ColumnasOpcionales.ExisteTabla(db, Perdidos.ReglasEnvioPerdido.TABLA))
+            {
+                return null;
+            }
+            List<int> agencias = await db.Database.SqlQuery<int>(
+                $"SELECT TOP 1 Agencia FROM dbo.{Perdidos.ReglasEnvioPerdido.TABLA} WITH (NOLOCK) WHERE NotaReposicion = @p0 AND Empresa = @p1 AND Estado <> @p2",
+                pedido, empresa?.Trim() ?? string.Empty, Perdidos.EstadosEnvioPerdido.ANULADA).ToListAsync().ConfigureAwait(false);
+            return agencias.Count > 0 ? agencias[0] : (int?)null;
+        }
+
         private readonly NVEntities db;
         private readonly Func<IServicioPedidosVenta> servicioPedidosVenta;
         private ComparadorAgencias comparador;

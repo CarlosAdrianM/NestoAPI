@@ -650,6 +650,7 @@
     <Compile Include="Controllers\AgenciasTarifasController.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.GestionEnTransito.cs" />
+    <Compile Include="Controllers\EnviosAgenciasController.Perdidos.cs" />
     <Compile Include="Infraestructure\Agencias\GestionEnTransitoEnvio.cs" />
     <Compile Include="Controllers\ExtractoProveedoresController.cs" />
     <Compile Include="Controllers\ExtractosClienteController.cs" />
@@ -1028,6 +1029,13 @@
     <Compile Include="Infraestructure\Agencias\FacturasConReembolsoPendienteDeEntrega.cs" />
     <Compile Include="Infraestructure\Agencias\ReenvioEntregadoPorLaAgencia.cs" />
     <Compile Include="Infraestructure\Agencias\ReenviosEnvio.cs" />
+    <Compile Include="Infraestructure\Agencias\Perdidos\DatosEnviosPerdidos.cs" />
+    <Compile Include="Infraestructure\Agencias\Perdidos\EnviosPerdidosDTOs.cs" />
+    <Compile Include="Infraestructure\Agencias\Perdidos\EnviosPerdidosJobsService.cs" />
+    <Compile Include="Infraestructure\Agencias\Perdidos\EscrituraEnviosPerdidos.cs" />
+    <Compile Include="Infraestructure\Agencias\Perdidos\ReglasEnvioPerdido.cs" />
+    <Compile Include="Infraestructure\Agencias\Perdidos\RepositorioEnviosPerdidos.cs" />
+    <Compile Include="Infraestructure\Agencias\Perdidos\ServicioEnviosPerdidos.cs" />
     <Compile Include="Infraestructure\Agencias\ReglaCodigoBarrasCambioAgencia.cs" />
     <Compile Include="Infraestructure\Agencias\ReglaSeguimientoAutomaticoAgencia.cs" />
     <Compile Include="Infraestructure\Agencias\EnviosHaVuelto.cs" />

@@ -374,7 +374,9 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
 
             StringAssert.Contains(sql, "AS LineasProductoNota, ISNULL(n.LineasAparatos, 0) AS LineasAparatosNota");
             StringAssert.Contains(sql, "ln.Grupo = '" + NestoAPI.Models.Constantes.Productos.GRUPO_APARATOS + "'");
-            StringAssert.Contains(sql, "WHERE ln.Empresa = o.Empresa AND ln.[Número] = o.[Número]) n;");
+            StringAssert.Contains(sql, "WHERE ln.Empresa = o.Empresa AND ln.[Número] = o.[Número]) n");
+            // Envíos perdidos (17/12/26): la nota de reposición no cuenta como entrega incompleta
+            StringAssert.Contains(sql, "WHERE ISNULL(o.Comentarios, N'') NOT LIKE N'%" + NestoAPI.Infraestructure.Agencias.Perdidos.ReglasEnvioPerdido.PREFIJO_COMENTARIO + "%';");
         }
 
         [TestMethod]

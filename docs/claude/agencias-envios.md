@@ -240,3 +240,45 @@ Desde hoy, en `EnviosAgenciasController.EtiquetaDelReenvio`: si el reenvío es d
 pida (Nesto ya no la pide desde `da7906d0`; Ariadna sí), con o sin el interruptor. Queda `ReenvioPendienteDeEtiqueta` y
 `MotivoSinEtiqueta` = `MOTIVO_GLS_SIN_ETIQUETA_AL_VOLVER` («con GLS la etiqueta sale al tramitar el envío en Agencias › Pendientes.»).
 Las demás agencias, igual que antes. Tests: `EtiquetaReenvioHaVueltoTests` (Incidencia1680_*).
+
+## Envíos perdidos por la agencia: reponer sin cobrar, coste al gasto de la agencia (17/12/26)
+
+Cuando la agencia pierde un envío (tramitado o incidentado, sin reembolso, que no es de la 14) se REPONE al cliente sin volver a facturar
+y el coste de lo perdido va al gasto de esa agencia. Las agencias no pagan nunca: no hay reclamación (Carlos lo quitó el 17/12/26, ni
+columnas ni endpoints apagados).
+
+- `GET api/EnviosAgencias/{id}/Perdido`: la preparación (líneas de producto del pedido, facturas, recibos que se retendrían, cuenta del
+  gasto, `PuedeRegistrar`/`MotivoNoPuede`/`CodigoNoPuede`, `PuedeGestionar`, `VeCoste`, `Registro` si ya está).
+- `POST api/EnviosAgencias/{id}/Perdido` con `{Solucion: "Reponer", Lineas?, Motivo, RetenerRecibo = true, Ensayo = true}`. Por defecto
+  ENSAYO. De verdad, TODO O NADA en una transacción y con `sp_getapplock` por envío: nota de entrega de reposición (`YaFacturado`, todo
+  junto, comentario «REPOSICIÓN del envío N …», `PedidoOrigen` = el pedido), asiento del coste en el diario contable `_PerdAgen`
+  (Debe la cuenta de gasto de la agencia, Haber la variación de existencias de cada grupo; concepto con agencia y envío), recibos del
+  pedido en cartera sin remesa retenidos hasta que se entregue la reposición, fila en `dbo.EnviosAgenciaPerdidos`, historia del envío
+  (campo «Perdido», sin importes) y rastro en Modificaciones (`EnvioPerdido`, sin coste). Tras confirmar, si había un reenvío pendiente
+  del envío perdido se anula, y aviso al vendedor.
+- `GET api/EnviosAgencias/Perdidos?soloAbiertos=true` (la pestaña «Perdidos»; abiertos = la reposición aún no entregada) y
+  `GET api/EnviosAgencias/Perdidos/Productos?desde=&hasta=&agencia=` (control de los productos perdidos por agencia, por la fecha del
+  ENVÍO; sin fechas, el último año).
+- `POST api/EnviosAgencias/{id}/Perdido/Aparecido` con `{Que: AntesDeReponer|Entregado|HaVuelto, Lineas, Motivo, Ensayo}`:
+  AntesDeReponer anula la nota y deshace el asiento (409 `NOTA_EN_MARCHA` si la nota ya está en picking o servida); Entregado solo apunta y
+  avisa (el cliente se queda con los dos); HaVuelto → 409 `HA_VUELTO_PENDIENTE` (la entrada de stock positiva por `prdExtrProducto` no está
+  probada: se hace a mano).
+- Retrasados, Incidentados, Devueltos e Incidentados/Decisiones quitan los envíos perdidos registrados; con `incluirPerdidos=true` salen
+  marcados (`Perdido`, aditivo).
+- La propuesta de envío de la nota de reposición no ofrece la agencia que lo perdió (aviso `REPOSICION_ENVIO_PERDIDO`).
+- Al entregarse la reposición (gancho en `ReenvioEntregadoPorLaAgencia`) se liberan los recibos; el job `agencias-perdidos` (L-V 9:35)
+  libera los que se quedaran.
+- Quién: registrar y «ha aparecido», quien puede abonar un envío (`PermisosDevueltos.PuedeAbonarEnvio`). El COSTE (líneas, total, importe
+  del asiento) solo lo ven Dirección, Informática y Compras: UNA regla `ReglasEnvioPerdido.VeCoste` y `Ocultar` en todas las respuestas
+  (campo `VeCoste`); historia, Modificaciones, avisos y mensajes no llevan importes para nadie. El número de asiento sí lo ven todos.
+- Cuenta del gasto: parámetro `Agencias.CuentaPerdidas.{agencia}` en «(defecto)» o, sin él, la de la agencia (1 y 5 GLS 62400016,
+  2 OnTime 62400015, 8 62400005, 10 62400006, 12 62400019, 13 62400020); sin cuenta, 409 `SIN_CUENTA`.
+- Bloqueados con 409 claro (no se hacen a medias): `ABONAR_PENDIENTE` (abonar sin reponer: `CopiarFactura` siempre mete el stock de
+  vuelta, y lo perdido no vuelve), `CON_REEMBOLSO`, `REPARTO_PROPIO`, `HA_VUELTO_PENDIENTE`.
+- Diario de productos: se queda `_EntregFac` (lo usan invariantes, guardias de la nota, `TerminarNotaEntrega` y `prdCrearAlbaranVta`);
+  solo cambia el texto de la baja de stock de la nota de reposición («Reposición envío N perdido por X», `TextoBajaStockNota`). El control
+  de lo perdido sale de la tabla, no del diario.
+- Pedido perfecto: la nota de reposición no cuenta como entrega incompleta (`LectorPedidoPerfectoSql`).
+- Script: `Scripts/EnviosAgenciaPerdidos.sql` (tabla y parámetros; SIN LANZAR; sin él, 503 `SIN_SCRIPT`). El diario `_PerdAgen` no está
+  dado de alta en ninguna tabla de la API: si `prdContabilizar` lo exige, el registro falla entero (todo o nada) y hay que darlo de alta.
+- Tests: `EnviosPerdidosTests` y `CaminosTodoONadaLocalDbTests.EnvioPerdido_*` (LocalDB: fallo del rastro o del asiento no deja nada).

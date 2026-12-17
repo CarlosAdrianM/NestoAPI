@@ -3,6 +3,7 @@ using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Clientes;
 using NestoAPI.Infraestructure.Contadores;
 using NestoAPI.Infraestructure.ExtractosProducto;
+using NestoAPI.Infraestructure.Agencias.Perdidos;
 using NestoAPI.Infraestructure.Kits;
 using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Models;
@@ -39,7 +40,7 @@ namespace NestoAPI.Tests.Infraestructure
 
         /// <summary>Las tablas del EDMX que tocan los caminos migrados (nombre del EntitySet del SSDL).</summary>
         internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
-            "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos" };
+            "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -109,6 +110,14 @@ namespace NestoAPI.Tests.Infraestructure
         {
             yield return "CREATE TABLE dbo.Almacenes (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, ControlUbicaciones bit NOT NULL)";
             yield return "CREATE TABLE dbo.FallosProvocados (Que nvarchar(100) NOT NULL)";
+            // Envíos perdidos (17/12/26): la tabla de Scripts/EnviosAgenciaPerdidos.sql (las columnas que escribe la API) y un apunte de prueba del asiento
+            yield return @"CREATE TABLE dbo.EnviosAgenciaPerdidos (Envio int NOT NULL PRIMARY KEY, Empresa char(3) NOT NULL, Pedido int NOT NULL,
+    Cliente varchar(10) NOT NULL, Contacto varchar(3) NOT NULL, Agencia int NOT NULL, Solucion varchar(10) NOT NULL, Estado varchar(12) NOT NULL,
+    FechaEnvio datetime NULL, Coste decimal(18, 2) NOT NULL DEFAULT (0), CuentaCoste varchar(10) NULL, NotaReposicion int NULL, AsientoCoste int NULL,
+    AsientoDeshecho int NULL, Rectificativa varchar(10) NULL, EfectosRetenidos nvarchar(max) NULL, EfectosLiberados datetime NULL,
+    Lineas nvarchar(max) NULL, Aparecido varchar(16) NULL, Motivo nvarchar(255) NULL, UsuarioRegistro varchar(50) NOT NULL,
+    FechaRegistro datetime NOT NULL DEFAULT (GETDATE()), UsuarioAparecido varchar(50) NULL, FechaAparecido datetime NULL)";
+            yield return "CREATE TABLE dbo.AsientosPrueba (Diario char(10) NOT NULL, Cuenta varchar(10) NOT NULL, Debe decimal(18, 2) NOT NULL, Haber decimal(18, 2) NOT NULL)";
             // NestoAPI#849: el pedido guardado en el enlace, fuera del EDMX (Scripts/Issue849_PagosTPV_Pedido.sql)
             yield return "ALTER TABLE dbo.PagosTPV ADD EmpresaPedido nvarchar(2) NULL, Pedido int NULL";
             yield return @"CREATE TRIGGER dbo.trgPruebaModificaciones ON dbo.Modificaciones AFTER INSERT AS
@@ -252,6 +261,19 @@ RETURN 1";
 
         [TestMethod]
         public void EnlacePendiente_TransaccionDeshecha_NoSeMueveNada() => Escenario(nameof(EnlacePendiente_TransaccionDeshecha_NoSeMueveNada));
+
+        // Envíos perdidos (17/12/26): registrar la reposición (nota + asiento + fila + historia + rastro) es todo o nada
+        [TestMethod]
+        public void EnvioPerdido_Bien_NotaFilaHistoriaYAsiento() => Escenario(nameof(EnvioPerdido_Bien_NotaFilaHistoriaYAsiento));
+
+        [TestMethod]
+        public void EnvioPerdido_FallaElRastro_NoQuedaNiLaNotaNiLaFila() => Escenario(nameof(EnvioPerdido_FallaElRastro_NoQuedaNiLaNotaNiLaFila));
+
+        [TestMethod]
+        public void EnvioPerdido_FallaElAsiento_NoQuedaNiLaNotaNiLaFila() => Escenario(nameof(EnvioPerdido_FallaElAsiento_NoQuedaNiLaNotaNiLaFila));
+
+        [TestMethod]
+        public void EnvioPerdido_YaRegistrado_409YNoSeCreaOtraNota() => Escenario(nameof(EnvioPerdido_YaRegistrado_409YNoSeCreaOtraNota));
 
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
@@ -548,7 +570,7 @@ RETURN 1";
 
         private void Limpiar()
         {
-            foreach (string tabla in CaminosTodoONadaLocalDbTests.TABLAS.Concat(new[] { "Almacenes", "FallosProvocados" }))
+            foreach (string tabla in CaminosTodoONadaLocalDbTests.TABLAS.Concat(new[] { "Almacenes", "FallosProvocados", "EnviosAgenciaPerdidos", "AsientosPrueba" }))
             {
                 Sql($"DELETE FROM dbo.[{tabla}]");
             }
@@ -1057,6 +1079,197 @@ RETURN 1";
             }
             Assert.AreEqual(ORIGEN, PedidoDelEnlace("A1B2C3D4E5F6"), "va en la transacción de quien llama");
             Assert.AreEqual(0, Rastros("PagosTPV"));
+        }
+
+        // ---- Envíos perdidos (17/12/26) ----
+
+        private const int ENVIO_PERDIDO = 252100;
+        private const int PEDIDO_PERDIDO = 930500;
+
+        /// <summary>El doble de la contabilidad: apunta las líneas en AsientosPrueba con el MISMO contexto (la misma transacción) y da el asiento 77.</summary>
+        private sealed class ContabilidadPrueba : NestoAPI.Infraestructure.Contabilidad.IContabilidadService
+        {
+            public bool Fallar { get; set; }
+            public async Task<int> CrearLineasYContabilizarDiario(List<PreContabilidad> lineas, NVEntities db)
+            {
+                foreach (PreContabilidad l in lineas)
+                {
+                    _ = await db.Database.ExecuteSqlCommandAsync("INSERT INTO dbo.AsientosPrueba (Diario, Cuenta, Debe, Haber) VALUES (@p0, @p1, @p2, @p3)",
+                        l.Diario, l.Nº_Cuenta, l.Debe, l.Haber);
+                }
+                if (Fallar)
+                {
+                    throw new InvalidOperationException("Fallo provocado en prdContabilizar");
+                }
+                return 77;
+            }
+            public Task ContabilizarComisionesTarjetas(List<NestoAPI.Models.Bancos.MovimientoTPVDTO> movimientosTPV) => throw new NotSupportedException();
+            public Task<int> ContabilizarDiario(string empresa, string diario, string usuario) => throw new NotSupportedException();
+            public Task<int> ContabilizarDiario(NVEntities db, string empresa, string diario, string usuario) => throw new NotSupportedException();
+            public Task<int> CrearLineas(List<PreContabilidad> lineas) => throw new NotSupportedException();
+            public Task<int> CrearLineas(NVEntities db, List<PreContabilidad> lineas) => throw new NotSupportedException();
+            public Task<int> CrearLineasYContabilizarDiario(List<PreContabilidad> lineas) => throw new NotSupportedException();
+            public Task<HashSet<string>> LeerFormasPago(string empresa) => throw new NotSupportedException();
+            public Task<string> LeerProveedorPorNif(string nifProveedor) => throw new NotSupportedException();
+            public Task<string> LeerProveedorPorNombre(string nombreProveedor) => throw new NotSupportedException();
+            public Task<NestoAPI.Models.Bancos.ExtractoProveedorDTO> PagoPendienteUnico(string proveedor, decimal importe) => throw new NotSupportedException();
+            public Task<bool> PersistirCuaderno43(NestoAPI.Models.ApuntesBanco.ContenidoCuaderno43 contenido) => throw new NotSupportedException();
+            public Task<bool> PersistirMovimientosTPV(List<NestoAPI.Models.Bancos.MovimientoTPVDTO> movimientosTPV) => throw new NotSupportedException();
+            public Task<List<NestoAPI.Models.Bancos.MovimientoTPVDTO>> BloquearYLeerMovimientosTPVCargados(List<DateTime> fechasCaptura) => throw new NotSupportedException();
+            public Task<bool> PuntearPorImporte(string empresa, string cuenta, decimal importe) => throw new NotSupportedException();
+            public Task<int> NumeroRecibosRemesa(int remesa) => throw new NotSupportedException();
+            public Task<decimal> SaldoFinal(string entidad, string oficina, string cuenta, DateTime fecha) => throw new NotSupportedException();
+            public Task<decimal> SaldoInicial(string entidad, string oficina, string cuenta, DateTime fecha) => throw new NotSupportedException();
+        }
+
+        private void PedidoPerdido()
+        {
+            Sql("INSERT INTO dbo.ContadoresGlobales (id, Pedidos) VALUES (1, 950000)");
+            Sql("INSERT INTO dbo.CabPedidoVta (Empresa, [Número], [Nº Cliente], Contacto) VALUES (@p0, @p1, @p2, '0')", EMPRESA, PEDIDO_PERDIDO, CLIENTE);
+            Sql("SET IDENTITY_INSERT dbo.LinPedidoVta ON; " +
+                "INSERT INTO dbo.LinPedidoVta (Empresa, [Número], [Nº Orden], [Nº Cliente], Contacto, Estado, TipoLinea, Producto, Texto, Cantidad, Precio, Bruto, " +
+                "[Base Imponible], Total, [Almacén], Grupo, Coste, YaFacturado) VALUES " +
+                "(@p0, @p1, 1, @p2, '0', 4, 1, 'P1', 'Producto uno', 2, 10, 20, 20, 24.2, 'ALG', 'COS', 6, 1), " +
+                "(@p0, @p1, 2, @p2, '0', 4, 1, 'P2', 'Producto dos', 1, 5, 5, 5, 6.05, 'ALG', 'COS', 2, 1); " +
+                "SET IDENTITY_INSERT dbo.LinPedidoVta OFF;", EMPRESA, PEDIDO_PERDIDO, CLIENTE);
+        }
+
+        private async Task<RegistroPerdidoHechoPrueba> RegistrarPerdido(bool fallarAsiento = false)
+        {
+            using (NVEntities db = Contexto())
+            {
+                var escritura = new EscrituraEnviosPerdidosSql(db, new ContabilidadPrueba { Fallar = fallarAsiento },
+                    new GestorPedidosVenta(new ServicioPedidosVentaSinBase()))
+                {
+                    FechaEntregaAjustada = (fecha, ruta, almacen) => fecha
+                };
+                var lineas = new List<LineaAReponer>
+                {
+                    new LineaAReponer { Linea = LineaPerdida(1, "P1", 2, 6m), Cantidad = 2 },
+                    new LineaAReponer { Linea = LineaPerdida(2, "P2", 1, 2m), Cantidad = 1 }
+                };
+                RegistroPerdidoHecho hecho = await escritura.RegistrarReponerAsync(new PlanReponerPerdido
+                {
+                    Registro = new EnvioPerdidoDTO
+                    {
+                        Envio = ENVIO_PERDIDO, Empresa = EMPRESA, Pedido = PEDIDO_PERDIDO, Cliente = CLIENTE, Contacto = "0", Agencia = 1,
+                        Solucion = SolucionesEnvioPerdido.REPONER, Estado = EstadosEnvioPerdido.REGISTRADO, Coste = 14m, FechaEnvio = new DateTime(2026, 12, 10),
+                        CuentaCoste = "62400016",
+                        Lineas = lineas.Select(l => new LineaPerdida { NumeroOrden = l.Linea.NumeroOrden, Producto = l.Linea.Producto, Cantidad = l.Cantidad, CosteUnitario = l.CosteUnitario, Grupo = "COS" }).ToList()
+                    },
+                    NombreAgencia = "GLS",
+                    Lineas = lineas,
+                    CuentaGasto = "62400016",
+                    CuentasVariacion = new Dictionary<string, string> { ["COS"] = "61000001" },
+                    Usuario = "prueba",
+                    Hoy = new DateTime(2026, 12, 17)
+                }).ConfigureAwait(false);
+                return new RegistroPerdidoHechoPrueba { Nota = hecho.Nota, Asiento = hecho.Asiento };
+            }
+        }
+
+        private sealed class RegistroPerdidoHechoPrueba
+        {
+            public int Nota { get; set; }
+            public int? Asiento { get; set; }
+        }
+
+        private static LineaEnvioPerdidoLeida LineaPerdida(int orden, string producto, int cantidad, decimal coste) => new LineaEnvioPerdidoLeida
+        {
+            Empresa = EMPRESA, Pedido = PEDIDO_PERDIDO, NumeroOrden = orden, TipoLinea = 1, Producto = producto, Cantidad = cantidad, Coste = coste,
+            Grupo = "COS", CentroCoste = "CA", Departamento = "ADM", Delegacion = "ALG"
+        };
+
+        /// <summary>Sin IVA en la cabecera de prueba el gestor no pregunta nada; si preguntara, que falle en vez de ir a otra base.</summary>
+        private sealed class ServicioPedidosVentaSinBase : ServicioPedidosVenta
+        {
+        }
+
+        private int NadaDelPerdido() =>
+            Contar("SELECT COUNT(*) FROM dbo.CabPedidoVta WHERE [Número] <> @p0", PEDIDO_PERDIDO)
+            + Contar("SELECT COUNT(*) FROM dbo.LinPedidoVta WHERE [Número] <> @p0", PEDIDO_PERDIDO)
+            + Contar("SELECT COUNT(*) FROM dbo.EnviosAgenciaPerdidos")
+            + Contar("SELECT COUNT(*) FROM dbo.EnviosHistoria")
+            + Contar("SELECT COUNT(*) FROM dbo.AsientosPrueba");
+
+        private async Task EnvioPerdido_Bien_NotaFilaHistoriaYAsiento()
+        {
+            PedidoPerdido();
+            RegistroPerdidoHechoPrueba hecho = await RegistrarPerdido();
+
+            Assert.AreEqual(950001, hecho.Nota);
+            Assert.AreEqual(77, hecho.Asiento);
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.CabPedidoVta WHERE [Número] = @p0 AND NotaEntrega = 1 AND PedidoOrigen = @p1", hecho.Nota, PEDIDO_PERDIDO));
+            Assert.AreEqual(2, Contar("SELECT COUNT(*) FROM dbo.LinPedidoVta WHERE [Número] = @p0 AND YaFacturado = 1", hecho.Nota));
+            Assert.AreEqual(3, Contar("SELECT SUM(Cantidad) FROM dbo.LinPedidoVta WHERE [Número] = @p0", hecho.Nota));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.EnviosAgenciaPerdidos WHERE Envio = @p0 AND NotaReposicion = @p1 AND AsientoCoste = 77 AND Estado = 'Registrado'",
+                ENVIO_PERDIDO, hecho.Nota));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.EnviosHistoria WHERE NumeroEnvio = @p0 AND Campo = 'Perdido' AND Observaciones NOT LIKE '%€%'", ENVIO_PERDIDO));
+            Assert.AreEqual(1, Rastros(ReglasEnvioPerdido.TABLA_RASTRO));
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.Modificaciones WHERE Tabla = @p0 AND Nuevo LIKE '%Coste%'", ReglasEnvioPerdido.TABLA_RASTRO),
+                "El rastro no lleva el coste");
+            Assert.AreEqual(14, Contar("SELECT CAST(SUM(Debe) AS int) FROM dbo.AsientosPrueba WHERE Diario = '_PerdAgen' AND Cuenta = '62400016'"));
+            StringAssert.Contains((string)Valor("SELECT Comentarios FROM dbo.CabPedidoVta WHERE [Número] = @p0", hecho.Nota), ReglasEnvioPerdido.PREFIJO_COMENTARIO);
+        }
+
+        private async Task EnvioPerdido_FallaElRastro_NoQuedaNiLaNotaNiLaFila()
+        {
+            PedidoPerdido();
+            Fallar("Modificaciones");
+
+            Exception error = null;
+            try
+            {
+                _ = await RegistrarPerdido();
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+
+            Assert.IsNotNull(error, "Tiene que relanzar");
+            Assert.AreEqual(0, NadaDelPerdido());
+            Assert.AreEqual(950000, Contar("SELECT Pedidos FROM dbo.ContadoresGlobales"), "El contador vuelve atrás con la transacción");
+        }
+
+        private async Task EnvioPerdido_FallaElAsiento_NoQuedaNiLaNotaNiLaFila()
+        {
+            PedidoPerdido();
+
+            Exception error = null;
+            try
+            {
+                _ = await RegistrarPerdido(fallarAsiento: true);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+
+            Assert.IsNotNull(error);
+            Assert.AreEqual(0, NadaDelPerdido());
+        }
+
+        private async Task EnvioPerdido_YaRegistrado_409YNoSeCreaOtraNota()
+        {
+            PedidoPerdido();
+            Sql("INSERT INTO dbo.EnviosAgenciaPerdidos (Envio, Empresa, Pedido, Cliente, Contacto, Agencia, Solucion, Estado, UsuarioRegistro) " +
+                "VALUES (@p0, @p1, @p2, @p3, '0', 1, 'Reponer', 'Registrado', 'otra')", ENVIO_PERDIDO, EMPRESA, PEDIDO_PERDIDO, CLIENTE);
+
+            NestoAPI.Infraestructure.Exceptions.NestoBusinessException error = null;
+            try
+            {
+                _ = await RegistrarPerdido();
+            }
+            catch (NestoAPI.Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                error = ex;
+            }
+
+            Assert.IsNotNull(error);
+            Assert.AreEqual(System.Net.HttpStatusCode.Conflict, error.StatusCode);
+            Assert.AreEqual(CodigosEnvioPerdido.YA_REGISTRADO, error.Context?.ErrorCode);
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.CabPedidoVta WHERE [Número] <> @p0", PEDIDO_PERDIDO));
         }
     }
 }

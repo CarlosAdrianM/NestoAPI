@@ -10,6 +10,8 @@ namespace NestoAPI.Models.Agencias
     public class EnvioRetrasadoDTO
     {
         public int Numero { get; set; }
+        /// <summary>Envíos perdidos (17/12/26), aditivo: dado por perdido (solo sale con incluirPerdidos=true; si no, la lista no lo trae).</summary>
+        public bool Perdido { get; set; }
         public string Empresa { get; set; }
         public int? Pedido { get; set; }
         public string Cliente { get; set; }

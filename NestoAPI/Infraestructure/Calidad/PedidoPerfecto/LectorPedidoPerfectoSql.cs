@@ -140,7 +140,9 @@ OUTER APPLY (
     SELECT SUM(CASE WHEN ln.TipoLinea = 1 THEN 1 ELSE 0 END) AS LineasProducto,
            SUM(CASE WHEN ln.TipoLinea = 1 AND ln.Grupo = '" + Models.Constantes.Productos.GRUPO_APARATOS + @"' THEN 1 ELSE 0 END) AS LineasAparatos
     FROM LinPedidoVta ln WITH (NOLOCK)
-    WHERE ln.Empresa = o.Empresa AND ln.[Número] = o.[Número]) n;
+    WHERE ln.Empresa = o.Empresa AND ln.[Número] = o.[Número]) n
+-- Envíos perdidos (17/12/26): la nota de REPOSICIÓN de un envío que perdió la agencia no es una entrega incompleta del pedido
+WHERE ISNULL(o.Comentarios, N'') NOT LIKE N'%" + Agencias.Perdidos.ReglasEnvioPerdido.PREFIJO_COMENTARIO + @"%';
 SELECT r.Empresa, r.Pedido, r.Factura, r.FacturaOriginalLinea AS Linea, ABS(r.CantidadRectificada) AS Cantidad
 INTO #r
 FROM (SELECT DISTINCT f.Empresa, f.Pedido, f.Factura, x.FacturaOriginalLinea, x.CantidadRectificada, x.NumeroFactura, x.NumeroLinea

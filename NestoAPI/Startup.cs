@@ -938,6 +938,19 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'reparto-incidentados-sin-decidir' configurado (L-V 9:25, solo laborables)");
 
+            // Envíos perdidos (17/12/26): devuelve los recibos retenidos de las reposiciones ya entregadas y avisa UNA vez a Administración
+            // de lo que lleva 2 laborables sin reclamar a la agencia y de lo reclamado sin respuesta a los 15 días. Sin la tabla, no hace nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Agencias.Perdidos.EnviosPerdidosJobsService.JOB_ID,
+                () => Infraestructure.Agencias.Perdidos.EnviosPerdidosJobsService.Ejecutar(),
+                Infraestructure.Agencias.Perdidos.EnviosPerdidosJobsService.CRON, // Cron: de lunes a viernes a las 9:35
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'agencias-perdidos' configurado (L-V 9:35, solo laborables)");
+
             // NestoAPI#880 (corte 2): de lunes a viernes a las 9:00 (no en festivo de Algete), campana a Almacén con los bultos que
             // faltaron en una entrega incompleta y siguen pendientes. Sin la tabla (Issue880_RepartoBultosPendientes.sql), nada.
             RecurringJob.AddOrUpdate(

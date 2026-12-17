@@ -273,6 +273,9 @@ namespace NestoAPI.Infraestructure.Agencias
         /// </summary>
         public static async Task<ResultadoReenvioEntregado> ResolverConContextoPropioAsync(EnviosAgencia envio, string usuario, string motivo)
         {
+            // Envíos perdidos (17/12/26): si es la reposición de uno perdido, sus recibos vuelven; si es el perdido, aviso a Administración.
+            // Con su propio contexto y sin lanzar nunca; no cambia nada de lo de abajo.
+            await Perdidos.GanchoEnviosPerdidos.TrasEntregadoAsync(envio, usuario).ConfigureAwait(false);
             try
             {
                 using (var db = new NVEntities())
