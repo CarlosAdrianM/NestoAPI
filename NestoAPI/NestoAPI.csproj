@@ -1473,6 +1473,7 @@
     <Compile Include="Infraestructure\PedidosCompra\PrevisualizacionFacturaCompra.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturaPedidoCompra.cs" />
     <Compile Include="Infraestructure\PedidosCompra\GuardarPedidoCompra.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasAnterioresProveedor.cs" />
     <Compile Include="Infraestructure\RecursosGraficos.cs" />
     <Compile Include="Infraestructure\Pedidos\IServicioPedidosParaFacturacion.cs" />
     <Compile Include="Infraestructure\Pedidos\ServicioPedidosParaFacturacion.cs" />

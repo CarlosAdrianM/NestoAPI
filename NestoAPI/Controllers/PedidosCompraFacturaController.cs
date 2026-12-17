@@ -35,6 +35,9 @@ namespace NestoAPI.Controllers
             this.crearServicio = crearServicio ?? throw new ArgumentNullException(nameof(crearServicio));
         }
 
+        /// <summary>NestoAPI#931: null = el de verdad (los tests ponen uno sin BD).</summary>
+        internal Func<ServicioFacturasAnterioresProveedor> CrearServicioAnteriores { get; set; }
+
         /// <summary>Los mismos que crear el albarán: Compras, Administración, Dirección e Informática.</summary>
         internal static bool PuedeCrear(System.Security.Principal.IPrincipal usuario) => PedidosCompraAlbaranController.PuedeCrear(usuario);
 
@@ -44,6 +47,37 @@ namespace NestoAPI.Controllers
         [Route("api/PedidosCompra/Factura/PuedeCrear")]
         [ResponseType(typeof(bool))]
         public IHttpActionResult GetPuedeCrear() => Ok(PuedeCrear(User));
+
+        // GET api/PedidosCompra/1/Proveedores/1252/FacturasAnteriores?maximo=5
+        /// <summary>
+        /// NestoAPI#931: las últimas facturas del proveedor (número, fecha, nº del proveedor, importes, asiento, pedidos y líneas), sus pedidos sin
+        /// facturar y la propuesta para una factura nueva sacada de la última (cuenta, texto, IVA, departamento, centro de coste, delegación,
+        /// forma de venta, forma y plazos de pago), diciendo de cuál sale y si las anteriores no coinciden. <c>maximo</c>: 5 por defecto, hasta 20.
+        /// Los mismos permisos que crear la factura.
+        /// </summary>
+        [HttpGet]
+        [Route("api/PedidosCompra/{empresa}/Proveedores/{proveedor}/FacturasAnteriores")]
+        [ResponseType(typeof(FacturasAnterioresProveedorDTO))]
+        public async Task<IHttpActionResult> GetFacturasAnteriores(string empresa, string proveedor, int? maximo = null)
+        {
+            if (!PuedeCrear(User))
+            {
+                return Content(HttpStatusCode.Forbidden, "Las facturas anteriores de un proveedor solo las pueden ver Compras, Administración y Dirección.");
+            }
+            if (string.IsNullOrWhiteSpace(proveedor))
+            {
+                return BadRequest("Indique el proveedor.");
+            }
+            if (CrearServicioAnteriores != null)
+            {
+                return Ok(await CrearServicioAnteriores().Consultar(empresa, proveedor, maximo).ConfigureAwait(false));
+            }
+            using (var db = new NVEntities())
+            {
+                var servicio = new ServicioFacturasAnterioresProveedor(new RepositorioFacturasAnterioresProveedorSql(db));
+                return Ok(await servicio.Consultar(empresa, proveedor, maximo).ConfigureAwait(false));
+            }
+        }
 
         // POST api/PedidosCompra/1/221022/Factura   { "Ensayo": true, "NumeroFactura": "F-2026-77", "Fecha": "2026-12-17", "TotalEsperado": 121.00 }
         /// <summary>

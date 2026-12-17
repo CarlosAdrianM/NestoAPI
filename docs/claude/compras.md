@@ -955,3 +955,19 @@ se distingue al Nesto viejo del nuevo, así que el guardado va por un endpoint N
   LineasBorradas, LineasNoModificables, Mensaje}. Errores: 400 `PETICION_GUARDAR_PEDIDO_COMPRA_INVALIDA`, 404, 409.
 - LA REGLA: `ReglaGuardarPedidoCompra.Aplicar` (pura, sobre las entidades). Tests: `GuardarPedidoCompraTests` (la parte de EF del
   controlador no tiene prueba sin BD: probarla con un pedido de prueba antes de usarla en Nesto).
+
+### Facturas anteriores de un proveedor y propuesta (NestoAPI#931)
+**`GET api/PedidosCompra/{empresa}/Proveedores/{proveedor}/FacturasAnteriores?maximo=5`** (en `PedidosCompraFacturaController`; los mismos
+permisos que crear la factura, 403 a los demás; `maximo` 5 por defecto, hasta 20). Devuelve `Facturas` (de la más reciente: Factura, Fecha,
+NumeroDocumentoProv, FormaPago, PlazosPago, CodigoIvaProveedor, Asiento, Pedidos, BaseImponible, Total y Lineas con cuenta/producto, texto,
+IVA, delegación, forma de venta, departamento y centro de coste), `PedidosSinFacturar` (pedidos con líneas en estado −1 a 2, importes y nº
+de líneas) y `Propuesta` (`ReglaPropuestaFacturaProveedor`, pura): de la ÚLTIMA factura, sus líneas de tipo 2 o 3 y su forma y plazos de
+pago, `DeLaFactura`/`DeLaFacturaProveedor`/`DeFecha`, `AnterioresCoinciden` y `Diferencias` (de usted, una por factura que no lleva las
+mismas cuentas, IVA, delegación, forma de venta, departamento, centro de coste o forma y plazos; el texto y los importes no cuentan). Si la
+última es de mercancía, solo forma y plazos. Tests: `FacturasAnterioresProveedorTests`.
+
+**Consultas sin medir** (no se pueden probar contra la base real desde aquí; que las mida Carlos con un proveedor con muchas facturas, p. ej.
+el 1252): `RepositorioFacturasAnterioresProveedorSql.SQL_FACTURAS` (TOP N de CabFacturaCmp por Empresa + NºProveedor ordenado por fecha;
+LinPedidoCmp por Empresa + NºProveedor + NºFactura solo de esas facturas; asiento de ExtractoProveedor por Empresa + Número + TipoApunte 1
++ NºDocumento) y `SQL_PEDIDOS` (CabPedidoCmp por Empresa + NºProveedor con sus líneas sin facturar). Si LinPedidoCmp no tiene índice por
+NºProveedor o NºFactura, la primera puede recorrer la tabla: mirar el plan antes de usarla en Nesto.
