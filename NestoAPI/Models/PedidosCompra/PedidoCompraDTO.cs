@@ -31,6 +31,8 @@ namespace NestoAPI.Models.PedidosCompra
         public string PeriodoFacturacion { get; set; }
         public string PathPedido { get; set; }
         public string CorreoRecepcionPedidos { get; set; }
+        /// <summary>NestoAPI#932 (aditivo): la huella del pedido al leerlo; se devuelve en PUT …/{empresa}/{pedido}/Cambios para no pisar a otra persona.</summary>
+        public string Version { get; set; }
         /*
         public decimal BaseImponible { get => Math.Round(Lineas.Sum(l => l.BaseImponible), 2, MidpointRounding.AwayFromZero); }
         public decimal Total { get => Math.Round(Lineas.Sum(l => l.Total), 2, MidpointRounding.AwayFromZero); }

@@ -935,3 +935,23 @@ api/PedidosCompra/Factura/PuedeCrear`** para el botón. Cuerpo: `{ "Ensayo": tru
   único sitio que llama a prdCrearFacturaCmp; gana `empresa` opcional, null = la 1, y la cabecera de la factura se busca ya con la empresa);
   postcondición: las líneas que entraban, con ese NºFactura; tras confirmar, el recálculo del precio medio (#547), como CrearAlbaranYFactura.
 - `BuscarFacturaExistente` gana `empresa` opcional (null = la 1). Sin script SQL. Tests: `FacturaPedidoCompraTests`.
+
+### Guardar los cambios de cabecera y líneas (NestoAPI#932)
+El PUT de siempre (`PUT api/PedidosCompra`, el que usa el Nesto publicado con su DTO para enviar el pedido) **no cambia**: con su contrato no
+se distingue al Nesto viejo del nuevo, así que el guardado va por un endpoint NUEVO:
+**`PUT api/PedidosCompra/{empresa}/{pedido}/Cambios`** con `{ "Pedido": {el DTO del GET}, "Version": "la del GET" }`.
+- `Version` (aditivo en el GET de `api/PedidosCompra?empresa=&pedido=`): `HuellaPedidoCompra`, SHA-256 de lo editable de la cabecera y de
+  cada línea (también estado e importes). Obligatoria; si el pedido no está igual, 409 `PEDIDO_COMPRA_CAMBIADO` («vuelva a cargarlo»).
+  Se comprueba antes sin transacción y otra vez dentro con el pedido bloqueado (UPDLOCK). La respuesta trae la `Version` nueva, leída
+  de la BD tras los desencadenadores.
+- Cabecera: NºDocumentoProv (≤ 20), fecha, forma y plazos de pago, primer vencimiento y comentarios, solo si cambian (forma y plazos
+  vacíos no borran). Líneas por NºOrden (`Id`): Id ≤ 0 = nueva, como la crea el POST (`ToCabPedidoCmp`, regalo incluido); la que está y
+  cambia algo editable se reescribe (importes incluidos, los recalcula la BD); la que no viene se borra; la de producto a 0 unidades se
+  borra. Las de estado ≥ 2 (albarán o factura) **no se tocan** y van a `LineasNoModificables` [{Id, Producto, Motivo}] si se querían
+  cambiar o borrar; las que no cambian, ni se mencionan.
+- Todo o nada (`UnidadDeTrabajo.TodoONadaAsync`); usuario = el del token. Si llega `PathPedido` y no estaba enviado, lo mismo que el PUT de
+  siempre (`AplicarEnvio`, compartido: fecha de recepción #853 y su registro) y, después, el aviso de pedidos de venta que se retrasan
+  (#693). Respuesta `ResultadoGuardarPedidoCompraDTO` {Empresa, Pedido, Version, CabeceraCambiada, LineasNuevas, LineasCambiadas,
+  LineasBorradas, LineasNoModificables, Mensaje}. Errores: 400 `PETICION_GUARDAR_PEDIDO_COMPRA_INVALIDA`, 404, 409.
+- LA REGLA: `ReglaGuardarPedidoCompra.Aplicar` (pura, sobre las entidades). Tests: `GuardarPedidoCompraTests` (la parte de EF del
+  controlador no tiene prueba sin BD: probarla con un pedido de prueba antes de usarla en Nesto).
