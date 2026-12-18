@@ -1,0 +1,40 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-18",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "El asesor de Nesto: pregunte qué producto recomendar (se irá abriendo poco a poco)",
+      "Descripcion": "Desde la barra de inicio de Nesto se le puede preguntar, con sus palabras, qué recomendar a una clienta: propone productos con su precio, los disponibles y el porqué de cada uno. Está en pruebas y aprende de sus correcciones: «La recomendaría» o «No encaja», qué producto falta y qué habría preguntado usted. Mientras prepara la respuesta propone un trivial, y cada corrección suma puntos en la clasificación de la semana. Todavía no lo verá en su Nesto: se irá abriendo poco a poco a todos los usuarios. En el vídeo puede ver cómo funciona."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Remesas › Impagados: cómo se avisó al cliente antes de girar el recibo",
+      "Descripcion": "Cada recibo devuelto trae las columnas «Aviso» y «Nota»: si antes de girarlo se le llamó, se le escribió por WhatsApp o por correo, o si solo recibió el correo de siempre. Además, las columnas de importe pendiente, vencimiento, ruta y vendedor, que salían en blanco, ya traen su dato.",
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pedidos de compra: ver y cambiar la cabecera, y guardar los cambios",
+      "Descripcion": "En el pedido de compra se ven y se pueden cambiar los datos de la cabecera, y los cambios de cabecera y de líneas se guardan desde Nesto. Si otra persona ha cambiado el pedido mientras tanto, avisa en vez de pisar sus cambios. Las líneas que ya tienen albarán no se tocan.",
+      "Perfiles": ["Compras", "Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Cajas: al pagar un efecto ya liquidado, dice si el cobro queda reservado o libre",
+      "Descripcion": "Solo queda reservado cuando el efecto es un recibo domiciliado ya girado al banco, que puede venir devuelto. En cualquier otro caso (por ejemplo, una factura cobrada dos veces) el cobro queda como saldo a favor del cliente, libre para descontar de otros efectos o pedidos, y ya no hay que liberarlo a mano. Si ese efecto ya se había pagado así, avisa antes de repetirlo.",
+      "Perfiles": ["Tiendas", "Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Autorizaciones de pedidos: la ventana cabe en pantallas pequeñas",
+      "Descripcion": "La ventana de autorizaciones se ve entera en pantallas de 1366 × 768 y aprovecha el alto en las grandes."
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Cuadre de banco: el pago a un proveedor no encendía el botón de contabilizar",
+      "Descripcion": "Si el concepto del banco no llevaba la palabra «pago», el botón no se activaba aunque fuera un cargo de un proveedor con un efecto de ese importe. Ya se activa con cualquier cargo.",
+      "Perfiles": ["Administración"]
+    }
+  ]
+}
