@@ -142,3 +142,55 @@ Regla pura `ReglaFiltrosAsesor` (`FiltrosAsesor.cs`), solo en el camino de recom
   marcador y el JSON; si aun así no vale, sin familias y a ELMAH). Detalle: `Sin` y `Quitados` aditivos.
 - **Token de la tienda sin cliente:** `Puede`, `Preguntar` y `Valoracion` contestan el 403 de siempre a un token de la tienda (claim
   «cliente» o «nif») cuyo «cliente» venga vacío, antes de llamar al servicio: si no, contaría como un empleado.
+
+## Asesor, front office y juego: tarjetas, puntos, reto, marcador y conversaciones (18/12/26)
+
+Para la pantalla nueva de Nesto (la barra «tipo Google»). Contrato con ejemplos en
+`C:\Users\Carlos\Documents\Buscador\frontoffice\CONTRATO_FINAL.md` y desviaciones en `CAMBIOS_CONTRATO.md`. Todo ADITIVO; lo nuevo,
+cerrado a los clientes de la tienda (el filtro de la clase) salvo las tarjetas, que a ellos les llegan como antes.
+
+**Tarjetas** (`TarjetasAsesor`, el único sitio): `Precio` (PVP del catálogo con 2 decimales; 0 = null), `UrlFoto` (`FotosProductoAlmacen`,
+la caché de 12 h de Ariadna), `Tamano` y `UnidadMedida` (nueva columna del catálogo, `Productos.UnidadMedida`) en `Opciones`,
+`SegunRespuesta` (también `Disponible`) y `Nombrados`. Sin consulta por opción: el disponible en UNA lectura y las fotos en paralelo; si
+algo falla, la tarjeta sale sin ello (a ELMAH) y la pregunta no falla. Se rellenan antes de guardar el mensaje: lo guardado ya las lleva.
+
+**Pasos en vivo** (`PasosVivosAsesor`): con `IdPeticion` en `Preguntar` (100 caracteres como mucho), el hub de siempre (`AvisosHub`) manda
+`asesorPaso {IdPeticion, Paso, Texto}` al grupo del usuario: ENTENDER, DUDA, JUEZ, BUSCAR («Buscando entre 2.453 productos…»), ELEGIR y
+REPASO. Avisar nunca hace fallar la pregunta (a ELMAH). Sin `IdPeticion`, como antes.
+
+**Puntos** (`ReglaPuntosAsesor`, pura): el libro `dbo.BuscadorAsesorPuntos` tiene una fila por usuario (SIN dominio) y clave
+(«M128|Juzgar|12345»). Los de una valoración son FUNCIÓN de lo guardado: al valorar se recalculan en la misma transacción (los suyos y las
+coincidencias de los demás en ese mensaje) y lo que deja de valer se queda a 0; repetir no acumula, nunca se borra.
+
+| Concepto | Puntos | Cuándo |
+|---|---|---|
+| Preguntar | 1 | pregunta nueva de un empleado, no seguida ni «Fuera», 10 al día como mucho (`Preguntar` devuelve `Puntos {Ganados, Total}`) |
+| Juzgar | 2 | por opción juzgada (Recomendaria o NoEncaja: lo mismo, para no premiar decir que sí) |
+| Motivo | 3 | por NoEncaja con un motivo de verdad (15 caracteres, letras, no «aaaa») |
+| Orden | 2 | si ordena al menos dos opciones de otra forma |
+| EchaEnFalta / MotivoFalta | 5 / 3 | las 2 primeras referencias que no estaban, con su motivo; refs que no existen o anuladas = 400 |
+| FaltaPreguntar / Dano | 4 / 5 | con texto de verdad / marcado |
+| Reto | 3 | valorar con juicio la pregunta de otro compañero (`PuntosPosibles` = 2 × opciones + 3) |
+| Confirmado | 5 | por cada «echa en falta» o «no encaja» que dice otra persona en el mismo mensaje, a las dos |
+| Criterio / Ajuste | 50 / ± | a mano: `POST …/Puntos` (Dirección e Informática, `Ensayo` por defecto) |
+
+La valoración de un empleado: `Nota` opcional (si no viene se DEDUCE, `ReglaNotaAsesor`: el CHECK de la tabla no admite otra cosa),
+`Opciones [{Producto, Juicio, Motivo}]` y `MotivosEchaEnFalta`; responde `{Mensaje, Puntos {Ganados, Antes, Total, Desglose}}`. La de un
+cliente de la tienda, exactamente la de antes.
+
+**Reto** (`ReglaRetoAsesor`): pregunta de otro, nueva, de recomendar, con 2 opciones o más, sin corte, de 15 a 300 caracteres y sin datos
+personales (correo, teléfono, NIF/NIE/CIF, 5 cifras seguidas, «cliente 123»); nunca de la tienda ni dice de quién es. Del día y estable
+(`dbo.BuscadorAsesorRetosVistos`), primero los menos valorados y desempate por un hash del usuario y el día; opciones barajadas por
+usuario. `?otro=true` da uno que no haya visto hoy; 204 si no hay. `POST …/Mensajes/{id}/Reto {Apto}` (gestión): sí, nunca o la regla
+(`dbo.BuscadorAsesorRetos`). El filtro va en C#: NV está en compatibilidad 100, sin funciones JSON; la consulta trae 200 como mucho.
+
+**Marcador** (`ReglaMarcadorAsesor`): total y semana (desde el lunes) con nombres, empates con el mismo puesto (1, 1, 3), 100 filas,
+`Yo` siempre (puesto null sin puntos). Fuera las cuentas de `Buscador.Asesor.Juego.FueraDelMarcador` (lista con comas; sin fila,
+ninguna). Una consulta.
+
+**Conversaciones**: `GET …/Charlas?pagina=&tamano=` (solo las suyas de empleado, 100 por página como mucho) y `GET …/Charlas/{charla}`
+(404 si no es suya; Dirección e Informática, todas y con el detalle), con su valoración y las tarjetas con el disponible de AHORA.
+
+**Sin el script** (`Scripts/BuscadorAsesorJuego.sql`, sin lanzar): la valoración se guarda como antes y `Puntos` = null; reto, marcador y
+puntos a mano, 503 `BUSCADOR_ASESOR_JUEGO_SIN_TABLAS` (errores 208 y 207); las conversaciones solo leen las tablas del asesor y funcionan
+(sin el índice `IX_BuscadorAsesorCharlas_UsuarioCreada` del script, más lentas). Nunca un 500.
