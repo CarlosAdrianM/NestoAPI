@@ -246,6 +246,30 @@ ORDER BY l.[Fecha Modificación]",
                 },
                 new Invariante
                 {
+                    // Carlos 18/12/26: la consulta de descuadres que lanzaba él cada mañana (stock de ALG, empresas 1 + 3, contra la suma
+                    // de sus ubicaciones vivas). Es una foto de hoy, sin histórico que ignorar: @Desde solo está por la forma común.
+                    // Medida en real: 1,6 s y 0 filas.
+                    Clave = "stock-alg-descuadrado-con-ubicaciones",
+                    Nombre = "Productos que se ubican cuyo stock de Algete no coincide con la suma de sus ubicaciones",
+                    Area = AreasInvariante.STOCK,
+                    Desde = new DateTime(2026, 12, 18),
+                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(p.[Número]) + '|' + CAST(s.Stock - u.Ubicado AS varchar(12)) AS Referencia,
+       'Producto ' + RTRIM(p.[Número]) + ' (' + RTRIM(ISNULL(p.Nombre, '')) + '): stock en Algete ' + CAST(s.Stock AS varchar(12)) +
+       ', en sus ubicaciones ' + CAST(u.Ubicado AS varchar(12)) AS Detalle
+FROM dbo.Productos p WITH (NOLOCK)
+CROSS APPLY (SELECT ISNULL(SUM(x.Cantidad), 0) AS Stock FROM dbo.ExtractoProducto x WITH (NOLOCK)
+             WHERE x.Empresa IN ('1', '3') AND x.[Número] = p.[Número] AND x.[Almacén] = '{Constantes.Almacenes.ALGETE}') s
+CROSS APPLY (SELECT ISNULL(SUM(b.Cantidad), 0) AS Ubicado FROM dbo.Ubicaciones b WITH (NOLOCK)
+             WHERE b.Empresa IN ('1', '3') AND b.[Número] = p.[Número] AND b.[Almacén] = '{Constantes.Almacenes.ALGETE}' AND b.Estado >= 0) u
+WHERE p.Empresa = '{Constantes.Empresas.EMPRESA_POR_DEFECTO}' AND p.Ubicar <> 0 AND p.Ficticio = 0 AND s.Stock <> u.Ubicado AND @Ahora >= @Desde
+ORDER BY p.[Número]",
+                    QueHacer = "El stock del producto en Algete (empresas 1 y 3) y lo que suman sus ubicaciones (estado 0 o mayor) deben ser iguales. " +
+                        "Avise a Informática con el producto: hay que ver qué movimiento no pasó por las ubicaciones antes de cuadrarlo, y si hace " +
+                        "falta, contarlo en su hueco con Ariadna."
+                },
+                new Invariante
+                {
                     Clave = "recoger-fuera-de-rango",
                     Nombre = "Líneas de producto con «Recoger» negativo o mayor que la cantidad",
                     Area = AreasInvariante.PEDIDOS,

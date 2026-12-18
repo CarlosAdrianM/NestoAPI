@@ -1,4 +1,4 @@
-using FakeItEasy;
+﻿using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Diagnostico.Invariantes;
@@ -104,6 +104,17 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
                 StringAssert.Contains(i.Sql, "AS Detalle", i.Clave);
                 StringAssert.Contains(i.Sql, "@Desde", $"{i.Clave}: acotada por su fecha de arranque");
             }
+        }
+
+        [TestMethod]
+        public void Catalogo_StockAlgDescuadradoConUbicaciones_LaConsultaDeCadaMananaDeCarlos()
+        {
+            Invariante i = CatalogoInvariantes.Crear().Single(x => x.Clave == "stock-alg-descuadrado-con-ubicaciones");
+            Assert.AreEqual(AreasInvariante.STOCK, i.Area);
+            Assert.IsFalse(i.SinCorreo, "tiene que salir en el correo de invariantes");
+            StringAssert.Contains(i.Sql, "x.Empresa IN ('1', '3') AND x.[Número] = p.[Número] AND x.[Almacén] = 'ALG'");
+            StringAssert.Contains(i.Sql, "b.[Almacén] = 'ALG' AND b.Estado >= 0");
+            StringAssert.Contains(i.Sql, "p.Ubicar <> 0 AND p.Ficticio = 0 AND s.Stock <> u.Ubicado");
         }
 
         [TestMethod]

@@ -257,6 +257,7 @@ antes de pasar a Avisos.
 |---|---|---|---|
 | `preextr-pendiente` | Stock | 01/12/26 | PreExtrProducto de un diario que la API contabiliza en el acto (LISTA BLANCA `DIARIOS_PRODUCTO_AL_MOMENTO`: `_EntregFac`, `_MontarKit`, `_Ficticio`, `_SacaPieza`, `_BajaIncom`, `_ErrRepo`) con `[Fecha Modificación]` de hace más de 15 min. General, PendRepo, PendRepo2, RepoAlgAlc, plantillas y `_RegInvent` no cuentan |
 | `nota-facturada-sin-extracto` | Stock | 01/12/26 | LinPedidoVta Estado −2, YaFacturado, TipoLinea 1, Cantidad ≠ 0, sin ExtractoProducto (Empresa, `[Número]` = Producto, LinPedido = `[Nº Orden]`, Diario `_EntregFac`). El caso de la 1629 |
+| `stock-alg-descuadrado-con-ubicaciones` | Stock | 18/12/26 | Productos de la empresa 1 con Ubicar ≠ 0 y no ficticios cuyo stock de ALG (ExtractoProducto, empresas 1 + 3) ≠ suma de sus Ubicaciones de ALG con Estado ≥ 0. Es la consulta de descuadres que Carlos lanzaba cada mañana (18/12/26); foto del momento, sin histórico; 1,6 s |
 | `nota-sin-notasentrega` | Pedidos | 01/12/26 | LinPedidoVta Estado −2 sin fila en NotasEntrega (`NºOrden`) |
 | `linea-facturada-sin-factura` | Facturas | 01/12/26 | Estado 4 sin `[Nº Factura]` o con una que no está en CabFacturaVta |
 | `linea-albaran-sin-albaran` | Pedidos | 01/12/26 | Estado 2 o 4, TipoLinea 1 (producto), sin `[Nº Albarán]` o con uno que no está en CabAlbaránVta (cuenta contable/portes sin albarán: fuera) |
