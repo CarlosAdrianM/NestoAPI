@@ -222,6 +222,22 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public string Hueco { get; set; }
     }
 
+    /// <summary>
+    /// Novedades 1719/1720 (18/12/26): lo leído (neto, sin faltas) de un producto que ya no está en la reposición. Ver
+    /// <see cref="Infraestructure.PreparacionAlmacen.ReglaLecturaFueraDeReposicion"/>.
+    /// </summary>
+    public class LecturaFueraRecogidaDTO
+    {
+        public string Producto { get; set; }
+        public string Descripcion { get; set; }
+        /// <summary>Lo leído neto por todos (lo que hay que devolver al hueco y quitar).</summary>
+        public int Unidades { get; set; }
+        /// <summary>Quién lo ha leído (neto &gt; 0), sin dominio, en orden alfabético.</summary>
+        public List<string> Lectores { get; set; } = new List<string>();
+        /// <summary>El texto para el mozo, de usted.</summary>
+        public string Aviso { get; set; }
+    }
+
     /// <summary>NestoAPI#640: lo que ha leído y dado por falta un usuario en una parada.</summary>
     public class LectorLineaRecogidaDTO
     {
@@ -265,6 +281,13 @@ namespace NestoAPI.Models.PreparacionAlmacen
         /// Cada uno también va en <see cref="LineaRecogidaDTO.DeMas"/> de su última parada.
         /// </summary>
         public List<DeMasRecogidaDTO> DeMas { get; set; } = new List<DeMasRecogidaDTO>();
+        /// <summary>
+        /// Novedades 1719/1720 (18/12/26, ADITIVO, solo reposiciones): lo leído de productos que ya no están en la reposición (dados por «No está»
+        /// o quitados de ella), que impide terminarla hasta que se quite (con «Ya las he devuelto» o con POST api/Almacen/Escaneos/Corregir de tipo
+        /// LECTURA). No viaja si no hay ninguno.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public List<LecturaFueraRecogidaDTO> FueraDeLaRecogida { get; set; }
 
         // NestoAPI#600: lo que depende del tipo, ya resuelto por su estrategia (la app no mira el código del tipo). La
         // confirmación antes de terminar se monta así: TituloConfirmacion de encabezado; «Cogido: N unidades.» (de la app);
@@ -592,6 +615,15 @@ namespace NestoAPI.Models.PreparacionAlmacen
         public string LoHabiaCogido { get; set; }
         /// <summary>Cuándo se leyó en la PDA (FechaEscaneo del escaneo que se pasa).</summary>
         public DateTime Cuando { get; set; }
+        /// <summary>
+        /// Novedades 1719/1720 (18/12/26, ADITIVO): true si el producto ya no está en la reposición (dado por «No está» o quitado de ella): toda
+        /// la lectura sobra. No viaja en los excesos de siempre.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? FueraDeLaRecogida { get; set; }
+        /// <summary>Novedades 1719/1720 (ADITIVO): el texto para el mozo, de usted, cuando el servidor lo da hecho. Null en los excesos de siempre.</summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public string Aviso { get; set; }
     }
 
     public class EscaneoRechazadoDTO

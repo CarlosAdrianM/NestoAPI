@@ -171,3 +171,32 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   reposición de las tiendas (lo leído vive en el móvil y se manda al final) ni las recepciones.
 - Coste: una recogida con alguna lectura positiva del recorrido en el lote lee su recorrido (las mismas dos consultas que el GET) dentro del
   cerrojo. Sin caché a propósito (un esperado viejo daría excesos falsos).
+
+## Leer un producto que ya no está en la reposición (novedades 1719 y 1720, 18/12/26)
+- El caso: reposición 81933 (ALG → Reina). Una PDA dio el 42952 por «No está» (24 → 0, la línea salió de la reposición) y, once minutos después,
+  otra PDA con la lista ya cargada leyó 3 unidades. Se guardaba sin avisar, «Terminar» daba 409 hablando de «picking» y «pedido» y desde la PDA
+  no había forma de quitar la lectura (se arregló a mano con −3 por `POST api/Almacen/Escaneos`). Decisión de Carlos (18/12): avisar al leer,
+  hablar de reposición y dar una salida.
+- LA REGLA (`ReglaLecturaFueraDeReposicion`, pura), SOLO en REPO: una lectura positiva de un producto sin nada que sacar en la reposición (sin
+  paradas o todas a 0) se GUARDA (como las lecturas de más: lo cogido ya está cogido y es la evidencia; rechazada, la PDA la seguiría contando y
+  las unidades viajarían a la tienda fuera del traspaso) y vuelve en `Excesos` de `POST api/Almacen/Escaneos` como un exceso de TODA la lectura,
+  con dos campos ADITIVOS que solo viajan en este caso: `FueraDeLaRecogida: true` y `Aviso` = «El producto 42952 ya no está en la reposición
+  81933 (se ha dado por «No está» o se ha quitado de ella): estas 3 unidades no salen. Devuélvalas a su hueco 001/002/003 y pulse «Ya las he
+  devuelto».» (con la descripción si la parada sigue a 0). Se calcula en `ReglaLecturaDeMas.Calcular` (el mismo cerrojo y la misma lectura del
+  recorrido que #914: sin consultas nuevas) y apunta la señal `LecturaDeMas` con `FueraDeLaRecogida` en el detalle.
+- En los PICKING no cambia nada (NestoAPI#590: lo de un pedido sacado del picking se aparta para ese pedido; ni aviso ni texto nuevos).
+- Terminar: el 409 de una reposición con lecturas de productos que ya no están dice «Ha leído 42952, que ya no está en esta reposición (se ha
+  dado por «No está» o se ha quitado de ella). Devuelva esas unidades a su hueco y quite su lectura: pulse «Ya las he devuelto» en el aviso de
+  unidades de más o, si no le aparece, avise a la oficina para que la quite.» (`TextosTipoSalida.MotivoProductosQueYaNoEstan`, cada tipo el suyo;
+  el del picking, el de siempre). Anular lecturas de una reposición ya terminada dice «de la reposición» en vez de «del pedido».
+- La salida para quitarla:
+  - Con el aviso en la PDA: «Ya las he devuelto» de Ariadna (sube la misma lectura en negativo; ya existía para #914).
+  - Sin aviso (lecturas de antes, o subidas por otra PDA): `POST api/Almacen/Escaneos/Corregir` con `Tipo: "LECTURA"` sobre un producto que ya
+    no está en la reposición: en vez de 409 «Esa parada ya no está», se quita (en negativo, con el hueco de la petición) si lo leído neto del
+    producto sigue siendo `EsperadoCogidas` y como mucho eso; `Orden` no se mira. Respuesta con `FueraDeLaRecogida: true` (aditivo), `Linea`
+    null y `Cogidas` = lo que queda leído. Si ha cambiado (otra PDA), 409 sin tocar nada. En los pickings, como siempre.
+  - Para que la PDA lo pueda ofrecer: `GET api/Almacen/Recogidas/REPO/{n}` trae `FueraDeLaRecogida` = `[{Producto, Descripcion, Unidades,
+    Lectores, Aviso}]` (ADITIVO; no viaja si no hay ninguno ni en los pickings).
+- Ariadna (pendiente, no tocada): (1) enseñar `Aviso` del exceso cuando venga (hoy compone su texto: «Estas 3 unidades de 42952 ya estaban
+  cogidas: devuélvalas a su hueco 001/002/003.», que lleva a la acción correcta pero con otro motivo); (2) pintar `FueraDeLaRecogida` del GET con
+  un botón «Quitar lo leído» que llame a Corregir con `Tipo LECTURA`, `Unidades = EsperadoCogidas = Unidades` y `EsperadoFaltas 0`.

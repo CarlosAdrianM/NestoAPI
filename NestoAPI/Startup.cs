@@ -951,6 +951,19 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'agencias-perdidos' configurado (L-V 9:35, solo laborables)");
 
+            // Avisos al cliente de envíos retrasados EN SOMBRA (18/12/26): apunta a quién se habría avisado hoy (3 laborables sin entregar) y
+            // con qué texto, en dbo.EnviosAgenciaAvisosRetrasoSombra. No manda nada. Interruptor Agencias.AvisoRetrasoCliente (sin fila = Sombra).
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Agencias.AvisosRetraso.AvisosRetrasoJobsService.JOB_ID,
+                () => Infraestructure.Agencias.AvisosRetraso.AvisosRetrasoJobsService.Ejecutar(),
+                Infraestructure.Agencias.AvisosRetraso.AvisosRetrasoJobsService.CRON, // Cron: de lunes a viernes a las 11:20
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'agencias-avisos-retraso-sombra' configurado (L-V 11:20, solo laborables)");
+
             // NestoAPI#880 (corte 2): de lunes a viernes a las 9:00 (no en festivo de Algete), campana a Almacén con los bultos que
             // faltaron en una entrega incompleta y siguen pendientes. Sin la tabla (Issue880_RepartoBultosPendientes.sql), nada.
             RecurringJob.AddOrUpdate(

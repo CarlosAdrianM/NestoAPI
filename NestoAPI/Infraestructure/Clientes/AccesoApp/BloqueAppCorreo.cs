@@ -19,7 +19,9 @@ namespace NestoAPI.Infraestructure.Clientes.AccesoApp
         EnlacePago,
         PagoDenegado,
         /// <summary>El correo del pedido es INTERNO (vendedor y copias de la casa): nunca lleva pase.</summary>
-        Pedido
+        Pedido,
+        /// <summary>Aviso al cliente de que su envío va con retraso (18/12/26; hoy solo en sombra).</summary>
+        RetrasoEnvio
     }
 
     /// <summary>
@@ -51,6 +53,7 @@ namespace NestoAPI.Infraestructure.Clientes.AccesoApp
                 case CorreoConBloqueApp.EnlacePago: return "correo_precobro";
                 case CorreoConBloqueApp.PagoDenegado: return "correo_pago_denegado";
                 case CorreoConBloqueApp.Pedido: return "correo_pedido";
+                case CorreoConBloqueApp.RetrasoEnvio: return "correo_retraso";
                 default: return "correo";
             }
         }
@@ -61,6 +64,7 @@ namespace NestoAPI.Infraestructure.Clientes.AccesoApp
             switch (correo)
             {
                 case CorreoConBloqueApp.EntregaAgencia:
+                case CorreoConBloqueApp.RetrasoEnvio:
                     return "Desde la app puede consultar este pedido y lo que le queda pendiente de recibir, sin esperar a ningún correo.";
                 case CorreoConBloqueApp.VideosPostCompra:
                     return "En la app tiene siempre a mano los vídeos y protocolos paso a paso de los productos que usa.";

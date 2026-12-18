@@ -654,6 +654,7 @@
     <Compile Include="Controllers\EnviosAgenciasController.GestionEnTransito.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.BorrarPendiente.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.Perdidos.cs" />
+    <Compile Include="Controllers\EnviosAgenciasController.AvisosRetraso.cs" />
     <Compile Include="Infraestructure\Agencias\GestionEnTransitoEnvio.cs" />
     <Compile Include="Controllers\ExtractoProveedoresController.cs" />
     <Compile Include="Controllers\ExtractosClienteController.cs" />
@@ -748,6 +749,7 @@
     <Compile Include="Infraestructure\PreparacionAlmacen\EtiquetasProductoAlmacen.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\LecturaObligatoriaMuestras.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\LecturasDeMas.cs" />
+    <Compile Include="Infraestructure\PreparacionAlmacen\ReglaLecturaFueraDeReposicion.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\SinEtiquetaRecepcion.cs" />
     <Compile Include="Models\PreparacionAlmacen\EtiquetasProductoDTO.cs" />
     <Compile Include="Models\PreparacionAlmacen\MuestrasContenedorDTO.cs" />
@@ -1038,6 +1040,13 @@
     <Compile Include="Infraestructure\Agencias\Perdidos\DatosEnviosPerdidos.cs" />
     <Compile Include="Infraestructure\Agencias\Perdidos\EnviosPerdidosDTOs.cs" />
     <Compile Include="Infraestructure\Agencias\Perdidos\EnviosPerdidosJobsService.cs" />
+    <Compile Include="Infraestructure\Agencias\AvisosRetraso\AvisosRetrasoDTO.cs" />
+    <Compile Include="Infraestructure\Agencias\AvisosRetraso\AvisosRetrasoJobsService.cs" />
+    <Compile Include="Infraestructure\Agencias\AvisosRetraso\DatosAvisosRetraso.cs" />
+    <Compile Include="Infraestructure\Agencias\AvisosRetraso\ReglaAvisoRetrasoEnvio.cs" />
+    <Compile Include="Infraestructure\Agencias\AvisosRetraso\RepositorioAvisosRetrasoSombra.cs" />
+    <Compile Include="Infraestructure\Agencias\AvisosRetraso\ServicioAvisosRetrasoSombra.cs" />
+    <Compile Include="Infraestructure\Agencias\ConsultaEnviosRetrasados.cs" />
     <Compile Include="Infraestructure\Agencias\Perdidos\EscrituraEnviosPerdidos.cs" />
     <Compile Include="Infraestructure\Agencias\Perdidos\ReglasEnvioPerdido.cs" />
     <Compile Include="Infraestructure\Agencias\Perdidos\RepositorioEnviosPerdidos.cs" />

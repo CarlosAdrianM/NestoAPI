@@ -134,6 +134,14 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         /// <summary>Al terminar otra vez algo ya terminado (va seguido de «: no se ha vuelto a tocar nada.»).</summary>
         public virtual string YaEstabaTerminada(string tipo, int numero) => $"{tipo} {numero} ya estaba terminada";
 
+        /// <summary>
+        /// NestoAPI#590 / novedades 1719-1720: el 409 de Terminar cuando lo que bloquea son lecturas de productos que ya no están en la salida
+        /// (<paramref name="productos"/>, nunca vacía). Lo genérico es lo de los pickings (se sacó su pedido del picking).
+        /// </summary>
+        public virtual string MotivoProductosQueYaNoEstan(IList<string> productos) =>
+            $"Ha leído {string.Join(", ", productos)}, que ya no {(productos.Count == 1 ? "está" : "están")} en este picking " +
+            "(seguramente se ha sacado su pedido del picking). Apártelos para ese pedido y avise a la oficina.";
+
         internal static string Contar(int n, string singular, string plural) => $"{n} {(n == 1 ? singular : plural)}";
     }
 
@@ -365,7 +373,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 return new ResultadoTerminarSalida
                 {
                     Estado = EstadoTerminarSalida.SinTerminar,
-                    Mensaje = MotivoSinTerminar(estado, quedan)
+                    Mensaje = MotivoSinTerminar(estado, quedan, TextosDe(origen))
                 };
             }
             if (escrituras == null)
@@ -460,7 +468,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             return estado;
         }
 
-        internal static string MotivoSinTerminar(EstadoPickingDTO estado, int quedan)
+        internal static string MotivoSinTerminar(EstadoPickingDTO estado, int quedan, TextosTipoSalida textos = null)
         {
             List<string> ajenos = (estado?.Productos ?? new List<DiferenciaPreparacionDTO>())
                 .Where(p => p.Ajeno)
@@ -472,8 +480,12 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             {
                 return sinCoger;
             }
-            string mensaje = $"Ha leído {string.Join(", ", ajenos)}, que ya no {(ajenos.Count == 1 ? "está" : "están")} en este picking " +
-                "(seguramente se ha sacado su pedido del picking). Apártelos para ese pedido y avise a la oficina.";
+            // Novedades 1719/1720 (18/12/26): cada tipo dice lo suyo (una reposición no habla de picking ni de pedido)
+            string mensaje = (textos ?? TextosTipoSalida.Genericos).MotivoProductosQueYaNoEstan(ajenos)?.Trim();
+            if (string.IsNullOrEmpty(mensaje))
+            {
+                mensaje = TextosTipoSalida.Genericos.MotivoProductosQueYaNoEstan(ajenos);
+            }
             return quedan > 0 ? mensaje + " Además, " + char.ToLowerInvariant(sinCoger[0]) + sinCoger.Substring(1) : mensaje;
         }
 
@@ -585,7 +597,9 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 return new ResultadoAnularLecturas
                 {
                     Estado = EstadoAnularLecturas.YaTerminada,
-                    Mensaje = $"{origen.Tipo} {numero} ya está terminada: lo que faltaba ya se quitó del pedido y las lecturas de {mozo} no se pueden anular desde aquí."
+                    // Novedades 1719/1720: una reposición no habla de «pedido»
+                    Mensaje = $"{origen.Tipo} {numero} ya está terminada: lo que faltaba ya se quitó " +
+                        $"{(ReglaLecturaFueraDeReposicion.Aplica(origen.Tipo) ? "de la reposición" : "del pedido")} y las lecturas de {mozo} no se pueden anular desde aquí."
                 };
             }
             return new ResultadoAnularLecturas
@@ -640,6 +654,15 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 }
                 if (linea == null)
                 {
+                    // Novedades 1719/1720 (18/12/26): lo leído de un producto que ya no está en la reposición se puede quitar (no hay parada)
+                    if (tipoCorreccion == TIPO_CORRECCION_LECTURA && ReglaLecturaFueraDeReposicion.Aplica(origen.Tipo))
+                    {
+                        ResultadoCorreccionLectura fuera = await CorregirFuera(origen, empresa, correccion, usuario, tx).ConfigureAwait(false);
+                        if (fuera != null)
+                        {
+                            return fuera;
+                        }
+                    }
                     return Correccion(EstadoCorreccionLectura.HaCambiado, "Esa parada ya no está en la recogida: no se ha corregido nada.", null);
                 }
                 int cogidas = Math.Max(0, linea.Resuelto - linea.Faltas);
@@ -680,6 +703,64 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                     ? $"Corregido: quitada la falta de {Unidades(correccion.Unidades)} de {nombre}."
                     : $"Corregido: quitadas {Unidades(correccion.Unidades)} cogidas de {nombre}.", despues ?? linea);
             }).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Novedades 1719/1720 (reposición 81933, 18/12/26): quitar lo leído de un producto que ya no está en la reposición (dado por «No está» o
+        /// quitado de ella), que impide terminarla. Mismas garantías que la corrección de una parada: dentro de la transacción con las lecturas
+        /// bloqueadas, solo si lo leído neto del producto sigue siendo <see cref="CorregirEscaneoDTO.EsperadoCogidas"/> (lo que vio la app) y
+        /// como mucho eso. Null si el producto SIGUE en la reposición (entonces es que la parada ha cambiado: lo de siempre).
+        /// </summary>
+        private async Task<ResultadoCorreccionLectura> CorregirFuera(IOrigenSalida origen, string empresa, CorregirEscaneoDTO correccion, IPrincipal usuario,
+            ITransaccionCorreccion tx)
+        {
+            RecorridoSalida recorrido = await origen.LeerRecorrido(empresa, correccion.NumeroOrigen).ConfigureAwait(false);
+            string producto = correccion.Producto.Trim();
+            if (recorrido == null || ReglaLecturaFueraDeReposicion.Esperado(recorrido.Lineas, producto) > 0)
+            {
+                return null;
+            }
+            List<LecturaPickingAlmacen> lecturas = await tx.LeerLecturas(empresa, origen.Tipo, correccion.NumeroOrigen).ConfigureAwait(false);
+            int leido = Math.Max(0, (lecturas ?? new List<LecturaPickingAlmacen>())
+                .Where(l => l != null && ReglaLecturaFueraDeReposicion.Clave(l.Producto) == ReglaLecturaFueraDeReposicion.Clave(producto))
+                .Sum(l => l.Unidades));
+            string documento = $"la reposición {correccion.NumeroOrigen}";
+            if (leido != correccion.EsperadoCogidas)
+            {
+                return Fuera(EstadoCorreccionLectura.HaCambiado,
+                    $"Lo leído de {producto} ha cambiado mientras tanto (otra PDA): ahora hay {Unidades(leido)} leídas. No se ha corregido nada.", leido);
+            }
+            if (correccion.Unidades > leido)
+            {
+                return Fuera(EstadoCorreccionLectura.NoValida,
+                    $"No se pueden quitar {Unidades(correccion.Unidades)}: de {producto} hay {Unidades(leido)} leídas en {documento}.", leido);
+            }
+            var escaneo = new EscaneoAlmacenDTO
+            {
+                IdCliente = correccion.IdCliente,
+                TipoOrigen = origen.Tipo,
+                NumeroOrigen = correccion.NumeroOrigen,
+                Producto = producto,
+                Fase = CasadorEscaneos.FASE_PICKING,
+                Cantidad = -correccion.Unidades,
+                Metodo = MetodoDeLaLectura(correccion.Metodo),
+                Hueco = correccion.Hueco?.Trim(),
+                Dispositivo = correccion.Dispositivo,
+                FechaEscaneo = correccion.FechaEscaneo ?? DateTime.Now
+            };
+            _ = await tx.InsertarEscaneo(empresa, escaneo, UsuarioAuditoriaHelper.ParaAuditoria(NombreUsuario(usuario))).ConfigureAwait(false);
+            int quedan = leido - correccion.Unidades;
+            return Fuera(EstadoCorreccionLectura.Corregida,
+                $"Corregido: quitadas {Unidades(correccion.Unidades)} leídas de {producto}, que ya no está en {documento}. " +
+                "Compruebe que se han devuelto a su hueco.", quedan);
+        }
+
+        private static ResultadoCorreccionLectura Fuera(EstadoCorreccionLectura estado, string mensaje, int cogidas)
+        {
+            ResultadoCorreccionLectura resultado = Correccion(estado, mensaje, null);
+            resultado.Respuesta.Cogidas = cogidas;
+            resultado.Respuesta.FueraDeLaRecogida = true;
+            return resultado;
         }
 
         /// <summary>La parada (por su orden y su producto) tal como la monta la recogida, con las lecturas bloqueadas de la transacción.</summary>
@@ -1191,6 +1272,9 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
 
             public override string AvisoCerrada(string tipo, int numero) => "Esta reposición ya está terminada.";
             public override string YaEstabaTerminada(string tipo, int numero) => $"La reposición {numero} ya estaba terminada";
+
+            // Novedades 1719/1720 (reposición 81933, 18/12/26): ni «picking» ni «pedido», y cómo quitar la lectura
+            public override string MotivoProductosQueYaNoEstan(IList<string> productos) => ReglaLecturaFueraDeReposicion.MotivoTerminar(productos);
         }
 
         public bool SeTerminaDesdeAqui => true;

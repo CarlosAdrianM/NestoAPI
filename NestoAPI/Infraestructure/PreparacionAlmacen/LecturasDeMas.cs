@@ -55,14 +55,25 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 .GroupBy(l => Clave(l.Producto))
                 .ToDictionary(g => g.Key, g => g.Sum(l => l.Unidades));
             string quienSube = Persona(usuario);
+            // Novedades 1719/1720 (18/12/26): en una reposición, lo leído de un producto que ya no está en ella también se avisa (toda la lectura)
+            bool juzgarFuera = ReglaLecturaFueraDeReposicion.Aplica(tipo);
 
             foreach (EscaneoAlmacenDTO e in (nuevas ?? Enumerable.Empty<EscaneoAlmacenDTO>()).Where(EsDelRecorrido).Where(x => !EsFalta(x)))
             {
                 string producto = Clave(e.Producto);
                 int total = leido.TryGetValue(producto, out int t) ? t : 0;
                 leido[producto] = total + e.Cantidad;
-                if (e.Cantidad <= 0 || !esperado.TryGetValue(producto, out int espera) || espera <= 0)
+                if (e.Cantidad <= 0)
                 {
+                    continue;
+                }
+                if (!esperado.TryGetValue(producto, out int espera) || espera <= 0)
+                {
+                    int fuera = Math.Max(0, total + e.Cantidad) - Math.Max(0, total);
+                    if (juzgarFuera && fuera > 0)
+                    {
+                        excesos.Add(ExcesoFuera(tipo, numero, e, fuera, paradas.Where(p => Clave(p.Producto) == producto)));
+                    }
                     continue;
                 }
                 int sobra = Math.Max(0, total + e.Cantidad - espera) - Math.Max(0, total - espera);
@@ -92,6 +103,31 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 });
             }
             return excesos;
+        }
+
+        /// <summary>
+        /// Novedades 1719/1720: el exceso de una lectura de un producto que ya no está en la reposición (sobra toda), con el aviso hecho. Hueco: el
+        /// de la lectura o, si no lo trae, el de alguna parada que quede a 0.
+        /// </summary>
+        private static ExcesoEscaneoDTO ExcesoFuera(string tipo, int numero, EscaneoAlmacenDTO e, int unidades, IEnumerable<LineaPickingAlmacenDTO> suyas)
+        {
+            List<LineaPickingAlmacenDTO> paradas = suyas.ToList();
+            string descripcion = paradas.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Descripcion))?.Descripcion?.Trim();
+            string hueco = string.IsNullOrWhiteSpace(e.Hueco) ? HuecoDe(paradas) : e.Hueco.Trim();
+            return new ExcesoEscaneoDTO
+            {
+                IdCliente = e.IdCliente,
+                TipoOrigen = tipo,
+                NumeroOrigen = numero,
+                Producto = e.Producto.Trim(),
+                Descripcion = descripcion,
+                Unidades = unidades,
+                Hueco = hueco,
+                LoHabiaCogido = null,
+                Cuando = e.FechaEscaneo,
+                FueraDeLaRecogida = true,
+                Aviso = ReglaLecturaFueraDeReposicion.AvisoLectura(numero, e.Producto.Trim(), descripcion, unidades, hueco)
+            };
         }
 
         /// <summary>

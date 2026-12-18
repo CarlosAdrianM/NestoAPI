@@ -700,6 +700,7 @@
     <Compile Include="Infrastructure\Agencias\TramitacionEnviosServiceTests.cs" />
     <Compile Include="Infrastructure\Agencias\ReembolsoAlEntregarTests.cs" />
     <Compile Include="Infrastructure\Agencias\ReenviosEnvioTests.cs" />
+    <Compile Include="Infrastructure\Agencias\AvisosRetrasoEnvioTests.cs" />
     <Compile Include="Infrastructure\Agencias\ReglaSeguimientoAutomaticoAgenciaTests.cs" />
     <Compile Include="Infrastructure\Agencias\EnviosHaVueltoTests.cs" />
     <Compile Include="Infrastructure\Agencias\EnviosVuelvenTests.cs" />
@@ -805,6 +806,7 @@
     <Compile Include="Controllers\AvisosFichaControllerTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\ServicioPreparacionAlmacenTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\LecturasDeMasTests.cs" />
+    <Compile Include="Infrastructure\PreparacionAlmacen\LecturaFueraDeReposicionTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PackingNotasSoloTextoTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PackingAvisosPickingTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PlanificadorRecepcionCompraTests.cs" />
