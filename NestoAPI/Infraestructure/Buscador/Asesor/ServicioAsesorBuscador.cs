@@ -388,8 +388,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                         ReglaRespuestaAsesor.AplicarRepaso(respuesta, repaso);
                     }
                     ReglaRespuestaAsesor.Avisos(respuesta, entendido, candidatos);
+                    List<string> porQuesAntes = ReglaPulidoAsesor.Foto(respuesta);
                     ReglaRespuestaAsesor.Final(respuesta);
                     ReglaFiltrosAsesor.Aplicar(respuesta, entendido, filtro, cat);
+                    ReglaPulidoAsesor.Aplicar(respuesta, porQuesAntes, filtro?.Sin);
                 }
             }
             if (duda == null)

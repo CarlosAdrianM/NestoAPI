@@ -194,3 +194,7 @@ ninguna). Una consulta.
 **Sin el script** (`Scripts/BuscadorAsesorJuego.sql`, sin lanzar): la valoración se guarda como antes y `Puntos` = null; reto, marcador y
 puntos a mano, 503 `BUSCADOR_ASESOR_JUEGO_SIN_TABLAS` (errores 208 y 207); las conversaciones solo leen las tablas del asesor y funcionan
 (sin el índice `IX_BuscadorAsesorCharlas_UsuarioCreada` del script, más lentas). Nunca un 500.
+
+## Porqués pulidos tras los recortes (18/12/26)
+
+`ReglaPulidoAsesor` va DESPUÉS de `ReglaRespuestaAsesor.Final` y `ReglaFiltrosAsesor.Aplicar` (las dos del prototipo, con paridad; no se tocan) y solo actúa en un «por qué» al que esas reglas le quitaron texto: quita el «Además,»/«También,» con que empieza si ya no hay frase delante, el final colgado «…, por lo que si su cabello está dañado.» y la frase «no se especifica si contiene X» cuando detrás va el aviso «Su ficha no confirma que no lleve X». Un porqué sin recortes sale tal cual. Casos reales: mensajes de prueba 1-5 del 17/12/26. El prototipo de Python no lo lleva: si se hace una versión 5 de la paridad, este paso queda fuera de ella a propósito.

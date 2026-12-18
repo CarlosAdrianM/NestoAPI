@@ -298,6 +298,7 @@
     <Compile Include="Infrastructure\Buscador\Asesor\ParidadBuscadorAsesorTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\LimitesClientesAsesorTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\FiltrosAsesorTests.cs" />
+    <Compile Include="Infrastructure\Buscador\Asesor\ReglaPulidoAsesorTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\JuegoAsesorTests.cs" />
     <Compile Include="Infrastructure\Club\ClubTests.cs" />
     <Compile Include="Infrastructure\Club\MiClubTests.cs" />
