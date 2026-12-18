@@ -144,12 +144,29 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         }
 
         public static string Importe(decimal importe) => importe.ToString("N2", System.Globalization.CultureInfo.GetCultureInfo("es-ES"));
+
+        /// <summary>
+        /// NestoAPI#937 (18/12/26): LA regla de si el cobro de un efecto ya liquidado se RESERVA. Solo tiene sentido con un recibo girado
+        /// que el banco puede devolver (estrategia <see cref="ESTRATEGIA_RECIBO_GIRADO"/>): hay una devolución que esperar y con la que
+        /// liquidarlo. Con cualquier otro (pagado en caja o con tarjeta, compensado…) no hay nada que esperar: el cobro nace como saldo a
+        /// favor del cliente, libre (su fila de dbo.CobrosReservados nace ya en <see cref="ESTADO_LIBERADO"/>, como rastro).
+        /// </summary>
+        public static bool SeReserva(string estrategia)
+            => string.Equals(estrategia?.Trim(), ESTRATEGIA_RECIBO_GIRADO, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>NestoAPI#937: qué va a pasar (o ha pasado) con el cobro, de usted, para quien cobra.</summary>
+        public static string TextoReserva(bool reservado, string referencia, bool yaDevuelto)
+            => !reservado
+                ? $"El {referencia} no es un recibo domiciliado que pueda venir devuelto: el cobro queda como saldo a favor del cliente, libre para descontar de otros efectos o pedidos."
+                : yaDevuelto
+                    ? $"El {referencia} ya se ha devuelto: el cobro se liquida enseguida con el impagado y sus gastos."
+                    : $"El {referencia} es un recibo domiciliado ya girado al banco que puede venir devuelto: el cobro queda reservado a ese recibo hasta que llegue su devolución, y entonces se liquidan uno con otro.";
     }
 
     /// <summary>
     /// Lo que se hace con el cobro de un efecto liquidado según cómo se liquidó. El núcleo (<see cref="ServicioCobroEfectoLiquidado"/>)
-    /// es el mismo para todas: contabiliza el pago sin liquidar y lo reserva al efecto; cada estrategia dice los gastos previstos, el
-    /// concepto y el plazo del aviso.
+    /// es el mismo para todas: contabiliza el pago sin liquidar y, solo si <see cref="ReglasEfectosLiquidados.SeReserva"/> (NestoAPI#937),
+    /// lo reserva al efecto; cada estrategia dice los gastos previstos, el concepto y el plazo del aviso.
     /// </summary>
     public interface IEstrategiaEfectoLiquidado
     {
@@ -202,6 +219,23 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
             decimal gastos = Math.Max(0, Math.Round(importe - efecto.Importe, 2, MidpointRounding.AwayFromZero));
             string referencia = ReglasEfectosLiquidados.Referencia(efecto.Documento, efecto.Efecto);
             string conGastos = gastos > 0 ? $" (+{ReglasEfectosLiquidados.Importe(gastos)} gtos)" : string.Empty;
+            if (efecto.YaDevuelto)
+            {
+                // NestoAPI#937: solo el enlace de pago (A6) llega aquí con el recibo ya devuelto: se reserva y se liquida enseguida (A3)
+                return new PlanCobroEfectoLiquidado
+                {
+                    Estrategia = Nombre,
+                    ImporteEfecto = efecto.Importe,
+                    ImporteGastos = gastos,
+                    Concepto = ReglasEfectosLiquidados.Recortar($"Pago recibo {referencia} devuelto{conGastos}"),
+                    Detalle = $"Pago del recibo {referencia} ({ReglasEfectosLiquidados.Importe(efecto.Importe)} €), girado en la remesa {efecto.Remesa}" +
+                        " y ya devuelto cuando se cobró" +
+                        (gastos > 0 ? $", con {ReglasEfectosLiquidados.Importe(gastos)} € de gastos de la devolución" : string.Empty) +
+                        ". Reservado a ese recibo: se liquida enseguida con el impagado y sus gastos.",
+                    // La de siempre (ya pasada, normalmente): si la liquidación no sale, el job de las 8:40 avisa a Administración
+                    FechaLimiteAviso = FechaLimiteAviso(efecto)
+                };
+            }
             DateTime? limite = FechaLimiteAviso(efecto);
             return new PlanCobroEfectoLiquidado
             {
@@ -220,8 +254,9 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
     }
 
     /// <summary>
-    /// Cualquier otro efecto ya liquidado (pagado, compensado o un recibo ya devuelto y pagado): no hay a qué esperar. El cobro se
-    /// reserva a su documento para que no cubra pedidos y lo resuelve Administración. Deja rastro en ELMAH para ver qué casos hay.
+    /// Cualquier otro efecto ya liquidado (pagado, compensado o un recibo ya devuelto y pagado): no hay a qué esperar. Desde NestoAPI#937
+    /// (18/12/26) el cobro NO se reserva: queda como saldo a favor del cliente (con el documento del efecto) y su fila de
+    /// dbo.CobrosReservados nace ya «Liberado», como rastro. Deja rastro en ELMAH para ver qué casos hay.
     /// </summary>
     public class EstrategiaDefectoEfectoLiquidado : IEstrategiaEfectoLiquidado
     {
@@ -241,11 +276,12 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
                 Estrategia = Nombre,
                 ImporteEfecto = efecto.Importe,
                 ImporteGastos = Math.Max(0, Math.Round(importe - efecto.Importe, 2, MidpointRounding.AwayFromZero)),
-                Concepto = ReglasEfectosLiquidados.Recortar($"Pago {referencia} ya liquidado (reservado)"),
-                Detalle = $"Pago de {referencia} ({ReglasEfectosLiquidados.Importe(efecto.Importe)} €), que ya estaba liquidado" +
+                Concepto = ReglasEfectosLiquidados.Recortar($"Pago {referencia} ya liquidado"),
+                Detalle = $"No se reserva: el efecto no es un recibo girado que pueda venir devuelto (pago duplicado o ya liquidado por otro lado). " +
+                    $"Pago de {referencia} ({ReglasEfectosLiquidados.Importe(efecto.Importe)} €), que ya estaba liquidado" +
                     $" (tipo {efecto.TipoApunte?.Trim()}, forma de pago {efecto.FormaPago?.Trim()}" +
                     $"{(efecto.Remesa.HasValue ? ", remesa " + efecto.Remesa : string.Empty)}{(efecto.YaDevuelto ? ", ya devuelto" : string.Empty)})." +
-                    " Reservado a ese documento: no cubre pedidos hasta que Administración lo resuelva.",
+                    " El cobro queda como saldo a favor del cliente, libre para descontar de otros efectos o pedidos.",
                 FechaLimiteAviso = null
             };
         }
@@ -259,6 +295,26 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
 
         public static IEstrategiaEfectoLiquidado Elegir(IEnumerable<IEstrategiaEfectoLiquidado> estrategias, EfectoLiquidadoLeido efecto)
             => (estrategias ?? Enumerable.Empty<IEstrategiaEfectoLiquidado>()).FirstOrDefault(e => e.Aplica(efecto)) ?? new EstrategiaDefectoEfectoLiquidado();
+
+        /// <summary>
+        /// La del cobro (A2 y A6). Como <see cref="Elegir"/>, salvo el recibo girado que ya se ha devuelto cuando el enlace de pago (A6,
+        /// <paramref name="admitirYaDevuelto"/>) se cobra: sigue siendo un recibo girado (se reserva y A3 lo liquida enseguida con el
+        /// impagado y sus gastos; A3 solo liquida las de «ReciboGirado»). NestoAPI#937, 18/12/26: antes caía en la de por defecto y su
+        /// reserva no se liquidaba nunca.
+        /// </summary>
+        public static IEstrategiaEfectoLiquidado ElegirParaCobrar(IEnumerable<IEstrategiaEfectoLiquidado> estrategias, EfectoLiquidadoLeido efecto, bool admitirYaDevuelto)
+        {
+            if (admitirYaDevuelto && efecto?.YaDevuelto == true && ReglasEfectosLiquidados.EsReciboGirado(efecto))
+            {
+                IEstrategiaEfectoLiquidado girado = (estrategias ?? Enumerable.Empty<IEstrategiaEfectoLiquidado>())
+                    .FirstOrDefault(e => e.Nombre == ReglasEfectosLiquidados.ESTRATEGIA_RECIBO_GIRADO);
+                if (girado != null)
+                {
+                    return girado;
+                }
+            }
+            return Elegir(estrategias, efecto);
+        }
 
         /// <summary>La fila de la lista (A1), con su estrategia, gastos previstos y fecha límite.</summary>
         public static EfectoLiquidadoDTO Fila(IEnumerable<IEstrategiaEfectoLiquidado> estrategias, EfectoLiquidadoLeido e)
