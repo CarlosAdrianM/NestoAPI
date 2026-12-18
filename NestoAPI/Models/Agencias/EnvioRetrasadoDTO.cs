@@ -43,5 +43,7 @@ namespace NestoAPI.Models.Agencias
         public string Email { get; set; }
         public string Observaciones { get; set; }
         public string Vendedor { get; set; }
+        /// <summary>Avisos de retraso al cliente (18/12/26), aditivo: el país del destino (EnviosAgencia.Pais; 34 = España).</summary>
+        public int Pais { get; set; }
     }
 }

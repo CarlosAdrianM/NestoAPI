@@ -344,3 +344,35 @@ podría ser de una uid equivocada (`NO_LO_TIENE`). Si no: `GRABADO_EN_GLS`, `GLS
 `NO_PENDIENTE`. `ReglaBorrarPendienteGls` (pura) y `ComprobacionBorradoPendienteGls` (`Infraestructure/Agencias/Gls/BorradoPendienteGls.cs`).
 Nesto lo pregunta antes de borrar un pendiente con código de una agencia sin anulación remota; con API vieja, como siempre.
 Tests: `BorradoPendienteGlsTests` (cliente falso, nunca llama a GLS) y `CrearEtiquetaPendienteTests.GetPuedeBorrarPendiente_*`.
+
+## Avisos al cliente de envíos retrasados, EN SOMBRA (propuesta del 17/12/26, Carlos 18/12/26)
+- Propuesta en Documentos, «Propuesta avisos de retraso de envíos.md» (un correo «como Amazon» a los 3 días laborables sin entregar). Carlos
+  decidió «en sombra primero»: programado, SIN mandar nada a nadie, apuntando cada día a quién se habría avisado y con qué texto.
+- La lista de partida es LA de Retrasados: la consulta salió del controlador a `ConsultaEnviosRetrasados.LeerAsync` (un único punto; GET
+  api/EnviosAgencias/Retrasados la usa igual que antes) y los perdidos se marcan con el mismo `PerdidosDeAsync`. `EnvioRetrasadoDTO.Pais` es aditivo.
+- LA REGLA (pura) `ReglaAvisoRetrasoEnvio` (`Infraestructure/Agencias/AvisosRetraso/`): 3 laborables desde la salida (sin contar el día de salida;
+  salida el lunes → el jueves) con `JobsFestivos.EsLaborable` y los festivos de Algete; +2 en Baleares y Canarias (CP 07, 35, 38; Ceuta y Melilla
+  no); se avisa hasta 2 laborables después del umbral (un festivo o un día sin job) y no más tarde (`FueraDePlazo`: al arrancar no salen de golpe
+  todos los viejos). Una sola vez por envío (la clave de la tabla). Fuera, con su motivo: reparto propio (14), perdido registrado, no tramitado
+  (entregado, incidentado, devuelto, cerrado), sin pedido, El Edén, Amazon, clientes internos (31794, 9500, 10458), país distinto de España (0 =
+  España), sin correo válido (se usa el primero del campo) y esperando a que el cliente lo recoja (PENDIENTE/DISPONIBLE PARA RECOGER, RECOGER
+  EN DELEGACIÓN, PARCELSHOP, PUNTO DE RECOGIDA). La tienda online (31517) SÍ entra, marcada `TiendaOnline` (sin decidir: la sombra da los
+  números con y sin ella).
+- A quién: el correo del envío; las respuestas, al vendedor del envío (`ResponderA` = Vendedores.Mail, null si no tiene).
+- El texto (`PlantillaAvisoRetrasoEnvio`, de usted): «Su pedido N salió de nuestro almacén el lunes 14 de diciembre con GLS y todavía no le ha
+  llegado. Sentimos el retraso.», lo último que dijo la agencia, el enlace de seguimiento (`RegistroSeguimientoAgencias.UrlDeEnvio`), «Lo estamos
+  vigilando con la agencia…» y el bloque de la app SIN pase (`BloqueAppCorreo.SinCliente(CorreoConBloqueApp.RetrasoEnvio)`, utm correo_retraso):
+  el pase escribe en dbo.PasesAccesoApp y la sombra no escribe nada más. Al mandarlo de verdad, `BloqueAppCorreo.Html(…)` con pase. No promete fecha.
+- `dbo.EnviosAgenciaAvisosRetrasoSombra` (`Scripts/EnviosAgenciaAvisosRetrasoSombra.sql`, SIN LANZAR; idempotente, SELECT e INSERT): una fila
+  por envío con el correo entero (Para, ResponderA, Asunto, Html, Enlace). Sin la tabla: el job calcula y deja «[Avisos de retraso en sombra] Falta
+  el script…» en ELMAH (una vez al día), los GET salen vacíos con TablaDisponible = false.
+- Job `agencias-avisos-retraso-sombra` L-V 11:20 (festivos de Algete fuera; tras las vueltas de la mañana del seguimiento), sin reintentos.
+  Interruptor `Agencias.AvisoRetrasoCliente` en ParametrosUsuario «(defecto)»: sin fila = Sombra; «Apagado» = nada; «Encendido» NO manda todavía,
+  funciona como Sombra y lo dice (`TextoModo`). Caché de 5 minutos.
+- `GET api/EnviosAgencias/AvisosRetraso/Sombra?desde=&hasta=` (por defecto los últimos 7 días, como mucho 92): modo, resumen por día y agencia
+  (Avisos y TiendaOnline), Total/TotalSinTiendaOnline y cada aviso con su texto. `POST …/AvisosRetraso/Sombra/Calcular?ensayo=true` (ensayo por
+  defecto): lo de hoy con los que quedan fuera y su motivo (`Fuera`) y los que aún no (`AunNo`); sin ensayo apunta como el job (nunca manda).
+  Permisos: Dirección, Informática y quien puede abonar un envío (`PermisosDevueltos.PuedeAbonarEnvio`: Almacén y Administración); 403 al resto
+  y a los clientes de la tienda.
+- Pendiente de decidir para encenderlo: si la tienda online entra, a quién responden (vendedor o Tienda Online), el aviso al vendedor en la campana
+  y si hay segundo aviso. Comparar la sombra con lo que de verdad pasó (cuántos se entregaron al día siguiente) antes de mandar nada.
