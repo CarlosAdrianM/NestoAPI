@@ -429,6 +429,93 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
         }
 
         [TestMethod]
+        public async Task Trivial_TraeLosProductosDeLaAfirmacion_SinPrecioNiControlNiAutores()
+        {
+            IRepositorioGestionAsesor repo = A.Fake<IRepositorioGestionAsesor>();
+            A.CallTo(() => repo.LeerSituacionTrivialAsync(A<string>._, A<string>._, A<DateTime>._))
+                .Returns(new SituacionTrivialAsesor { MensajesHoy = ParametrosVotacionAsesor.TRIVIAL_CADA_PREGUNTAS_POR_DEFECTO - 1 });
+            A.CallTo(() => repo.LeerCandidatasAsync(A<string>._, A<DateTime>._, A<bool>._))
+                .Returns(new List<CandidataValidacionAsesor> { new CandidataValidacionAsesor { Propuesta = 7, Fecha = new DateTime(2026, 12, 18) } });
+            A.CallTo(() => repo.LeerPropuestaAsync(7)).Returns(new PropuestaConMensajeAsesor
+            {
+                Propuesta = new PropuestaLeidaAsesor
+                {
+                    Id = 7,
+                    Texto = "Para piel grasa, mejor el gel que la crema.",
+                    Productos = "[{\"Producto\":\"10001\",\"Nombre\":\"GEL DE PRUEBA\",\"Sentido\":\"recomendar\"},"
+                        + "{\"Producto\":\"10002 \",\"Nombre\":\"CREMA DE PRUEBA\",\"Sentido\":\"evitar\"},"
+                        + "{\"Producto\":\"10001\",\"Nombre\":\"GEL DE PRUEBA\",\"Sentido\":\"recomendar\"},{\"Producto\":\"\",\"Nombre\":\"SIN REFERENCIA\"}]"
+                },
+                Mensaje = new MensajeJuegoAsesor { Pregunta = "¿Qué le doy a una piel grasa?" }
+            });
+            ServicioGestionAsesor s = Servicio(repo);
+
+            TrivialAsesorDTO t = await s.TrivialAsync("NUEVAVISION\\Prueba");
+
+            Assert.IsNotNull(t);
+            Assert.AreEqual(2, t.Productos.Count);
+            Assert.AreEqual("10001", t.Productos[0].Producto);
+            Assert.AreEqual("GEL DE PRUEBA", t.Productos[0].Nombre);
+            Assert.AreEqual("recomendar", t.Productos[0].Sentido);
+            Assert.AreEqual("10002", t.Productos[1].Producto);
+            Assert.AreEqual("evitar", t.Productos[1].Sentido);
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(t);
+            Assert.IsFalse(json.Contains("Precio") || json.Contains("EsControl") || json.Contains("Autor") || json.Contains("Votos"), json);
+            A.CallTo(() => repo.LeerProductosAsync(A<IReadOnlyCollection<string>>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void Trivial_SinProductos_ListaVacia()
+        {
+            Assert.AreEqual(0, ServicioGestionAsesor.ProductosTrivial(new PropuestaLeidaAsesor { Texto = "Algo general." }).Count);
+            Assert.AreEqual(0, ServicioGestionAsesor.ProductosTrivial(new PropuestaLeidaAsesor { Texto = "Algo.", Productos = "no es json" }).Count);
+            Assert.AreEqual(0, ServicioGestionAsesor.ProductosTrivial(null).Count);
+        }
+
+        [TestMethod]
+        public async Task Supervision_Antes_LoAnteriorDeLaCharla_SoloEnLasContinuaciones_DelMismoLote()
+        {
+            Guid charla = Guid.NewGuid();
+            IRepositorioGestionAsesor repo = A.Fake<IRepositorioGestionAsesor>();
+            PaginaPropuestasLeidaAsesor pagina = new PaginaPropuestasLeidaAsesor { Total = 2 };
+            pagina.Filas.Add(new PropuestaConMensajeAsesor
+            {
+                Propuesta = new PropuestaLeidaAsesor { Id = 1, Mensaje = 12, Estado = EstadosPropuestaAsesor.EN_VOTACION },
+                Mensaje = new MensajeJuegoAsesor { Id = 12, Charla = charla, EsContinuacion = true, Pregunta = "¿Y para el pelo?" }
+            });
+            pagina.Filas.Add(new PropuestaConMensajeAsesor
+            {
+                Propuesta = new PropuestaLeidaAsesor { Id = 2, Mensaje = 10, Estado = EstadosPropuestaAsesor.EN_VOTACION },
+                Mensaje = new MensajeJuegoAsesor { Id = 10, Charla = charla, EsContinuacion = false, Pregunta = "¿Qué champú?" }
+            });
+            pagina.Historiales[charla] = new List<MensajeHistorialAsesor>
+            {
+                new MensajeHistorialAsesor { Id = 10, Pregunta = "¿Qué champú?" },
+                new MensajeHistorialAsesor { Id = 12, EsContinuacion = true, Pregunta = "¿Y para el pelo?" },
+                new MensajeHistorialAsesor { Id = 14, EsContinuacion = true, Pregunta = "Lo de después no sale" }
+            };
+            A.CallTo(() => repo.LeerPropuestasAsync(A<FiltroPropuestasAsesor>._)).Returns(pagina);
+            IRepositorioAsesor repoAsesor = A.Fake<IRepositorioAsesor>();
+            ServicioGestionAsesor s = new ServicioGestionAsesor(repoAsesor, A.Fake<IRepositorioJuegoAsesor>(), repo, null, A.Fake<IClienteIaAsesor>(), null, registrar: _ => { });
+
+            PaginaPropuestasAsesorDTO r = await s.PropuestasAsync(new FiltroPropuestasAsesor { Desde = new DateTime(2026, 12, 1), HastaExclusive = new DateTime(2026, 12, 19) });
+
+            Assert.IsNotNull(r.Filas[0].Antes);
+            StringAssert.Contains(r.Filas[0].Antes, "¿Qué champú?");
+            Assert.IsFalse(r.Filas[0].Antes.Contains("¿Y para el pelo?"), r.Filas[0].Antes);
+            Assert.IsFalse(r.Filas[0].Antes.Contains("después"), r.Filas[0].Antes);
+            Assert.IsNull(r.Filas[1].Antes, "sin continuación, sin «Antes»");
+            A.CallTo(() => repoAsesor.LeerHistorialAsync(A<Guid>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void Sql_Propuestas_LlevaElHistorialEnElMismoLote()
+        {
+            StringAssert.Contains(RepositorioGestionAsesorSql.SQL_PROPUESTAS, RepositorioGestionAsesorSql.SQL_HISTORIAL_PROPUESTAS);
+            StringAssert.Contains(RepositorioGestionAsesorSql.SQL_HISTORIAL_PROPUESTAS, "m.EsContinuacion = 1");
+        }
+
+        [TestMethod]
         public async Task Endpoints_Puede_DiceSiEsGestor()
         {
             PuedeAsesorDTO gestor = (PuedeAsesorDTO)((System.Web.Http.Results.OkNegotiatedContentResult<PuedeAsesorDTO>)Controlador(DatosPruebaAsesor.Empleado("Dirección")).GetPuede()).Content;

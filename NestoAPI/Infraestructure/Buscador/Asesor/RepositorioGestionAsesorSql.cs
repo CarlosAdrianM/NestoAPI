@@ -69,6 +69,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public Dictionary<int, List<VotoLeidoAsesor>> Votos { get; set; } = new Dictionary<int, List<VotoLeidoAsesor>>();
         public Dictionary<string, bool> CriteriosActivos { get; set; } = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, ControlVotanteAsesor> Control { get; set; } = new Dictionary<string, ControlVotanteAsesor>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Los mensajes de las charlas de las propuestas que vienen de una continuación (para «Antes»), por charla y en orden.</summary>
+        public Dictionary<Guid, List<MensajeHistorialAsesor>> Historiales { get; set; } = new Dictionary<Guid, List<MensajeHistorialAsesor>>();
     }
 
     public class RepositorioGestionAsesorSql : IRepositorioGestionAsesor
@@ -850,7 +852,19 @@ FROM @t t JOIN dbo.BuscadorAsesorVotos v WITH (NOLOCK) ON v.Propuesta = t.Id ORD
 
 SELECT RTRIM(k.Clave), k.Activo FROM @t t JOIN dbo.BuscadorAsesorPropuestas p WITH (NOLOCK) ON p.Id = t.Id
 JOIN dbo.BuscadorAsesorCriterios k WITH (NOLOCK) ON k.Clave = p.CriterioClave;
-" + string.Format(CultureInfo.InvariantCulture, SQL_CONTROL, "AND t.Usuario IN (SELECT v.Usuario FROM @t x JOIN dbo.BuscadorAsesorVotos v WITH (NOLOCK) ON v.Propuesta = x.Id)");
+" + string.Format(CultureInfo.InvariantCulture, SQL_CONTROL, "AND t.Usuario IN (SELECT v.Usuario FROM @t x JOIN dbo.BuscadorAsesorVotos v WITH (NOLOCK) ON v.Propuesta = x.Id)") + SQL_HISTORIAL_PROPUESTAS;
+
+        /// <summary>
+        /// Lo anterior de la charla de las propuestas de la página que vienen de una continuación (para «Antes»), en el MISMO lote: los
+        /// mensajes de esas charlas; cada propuesta se queda con los anteriores al suyo (en C#).
+        /// </summary>
+        internal const string SQL_HISTORIAL_PROPUESTAS = @"
+
+SELECT h.Charla, h.Id, h.EsContinuacion, h.Pregunta, h.PreguntaClave
+FROM dbo.BuscadorAsesorMensajes h WITH (NOLOCK)
+WHERE h.Charla IN (SELECT m.Charla FROM @t t JOIN dbo.BuscadorAsesorPropuestas p WITH (NOLOCK) ON p.Id = t.Id
+                   JOIN dbo.BuscadorAsesorMensajes m WITH (NOLOCK) ON m.Id = p.Mensaje WHERE m.EsContinuacion = 1)
+ORDER BY h.Charla, h.Id;";
 
         public Task<PaginaPropuestasLeidaAsesor> LeerPropuestasAsync(FiltroPropuestasAsesor f) => Ejecutar(
             SQL_PROPUESTAS,
@@ -918,6 +932,18 @@ JOIN dbo.BuscadorAsesorCriterios k WITH (NOLOCK) ON k.Clave = p.CriterioClave;
                 while (await l.ReadAsync().ConfigureAwait(false))
                 {
                     r.Control[Cad(l, 0)] = new ControlVotanteAsesor { Contestadas = l.GetInt32(1), Aciertos = l.GetInt32(2) };
+                }
+                if (await l.NextResultAsync().ConfigureAwait(false))
+                {
+                    while (await l.ReadAsync().ConfigureAwait(false))
+                    {
+                        Guid charla = l.GetGuid(0);
+                        if (!r.Historiales.TryGetValue(charla, out List<MensajeHistorialAsesor> h))
+                        {
+                            r.Historiales[charla] = h = new List<MensajeHistorialAsesor>();
+                        }
+                        h.Add(new MensajeHistorialAsesor { Id = l.GetInt32(1), EsContinuacion = l.GetBoolean(2), Pregunta = Cad(l, 3), PreguntaClave = Cad(l, 4) });
+                    }
                 }
                 return r;
             });

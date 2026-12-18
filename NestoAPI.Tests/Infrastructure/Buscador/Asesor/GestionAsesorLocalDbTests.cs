@@ -302,6 +302,26 @@ VALUES ({mensaje}, 'NUEVAVISION\{quien}', 'Regular', {(comentario == null ? "NUL
             Assert.AreEqual("J1", fila.CriterioClave);
             Assert.AreEqual(true, fila.CriterioActivo);
             Assert.IsTrue((await s.CriteriosAsync("Juego")).Any(c => c.Clave == "J1"));
+            Assert.IsNull(fila.Antes, "sin continuación, sin «Antes»");
+
+            // «Antes» de una continuación, en el mismo lote: lo anterior de su charla y nada de lo que vino después
+            Guid charlaSeguida = Guid.NewGuid();
+            Ejecutar(baseDatos, $@"INSERT dbo.BuscadorAsesorCharlas (Id, Usuario) VALUES ('{charlaSeguida}', 'NUEVAVISION\olga');
+INSERT dbo.BuscadorAsesorMensajes (Charla, Usuario, Pregunta, EsContinuacion, Respuesta) VALUES ('{charlaSeguida}', 'NUEVAVISION\olga', N'champú para pelo graso', 0, N'{{}}');
+INSERT dbo.BuscadorAsesorMensajes (Charla, Usuario, Pregunta, EsContinuacion, Respuesta) VALUES ('{charlaSeguida}', 'NUEVAVISION\olga', N'¿y con caspa?', 1, N'{{}}');
+DECLARE @seguida int = SCOPE_IDENTITY();
+INSERT dbo.BuscadorAsesorMensajes (Charla, Usuario, Pregunta, EsContinuacion, Respuesta) VALUES ('{charlaSeguida}', 'NUEVAVISION\olga', N'lo de después', 1, N'{{}}');
+INSERT dbo.BuscadorAsesorPropuestas (Mensaje, Grupo, Tipo, Producto, Estado, Seguridad) VALUES (@seguida, 'FaltaPreguntar', 'FaltaPreguntar', NULL, 'SinRedactar', 0);");
+            int pSeguida = Convert.ToInt32(Valor("SELECT MAX(Id) FROM dbo.BuscadorAsesorPropuestas"));
+            PropuestaSupervisionAsesorDTO seguida = (await s.PropuestasAsync(new FiltroPropuestasAsesor
+            {
+                Desde = DateTime.Today.AddDays(-1),
+                HastaExclusive = DateTime.Today.AddDays(1),
+                Id = pSeguida
+            })).Filas.Single();
+            Assert.IsTrue(seguida.EsContinuacion);
+            StringAssert.Contains(seguida.Antes, "champú para pelo graso");
+            Assert.IsFalse(seguida.Antes.Contains("caspa") || seguida.Antes.Contains("después"), seguida.Antes);
 
             // El trivial: pepa tiene 1 mensaje hoy; con 2 más, el siguiente es el 3.º → toca. Lo único votable es p2 (redactada)
             Assert.IsNull(await s.TrivialAsync("NUEVAVISION\\fede"), "sin mensajes hoy: (0+1) % 3 ≠ 0");

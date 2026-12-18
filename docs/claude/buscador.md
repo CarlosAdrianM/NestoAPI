@@ -259,6 +259,11 @@ pregunta.
   los votos de esa persona se guardan pero no cuentan en la regla. Ella no lo nota.
 - La respuesta del voto desde el trivial lleva `Estado = null` siempre, para no delatar las de control.
 - La fiabilidad se ve en la supervisión (`Fiabilidad` en cada voto y `GET …/Votantes`).
+- Aditivo (decisión de Carlos, 18/12/26): `Productos: [{Producto, Nombre, Sentido}]` en el trivial, los de la redacción guardada (los
+  mismos de la carta, sin precio ni nada más, sin lectura nueva: `ServicioGestionAsesor.ProductosTrivial`), para que Nesto abra su ficha
+  en otra pestaña; y `Antes` en cada fila de `GET …/Propuestas` (antes solo iba `EsContinuacion` y Nesto lo pintaba vacío), con el
+  formato de la carta y en el MISMO lote (`SQL_HISTORIAL_PROPUESTAS` al final de `SQL_PROPUESTAS`; `TextoAntes`/`Anteriores` compartidos
+  con la carta).
 - Sin el script, 204.
 
 **Supervisión** (Dirección e Informática; 403 el resto; cerrado a clientes de la tienda):

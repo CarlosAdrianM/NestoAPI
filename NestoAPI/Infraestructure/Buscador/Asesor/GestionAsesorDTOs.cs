@@ -99,6 +99,20 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public bool Obligatorio { get; set; }
         public string Texto { get; set; } = TEXTO;
         public int PuntosPosibles { get; set; } = ReglaPuntosAsesor.PUNTOS_VALIDAR;
+        /// <summary>
+        /// Los productos que nombra la afirmación (los mismos de la carta, sin precio ni nada más), para abrir su ficha. Aditivo
+        /// (18/12/26); vacío si no nombra ninguno.
+        /// </summary>
+        public List<ProductoTrivialAsesorDTO> Productos { get; set; } = new List<ProductoTrivialAsesorDTO>();
+    }
+
+    /// <summary>Un producto del trivial: solo la referencia, el nombre y si se recomienda o se evita.</summary>
+    public class ProductoTrivialAsesorDTO
+    {
+        public string Producto { get; set; }
+        public string Nombre { get; set; }
+        /// <summary>«recomendar» o «evitar».</summary>
+        public string Sentido { get; set; }
     }
 
     public class PeticionVotoAsesorDTO
@@ -187,6 +201,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public string PreguntadoPor { get; set; }
         public string Pregunta { get; set; }
         public bool EsContinuacion { get; set; }
+        /// <summary>Lo anterior de la charla, como en la carta (null si no es una continuación). Aditivo, del mismo lote que la página.</summary>
+        public string Antes { get; set; }
         public string RespuestaResumen { get; set; }
         public CriterioPropuestoAsesorDTO Criterio { get; set; }
         public List<AportacionSupervisionAsesorDTO> Aportaciones { get; set; } = new List<AportacionSupervisionAsesorDTO>();

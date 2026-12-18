@@ -116,15 +116,27 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             {
                 return new List<MensajeHistorialAsesor>();
             }
-            List<MensajeHistorialAsesor> h = await repositorio.LeerHistorialAsync(m.Charla).ConfigureAwait(false) ?? new List<MensajeHistorialAsesor>();
-            return h.Where(x => x.Id < m.Id).OrderBy(x => x.Id).ToList();
+            return Anteriores(m, await repositorio.LeerHistorialAsync(m.Charla).ConfigureAwait(false));
         }
 
-        private async Task<string> Antes(MensajeJuegoAsesor m)
+        /// <summary>De los mensajes de la charla, los anteriores a <paramref name="m"/> (vacío si no es una continuación).</summary>
+        internal static List<MensajeHistorialAsesor> Anteriores(MensajeJuegoAsesor m, IEnumerable<MensajeHistorialAsesor> charla)
         {
-            List<string> h = ServicioAsesorBuscador.Historial(await HistorialAntes(m).ConfigureAwait(false));
+            if (m == null || !m.EsContinuacion || charla == null)
+            {
+                return new List<MensajeHistorialAsesor>();
+            }
+            return charla.Where(x => x.Id < m.Id).OrderBy(x => x.Id).ToList();
+        }
+
+        /// <summary>«Antes» (carta y supervisión): lo anterior de la charla como «Persona: … / Asesora: …»; null si no hay.</summary>
+        internal static string TextoAntes(List<MensajeHistorialAsesor> anteriores)
+        {
+            List<string> h = ServicioAsesorBuscador.Historial(anteriores ?? new List<MensajeHistorialAsesor>());
             return h.Count == 0 ? null : string.Join("\n", h);
         }
+
+        private async Task<string> Antes(MensajeJuegoAsesor m) => TextoAntes(await HistorialAntes(m).ConfigureAwait(false));
 
         /// <summary>
         /// Redacta una propuesta con el modelo (texto CRITERIO). Desde el job (<paramref name="desdeJob"/>) nunca lanza: sin el texto o con el
@@ -513,13 +525,28 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 {
                     Id = elegida.Propuesta,
                     Afirmacion = ReglaTrivialAsesor.Afirmacion(pm.Mensaje.Pregunta, pm.Propuesta.Texto),
-                    Obligatorio = obligatorio
+                    Obligatorio = obligatorio,
+                    Productos = ProductosTrivial(pm.Propuesta)
                 };
             }
             catch (AsesorGestionSinTablasException)
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Los productos que nombra la afirmación del trivial: los mismos de la carta (de la redacción guardada, sin otra lectura), solo
+        /// referencia, nombre y sentido; sin los que no tienen referencia ni repetidos.
+        /// </summary>
+        internal static List<ProductoTrivialAsesorDTO> ProductosTrivial(PropuestaLeidaAsesor p)
+        {
+            return (p?.Criterio()?.Productos ?? new List<ProductoCriterioAsesorDTO>())
+                .Where(x => x != null && !string.IsNullOrWhiteSpace(x.Producto))
+                .GroupBy(x => x.Producto.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .Select(x => new ProductoTrivialAsesorDTO { Producto = x.Producto.Trim(), Nombre = x.Nombre?.Trim(), Sentido = x.Sentido })
+                .ToList();
         }
 
         public async Task SaltarAsync(int id, string usuario)
@@ -564,6 +591,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     PreguntadoPor = ReglaPuntosAsesor.UsuarioLibro(x.Mensaje.Usuario),
                     Pregunta = x.Mensaje.Pregunta,
                     EsContinuacion = x.Mensaje.EsContinuacion,
+                    Antes = x.Mensaje.EsContinuacion && leida.Historiales != null && leida.Historiales.TryGetValue(x.Mensaje.Charla, out List<MensajeHistorialAsesor> hc)
+                        ? TextoAntes(Anteriores(x.Mensaje, hc))
+                        : null,
                     RespuestaResumen = Resumen(x.Mensaje.Respuesta),
                     Criterio = pr.Criterio(),
                     Aportaciones = x.Aportaciones.Select(a => new AportacionSupervisionAsesorDTO
