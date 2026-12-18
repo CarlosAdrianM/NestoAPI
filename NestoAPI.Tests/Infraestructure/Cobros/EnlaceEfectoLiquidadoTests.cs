@@ -61,7 +61,7 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
             {
                 llamadas.Add((p, caja, usuario, admitir));
                 return Task.FromResult(nucleo != null ? nucleo(p)
-                    : new ResultadoCobroEfectoLiquidadoDTO { Documento = "NV2619417", Efecto = "1", ReservaId = 5, Ensayo = p.Ensayo });
+                    : new ResultadoCobroEfectoLiquidadoDTO { Documento = "NV2619417", Efecto = "1", ReservaId = 5, Ensayo = p.Ensayo, Reservado = true });
             };
             servicio.EncolarLiquidacionReservas = () => encolados++;
             servicio.RegistrarEfectoLiquidadoEnlace = elmah.Add;
@@ -111,7 +111,7 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
         [TestMethod]
         public async Task Cobro_ReciboYaDevuelto_SeReservaYSeEncolaLiquidarloConElImpagado()
         {
-            ServicioPagos servicio = Servicio(nucleo: p => new ResultadoCobroEfectoLiquidadoDTO { Documento = "NV2619417", Efecto = "1", YaDevuelto = true });
+            ServicioPagos servicio = Servicio(nucleo: p => new ResultadoCobroEfectoLiquidadoDTO { Documento = "NV2619417", Efecto = "1", YaDevuelto = true, Reservado = true });
 
             ResultadoContabilizacionCobro r = await servicio.AplicarCobroSegunDestino(Pago(), null);
 
@@ -119,6 +119,25 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
             Assert.IsTrue(r.EfectoYaDevuelto);
             Assert.AreEqual(1, encolados);
             StringAssert.Contains(ReglaTextoContabilizacionCobro.Texto(r, false, false), "ya se había devuelto: se liquida con el impagado y sus gastos");
+        }
+
+        /// <summary>NestoAPI#937: el enlace de un efecto que no es un recibo girado (factura ya pagada): saldo a favor libre, sin reserva viva.</summary>
+        [TestMethod]
+        public async Task Cobro_EfectoQueNoEsReciboGirado_SaldoAFavorLibre_SinEncolarNiACuenta()
+        {
+            ServicioPagos servicio = Servicio(nucleo: p => new ResultadoCobroEfectoLiquidadoDTO
+            {
+                Documento = "NV2619500", Efecto = "1", Estrategia = "Defecto", ReservaId = 6, Reservado = false, YaDevuelto = true
+            });
+
+            ResultadoContabilizacionCobro r = await servicio.AplicarCobroSegunDestino(Pago(), null);
+
+            Assert.AreEqual(DondeContabilizadoCobro.SaldoAFavorEfectoLiquidado, r.Donde);
+            Assert.AreEqual("NV2619500/1", r.EfectoReservado);
+            Assert.AreEqual(0, encolados, "sin reserva no hay nada que liquidar con un impagado");
+            A.CallTo(() => contabilidad.CrearLineasYContabilizarDiario(A<List<PreContabilidad>>._)).MustNotHaveHappened();
+            Assert.AreEqual("En el extracto del cliente, como saldo a favor libre (pagaba el NV2619500/1, que ya estaba liquidado y no es un recibo que pueda venir devuelto: no se reserva)",
+                ReglaTextoContabilizacionCobro.Texto(r, false, false));
         }
 
         [TestMethod]

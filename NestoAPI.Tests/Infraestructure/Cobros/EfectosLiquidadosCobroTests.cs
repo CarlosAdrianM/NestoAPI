@@ -28,6 +28,9 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
         public Task<List<CobroReservadoDTO>> LeerRecientes(string cliente, DateTime desde)
             => Task.FromResult(Reservas.Where(r => r.Cliente == cliente && r.Fecha >= desde).ToList());
 
+        public Task<List<CobroReservadoDTO>> LeerDelEfecto(string empresa, int numOrdenEfecto)
+            => Task.FromResult(Reservas.Where(r => r.Empresa == empresa && r.NumOrdenEfecto == numOrdenEfecto).ToList());
+
         public Task<RegistroCobroReservado> Registrar(List<PreContabilidad> lineas, CobroReservadoDTO reserva, string usuario)
         {
             if (GrabadaAntesPorOtra != null)
@@ -137,7 +140,7 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
         public void Conceptos_DeCadaEstrategia()
         {
             Assert.AreEqual("Pago recibo NV2619417/1 pdte devol.", Estrategias().First().Planear(Recibo(importe: 121M), 121M).Concepto);
-            Assert.AreEqual("Pago NV2619500/1 ya liquidado (reservado)", new EstrategiaDefectoEfectoLiquidado().Planear(Pagado(), 121M).Concepto);
+            Assert.AreEqual("Pago NV2619500/1 ya liquidado", new EstrategiaDefectoEfectoLiquidado().Planear(Pagado(), 121M).Concepto);
         }
 
         // ---------- A2: el servicio ----------
@@ -246,6 +249,12 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
             Assert.IsTrue(r.YaDevuelto);
             Assert.IsNotNull(r.ReservaId);
             Assert.AreEqual(1, m.Repo.Contabilizados.Count);
+            // NestoAPI#937: sigue siendo un recibo girado (A3 solo liquida esas): antes caía en la de por defecto y no se liquidaba nunca
+            Assert.AreEqual("ReciboGirado", r.Estrategia);
+            Assert.IsTrue(r.Reservado);
+            Assert.AreEqual("Reservado", m.Repo.Reservas[0].Estado);
+            StringAssert.Contains(r.Concepto, "devuelto");
+            StringAssert.Contains(r.Mensaje, "se liquida enseguida con el impagado");
         }
 
         [TestMethod]
@@ -350,12 +359,15 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
         }
 
         [TestMethod]
-        public async Task Cobrar_EstrategiaPorDefecto_ReservaYDejaRastroEnElmah()
+        public async Task Cobrar_EstrategiaPorDefecto_NoReservaPeroDejaFilaLiberadaYRastroEnElmah()
         {
             var m = new Montaje(Pagado(200));
             ResultadoCobroEfectoLiquidadoDTO r = await m.Servicio.Cobrar(Peticion(importe: 121M, efecto: 200), ADMINISTRACION);
             Assert.AreEqual("Defecto", r.Estrategia);
+            Assert.IsFalse(r.Reservado);
             Assert.AreEqual(1, m.Repo.Reservas.Count);
+            Assert.AreEqual("Liberado", m.Repo.Reservas[0].Estado);
+            Assert.AreEqual(HOY, m.Repo.Reservas[0].FechaResolucion);
             Assert.IsNull(m.Repo.Reservas[0].FechaLimiteAviso);
             Assert.AreEqual(1, m.Elmah.Count);
             string texto = m.Elmah[0].Message;
@@ -396,6 +408,134 @@ namespace NestoAPI.Tests.Infraestructure.Cobros
         {
             StringAssert.Contains(RepositorioEfectosLiquidadosSql.SQL_APUNTE_COBRO, "e.TipoApunte = '3'");
             StringAssert.Contains(RepositorioEfectosLiquidadosSql.SQL_INSERTAR_RESERVA, "OUTPUT INSERTED.Id");
+        }
+
+        // ---------- NestoAPI#937 (18/12/26): solo se reserva el recibo girado ----------
+
+        [TestMethod]
+        public void SeReserva_SoloElReciboGirado()
+        {
+            Assert.IsTrue(ReglasEfectosLiquidados.SeReserva("ReciboGirado"));
+            Assert.IsFalse(ReglasEfectosLiquidados.SeReserva("Defecto"));
+            Assert.IsFalse(ReglasEfectosLiquidados.SeReserva(null));
+        }
+
+        [TestMethod]
+        public async Task Cobrar_ReciboGirado_SeReservaYLoDice()
+        {
+            var m = new Montaje(Recibo());
+            ResultadoCobroEfectoLiquidadoDTO ensayo = await m.Servicio.Cobrar(Peticion(ensayo: true), TIENDA);
+            Assert.IsTrue(ensayo.Reservado);
+            StringAssert.Contains(ensayo.TextoReserva, "queda reservado a ese recibo hasta que llegue su devolución");
+            StringAssert.Contains(ensayo.Mensaje, ensayo.TextoReserva);
+
+            ResultadoCobroEfectoLiquidadoDTO real = await m.Servicio.Cobrar(Peticion(), TIENDA);
+            Assert.IsTrue(real.Reservado);
+            Assert.AreEqual("Reservado", m.Repo.Reservas[0].Estado);
+            Assert.IsNull(m.Repo.Reservas[0].FechaResolucion);
+        }
+
+        /// <summary>
+        /// El caso del 18/12/26: una factura con forma de pago TAR (no domiciliada) se pagó el mismo día en efectivo (contabilizado) y
+        /// otra vez con el datáfono, que se metió como «pago de un efecto ya liquidado». Antes nacía una reserva «Defecto» viva para
+        /// siempre (ni picking ni remesa veían ese dinero); ahora es saldo a favor libre, con el mismo asiento.
+        /// </summary>
+        [TestMethod]
+        public async Task Cobrar_FacturaTarYaPagadaEnEfectivo_CobroConTarjeta_SaldoLibreSinReservaViva_MismoAsiento()
+        {
+            EfectoLiquidadoLeido factura = Pagado(300);
+            factura.FormaPago = "TAR";
+            factura.Documento = "NV2620001";
+            var m = new Montaje(factura);
+
+            ResultadoCobroEfectoLiquidadoDTO ensayo = await m.Servicio.Cobrar(Peticion(importe: 121M, efecto: 300, forma: "TAR", ensayo: true), TIENDA);
+            Assert.IsFalse(ensayo.Reservado);
+            Assert.AreEqual("El NV2620001/1 no es un recibo domiciliado que pueda venir devuelto: el cobro queda como saldo a favor del cliente, " +
+                "libre para descontar de otros efectos o pedidos.", ensayo.TextoReserva);
+            StringAssert.StartsWith(ensayo.Mensaje, "Ensayo: se cobrarían 121,00 € del NV2620001/1. El NV2620001/1 no es un recibo domiciliado");
+            Assert.AreEqual(0, m.Repo.Reservas.Count);
+
+            ResultadoCobroEfectoLiquidadoDTO r = await m.Servicio.Cobrar(Peticion(importe: 121M, efecto: 300, forma: "TAR"), TIENDA);
+
+            Assert.IsFalse(r.Reservado);
+            Assert.AreEqual(1, m.Repo.Contabilizados.Count);
+            List<PreContabilidad> lineas = m.Repo.Contabilizados[0];
+            Assert.AreEqual(2, lineas.Count);
+            Assert.AreEqual(121M, lineas[0].Haber);
+            Assert.AreEqual("NV2620001", lineas[0].Nº_Documento);
+            Assert.AreEqual("1", lineas[0].Efecto);
+            Assert.IsNull(lineas[0].Liquidado, "el pago queda pendiente (−121) en el extracto: saldo a favor");
+            Assert.AreEqual("57200020", lineas[1].Nº_Cuenta);
+            Assert.AreEqual(121M, lineas[1].Debe);
+            Assert.AreEqual("Pago NV2620001/1 ya liquidado a Reina", lineas[0].Concepto);
+            Assert.IsFalse(lineas[0].Concepto.Contains("reservado"));
+            CobroReservadoDTO fila = m.Repo.Reservas.Single();
+            Assert.IsFalse(ReglasEfectosLiquidados.EsViva(fila.Estado), "sin reserva viva");
+            Assert.AreEqual("Liberado", fila.Estado);
+            StringAssert.StartsWith(fila.Detalle, "No se reserva: el efecto no es un recibo girado");
+            StringAssert.Contains(r.Mensaje, $"(asiento {r.Asiento})");
+            StringAssert.Contains(r.Mensaje, "saldo a favor del cliente");
+        }
+
+        [TestMethod]
+        public async Task Cobrar_DefectoDosVeces_ElSegundo409RepetidoConfirmable_YConfirmadoPasa()
+        {
+            var m = new Montaje(Pagado(200));
+            _ = await m.Servicio.Cobrar(Peticion(importe: 121M, efecto: 200), TIENDA);
+            // Fuera de la media hora (no es el COBRO_REPETIDO por tiempo): lo que lo frena es que el efecto ya se pagó por aquí
+            m.Repo.Reservas[0].Fecha = HOY.AddHours(-3);
+            NestoBusinessException ex = await Falla(() => m.Servicio.Cobrar(Peticion(importe: 121M, efecto: 200, ensayo: true), TIENDA), "COBRO_REPETIDO", true);
+            StringAssert.Contains(ex.Message, "El NV2619500/1 ya se pagó como efecto liquidado el 11/12/2026 a las 07:00 (121,00 €, asiento 7001)");
+
+            CobroEfectoLiquidadoDTO p = Peticion(importe: 121M, efecto: 200);
+            p.Confirmar = true;
+            _ = await m.Servicio.Cobrar(p, TIENDA);
+            Assert.AreEqual(2, m.Repo.Reservas.Count);
+        }
+
+        [TestMethod]
+        public async Task Cobrar_ReciboGiradoConUnaReservaYaLiberada_TambienPregunta()
+        {
+            var m = new Montaje(Recibo());
+            m.Repo.Reservas.Add(new CobroReservadoDTO { Id = 1, Empresa = "1", Cliente = "39346", NumOrdenEfecto = 100, Estado = "Liberado",
+                Estrategia = "ReciboGirado", ImporteCobro = 124M, Asiento = 555, Fecha = HOY.AddDays(-2), Clave = Guid.NewGuid() });
+            _ = await Falla(() => m.Servicio.Cobrar(Peticion(ensayo: true), TIENDA), "COBRO_REPETIDO", true);
+        }
+
+        [TestMethod]
+        public async Task Cobrar_MismaClaveDeUnCobroNoReservado_DevuelveLoDeAntesYDiceQueNoSeReservo()
+        {
+            var m = new Montaje(Pagado(200));
+            Guid clave = Guid.NewGuid();
+            _ = await m.Servicio.Cobrar(Peticion(importe: 121M, efecto: 200, clave: clave), TIENDA);
+            ResultadoCobroEfectoLiquidadoDTO segundo = await m.Servicio.Cobrar(Peticion(importe: 121M, efecto: 200, clave: clave), TIENDA);
+            Assert.IsTrue(segundo.YaEstaba);
+            Assert.IsFalse(segundo.Reservado);
+            Assert.AreEqual(1, m.Repo.Contabilizados.Count);
+        }
+
+        [TestMethod]
+        public void Sql_InsertarReserva_LlevaLaFechaDeResolucion_YLaLecturaDelEfecto()
+        {
+            StringAssert.Contains(RepositorioEfectosLiquidadosSql.SQL_INSERTAR_RESERVA, "@FechaResolucion");
+            StringAssert.Contains(RepositorioEfectosLiquidadosSql.SQL_DEL_EFECTO, "WHERE Empresa = @empresa AND NumOrdenEfecto = @efecto");
+            Assert.IsTrue(RepositorioEfectosLiquidadosSql.ParametrosReserva(new CobroReservadoDTO { Estado = "Liberado", FechaResolucion = HOY }, "u")
+                .Any(x => x.ParameterName == "@FechaResolucion" && (DateTime)x.Value == HOY));
+        }
+
+        [TestMethod]
+        public void Sql_SinFechaDeResolucion_Nulo()
+        {
+            Assert.AreEqual(DBNull.Value, RepositorioEfectosLiquidadosSql.ParametrosReserva(new CobroReservadoDTO(), "u")
+                .Single(x => x.ParameterName == "@FechaResolucion").Value);
+        }
+
+        [TestMethod]
+        public void ElegirParaCobrar_ReciboDevuelto_SoloElEnlaceLoTrataComoGirado()
+        {
+            Assert.AreEqual("ReciboGirado", SelectorEstrategiaEfectoLiquidado.ElegirParaCobrar(Estrategias(), Recibo(devuelto: true), true).Nombre);
+            Assert.AreEqual("Defecto", SelectorEstrategiaEfectoLiquidado.ElegirParaCobrar(Estrategias(), Recibo(devuelto: true), false).Nombre);
+            Assert.AreEqual("Defecto", SelectorEstrategiaEfectoLiquidado.ElegirParaCobrar(Estrategias(), Pagado(), true).Nombre);
         }
     }
 }

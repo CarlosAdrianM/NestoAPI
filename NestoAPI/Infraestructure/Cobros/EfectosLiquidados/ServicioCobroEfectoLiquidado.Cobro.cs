@@ -83,6 +83,14 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         /// (Hangfire). En el POST de Cajas siempre false (allí es un 409 EFECTO_YA_DEVUELTO).
         /// </summary>
         public bool YaDevuelto { get; set; }
+        /// <summary>
+        /// NestoAPI#937 (aditivo): true si el cobro queda reservado a su recibo (recibo girado que puede venir devuelto); false si queda
+        /// como saldo a favor del cliente, libre (cualquier otro efecto ya liquidado). Con false, <see cref="ReservaId"/> es la fila de
+        /// rastro de dbo.CobrosReservados, que nace ya «Liberado».
+        /// </summary>
+        public bool Reservado { get; set; }
+        /// <summary>NestoAPI#937 (aditivo): qué pasa con el cobro (reservado o saldo libre), de usted. También va dentro de <see cref="Mensaje"/>.</summary>
+        public string TextoReserva { get; set; }
         /// <summary>De usted, para enseñarlo tal cual.</summary>
         public string Mensaje { get; set; }
     }
@@ -222,20 +230,24 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
 
             string empresa = string.IsNullOrWhiteSpace(peticion.Empresa) ? null : peticion.Empresa.Trim();
             EfectoLiquidadoLeido efecto = await LeerEfectoDeLaPeticion(peticion, empresa, admitirYaDevuelto).ConfigureAwait(false);
-            IEstrategiaEfectoLiquidado estrategia = SelectorEstrategiaEfectoLiquidado.Elegir(estrategias, efecto);
+            IEstrategiaEfectoLiquidado estrategia = SelectorEstrategiaEfectoLiquidado.ElegirParaCobrar(estrategias, efecto, admitirYaDevuelto);
             decimal importe = Math.Round(peticion.Importe, 2, MidpointRounding.AwayFromZero);
             ComprobarImporte(efecto, importe, estrategia.GastosPrevistos(efecto), peticion.ConfirmarImporte ?? peticion.Confirmar);
             DateTime momento = ahora();
             if (!peticion.Confirmar)
             {
                 await ComprobarRepetido(efecto.Cliente, importe, peticion.Clave, momento).ConfigureAwait(false);
+                await ComprobarYaCobradoAntes(efecto, peticion.Clave).ConfigureAwait(false);
             }
 
             CajaCobroSenal caja = leerCaja();
             PlanCobroEfectoLiquidado plan = estrategia.Planear(efecto, importe);
+            bool reservado = ReglasEfectosLiquidados.SeReserva(plan.Estrategia);
             DateTime fecha = (peticion.FechaCobro ?? momento).Date;
             List<PreContabilidad> lineas = ConstructorApuntesEfectoLiquidado.Construir(efecto, plan, importe, fecha, caja, formaPago,
                 peticion.ConceptoAdicional, usuario, momento);
+            string referencia = ReglasEfectosLiquidados.Referencia(efecto.Documento, efecto.Efecto);
+            string textoReserva = ReglasEfectosLiquidados.TextoReserva(reservado, referencia, efecto.YaDevuelto);
             var resultado = new ResultadoCobroEfectoLiquidadoDTO
             {
                 Ensayo = peticion.Ensayo,
@@ -247,12 +259,13 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
                 ImporteGastos = plan.ImporteGastos,
                 Lineas = lineas.Select(ConstructorApuntesEfectoLiquidado.Dto).ToList(),
                 FechaLimiteAviso = plan.FechaLimiteAviso,
-                YaDevuelto = efecto.YaDevuelto
+                YaDevuelto = efecto.YaDevuelto,
+                Reservado = reservado,
+                TextoReserva = textoReserva
             };
-            string referencia = ReglasEfectosLiquidados.Referencia(efecto.Documento, efecto.Efecto);
             if (peticion.Ensayo)
             {
-                resultado.Mensaje = $"Ensayo: se cobrarían {ReglasEfectosLiquidados.Importe(importe)} € del {referencia} y se reservarían a ese efecto. No se ha grabado nada.";
+                resultado.Mensaje = $"Ensayo: se cobrarían {ReglasEfectosLiquidados.Importe(importe)} € del {referencia}. {textoReserva} No se ha grabado nada.";
                 return resultado;
             }
 
@@ -272,7 +285,9 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
                 FechaCobro = fecha,
                 FechaGiro = efecto.FechaGiro,
                 FechaLimiteAviso = plan.FechaLimiteAviso,
-                Estado = ReglasEfectosLiquidados.ESTADO_RESERVADO,
+                // NestoAPI#937: sin nada que esperar, la fila nace ya liberada (el rastro de por qué está en Detalle)
+                Estado = reservado ? ReglasEfectosLiquidados.ESTADO_RESERVADO : ReglasEfectosLiquidados.ESTADO_LIBERADO,
+                FechaResolucion = reservado ? (DateTime?)null : momento,
                 Detalle = plan.Detalle,
                 Clave = peticion.Clave
             };
@@ -297,7 +312,7 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
             resultado.Asiento = registro.Asiento;
             resultado.NumOrdenCobro = registro.NumOrdenCobro;
             resultado.ReservaId = registro.ReservaId;
-            resultado.Mensaje = $"Cobrados {ReglasEfectosLiquidados.Importe(importe)} € del {referencia} (asiento {registro.Asiento}) y reservados a ese efecto.";
+            resultado.Mensaje = $"Cobrados {ReglasEfectosLiquidados.Importe(importe)} € del {referencia} (asiento {registro.Asiento}). {textoReserva}";
             if (plan.Estrategia == ReglasEfectosLiquidados.ESTRATEGIA_DEFECTO)
             {
                 RegistrarSinEstrategia(efecto, importe, formaPago, usuario);
@@ -383,6 +398,28 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
             }
         }
 
+        /// <summary>
+        /// NestoAPI#937: un cobro que no se reserva no deja reserva viva, así que COBRO_YA_RESERVADO ya no frena el segundo cobro del
+        /// mismo efecto. Si el efecto ya se pagó por aquí (cualquier fila suya en dbo.CobrosReservados, en cualquier estado y con otra
+        /// clave), 409 COBRO_REPETIDO confirmable: puede ser un segundo pago de verdad, pero casi siempre es el mismo metido dos veces.
+        /// </summary>
+        private async Task ComprobarYaCobradoAntes(EfectoLiquidadoLeido efecto, Guid clave)
+        {
+            CobroReservadoDTO otro = (await repositorio.LeerDelEfecto(efecto.Empresa?.Trim(), efecto.Id).ConfigureAwait(false) ?? new List<CobroReservadoDTO>())
+                .Where(r => r.Clave != clave)
+                .OrderByDescending(r => r.Fecha)
+                .FirstOrDefault();
+            if (otro != null)
+            {
+                throw Conflicto(CodigosCobroEfectoLiquidado.COBRO_REPETIDO, MensajeYaCobradoAntes(efecto, otro), true);
+            }
+        }
+
+        internal static string MensajeYaCobradoAntes(EfectoLiquidadoLeido efecto, CobroReservadoDTO otro)
+            => $"El {ReglasEfectosLiquidados.Referencia(efecto.Documento, efecto.Efecto)} ya se pagó como efecto liquidado el " +
+                $"{otro.Fecha:dd/MM/yyyy} a las {otro.Fecha:HH:mm} ({ReglasEfectosLiquidados.Importe(otro.ImporteCobro)} €" +
+                (otro.Asiento > 0 ? $", asiento {otro.Asiento}" : string.Empty) + "). Si es otro cobro distinto, confírmelo.";
+
         internal static NestoBusinessException Conflicto(string codigo, string mensaje, bool puedeConfirmar)
             => new NestoBusinessException(mensaje, new ErrorContext { ErrorCode = codigo }.WithData("puedeConfirmar", puedeConfirmar))
             { StatusCode = HttpStatusCode.Conflict };
@@ -409,6 +446,8 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
             NumOrdenCobro = r.NumOrdenCobro,
             ReservaId = r.Id,
             FechaLimiteAviso = r.FechaLimiteAviso,
+            Reservado = ReglasEfectosLiquidados.SeReserva(r.Estrategia),
+            TextoReserva = ReglasEfectosLiquidados.TextoReserva(ReglasEfectosLiquidados.SeReserva(r.Estrategia), ReglasEfectosLiquidados.Referencia(r.Documento, r.Efecto), false),
             Mensaje = $"Este cobro ya estaba hecho (asiento {r.Asiento}): no se ha vuelto a contabilizar."
         };
 

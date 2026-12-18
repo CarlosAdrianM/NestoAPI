@@ -1462,6 +1462,15 @@ namespace NestoAPI.Infraestructure.Pagos
                     $"efecto ya liquidado {numOrden.Value} y no se ha podido reservar: {ex.Message} Se ha contabilizado como siempre (a cuenta).", ex));
                 return null;
             }
+            if (!cobro.Reservado)
+            {
+                // NestoAPI#937: el efecto no es un recibo girado que pueda venir devuelto: el cobro queda como saldo a favor, libre
+                return new ResultadoContabilizacionCobro
+                {
+                    Donde = DondeContabilizadoCobro.SaldoAFavorEfectoLiquidado,
+                    EfectoReservado = ReglasEfectosLiquidados.Referencia(cobro.Documento, cobro.Efecto)
+                };
+            }
             if (cobro.YaDevuelto)
             {
                 try

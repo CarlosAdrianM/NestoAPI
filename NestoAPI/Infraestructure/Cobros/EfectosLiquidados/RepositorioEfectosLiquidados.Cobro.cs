@@ -68,6 +68,9 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         /// <summary>Las reservas del cliente grabadas desde esa hora (para el cobro repetido).</summary>
         Task<List<CobroReservadoDTO>> LeerRecientes(string cliente, DateTime desde);
 
+        /// <summary>NestoAPI#937: todas las filas (cualquier estado) de ese efecto, para no cobrarlo dos veces sin querer.</summary>
+        Task<List<CobroReservadoDTO>> LeerDelEfecto(string empresa, int numOrdenEfecto);
+
         /// <summary>
         /// En UNA unidad de trabajo (<see cref="UnidadDeTrabajo.TodoONadaAsync"/>), bajo un bloqueo por efecto: la clave no puede estar
         /// ya (<see cref="ClaveIdempotenciaRepetidaException"/>) ni haber otra reserva viva del efecto (<see cref="ReservaYaVivaException"/>);
@@ -93,10 +96,13 @@ FROM dbo.CobrosReservados";
 
         internal const string SQL_INSERTAR_RESERVA = @"
 INSERT INTO dbo.CobrosReservados (Empresa, Cliente, Contacto, NumOrdenCobro, Asiento, NumOrdenEfecto, Documento, Efecto, Remesa, Estrategia,
-    ImporteCobro, ImporteEfecto, ImporteGastos, FechaCobro, FechaGiro, FechaLimiteAviso, Estado, Detalle, Usuario, Clave)
+    ImporteCobro, ImporteEfecto, ImporteGastos, FechaCobro, FechaGiro, FechaLimiteAviso, Estado, FechaResolucion, Detalle, Usuario, Clave)
 OUTPUT INSERTED.Id
 VALUES (@Empresa, @Cliente, @Contacto, @NumOrdenCobro, @Asiento, @NumOrdenEfecto, @Documento, @Efecto, @Remesa, @Estrategia,
-    @ImporteCobro, @ImporteEfecto, @ImporteGastos, @FechaCobro, @FechaGiro, @FechaLimiteAviso, @Estado, @Detalle, @Usuario, @Clave)";
+    @ImporteCobro, @ImporteEfecto, @ImporteGastos, @FechaCobro, @FechaGiro, @FechaLimiteAviso, @Estado, @FechaResolucion, @Detalle, @Usuario, @Clave)";
+
+        /// <summary>NestoAPI#937: las filas de un efecto, en cualquier estado (la tabla es pequeña: una fila por cobro de Cajas o enlace).</summary>
+        internal const string SQL_DEL_EFECTO = SQL_COLUMNAS_RESERVA + " WHERE Empresa = @empresa AND NumOrdenEfecto = @efecto";
 
         /// <summary>El apunte de pago que acaba de crear prdContabilizar en ese asiento (el último si hubiera varios).</summary>
         internal const string SQL_APUNTE_COBRO = @"
@@ -126,6 +132,11 @@ ORDER BY e.[Nº Orden] DESC";
         public Task<List<CobroReservadoDTO>> LeerRecientes(string cliente, DateTime desde)
             => db.Database.SqlQuery<CobroReservadoDTO>(SQL_COLUMNAS_RESERVA + " WHERE Cliente = @cliente AND Fecha >= @desde",
                     new SqlParameter("@cliente", cliente?.Trim() ?? string.Empty), new SqlParameter("@desde", desde))
+                .ToListAsync();
+
+        public Task<List<CobroReservadoDTO>> LeerDelEfecto(string empresa, int numOrdenEfecto)
+            => db.Database.SqlQuery<CobroReservadoDTO>(SQL_DEL_EFECTO,
+                    new SqlParameter("@empresa", empresa?.Trim() ?? string.Empty), new SqlParameter("@efecto", numOrdenEfecto))
                 .ToListAsync();
 
         public async Task<RegistroCobroReservado> Registrar(List<PreContabilidad> lineas, CobroReservadoDTO reserva, string usuario)
@@ -220,6 +231,7 @@ ORDER BY e.[Nº Orden] DESC";
                 new SqlParameter("@FechaGiro", SqlDbType.Date) { Value = Nulo(r.FechaGiro?.Date) },
                 new SqlParameter("@FechaLimiteAviso", SqlDbType.Date) { Value = Nulo(r.FechaLimiteAviso?.Date) },
                 new SqlParameter("@Estado", r.Estado ?? ReglasEfectosLiquidados.ESTADO_RESERVADO),
+                new SqlParameter("@FechaResolucion", SqlDbType.DateTime) { Value = Nulo(r.FechaResolucion) },
                 new SqlParameter("@Detalle", SqlDbType.NVarChar, 1000) { Value = Nulo(r.Detalle != null && r.Detalle.Length > 1000 ? r.Detalle.Substring(0, 1000) : r.Detalle) },
                 new SqlParameter("@Usuario", SqlDbType.NVarChar, 50) { Value = (usuario ?? string.Empty).Length > 50 ? usuario.Substring(0, 50) : (usuario ?? string.Empty) },
                 new SqlParameter("@Clave", r.Clave)

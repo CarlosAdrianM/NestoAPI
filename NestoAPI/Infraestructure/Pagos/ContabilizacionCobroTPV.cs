@@ -16,7 +16,12 @@ namespace NestoAPI.Infraestructure.Pagos
         /// <summary>Como prepago de un pedido (el de la app, #436, o el del enlace de un pedido sin facturar, #849).</summary>
         PrepagoPedido,
         /// <summary>A6 (11/12/26): en el extracto del cliente, reservado a un recibo ya liquidado (dbo.CobrosReservados).</summary>
-        ReservadoEfecto
+        ReservadoEfecto,
+        /// <summary>
+        /// NestoAPI#937 (18/12/26): en el extracto del cliente, como saldo a favor libre: pagaba un efecto ya liquidado que no es un recibo
+        /// girado (nada que esperar), así que no se reserva.
+        /// </summary>
+        SaldoAFavorEfectoLiquidado
     }
 
     /// <summary>
@@ -30,7 +35,10 @@ namespace NestoAPI.Infraestructure.Pagos
         public int? PedidoPrepago { get; set; }
         /// <summary>El pedido relacionado con el enlace (el guardado, PedidoRelacionado, o el del concepto en los enlaces antiguos), si se conoce.</summary>
         public int? PedidoRelacionado { get; set; }
-        /// <summary>A6: el recibo («NV2619417/1») al que ha quedado reservado (con <see cref="DondeContabilizadoCobro.ReservadoEfecto"/>).</summary>
+        /// <summary>
+        /// A6: el recibo («NV2619417/1») al que ha quedado reservado (con <see cref="DondeContabilizadoCobro.ReservadoEfecto"/>) o el efecto
+        /// que pagaba (con <see cref="DondeContabilizadoCobro.SaldoAFavorEfectoLiquidado"/>).
+        /// </summary>
         public string EfectoReservado { get; set; }
         /// <summary>A6: el recibo ya se había devuelto al cobrar: se liquida con el impagado y sus gastos (Hangfire).</summary>
         public bool EfectoYaDevuelto { get; set; }
@@ -46,6 +54,7 @@ namespace NestoAPI.Infraestructure.Pagos
         public const string EXTRACTO_LIQUIDANDO = "En el extracto del cliente, liquidando los efectos cobrados";
         public const string PREPAGO_PEDIDO = "Como prepago del pedido";
         public const string RESERVADO_EFECTO = "En el extracto del cliente, reservado al recibo";
+        public const string SALDO_A_FAVOR_EFECTO = "En el extracto del cliente, como saldo a favor libre";
         public const string REINTENTO_PROGRAMADO = "Todavía sin contabilizar: se reintentará automáticamente (a los 5, 15 y 60 minutos)";
         public const string REVISAR_A_MANO = "Sin contabilizar: revíselo a mano";
 
@@ -79,6 +88,8 @@ namespace NestoAPI.Infraestructure.Pagos
                     return resultado.EfectoYaDevuelto
                         ? $"{RESERVADO_EFECTO} {resultado.EfectoReservado}, que ya se había devuelto: se liquida con el impagado y sus gastos"
                         : $"{RESERVADO_EFECTO} {resultado.EfectoReservado} (ya liquidado; se liquidará cuando llegue su devolución)";
+                case DondeContabilizadoCobro.SaldoAFavorEfectoLiquidado:
+                    return $"{SALDO_A_FAVOR_EFECTO} (pagaba el {resultado.EfectoReservado}, que ya estaba liquidado y no es un recibo que pueda venir devuelto: no se reserva)";
                 case DondeContabilizadoCobro.SinContabilizar:
                     return REVISAR_A_MANO;
                 default:

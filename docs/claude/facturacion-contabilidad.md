@@ -1040,7 +1040,8 @@ el efecto del recibo, SIN liquidarlo con nada, y una fila de `dbo.CobrosReservad
   - `ReciboGirado`: tipo 2, forma de pago RCB, con remesa y SIN impagado de ese documento y efecto. Gastos previstos 3,00 € (los de
     `prdContabilizarImpagadosSepa`). Fecha límite = giro (fecha de la remesa) + N días laborables (`Cobros.EfectoLiquidado.DiasAviso` en
     ParametrosUsuario «(defecto)», 10 sin fila; sábados, domingos y festivos de Algete fuera).
-  - `Defecto`: cualquier otro (pagado, compensado, ya devuelto…): sin gastos ni fecha límite; el cobro se reserva igual a su documento.
+  - `Defecto`: cualquier otro (pagado, compensado, ya devuelto…): sin gastos ni fecha límite. Hasta el 18/12/26 el cobro se reservaba
+    igual a su documento; desde NestoAPI#937 NO se reserva: queda como saldo a favor libre (ver «Solo se reserva el recibo girado» más abajo).
 
 ### Corte A1: la lista de efectos liquidados del cliente (11/12/26)
 
@@ -1209,6 +1210,55 @@ gastos previstos se creaba sin preguntar. Ahora:
   «Si es correcto, confírmelo») y el desglose; si acepta, repetir el mismo POST con `"Confirmar": true`.
 - Tests: `EnlaceEfectoLiquidadoTests` (`Crear_SinConfirmar_…`, `Crear_ConConfirmar_…`, `Crear_ImporteDeMasSinConfirmar_409ConfirmableDelNucleo`)
   y `EfectosLiquidadosCobroTests` (`…El409LlevaElDesglose`, `CobrarConCaja_ConfirmarSinConfirmarImporte_…`, `…PorDebajoDelReciboSigueSinSerConfirmable`).
+
+### Solo se reserva el recibo girado: lo demás, saldo a favor libre (NestoAPI#937, 18/12/26)
+
+Caso real (18/12/26): una factura con forma de pago TAR (no domiciliada) se cobró el mismo día dos veces, en efectivo (contabilizado) y
+con el datáfono, y el segundo cobro se metió en Cajas como «pago de un efecto ya liquidado». Nació una reserva `Defecto` VIVA PARA
+SIEMPRE: no espera ninguna devolución (ni fecha límite ni aviso), el picking no usaba ese saldo y la remesa no marcaba al cliente «con
+negativos», así que su siguiente recibo se giraría entero sin avisar. Hubo que liberarla a mano.
+
+- LA regla `ReglasEfectosLiquidados.SeReserva(estrategia)`: solo `ReciboGirado` (hay una devolución que esperar y con la que liquidarlo).
+  Con `Defecto` el cobro se contabiliza IGUAL (mismo asiento: HABER al cliente con el documento y el efecto, sin liquidar; DEBE a la caja)
+  con el concepto «Pago NV2619500/1 ya liquidado» (sin «(reservado)») y queda como saldo a favor libre (pendiente −importe en el extracto).
+- Rastro: la fila de `dbo.CobrosReservados` se crea igual, pero nace ya **`Liberado`** con `FechaResolucion` = el momento del cobro y
+  `Detalle` «No se reserva: el efecto no es un recibo girado que pueda venir devuelto (pago duplicado o ya liquidado por otro lado)…».
+  Elegido frente a no crear fila porque: no hay CHECK de estado (el script lo dejó abierto a propósito), el índice único filtrado solo mira
+  las vivas, y la fila mantiene la idempotencia por `Clave` (la misma clave devuelve el cobro de antes) y la protección contra el segundo
+  cobro. El INSERT lleva ahora `FechaResolucion` (columna que ya existía; null en las reservas de verdad). Sin script nuevo.
+- Lecturas que no cambian y por qué no dan falsos positivos: picking y extracto (`LectorCobrosReservadosSaldo`), remesas
+  (`SelectorEfectosCobrables.ClientesConNegativos`), las invariantes `cobro-reservado-sin-pendiente` e `impagado-con-reserva-sin-liquidar`,
+  la liquidación de A3 y el aviso de A4 leen SOLO reservas vivas (`Reservado`/`Avisado`; A3 y A4 además solo `ReciboGirado`): una fila
+  nacida `Liberado` no la ve ninguna, y el cobro es un negativo libre como cualquier pago a cuenta (el picking lo usa; la remesa marca al
+  cliente «con negativos», que es justo lo que se quería: revisar antes de girarle otro recibo). «Liberar» de una fila así: 409
+  `RESERVA_NO_VIVA`, como cualquier liberada. ELMAH «[Efecto liquidado sin estrategia]» sigue saliendo con `Defecto`.
+- Que no se meta dos veces (sin reserva viva, `COBRO_YA_RESERVADO` ya no lo frena): sin `Confirmar`, si el efecto ya tiene alguna fila en
+  `dbo.CobrosReservados` (cualquier estado, otra clave) → **409 `COBRO_REPETIDO` confirmable** «El NV…/1 ya se pagó como efecto
+  liquidado el dd/MM/yyyy a las HH:mm (X €, asiento N). Si es otro cobro distinto, confírmelo.» También en el ensayo y también con un
+  recibo girado cuya reserva se liberó. Lectura nueva `RepositorioEfectosLiquidadosSql.SQL_DEL_EFECTO` (solo en el cobro, sin
+  `Confirmar`). Los demás 409 no cambian. Lo de los 30 minutos (mismo cliente e importe) sigue igual.
+- Respuesta de `POST api/Cobros/EfectoLiquidado` (ensayo y real), campos ADITIVOS: **`Reservado`** (bool) y **`TextoReserva`** (de usted):
+  «El NV…/1 no es un recibo domiciliado que pueda venir devuelto: el cobro queda como saldo a favor del cliente, libre para descontar de
+  otros efectos o pedidos.» / «El NV…/1 es un recibo domiciliado ya girado al banco que puede venir devuelto: el cobro queda reservado a ese
+  recibo hasta que llegue su devolución, y entonces se liquidan uno con otro.» `Mensaje` lo lleva dentro («Ensayo: se cobrarían X € del
+  NV…/1. {texto} No se ha grabado nada.» / «Cobrados X € del NV…/1 (asiento N). {texto}»). Con `Reservado = false`, `ReservaId` es la fila
+  de rastro (ya liberada). La clave repetida (`YaEstaba`) también dice `Reservado` según la estrategia.
+- Enlace de pago (A6), por EL mismo núcleo: si el núcleo dice `Reservado = false`, el correo interno dice «En el extracto del cliente,
+  como saldo a favor libre (pagaba el NV…/1, que ya estaba liquidado y no es un recibo que pueda venir devuelto: no se reserva)»
+  (`DondeContabilizadoCobro.SaldoAFavorEfectoLiquidado`, valor nuevo al final del enum) y no se encola la liquidación.
+- Arreglado de paso (A6): el recibo girado que ya se había devuelto cuando se cobra el enlace caía en `Defecto` (`ReciboGirado.Aplica` exige
+  «sin devolver») y A3 solo liquida `ReciboGirado`: su reserva no se liquidaba nunca. Ahora `SelectorEstrategiaEfectoLiquidado.ElegirParaCobrar`
+  (solo con `admitirYaDevuelto`, es decir, el cobro del enlace) lo trata como `ReciboGirado`: se reserva, concepto «Pago recibo NV…/1
+  devuelto», y A3 lo liquida enseguida con el impagado y sus gastos (fecha límite la de siempre, ya pasada: si la liquidación no sale, el
+  job de las 8:40 avisa). La lista (A1) sigue enseñando `Defecto` en los ya devueltos y Cajas sigue con 409 `EFECTO_YA_DEVUELTO`.
+- Las reservas `Defecto` vivas que haya de antes NO se tocan (se liberan a mano en Cajas › «Cobros reservados», como el caso del 18/12).
+- Nesto (Cajas): la confirmación del ensayo empieza por `TextoReserva` y el aviso final dice «Creado el asiento N. {texto}» cuando no se
+  reserva; con una API anterior (sin los campos), como antes.
+- Tests: `EfectosLiquidadosCobroTests` (`SeReserva_SoloElReciboGirado`, `Cobrar_ReciboGirado_SeReservaYLoDice`,
+  `Cobrar_FacturaTarYaPagadaEnEfectivo_CobroConTarjeta_SaldoLibreSinReservaViva_MismoAsiento`, `Cobrar_DefectoDosVeces_…`,
+  `Cobrar_ReciboGiradoConUnaReservaYaLiberada_TambienPregunta`, `Cobrar_MismaClaveDeUnCobroNoReservado_…`, SQL y `ElegirParaCobrar_…`;
+  `CobrarConCaja_AdmitiendoYaDevuelto_…` ahora comprueba `ReciboGirado`), `EnlaceEfectoLiquidadoTests`
+  (`Cobro_EfectoQueNoEsReciboGirado_SaldoAFavorLibre_…`) y en Nesto `CajasEfectoLiquidadoTests` (pregunta y aviso, API anterior, JSON).
 
 ### El céntimo del prepago y el extracto de la tienda siempre a cero (novedad 1659, 11/12/26)
 
