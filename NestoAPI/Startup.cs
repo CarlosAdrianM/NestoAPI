@@ -658,6 +658,19 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'hangfire-vigilante' configurado (cada 10 minutos, cola «vigilante»)");
 
+            // Buscador asesor (18/12/26): lo que quedó sin propuesta o sin redactar (texto CRITERIO, fallo del modelo o tope de gasto).
+            // Sin Scripts/BuscadorAsesorGestion.sql no hace nada.
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Buscador.Asesor.GestionAsesorJobsService.JOB_REPASO,
+                () => Infraestructure.Buscador.Asesor.GestionAsesorJobsService.Repasar(),
+                Infraestructure.Buscador.Asesor.GestionAsesorJobsService.CRON_REPASO,
+                new RecurringJobOptions
+                {
+                    TimeZone = TimeZoneInfo.Local
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'buscador-asesor-propuestas' configurado (cada hora de 8 a 20, de lunes a sábado)");
+
             // Sincronización de Productos cada 5 minutos (NestoAPI#820: cola «sincronizacion», por el [Queue] del método)
             RecurringJob.AddOrUpdate(
                 "sincronizar-productos",

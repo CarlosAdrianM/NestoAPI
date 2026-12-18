@@ -22,6 +22,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     {
         public bool Puede { get; set; }
         public string Motivo { get; set; }
+        /// <summary>Dirección o Informática: ven «Asesor · Gestión» (18/12/26, aditivo; no sale para los clientes de la tienda).</summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? EsGestor { get; set; }
     }
 
     /// <summary>
@@ -111,6 +114,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         ParametrosClientesAsesor Clientes();
         /// <summary>Juego: las cuentas de prueba que no salen en la clasificación (lista separada por comas; null = ninguna).</summary>
         string FueraDelMarcador();
+        /// <summary>Juego: quién decide las propuestas de criterio y con cuántos votos se aceptan solas (18/12/26).</summary>
+        ParametrosVotacionAsesor Votacion();
     }
 
     /// <summary>Se leen de ParametrosUsuario empresa 1, «(defecto)», y se recuerdan un minuto. Nunca lanza: si no se puede leer, lo de por defecto.</summary>
@@ -150,6 +155,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public decimal GastoDiaUsd() => ReglaPermisosAsesor.InterpretarGastoDia(Leer(ReglaPermisosAsesor.CLAVE_GASTO_DIA));
         public string Modelo() => ReglaPermisosAsesor.InterpretarModelo(Leer(ReglaPermisosAsesor.CLAVE_MODELO));
         public string FueraDelMarcador() => Leer(ReglaMarcadorAsesor.CLAVE_FUERA_DEL_MARCADOR);
+
+        public ParametrosVotacionAsesor Votacion() => ReglaParametrosVotacionAsesor.Interpretar(Leer);
+
+        /// <summary>Olvida lo recordado de esa clave (tras cambiarla desde la API, para que este servidor lo note al momento).</summary>
+        internal static void Olvidar(string clave)
+        {
+            cache.TryRemove(clave ?? string.Empty, out _);
+        }
 
         public ParametrosClientesAsesor Clientes()
         {

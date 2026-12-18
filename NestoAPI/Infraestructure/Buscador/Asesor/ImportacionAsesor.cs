@@ -166,9 +166,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             {
                 foreach (KeyValuePair<string, string> t in p.Textos)
                 {
-                    if (!TextosAsesor.TODOS.Contains((t.Key ?? string.Empty).Trim().ToUpperInvariant()))
+                    if (!TextosAsesor.IMPORTABLES.Contains((t.Key ?? string.Empty).Trim().ToUpperInvariant()))
                     {
-                        errores.Add($"Texto «{t.Key}»: no es ninguno de {string.Join(", ", TextosAsesor.TODOS)}.");
+                        errores.Add($"Texto «{t.Key}»: no es ninguno de {string.Join(", ", TextosAsesor.IMPORTABLES)}.");
                     }
                     else if (string.IsNullOrWhiteSpace(t.Value))
                     {
@@ -292,6 +292,11 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     {
                         plan.CriteriosNuevos.Add(c);
                     }
+                    else if (string.Equals(e.Origen?.Trim(), ReglaCriterioJuego.ORIGEN, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Un criterio nacido del juego no lo pisa una importación (se corrige desde la supervisión)
+                        plan.Resultado.Criterios.Iguales++;
+                    }
                     else if (e.Activo && e.Origen?.Trim() == c.Origen && JsonIgual(e.Datos, c.Datos))
                     {
                         plan.Resultado.Criterios.Iguales++;
@@ -303,7 +308,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 }
                 if (p.DesactivarLasQueNoVengan)
                 {
-                    plan.CriteriosDesactivar = existentes.Criterios.Where(e => e.Activo && !vienen.Contains(e.Clave.Trim())).Select(e => e.Clave.Trim()).ToList();
+                    // Los del juego no vienen en la importación (nacen de los votos): no se desactivan por no venir
+                    plan.CriteriosDesactivar = existentes.Criterios
+                        .Where(e => e.Activo && !vienen.Contains(e.Clave.Trim()) && !string.Equals(e.Origen?.Trim(), ReglaCriterioJuego.ORIGEN, StringComparison.OrdinalIgnoreCase))
+                        .Select(e => e.Clave.Trim()).ToList();
                 }
             }
             if (p.Textos != null)

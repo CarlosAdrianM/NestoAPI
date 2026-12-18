@@ -30,7 +30,7 @@ namespace NestoAPI.Controllers
     /// </summary>
     [Authorize]
     [CerradoAClientesTienda]
-    public class BuscadorAsesorController : ApiController
+    public partial class BuscadorAsesorController : ApiController
     {
         public const string MENSAJE_SOLO_GESTION = "Solo Dirección e Informática pueden hacer esto.";
         public const string MENSAJE_PREGUNTA = "Escriba una pregunta de 1.000 caracteres como mucho.";
@@ -69,6 +69,11 @@ namespace NestoAPI.Controllers
             vectores = () => new ServicioVectoresAsesor(RepositorioAsesorSql.DesdeConfiguracion(), new ClienteIaAsesorOpenAI(), catalogo);
             programador = new ProgramadorAsesorHangfire();
             registrar = ex => ElmahHelper.Log(ex);
+            ProgramadorGestion = new ProgramadorGestionAsesorHangfire();
+            Gestion = () => new ServicioGestionAsesor(RepositorioAsesorSql.DesdeConfiguracion(), RepositorioJuegoAsesorSql.DesdeConfiguracion(),
+                RepositorioGestionAsesorSql.DesdeConfiguracion(), catalogo, new ClienteIaAsesorOpenAI(), parametros,
+                new TarjetasAsesor(() => LectorDisponiblesProductosSql.DesdeConfiguracion(), new FotosProductoAlmacen(), ex => ElmahHelper.Log(ex, "Sistema (asesor)")),
+                new NestoAPI.Infraestructure.Clientes.Embudo.ParametrosEmbudoDiarioEF(), servicio, vectores, ProgramadorGestion);
         }
 
         /// <param name="juego">Sin él (pruebas de antes del juego), la valoración va por el camino de siempre y sin puntos.</param>
@@ -166,6 +171,14 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.BadRequest, ex.Motivo);
             }
+            catch (AsesorGestionSinTablasException ex)
+            {
+                return Error(HttpStatusCode.ServiceUnavailable, AsesorGestionSinTablasException.CODIGO, ex.Message);
+            }
+            catch (AsesorConflictoException ex)
+            {
+                return Error(HttpStatusCode.Conflict, ex.Codigo, ex.Message);
+            }
         }
 
         /// <summary>Lo del juego y las conversaciones (solo empleados: el filtro de la clase ya cierra a los clientes): 403 si no «Puede».</summary>
@@ -180,7 +193,18 @@ namespace NestoAPI.Controllers
         [Route("api/Buscador/Asesor/Puede")]
         [ResponseType(typeof(PuedeAsesorDTO))]
         [AbiertoAClientesTienda]
-        public IHttpActionResult GetPuede() => CerradoAClientes() ?? Ok(Puede());
+        public IHttpActionResult GetPuede()
+        {
+            IHttpActionResult cerrado = CerradoAClientes();
+            if (cerrado != null)
+            {
+                return cerrado;
+            }
+            PuedeAsesorDTO puede = Puede();
+            // 18/12/26, aditivo: quién ve «Asesor · Gestión» (nunca un cliente de la tienda)
+            puede.EsGestor = EsTokenTienda ? (bool?)null : EsGestion;
+            return Ok(puede);
+        }
 
         // POST api/Buscador/Asesor/Preguntar {Charla?, Pregunta}
         [HttpPost]
@@ -251,7 +275,12 @@ namespace NestoAPI.Controllers
             valoracion.Nota = nota;
             if (conJuego)
             {
-                return await Atender(async () => Ok(await juego().ValorarAsync(id, Usuario, EsGestion, valoracion).ConfigureAwait(false))).ConfigureAwait(false);
+                return await Atender(async () =>
+                {
+                    RespuestaValoracionAsesorDTO r = await juego().ValorarAsync(id, Usuario, EsGestion, valoracion).ConfigureAwait(false);
+                    EncolarPropuestas(id);
+                    return Ok(r);
+                }).ConfigureAwait(false);
             }
             return await Atender(async () =>
             {

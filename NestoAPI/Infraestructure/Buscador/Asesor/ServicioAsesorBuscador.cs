@@ -184,8 +184,11 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         /// un empleado.</param>
         /// <param name="alPaso">Se llama al empezar cada paso (ENTENDER, BUSCAR, ELEGIR, REPASO, DUDA, JUEZ) con el texto para la pantalla
         /// (<see cref="PasosVivosAsesor"/>). Si falla, la pregunta sigue.</param>
+        /// <param name="prueba">«Probar» de la supervisión (18/12/26): la misma pregunta con el catálogo de ahora y lo anterior que se da, sin
+        /// mirar de quién es la charla ni el tope de preguntas del usuario (sí el del gasto), sin guardar mensaje (su coste va a
+        /// <see cref="ModoPruebaAsesor.GuardarGasto"/>) y siempre con el detalle.</param>
         public async Task<RespuestaPreguntarAsesorDTO> PreguntarAsync(Guid? charla, string pregunta, string usuario, bool conDetalle, string clienteTienda = null,
-            Action<string, string> alPaso = null)
+            Action<string, string> alPaso = null, ModoPruebaAsesor prueba = null)
         {
             void Paso(string paso, string texto)
             {
@@ -210,10 +213,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 throw new ArgumentException("La pregunta tiene que tener entre 1 y 1.000 caracteres.");
             }
 
-            string cliente = string.IsNullOrWhiteSpace(clienteTienda) ? null : clienteTienda.Trim();
+            string cliente = prueba != null || string.IsNullOrWhiteSpace(clienteTienda) ? null : clienteTienda.Trim();
             List<MensajeHistorialAsesor> mensajes = new List<MensajeHistorialAsesor>();
             CharlaAsesor leida = null;
-            if (charla.HasValue)
+            if (charla.HasValue && prueba == null)
             {
                 leida = await repositorio.LeerCharlaAsync(charla.Value).ConfigureAwait(false);
                 if (leida == null || !MismoUsuario(leida.Usuario, usuario)
@@ -246,6 +249,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 }
                 cuota = new Cuota { TopeDia = decision.TopeDia, Restantes = decision.PreguntasRestantes, NivelClub = decision.NivelClub };
             }
+            else if (prueba != null)
+            {
+                // Probar: solo el tope del gasto de los empleados (no es una pregunta del usuario)
+                if (await repositorio.GastoHoyAsync().ConfigureAwait(false) >= parametros.GastoDiaUsd())
+                {
+                    throw new AsesorTopeException("El asesor ha llegado al gasto máximo de hoy. Mañana volverá a estar disponible.");
+                }
+            }
             else
             {
                 int tope = parametros.PreguntasDia();
@@ -261,7 +272,11 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 }
                 cuota = new Cuota { TopeDia = tope, Restantes = Math.Max(0, tope - hoy - 1) };
             }
-            if (charla.HasValue)
+            if (prueba != null)
+            {
+                mensajes = prueba.Historial ?? new List<MensajeHistorialAsesor>();
+            }
+            else if (charla.HasValue)
             {
                 mensajes = await repositorio.LeerHistorialAsync(charla.Value).ConfigureAwait(false) ?? new List<MensajeHistorialAsesor>();
             }
@@ -454,6 +469,24 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             IEnumerable<ITarjetaAsesor> conDisponible = dto.Opciones.Cast<ITarjetaAsesor>().Concat(dto.Nombrados);
             await tarjetas.Completar(cat, cliente == null ? conDisponible.Concat(dto.SegunRespuesta) : conDisponible, true, cliente == null).ConfigureAwait(false);
             dto.Milisegundos = reloj.ElapsedMilliseconds;
+
+            if (prueba != null)
+            {
+                dto.CuentaParaElJuego = false;
+                try
+                {
+                    if (prueba.GuardarGasto != null)
+                    {
+                        await prueba.GuardarGasto(modelo, pasosDTO.Sum(p => p.TokensEntrada), pasosDTO.Sum(p => p.TokensSalida), detalle.Coste).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    registrar(new Exception("[Buscador asesor] No se ha podido apuntar el gasto de «Probar»: " + ex.Message, ex));
+                }
+                dto.Detalle = detalle;
+                return dto;
+            }
 
             try
             {

@@ -198,3 +198,112 @@ puntos a mano, 503 `BUSCADOR_ASESOR_JUEGO_SIN_TABLAS` (errores 208 y 207); las c
 ## Porqués pulidos tras los recortes (18/12/26)
 
 `ReglaPulidoAsesor` va DESPUÉS de `ReglaRespuestaAsesor.Final` y `ReglaFiltrosAsesor.Aplicar` (las dos del prototipo, con paridad; no se tocan) y solo actúa en un «por qué» al que esas reglas le quitaron texto: quita el «Además,»/«También,» con que empieza si ya no hay frase delante, el final colgado «…, por lo que si su cabello está dañado.» y la frase «no se especifica si contiene X» cuando detrás va el aviso «Su ficha no confirma que no lleve X». Un porqué sin recortes sale tal cual. Casos reales: mensajes de prueba 1-5 del 17/12/26. El prototipo de Python no lo lleva: si se hace una versión 5 de la paridad, este paso queda fuera de ella a propósito.
+
+## Asesor: los criterios los deciden los jugadores con sus votos, el trivial de la espera y la supervisión (18/12/26)
+
+Decisión de Carlos: que una aportación se convierta en criterio NO depende de un gestor, es AUTOMÁTICO por votos. Si hace falta una
+persona, que sean varios jugadores. La directora técnica (`Buscador.Asesor.Juego.DirectoraTecnica`, lista; hoy Yolanda) vale más que
+todos juntos. Contrato para Nesto: `C:\Users\Carlos\Documents\Buscador\frontoffice\CONTRATO_GESTION_FINAL.md`; desviaciones en
+`CAMBIOS_CONTRATO_GESTION.md`, en la misma carpeta.
+
+**Cómo nace una propuesta.** Al valorar un mensaje con el juego, el controlador encola por Hangfire
+`GestionAsesorJobsService.ProponerYRedactar`; si no se puede encolar, la valoración sigue igual.
+- `ReglaAportacionesAsesor.De` saca las aportaciones de la valoración: «puede hacer daño» siempre; «echa en falta» de un producto que no
+  estaba entre las opciones; «no encaja» y «la recomendaría» con un motivo de 15 caracteres o más; «faltó preguntar» con 10 o más.
+- Las que dicen lo mismo de un mensaje (mismo tipo y producto, el `Grupo`) forman UNA propuesta, y sus autores son coautores.
+- El job la redacta con el modelo y el texto `CRITERIO`, que vive en la tabla de textos y se importa como los demás
+  (`TextosAsesor.IMPORTABLES`). No está en `TODOS`, así que el asesor no lo exige, y el repo no lleva su contenido.
+- Sin el texto, si el modelo falla o con el tope de gasto del día alcanzado, se queda `SinRedactar`: nadie la ve y el jugador no recibe
+  ningún error.
+- El repaso `buscador-asesor-propuestas` (cada hora, de lunes a sábado de 8 a 20) crea lo que falte de los últimos 3 días y reintenta
+  las que siguen `SinRedactar` (hasta 20 por pasada y 10 intentos por propuesta).
+- El gasto de redactar y probar va a `dbo.BuscadorAsesorGastos` y cuenta en el tope del día de empleados (`SQL_GASTO_HOY`).
+
+**Votar.** La carta es NEUTRA y ANÓNIMA (Carlos, 13:45): «¿Está de acuerdo con esta afirmación?», nunca «un compañero propone».
+- Ni la carta ni la respuesta del voto dicen quién aportó, cuántos votos hay, qué votaron los demás ni si votó la directora. Eso solo
+  se ve en la supervisión.
+- Sí / No / No lo sé, con un motivo opcional. Un voto por persona, que se puede cambiar mientras la propuesta está en votación.
+- Los autores no votan (400) y cada uno cuenta como un Sí.
+
+**`ReglaVotacionCriterio`** (pura):
+- La directora técnica decide al momento, aunque todos digan lo contrario, y puede dar la vuelta a una propuesta ya decidida. Cuenta su
+  último voto que no sea «No lo sé».
+- Se acepta con Sí ≥ `VotosParaAceptar` (sin fila, 3) y Sí − No ≥ 2.
+- Se rechaza con No ≥ 2 y No − Sí ≥ 2. «No lo sé» no cuenta.
+- Las de seguridad («puede hacer daño», marcadas así, o que hablan de embarazo, lactancia, medicación o enfermedad) solo las decide la
+  directora (`SeguridadSoloDirectoraTecnica`, sin fila = 1). Los votos de los demás se guardan igual. Carlos confirmó esta salvaguarda.
+
+**EL núcleo**: `ReglaDecisionPropuestaAsesor.Planificar` (puro) + `RepositorioGestionAsesorSql.DecidirAsync` (una transacción ADO.NET
+como la valoración del juego; en ensayo, rollback). Lo usan el voto, el trivial y el «forzar» de Dirección e Informática.
+- Al aceptar, todo o nada:
+  - el criterio `J{n}` activo con Origen «Juego», con `Datos` en la MISMA forma que un criterio de persona (`quien`…; la pregunta va en
+    `pregunta_juego`, nunca en `pregunta`). Entra por el mismo camino que los demás: las reglas con paridad no se tocan;
+  - 50 puntos `Criterio` a cada autor (`P{id}|Criterio`, solo si no existen);
+  - 2 de `Validar` por voto Sí/No (`V{id}|Validar`, hasta 10 votos al día que puntúan);
+  - 3 de `Acierto` a quien votó lo que salió (`V{id}|Acierto`, recalculado si la decisión cambia).
+- Tras confirmar se calcula su vector y se recarga el catálogo. Si falla o hay otro cálculo en marcha, va a Hangfire
+  `RecalcularVectoresConReintento`, con 5 reintentos.
+- Al rechazar, el criterio se desactiva y nadie pierde sus 50 puntos.
+- Si se vuelve a aceptar, se reactiva el mismo J{n}.
+- Rastro en Modificaciones (Tabla `BuscadorAsesorPropuesta`) al forzar.
+- La importación no pisa ni desactiva los criterios del juego.
+
+**El trivial de la espera** (Carlos, 14:00; «como el dinosaurio de Google»). Nesto llama a `GET …/Trivial?idPeticion=` a la vez que
+pregunta.
+- Sale en 1 de cada `TrivialCadaPreguntas` (3) preguntas. Se cuenta con los mensajes de hoy ya guardados: sale cuando lleva 2, 5, 8…
+- Como mucho `TrivialMaximoDia` (5) al día. Nunca afirmaciones de seguridad, nunca a clientes de la tienda.
+- Tras `TrivialSaltadasSeguidas` (3) saltadas seguidas, el siguiente es `Obligatorio`. Un trivial sin contestar cuenta como saltado.
+- 1 de cada `ControlCada` (6) es «de control»: una afirmación ya decidida. Su voto no cambia nada ni da acierto, pero sí los puntos de
+  validar.
+- `ReglaFiabilidadVotante`: con `ControlMinimo` (5) contestadas de control o más y menos del `ControlAciertoMinimo` (60) % de aciertos,
+  los votos de esa persona se guardan pero no cuentan en la regla. Ella no lo nota.
+- La respuesta del voto desde el trivial lleva `Estado = null` siempre, para no delatar las de control.
+- La fiabilidad se ve en la supervisión (`Fiabilidad` en cada voto y `GET …/Votantes`).
+- Sin el script, 204.
+
+**Supervisión** (Dirección e Informática; 403 el resto; cerrado a clientes de la tienda):
+- `GET …/Propuestas`;
+- `POST …/Propuestas/{id}/Forzar` (ensayo por defecto, con corrección opcional);
+- `POST …/Propuestas/{id}/Redactar`, que es «volver a redactar»;
+- `PUT …/Propuestas/{id}/Criterio`;
+- `GET …/Votantes`;
+- `GET …/Criterios?origen=Juego`;
+- `POST …/Criterios/{clave}/Activo` y `PUT …/Criterios/{clave}` (solo los de Origen Juego, 400 los demás);
+- `POST …/Aportaciones/Probar`: rehace la pregunta con el catálogo de ahora, sin guardar mensaje, sin puntos y sin contar en sus
+  preguntas; su coste sí cuenta en el gasto;
+- `GET …/Retos?estado=`;
+- `GET/PUT …/Juego/FueraDelMarcador`, que escribe el parámetro «(defecto)» con rastro y funciona sin el script;
+- `GET …/Gestion/Resumen`.
+
+Además, `EsGestor` (aditivo) en `GET …/Puede`.
+
+**Sin el script** `Scripts/BuscadorAsesorGestion.sql` (sin lanzar; va después de los dos del asesor y del juego):
+- 503 `BUSCADOR_ASESOR_GESTION_SIN_TABLAS`;
+- el trivial y el contador contestan «nada»;
+- los jobs no hacen nada;
+- la valoración, como antes.
+
+Tablas del script:
+- `BuscadorAsesorPropuestas`, `…Aportaciones`, `…Votos` (con `Origen`), `…PropuestasVistas`, `…Trivial` y `…Gastos`;
+- índice `IX_BuscadorAsesorValoraciones_Fecha`;
+- GRANT sin DELETE. Es idempotente.
+
+Parámetros, todos en «(defecto)» y con su valor por defecto sin fila: `Buscador.Asesor.Juego.DirectoraTecnica`, `.VotosParaAceptar`,
+`.SeguridadSoloDirectoraTecnica`, `.TrivialCadaPreguntas`, `.TrivialMaximoDia`, `.TrivialSaltadasSeguidas`, `.ControlCada`,
+`.ControlMinimo` y `.ControlAciertoMinimo`.
+
+**SQL nuevo para medir en producción.** Todo en `RepositorioGestionAsesorSql`, con lecturas en `WITH (NOLOCK)` y sin JSON en SQL (la
+BD está en compatibilidad 100):
+- `SQL_CANDIDATAS` (carta y trivial);
+- `SQL_SITUACION_TRIVIAL` (en cada pregunta de quien tiene el trivial);
+- `SQL_CUANTAS`;
+- `SQL_LEER_PARA_DECIDIR` (10 resultados en un lote);
+- `SQL_PROPUESTAS` (una página con aportaciones, votos, criterios y control en un lote);
+- `SQL_RESUMEN` y `SQL_VOTANTES`;
+- `SQL_MENSAJES_VALORADOS`, que usa el índice nuevo;
+- y en `RepositorioAsesorSql`, `SQL_GASTO_HOY` y `SQL_ESTADO`, que suman `BuscadorAsesorGastos` si existe.
+
+**Pruebas:**
+- `GestionAsesorTests`: las reglas puras, el núcleo y los endpoints (403, 503, 400, 409, ensayo que no guarda ni recarga).
+- `GestionAsesorLocalDbTests`: los tres scripts reales en LocalDB y el camino entero. Cubre propuesta, carta anónima, aceptada con sus
+  50 puntos una sola vez, forzar, trivial, supervisión, seguridad solo por la directora y el 503 sin el script.
