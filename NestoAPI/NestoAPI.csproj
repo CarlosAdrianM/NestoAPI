@@ -1961,6 +1961,8 @@
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\ReglaAccionImpago.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\ReglaControlImpago.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\ReglaGestionImpago.cs" />
+    <Compile Include="Infraestructure\Remesas\ModeloImpagados\ReglaAvisoImpagado.cs" />
+    <Compile Include="Infraestructure\Remesas\ModeloImpagados\LectorAvisosImpagado.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\RepositorioModeloImpagos.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\RiesgoImpagosEfectos.cs" />
     <Compile Include="Infraestructure\Remesas\ModeloImpagados\ServicioModeloImpagos.cs" />

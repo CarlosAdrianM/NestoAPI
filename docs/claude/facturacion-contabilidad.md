@@ -570,6 +570,25 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
 - `Scripts/Issue896_RemesasModeloImpagos.sql` (sa; las dos tablas, índices, GRANT y el interruptor a «0»). Sin él: remesas igual, jobs sin hacer nada
   (ELMAH una vez), endpoints 503. Tras lanzarlo hay que entrenar una vez (domingo o POST Entrenar) para que la sombra empiece a apuntar.
 
+## Impagados: cómo se avisó al cliente antes de girar (Nesto#666, Carlos 18/12/26)
+- Qué pidió: en Remesas › Impagados, en cada recibo devuelto, si se le llamó, si se le avisó por WhatsApp o si solo tuvo el correo estándar, y la
+  nota de esa gestión. Regla de Carlos: «el correo estándar se supone que se manda a todos, así que si no hay nada registrado, damos por hecho
+  que se mandó el correo» (no se busca rastro del correo).
+- ADITIVO en `GET api/Remesas/Impagados/Movimientos?empresa=&asiento=` (la rejilla derecha de la pestaña): cada movimiento lleva `Aviso { Tipo
+  ("CorreoEstandar" | "Correo" | "WhatsApp" | "Llamada"), Texto («Correo estándar», «Correo», «WhatsApp», «Llamada»), Usuario, Fecha,
+  Resultado, TextoResultado, Nota, Gestiones [ { Tipo, Texto, Usuario, Fecha, Resultado, TextoResultado, Nota } ] }`. `MovimientoRemesaDTO.Aviso`
+  es null en `GET api/Remesas/{remesa}/Movimientos` (no cambia), en el apunte «Gastos Impagado…» (no es un recibo) y si la lectura de las
+  gestiones falla (ELMAH «[Aviso de impagados]»; la lista sale igual, nunca 500, y no se dice «Correo estándar» sin saberlo).
+- De dónde sale: `dbo.RemesasGestionesImpago` (las gestiones de #896, script Issue896g). La gestión guarda el Nº de orden de la CARTERA, no el del
+  impagado, así que se casa como la sombra casa la devolución con su recibo (`SQL_RESOLVER`): empresa, cliente, Nº documento y efecto, con la
+  gestión apuntada entre 60 días antes de la devolución y ese mismo día (`ReglaAvisoImpagado.DIAS_VENTANA`: la gestión es antes de girar y la
+  devolución llega en los 45 días siguientes; el margen cubre candidatos mirados unos días antes de la remesa). Sin la tabla, todo «Correo estándar».
+- Cuál manda (`ReglaAvisoImpagado`, pura, `Infraestructure/Remesas/ModeloImpagados/ReglaAvisoImpagado.cs`): la más fuerte, Llamada > WhatsApp >
+  Correo apuntado; en el mismo canal, la más reciente. Usuario, Fecha y Resultado son los suyos; la nota, la suya y, si no tiene, la última escrita
+  en otra. `Gestiones` las lleva todas por fecha. Un canal desconocido no cuenta. «Llamada» con «No contesta» sigue siendo Llamada (se intentó).
+- UNA lectura por asiento (`LectorAvisosImpagado`, ADO.NET, `WITH (NOLOCK)`, guarda `IF OBJECT_ID(...)` y red con el error 208);
+  `RemesasService.AnadirAvisos` la llama solo si hay movimientos. Tests: `AvisoImpagadoTests`. Nesto: columnas «Aviso» y «Nota» con tooltip.
+
 ## Fin de mes de Nesto viejo capado y P.O. entera o nada (NestoAPI#898, Carlos 26/11/26, urgente)
 - `Scripts/Issue898_FinDeMesNestoViejo_y_POEntera.sql` (sa; lee la definición del servidor e inserta un bloque en cada procedimiento, con marca
   «NestoAPI#898-…»; si la cabecera o el punto de inserción no cuadran, no cambia nada): (1) `prdAgruparAlbaranesVta` llamado desde Nesto viejo

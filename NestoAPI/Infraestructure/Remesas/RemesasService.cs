@@ -1,5 +1,6 @@
 using NestoAPI.Models;
 using NestoAPI.Models.Remesas;
+using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
@@ -9,6 +10,18 @@ namespace NestoAPI.Infraestructure.Remesas
 {
     public class RemesasService : IRemesasService
     {
+        // Nesto#666: las gestiones de cada recibo devuelto (null = el lector de verdad, con la cadena de la configuración).
+        private readonly Func<ModeloImpagados.ILectorAvisosImpagado> lectorAvisos;
+
+        public RemesasService() : this(null)
+        {
+        }
+
+        internal RemesasService(Func<ModeloImpagados.ILectorAvisosImpagado> lectorAvisos)
+        {
+            this.lectorAvisos = lectorAvisos ?? (() => ModeloImpagados.LectorAvisosImpagado.DesdeConfiguracion());
+        }
+
         // Nesto#340 Fase 1C.14 slice 2: la tabla Remesas NO está mapeada en el EDMX de NestoAPI,
         // pero no hace falta mapearla (mismo patrón que Cargos/EstadosCCC/ExtractoInmovilizado):
         // SQL crudo aliasando la columna con acento a ASCII para materializar el DTO directamente.
@@ -89,8 +102,36 @@ namespace NestoAPI.Infraestructure.Remesas
                     .ToListAsync()
                     .ConfigureAwait(false);
 
-                return movimientos.Select(MapearMovimiento).ToList();
+                List<MovimientoRemesaDTO> resultado = movimientos.Select(MapearMovimiento).ToList();
+                // Nesto#666: cómo se avisó al cliente de cada recibo (una lectura para todo el asiento).
+                AnadirAvisos(empresa, asiento, resultado, lectorAvisos);
+                return resultado;
             }
+        }
+
+        /// <summary>
+        /// Nesto#666: pone el aviso a cada recibo devuelto con UNA lectura de las gestiones del asiento. Si la lectura falla, ELMAH y
+        /// los avisos a null: la lista sale igual (nunca un 500 por esto).
+        /// </summary>
+        internal static void AnadirAvisos(string empresa, int asiento, List<MovimientoRemesaDTO> movimientos,
+            Func<ModeloImpagados.ILectorAvisosImpagado> lector)
+        {
+            if (movimientos == null || movimientos.Count == 0)
+            {
+                return;
+            }
+            Dictionary<int, List<ModeloImpagados.GestionImpagoDTO>> gestiones;
+            try
+            {
+                gestiones = lector().Leer(empresa, asiento);
+            }
+            catch (System.Exception ex)
+            {
+                ElmahHelper.Log(new System.Exception(
+                    $"[Aviso de impagados] No se han podido leer las gestiones del asiento {asiento} (empresa {empresa}): {ex.Message}", ex));
+                gestiones = null;
+            }
+            ModeloImpagados.ReglaAvisoImpagado.Aplicar(movimientos, gestiones);
         }
 
         // NestoAPI#332: el selector núcleo+estrategias vive en SelectorEfectosCobrables

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace NestoAPI.Models.Remesas
 {
@@ -31,6 +32,42 @@ namespace NestoAPI.Models.Remesas
         public string Ccc { get; set; }
         // Slice 5: el grid de detalle de impagados pinta también la fecha del efecto.
         public DateTime Fecha { get; set; }
+        /// <summary>
+        /// Nesto#666 (18/12/26, ADITIVO): solo en GET api/Remesas/Impagados/Movimientos, cómo se avisó al cliente antes de girar el
+        /// recibo (ReglaAvisoImpagado). Null en los movimientos de una remesa, en los apuntes de gastos y si no se han podido leer las
+        /// gestiones.
+        /// </summary>
+        public AvisoImpagadoDTO Aviso { get; set; }
+    }
+
+    /// <summary>
+    /// Nesto#666: cómo se avisó al cliente de un recibo que ha vuelto. Tipo "CorreoEstandar" (sin gestión apuntada: el correo de
+    /// siempre, que se manda a todos), "Correo", "WhatsApp" o "Llamada" (la más fuerte de sus gestiones). Usuario, Fecha y Resultado,
+    /// los de esa gestión (null con el correo estándar).
+    /// </summary>
+    public class AvisoImpagadoDTO
+    {
+        public string Tipo { get; set; }
+        public string Texto { get; set; }
+        public string Usuario { get; set; }
+        public DateTime? Fecha { get; set; }
+        public string Resultado { get; set; }
+        public string TextoResultado { get; set; }
+        public string Nota { get; set; }
+        /// <summary>Todas las gestiones del recibo, por orden de fecha (vacía con el correo estándar).</summary>
+        public List<GestionAvisoImpagadoDTO> Gestiones { get; set; } = new List<GestionAvisoImpagadoDTO>();
+    }
+
+    /// <summary>Nesto#666: una gestión del recibo (dbo.RemesasGestionesImpago) tal como se enseña.</summary>
+    public class GestionAvisoImpagadoDTO
+    {
+        public string Tipo { get; set; }
+        public string Texto { get; set; }
+        public string Usuario { get; set; }
+        public DateTime Fecha { get; set; }
+        public string Resultado { get; set; }
+        public string TextoResultado { get; set; }
+        public string Nota { get; set; }
     }
 
     /// <summary>
