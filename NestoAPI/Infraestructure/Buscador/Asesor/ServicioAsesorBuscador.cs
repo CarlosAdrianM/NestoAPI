@@ -588,6 +588,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 TopeGastoDiaClientesUsd = parametros.Clientes()?.GastoDiaUsd ?? ReglaLimitesClientesAsesor.GASTO_DIA_POR_DEFECTO,
                 GastoMesUsd = bd.GastoMes,
                 Modo = parametros.Modo().ToString(),
+                UsuariosEnLaLista = ReglaPermisosAsesor.InterpretarUsuarios(parametros.Usuarios()).Count,
                 Modelo = parametros.Modelo(),
                 TopePreguntasDia = parametros.PreguntasDia(),
                 TopeGastoDiaUsd = parametros.GastoDiaUsd(),

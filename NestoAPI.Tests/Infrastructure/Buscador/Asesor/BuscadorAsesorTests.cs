@@ -824,6 +824,88 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             Assert.AreEqual(HttpStatusCode.Forbidden, await Codigo(Controlador(gestion, ModoAsesor.Apagado).PostPreguntar(Pregunta())));
         }
 
+        private static IPrincipal Usuario(string nombre, params string[] grupos)
+        {
+            List<Claim> claims = new List<Claim> { new Claim(ClaimTypes.Name, nombre) };
+            claims.AddRange(grupos.Select(g => new Claim(ClaimTypes.Role, "NUEVAVISION\\" + g)));
+            return new ClaimsPrincipal(new ClaimsIdentity(claims, "prueba"));
+        }
+
+        [TestMethod]
+        public void ModoUsuarios_SeInterpreta()
+        {
+            Assert.AreEqual(ModoAsesor.Usuarios, ReglaPermisosAsesor.InterpretarModo("Usuarios"));
+            Assert.AreEqual(ModoAsesor.Usuarios, ReglaPermisosAsesor.InterpretarModo(" usuarios "));
+        }
+
+        [TestMethod]
+        public void ModoUsuarios_EnLaListaPuede_ConDominioMayusculasYEspacios()
+        {
+            const string lista = " Carlos ; NUEVAVISION\\Laura,  ";
+            Assert.IsTrue(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("NUEVAVISION\\carlos"), false, lista).Puede);
+            Assert.IsTrue(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("CARLOS"), false, lista).Puede);
+            Assert.IsTrue(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("nuevavision\\LAURA"), false, lista).Puede);
+            Assert.AreEqual(2, ReglaPermisosAsesor.InterpretarUsuarios(lista).Count);
+        }
+
+        [TestMethod]
+        public void ModoUsuarios_FueraDeLaListaNoPuede_ConSuMotivo()
+        {
+            PuedeAsesorDTO r = ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("NUEVAVISION\\pepe", "Almacén"), false, "carlos");
+            Assert.IsFalse(r.Puede);
+            Assert.AreEqual("El asesor se está abriendo poco a poco: todavía no está disponible para su usuario.", r.Motivo);
+            // Un nombre que solo contiene al de la lista no vale
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("NUEVAVISION\\carlosb"), false, "carlos").Puede);
+        }
+
+        [TestMethod]
+        public void ModoUsuarios_ListaVaciaOSinFila_Nadie()
+        {
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("NUEVAVISION\\carlos", "Dirección"), false, null).Puede);
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("NUEVAVISION\\carlos", "Informática"), false, " ; , ").Puede);
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario(""), false, "carlos").Puede);
+            Assert.AreEqual(0, ReglaPermisosAsesor.InterpretarUsuarios(null).Count);
+        }
+
+        [TestMethod]
+        public void ModoUsuarios_DireccionEInformaticaFueraDeLaLista_NoEntran()
+        {
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("NUEVAVISION\\manuel", "Dirección"), false, "carlos").Puede);
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("NUEVAVISION\\otro", "Informática"), false, "carlos").Puede);
+            Assert.IsTrue(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, Usuario("NUEVAVISION\\carlos", "Informática"), false, "carlos").Puede);
+        }
+
+        [TestMethod]
+        public void LosOtrosModos_NoMiranLaLista()
+        {
+            IPrincipal gestion = Usuario("NUEVAVISION\\manuel", "Dirección");
+            IPrincipal empleado = Usuario("NUEVAVISION\\pepe", "Almacén");
+            IPrincipal enLista = Usuario("NUEVAVISION\\carlos", "Almacén");
+            Assert.IsTrue(ReglaPermisosAsesor.Puede(ModoAsesor.Gestion, gestion, false, "carlos").Puede);
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Gestion, enLista, false, "carlos").Puede);
+            Assert.IsTrue(ReglaPermisosAsesor.Puede(ModoAsesor.Empleados, empleado, false, "carlos").Puede);
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Apagado, enLista, false, "carlos").Puede);
+            // Los clientes de la tienda, como siempre: cerrados salvo su interruptor, aunque estuvieran en la lista
+            Assert.IsFalse(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, DatosPruebaAsesor.ClienteTienda(), false, "cliente@correo.es").Puede);
+            Assert.IsTrue(ReglaPermisosAsesor.Puede(ModoAsesor.Usuarios, DatosPruebaAsesor.ClienteTienda(), true, null).Puede);
+        }
+
+        [TestMethod]
+        public async Task ModoUsuarios_ElControladorPasaPorLaRegla()
+        {
+            A.CallTo(() => parametros.Usuarios()).Returns("prueba");
+            IPrincipal enLista = DatosPruebaAsesor.Empleado("Almacén"); // NUEVAVISION\prueba
+            IPrincipal fuera = Usuario("NUEVAVISION\\otro", "Dirección");
+            Assert.AreEqual(HttpStatusCode.OK, await Codigo(Controlador(enLista, ModoAsesor.Usuarios).PostPreguntar(Pregunta())));
+            Assert.AreEqual(HttpStatusCode.Forbidden, await Codigo(Controlador(fuera, ModoAsesor.Usuarios).PostPreguntar(Pregunta())));
+            IHttpActionResult puede = Controlador(fuera, ModoAsesor.Usuarios).GetPuede();
+            PuedeAsesorDTO dto = ((System.Web.Http.Results.OkNegotiatedContentResult<PuedeAsesorDTO>)puede).Content;
+            Assert.IsFalse(dto.Puede);
+            Assert.AreEqual(ReglaPermisosAsesor.MOTIVO_USUARIOS, dto.Motivo);
+            Assert.AreEqual(true, dto.EsGestor);
+            Assert.AreEqual(HttpStatusCode.Forbidden, await Codigo(Controlador(fuera, ModoAsesor.Usuarios).GetReto()));
+        }
+
         [TestMethod]
         public void Interruptor_SinFilaEsGestion()
         {

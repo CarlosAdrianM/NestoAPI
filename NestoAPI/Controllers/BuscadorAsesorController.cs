@@ -127,7 +127,13 @@ namespace NestoAPI.Controllers
                 : (IHttpActionResult)Content(HttpStatusCode.Forbidden, ValidadorAccesoCliente.MENSAJE_OPERACION_INTERNA);
         }
 
-        private PuedeAsesorDTO Puede() => ReglaPermisosAsesor.Puede(parametros.Modo(), User, parametros.Clientes()?.Abierto ?? false);
+        /// <summary>EL ÚNICO sitio que decide por el modo (Preguntar, Puede, Valoracion, juego, trivial...); la lista solo se lee con «Usuarios».</summary>
+        private PuedeAsesorDTO Puede()
+        {
+            ModoAsesor modo = parametros.Modo();
+            return ReglaPermisosAsesor.Puede(modo, User, parametros.Clientes()?.Abierto ?? false,
+                modo == ModoAsesor.Usuarios ? parametros.Usuarios() : null);
+        }
 
         private IHttpActionResult Error(HttpStatusCode estado, string codigo, string mensaje) =>
             Content(estado, new Dictionary<string, object>

@@ -312,3 +312,22 @@ BD está en compatibilidad 100):
 - `GestionAsesorTests`: las reglas puras, el núcleo y los endpoints (403, 503, 400, 409, ensayo que no guarda ni recarga).
 - `GestionAsesorLocalDbTests`: los tres scripts reales en LocalDB y el camino entero. Cubre propuesta, carta anónima, aceptada con sus
   50 puntos una sola vez, forzar, trivial, supervisión, seguridad solo por la directora y el 503 sin el script.
+
+## Asesor abierto poco a poco: modo «Usuarios» con una lista (18/12/26)
+
+Carlos quiere que, de momento, el asesor lo vea solo él y se vaya abriendo usuario a usuario.
+- Interruptor `Buscador.Asesor` = «Usuarios» (ParametrosUsuario empresa 1, «(defecto)») → `ModoAsesor.Usuarios`: solo entran los
+  usuarios de `Buscador.Asesor.Usuarios` (misma fila «(defecto)»). Van separados por coma o punto y coma, sin dominio, y se comparan sin
+  mayúsculas ni espacios con el usuario del token sin «NUEVAVISION\» (`ReglaPuntosAsesor.UsuarioLibro`, la misma lista que la de la
+  directora técnica: `ReglaParametrosVotacionAsesor.Lista`). Lista vacía o sin fila = nadie.
+- En este modo Dirección e Informática NO entran por serlo: solo si están en la lista.
+- Motivo del 403 y de `GET …/Puede`: «El asesor se está abriendo poco a poco: todavía no está disponible para su usuario.»
+- Los demás modos no cambian (sin fila sigue siendo «Gestion»). Los clientes de la tienda, como siempre: solo con su interruptor.
+- LA regla es `ReglaPermisosAsesor.Puede` y el único sitio del controlador que la llama es `Puede()`: Preguntar, Puede, Valoracion,
+  juego, reto, marcador, conversaciones, validaciones y trivial pasan por ahí. La supervisión (Propuestas, Forzar, Criterios, Importar,
+  Estado, Mensajes…) sigue siendo solo Dirección e Informática. En Valoracion, Dirección e Informática siguen pudiendo valorar sin
+  «Puede», como con «Apagado» (supervisión).
+- La lista se lee con la misma caché de un minuto que los demás parámetros y solo con el modo «Usuarios»: ninguna consulta nueva.
+- `GET …/Estado`: `Modo` = «Usuarios» y `UsuariosEnLaLista` (aditivo).
+- Nesto no cambia: le basta `GET …/Puede`.
+- Pruebas: `BuscadorAsesorControllerTests.ModoUsuarios_*` y `LosOtrosModos_NoMiranLaLista`.

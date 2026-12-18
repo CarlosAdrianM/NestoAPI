@@ -15,7 +15,12 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         /// <summary>Cualquier empleado.</summary>
         Empleados,
         /// <summary>Nadie.</summary>
-        Apagado
+        Apagado,
+        /// <summary>
+        /// Solo los usuarios de la lista «Buscador.Asesor.Usuarios» (18/12/26: se abre poco a poco). Dirección e Informática NO entran por
+        /// serlo, solo si están en la lista; lista vacía o sin fila = nadie.
+        /// </summary>
+        Usuarios
     }
 
     public class PuedeAsesorDTO
@@ -29,11 +34,14 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
 
     /// <summary>
     /// LA REGLA de quién puede preguntar al asesor (pura). Interruptor «Buscador.Asesor» en ParametrosUsuario «(defecto)»: sin fila o
-    /// «Gestion» = solo Dirección e Informática; «Empleados» = cualquier empleado; «Apagado» = nadie. Los clientes de la tienda, nunca.
+    /// «Gestion» = solo Dirección e Informática; «Empleados» = cualquier empleado; «Apagado» = nadie; «Usuarios» = solo los de la lista
+    /// <see cref="CLAVE_USUARIOS"/> (18/12/26). Los clientes de la tienda, solo con su interruptor propio.
     /// </summary>
     public static class ReglaPermisosAsesor
     {
         public const string CLAVE_MODO = "Buscador.Asesor";
+        /// <summary>Con el modo «Usuarios»: usuarios de Windows separados por coma o punto y coma, sin dominio (18/12/26).</summary>
+        public const string CLAVE_USUARIOS = "Buscador.Asesor.Usuarios";
         public const string CLAVE_PREGUNTAS_DIA = "Buscador.Asesor.PreguntasDia";
         public const string CLAVE_GASTO_DIA = "Buscador.Asesor.GastoDiaUsd";
         public const string CLAVE_MODELO = "Buscador.Asesor.Modelo";
@@ -44,6 +52,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const string MOTIVO_TIENDA = "El asesor no está disponible para clientes de la tienda.";
         public const string MOTIVO_APAGADO = "El asesor está apagado.";
         public const string MOTIVO_SOLO_GESTION = "Por ahora el asesor solo está abierto a Dirección e Informática.";
+        public const string MOTIVO_USUARIOS = "El asesor se está abriendo poco a poco: todavía no está disponible para su usuario.";
 
         public static ModoAsesor InterpretarModo(string valor)
         {
@@ -51,6 +60,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             {
                 case "EMPLEADOS":
                     return ModoAsesor.Empleados;
+                case "USUARIOS":
+                    return ModoAsesor.Usuarios;
                 case "APAGADO":
                 case "0":
                     return ModoAsesor.Apagado;
@@ -78,7 +89,17 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         /// Los clientes de la tienda solo con su interruptor propio (<see cref="ReglaLimitesClientesAsesor.CLAVE_ABIERTO"/>, sin fila =
         /// cerrado), que no cambia con «Empleados»; «Apagado» apaga también a los clientes.
         /// </summary>
-        public static PuedeAsesorDTO Puede(ModoAsesor modo, bool esClienteTienda, bool esGestion, bool clientesAbiertos = false)
+        /// <summary>La lista de <see cref="CLAVE_USUARIOS"/>: sin dominio, sin espacios y sin distinguir mayúsculas (como la de la directora técnica).</summary>
+        public static System.Collections.Generic.HashSet<string> InterpretarUsuarios(string valor) => ReglaParametrosVotacionAsesor.Lista(valor);
+
+        /// <summary>Si el usuario del token («NUEVAVISION\carlos» o «carlos») está en la lista; vacía = nadie.</summary>
+        public static bool EstaEnLaLista(string lista, string usuario)
+        {
+            string limpio = ReglaPuntosAsesor.UsuarioLibro(usuario);
+            return limpio.Length > 0 && InterpretarUsuarios(lista).Contains(limpio);
+        }
+
+        public static PuedeAsesorDTO Puede(ModoAsesor modo, bool esClienteTienda, bool esGestion, bool clientesAbiertos = false, bool enLaLista = false)
         {
             if (esClienteTienda)
             {
@@ -94,19 +115,26 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     return new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_APAGADO };
                 case ModoAsesor.Empleados:
                     return new PuedeAsesorDTO { Puede = true };
+                case ModoAsesor.Usuarios:
+                    // Solo la lista: Dirección e Informática no entran por serlo
+                    return enLaLista ? new PuedeAsesorDTO { Puede = true } : new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_USUARIOS };
                 default:
                     return esGestion ? new PuedeAsesorDTO { Puede = true } : new PuedeAsesorDTO { Puede = false, Motivo = MOTIVO_SOLO_GESTION };
             }
         }
 
-        public static PuedeAsesorDTO Puede(ModoAsesor modo, IPrincipal usuario, bool clientesAbiertos = false) =>
-            Puede(modo, ValidadorAccesoCliente.EsClienteTienda(usuario), EsGestion(usuario), clientesAbiertos);
+        /// <param name="listaUsuarios">El valor de <see cref="CLAVE_USUARIOS"/>; solo cuenta con el modo «Usuarios».</param>
+        public static PuedeAsesorDTO Puede(ModoAsesor modo, IPrincipal usuario, bool clientesAbiertos = false, string listaUsuarios = null) =>
+            Puede(modo, ValidadorAccesoCliente.EsClienteTienda(usuario), EsGestion(usuario), clientesAbiertos,
+                modo == ModoAsesor.Usuarios && EstaEnLaLista(listaUsuarios, usuario?.Identity?.Name));
     }
 
     /// <summary>Los parámetros del asesor (interruptor, topes y modelo).</summary>
     public interface IParametrosAsesor
     {
         ModoAsesor Modo();
+        /// <summary>El valor de <see cref="ReglaPermisosAsesor.CLAVE_USUARIOS"/> tal cual (null = sin fila = nadie).</summary>
+        string Usuarios();
         int PreguntasDia();
         decimal GastoDiaUsd();
         string Modelo();
@@ -151,6 +179,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         }
 
         public ModoAsesor Modo() => ReglaPermisosAsesor.InterpretarModo(Leer(ReglaPermisosAsesor.CLAVE_MODO));
+        public string Usuarios() => Leer(ReglaPermisosAsesor.CLAVE_USUARIOS);
         public int PreguntasDia() => ReglaPermisosAsesor.InterpretarPreguntasDia(Leer(ReglaPermisosAsesor.CLAVE_PREGUNTAS_DIA));
         public decimal GastoDiaUsd() => ReglaPermisosAsesor.InterpretarGastoDia(Leer(ReglaPermisosAsesor.CLAVE_GASTO_DIA));
         public string Modelo() => ReglaPermisosAsesor.InterpretarModelo(Leer(ReglaPermisosAsesor.CLAVE_MODELO));

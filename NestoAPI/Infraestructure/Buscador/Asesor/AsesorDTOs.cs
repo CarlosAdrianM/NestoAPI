@@ -280,6 +280,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public bool ClientesAbiertos { get; set; }
         public decimal TopeGastoDiaClientesUsd { get; set; }
         public string Modo { get; set; }
+        /// <summary>Cuántos usuarios hay en Buscador.Asesor.Usuarios (solo cuenta con el modo «Usuarios»; 18/12/26, aditivo).</summary>
+        public int UsuariosEnLaLista { get; set; }
         public string Modelo { get; set; }
         public int TopePreguntasDia { get; set; }
         public decimal TopeGastoDiaUsd { get; set; }
