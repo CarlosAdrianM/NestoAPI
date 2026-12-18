@@ -346,7 +346,7 @@ namespace NestoAPI.Infraestructure.Remesas
             }
         }
 
-        private static MovimientoRemesaDTO MapearMovimiento(ExtractoCliente e)
+        internal static MovimientoRemesaDTO MapearMovimiento(ExtractoCliente e)
         {
             return new MovimientoRemesaDTO
             {
@@ -358,7 +358,11 @@ namespace NestoAPI.Infraestructure.Remesas
                 Concepto = e.Concepto?.Trim(),
                 Importe = e.Importe,
                 Ccc = e.CCC?.Trim(),
-                Fecha = e.Fecha
+                Fecha = e.Fecha,
+                ImportePdte = e.ImportePdte,
+                FechaVto = e.FechaVto,
+                Ruta = e.Ruta?.Trim(),
+                Vendedor = e.Vendedor?.Trim()
             };
         }
     }

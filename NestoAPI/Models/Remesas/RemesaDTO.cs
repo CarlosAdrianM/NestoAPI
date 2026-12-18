@@ -32,6 +32,11 @@ namespace NestoAPI.Models.Remesas
         public string Ccc { get; set; }
         // Slice 5: el grid de detalle de impagados pinta también la fecha del efecto.
         public DateTime Fecha { get; set; }
+        // Carlos 18/12/26 (ADITIVO): la rejilla de impagados tenía estas cuatro columnas siempre en blanco; salen del propio apunte.
+        public decimal ImportePdte { get; set; }
+        public DateTime? FechaVto { get; set; }
+        public string Ruta { get; set; }
+        public string Vendedor { get; set; }
         /// <summary>
         /// Nesto#666 (18/12/26, ADITIVO): solo en GET api/Remesas/Impagados/Movimientos, cómo se avisó al cliente antes de girar el
         /// recibo (ReglaAvisoImpagado). Null en los movimientos de una remesa, en los apuntes de gastos y si no se han podido leer las

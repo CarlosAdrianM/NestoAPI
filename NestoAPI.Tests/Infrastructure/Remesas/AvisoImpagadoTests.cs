@@ -280,5 +280,20 @@ namespace NestoAPI.Tests.Infrastructure.Remesas
         }
 
         #endregion
+
+        [TestMethod]
+        public void MapearMovimiento_TraeLoQueLaRejillaDeImpagadosPintabaEnBlanco()
+        {
+            MovimientoRemesaDTO m = RemesasService.MapearMovimiento(new NestoAPI.Models.ExtractoCliente
+            {
+                Nº_Orden = 7, Número = "15191     ", Importe = 120.5m, ImportePdte = 120.5m,
+                FechaVto = new DateTime(2026, 12, 10), Ruta = "AT ", Vendedor = "NV ", Fecha = new DateTime(2026, 12, 15)
+            });
+
+            Assert.AreEqual(120.5m, m.ImportePdte);
+            Assert.AreEqual(new DateTime(2026, 12, 10), m.FechaVto);
+            Assert.AreEqual("AT", m.Ruta);
+            Assert.AreEqual("NV", m.Vendedor);
+        }
     }
 }
