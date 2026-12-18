@@ -805,6 +805,7 @@
     <Compile Include="Controllers\AvisosFichaControllerTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\ServicioPreparacionAlmacenTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\LecturasDeMasTests.cs" />
+    <Compile Include="Infrastructure\PreparacionAlmacen\LecturaFueraDeReposicionTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PackingNotasSoloTextoTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PackingAvisosPickingTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\PlanificadorRecepcionCompraTests.cs" />

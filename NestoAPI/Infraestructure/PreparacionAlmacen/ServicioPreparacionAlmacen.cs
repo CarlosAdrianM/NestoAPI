@@ -592,8 +592,20 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 Terminada = estado.Terminado,
                 Completa = estado.Completo,
                 UnidadesEnFalta = estado.Productos.Sum(p => p.Faltas),
-                DeMas = deMas
+                DeMas = deMas,
+                // Novedades 1719/1720 (18/12/26): en una reposición, lo leído de productos que ya no están en ella (no viaja si no hay)
+                FueraDeLaRecogida = LecturasFuera(tipo, numero, recorrido, lecturas)
             };
+        }
+
+        private static List<LecturaFueraRecogidaDTO> LecturasFuera(string tipo, int numero, List<LineaPickingAlmacenDTO> recorrido, List<LecturaPickingAlmacen> lecturas)
+        {
+            if (!ReglaLecturaFueraDeReposicion.Aplica(tipo))
+            {
+                return null;
+            }
+            List<LecturaFueraRecogidaDTO> fuera = ReglaLecturaFueraDeReposicion.Fuera(numero, recorrido, lecturas);
+            return fuera.Count == 0 ? null : fuera;
         }
 
         /// <summary>
@@ -1073,6 +1085,8 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                     exceso.Unidades,
                     exceso.Hueco,
                     exceso.LoHabiaCogido,
+                    // Novedades 1719/1720: el producto ya no estaba en la reposición (dado por «No está» o quitado)
+                    exceso.FueraDeLaRecogida,
                     exceso.IdCliente,
                     Dispositivo = escaneo?.Dispositivo,
                     FechaEscaneo = exceso.Cuando,

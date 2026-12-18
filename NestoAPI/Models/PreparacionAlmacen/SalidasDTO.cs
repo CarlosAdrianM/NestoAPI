@@ -104,6 +104,12 @@ namespace NestoAPI.Models.PreparacionAlmacen
         /// <summary>Lo cogido de la parada ahora (Resuelto − Faltas).</summary>
         public int Cogidas { get; set; }
         public int Faltas { get; set; }
+        /// <summary>
+        /// Novedades 1719/1720 (18/12/26, ADITIVO): true si se ha corregido lo leído de un producto que ya no está en la reposición (no hay
+        /// parada: <see cref="Linea"/> va null y <see cref="Cogidas"/> es lo que queda leído de él). No viaja en las correcciones de siempre.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? FueraDeLaRecogida { get; set; }
     }
 
     /// <summary>
