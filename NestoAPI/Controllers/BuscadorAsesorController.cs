@@ -1,5 +1,6 @@
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Buscador.Asesor;
+using NestoAPI.Infraestructure.PreparacionAlmacen;
 using NestoAPI.Infraestructure.Productos;
 using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Models;
@@ -45,13 +46,19 @@ namespace NestoAPI.Controllers
         private readonly Func<ServicioVectoresAsesor> vectores;
         private readonly IProgramadorAsesor programador;
         private readonly Action<Exception> registrar;
+        private readonly Func<ServicioJuegoAsesor> juego;
+        private readonly IAvisadorPasosAsesor pasos;
 
         public BuscadorAsesorController()
         {
             parametros = new ParametrosAsesorUsuario();
             catalogo = ProveedorCatalogoAsesor.Instancia;
             servicio = () => new ServicioAsesorBuscador(RepositorioAsesorSql.DesdeConfiguracion(), catalogo, new ClienteIaAsesorOpenAI(), parametros,
-                () => LectorDisponiblesProductosSql.DesdeConfiguracion());
+                () => LectorDisponiblesProductosSql.DesdeConfiguracion(), fotos: new FotosProductoAlmacen());
+            juego = () => new ServicioJuegoAsesor(RepositorioAsesorSql.DesdeConfiguracion(), RepositorioJuegoAsesorSql.DesdeConfiguracion(), catalogo,
+                new TarjetasAsesor(() => LectorDisponiblesProductosSql.DesdeConfiguracion(), new FotosProductoAlmacen(), ex => ElmahHelper.Log(ex, "Sistema (asesor)")),
+                parametros);
+            pasos = new AvisadorPasosAsesor();
             importador = () =>
             {
                 NVEntities db = new NVEntities();
@@ -64,10 +71,13 @@ namespace NestoAPI.Controllers
             registrar = ex => ElmahHelper.Log(ex);
         }
 
+        /// <param name="juego">Sin él (pruebas de antes del juego), la valoración va por el camino de siempre y sin puntos.</param>
         internal BuscadorAsesorController(Func<ServicioAsesorBuscador> servicio, IParametrosAsesor parametros, Func<IImportadorAsesor> importador = null,
             IProveedorCatalogoAsesor catalogo = null, Func<ServicioVectoresAsesor> vectores = null, IProgramadorAsesor programador = null,
-            Action<Exception> registrar = null)
+            Action<Exception> registrar = null, Func<ServicioJuegoAsesor> juego = null, IAvisadorPasosAsesor pasos = null)
         {
+            this.juego = juego;
+            this.pasos = pasos;
             this.servicio = servicio;
             this.parametros = parametros;
             this.importador = importador;
@@ -148,6 +158,21 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.NotFound, ex.Message);
             }
+            catch (AsesorJuegoSinTablasException ex)
+            {
+                return Error(HttpStatusCode.ServiceUnavailable, AsesorJuegoSinTablasException.CODIGO, ex.Message);
+            }
+            catch (AsesorPeticionInvalidaException ex)
+            {
+                return Content(HttpStatusCode.BadRequest, ex.Motivo);
+            }
+        }
+
+        /// <summary>Lo del juego y las conversaciones (solo empleados: el filtro de la clase ya cierra a los clientes): 403 si no «Puede».</summary>
+        private IHttpActionResult NoPuede()
+        {
+            PuedeAsesorDTO puede = Puede();
+            return puede.Puede ? null : Content(HttpStatusCode.Forbidden, puede.Motivo);
         }
 
         // GET api/Buscador/Asesor/Puede
@@ -179,9 +204,22 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(MENSAJE_PREGUNTA);
             }
+            // Los pasos en vivo y los puntos, solo a empleados (lo nuevo va cerrado a los clientes de la tienda)
+            string idPeticion = EsTokenTienda ? null : PasosVivosAsesor.IdValido(peticion.IdPeticion);
+            string usuario = Usuario;
+            Action<string, string> alPaso = idPeticion == null || pasos == null
+                ? (Action<string, string>)null
+                : (paso, texto) => pasos.Avisar(usuario, new PasoVivoAsesorDTO { IdPeticion = idPeticion, Paso = paso, Texto = texto });
             return await Atender(async () =>
-                Ok(await servicio().PreguntarAsync(peticion.Charla, pregunta, Usuario, EsGestion && !EsClienteTienda, EsClienteTienda ? ClienteDelToken : null)
-                    .ConfigureAwait(false))).ConfigureAwait(false);
+            {
+                RespuestaPreguntarAsesorDTO r = await servicio().PreguntarAsync(peticion.Charla, pregunta, usuario, EsGestion && !EsClienteTienda,
+                    EsClienteTienda ? ClienteDelToken : null, alPaso).ConfigureAwait(false);
+                if (!EsTokenTienda && juego != null)
+                {
+                    r.Puntos = await juego().PuntuarPreguntaAsync(r, usuario).ConfigureAwait(false);
+                }
+                return Ok(r);
+            }).ConfigureAwait(false);
         }
 
         // POST api/Buscador/Asesor/Mensajes/{id}/Valoracion
@@ -200,7 +238,9 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, Puede().Motivo);
             }
             string nota = NOTAS.FirstOrDefault(n => string.Equals(n, valoracion?.Nota?.Trim(), StringComparison.OrdinalIgnoreCase));
-            if (nota == null)
+            // 18/12/26: para los empleados la nota es opcional (si no viene, se deduce: ReglaNotaAsesor); los clientes, como siempre
+            bool conJuego = !EsTokenTienda && juego != null;
+            if (valoracion == null || (nota == null && (!conJuego || !string.IsNullOrWhiteSpace(valoracion.Nota))))
             {
                 return BadRequest("Ponga una nota: Bien, Regular o Mal.");
             }
@@ -209,11 +249,106 @@ namespace NestoAPI.Controllers
                 return BadRequest("Como mucho 20 productos en cada lista.");
             }
             valoracion.Nota = nota;
+            if (conJuego)
+            {
+                return await Atender(async () => Ok(await juego().ValorarAsync(id, Usuario, EsGestion, valoracion).ConfigureAwait(false))).ConfigureAwait(false);
+            }
             return await Atender(async () =>
             {
                 await servicio().ValorarAsync(id, Usuario, EsGestion && !EsClienteTienda, valoracion).ConfigureAwait(false);
                 return Ok();
             }).ConfigureAwait(false);
+        }
+
+        // GET api/Buscador/Asesor/Reto[?otro=true]
+        /// <summary>El reto de hoy (la pregunta de un compañero, sin decir de quién, con sus opciones barajadas); 204 si no hay ninguno.</summary>
+        [HttpGet]
+        [Route("api/Buscador/Asesor/Reto")]
+        [ResponseType(typeof(RetoAsesorDTO))]
+        public async Task<IHttpActionResult> GetReto(bool otro = false)
+        {
+            IHttpActionResult no = NoPuede();
+            if (no != null)
+            {
+                return no;
+            }
+            return await Atender(async () =>
+            {
+                RetoAsesorDTO r = await juego().RetoAsync(Usuario, otro).ConfigureAwait(false);
+                return r == null ? StatusCode(HttpStatusCode.NoContent) : (IHttpActionResult)Ok(r);
+            }).ConfigureAwait(false);
+        }
+
+        // POST api/Buscador/Asesor/Mensajes/{id}/Reto {Apto: true|false|null}
+        [HttpPost]
+        [Route("api/Buscador/Asesor/Mensajes/{id:int}/Reto")]
+        [ResponseType(typeof(ResultadoRetoAptoAsesorDTO))]
+        public async Task<IHttpActionResult> PostReto(int id, [FromBody] PeticionRetoAptoAsesorDTO peticion)
+        {
+            if (!EsGestion)
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
+            }
+            return await Atender(async () => Ok(await juego().RetoAptoAsync(id, peticion?.Apto, Usuario).ConfigureAwait(false))).ConfigureAwait(false);
+        }
+
+        // GET api/Buscador/Asesor/Marcador
+        [HttpGet]
+        [Route("api/Buscador/Asesor/Marcador")]
+        [ResponseType(typeof(MarcadorAsesorDTO))]
+        public async Task<IHttpActionResult> GetMarcador()
+        {
+            IHttpActionResult no = NoPuede();
+            if (no != null)
+            {
+                return no;
+            }
+            return await Atender(async () => Ok(await juego().MarcadorAsync(Usuario).ConfigureAwait(false))).ConfigureAwait(false);
+        }
+
+        // POST api/Buscador/Asesor/Puntos {Usuario, Concepto: Criterio|Ajuste, Puntos?, Mensaje?, Motivo, Ensayo = true}
+        [HttpPost]
+        [Route("api/Buscador/Asesor/Puntos")]
+        [ResponseType(typeof(ResultadoPuntosAsesorDTO))]
+        public async Task<IHttpActionResult> PostPuntos([FromBody] PeticionPuntosAsesorDTO peticion)
+        {
+            if (!EsGestion)
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
+            }
+            if (peticion == null)
+            {
+                return BadRequest("Mande el usuario, el concepto, los puntos y el motivo.");
+            }
+            return await Atender(async () => Ok(await juego().PuntosAManoAsync(peticion, Usuario).ConfigureAwait(false))).ConfigureAwait(false);
+        }
+
+        // GET api/Buscador/Asesor/Charlas?pagina=1&tamano=20
+        [HttpGet]
+        [Route("api/Buscador/Asesor/Charlas")]
+        [ResponseType(typeof(List<CharlaResumenAsesorDTO>))]
+        public async Task<IHttpActionResult> GetCharlas(int pagina = 1, int tamano = 20)
+        {
+            IHttpActionResult no = NoPuede();
+            if (no != null)
+            {
+                return no;
+            }
+            return await Atender(async () => Ok(await juego().CharlasAsync(Usuario, pagina, tamano).ConfigureAwait(false))).ConfigureAwait(false);
+        }
+
+        // GET api/Buscador/Asesor/Charlas/{charla}
+        [HttpGet]
+        [Route("api/Buscador/Asesor/Charlas/{charla:guid}")]
+        [ResponseType(typeof(CharlaAsesorDTO))]
+        public async Task<IHttpActionResult> GetCharla(Guid charla)
+        {
+            IHttpActionResult no = NoPuede();
+            if (no != null)
+            {
+                return no;
+            }
+            return await Atender(async () => Ok(await juego().CharlaAsync(charla, Usuario, EsGestion).ConfigureAwait(false))).ConfigureAwait(false);
         }
 
         // GET api/Buscador/Asesor/Mensajes?desde=&hasta=&nota=&pagina=1&tamano=50

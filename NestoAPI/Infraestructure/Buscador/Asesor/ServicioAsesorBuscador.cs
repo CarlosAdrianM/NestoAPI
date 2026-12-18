@@ -1,4 +1,5 @@
 using NestoAPI.Infraestructure.Club;
+using NestoAPI.Infraestructure.PreparacionAlmacen;
 using NestoAPI.Infraestructure.Productos;
 using NestoAPI.Models;
 using Newtonsoft.Json;
@@ -32,16 +33,17 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         private readonly IProveedorCatalogoAsesor catalogo;
         private readonly IClienteIaAsesor ia;
         private readonly IParametrosAsesor parametros;
-        private readonly Func<ILectorDisponiblesProductos> disponibles;
+        private readonly TarjetasAsesor tarjetas;
         private readonly Action<Exception> registrar;
         private readonly Func<string, Task<NivelVigenteClub>> nivelClub;
         private readonly Func<DateTime> ahora;
 
         /// <param name="nivelClub">El nivel vigente del club de un cliente de la tienda; null = no se sabe. Por defecto, el del login de la tienda
         /// (<see cref="NivelClubLogin"/>: 1,5 s como mucho y nunca lanza).</param>
+        /// <param name="fotos">La foto de las tarjetas (18/12/26); sin él, sin foto.</param>
         public ServicioAsesorBuscador(IRepositorioAsesor repositorio, IProveedorCatalogoAsesor catalogo, IClienteIaAsesor ia, IParametrosAsesor parametros,
             Func<ILectorDisponiblesProductos> disponibles, Action<Exception> registrar = null, Func<string, Task<NivelVigenteClub>> nivelClub = null,
-            Func<DateTime> ahora = null)
+            Func<DateTime> ahora = null, IFotosProductoAlmacen fotos = null)
         {
             this.nivelClub = nivelClub ?? (cliente => NivelClubLogin.Leer(new ServicioClub(), Constantes.Empresas.EMPRESA_POR_DEFECTO, cliente));
             this.ahora = ahora ?? (() => DateTime.Now);
@@ -49,8 +51,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             this.catalogo = catalogo ?? throw new ArgumentNullException(nameof(catalogo));
             this.ia = ia ?? throw new ArgumentNullException(nameof(ia));
             this.parametros = parametros ?? throw new ArgumentNullException(nameof(parametros));
-            this.disponibles = disponibles;
             this.registrar = registrar ?? (ex => ElmahHelper.Log(ex, "Sistema (asesor)"));
+            tarjetas = new TarjetasAsesor(disponibles, fotos, this.registrar);
         }
 
         private class Paso
@@ -180,8 +182,27 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
 
         /// <param name="clienteTienda">El cliente del token si pregunta un cliente de la tienda (límites según su nivel del club); null si es
         /// un empleado.</param>
-        public async Task<RespuestaPreguntarAsesorDTO> PreguntarAsync(Guid? charla, string pregunta, string usuario, bool conDetalle, string clienteTienda = null)
+        /// <param name="alPaso">Se llama al empezar cada paso (ENTENDER, BUSCAR, ELEGIR, REPASO, DUDA, JUEZ) con el texto para la pantalla
+        /// (<see cref="PasosVivosAsesor"/>). Si falla, la pregunta sigue.</param>
+        public async Task<RespuestaPreguntarAsesorDTO> PreguntarAsync(Guid? charla, string pregunta, string usuario, bool conDetalle, string clienteTienda = null,
+            Action<string, string> alPaso = null)
         {
+            void Paso(string paso, string texto)
+            {
+                if (alPaso == null)
+                {
+                    return;
+                }
+                try
+                {
+                    alPaso(paso, texto);
+                }
+                catch (Exception ex)
+                {
+                    registrar(new Exception("[Buscador asesor] No se ha podido avisar del paso " + paso + ": " + ex.Message, ex));
+                }
+            }
+
             Stopwatch reloj = Stopwatch.StartNew();
             string q = (pregunta ?? string.Empty).Trim();
             if (q.Length == 0 || q.Length > LARGO_MAXIMO_PREGUNTA)
@@ -286,6 +307,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             }
             else
             {
+                Paso(PasosVivosAsesor.ENTENDER, PasosVivosAsesor.TextoEntender);
                 string entender = Texto(cat, TextosAsesor.ENTENDER);
                 string textoClase = Texto(cat, TextosAsesor.CLASE);
                 if (h.Count > 0)
@@ -325,6 +347,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 respuesta = ReglaRespuestaAsesor.Corte(entendido, entera);
                 if (respuesta == null && tipo == TiposPreguntaAsesor.DUDA)
                 {
+                    Paso(PasosVivosAsesor.DUDA, PasosVivosAsesor.TextoDuda);
                     float[][] v = await Vectores(cat, DudaAsesor.TextosVectores(entera, clase), pasos).ConfigureAwait(false);
                     preparada = DudaAsesor.Preparar(cat, entera, clase, v[0], v[1]);
                     string textoDuda = Texto(cat, TextosAsesor.DUDA);
@@ -333,6 +356,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     JObject corregida = null;
                     if (ReglaDudaAsesor.HayQueJuzgar(primera, clase))
                     {
+                        Paso(PasosVivosAsesor.JUEZ, PasosVivosAsesor.TextoJuez);
                         juez = await ChatJson("JUEZ", modelo, Texto(cat, TextosAsesor.JUEZ), ReglaDudaAsesor.MensajeJuez(entera, primera), ReglaDudaAsesor.TOKENS_JUEZ, pasos).ConfigureAwait(false);
                         if (ReglaDudaAsesor.HayQueCorregir(juez))
                         {
@@ -346,16 +370,19 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 else if (respuesta == null)
                 {
                     // v4: fuera lo que lleva lo que no quiere y, si pide un producto, los aparatos (por programa)
+                    Paso(PasosVivosAsesor.BUSCAR, PasosVivosAsesor.TextoBuscar(cat.Productos.Count));
                     filtro = ReglaFiltrosAsesor.Preparar(cat, entendido, Familias(cat));
                     float[][] v = await Vectores(cat, new[] { entera, BuscadorAsesor.Busqueda(entendido, entera) }, pasos).ConfigureAwait(false);
                     busqueda = BuscadorAsesor.Buscar(cat, entera, entendido, v[0], v[1], filtro.Dentro);
                     busqueda.MensajeElegir = ReglaFiltrosAsesor.MensajeElegir(busqueda.MensajeElegir, filtro, Texto(cat, TextosAsesor.NOTA_SIN));
                     candidatos = busqueda.Candidatos.Select(i => cat.Productos[i]).ToList();
+                    Paso(PasosVivosAsesor.ELEGIR, PasosVivosAsesor.TextoElegir);
                     JObject elegir = await ChatJson("ELEGIR", modelo, Texto(cat, TextosAsesor.ELEGIR), busqueda.MensajeElegir, TOKENS_ELEGIR, pasos).ConfigureAwait(false);
                     ReglaRespuestaAsesor.ArreglarReferencias(elegir, busqueda.MensajeElegir);
                     respuesta = ReglaRespuestaAsesor.Procesar(elegir, candidatos, entera);
                     if (respuesta.PreguntaClave != null)
                     {
+                        Paso(PasosVivosAsesor.REPASO, PasosVivosAsesor.TextoRepaso);
                         JObject repaso = await ChatJson("REPASO", modelo, Texto(cat, TextosAsesor.REPASO),
                             ReglaRespuestaAsesor.MensajeRepaso(entera, respuesta), TOKENS_REPASO, pasos).ConfigureAwait(false);
                         ReglaRespuestaAsesor.AplicarRepaso(respuesta, repaso);
@@ -370,8 +397,6 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 tipo = TiposPreguntaAsesor.RECOMENDAR;
             }
 
-            List<string> nombrados = duda?.Nombrados.Select(n => n.Producto).ToList() ?? new List<string>();
-            Dictionary<string, int?> disponible = LeerDisponibles(respuesta.Opciones.Select(o => o.Producto).Concat(nombrados).Distinct().ToList());
             List<PasoAsesorDTO> pasosDTO = pasos.Select(p => p.DTO()).ToList();
             DetalleAsesorDTO detalle = new DetalleAsesorDTO
             {
@@ -405,8 +430,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     Producto = o.Producto,
                     Nombre = o.Nombre,
                     Familia = o.Familia,
-                    PorQue = o.PorQue,
-                    Disponible = disponible.TryGetValue(o.Producto, out int? d) ? d : null
+                    PorQue = o.PorQue
                 }).ToList(),
                 Aviso = respuesta.Aviso,
                 Tipo = tipo,
@@ -415,13 +439,18 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 Nombrados = (duda?.Nombrados ?? new List<NombradoAsesor>()).Select(n => new NombradoAsesorDTO
                 {
                     Producto = n.Producto,
-                    Nombre = n.Nombre,
-                    Disponible = disponible.TryGetValue(n.Producto, out int? d) ? d : null
+                    Nombre = n.Nombre
                 }).ToList(),
                 PreguntasRestantes = cuota.Restantes,
                 TopeDia = cuota.TopeDia,
-                NivelClub = cuota.NivelClub
+                NivelClub = cuota.NivelClub,
+                // El juego (18/12/26): cuenta la pregunta nueva de un empleado que no se ha cortado por fuera de tema
+                CuentaParaElJuego = cliente == null && !esContinuacion && respuesta.Corte != ReglaRespuestaAsesor.CORTE_FUERA
             };
+            // El disponible de opciones y nombrados (a todos, como siempre); lo de la tarjeta y el de «según la respuesta», solo a empleados
+            // (una sola lectura del disponible y una de las fotos)
+            IEnumerable<ITarjetaAsesor> conDisponible = dto.Opciones.Cast<ITarjetaAsesor>().Concat(dto.Nombrados);
+            await tarjetas.Completar(cat, cliente == null ? conDisponible.Concat(dto.SegunRespuesta) : conDisponible, true, cliente == null).ConfigureAwait(false);
             dto.Milisegundos = reloj.ElapsedMilliseconds;
 
             try
@@ -483,30 +512,6 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 throw new AsesorIaException("Los vectores de la pregunta no tienen la forma esperada.");
             }
             return e.Vectores.ToArray();
-        }
-
-        /// <summary>El disponible de las opciones finales con el núcleo de GET api/Productos/Disponibles; si falla, null y la respuesta sale igual.</summary>
-        private Dictionary<string, int?> LeerDisponibles(List<string> productos)
-        {
-            Dictionary<string, int?> r = new Dictionary<string, int?>(StringComparer.OrdinalIgnoreCase);
-            if (productos.Count == 0 || disponibles == null)
-            {
-                return r;
-            }
-            try
-            {
-                List<string> lista = ReglaDisponiblesProductos.Normalizar(productos);
-                List<CantidadesStockAlmacen> filas = disponibles().Leer(lista, ReglaDisponiblesProductos.ALMACENES);
-                foreach (DisponibleProductoDTO d in ReglaDisponiblesProductos.Montar(lista, ReglaDisponiblesProductos.ALMACENES, filas))
-                {
-                    r[d.Producto] = d.CantidadDisponibleTotal;
-                }
-            }
-            catch (Exception ex)
-            {
-                registrar(new Exception("[Buscador asesor] No se ha podido leer el disponible: " + ex.Message, ex));
-            }
-            return r;
         }
 
         /// <summary>Valorar un mensaje: quien lo preguntó o Dirección e Informática. Idempotente por usuario (la segunda vez la cambia).</summary>

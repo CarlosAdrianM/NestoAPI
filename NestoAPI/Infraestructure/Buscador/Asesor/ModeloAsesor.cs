@@ -45,6 +45,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public int Estado { get; set; }
         public bool Exclusivo { get; set; }
         public int? Tamano { get; set; }
+        /// <summary>Productos.UnidadMedida (para la tarjeta; no interviene en la búsqueda).</summary>
+        public string UnidadMedida { get; set; }
         /// <summary>El texto de la ficha (limpio).</summary>
         public string Texto { get; set; }
         /// <summary>El resumen de la ficha (dict del prototipo, «r»), o null.</summary>

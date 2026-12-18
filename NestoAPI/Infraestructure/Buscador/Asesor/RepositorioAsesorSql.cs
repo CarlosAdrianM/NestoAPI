@@ -345,7 +345,8 @@ SELECT RTRIM(f.Producto), f.Texto, f.Resumen, f.Venta,
        CAST(ISNULL(p.PVP, 0) AS float) AS Pvp,
        CAST(ISNULL(p.Estado, 0) AS int) AS Estado,
        CAST(ISNULL(p.ExclusivoProfesional, 0) AS bit) AS Exclusivo,
-       CAST(p.[Tamaño] AS int) AS Tamano
+       CAST(p.[Tamaño] AS int) AS Tamano,
+       NULLIF(LTRIM(RTRIM(p.UnidadMedida)), '') AS UnidadMedida
 FROM dbo.BuscadorAsesorFichas f
 LEFT JOIN Productos p ON p.Empresa = @empresa AND p.[Número] = f.Producto
 LEFT JOIN SubGruposProducto s ON s.Empresa = p.Empresa AND s.Grupo = p.Grupo AND s.[Número] = p.SubGrupo
@@ -398,7 +399,8 @@ ORDER BY f.Producto;";
                         Pvp = l.GetDouble(9),
                         Estado = estado,
                         Exclusivo = l.GetBoolean(11),
-                        Tamano = l.IsDBNull(12) ? (int?)null : l.GetInt32(12)
+                        Tamano = l.IsDBNull(12) ? (int?)null : l.GetInt32(12),
+                        UnidadMedida = Cad(l, 13)
                     });
                 }
                 return d;

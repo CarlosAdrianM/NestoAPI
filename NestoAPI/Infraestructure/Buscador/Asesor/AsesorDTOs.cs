@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
@@ -54,9 +55,22 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     {
         public Guid? Charla { get; set; }
         public string Pregunta { get; set; }
+        /// <summary>Opcional (lo elige quien pregunta): si viene, los pasos llegan por SignalR («asesorPaso»). Aditivo.</summary>
+        public string IdPeticion { get; set; }
     }
 
-    public class OpcionAsesorDTO
+    /// <summary>Lo que hace falta para pintar la tarjeta de un producto (Precio, foto, tamaño y unidad, y el disponible).</summary>
+    public interface ITarjetaAsesor
+    {
+        string Producto { get; }
+        int? Disponible { get; set; }
+        decimal? Precio { get; set; }
+        string UrlFoto { get; set; }
+        int? Tamano { get; set; }
+        string UnidadMedida { get; set; }
+    }
+
+    public class OpcionAsesorDTO : ITarjetaAsesor
     {
         public string Producto { get; set; }
         public string Nombre { get; set; }
@@ -64,23 +78,49 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public string PorQue { get; set; }
         /// <summary>Unidades disponibles (ALG, REI y ALC); null si no se han podido leer.</summary>
         public int? Disponible { get; set; }
+        /// <summary>PVP de la ficha (null si no se sabe). Aditivo, para pintar la tarjeta.</summary>
+        public decimal? Precio { get; set; }
+        /// <summary>La foto del producto (la misma que la ficha); null si no tiene o la tienda no contesta a tiempo. Aditivo.</summary>
+        public string UrlFoto { get; set; }
+        /// <summary>Productos.Tamaño (null si no consta). Aditivo.</summary>
+        public int? Tamano { get; set; }
+        /// <summary>Productos.UnidadMedida (null si no consta). Aditivo.</summary>
+        public string UnidadMedida { get; set; }
     }
 
-    public class SegunRespuestaAsesorDTO
+    public class SegunRespuestaAsesorDTO : ITarjetaAsesor
     {
         public string Si { get; set; }
         public string Producto { get; set; }
         public string Nombre { get; set; }
         public string PorQue { get; set; }
+        /// <summary>Unidades disponibles (null si no se han podido leer). Aditivo.</summary>
+        public int? Disponible { get; set; }
+        /// <summary>PVP de la ficha (null si no se sabe). Aditivo, para pintar la tarjeta.</summary>
+        public decimal? Precio { get; set; }
+        /// <summary>La foto del producto (la misma que la ficha); null si no tiene o la tienda no contesta a tiempo. Aditivo.</summary>
+        public string UrlFoto { get; set; }
+        /// <summary>Productos.Tamaño (null si no consta). Aditivo.</summary>
+        public int? Tamano { get; set; }
+        /// <summary>Productos.UnidadMedida (null si no consta). Aditivo.</summary>
+        public string UnidadMedida { get; set; }
     }
 
     /// <summary>Un producto que nombra la respuesta a una duda.</summary>
-    public class NombradoAsesorDTO
+    public class NombradoAsesorDTO : ITarjetaAsesor
     {
         public string Producto { get; set; }
         public string Nombre { get; set; }
         /// <summary>Unidades disponibles (null si no se ha podido leer).</summary>
         public int? Disponible { get; set; }
+        /// <summary>PVP de la ficha (null si no se sabe). Aditivo, para pintar la tarjeta.</summary>
+        public decimal? Precio { get; set; }
+        /// <summary>La foto del producto (la misma que la ficha); null si no tiene o la tienda no contesta a tiempo. Aditivo.</summary>
+        public string UrlFoto { get; set; }
+        /// <summary>Productos.Tamaño (null si no consta). Aditivo.</summary>
+        public int? Tamano { get; set; }
+        /// <summary>Productos.UnidadMedida (null si no consta). Aditivo.</summary>
+        public string UnidadMedida { get; set; }
     }
 
     public class PasoAsesorDTO
@@ -147,8 +187,13 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public int? TopeDia { get; set; }
         /// <summary>Clientes de la tienda: "" (sin club o sin saberse), "Oro" o "Platino"; null para los empleados. Aditivo.</summary>
         public string NivelClub { get; set; }
+        /// <summary>Los puntos del juego por esta pregunta (null sin las tablas del juego o para clientes de la tienda). Aditivo.</summary>
+        public PuntosPreguntaAsesorDTO Puntos { get; set; }
         public long Milisegundos { get; set; }
         public DetalleAsesorDTO Detalle { get; set; }
+        /// <summary>Si la pregunta cuenta para el juego (nueva, no fuera de tema, de un empleado). No sale en el JSON.</summary>
+        [JsonIgnore]
+        public bool CuentaParaElJuego { get; set; }
     }
 
     public class ValoracionAsesorDTO
@@ -164,6 +209,19 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public List<string> ProductosOrden { get; set; }
         /// <summary>Referencias que echa en falta.</summary>
         public List<string> ProductosEchaEnFalta { get; set; }
+        /// <summary>El juicio de cada opción juzgada (una por producto). Aditivo.</summary>
+        public List<JuicioOpcionAsesorDTO> Opciones { get; set; }
+        /// <summary>Referencia que echa en falta → por qué la recomendaría. Aditivo.</summary>
+        public Dictionary<string, string> MotivosEchaEnFalta { get; set; }
+    }
+
+    public class JuicioOpcionAsesorDTO
+    {
+        public string Producto { get; set; }
+        /// <summary>«Recomendaria» o «NoEncaja» (<see cref="JuiciosAsesor"/>).</summary>
+        public string Juicio { get; set; }
+        /// <summary>Opcional, 500 caracteres como mucho.</summary>
+        public string Motivo { get; set; }
     }
 
     public class ValoracionGuardadaAsesorDTO : ValoracionAsesorDTO
