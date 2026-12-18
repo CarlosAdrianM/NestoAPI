@@ -1172,6 +1172,12 @@
     <Compile Include="Infraestructure\Buscador\Asesor\ServicioAsesorBuscador.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\TextoPython.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\VectoresAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\JuegoAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\JuegoAsesorDTOs.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\PasosVivosAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\RepositorioJuegoAsesorSql.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ServicioJuegoAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\TarjetasAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\BuscadorJobsService.cs" />
     <Compile Include="Infraestructure\Buscador\RankingClientes.cs" />
     <Compile Include="Infraestructure\Buscador\BuscadorClientes.cs" />

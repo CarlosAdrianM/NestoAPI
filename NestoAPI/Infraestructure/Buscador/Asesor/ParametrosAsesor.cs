@@ -109,6 +109,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         string Modelo();
         /// <summary>Los de los clientes de la tienda: interruptor, gasto del día y límites por nivel del club.</summary>
         ParametrosClientesAsesor Clientes();
+        /// <summary>Juego: las cuentas de prueba que no salen en la clasificación (lista separada por comas; null = ninguna).</summary>
+        string FueraDelMarcador();
     }
 
     /// <summary>Se leen de ParametrosUsuario empresa 1, «(defecto)», y se recuerdan un minuto. Nunca lanza: si no se puede leer, lo de por defecto.</summary>
@@ -147,6 +149,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public int PreguntasDia() => ReglaPermisosAsesor.InterpretarPreguntasDia(Leer(ReglaPermisosAsesor.CLAVE_PREGUNTAS_DIA));
         public decimal GastoDiaUsd() => ReglaPermisosAsesor.InterpretarGastoDia(Leer(ReglaPermisosAsesor.CLAVE_GASTO_DIA));
         public string Modelo() => ReglaPermisosAsesor.InterpretarModelo(Leer(ReglaPermisosAsesor.CLAVE_MODELO));
+        public string FueraDelMarcador() => Leer(ReglaMarcadorAsesor.CLAVE_FUERA_DEL_MARCADOR);
 
         public ParametrosClientesAsesor Clientes()
         {
