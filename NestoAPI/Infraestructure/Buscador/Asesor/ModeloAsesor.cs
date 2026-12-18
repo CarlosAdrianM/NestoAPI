@@ -31,6 +31,16 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const string MARCADOR_NOTA_SIN = "{0}";
 
         public static readonly IReadOnlyList<string> TODOS = new[] { ENTENDER, ELEGIR, REPASO, SIGUE, CLASE, DUDA, JUEZ, DUDA_REPASO, MEDICACION, NOTA_SIN, FAMILIAS_INGREDIENTES };
+
+        /// <summary>
+        /// Las instrucciones para redactar una propuesta de criterio a partir de lo que dijeron los jugadores (18/12/26). NO es de las que
+        /// necesita el asesor para contestar (no está en <see cref="TODOS"/>): sin ella las propuestas se quedan sin redactar y el asesor
+        /// sigue igual.
+        /// </summary>
+        public const string CRITERIO = "CRITERIO";
+
+        /// <summary>Las que se pueden importar: las del asesor y las opcionales.</summary>
+        public static readonly IReadOnlyList<string> IMPORTABLES = TODOS.Concat(new[] { CRITERIO }).ToList();
     }
 
     /// <summary>Un producto del catálogo del asesor: la ficha importada y lo que se lee EN VIVO de la tabla de productos.</summary>
@@ -180,7 +190,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
 
         public string Texto(string clave) => Textos.TryGetValue(clave, out TextoVigenteAsesor t) ? t.Texto : null;
 
-        public string Versiones => string.Join(";", Textos.Values.OrderBy(t => t.Clave, StringComparer.Ordinal).Select(t => t.Clave + ":" + t.Version));
+        public string Versiones => string.Join(";", Textos.Values.Where(t => !string.Equals(t.Clave, TextosAsesor.CRITERIO, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(t => t.Clave, StringComparer.Ordinal).Select(t => t.Clave + ":" + t.Version));
 
         internal static string ClaveVector(string tipo, string clave) => tipo + "|" + clave;
 

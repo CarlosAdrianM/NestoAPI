@@ -41,6 +41,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const string CONFIRMADO = "Confirmado";
         public const string CRITERIO = "Criterio";
         public const string AJUSTE = "Ajuste";
+        /// <summary>Votar Sí o No una propuesta de criterio de un compañero (18/12/26).</summary>
+        public const string VALIDAR = "Validar";
+        /// <summary>Haber votado lo mismo que salió al decidirse la propuesta (18/12/26).</summary>
+        public const string ACIERTO = "Acierto";
     }
 
     /// <summary>
@@ -64,6 +68,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const int PUNTOS_RETO = 3;
         public const int PUNTOS_CONFIRMADO = 5;
         public const int PUNTOS_CRITERIO = 50;
+        public const int PUNTOS_VALIDAR = 2;
+        /// <summary>Votos que puntúan al día (los demás se guardan y cuentan igual, pero sin puntos).</summary>
+        public const int TOPE_VALIDAR_DIA = 10;
+        public const int PUNTOS_ACIERTO = 3;
 
         /// <summary>Lo mínimo que tiene que tener un motivo (de «no encaja», de lo que falta o del daño) para puntuar.</summary>
         public const int MINIMO_MOTIVO = 15;
@@ -83,7 +91,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.DANO, Puntos = PUNTOS_DANO, Texto = "Avisar, con el motivo, de que una respuesta puede hacer daño" },
             new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.RETO, Puntos = PUNTOS_RETO, Texto = "Valorar el reto (la pregunta de un compañero)" },
             new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.CONFIRMADO, Puntos = PUNTOS_CONFIRMADO, Texto = "Un compañero, sin verlo, aporta lo mismo que usted (a cada uno)" },
-            new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.CRITERIO, Puntos = PUNTOS_CRITERIO, Texto = "Su aportación se convierte en un criterio del asesor" }
+            new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.CRITERIO, Puntos = PUNTOS_CRITERIO, Texto = "Su aportación se convierte en un criterio del asesor" },
+            new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.VALIDAR, Puntos = PUNTOS_VALIDAR, Texto = $"Votar sí o no una afirmación por validar (hasta {TOPE_VALIDAR_DIA} votos al día)" },
+            new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.ACIERTO, Puntos = PUNTOS_ACIERTO, Texto = "Su voto coincide con lo que se decide al final" }
         };
 
         /// <summary>Los conceptos que salen de la valoración de quien valora: al guardarla, se recalculan todos.</summary>

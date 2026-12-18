@@ -594,6 +594,7 @@
     <Compile Include="Controllers\CodigosPostalesController.cs" />
     <Compile Include="Controllers\BaseApiController.cs" />
     <Compile Include="Controllers\BuscadorAsesorController.cs" />
+    <Compile Include="Controllers\BuscadorAsesorController.Gestion.cs" />
     <Compile Include="Controllers\BuscadorController.cs" />
     <Compile Include="Controllers\CabRemesasPagoController.cs" />
     <Compile Include="Controllers\ChequesRegaloController.cs" />
@@ -1175,6 +1176,11 @@
     <Compile Include="Infraestructure\Buscador\Asesor\VectoresAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\JuegoAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\JuegoAsesorDTOs.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\PropuestasAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\DecisionPropuestaAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\GestionAsesorDTOs.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\RepositorioGestionAsesorSql.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ServicioGestionAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\PasosVivosAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\RepositorioJuegoAsesorSql.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\ServicioJuegoAsesor.cs" />

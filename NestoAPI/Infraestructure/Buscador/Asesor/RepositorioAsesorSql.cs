@@ -130,8 +130,18 @@ FROM dbo.BuscadorAsesorCharlas c WHERE c.Id = @id";
             c => c.Parameters.Add("@usuario", SqlDbType.VarChar, 50).Value = Recortar(usuario, 50),
             async l => await l.ReadAsync().ConfigureAwait(false) ? l.GetInt32(0) : 0);
 
+        /// <summary>
+        /// El gasto de hoy de los empleados: sus preguntas y, con el script de gestión, lo que se gasta en redactar propuestas y en «Probar»
+        /// (dbo.BuscadorAsesorGastos). Sin esa tabla, como antes: solo se lee si existe.
+        /// </summary>
+        internal const string SQL_GASTO_HOY = @"
+DECLARE @g decimal(18, 6) = (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NULL);
+IF OBJECT_ID('dbo.BuscadorAsesorGastos', 'U') IS NOT NULL
+    SELECT @g = @g + ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorGastos WITH (NOLOCK) WHERE Fecha >= CAST(GETDATE() AS date);
+SELECT @g;";
+
         public Task<decimal> GastoHoyAsync() => Ejecutar(
-            "SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NULL",
+            SQL_GASTO_HOY,
             null,
             async l => await l.ReadAsync().ConfigureAwait(false) ? l.GetDecimal(0) : 0m);
 
@@ -304,12 +314,16 @@ DROP TABLE #pagina;";
             Json(json) is JArray a ? a.Select(x => x.Type == JTokenType.String ? x.Value<string>() : x.ToString()).ToList() : null;
 
         internal const string SQL_ESTADO = @"
+DECLARE @gHoy decimal(18, 6) = 0, @gMes decimal(18, 6) = 0;
+IF OBJECT_ID('dbo.BuscadorAsesorGastos', 'U') IS NOT NULL
+    SELECT @gHoy = ISNULL(SUM(CASE WHEN Fecha >= CAST(GETDATE() AS date) THEN Coste ELSE 0 END), 0), @gMes = ISNULL(SUM(Coste), 0)
+    FROM dbo.BuscadorAsesorGastos WITH (NOLOCK) WHERE Fecha >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1);
 SELECT
     (SELECT COUNT(*) FROM dbo.BuscadorAsesorFichas WHERE Activa = 1),
     (SELECT COUNT(*) FROM dbo.BuscadorAsesorCriterios WHERE Activo = 1),
     (SELECT COUNT(*) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date)),
-    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NULL),
-    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)),
+    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NULL) + @gHoy,
+    (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)) + @gMes,
     (SELECT ISNULL(SUM(Coste), 0) FROM dbo.BuscadorAsesorMensajes WHERE Fecha >= CAST(GETDATE() AS date) AND Cliente IS NOT NULL);";
 
         public Task<EstadoBdAsesor> LeerEstadoAsync() => Ejecutar(
