@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Http;
 using System.Web.Http.Description;
@@ -315,37 +316,59 @@ namespace NestoAPI.Controllers
             var productosBonificables = new List<ProductoBonificableDTO>();
 
             // Los seleccionables mantienen el orden por Ganavisiones/Nombre que trae la consulta.
-            foreach (var candidato in candidatos.Where(c => c.ImporteParaDesbloquear <= 0m))
-            {
-                ProductoBonificableDTO dto = await ConstruirProductoBonificable(
-                    candidato.Ganavision, candidato.ImporteParaDesbloquear).ConfigureAwait(false);
-                if (HayDisponibilidad(dto, almacen, servirJunto))
-                {
-                    productosBonificables.Add(dto);
-                }
-            }
+            // Se calculan en paralelo (como mucho PRODUCTOS_STOCK_A_LA_VEZ) y se añaden en ese
+            // mismo orden, que es el de la lista de entrada, no el de llegada.
+            var seleccionables = candidatos.Where(c => c.ImporteParaDesbloquear <= 0m).ToList();
+            var dtosSeleccionables = await ConstruirProductosBonificables(
+                seleccionables, c => ConstruirProductoBonificable(c.Ganavision, c.ImporteParaDesbloquear))
+                .ConfigureAwait(false);
+            productosBonificables.AddRange(dtosSeleccionables.Where(dto => HayDisponibilidad(dto, almacen, servirJunto)));
 
             // Nesto#370: los bloqueados van detras, ordenados por lo que falta para desbloquearlos
             // (lo mas cercano arriba). El filtro de stock se aplica tambien a ellos: no tiene
             // sentido mostrar un producto que, aunque se desbloquee, no se podria dar por falta de
             // stock (confundiria al cliente: amplia el pedido y luego no puede entregarse).
-            int bloqueadosAnadidos = 0;
-            foreach (var candidato in candidatos
+            //
+            // Por tandas en ese orden: cada tanda es, como mucho, lo que falta para llegar a
+            // maximoBloqueados, así que nunca se calcula el stock de uno que el bucle en serie
+            // no habría calculado y el resultado es el mismo.
+            var bloqueados = candidatos
                 .Where(c => c.ImporteParaDesbloquear > 0m)
                 .OrderBy(c => c.ImporteParaDesbloquear)
-                .ThenBy(c => c.Ganavision.Producto?.Nombre))
+                .ThenBy(c => c.Ganavision.Producto?.Nombre)
+                .ToList();
+            int bloqueadosAnadidos = 0;
+            int siguienteBloqueado = 0;
+            while (siguienteBloqueado < bloqueados.Count)
             {
-                if (maximoBloqueados.HasValue && bloqueadosAnadidos >= maximoBloqueados.Value)
+                int tamanoTanda = PRODUCTOS_STOCK_A_LA_VEZ;
+                if (maximoBloqueados.HasValue)
                 {
-                    break;
+                    int faltan = maximoBloqueados.Value - bloqueadosAnadidos;
+                    if (faltan <= 0)
+                    {
+                        break;
+                    }
+                    tamanoTanda = Math.Min(faltan, PRODUCTOS_STOCK_A_LA_VEZ);
                 }
 
-                ProductoBonificableDTO dto = await ConstruirProductoBonificable(
-                    candidato.Ganavision, candidato.ImporteParaDesbloquear).ConfigureAwait(false);
-                if (HayDisponibilidad(dto, almacen, servirJunto))
+                var tanda = bloqueados.Skip(siguienteBloqueado).Take(tamanoTanda).ToList();
+                siguienteBloqueado += tanda.Count;
+
+                var dtosTanda = await ConstruirProductosBonificables(
+                    tanda, c => ConstruirProductoBonificable(c.Ganavision, c.ImporteParaDesbloquear))
+                    .ConfigureAwait(false);
+                foreach (var dto in dtosTanda)
                 {
-                    productosBonificables.Add(dto);
-                    bloqueadosAnadidos++;
+                    if (maximoBloqueados.HasValue && bloqueadosAnadidos >= maximoBloqueados.Value)
+                    {
+                        break;
+                    }
+                    if (HayDisponibilidad(dto, almacen, servirJunto))
+                    {
+                        productosBonificables.Add(dto);
+                        bloqueadosAnadidos++;
+                    }
                 }
             }
 
@@ -546,20 +569,65 @@ namespace NestoAPI.Controllers
         }
 
         /// <summary>
+        /// Cuántos regalos se calculan a la vez en GetProductosBonificables. Cada uno lanza a su
+        /// vez una consulta de stock por sede (3), así que son 4 x 3 llamadas abiertas como mucho.
+        /// El servidor de BD tiene 2 núcleos: no subirlo sin medir.
+        /// </summary>
+        private const int PRODUCTOS_STOCK_A_LA_VEZ = 4;
+
+        /// <summary>
+        /// Construye los DTO de los candidatos con, como mucho, PRODUCTOS_STOCK_A_LA_VEZ a la vez.
+        /// Devuelve los resultados en el MISMO orden que la lista de entrada, terminen cuando
+        /// terminen. No usa <c>db</c>: cada consulta de stock abre su propio contexto.
+        /// </summary>
+        private static async Task<ProductoBonificableDTO[]> ConstruirProductosBonificables<T>(
+            IList<T> candidatos, Func<T, Task<ProductoBonificableDTO>> construir)
+        {
+            if (candidatos.Count == 0)
+            {
+                return new ProductoBonificableDTO[0];
+            }
+
+            using (var semaforo = new SemaphoreSlim(PRODUCTOS_STOCK_A_LA_VEZ))
+            {
+                var tareas = candidatos.Select(async candidato =>
+                {
+                    await semaforo.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        return await construir(candidato).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _ = semaforo.Release();
+                    }
+                }).ToList();
+
+                return await Task.WhenAll(tareas).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Monta el DTO de un regalo consultando su disponibilidad real en las tres sedes
         /// (Issue #117: disponible, no stock bruto). Es la parte cara: una consulta por sede.
         /// </summary>
         private async Task<ProductoBonificableDTO> ConstruirProductoBonificable(Ganavision ganavision, decimal importeParaDesbloquear)
         {
+            // Las tres sedes a la vez: cada llamada abre su propio contexto. Stocks conserva el
+            // orden de ListaSedes (Task.WhenAll devuelve los resultados en el orden pedido).
+            var sedes = Constantes.Sedes.ListaSedes.ToList();
+            var stocksProducto = await Task.WhenAll(
+                sedes.Select(sede => productoService.CalcularStockProducto(ganavision.ProductoId, sede)))
+                .ConfigureAwait(false);
+
             var stocks = new List<StockAlmacenDTO>();
-            foreach (var sede in Constantes.Sedes.ListaSedes)
+            for (int i = 0; i < sedes.Count; i++)
             {
-                var stockProducto = await productoService.CalcularStockProducto(ganavision.ProductoId, sede).ConfigureAwait(false);
                 stocks.Add(new StockAlmacenDTO
                 {
-                    almacen = sede,
-                    stock = stockProducto.Stock,
-                    cantidadDisponible = stockProducto.CantidadDisponible
+                    almacen = sedes[i],
+                    stock = stocksProducto[i].Stock,
+                    cantidadDisponible = stocksProducto[i].CantidadDisponible
                 });
             }
 

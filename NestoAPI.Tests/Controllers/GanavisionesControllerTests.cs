@@ -2678,6 +2678,164 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(200m, okResult.Content.Productos[0].ImporteMinimoPedido);
         }
 
+        [TestMethod]
+        public async Task GetProductosBonificables_EnParalelo_ConservaElOrdenAunqueElStockLlegueDesordenado()
+        {
+            // El stock se calcula en paralelo para no tardar 1,6-1,9 s en cada refresco del
+            // carrito. El orden de la respuesta NO puede depender de qué consulta acaba antes:
+            // aquí el primero de cada grupo es el que más tarda.
+            var ganavisiones = new List<Ganavision>
+            {
+                CrearGanavision(1, "SEL_1", 1),
+                CrearGanavision(2, "SEL_2", 2),
+                CrearGanavision(3, "SEL_3", 3),
+                CrearGanavision(4, "SEL_4", 4),
+                CrearGanavision(5, "SEL_5", 5),
+                CrearGanavision(6, "SEL_6", 6),
+                CrearGanavision(7, "BLOQ_15", 15),
+                CrearGanavision(8, "BLOQ_16", 16),
+                CrearGanavision(9, "BLOQ_17", 17),
+                CrearGanavision(10, "BLOQ_18", 18),
+                CrearGanavision(11, "BLOQ_19", 19),
+                CrearGanavision(12, "BLOQ_20", 20)
+            }.AsQueryable();
+            ConfigurarFakeDbSet(fakeGanavisiones, ganavisiones);
+            int retraso = 120;
+            foreach (var g in ganavisiones)
+            {
+                MockStockConRetraso(g.ProductoId, "ALG", 10, retraso);
+                retraso -= 10;
+            }
+
+            var resultado = await controller.GetProductosBonificables("1", 100m, incluirBloqueados: true);
+
+            var okResult = (OkNegotiatedContentResult<ProductosBonificablesResponse>)resultado;
+            CollectionAssert.AreEqual(
+                ganavisiones.Select(g => g.ProductoId).ToArray(),
+                okResult.Content.Productos.Select(p => p.ProductoId).ToArray());
+        }
+
+        [TestMethod]
+        public async Task GetProductosBonificables_EnParalelo_MaximoBloqueadosSaltaLosSinStockComoEnSerie()
+        {
+            // Con maximoBloqueados = 2 deben salir los dos más cercanos CON stock, saltando los
+            // que no tienen, y sin calcular el stock de los que ya no caben.
+            var ganavisiones = new List<Ganavision>
+            {
+                CrearGanavision(1, "SEL", 5),
+                CrearGanavision(2, "BLOQ_15_SIN", 15),
+                CrearGanavision(3, "BLOQ_20", 20),
+                CrearGanavision(4, "BLOQ_30_SIN", 30),
+                CrearGanavision(5, "BLOQ_40", 40),
+                CrearGanavision(6, "BLOQ_50", 50),
+                CrearGanavision(7, "BLOQ_60", 60)
+            }.AsQueryable();
+            ConfigurarFakeDbSet(fakeGanavisiones, ganavisiones);
+            MockStockConRetraso("SEL", "ALG", 10, 5);
+            MockStockConRetraso("BLOQ_20", "ALG", 10, 40);
+            MockStockConRetraso("BLOQ_40", "ALG", 10, 5);
+            MockStockConRetraso("BLOQ_50", "ALG", 10, 1);
+            MockStockConRetraso("BLOQ_60", "ALG", 10, 1);
+
+            var resultado = await controller.GetProductosBonificables("1", 100m, incluirBloqueados: true, maximoBloqueados: 2);
+
+            var okResult = (OkNegotiatedContentResult<ProductosBonificablesResponse>)resultado;
+            CollectionAssert.AreEqual(
+                new[] { "SEL", "BLOQ_20", "BLOQ_40" },
+                okResult.Content.Productos.Select(p => p.ProductoId).ToArray());
+            A.CallTo(() => fakeProductoService.CalcularStockProducto("BLOQ_50", A<string>._, A<int?>._))
+                .MustNotHaveHappened();
+            A.CallTo(() => fakeProductoService.CalcularStockProducto("BLOQ_60", A<string>._, A<int?>._))
+                .MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task GetProductosBonificables_MaximoBloqueadosCero_NoCalculaElStockDeNingunBloqueado()
+        {
+            var ganavisiones = new List<Ganavision>
+            {
+                CrearGanavision(1, "SEL", 5),
+                CrearGanavision(2, "BLOQ_15", 15),
+                CrearGanavision(3, "BLOQ_20", 20)
+            }.AsQueryable();
+            ConfigurarFakeDbSet(fakeGanavisiones, ganavisiones);
+            MockStock("SEL", "ALG", 10);
+            MockStock("BLOQ_15", "ALG", 10);
+            MockStock("BLOQ_20", "ALG", 10);
+
+            var resultado = await controller.GetProductosBonificables("1", 100m, incluirBloqueados: true, maximoBloqueados: 0);
+
+            var okResult = (OkNegotiatedContentResult<ProductosBonificablesResponse>)resultado;
+            CollectionAssert.AreEqual(new[] { "SEL" }, okResult.Content.Productos.Select(p => p.ProductoId).ToArray());
+            A.CallTo(() => fakeProductoService.CalcularStockProducto(
+                A<string>.That.Matches(p => p.StartsWith("BLOQ")), A<string>._, A<int?>._))
+                .MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task GetProductosBonificables_EnParalelo_StocksConservaElOrdenDeLasSedes()
+        {
+            // Las tres sedes se piden a la vez; la primera de la lista es la que más tarda.
+            var ganavisiones = new List<Ganavision> { CrearGanavision(1, "PROD1", 5) }.AsQueryable();
+            ConfigurarFakeDbSet(fakeGanavisiones, ganavisiones);
+            int retraso = 60;
+            foreach (var sede in Constantes.Sedes.ListaSedes)
+            {
+                MockStockConRetraso("PROD1", sede, 10, retraso);
+                retraso -= 25;
+            }
+
+            var resultado = await controller.GetProductosBonificables("1", 100m);
+
+            var okResult = (OkNegotiatedContentResult<ProductosBonificablesResponse>)resultado;
+            CollectionAssert.AreEqual(
+                Constantes.Sedes.ListaSedes.ToArray(),
+                okResult.Content.Productos[0].Stocks.Select(s => s.almacen).ToArray());
+        }
+
+        [TestMethod]
+        public async Task GetProductosBonificables_EnParalelo_NoPasaDeCuatroProductosALaVez()
+        {
+            // El servidor de BD tiene 2 núcleos: como mucho 4 regalos x 3 sedes a la vez.
+            var ganavisiones = Enumerable.Range(1, 10)
+                .Select(i => CrearGanavision(i, "SEL_" + i.ToString("00"), i % 9 + 1))
+                .AsQueryable();
+            ConfigurarFakeDbSet(fakeGanavisiones, ganavisiones);
+            int enCurso = 0;
+            int maximoEnCurso = 0;
+            A.CallTo(() => fakeProductoService.CalcularStockProducto(A<string>._, A<string>._, A<int?>._))
+                .ReturnsLazily(async () =>
+                {
+                    int ahora = System.Threading.Interlocked.Increment(ref enCurso);
+                    int visto;
+                    while ((visto = maximoEnCurso) < ahora &&
+                           System.Threading.Interlocked.CompareExchange(ref maximoEnCurso, ahora, visto) != visto)
+                    {
+                    }
+                    await Task.Delay(30).ConfigureAwait(false);
+                    _ = System.Threading.Interlocked.Decrement(ref enCurso);
+                    return new ProductoDTO.StockProducto { Stock = 1 };
+                });
+
+            var resultado = await controller.GetProductosBonificables("1", 100m);
+
+            var okResult = (OkNegotiatedContentResult<ProductosBonificablesResponse>)resultado;
+            Assert.AreEqual(10, okResult.Content.Productos.Count);
+            int sedes = Constantes.Sedes.ListaSedes.Count;
+            Assert.IsTrue(maximoEnCurso <= 4 * sedes, $"Como mucho {4 * sedes} consultas a la vez, hubo {maximoEnCurso}");
+            Assert.IsTrue(maximoEnCurso > sedes, $"Debería calcular más de un regalo a la vez, hubo {maximoEnCurso}");
+        }
+
+        private void MockStockConRetraso(string productoId, string almacen, int stock, int milisegundos)
+        {
+            A.CallTo(() => fakeProductoService.CalcularStockProducto(productoId, almacen, A<int?>._))
+                .ReturnsLazily(async () =>
+                {
+                    await Task.Delay(milisegundos).ConfigureAwait(false);
+                    return new ProductoDTO.StockProducto { Almacen = almacen, Stock = stock };
+                });
+        }
+
         private static Ganavision CrearGanavision(int id, string productoId, int ganavisiones)
         {
             return new Ganavision
