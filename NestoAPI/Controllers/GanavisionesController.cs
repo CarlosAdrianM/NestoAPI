@@ -214,11 +214,12 @@ namespace NestoAPI.Controllers
         /// <param name="cliente">Numero de cliente. Si se especifica, excluye productos que el cliente haya comprado (BaseImponible != 0)</param>
         /// <param name="incluirBloqueados">Si es true (Nesto#370), devuelve tambien los regalos que todavia no se pueden canjear, marcados con Bloqueado e ImporteParaDesbloquear</param>
         /// <param name="maximoBloqueados">Cuantos regalos bloqueados como maximo se devuelven, los mas cercanos a desbloquearse. Null (default) los devuelve todos. TNV#65: el carrito de la app solo quiere los siguientes, y calcular el stock de todo el catalogo en cada refresco sale caro</param>
+        /// <param name="incluirFotos">Si es false no se busca la foto de cada regalo (UrlFoto va null). Por defecto true, como siempre: lo manda en false la tienda online, que pinta la suya</param>
         /// <returns>Lista de productos bonificables con sus Ganavisiones y stocks, ordenados por Ganavisiones ascendente</returns>
         [HttpGet]
         [Route("api/Ganavisiones/ProductosBonificables")]
         [ResponseType(typeof(ProductosBonificablesResponse))]
-        public async Task<IHttpActionResult> GetProductosBonificables(string empresa, decimal baseImponibleBonificable, string almacen = null, bool servirJunto = true, string cliente = null, string productosExcluir = null, bool incluirBloqueados = false, int? maximoBloqueados = null)
+        public async Task<IHttpActionResult> GetProductosBonificables(string empresa, decimal baseImponibleBonificable, string almacen = null, bool servirJunto = true, string cliente = null, string productosExcluir = null, bool incluirBloqueados = false, int? maximoBloqueados = null, bool incluirFotos = true)
         {
             if (baseImponibleBonificable < 0)
             {
@@ -374,9 +375,14 @@ namespace NestoAPI.Controllers
 
             // Foto para el carrito de TiendasNuevaVision. Después del filtro de stock, para no
             // consultar la tienda por productos que no se van a devolver.
-            await Task.WhenAll(productosBonificables.Select(async p =>
-                p.UrlFoto = await productoService.ObtenerRutaImagen(p.ProductoId).ConfigureAwait(false)))
-                .ConfigureAwait(false);
+            // incluirFotos = false (20/12/26): la tienda online pinta la foto que ya tiene y no hace falta
+            // preguntársela a ella misma, una llamada por regalo en cada refresco del carrito.
+            if (incluirFotos)
+            {
+                await Task.WhenAll(productosBonificables.Select(async p =>
+                    p.UrlFoto = await productoService.ObtenerRutaImagen(p.ProductoId).ConfigureAwait(false)))
+                    .ConfigureAwait(false);
+            }
 
             return Ok(new ProductosBonificablesResponse
             {

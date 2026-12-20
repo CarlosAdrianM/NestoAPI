@@ -177,5 +177,24 @@ namespace NestoAPI.Tests.Infrastructure.PreparacionAlmacen
             Assert.AreEqual(actual, urls["22624"]);
             Assert.AreEqual(2, preguntas["22624"]);
         }
+        [TestMethod]
+        public async Task RegalosDeGanavisiones_LaFotoSaleDeLaMismaCacheYNoSeVuelveAPreguntar()
+        {
+            FotosProductoAlmacen fotos = Fotos();
+
+            string primera = await NestoAPI.Infraestructure.Kits.ProductoService.RutaImagenRecordada(fotos, "43135          ");
+            string segunda = await NestoAPI.Infraestructure.Kits.ProductoService.RutaImagenRecordada(fotos, "43135");
+
+            Assert.AreEqual("https://tienda.es/43135-home_default/foto.jpg", primera);
+            Assert.AreEqual(primera, segunda);
+            Assert.AreEqual(1, preguntas["43135"]);
+        }
+
+        [TestMethod]
+        public async Task RegalosDeGanavisiones_SinCodigo_NullSinPreguntar()
+        {
+            Assert.IsNull(await NestoAPI.Infraestructure.Kits.ProductoService.RutaImagenRecordada(Fotos(), "  "));
+            Assert.AreEqual(0, preguntas.Count);
+        }
     }
 }

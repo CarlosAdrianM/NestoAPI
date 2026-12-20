@@ -57,9 +57,28 @@ namespace NestoAPI.Infraestructure.Kits
             }
         }
 
+        /// <summary>Común a todas las peticiones: la misma caché de fotos que usa Ariadna (FotosProductoAlmacen).</summary>
+        private static readonly PreparacionAlmacen.IFotosProductoAlmacen fotos = new PreparacionAlmacen.FotosProductoAlmacen();
+
+        /// <summary>
+        /// La foto de un regalo de Ganavisiones. El carrito de la tienda pide los regalos en cada refresco y cada foto
+        /// era una llamada de vuelta a la tienda (hasta 30 por refresco): ahora sale de la caché común de fotos
+        /// (12 horas; null si no tiene foto o la tienda no contesta a tiempo). 20/12/26.
+        /// </summary>
         public Task<string> ObtenerRutaImagen(string productoId)
         {
-            return ProductoDTO.RutaImagen(productoId);
+            return RutaImagenRecordada(fotos, productoId);
+        }
+
+        internal static async Task<string> RutaImagenRecordada(PreparacionAlmacen.IFotosProductoAlmacen fotos, string productoId)
+        {
+            string limpio = productoId?.Trim();
+            if (string.IsNullOrEmpty(limpio))
+            {
+                return null;
+            }
+            IDictionary<string, string> urls = await fotos.Urls(new[] { limpio }).ConfigureAwait(false);
+            return urls != null && urls.TryGetValue(limpio, out string url) ? url : null;
         }
 
         public async Task<ProductoDTO.StockProducto> CalcularStockProducto(string producto, string almacen, int? pedidoExcluir = null)

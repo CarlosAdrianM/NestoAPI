@@ -2773,6 +2773,36 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
+        public async Task GetProductosBonificables_IncluirFotosFalse_NoPreguntaLaFotoYUrlFotoVaNull()
+        {
+            var ganavisiones = new List<Ganavision> { CrearGanavision(1, "PROD1", 5) }.AsQueryable();
+            ConfigurarFakeDbSet(fakeGanavisiones, ganavisiones);
+            MockStock("PROD1", "ALG", 10);
+            A.CallTo(() => fakeProductoService.ObtenerRutaImagen("PROD1")).Returns(Task.FromResult("https://tienda/foto.jpg"));
+
+            var resultado = await controller.GetProductosBonificables("1", 100m, incluirFotos: false);
+
+            var okResult = (OkNegotiatedContentResult<ProductosBonificablesResponse>)resultado;
+            Assert.AreEqual(1, okResult.Content.Productos.Count);
+            Assert.IsNull(okResult.Content.Productos[0].UrlFoto);
+            A.CallTo(() => fakeProductoService.ObtenerRutaImagen(A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task GetProductosBonificables_SinDecirNadaDeFotos_LasSiguePidiendoComoSiempre()
+        {
+            var ganavisiones = new List<Ganavision> { CrearGanavision(1, "PROD1", 5) }.AsQueryable();
+            ConfigurarFakeDbSet(fakeGanavisiones, ganavisiones);
+            MockStock("PROD1", "ALG", 10);
+            A.CallTo(() => fakeProductoService.ObtenerRutaImagen("PROD1")).Returns(Task.FromResult("https://tienda/foto.jpg"));
+
+            var resultado = await controller.GetProductosBonificables("1", 100m);
+
+            var okResult = (OkNegotiatedContentResult<ProductosBonificablesResponse>)resultado;
+            Assert.AreEqual("https://tienda/foto.jpg", okResult.Content.Productos[0].UrlFoto);
+        }
+
+        [TestMethod]
         public async Task GetProductosBonificables_EnParalelo_StocksConservaElOrdenDeLasSedes()
         {
             // Las tres sedes se piden a la vez; la primera de la lista es la que más tarda.

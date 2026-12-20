@@ -180,7 +180,7 @@ namespace NestoAPI.Models
         {
             using (var client = new HttpClient())
             {
-                client.BaseAddress = new Uri("http://www.productosdeesteticaypeluqueriaprofesional.com/imagenesPorReferencia.php");
+                client.BaseAddress = new Uri("https://www.productosdeesteticaypeluqueriaprofesional.com/imagenesPorReferencia.php");
                 client.DefaultRequestHeaders.Accept.Clear();
                 //client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 try
