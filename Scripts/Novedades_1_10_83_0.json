@@ -4,6 +4,12 @@
   "Novedades": [
     {
       "Categoria": "Nuevo",
+      "Titulo": "Pedido: «Pasar al extracto» un prepago que aún no se ha facturado",
+      "Descripcion": "En el detalle del pedido, pestaña «Pago», cada prepago sin facturar tiene el botón «Pasar al extracto». Contabiliza el cobro en el extracto del cliente, con la fecha en que se cobró, y lo quita del pedido; el cobro queda reservado a ese pedido, así que sigue contando como pagado. Sirve para cuadrar el banco cuando un pedido tarda semanas en servirse. Antes de hacerlo enseña lo que va a pasar y pide confirmación.",
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Nuevo",
       "Titulo": "Seguimiento del envío dentro de Nesto",
       "Descripcion": "El seguimiento de un envío se abre ahora en una ventana de Nesto, con los pasos que ha dado el paquete, en vez de abrir la página de la agencia en el navegador (que desde el escritorio remoto no siempre cargaba). De momento funciona con CTT; con las demás agencias se sigue abriendo su página. Lo pidió María José.",
       "SugerenciaId": 1743
