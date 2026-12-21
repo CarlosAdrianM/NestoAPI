@@ -1535,3 +1535,43 @@ fechas (por defecto, los últimos 3 meses, editable), solo lectura y sin consult
 - Tests: `ExtractosClienteControllerTests` (sin el parámetro igual, por defecto 3 meses, desde la fecha, cliente de la tienda y sin token
   igual que siempre, la regla) y en Nesto `ExtractoClienteViewModelTests` (casilla desmarcada = la llamada de siempre, total sin
   liquidados, no se marcan, se desliquidan, textos y URL).
+
+## No se factura a una ficha principal sin nombre (factura CV2600877, 21/12/26)
+
+Caso: factura CV2600877 (18/12/26, Aida, pedido 933700, un curso de 500 €, cliente 17159). La ficha principal del 17159 tiene el
+Nombre a NULL desde 2010; `prdCrearFacturaVta` creó la factura, `PersistirDatosFiscalesFactura` (que va DESPUÉS) copió el nombre vacío
+y Verifactu la rechazó dos segundos después («el campo nombre es obligatorio»). La avisó de noche el invariante
+`factura-sin-datos-fiscales`. Hay 883 fichas principales sin nombre en la empresa 1 (776 en estado -1, el resto antiguas, sin tocar desde
+antes de 2020): no se tocan; el alta ya exige el nombre.
+
+- **`ReglaDatosFiscalesParaFacturar`** (pura, `Infraestructure/Facturas`): con las fichas principales del cliente (empresa 1, también si la
+  factura va a la espejo) dice si se puede facturar. Ninguna o varias: los mismos códigos y mensajes que daba
+  `PersistirDatosFiscalesFactura` (`FACTURACION_CLIENTE_PRINCIPAL_NO_ENCONTRADO`, `FACTURACION_MULTIPLES_CLIENTES_PRINCIPALES`), ahora
+  ANTES de crear la factura. Sin nombre (o con el relleno «UNDEFINED» del censo): 400 **`FACTURACION_FICHA_SIN_DATOS_FISCALES`**,
+  «No se puede facturar al cliente 17159: su ficha principal (contacto 0) no tiene nombre fiscal… Escríbalo en la ficha del cliente y
+  vuelva a facturar.» Los clientes de facturas simplificadas (`EsClienteFacturaSimplificada`: van sin destinatario) quedan fuera.
+- **El NIF no bloquea** (decisión del 21/12/26, ABIERTA para Carlos): hoy se factura legítimamente sin NIF y Administración la declara
+  después como simplificada (POST api/Verifactu/DeclararSimplificada, #392). Sin NIF se factura, se avisa en la respuesta (`Avisos`) y
+  queda «[Factura sin NIF]» en ELMAH. Si se quiere bloquear, es una línea en la regla; habría que dar antes otro camino a las de #392.
+- **Dónde se mira**: `ServicioFacturas.ComprobarDatosFiscales`, en `CrearFactura` justo tras la P.O. entera y antes de traspasar o
+  escribir nada. Como `CrearFactura` es el único sitio que llama a `prdCrearFacturaVta`, cubre todos los caminos de la API: pedido suelto
+  (FacturasController), rutas (`GestorFacturacionRutas`: el error va a la lista de errores por pedido, el lote sigue), fin de mes,
+  agrupación por P.O. (`ServicioAgruparPorPO`), «Facturar lo servido», copias y rectificativas (`GestorCopiaPedidos`), cursos y eventos
+  (`FacturacionCursoEvento`, `ConfirmadorSenalEvento`, curso a cupón) y Amazon (`ServicioFacturasAmazon`). Si no se puede leer la ficha,
+  sigue (ELMAH) y `PersistirDatosFiscalesFactura` sigue siendo la última barrera de lo de las fichas principales.
+- **Fin de mes**: `Planificar` salta al cliente (en `Saltados`, también en la vista previa) ANTES de reunir sus albaranes
+  (`ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes`, lectura `LeerSeguro` que nunca lanza; si no se puede leer, decide `CrearFactura`).
+  Antes se habrían quedado reunidos y sin factura.
+- **Que no se quede sin nombre**: `ReglaNombreFichaPrincipal` en `GestorClientes.PrepararClienteModificar` (PUT api/Clientes): la ficha
+  PRINCIPAL no se guarda con el nombre vacío (400 de usted). Las demás fichas, como antes. El PUT de ClienteComercial no toca el nombre.
+  Lo que no se ha cerrado: cambiar la dirección de facturación (`ReglaDireccionFacturacion`) a un contacto sin nombre no se comprueba
+  (su lectura no trae el nombre); al facturar se pararía igual.
+- **Nesto viejo**: `Scripts/FacturaCV2600877_CabFacturaVta_SinNombreFiscalNestoViejo.sql` (SIN LANZAR; requiere Issue590_fnEsNestoViejo.sql):
+  `trgCabFacturaVtaSinNombreFiscalNestoViejo`, AFTER INSERT en CabFacturaVta, solo Nesto viejo, clave
+  `NestoViejo_FacturaSinNombreFiscal_Modo` que EMPIEZA en Sombra (rastro en `NestoViejoSombra`, Operacion `FacturaSinNombreFiscal`); en
+  Bloqueo, RAISERROR y ROLLBACK de la transacción de `prdCrearFacturaVta`, como `trgCabFacturaVtaNestoViejo` (#590), que si ya está en
+  Bloqueo deja a este sin nada que hacer.
+- El invariante `factura-sin-datos-fiscales` no cambia de consulta; solo su «Qué hacer» dice de dónde puede venir ya.
+- Tests: `ReglaDatosFiscalesParaFacturarTests` (regla, CrearFactura sin llamar al SP, sin NIF llega al SP, sin poder leer sigue, la ficha
+  principal sin nombre no se guarda), `ServicioFacturarFinDeMesTests.Facturar_FichaPrincipalSinNombre_…` y
+  `GestorClientesTests.…FichaPrincipalSinNombre_400…`. Los fixtures del fin de mes llevan ya nombre en sus fichas principales.

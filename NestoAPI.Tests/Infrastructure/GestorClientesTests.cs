@@ -958,6 +958,23 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
+        public async Task GestorClientes_PrepararClienteModificar_FichaPrincipalSinNombre_400_CasoCV2600877()
+        {
+            // Factura CV2600877 (21/12/26): la ficha principal da el nombre fiscal de las facturas; no se deja guardar vacía.
+            IServicioGestorClientes servicio = A.Fake<IServicioGestorClientes>();
+            GestorClientes gestor = CrearGestorClientes(servicio, servicioAgencia);
+            ClienteCrear clienteCrear = new ClienteCrear { Empresa = "1", Cliente = "17159", Contacto = "0", Nombre = "  ", Nif = "44148510X" };
+            Cliente clienteExistente = new Cliente { Empresa = "1", Nº_Cliente = "17159", Contacto = "0  ", ClientePrincipal = true, Nombre = "CENTRO" };
+            A.CallTo(() => servicio.BuscarCliente(A<NVEntities>.Ignored, A<string>.Ignored, A<string>.Ignored, A<string>.Ignored)).Returns(clienteExistente);
+
+            var ex = await Assert.ThrowsExceptionAsync<System.ComponentModel.DataAnnotations.ValidationException>(
+                () => gestor.PrepararClienteModificar(clienteCrear, A.Fake<NVEntities>()));
+
+            StringAssert.Contains(ex.Message, "ficha principal del cliente 17159");
+            Assert.AreEqual("CENTRO", clienteExistente.Nombre, "no se toca la ficha");
+        }
+
+        [TestMethod]
         public void GestorClientes_PrepararClienteModificar_SiCambiaUnaPersonaDeContactoSeModificaEnElCliente()
         {
             IServicioGestorClientes servicio = A.Fake<IServicioGestorClientes>();

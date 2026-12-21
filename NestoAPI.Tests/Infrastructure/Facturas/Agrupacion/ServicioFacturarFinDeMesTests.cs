@@ -40,9 +40,9 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             ConfigurarDbSet(s => A.CallTo(() => db.Modificaciones).Returns(s), modificaciones);
             ConfigurarDbSet(s => A.CallTo(() => db.Clientes).Returns(s), new List<Cliente>
             {
-                new Cliente { Empresa = "1", Nº_Cliente = "CLI-1", Contacto = "0", ClientePrincipal = true, IVA = "G21" },
-                new Cliente { Empresa = "1", Nº_Cliente = "CLI-2", Contacto = "0", ClientePrincipal = true, IVA = "G21" },
-                new Cliente { Empresa = "1", Nº_Cliente = "31367", Contacto = "0  ", ClientePrincipal = true, IVA = "E52" },
+                new Cliente { Empresa = "1", Nº_Cliente = "CLI-1", Contacto = "0", ClientePrincipal = true, Nombre = "Centro", IVA = "G21" },
+                new Cliente { Empresa = "1", Nº_Cliente = "CLI-2", Contacto = "0", ClientePrincipal = true, Nombre = "Centro", IVA = "G21" },
+                new Cliente { Empresa = "1", Nº_Cliente = "31367", Contacto = "0  ", ClientePrincipal = true, Nombre = "Centro", IVA = "E52" },
                 new Cliente { Empresa = "1", Nº_Cliente = "31367", Contacto = "2  ", ClientePrincipal = false, IVA = "G21" }
             });
 
@@ -133,6 +133,29 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             CollectionAssert.AreEqual(new[] { 100 }, facturados);
             Assert.IsTrue(unico.Agrupada);
             Assert.AreEqual(1, resultado.Facturas.Count);
+        }
+
+        [TestMethod]
+        public async Task Facturar_FichaPrincipalSinNombre_SeSaltaSinReunirYNoParaALosDemas_CasoCV2600877()
+        {
+            // Factura CV2600877 (21/12/26): sin nombre fiscal CrearFactura no factura; el fin de mes salta al cliente antes de reunir.
+            CabPedidoVta p100 = Pedido(100, "CLI-1", "0", Linea(1, Constantes.EstadosLineaVenta.ALBARAN, EN_OCTUBRE));
+            CabPedidoVta p200 = Pedido(200, "CLI-1", "5", Linea(2, Constantes.EstadosLineaVenta.ALBARAN, EN_OCTUBRE));
+            ConfigurarCabPedidos(p100, p200, Pedido(300, "CLI-2", "0", Linea(3, Constantes.EstadosLineaVenta.ALBARAN, EN_OCTUBRE)));
+            servicio.LeerFichasPrincipales = c => new List<FichaFiscalPrincipal>
+            {
+                new FichaFiscalPrincipal { Contacto = "0", Nombre = c == "CLI-1" ? null : "Centro", Nif = "B12345678" }
+            };
+
+            ResultadoFacturacionFinDeMes resultado = await servicio.Facturar("1", CORTE, null, null, "usuario");
+
+            CollectionAssert.AreEqual(new[] { 300 }, facturados);
+            ClienteFinDeMesSaltado saltado = resultado.Saltados.Single();
+            Assert.AreEqual("CLI-1", saltado.Cliente);
+            StringAssert.Contains(saltado.Motivo, "no tiene nombre fiscal");
+            Assert.AreEqual(0, resultado.Errores.Count);
+            Assert.AreEqual(1, p200.LinPedidoVtas.Count, "no se reúne nada");
+            Assert.IsFalse(p100.Agrupada);
         }
 
         [TestMethod]

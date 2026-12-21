@@ -45,6 +45,12 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         internal Func<string, string, bool> ClienteExigeSuPedido { get; set; } =
             (empresa, cliente) => new Clientes.RepositorioSuPedidoObligatorio().ExigeSincronoSeguro(empresa, cliente);
 
+        /// <summary>
+        /// Factura CV2600877 (21/12/26): las fichas principales del cliente (null = no se ha podido leer). <c>null</c> = las de la BD
+        /// (<see cref="ReglaDatosFiscalesParaFacturar.LeerSeguro"/>). Se fakea en los tests.
+        /// </summary>
+        internal Func<string, List<FichaFiscalPrincipal>> LeerFichasPrincipales { get; set; }
+
         /// <summary>Carlos 01/12/26: la fecha de la factura (CrearFactura pasa DateTime.Today a prdCrearFacturaVta). Se fakea en los tests.</summary>
         internal Func<DateTime> Hoy { get; set; } = () => DateTime.Today;
 
@@ -556,6 +562,16 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             if (ClienteExigeSuPedido(grupo.Empresa, grupo.Cliente))
             {
                 plan.MotivoSalto = $"El cliente {grupo.Cliente} exige el número de pedido (P.O.) y estos pedidos de fin de mes no lo tienen: póngaselo y se facturarán por P.O.";
+                return plan;
+            }
+
+            // Factura CV2600877 (21/12/26): sin nombre fiscal en la ficha principal CrearFactura no factura; se salta al cliente ANTES de
+            // reunir sus albaranes (si no, se quedarían reunidos y sin factura). Si no se puede leer, decide CrearFactura.
+            string motivoDatosFiscales = ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes(grupo.Cliente,
+                (LeerFichasPrincipales ?? (c => ReglaDatosFiscalesParaFacturar.LeerSeguro(db, c)))(grupo.Cliente));
+            if (motivoDatosFiscales != null)
+            {
+                plan.MotivoSalto = motivoDatosFiscales;
                 return plan;
             }
 

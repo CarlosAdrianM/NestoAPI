@@ -1259,6 +1259,7 @@
     <Compile Include="Models\Clientes\HorarioPreferibleDTO.cs" />
     <Compile Include="Infraestructure\Clientes\AltaClienteEspecial.cs" />
     <Compile Include="Infraestructure\Clientes\ReglaPublicoFinal.cs" />
+    <Compile Include="Infraestructure\Clientes\ReglaNombreFichaPrincipal.cs" />
     <Compile Include="Infraestructure\PedidosVenta\RutaQueVale.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaIvaContacto.cs" />
     <Compile Include="Infraestructure\PedidosVenta\IvaLineasPedido.cs" />
@@ -1404,6 +1405,7 @@
     <Compile Include="Infraestructure\Facturas\Agrupacion\MotorAgrupacionPedidos.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ReglaPOAgrupacion.cs" />
     <Compile Include="Infraestructure\Facturas\POEntera.cs" />
+    <Compile Include="Infraestructure\Facturas\ReglaDatosFiscalesParaFacturar.cs" />
     <Compile Include="Infraestructure\Facturas\ReglaPlazoLegalPago.cs" />
     <Compile Include="Infraestructure\Facturas\ReglaBloqueoModoFacturacion.cs" />
     <Compile Include="Infraestructure\Facturas\RestoAlContado\ReglaRestoAlContado.cs" />

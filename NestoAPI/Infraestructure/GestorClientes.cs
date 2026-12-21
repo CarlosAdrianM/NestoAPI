@@ -1477,6 +1477,15 @@ namespace NestoAPI.Infraestructure
                 throw new Exception(string.Format("Bad request: no existe el cliente {0}/{1}/{2}", clienteModificar.Empresa, clienteModificar.Cliente, clienteModificar.Contacto));
             }
 
+            // Factura CV2600877 (Carlos 21/12/26): la ficha PRINCIPAL es la de los datos fiscales de las facturas; sin nombre no se puede
+            // facturar (ReglaDatosFiscalesParaFacturar). No se deja guardar vacía. Las demás fichas, como antes.
+            string motivoNombre = Clientes.ReglaNombreFichaPrincipal.MotivoModificar(clienteDB.ClientePrincipal, clienteModificar.Nombre,
+                clienteModificar.Cliente, clienteModificar.Contacto);
+            if (motivoNombre != null)
+            {
+                throw new ValidationException(motivoNombre);
+            }
+
             //test estado 5 -> 0 o 9
             if ((string.IsNullOrWhiteSpace(clienteDB.CIF_NIF) && !string.IsNullOrWhiteSpace(clienteModificar.Nif)) ||
                 ((clienteDB.Estado == Constantes.Clientes.Estados.PRIMERA_VISITA) && !string.IsNullOrWhiteSpace(clienteDB.CIF_NIF)))

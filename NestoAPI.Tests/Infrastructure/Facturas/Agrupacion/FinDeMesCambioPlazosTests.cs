@@ -39,7 +39,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             efectos = new List<EfectoPedidoVenta>();
             clientes = new List<Cliente>
             {
-                new Cliente { Empresa = "1", Nº_Cliente = "2341", Contacto = "0  ", ClientePrincipal = true, IVA = "G21", CCC = "1   " },
+                new Cliente { Empresa = "1", Nº_Cliente = "2341", Contacto = "0  ", ClientePrincipal = true, Nombre = "Centro", IVA = "G21", CCC = "1   " },
                 new Cliente { Empresa = "1", Nº_Cliente = "2341", Contacto = "2  ", ClientePrincipal = false, IVA = "G21", CCC = null }
             };
             ConfigurarDbSet(s => A.CallTo(() => db.PedidosEspeciales).Returns(s), new List<PedidosEspeciale>());

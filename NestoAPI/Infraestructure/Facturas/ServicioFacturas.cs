@@ -541,6 +541,10 @@ namespace NestoAPI.Infraestructure.Facturas
             // procedimiento es la última barrera.
             await ComprobarPOEntera(cabPedido, empresa, pedido, usuario);
 
+            // Factura CV2600877 (Carlos 21/12/26): la ficha principal tiene que tener nombre fiscal (y ser una sola) ANTES de crear
+            // nada; sin NIF se factura y se avisa. Ver ReglaDatosFiscalesParaFacturar.
+            string avisoSinNif = await ComprobarDatosFiscales(cabPedido, empresa, pedido, usuario);
+
             // Carlos 15/12/26: el resto al contado de un pedido «Por entregas» con plazos partidos, SOLO con la aceptación guardada. Se decide
             // aquí, sin escribir nada y antes del plazo legal (que se calcula con los plazos con los que va a salir la factura). Nunca lanza.
             DecisionRestoAlContado restoAlContado = ServicioDelRestoAlContado().DecidirAlFacturar(cabPedido, empresa, pedido);
@@ -894,6 +898,10 @@ namespace NestoAPI.Infraestructure.Facturas
                 };
 
                 respuestaFactura.Avisos.AddRange(avisosTraspaso);
+                if (avisoSinNif != null)
+                {
+                    respuestaFactura.Avisos.Add($"Factura {resultadoProcedimiento}: {avisoSinNif}");
+                }
 
                 // Carlos 15/12/26: el resto al contado, dicho a quien factura (y en la respuesta, aditivo).
                 AnotarRestoAlContado(respuestaFactura, restoAlContado, plazosCambiados, avisoRestoAlContadoNoPuesto, avisoRestoAlContadoNoRestaurado);
@@ -1310,6 +1318,45 @@ namespace NestoAPI.Infraestructure.Facturas
         /// <c>null</c> (siempre en producción) = <see cref="LectorPOEnteraSql"/> con este contexto.
         /// </summary>
         internal Func<string, int, Task<DatosPOEnteraPedido>> LectorPOEntera { get; set; }
+
+        /// <summary>
+        /// Factura CV2600877 (solo tests): sustituye la lectura de las fichas principales del cliente. <c>null</c> (siempre en producción)
+        /// = <see cref="ReglaDatosFiscalesParaFacturar.LeerAsync"/> con este contexto.
+        /// </summary>
+        internal Func<string, Task<List<FichaFiscalPrincipal>>> LectorFichasPrincipales { get; set; }
+
+        /// <summary>
+        /// Factura CV2600877 (21/12/26): 400 si la ficha principal no tiene nombre fiscal, o no hay ninguna o hay varias (los dos últimos con
+        /// el código y el mensaje que ya daba <see cref="PersistirDatosFiscalesFactura"/>, ahora antes de crear la factura). Sin NIF devuelve
+        /// el aviso (y lo apunta en ELMAH). Si no se puede leer, sigue: después de crearla, PersistirDatosFiscalesFactura sigue mirando
+        /// lo de las fichas principales.
+        /// </summary>
+        internal async Task<string> ComprobarDatosFiscales(CabPedidoVta cabPedido, string empresa, int pedido, string usuario)
+        {
+            List<FichaFiscalPrincipal> fichas;
+            try
+            {
+                fichas = LectorFichasPrincipales != null
+                    ? await LectorFichasPrincipales(cabPedido.Nº_Cliente)
+                    : await ReglaDatosFiscalesParaFacturar.LeerAsync(db, cabPedido.Nº_Cliente);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Datos fiscales al facturar] No se ha podido leer la ficha principal del cliente {cabPedido.Nº_Cliente?.Trim()} " +
+                    $"del pedido {pedido}: se comprueba después de facturar. {ex.Message}", ex));
+                return null;
+            }
+            DecisionDatosFiscalesFactura decision = ReglaDatosFiscalesParaFacturar.Decidir(cabPedido.Nº_Cliente, fichas);
+            if (!decision.SePuedeFacturar)
+            {
+                throw new FacturacionException(decision.Motivo, decision.Codigo, empresa: empresa, pedido: pedido, usuario: usuario);
+            }
+            if (decision.AvisoSinNif != null)
+            {
+                ElmahHelper.Log(new Exception($"[Factura sin NIF] Pedido {pedido} (empresa {empresa?.Trim()}): {decision.AvisoSinNif}"));
+            }
+            return decision.AvisoSinNif;
+        }
 
         /// <summary>NestoAPI#898: 400 con el motivo si la P.O. del pedido no se puede facturar entera (ver <see cref="ReglaPOEntera"/>).</summary>
         internal async Task ComprobarPOEntera(CabPedidoVta cabPedido, string empresa, int pedido, string usuario)
