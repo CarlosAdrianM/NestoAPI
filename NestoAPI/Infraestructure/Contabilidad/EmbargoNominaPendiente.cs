@@ -1,4 +1,4 @@
-using NestoAPI.Models;
+﻿using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
@@ -132,6 +132,7 @@ namespace NestoAPI.Infraestructure.Contabilidad
             // Primero se casa cada Debe con una nómina del mismo concepto (los que puso esta regla); lo que queda sin casar es lo que puede
             // estar pendiente. Si queda algún Debe sin casar (puesto a mano con otro texto), no se sabe a cuál salda: cuentan todas las que quedan.
             List<ApunteEmbargoNomina> libres = nominas.OrderBy(n => n.Fecha).ThenBy(n => n.NumOrden).ToList();
+            int sinCasar = 0;
             foreach (ApunteEmbargoNomina saldo in saldos)
             {
                 ApunteEmbargoNomina casada = libres.FirstOrDefault(n => Normalizar(n.Concepto) == Normalizar(saldo.Concepto));
@@ -139,6 +140,25 @@ namespace NestoAPI.Infraestructure.Contabilidad
                 {
                     libres.Remove(casada);
                 }
+                else
+                {
+                    sinCasar++;
+                }
+            }
+            // Los Debe con otro texto (formato antiguo del banco, «Embargo {nombre del juzgado}», o hechos a mano) saldan la nómina más
+            // antigua que quede: cada mes se salda el embargo de ese mes. Caso real 21/12/26: nóminas «Embargo Miguel» de septiembre y
+            // octubre saldadas con «Embargo Sotillos Bugidos Victor Miguel» y la de noviembre, «Embargo Miguel (Ayto. Torrejón)», pendiente:
+            // con otro texto en el concepto no son empleados distintos. Solo si la más antigua comparte día con otra de concepto distinto
+            // (dos empleados en la misma nómina) no se sabe a cuál salda y se dejan todas como candidatas.
+            for (int i = 0; i < sinCasar && libres.Count > 0; i++)
+            {
+                ApunteEmbargoNomina masAntigua = libres[0];
+                bool otraElMismoDia = libres.Any(n => n.Fecha.Date == masAntigua.Fecha.Date && Normalizar(n.Concepto) != Normalizar(masAntigua.Concepto));
+                if (otraElMismoDia)
+                {
+                    break;
+                }
+                libres.RemoveAt(0);
             }
             r.Candidatos = libres.OrderByDescending(n => n.Fecha).ThenByDescending(n => n.NumOrden).ToList();
             List<string> conceptos = r.Candidatos.Select(c => Normalizar(c.Concepto)).Distinct().ToList();

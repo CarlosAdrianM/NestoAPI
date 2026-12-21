@@ -1,4 +1,4 @@
-using FakeItEasy;
+﻿using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Controllers;
 using NestoAPI.Infraestructure.Contabilidad;
@@ -50,6 +50,26 @@ namespace NestoAPI.Tests.Infrastructure.Contabilidad
             Assert.AreEqual(11.69m, r.Importe);
             Assert.AreEqual(1, r.Pendientes);
             Assert.AreEqual("46500004", r.Cuenta);
+        }
+
+        [TestMethod]
+        public void DatosRealesDeLaCuenta_NominasConOtroTextoYaSaldadas_SoloQuedaLaDeNoviembre()
+        {
+            // Lo que hay en la 46500004 el 21/12/26: las de septiembre y octubre dicen «Embargo Miguel» y se saldaron con el formato antiguo;
+            // la de noviembre dice «Embargo Miguel (Ayto. Torrejón)». No son empleados distintos: no puede salir Dudoso.
+            EmbargoNominaPendienteDTO r = ReglaEmbargoNominaPendiente.Decidir("1", -11.69m, CARGO, new[]
+            {
+                Nomina(11.69m, new DateTime(2026, 9, 28), "Embargo Miguel"),
+                Saldo(11.69m, new DateTime(2026, 9, 28), "Embargo Sotillos Bugidos Victor Miguel"),
+                Nomina(11.69m, new DateTime(2026, 10, 26), "Embargo Miguel"),
+                Saldo(11.69m, new DateTime(2026, 10, 26), "Embargo Sotillos Bugidos Victor Miguel"),
+                Nomina(11.69m, CARGO)
+            });
+
+            Assert.IsTrue(r.Encontrado, r.Mensaje);
+            Assert.IsFalse(r.Dudoso);
+            Assert.AreEqual(MIGUEL, r.Concepto);
+            Assert.AreEqual(CARGO, r.FechaNomina);
         }
 
         [TestMethod]
