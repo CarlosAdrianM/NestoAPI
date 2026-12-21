@@ -351,6 +351,31 @@ namespace NestoAPI.Controllers
             return Ok(await CrearServicioPagoMeta().Buscar(empresa, importe, fecha).ConfigureAwait(false));
         }
 
+        /// <summary>Carlos 21/12/26: sustituible en tests.</summary>
+        internal Func<ServicioEmbargoNominaPendiente> CrearServicioEmbargoNomina { get; set; } = () => new ServicioEmbargoNominaPendiente();
+
+        /// <summary>
+        /// Carlos 21/12/26: para que la regla del cuadre de banco de Nesto (ReglaEmbargo) reconozca el embargo de nómina con el formato nuevo
+        /// del banco (17/016, «01600054DIS / TRIBUTOS», sin nombre ni expediente, como cualquier tributo municipal): dado el importe y la fecha
+        /// del cargo, si en la 46500004 hay UN embargo de nómina («Embargo …» al Haber) de ese importe sin saldar entre 60 días antes y 5 días
+        /// después, con su concepto para el asiento. Varios empleados con el mismo importe = «Dudoso», a mano. Solo lectura, una consulta
+        /// (<see cref="ReglaEmbargoNominaPendiente"/>).
+        /// GET api/Bancos/EmbargoNominaPendiente?empresa=1&amp;importe=-11.69&amp;fecha=2026-11-26
+        /// </summary>
+        [HttpGet]
+        [Authorize]
+        [CerradoAClientesTienda]
+        [Route("api/Bancos/EmbargoNominaPendiente")]
+        [ResponseType(typeof(EmbargoNominaPendienteDTO))]
+        public async Task<IHttpActionResult> GetEmbargoNominaPendiente(decimal importe, DateTime fecha, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            if (importe == 0)
+            {
+                return BadRequest("El importe del cargo no puede ser cero.");
+            }
+            return Ok(await CrearServicioEmbargoNomina().Buscar(empresa, importe, fecha).ConfigureAwait(false));
+        }
+
         [HttpPost]
         [Route("api/Bancos/PuntearApuntes")]
         [ResponseType(typeof(ContenidoCuaderno43))]

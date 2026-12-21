@@ -1457,6 +1457,35 @@ ServicioRestoAlContado); tests en `NestoAPI.Tests/Infrastructure/Facturas/RestoA
   `ReglaNombreProveedorBanco`: solo letras y cifras, sin tildes, Ñ = N, y un carácter ilegible del fichero (U+FFFD, «DISE�O») vale por
   cualquiera. Mínimo 8 letras. Con varios: el de nombre igual entero, luego el único que no esté a nulo y, si no, ninguno (antes, con varios, 500).
 
+## Cuadre de banco: el embargo de nómina con el formato nuevo del banco (Carlos 21/12/26)
+- Caso: «Contabilizar apunte» apagado con el embargo de nómina de un empleado (11,69 € el 26/11/2026). Hasta octubre llegaba como
+  transferencia al Juzgado (04/002 o 99/067 con «3202-0000-05-0233-20» o «EXP.2300000533» en el tercer registro de concepto); desde
+  noviembre, como pago de tributos al Ayuntamiento: 17/016, «01: TRIBUTOS» y «05: 01600054DIS / TRIBUTOS», Referencia1/2 vacías, sin nombre
+  ni expediente. **«01600054DIS» NO lo identifica**: lo llevan también 25 tributos municipales de la empresa (IAE, IBI, basuras, plusvalía).
+- Lo que lo distingue es la contabilidad: la nómina deja cada mes en la **46500004** un apunte al Haber «Embargo …» (documento «NOMINA»,
+  p. ej. «Embargo Miguel (Ayto. Torrejón)») y el cargo del banco lo salda con un Debe del mismo importe (_ConcBanco).
+- **`GET api/Bancos/EmbargoNominaPendiente?importe=&fecha=&empresa=`** (`[Authorize]`, `[CerradoAClientesTienda]`, solo lectura, UNA consulta
+  sobre `dbo.Contabilidad` por empresa, `[Nº Cuenta]`, ventana y `Debe = @Importe OR Haber = @Importe`; importe 0 = 400). Regla pura
+  `ReglaEmbargoNominaPendiente` (`Infraestructure/Contabilidad/EmbargoNominaPendiente.cs`):
+  - Ventana: **desde 60 días antes hasta 5 días después** del cargo, los dos incluidos. 60 cubren el embargo del mes y el del anterior sin
+    llegar a meses cuyo Debe pueda haber quedado fuera; los 5 de después, por si la nómina se contabiliza días después del cargo (y para ver
+    un Debe ya hecho con fecha posterior).
+  - Pendiente = más apuntes al Haber con concepto que empieza por «Embargo» de ese importe que apuntes al Debe de ese importe. Sin
+    ninguno o ya saldados: `Encontrado = false` (es un tributo, a mano).
+  - Cada Debe se casa primero con una nómina del mismo concepto (sin mayúsculas ni espacios de más: el que pone la regla nueva); si queda
+    algún Debe sin casar (formato antiguo, «Embargo {juzgado}», o a mano) cuentan todas las nóminas que quedan. Si esas son de conceptos
+    distintos (dos empleados con el mismo importe): `Dudoso`, a mano. Si son de un solo empleado: `Encontrado`, con `Concepto`,
+    `Documento` y `FechaNomina` del más reciente.
+- Nesto (`Modulos/Cajas/Models/ReglasContabilizacion/ReglaEmbargo.cs`): núcleo común (la línea) y dos formas. La antigua, sin cambios (solo
+  por el texto, y sigue exigiendo algún apunte de contabilidad seleccionado, como siempre). La nueva: un único movimiento, cargo, 17/016
+  y «01600054DIS» en algún registro (sin espacios); solo entonces llama a la API, síncrona dentro de `EsContabilizable` como
+  `ReglaSubvencionComunidadMadrid`, y reutiliza la respuesta en `ApuntesContabilizar`. Asiento: 46500004 al Debe por el cargo, contra el
+  banco, _ConcBanco, ALG, concepto = el del apunte de nómina (el banco no trae nombre) y **documento = el del apunte de nómina («NOMINA»)**,
+  o «NOMINA» si no viene (Referencia2 viene vacía; un documento vacío la API lo aceptaría, pero no diría nada).
+- Si la API no responde: al evaluar la selección el ViewModel se traga la excepción y el botón queda gris (como un tributo); al pulsarlo
+  enseña el error y no contabiliza nada.
+- Tests: `NestoAPI.Tests/Infrastructure/Contabilidad/EmbargoNominaPendienteTests.cs` y `Nesto/Modulos/CajasTests/ReglaEmbargoTests.cs`.
+
 ## Desliquidar en el Extracto de Cliente (sugerencia 1714, 17/12/26)
 
 Laura: en el Extracto de Cliente de Nesto faltaba «Desliquidar», que sí está en Nesto viejo: deshacer el cruce entre dos movimientos para

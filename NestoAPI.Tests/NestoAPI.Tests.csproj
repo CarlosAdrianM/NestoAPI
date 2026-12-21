@@ -1322,6 +1322,7 @@
     <Compile Include="Infrastructure\ProteccionesSugerenciasTests.cs" />
     <Compile Include="Infrastructure\Contabilidad\ContabilidadServiceTests.cs" />
     <Compile Include="Infrastructure\Contabilidad\ContabilidadServiceCobroMixtoTests.cs" />
+    <Compile Include="Infrastructure\Contabilidad\EmbargoNominaPendienteTests.cs" />
     <Compile Include="Infrastructure\Contabilidad\SubvencionesCursoTests.cs" />
     <Compile Include="Infrastructure\Sincronizacion\PrestashopProductosSyncHandlerTests.cs" />
     <Compile Include="Infrastructure\Sincronizacion\ProductosSyncHandlerCodigoBarrasTests.cs" />
