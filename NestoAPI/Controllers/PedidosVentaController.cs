@@ -3902,6 +3902,10 @@ namespace NestoAPI.Controllers
             {
                 pedido.Usuario = UsuarioAuditoriaHelper.SoloGrafia(pedido.Usuario);
             }
+            // Novedad 1673 (Carlos 21/12/26): un pedido de un canal externo que ya está en Nesto (su cabecera existe) no se crea otra vez: 409
+            // PEDIDO_CANAL_YA_IMPORTADO, sin confirmar. Antes de grabar nada; DESPUÉS de la guarda de 60 s de PostPedidoVentaUnaVez (que envuelve
+            // este método), así que el reintento de la misma petición sigue recibiendo su 201. Los clientes de la tienda no pasan por aquí.
+            await ComprobacionPedidoCanalYaImportado.Comprobar(() => db.CabPedidoVtas, pedido, User, DateTime.Today).ConfigureAwait(true);
             // NestoAPI#860: la fecha real del cobro del prepago no puede ser posterior a hoy. Antes de tocar nada (y antes de
             // separar los cursos, para no dejar creado su pedido).
             string motivoFechaCobro = ReglasFechaCobroPrepago.MotivoRechazo(pedido?.Prepagos, DateTime.Today);

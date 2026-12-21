@@ -1463,3 +1463,39 @@ fila en `PedidosRetenidos`) y no se libera hasta que el NIF esté bien; se quita
   Esta consulta NO guarda un INCORRECTO recién descubierto (`SinGuardarIncorrecto`): lo guarda el pedido, para que el vendedor siga recibiendo su
   correo («acaba de resultar incorrecto»). El correo y la campana dicen «RETENIDO» solo si ESE pedido lo está (`pedidoRetenido` en `Enviar`).
 - Sin tablas nuevas ni scripts. Tests: `RetencionNifTests`; adaptados `ServicioFacturasCrearFacturaTests` (el freno con el albarán hecho).
+
+## Pedido de un canal externo que ya está en Nesto (novedad 1673, 21/12/26)
+
+**Caso** (14/12/26): el pedido OLQKFLPZS de la tienda online se importó DOS veces desde Canales Externos de Nesto: a las 10:07 como 933080
+(con un cliente equivocado) y a las 10:53 como 933097. Cada importación creó su prepago automático (Origen `CANAL_EXTERNO`) del MISMO cobro
+con tarjeta: cobro duplicado y un pedido sobrante que no se podía borrar (los prepagos no se tocan). Tras importar, el pedido sigue en la
+tienda en estado 3 «Preparación en curso» y Nesto lo sigue listando, así que «Crear pedido» se podía volver a pulsar.
+
+**Decisión de Carlos (Dirección)**: un pedido de un canal externo NO se importa dos veces mientras el primero siga vivo (su cabecera existe en
+Nesto, tenga o no líneas); si el primero se borró, sí. Se corta EN ORIGEN, en la API, sin confirmar ni saltárselo.
+
+- **La regla** (`Infraestructure/PedidosVenta/ReglaPedidoCanalYaImportado.cs`, pura): `ReferenciaCanal(pedido)` = la PRIMERA línea no vacía
+  de `comentarios` (Trim), si es un único token sin espacios de 6 a 40 caracteres Y además (a) el pedido trae algún prepago con Origen
+  `CANAL_EXTERNO` (Amazon, Miravia, la tienda online), o (b) tiene líneas, todas con forma de venta `WEB` (`Constantes.FormasVenta.TIENDA_ONLINE`),
+  y el token son exactamente 9 letras mayúsculas (referencia de PrestaShop). Si no, null: un pedido tecleado a mano nunca cae en la regla.
+- **La comprobación** (`ComprobacionPedidoCanalYaImportado.Comprobar`, mismo fichero): UNA consulta, solo si hay referencia y quien llama NO es
+  cliente de la tienda (`ValidadorAccesoCliente.EsClienteTienda`; la app TNV no pasa por aquí): la cabecera más reciente de la MISMA empresa
+  cuyo `Comentarios` empieza por la referencia y cuya `Fecha` es de los últimos 12 meses (`Select` de número y cliente).
+- **Dónde**: al principio de `PedidosVentaController.PostPedidoVenta` (antes de la fecha de cobro, las cuentas de los prepagos, los cursos y
+  todo lo que graba). `PostPedidoVentaUnaVez` (el endpoint `POST api/PedidosVenta`) envuelve a `PostPedidoVenta` con `GuardaPedidoDuplicado`,
+  así que la guarda de 60 s va ANTES: el reintento de la MISMA petición (en curso o recién creada) recibe su 201 sin llegar a la regla; pasada
+  la ventana, o con otra huella (otro cliente, como en el caso real), llega a la regla y recibe el 409. Los caminos internos que llaman a
+  `PostPedidoVenta` (autorizaciones, carrito de TNV) también pasan por ella (el de TNV, con su token de cliente, la salta).
+- **El 409** (`NestoBusinessException` → `GlobalExceptionFilter`, misma forma que `PRODUCTOS_REPETIDOS` o `PEDIDO_SIN_LINEAS`):
+  `{ "error": { "code": "PEDIDO_CANAL_YA_IMPORTADO", "message": "El pedido OLQKFLPZS del canal externo ya está en Nesto: es el pedido 933080
+  (cliente 15191). No se ha creado otra vez. Si aquel pedido está mal, corríjalo o bórrelo antes de volver a importarlo.", "details":
+  { "empresa": "1", "pedido": 933080, "cliente": "15191", "referencia": "OLQKFLPZS" }, "timestamp": … } }`. Sin flag para confirmar.
+- **Límites**: dos importaciones a la vez con huellas distintas (dos personas en el mismo segundo) podrían pasar las dos: la comprobación no
+  bloquea; el botón de Nesto ya lo frena antes. El `StartsWith` casaría una referencia más larga que empiece igual (las de PrestaShop y Amazon
+  tienen longitud fija).
+- **Nesto** (Canales Externos, `OnCrearPedidoAsync`): si el pedido de la lista ya trae `PedidoNestoId` (se rellena al cargar: PrestaShop con
+  `GET api/PedidosVenta/PorReferenciaCanal`, Amazon con el SellerOrderId) Y ese pedido sigue existiendo (`cargarPedidoSiExiste`), no llama a
+  la API y lo dice; si se borró, lo crea (el SellerOrderId de Amazon no se entera del borrado). El `PedidoNestoId = 1` puesto a fuego en
+  Miravia es un marcador (no un pedido) y no cuenta. Los pedidos «FBA …» (Amazon FBA y todos los de Miravia) llevan un espacio en la primera
+  línea: la API no les saca referencia y solo los frena Nesto. Nesto 3a5791ef.
+- Tests: `ReglaPedidoCanalYaImportadoTests` (regla, comprobación con la consulta y el POST del controlador).
