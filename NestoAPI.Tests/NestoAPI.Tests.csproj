@@ -706,6 +706,7 @@
     <Compile Include="Infrastructure\Agencias\TarifasGLSEuroTests.cs" />
     <Compile Include="Infrastructure\Agencias\TramitacionEnviosServiceTests.cs" />
     <Compile Include="Infrastructure\Agencias\ReembolsoAlEntregarTests.cs" />
+    <Compile Include="Infrastructure\Agencias\ReglaFacturaPedidoReembolsoTests.cs" />
     <Compile Include="Infrastructure\Agencias\ReenviosEnvioTests.cs" />
     <Compile Include="Infrastructure\Agencias\AvisosRetrasoEnvioTests.cs" />
     <Compile Include="Infrastructure\Agencias\ReglaSeguimientoAutomaticoAgenciaTests.cs" />

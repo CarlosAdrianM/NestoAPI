@@ -53,28 +53,13 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         public static CobroEnvioReparto DeEnvio(EnviosAgencia envio, IEnumerable<FacturaPedidoReparto> facturasPedido,
             IEnumerable<ExtractoCliente> pendientesCliente, string empresaPedido)
         {
-            int? pedido = envio?.Pedido;
-            string cliente = envio?.Cliente?.Trim();
             decimal reembolso = envio?.Reembolso ?? 0m;
 
-            List<FacturaPedidoReparto> facturas = pedido.HasValue
-                ? (facturasPedido ?? Enumerable.Empty<FacturaPedidoReparto>())
-                    .Where(f => f != null && f.Pedido == pedido.Value && Limpia(f.Factura) != null)
-                    .ToList()
-                : new List<FacturaPedidoReparto>();
-            List<ExtractoCliente> pendientes = (pendientesCliente ?? Enumerable.Empty<ExtractoCliente>())
-                .Where(e => e != null && e.ImportePdte != 0 && string.Equals(e.Número?.Trim(), cliente, StringComparison.Ordinal)
-                    && ExtractosCliente.EmpresasDeLaDeuda.Cuenta(e.Empresa))
-                .ToList();
+            List<FacturaPedidoReparto> facturas = FacturasDelPedido(envio, facturasPedido);
+            List<ExtractoCliente> pendientes = PendientesDelCliente(envio, pendientesCliente);
 
             // Paso 2: la factura pendiente del pedido, en la 1 o en la 3.
-            var documentos = new HashSet<string>(facturas.Select(f => Limpia(f.Factura)), StringComparer.Ordinal);
-            ExtractoCliente deLaFactura = pendientes
-                .Where(e => documentos.Contains(Limpia(e.Nº_Documento) ?? string.Empty))
-                .OrderByDescending(e => e.ImportePdte)
-                .ThenByDescending(e => e.Fecha)
-                .ThenByDescending(e => e.Nº_Orden)
-                .FirstOrDefault();
+            ExtractoCliente deLaFactura = PendientesDeLasFacturas(facturas, pendientes).FirstOrDefault();
             if (deLaFactura != null)
             {
                 return new CobroEnvioReparto
@@ -109,6 +94,47 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             }
 
             return new CobroEnvioReparto { Empresa = SinExtracto(empresaPedido, envio?.Empresa) };
+        }
+
+        /// <summary>
+        /// El núcleo compartido (#807 y novedad 1747, reembolso de las agencias de fuera): las facturas (con número) del pedido del envío.
+        /// La lista puede traer las de otros pedidos: se filtran aquí.
+        /// </summary>
+        public static List<FacturaPedidoReparto> FacturasDelPedido(EnviosAgencia envio, IEnumerable<FacturaPedidoReparto> facturasPedido)
+        {
+            int? pedido = envio?.Pedido;
+            return pedido.HasValue
+                ? (facturasPedido ?? Enumerable.Empty<FacturaPedidoReparto>())
+                    .Where(f => f != null && f.Pedido == pedido.Value && Limpia(f.Factura) != null)
+                    .ToList()
+                : new List<FacturaPedidoReparto>();
+        }
+
+        /// <summary>El núcleo compartido: lo pendiente (≠ 0) del cliente del envío en las empresas de la deuda (la 1 y la 3).</summary>
+        public static List<ExtractoCliente> PendientesDelCliente(EnviosAgencia envio, IEnumerable<ExtractoCliente> pendientesCliente)
+        {
+            string cliente = envio?.Cliente?.Trim();
+            return (pendientesCliente ?? Enumerable.Empty<ExtractoCliente>())
+                .Where(e => e != null && e.ImportePdte != 0 && string.Equals(e.Número?.Trim(), cliente, StringComparison.Ordinal)
+                    && ExtractosCliente.EmpresasDeLaDeuda.Cuenta(e.Empresa))
+                .ToList();
+        }
+
+        /// <summary>
+        /// El núcleo compartido: los pendientes cuyo Nº Documento es una de esas facturas, de mayor pendiente a menor y, si empatan, el
+        /// más reciente primero. El reparto propio se queda con el primero (<see cref="DeEnvio"/>); el reembolso de las agencias de fuera,
+        /// con el que cuadra por importe o el primero (<see cref="Agencias.ReglaFacturaPedidoReembolso"/>).
+        /// </summary>
+        public static List<ExtractoCliente> PendientesDeLasFacturas(IEnumerable<FacturaPedidoReparto> facturas, IEnumerable<ExtractoCliente> pendientes)
+        {
+            var documentos = new HashSet<string>((facturas ?? Enumerable.Empty<FacturaPedidoReparto>())
+                .Select(f => Limpia(f?.Factura)).Where(f => f != null), StringComparer.Ordinal);
+            return (pendientes ?? Enumerable.Empty<ExtractoCliente>())
+                .Where(e => e != null && documentos.Contains(Limpia(e.Nº_Documento) ?? string.Empty))
+                .OrderByDescending(e => e.ImportePdte)
+                .ThenByDescending(e => e.Fecha)
+                .ThenByDescending(e => e.Nº_Orden)
+                .ToList();
         }
 
         /// <summary>El último recurso: la empresa del pedido; si no, la del envío; si no, la 1.</summary>
@@ -218,7 +244,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         }
 
         /// <summary>Como el efectivo de siempre (TramitacionEnviosService.LeerExtractoPendienteAsync): estado normal y sin cursos (CV).</summary>
-        private static bool EsPendienteNormal(ExtractoCliente e)
+        internal static bool EsPendienteNormal(ExtractoCliente e)
             => (e.Estado == null || e.Estado.Trim() == Constantes.ExtractosCliente.Estados.NORMAL)
                 && !(e.Nº_Documento ?? string.Empty).StartsWith(Constantes.Series.SERIE_CURSOS, StringComparison.Ordinal);
 

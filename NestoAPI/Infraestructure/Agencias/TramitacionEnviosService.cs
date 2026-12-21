@@ -376,6 +376,12 @@ namespace NestoAPI.Infraestructure.Agencias
             }
 
             string empresaCobro = EmpresaDelCobro(envio, empresa);
+            // Novedad 1747: en las agencias de fuera (sin empresa ni movimiento ni importe explícitos: el reparto propio trae los
+            // suyos), primero la factura del propio pedido; sin ella, la elección de siempre.
+            if (movimientoALiquidar == null && string.IsNullOrWhiteSpace(empresa) && !importe.HasValue && !EsRepartoPropio(envio))
+            {
+                movimientoALiquidar = await FacturaDelPedidoALiquidarAsync(envio).ConfigureAwait(false);
+            }
             ExtractoCliente movimientoLiq = movimientoALiquidar
                 ?? (importe.HasValue
                     ? await CalcularMovimientoLiqAsync(envio, importe.Value, empresaCobro).ConfigureAwait(false)
@@ -1470,6 +1476,75 @@ namespace NestoAPI.Infraestructure.Agencias
             }
             List<Empresa> empresas = await _db.Empresas.Where(e => e.Número == codigo).ToListAsync().ConfigureAwait(false);
             return empresas.FirstOrDefault(e => string.Equals(e.Número?.Trim(), codigo, StringComparison.Ordinal)) ?? empresas.FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Novedad 1747 (<see cref="ReglaFacturaPedidoReembolso"/>): la factura pendiente del pedido del envío a liquidar con su reembolso,
+        /// o null para seguir con la elección de siempre. Dos lecturas cortas (las facturas del pedido en LinPedidoVta y sus pendientes en la
+        /// 1 y la 3). Nunca impide contabilizar: si no se pueden leer, como antes. Con la factura en otra empresa no se liquida entre
+        /// empresas (la cuenta de reembolsos de la agencia y su pago, <see cref="ErrorEnviosAPagar"/>, van en la del envío): como antes y
+        /// «[Reembolso con la factura en otra empresa]» en ELMAH para liquidarlo a mano.
+        /// </summary>
+        private async Task<ExtractoCliente> FacturaDelPedidoALiquidarAsync(EnviosAgencia envio)
+        {
+            // La tienda online (31517) y Amazon SÍ pasan por aquí: la elección de siempre no les liquida nada (no se puede adivinar cuál
+            // de sus miles de facturas es), pero la factura de SU pedido es justo la que paga el reembolso (el 31517 nunca debe nada ni
+            // tiene nada a favor). Si no la hay, siguen como siempre: suelto contra el pedido.
+            string cliente = envio?.Cliente?.Trim();
+            if (envio == null || !envio.Pedido.HasValue || envio.Reembolso <= 0)
+            {
+                return null;
+            }
+
+            EleccionFacturaReembolso eleccion;
+            try
+            {
+                int pedido = envio.Pedido.Value;
+                List<RepartoPropio.FacturaPedidoReparto> facturas = (await _db.LinPedidoVtas
+                        .Where(l => l.Número == pedido && l.Nº_Factura != null && l.Nº_Factura != "")
+                        .Select(l => new { l.Número, l.Empresa, l.Nº_Factura })
+                        .Distinct()
+                        .ToListAsync().ConfigureAwait(false))
+                    .Select(l => new RepartoPropio.FacturaPedidoReparto { Pedido = l.Número, Empresa = l.Empresa, Factura = l.Nº_Factura })
+                    .ToList();
+                if (facturas.Count == 0)
+                {
+                    return null;
+                }
+                List<string> documentos = facturas.Select(f => f.Factura).Distinct().ToList();
+                string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.Todas;
+                string numeroCliente = envio.Cliente;
+                List<ExtractoCliente> pendientes = await _db.ExtractosCliente
+                    .Where(e => e.Número == numeroCliente && e.ImportePdte > 0 && empresas.Contains(e.Empresa)
+                        && documentos.Contains(e.Nº_Documento))
+                    .ToListAsync().ConfigureAwait(false);
+                eleccion = ReglaFacturaPedidoReembolso.Elegir(envio, facturas, pendientes);
+            }
+            catch (Exception ex)
+            {
+                RegistrarEnElmah($"[Reembolso sin leer la factura del pedido] Envío {envio.Numero}, pedido {envio.Pedido}: se liquida como antes. {ex.Message}", ex);
+                return null;
+            }
+
+            if (eleccion.Decision == DecisionFacturaReembolso.FacturaEnOtraEmpresa)
+            {
+                RegistrarEnElmah($"[Reembolso con la factura en otra empresa] Envío {envio.Numero} (empresa {envio.Empresa?.Trim()}), pedido {envio.Pedido}, " +
+                    $"cliente {cliente}: la factura {eleccion.DocumentoFactura} está pendiente en la empresa {eleccion.EmpresaFactura}. El reembolso " +
+                    $"({envio.Reembolso:0.00} €) se contabiliza en la {envio.Empresa?.Trim()} como antes y no la liquida: hay que liquidarla a mano.", null);
+            }
+            return eleccion.Movimiento;
+        }
+
+        private static void RegistrarEnElmah(string mensaje, Exception interna)
+        {
+            try
+            {
+                Elmah.ErrorLog.GetDefault(null)?.Log(new Elmah.Error(new Exception(mensaje, interna)));
+            }
+            catch
+            {
+                // El registro nunca impide contabilizar.
+            }
         }
 
         private Task<ExtractoCliente> CalcularMovimientoLiqAsync(EnviosAgencia envio)

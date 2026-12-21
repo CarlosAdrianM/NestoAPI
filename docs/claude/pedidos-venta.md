@@ -1572,3 +1572,6 @@ la 1 puede facturarse en la 3: la hipótesis más probable es que la NV2620252 e
 **Propuesta** (decide Carlos): buscar primero la factura del pedido del envío (Nº Factura de sus líneas) en las empresas de la deuda
 (`EmpresasDeLaDeuda`), como ya hace el reparto propio con `EmpresaDelCobroReparto` y el movimiento elegido (#801/#807), y solo si no está,
 lo de ahora. El apunte ya hecho del 31517 se liquida a mano en el Extracto de Cliente.
+**Corrección (21/12/26, al implementarlo):** la causa era otra: el 31517 es la tienda online (`ClientesEspeciales.TIENDA_ONLINE`) y
+`CalcularMovimientoLiqAsync` no le liquida nada por diseño. Hecho: ver agencias-envios.md, «El reembolso de una agencia de fuera liquida la
+factura de SU pedido».

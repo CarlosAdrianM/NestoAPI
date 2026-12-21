@@ -406,3 +406,42 @@ Tests: `BorradoPendienteGlsTests` (cliente falso, nunca llama a GLS) y `CrearEti
   navegador»; si no (agencia sin historial, API vieja o caída) → el navegador como antes. Lo usan el detalle del pedido (columna «Enlace») y
   Agencias («Abrir seguimiento»).
 - Tests: `SeguimientoEnvioEventosTests` (parseo, orden, vacía, 404, 429, error, decorador, regla, consulta y endpoint con agencia falsa).
+
+## El reembolso de una agencia de fuera liquida la factura de SU pedido (novedad 1747, 21/12/26)
+
+Caso: cliente 31517, pedido 933261 contra reembolso con ASM. Al entregarse, el reembolso diferido (#742, `ContabilizarReembolsoAlEntregarAsync`
+→ `ContabilizarReembolsoAsync`) apuntó −97,97 «S/Pago pedido 933261 a ASM c/31517» (Nº Documento «933261», usuario SeguimientoEnvios) SIN
+liquidar la NV2620252 del propio pedido: la factura siguió como deuda vencida y retuvo nueve pedidos en el picking (eso ya lo arregla
+`ReglaDeudaFacturasPedidoNombrado`, ver pedidos-venta.md). **Causa confirmada en el código, y no era la empresa:** el 31517 es
+`Constantes.ClientesEspeciales.TIENDA_ONLINE` y la elección de siempre (`CalcularMovimientoLiqAsync`) devuelve null para la tienda online y
+Amazon SIN mirar el extracto («sus cobros van por el circuito de canales externos»), así que `ConstruirApunteReembolso` lo deja suelto con
+Nº Documento = el pedido. A cualquier envío contra reembolso de la tienda le pasaba igual. Además, para los demás clientes, la elección de
+siempre mira solo `envio.Empresa` y elige por importe o el último, nunca por el pedido. (En qué empresa está la NV2620252 no se ha mirado en
+la BD; si estuviera en la 3, el cambio de abajo tampoco la liquidaría, ver la regla.)
+
+**Regla** (`Infraestructure/Agencias/ReglaFacturaPedidoReembolso`, pura; decisión de Carlos):
+- Agencias de fuera, reembolso POSITIVO de un envío con pedido, de cualquier cliente (también la tienda online y Amazon: la factura de
+  SU pedido es justo la que paga; el 31517 nunca debe nada ni tiene nada a favor, facturacion-contabilidad.md): primero la factura del propio pedido (Nº Factura de sus LinPedidoVta) en las
+  empresas de la deuda (`EmpresasDeLaDeuda`: 1 y 3), con el núcleo del reparto propio (`EmpresaDelCobroReparto.FacturasDelPedido`,
+  `PendientesDelCliente` y `PendientesDeLasFacturas`, #801/#807; `DeEnvio` usa los mismos tres y no cambia). Mismo filtro que siempre: pendiente
+  positivo, estado normal (o null) y sin serie CV.
+- En la empresa del envío: la que cuadra con el reembolso y, si no, la de mayor pendiente (la más reciente si empatan). Parcial o de más se
+  liquida igual que liquidaba la elección de siempre con un único movimiento.
+- Sin factura pendiente (sin facturar, ya liquidada, solo en la 4, devoluciones, sin pedido): la elección de siempre, sin cambios (la tienda
+  online y Amazon, suelto contra el pedido como hasta hoy).
+- **Factura en la 3 con el envío en la 1: NO se liquida entre empresas.** El apunte va contra la `CuentaReembolsos` de la agencia en la empresa
+  del envío y su pago (`PagarReembolsosAsync`, `ErrorEnviosAPagar` exige que el envío sea de la empresa del pago) también; apuntarlo en la 3
+  dejaría la cuenta de reembolsos de la agencia descuadrada entre empresas (#349). Se deja como antes y se registra
+  «[Reembolso con la factura en otra empresa]» en ELMAH con el envío, el pedido, la factura y su empresa, para liquidarla a mano. (El reparto
+  propio sí apunta en la empresa de la factura porque cobra en la caja del repartidor, no en una cuenta de agencia.)
+- Nunca impide contabilizar: si no se pueden leer las facturas, como antes y «[Reembolso sin leer la factura del pedido]» en ELMAH.
+- Dónde: `TramitacionEnviosService.ContabilizarReembolsoAsync`, solo cuando no vienen empresa, importe ni movimiento explícitos y no es la 14
+  (al tramitar y al entregar: misma puerta). El momento, la reserva idempotente de `EnviosAgenciaReembolsosAlEntregar`, la modificación del
+  reembolso (Deshago/Rehago), «Rehusar» y el reparto propio no cambian. Dos lecturas cortas más por reembolso (LinPedidoVta del pedido y sus
+  pendientes en la 1 y la 3).
+- Tests: `ReglaFacturaPedidoReembolsoTests` (caso exacto 97,97 con una deuda antigua del mismo importe que la elección de siempre habría
+  liquidado, sin factura, ya liquidada, en la 3, en la 4, parcial, varias facturas, devolución/cursos/estado y, en el servicio, el apunte del
+  caso exacto con el 31517, la regresión sin factura de un cliente normal y de la tienda online, la factura del pedido antes que la que cuadra
+  por importe, sin nada pendiente, la 3 como antes y el movimiento explícito que no lee nada).
+- Queda igual en el reparto propio: `EmpresaDelCobroReparto.DeEnviosAsync` no lee el extracto de la tienda online ni de Amazon (sin cambiar hoy).
+- El apunte ya hecho del 31517 se liquida a mano en el Extracto de Cliente.
