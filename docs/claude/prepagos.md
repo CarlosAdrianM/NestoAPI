@@ -304,3 +304,55 @@ facturar, el cobro iría a una cuenta muerta. Anulada = `PlanCuentas.Estado < Co
 - Tests: `CuentaPrepagoTests` (regla, servicio con lector falso: sin nada que mirar ni se consulta, una consulta sin repetir cuentas,
   fallo de lectura, canal externo a ELMAH, el automático no tapa al puesto a mano, y el POST da 400 sin guardar) y en Nesto
   `CuentaContableHelperTests.CuentaNoEncontrada_DiceQuePuedeEstarAnulada`.
+
+## Un pedido con cobro no se queda sin líneas tampoco MOVIENDO la línea (pedido 933660, 21/12/26)
+
+Caso: 18/12/26 Paloma crea el 933660 (cliente 41858) por la API con un producto y portes y su enlace de pago; la clienta paga
+48,34 € (prepago 118555, Origen ENLACE_TPV); Alfredo borra la línea de portes desde Nesto viejo (rastro en
+`LinPedidoVtaBorradas`, Resultado NULL: aún quedaba otra línea); después la línea del producto (Nº Orden 331541700) aparece en el 933643
+de la misma clienta y se factura con él, sin cambiar su Fecha Modificación ni su Usuario y sin rastro en la API: un UPDATE de
+`LinPedidoVta.Número` desde Nesto viejo. El 933660 quedó vacío con el prepago. `trgLinPedidoVtaBorradas` solo mira DELETE.
+
+- **El cierre, en la BD** (`Scripts/Pedido933660_LinPedidoVta_MoverLineasConCobro.sql`, SIN LANZAR; requiere `Issue590_fnEsNestoViejo.sql`
+  y las columnas de #849 de PagosTPV): `trgLinPedidoVtaMovidas`, AFTER UPDATE en LinPedidoVta. Sale al instante si la sentencia no
+  actualiza `Empresa` ni `Número` (IF NOT UPDATE … RETURN) y si ninguna línea cambia de verdad de pedido (inserted contra deleted por
+  `[Nº Orden]`). Rastro SIEMPRE en una tabla propia, `dbo.LinPedidoVtaMovidas` (origen y destino, la línea, quién, programa, equipo, el
+  principio del lote y `Resultado`), y no en `LinPedidoVtaBorradas`: una línea movida no está borrada y tiene dos pedidos; mezclarlas
+  ensuciaría las consultas de lo borrado (las dos tablas se juntan con UNION ALL; consulta en el pie del script). Si el pedido de ORIGEN
+  se queda sin ninguna línea con un prepago sin factura o un enlace «Autorizado» (las MISMAS condiciones que los borrados):
+  Nesto viejo con SU clave `NestoViejo_MoverLineasConCobro_Modo` (EMPIEZA en Sombra; Bloqueo = RAISERROR de usted + ROLLBACK y rastro
+  «Bloqueado»; excepción por usuario `NestoViejo_MoverLineasConCobro`); todo lo demás «FueraDeAlcance» (nunca se bloquea).
+- **Por qué no se bloquea a la API**: el motor de agrupación (`PersistenciaMovimientoLineasSql`) y el traspaso a la espejo mueven con UPDATE
+  y DESPUÉS, en otra sentencia de la misma transacción, trasladan el cobro (`TrasladoPrepagos.SiQuedaSinLineas`) o dejan la cabecera vacía
+  con aviso (`ReglaTraspasoConPrepagos`). La agrupación saldrá como «FueraDeAlcance» siempre que el origen tenga prepago: es rastro, no
+  alarma (la alarma es la invariante `pedido-vacio-con-cobro`, que no cambia).
+- **Probado en LocalDB** (21/12/26; detalle en la cabecera del script): idempotente, el caso 933660, UPDATE sin mover, Sombra, Bloqueo
+  (también dentro de una transacción del cliente), prepago facturado y excepción del usuario. OJO: un UPDATE envuelto en TRY/CATCH salta
+  a su CATCH sin dejar el rastro «Bloqueado» (la sentencia igualmente no se aplica); Nesto viejo no usa TRY/CATCH. Sin comprobar en
+  producción: que `[Nº Orden]` sea único.
+- Antes de pasar a Bloqueo: mirar unos días las filas «Sombra» y su `PedidoPor`. Si Nesto viejo mueve con un procedimiento que traslada el
+  prepago DESPUÉS (como la API), en Bloqueo se pararía: comprobar en el SEGUIMIENTO que el prepago acabó en el destino.
+- Test que vigila el fuente del script: `ScriptsCierreNestoViejoTests`.
+
+### Repaso de los caminos de la API que quitan o mueven líneas (21/12/26)
+
+| Camino | ¿Puede quedar un pedido con cobro sin líneas y sin que el dinero las siga? |
+|---|---|
+| PUT del pedido (borrar líneas) | No: 409 `PEDIDO_SIN_LINEAS` (portes y reembolso no cuentan) con `ReglaBorrarPedidoVenta`, que mira prepagos y enlaces «Autorizado» y «Pendiente». |
+| DELETE del pedido | No: `ReglaBorrarPedidoVenta`. |
+| Unir pedidos | No: `TrasladoPrepagos.SiQuedaSinLineas` (prepago y enlace pendiente) en la misma transacción; la cabecera vacía solo se borra si la regla de borrar lo permite. |
+| Agrupación (P.O., fin de mes) | No queda vacío con el cobro (lo traslada el motor). Si el origen conserva líneas pendientes, el prepago se queda con ellas (peligro ya documentado en la medida 1). |
+| Ampliar un pedido en preparación (`ServicioAmpliacionPedidoEnPreparacion.Separar`, `LineasQuePasanAPedidoNuevo`) | No: solo se lleva lo añadido; el original conserva las líneas del picking. |
+| Cambio de cliente / paso de pedidos (#876) | No: el pedido cambia de cliente con su número; el cobro va con él. |
+| Traspaso a la empresa espejo | Sí, A PROPÓSITO: la cabecera se queda vacía con su prepago o enlace, con aviso y rastro (decisión pendiente con Administración: mover el cobro a la espejo). Sigue abierto. |
+| Picking: muestras sin stock (`EscritorMuestrasSinStock`) y muestra dada por falta (`EscriturasSalida.QuitarDelPedido`) | No visto: solo quitan muestras cuando el resto del pedido sale (`saleSinLasMuestras`) o al terminar un picking que ya sale; revisado en el código, sin probar el caso de un pedido solo de muestras con cobro. |
+| «Pagar todo y servir lo que falta» y la nota automática | No: escribe `Recoger` y la nota es un pedido nuevo; no quita líneas del original. |
+| Copias, rectificativas, abonos | No: copian, no quitan. |
+
+**Decisión abierta para Carlos (no se ha bloqueado nada)**: en la API, un PUT puede quitar líneas de un pedido cuyo enlace ya está
+cobrado (o con prepago) dejando el cobro POR ENCIMA del total, mientras quede alguna línea (su importe de portes solo lo cambian Almacén
+y Compras; qué hace exactamente el PUT al quitar la línea de portes no se ha vuelto a mirar en este repaso), y cualquier producto. No hay ninguna
+regla que compare prepagos y enlaces cobrados con el total del pedido: el exceso se queda como saldo del cliente al facturar. En el caso
+933660 el exceso nació en Nesto viejo (borró los portes). Opciones: (1) dejarlo como hoy; (2) aviso de usted al
+guardar («el pedido queda en X € y tiene Y € cobrados: devuelva la diferencia o déjela a cuenta»); (3) 409 confirmable como
+`PRODUCTOS_REPETIDOS`. Lo mismo en Nesto viejo (otra clave de sombra) si se quiere.

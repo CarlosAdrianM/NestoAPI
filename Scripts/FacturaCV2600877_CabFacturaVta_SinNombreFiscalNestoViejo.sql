@@ -37,6 +37,9 @@
 
     RENDIMIENTO: para la API, una función que solo mira APP_NAME(). Para Nesto viejo, un EXISTS por clave (Clientes por Empresa +
     Nº Cliente) por sentencia que inserta facturas.
+    PROBADO (21/12/26) en LocalDB con una copia mínima de CabFacturaVta, Clientes y ParametrosUsuario (fnEsNestoViejo forzada a 1):
+    ficha sin nombre en Sombra → se inserta y queda 'Sombra'; con nombre o del 10458 → nada; en Bloqueo → el mensaje, nada insertado y
+    'Bloqueado'; desde fuera de Nesto viejo → se inserta sin rastro. No se ha probado con el prdCrearFacturaVta real.
     SIN COMPROBAR (no se ha podido mirar producción): los nombres exactos de las columnas de CabFacturaVta ([Nº Cliente], Empresa,
     [Número], Serie) y de Clientes (Nombre, ClientePrincipal) salen del EDMX de la API; que no haya ya un desencadenador con este
     nombre. Probarlo antes en una copia o con la PRUEBA de abajo.

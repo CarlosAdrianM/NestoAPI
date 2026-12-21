@@ -582,6 +582,7 @@
     <Compile Include="Infrastructure\PreparacionAlmacen\ReposicionSalidaSqlTests.cs" />
     <Compile Include="Infrastructure\ServicioTraspasoEmpresaTests.cs" />
     <Compile Include="Infrastructure\ReglaTraspasoConPrepagosTests.cs" />
+    <Compile Include="Infrastructure\ScriptsCierreNestoViejoTests.cs" />
     <Compile Include="Models\Picking\GestorAvisosPickingTests.cs" />
     <Compile Include="Models\Picking\AvisoPickingLoPendienteTests.cs" />
     <Compile Include="Infrastructure\PreparacionAlmacen\AvisoComentarioRepetidoTests.cs" />
