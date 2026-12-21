@@ -327,3 +327,23 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   terminó el viernes 11/12 por la tarde y la de Alcobendas era para un pedido de Alcobendas (si no, Alcobendas, que vuelve cada día, daría el
   miércoles). `CalculadoraFechaEntregaAgenciaTests`: el «en camino» sin reposición conocida pasa a sin fecha; la puntual de la sugerencia 581
   lleva su fila de camino.
+
+## «Recoge en tienda» y «Se entrega a la agencia» a la vez (novedad 1745 de Sancho, 21/12/26)
+
+Caso: detalle de un pedido de Algete con «Recoge en tienda» marcada y, debajo de la fecha de entrega, «Se entrega a la agencia hoy».
+El texto lo redacta Nesto (`TextosFechaEntregaAgencia.Texto`, Infrastructure, el mismo para la plantilla y el detalle) con las fechas
+del motor; el motor no decía a dónde iba el pedido, y el motivo del tooltip también decía «Sale entero a la agencia».
+
+- **API, aditivo**: `Destino` («Agencia», «NuestraRuta» o «Recogida») y `AlmacenRecogida` (ALG, ALC, REI) en FechaEntregaAgenciaDTO, de
+  LA REGLA `ReglaDestinoFechaEntrega` (ruta de recogida = `TiendasRecogida.EsRutaDeRecogida`; nuestra ruta = el criterio del motor,
+  `CalculadoraFechaEntregaAgencia.PorNuestraRuta`). El motivo con ruta de recogida dice «Se recoge en Algete: estará listo entero el …»
+  (sin «agencia»). En la plantilla (POST …/FechaEntregaAgencia) con la casilla marcada (`RecogeEnTienda` = true) se calcula con la ruta
+  de recogida del almacén, como quedará al grabar (`ReglaDestinoFechaEntrega.RutaParaCalcular`). Las fechas no cambian de significado:
+  con recogida es el día en que está preparado en la tienda.
+- **Nesto**: con recogida, «Listo para recoger en Algete hoy» / «… el jueves 15/10» (y «· completo …» si va en partes). Manda la casilla
+  de la PANTALLA (marcada o desmarcada sin guardar: `FechaEntregaAgenciaVista.CambiarRecogida`, sin volver a preguntar a la API); sin
+  casilla, el `Destino` de la API; con una API anterior, como siempre. «Prometida: …» no cambia.
+- **No cambia**: «Por nuestra ruta» sigue diciendo «Se entrega a la agencia» en el pie (la API ya manda `Destino` = «NuestraRuta»;
+  cambiar ese texto queda para Carlos). NestoApp redacta su propio texto (fecha-entrega-agencia.model.ts): issue propuesta.
+- Tests: `ReglaDestinoFechaEntregaTests`, `CalculadoraFechaEntregaAgenciaTests.RecogeEnTiendaDeAlgete_ElMotivoNoHablaDeAgencia`; en Nesto
+  `FechaEntregaAgenciaTests` (Infrastructure.Tests) y `FechaEntregaAgenciaDetalleTests`.

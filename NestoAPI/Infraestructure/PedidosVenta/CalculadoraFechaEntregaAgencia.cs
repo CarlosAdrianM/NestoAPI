@@ -797,21 +797,45 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             // NestoAPI#764: con día de reparto no va a la agencia: lo reparte nuestra ruta el mismo día en que se prepara.
             // NestoAPI#588: sin día de reparto, también (AT/16).
             bool porNuestraRuta = PorNuestraRuta(entrada);
-            string destino = porNuestraRuta ? "por nuestra ruta" : "a la agencia";
-            if (resultado.PrimeraEntrega.HasValue && resultado.EntregaCompleta == resultado.PrimeraEntrega)
+            // Novedad 1745: con «Recoge en tienda» no va a la agencia: la fecha es cuando está listo para recoger
+            string almacenRecogida = ReglaDestinoFechaEntrega.AlmacenRecogida(entrada.Ruta);
+            if (almacenRecogida != null)
             {
-                frases.Add($"Sale entero {destino} el {Dia(resultado.PrimeraEntrega.Value, hoy)}.");
-            }
-            else if (resultado.PrimeraEntrega.HasValue)
-            {
-                frases.Add($"Primera entrega {destino} el {Dia(resultado.PrimeraEntrega.Value, hoy)}; " +
-                    (resultado.EntregaCompleta.HasValue
-                        ? $"entrega completa el {Dia(resultado.EntregaCompleta.Value, hoy)} ({resultado.Entregas.Count} entregas)."
-                        : "la entrega completa no tiene fecha."));
+                string tienda = ReglaDestinoFechaEntrega.NombreTienda(almacenRecogida);
+                if (resultado.PrimeraEntrega.HasValue && resultado.EntregaCompleta == resultado.PrimeraEntrega)
+                {
+                    frases.Add($"Se recoge en {tienda}: estará listo entero el {Dia(resultado.PrimeraEntrega.Value, hoy)}.");
+                }
+                else if (resultado.PrimeraEntrega.HasValue)
+                {
+                    frases.Add($"Se recoge en {tienda}: la primera parte estará lista el {Dia(resultado.PrimeraEntrega.Value, hoy)}; " +
+                        (resultado.EntregaCompleta.HasValue
+                            ? $"todo, el {Dia(resultado.EntregaCompleta.Value, hoy)} ({resultado.Entregas.Count} partes)."
+                            : "todo, sin fecha."));
+                }
+                else
+                {
+                    frases.Add($"Se recoge en {tienda}: todavía no hay fecha para recogerlo.");
+                }
             }
             else
             {
-                frases.Add(porNuestraRuta ? "Sin fecha de reparto por nuestra ruta." : "Sin fecha de entrega a la agencia.");
+                string destino = porNuestraRuta ? "por nuestra ruta" : "a la agencia";
+                if (resultado.PrimeraEntrega.HasValue && resultado.EntregaCompleta == resultado.PrimeraEntrega)
+                {
+                    frases.Add($"Sale entero {destino} el {Dia(resultado.PrimeraEntrega.Value, hoy)}.");
+                }
+                else if (resultado.PrimeraEntrega.HasValue)
+                {
+                    frases.Add($"Primera entrega {destino} el {Dia(resultado.PrimeraEntrega.Value, hoy)}; " +
+                        (resultado.EntregaCompleta.HasValue
+                            ? $"entrega completa el {Dia(resultado.EntregaCompleta.Value, hoy)} ({resultado.Entregas.Count} entregas)."
+                            : "la entrega completa no tiene fecha."));
+                }
+                else
+                {
+                    frases.Add(porNuestraRuta ? "Sin fecha de reparto por nuestra ruta." : "Sin fecha de entrega a la agencia.");
+                }
             }
             if (entrada.DiaRutaInterna.HasValue)
             {
@@ -1044,7 +1068,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// ¿Lo reparte nuestra ruta? Con día de reparto (NestoAPI#764) o con una ruta propia (AT/16, <see cref="Models.Facturas.RutasPropiasConfiguradas"/>),
         /// el mismo criterio que el picking (<see cref="GestorDiasEnServir.RetirarPedidosDeClientesCerrados(List{PedidoPicking}, DateTime, DateTime, DateTime?, bool)"/>).
         /// </summary>
-        private static bool PorNuestraRuta(EntradaFechaEntregaAgencia entrada) =>
+        internal static bool PorNuestraRuta(EntradaFechaEntregaAgencia entrada) =>
             entrada.DiaRutaInterna.HasValue || GestorDiasEnServir.EsRutaPropia(entrada.Ruta);
 
         /// <summary>NestoAPI#841: ¿ese día no sale nuestra ruta? No laborable en Algete o día sin reparto propio.</summary>

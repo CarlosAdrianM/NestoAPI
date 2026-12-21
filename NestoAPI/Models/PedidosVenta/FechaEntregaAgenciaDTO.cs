@@ -51,6 +51,19 @@ namespace NestoAPI.Models.PedidosVenta
         /// </summary>
         public DateTime? NoAntesDeFechaEntrega { get; set; }
 
+        /// <summary>
+        /// Novedad 1745 (21/12/26), aditivo: a dónde va el pedido cuando sale: <see cref="DESTINO_AGENCIA"/>, <see cref="DESTINO_NUESTRA_RUTA"/>
+        /// o <see cref="DESTINO_RECOGIDA"/> («Recoge en tienda»: la fecha es cuando está listo para recoger). Lo decide
+        /// <c>ReglaDestinoFechaEntrega</c>.
+        /// </summary>
+        public string Destino { get; set; }
+        /// <summary>Novedad 1745, aditivo: con <see cref="DESTINO_RECOGIDA"/>, el almacén de la tienda donde se recoge (ALG, ALC, REI). Null en los demás.</summary>
+        public string AlmacenRecogida { get; set; }
+
+        public const string DESTINO_AGENCIA = "Agencia";
+        public const string DESTINO_NUESTRA_RUTA = "NuestraRuta";
+        public const string DESTINO_RECOGIDA = "Recogida";
+
         public const string APLICA_PRIMERA = "Primera";
         public const string APLICA_COMPLETA = "Completa";
     }

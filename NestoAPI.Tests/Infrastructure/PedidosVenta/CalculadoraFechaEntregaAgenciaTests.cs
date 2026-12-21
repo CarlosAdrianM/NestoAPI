@@ -610,6 +610,16 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             StringAssert.Contains(resultado.Motivo, "Tiene fecha de entrega el martes 05/01/2027: no entra en el picking hasta ese día.");
         }
 
+        // Novedad 1745 (Sancho, 21/12/26): «Recoge en tienda» en Algete (ruta AM) y el pie decía «Se entrega a la agencia hoy».
+        [TestMethod]
+        public void RecogeEnTiendaDeAlgete_ElMotivoNoHablaDeAgencia()
+        {
+            ResultadoFechaEntregaAgencia resultado = Calcular("2026-10-13 09:00:00", 1, 1, null, "AM", false, LineaA());
+
+            StringAssert.Contains(resultado.Motivo, "Se recoge en Algete: estará listo entero el");
+            Assert.IsFalse(resultado.Motivo.Contains("agencia"), resultado.Motivo);
+        }
+
         [TestMethod]
         public void LineaConFechaDeEntregaDelMismoAno_ElMotivoNoLlevaElAno()
         {

@@ -266,7 +266,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             string codigoPostal = string.IsNullOrWhiteSpace(pedido.cliente) || !DiasRepartoCodigosPostales.PuedeTenerDia(pedido.ruta)
                 ? null
                 : await repositorio.LeerCodigoPostal(empresa, pedido.cliente.Trim(), pedido.contacto?.Trim()).ConfigureAwait(false);
-            FechaEntregaAgenciaDTO dto = await Calcular(empresa, pedido.numero > 0 ? pedido.numero : (int?)null, pedido.ruta, ModoParaElMotor(modoServicio),
+            // Novedad 1745: con la casilla «Recoge en tienda» marcada se calcula con la ruta de recogida, como quedará al grabar
+            string ruta = ReglaDestinoFechaEntrega.RutaParaCalcular(pedido.ruta, pedido.RecogeEnTiendaRecibido, pedido.Lineas);
+            FechaEntregaAgenciaDTO dto = await Calcular(empresa, pedido.numero > 0 ? pedido.numero : (int?)null, ruta, ModoParaElMotor(modoServicio),
                 modoFacturacion, diasEnServir, tieneLineasServidas, lineas, QuienEspera(pedido), codigoPostal, pedido.cliente?.Trim(), pedido.contacto?.Trim()).ConfigureAwait(false);
             // Sugerencia 1340: en modo 6, el día del peor entre el pedido y lo pendiente con lo que se junta
             return modoServicio == Constantes.Pedidos.ModosServicio.JUNTO_CON_LO_PENDIENTE
@@ -541,7 +543,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 Motivo = resultado.Motivo,
                 Aviso = resultado.Aviso,
                 Desglose = resultado.Desglose,
-                NoAntesDeFechaEntrega = resultado.NoAntesDeFechaEntrega
+                NoAntesDeFechaEntrega = resultado.NoAntesDeFechaEntrega,
+                // Novedad 1745: con «Recoge en tienda» no va a la agencia
+                Destino = ReglaDestinoFechaEntrega.Destino(entrada.Ruta, CalculadoraFechaEntregaAgencia.PorNuestraRuta(entrada)),
+                AlmacenRecogida = ReglaDestinoFechaEntrega.AlmacenRecogida(entrada.Ruta)
             };
         }
 
