@@ -2839,6 +2839,7 @@
     <Compile Include="Models\Picking\RellenadorPrepagosService.cs" />
     <Compile Include="Models\Picking\RepartoSaldoAFavorPrepago.cs" />
     <Compile Include="Models\Picking\ClasificadorSaldoAFavor.cs" />
+    <Compile Include="Models\Picking\ReglaDeudaFacturasPedidoNombrado.cs" />
     <Compile Include="Models\Picking\RellenadorStocksService.cs" />
     <Compile Include="Models\Picking\RellenadorUbicacionesService.cs" />
     <Compile Include="Models\Picking\StockProducto.cs" />

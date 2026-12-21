@@ -343,12 +343,14 @@ namespace NestoAPI.Models.Picking
             texto.Append($"Total={ImporteTotalPrepago:0.00}, Prepagos={importePrepagosEvaluado:0.00}, ");
             texto.Append($"SaldoAFavorLibre={saldoAFavorEvaluado:0.00}, SaldoReservadoAlPedido={saldoReservadoEvaluado:0.00}, ");
             texto.Append($"SaldoReservadoAOtros={SaldoReservadoAOtrosDocumentos():0.00}, DeudaVencida={deudaVencidaEvaluada:0.00}, ");
+            texto.Append($"DeudaCompensadaConSuPedido={(compensacionesEvaluadas?.Sum(c => c.Importe) ?? 0M):0.00}, ");
             texto.Append($"ConsumidoPorOtrosPedidos={ImporteConsumidoPorOtrosPedidos:0.00}, Disponible={ImporteDisponiblePrepago:0.00}, ");
             texto.Append($"Extractos pendientes={ExtractosPendientes?.Count ?? 0} (válidos {extractosValidos.Count}).");
             texto.Append(TextoReembolsosPendientesDeEntrega(ExtractosPendientes));
+            texto.Append(ReglaDeudaFacturasPedidoNombrado.Texto(compensacionesEvaluadas));
 
             var deudas = extractosValidos
-                .Where(e => e.importePendiente > 0 && e.vencimiento.HasValue && e.vencimiento.Value < DateTime.Today && !e.ReembolsoPendienteDeEntrega)
+                .Where(EsDeudaVencidaQueCuenta)
                 .OrderBy(e => e.vencimiento)
                 .ToList();
             if (deudas.Any())
@@ -401,6 +403,18 @@ namespace NestoAPI.Models.Picking
         private decimal saldoAFavorEvaluado;
         private decimal saldoReservadoEvaluado;
         private decimal deudaVencidaEvaluada;
+        private List<CompensacionDeudaPedido> compensacionesEvaluadas;
+
+        /// <summary>
+        /// Deuda del cliente que retiene un prepago: apunte pendiente (positivo) y vencido. NestoAPI#815: la factura de un pedido
+        /// contra reembolso que la agencia aún no ha entregado (reembolso diferido, #742) no es deuda.
+        /// </summary>
+        private static bool EsDeudaVencidaQueCuenta(ExtractoClienteDTO e)
+            => e != null && e.importePendiente > 0 && e.vencimiento.HasValue && e.vencimiento.Value < DateTime.Today && !e.ReembolsoPendienteDeEntrega;
+
+        /// <summary>Novedad 1747: lo que el saldo reservado a cada pedido paga de la deuda vencida de sus facturas.</summary>
+        private List<CompensacionDeudaPedido> CompensacionesDeuda()
+            => ReglaDeudaFacturasPedidoNombrado.Compensaciones(ExtractosValidos(), EsDeudaVencidaQueCuenta);
 
         private IEnumerable<ExtractoClienteDTO> ExtractosValidos()
         {
@@ -428,16 +442,18 @@ namespace NestoAPI.Models.Picking
             // Saldo a favor del cliente (importePendiente negativo). Novedades 1302: el que nombra un pedido o una factura del
             // cliente es de ese documento (ClasificadorSaldoAFavor): el de este pedido se suma entero y el de otro documento no
             // cuenta; el que no nombra nada es saldo libre y se reparte entre los pedidos PRE del cliente.
-            decimal saldoReservado = ClasificadorSaldoAFavor.ReservadoA(extractosValidos, Id);
+            // Novedad 1747: lo reservado a un pedido que paga la deuda vencida de sus facturas ya no cuenta como pagado del pedido
+            List<CompensacionDeudaPedido> compensaciones = CompensacionesDeuda();
+            decimal saldoReservado = ReglaDeudaFacturasPedidoNombrado.ReservadoQueQuedaAlPedido(extractosValidos, compensaciones, Id);
             decimal saldoAFavor = ClasificadorSaldoAFavor.Libre(extractosValidos);
 
             // Deuda del cliente (importePendiente positivo): solo se resta si está vencida.
             // NestoAPI#815: la factura de un pedido contra reembolso que la agencia aún no ha entregado (reembolso
             // diferido, #742) no es deuda: el reembolso se contabilizará al entregarse. Nunca retiene un pedido.
-            decimal deudaVencida = extractosValidos
-                .Where(e => e.importePendiente > 0 && e.vencimiento.HasValue && e.vencimiento.Value < DateTime.Today
-                    && !e.ReembolsoPendienteDeEntrega)
-                .Sum(e => e.importePendiente);
+            // Novedad 1747 (31517, factura NV2620252 del pedido 933261): la deuda vencida de las facturas de un pedido se compensa
+            // con el saldo a favor reservado a ese mismo pedido (ReglaDeudaFacturasPedidoNombrado).
+            decimal deudaVencida = Math.Max(0, extractosValidos.Where(EsDeudaVencidaQueCuenta).Sum(e => e.importePendiente)
+                - compensaciones.Sum(c => c.Importe));
 
             // Novedades 1302: lo que ya se llevan del saldo a favor los otros pedidos PRE del cliente
             decimal consumidoPorOtros = ConsumidoPorOtrosPedidos();
@@ -448,6 +464,7 @@ namespace NestoAPI.Models.Picking
             saldoReservadoEvaluado = saldoReservado;
             saldoAFavorEvaluado = saldoAFavor;
             deudaVencidaEvaluada = deudaVencida;
+            compensacionesEvaluadas = compensaciones;
             ImporteConsumidoPorOtrosPedidos = consumidoPorOtros;
             ImporteDisponiblePrepago = importeTotalDisponible;
             ImporteTotalPrepago = total;
@@ -472,7 +489,7 @@ namespace NestoAPI.Models.Picking
                 ? RepartoSaldo.EnPickingsAnteriores(Cliente, () => rellenadorPrepagos.PedidosPrepagoEnPicking(Id))
                 : rellenadorPrepagos.PedidosPrepagoEnPicking(Id);
             decimal anteriores = ReglaSaldoAFavorPrepago.ConsumoEnPickingsAnteriores(enPicking, Id,
-                pedido => ClasificadorSaldoAFavor.ReservadoA(ExtractosValidos(), pedido));
+                pedido => ReglaDeudaFacturasPedidoNombrado.ReservadoQueQuedaAlPedido(ExtractosValidos(), CompensacionesDeuda(), pedido));
             decimal enEstaPasada = RepartoSaldo?.ConsumidoEnEstaPasadaPorAnteriores(Cliente, Id) ?? 0;
             return anteriores + enEstaPasada;
         }

@@ -111,6 +111,7 @@ namespace NestoAPI.Models.Picking
                 extracto.TotalPedidoReservado = null;
                 extracto.FaltaPorCubrirPedidoReservado = null;
                 extracto.TopePedidoReservado = null;
+                extracto.FacturasPedidoReservado = null;
                 extracto.reservadoA = null;
                 // Pago de un efecto liquidado (Carlos 11/12/26): el cobro reservado a un efecto es entero de ese efecto (como una factura):
                 // ni cubre pedidos ni es libre. Liberado ya no viene aquí: vuelve a ser libre.
@@ -150,6 +151,8 @@ namespace NestoAPI.Models.Picking
                     extracto.TotalPedidoReservado = cobertura.TotalLineas == decimal.MaxValue ? (decimal?)null : cobertura.TotalLineas;
                     extracto.FaltaPorCubrirPedidoReservado = falta;
                     extracto.TopePedidoReservado = textoTope;
+                    // Novedad 1747: para compensar la deuda vencida de sus facturas con lo reservado (ReglaDeudaFacturasPedidoNombrado)
+                    extracto.FacturasPedidoReservado = cobertura.Facturas?.ToList();
                     quedaPorReservar -= extracto.ImporteReservado;
                 }
             }

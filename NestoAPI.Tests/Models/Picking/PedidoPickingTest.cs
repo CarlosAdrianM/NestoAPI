@@ -1919,5 +1919,118 @@ namespace NestoAPI.Tests.Models.Picking
         }
 
         #endregion
+        #region Novedad 1747: la deuda vencida de las facturas de un pedido se compensa con el saldo reservado a ese pedido
+
+        private const string CONCEPTO_ASM_933261 = "S/Pago pedido 933261 a ASM c/31517";
+
+        private static ExtractoClienteDTO DeudaVencida(string factura, decimal pendiente, int id = 1)
+            => new ExtractoClienteDTO { id = id, importePendiente = pendiente, estado = "NRM", documento = factura + "  ", vencimiento = DateTime.Today.AddDays(-10) };
+
+        private static ExtractoClienteDTO CobroAsm(decimal importe, string concepto = CONCEPTO_ASM_933261, string documento = "933261", int id = 9001)
+            => new ExtractoClienteDTO { id = id, importePendiente = -importe, estado = "NRM", concepto = concepto, documento = documento };
+
+        /// <summary>El 31517: el 933261 facturado entero en la NV2620252 (97,97) y sin cobrar; cada pedido que se prepara, pagado entero.</summary>
+        private static List<CoberturaPedidoNombrado> Coberturas31517(params int[] otrosPedidos)
+        {
+            var filas = new List<FilaCoberturaPedido> { Fila(933261, 97.97M, 0M, facturadas: true) };
+            filas.AddRange(otrosPedidos.Select(p => Fila(p, 50M, 50M, prepagos: 50M)));
+            return ClasificadorSaldoAFavor.Coberturas(filas, new[] { new KeyValuePair<int, string>(933261, "NV2620252") });
+        }
+
+        // Regresión novedad 1747 (Laura, 21/12/26): nueve pedidos de prepago del 31517, pagados enteros, retenidos porque la
+        // NV2620252 (97,97, pedido 933261) contaba como deuda vencida y el cobro que la paga estaba reservado a su pedido.
+        [TestMethod]
+        public void PedidoPicking_Caso31517_DeudaPagadaConElCobroQueNombraSuPedido_NoRetieneNingunPedido()
+        {
+            int[] pedidos = Enumerable.Range(933400, 9).ToArray();
+            IRellenadorPrepagosService rellenador = Rellenador4312(Coberturas31517(pedidos), 50M,
+                DeudaVencida("NV2620252", 97.97M), CobroAsm(97.97M));
+            PedidoPicking[] candidatos = pedidos.Select(p => PedidoPre42004(rellenador, p, 50M)).ToArray();
+
+            Dictionary<int, bool> sale = PasadaDePicking(candidatos);
+
+            foreach (PedidoPicking pedido in candidatos)
+            {
+                Assert.IsTrue(sale[pedido.Id], $"El {pedido.Id} está pagado entero y la deuda ya está pagada");
+                Assert.IsFalse(pedido.RetenidoPorPrepago);
+                Assert.AreEqual(50M, pedido.ImporteDisponiblePrepago);
+            }
+        }
+
+        [TestMethod]
+        public void PedidoPicking_Caso31517_CobroMenorQueLaFactura_LaDiferenciaSigueSiendoDeuda()
+        {
+            IRellenadorPrepagosService rellenador = Rellenador4312(Coberturas31517(933400), 50M,
+                DeudaVencida("NV2620252", 97.97M), CobroAsm(90M));
+            PedidoPicking pedido = PedidoPre42004(rellenador, 933400, 50M);
+            var registros = new List<Exception>();
+            pedido.RegistrarEnElmah = registros.Add;
+
+            Assert.IsFalse(PasadaDePicking(pedido)[933400]);
+            Assert.IsTrue(pedido.RetenidoPorPrepago);
+            Assert.AreEqual(50M - 7.97M, pedido.ImporteDisponiblePrepago, "Solo quedan 7,97 de deuda");
+            string traza = registros.Single().Message;
+            StringAssert.Contains(traza, $"DeudaVencida={7.97M:0.00}");
+            StringAssert.Contains(traza, $"DeudaCompensadaConSuPedido={90M:0.00}");
+            StringAssert.Contains(traza, $"Deuda vencida compensada con el saldo reservado a su pedido (no cuenta como deuda): NV2620252 {90M:0.00} (pedido 933261).");
+        }
+
+        [TestMethod]
+        public void PedidoPicking_Caso31517_CobroQueNombraOtroPedido_NoCompensaLaDeuda()
+        {
+            // El cobro nombra el 933300, sin facturas: le queda reservado a él y la NV2620252 sigue siendo deuda
+            List<CoberturaPedidoNombrado> coberturas = Coberturas31517(933400);
+            coberturas.Add(ClasificadorSaldoAFavor.Coberturas(new[] { Fila(933300, 97.97M, 97.97M) }, new KeyValuePair<int, string>[0]).Single());
+            IRellenadorPrepagosService rellenador = Rellenador4312(coberturas, 50M,
+                DeudaVencida("NV2620252", 97.97M), CobroAsm(97.97M, "S/Pago pedido 933300 a ASM c/31517", "933300"));
+            PedidoPicking pedido = PedidoPre42004(rellenador, 933400, 50M);
+
+            Assert.IsFalse(PasadaDePicking(pedido)[933400]);
+            Assert.IsTrue(pedido.RetenidoPorPrepago);
+            StringAssert.Contains(pedido.TextoDesgloseRetencion(), $"DeudaCompensadaConSuPedido={0M:0.00}");
+        }
+
+        [TestMethod]
+        public void PedidoPicking_Caso31517_ElPedidoNombradoNoCuentaDosVecesElMismoDinero()
+        {
+            // El 933261 con una parte aún sin facturar (40, sin prepago): el cobro de 97,97 paga primero la factura vencida y no le queda nada
+            List<CoberturaPedidoNombrado> coberturas = ClasificadorSaldoAFavor.Coberturas(
+                new[] { Fila(933261, 137.97M, 40M, facturadas: true) }, new[] { new KeyValuePair<int, string>(933261, "NV2620252") });
+            IRellenadorPrepagosService rellenador = Rellenador4312(coberturas, 0M, DeudaVencida("NV2620252", 97.97M), CobroAsm(97.97M));
+            PedidoPicking pedido = PedidoPre42004(rellenador, 933261, 40M);
+
+            Assert.IsFalse(PasadaDePicking(pedido)[933261]);
+            Assert.AreEqual(0M, pedido.ImporteDisponiblePrepago, "El cobro ya pagó su factura: para lo que queda no hay nada");
+        }
+
+        [TestMethod]
+        public void ReglaDeudaFacturasPedidoNombrado_UnaFacturaDeDosPedidos_NoSeCompensaDosVeces()
+        {
+            var deuda = DeudaVencida("NV2620252", 97.97M);
+            var cobroA = CobroAsm(97.97M, "pedido 1001", "1001", 1);
+            var cobroB = CobroAsm(97.97M, "pedido 1002", "1002", 2);
+            var lista = new List<ExtractoClienteDTO> { deuda, cobroA, cobroB };
+            ClasificadorSaldoAFavor.Clasificar(lista, ClasificadorSaldoAFavor.Coberturas(
+                new[] { Fila(1001, 97.97M, 0M, facturadas: true), Fila(1002, 97.97M, 0M, facturadas: true) },
+                new[] { new KeyValuePair<int, string>(1001, "NV2620252"), new KeyValuePair<int, string>(1002, "NV2620252") }), new List<string>());
+
+            List<CompensacionDeudaPedido> compensaciones = ReglaDeudaFacturasPedidoNombrado.Compensaciones(lista, e => e.importePendiente > 0);
+
+            Assert.AreEqual(97.97M, compensaciones.Sum(c => c.Importe));
+            Assert.AreEqual(1001, compensaciones.Single().Pedido);
+        }
+
+        [TestMethod]
+        public void ReglaDeudaFacturasPedidoNombrado_DeudaQueNoCuenta_NoSeCompensa()
+        {
+            var lista = new List<ExtractoClienteDTO> { DeudaVencida("NV2620252", 97.97M), CobroAsm(97.97M) };
+            ClasificadorSaldoAFavor.Clasificar(lista, Coberturas31517(), new List<string>());
+
+            Assert.AreEqual(0, ReglaDeudaFacturasPedidoNombrado.Compensaciones(lista, _ => false).Count);
+            Assert.AreEqual(0, ReglaDeudaFacturasPedidoNombrado.Compensaciones(lista, null).Count);
+            Assert.AreEqual(string.Empty, ReglaDeudaFacturasPedidoNombrado.Texto(null));
+        }
+
+        #endregion
     }
 }

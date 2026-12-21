@@ -303,6 +303,11 @@ namespace NestoAPI.Models
         public decimal? FaltaPorCubrirPedidoReservado { get; set; }
         /// <summary>Novedad 1676: de dónde sale el tope, para la traza del picking. Solo lo rellena el picking.</summary>
         public string TopePedidoReservado { get; set; }
+        /// <summary>Novedad 1747 (21/12/26): las facturas de <see cref="PedidoReservado"/> (de su cobertura, novedad 1676), para
+        /// compensar con este saldo la deuda vencida de esas mismas facturas (<c>ReglaDeudaFacturasPedidoNombrado</c>). Null si no
+        /// se sabe. Solo lo rellena el picking; no se manda.</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public List<string> FacturasPedidoReservado { get; set; }
         /// <summary>Pago de un efecto liquidado (Carlos 11/12/26): este cobro está reservado (dbo.CobrosReservados, reserva viva) al efecto
         /// «NV2619417/1»: no es saldo libre ni cubre pedidos. Null si no. Lo rellenan el picking y GET api/ExtractosCliente?cliente=.</summary>
         public string reservadoA { get; set; }

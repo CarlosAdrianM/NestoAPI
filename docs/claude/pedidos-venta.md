@@ -1543,3 +1543,32 @@ reproducir con el código: lo más probable es que lo intentara en la misma plan
 
 NestoApp (no tocado): su selector de regalos hace lo mismo (`limpiarSeleccionesInvalidas` quita los elegidos que no vienen en la
 lista y no manda `pedido`); issue propuesta a Carlos.
+
+## La deuda vencida de un pedido pagada con el cobro que nombra ese pedido no retiene a los demás (novedad 1747 de Laura, 21/12/26)
+
+Caso: nueve pedidos de prepago del 31517, pagados enteros, retenidos en el picking. Deuda vencida: NV2620252 (97,97, pedido 933261,
+contra reembolso). A favor: −97,97 «S/Pago pedido 933261 a ASM c/31517» (TipoApunte 3, Nº Documento «933261», usuario SeguimientoEnvios),
+reservado al pedido 933261 por «lo pendiente de cobro de sus facturas» (novedad 1676). El mismo dinero pagaba la factura para la reserva
+y no la pagaba para la deuda. No tenía nada que ver con la empresa 4 (la deuda ya solo mira las empresas 1 y 3).
+
+- **Regla** (`Models/Picking/ReglaDeudaFacturasPedidoNombrado`, pura): la deuda vencida de las facturas de un pedido se compensa con el
+  saldo a favor reservado a ESE pedido; nunca por debajo de 0 ni por más de lo reservado; una factura de varios pedidos no se compensa dos
+  veces (en orden de pedido); un cobro que nombra otro pedido no compensa nada. Lo compensado deja de contar como pagado del pedido
+  nombrado (`ReservadoQueQuedaAlPedido`, también en lo que «consumen» los pickings anteriores): el mismo dinero no paga dos veces. Usa el
+  mismo criterio de deuda del picking (`PedidoPicking.EsDeudaVencidaQueCuenta`: vencida y no reembolso pendiente de entrega, #815).
+- **Sin consultas nuevas**: las facturas de cada pedido ya venían en su cobertura (novedad 1676); el clasificador las deja en
+  `ExtractoClienteDTO.FacturasPedidoReservado` ([JsonIgnore], solo el picking). Sin saber sus facturas (lectura fallida) no se compensa.
+- **Traza** «[Picking: retenido por prepago]»: `DeudaCompensadaConSuPedido=…` y « Deuda vencida compensada con el saldo reservado a su
+  pedido (no cuenta como deuda): NV2620252 97,97 (pedido 933261).»
+- Tests en `PedidoPickingTest` (región «Novedad 1747»): el caso exacto (nueve pedidos, ninguno retenido), cobro menor (la diferencia sigue
+  como deuda), cobro de otro pedido (no compensa), el pedido nombrado no cuenta dos veces y factura de dos pedidos.
+
+**Por qué el cobro de SeguimientoEnvios no liquidó la factura** (sin cambiar la contabilidad): es el reembolso diferido (#742,
+`ContabilizarReembolsoAlEntregarAsync` → `ContabilizarReembolsoAsync`). `ConstruirApunteReembolso` pone Nº Documento = el pedido y no
+liquida (`Liquidado` vacío) cuando `CalcularMovimientoLiqAsync` no encuentra NINGÚN apunte positivo pendiente del cliente en
+`envio.Empresa` (estado NRM o null, sin serie CV). `EnviosAgencia.Empresa` es siempre la 1 (lo dice `CobroTarjetaReparto`) y un pedido de
+la 1 puede facturarse en la 3: la hipótesis más probable es que la NV2620252 esté en la empresa 3 (sin comprobar en la BD). Además,
+`ElegirMovimientoLiq` elige por importe o el último, no la factura del pedido: con otras deudas en la 1 podría liquidar la que no es.
+**Propuesta** (decide Carlos): buscar primero la factura del pedido del envío (Nº Factura de sus líneas) en las empresas de la deuda
+(`EmpresasDeLaDeuda`), como ya hace el reparto propio con `EmpresaDelCobroReparto` y el movimiento elegido (#801/#807), y solo si no está,
+lo de ahora. El apunte ya hecho del 31517 se liquida a mano en el Extracto de Cliente.
