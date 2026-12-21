@@ -514,6 +514,14 @@ namespace NestoAPI.Models.Picking
                 return false;
             }
 
+            // Carlos 21/12/26: una nota de entrega no se factura, así que no lleva portes (la misma regla que al guardar:
+            // GestorPortes.CalcularPortes, «Nota de entrega no lleva portes ni reembolso»). Caso: las 52 notas del regalo de Navidad
+            // cogieron picking el 18/12/26 y a 51 se les añadieron portes de 6,05 € u 8,47 €, que Almacén tuvo que borrar una a una.
+            if (EsNotaEntrega)
+            {
+                return false;
+            }
+
             bool yaLlevaPortes = LlevaPortes();
 
             // Sugerencia 1340: en el grupo que viaja junto (modo 6) los portes se cobran una sola vez

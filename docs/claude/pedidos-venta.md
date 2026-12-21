@@ -1499,3 +1499,13 @@ Nesto, tenga o no líneas); si el primero se borró, sí. Se corta EN ORIGEN, en
   Miravia es un marcador (no un pedido) y no cuenta. Los pedidos «FBA …» (Amazon FBA y todos los de Miravia) llevan un espacio en la primera
   línea: la API no les saca referencia y solo los frena Nesto. Nesto 3a5791ef.
 - Tests: `ReglaPedidoCanalYaImportadoTests` (regla, comprobación con la consulta y el POST del controlador).
+
+## Una nota de entrega no lleva portes tampoco en el picking (regalo de Navidad, 21/12/26)
+
+- Caso: las 52 notas de entrega del regalo de Navidad (solo una línea de texto, importe 0) cogieron picking el 18/12/26 y a 51 el picking
+  les añadió portes (41 «Portes Ontime» de 6,05 € y 10 de 8,47 €), que Almacén borró una a una.
+- Carlos (21/12/26): una nota de entrega no se factura, así que no tiene sentido ponerle portes a ninguna. Desde el 01/06/26 ninguna línea
+  de una nota de entrega se ha facturado y no queda ninguna línea 624 en ninguna.
+- Al guardar ya era así (`GestorPortes.CalcularPortes`: «Nota de entrega no lleva portes ni reembolso»). Faltaba en el picking:
+  `PedidoPicking.hayQueSumarPortes` devuelve false si `EsNotaEntrega`, así que `GeneradorPortes` no se llama (ni portes ni comisión
+  contra reembolso, que ya excluía las notas). Test: `PedidoPicking_hayQueSumarPortes_siEsNotaDeEntregaNuncaSeSumanPortes`.

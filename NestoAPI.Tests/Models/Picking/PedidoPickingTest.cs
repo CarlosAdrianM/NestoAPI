@@ -292,6 +292,35 @@ namespace NestoAPI.Tests.Models.Picking
             Assert.IsFalse(pedido.RetenidoPorPrepago);
         }
 
+        // Carlos 21/12/26 (notas del regalo de Navidad): una nota de entrega no se factura y no lleva portes, llegue o no al mínimo.
+        [TestMethod]
+        public void PedidoPicking_hayQueSumarPortes_siEsNotaDeEntregaNuncaSeSumanPortes()
+        {
+            LineaPedidoPicking linea = new LineaPedidoPicking
+            {
+                Id = 1,
+                TipoLinea = Constantes.TiposLineaVenta.PRODUCTO,
+                Producto = "A",
+                Cantidad = 6,
+                CantidadReservada = 6,
+                EsSobrePedido = false
+            };
+            PedidoPicking pedido = new PedidoPicking
+            {
+                Id = 1,
+                ServirJunto = false,
+                ImporteOriginalNoSobrePedido = GestorImportesMinimos.IMPORTE_MINIMO - 1,
+                Ruta = RUTA_CON_PORTES,
+                Lineas = new List<LineaPedidoPicking>()
+            };
+            pedido.Lineas.Add(linea);
+            Assert.IsTrue(pedido.hayQueSumarPortes(), "Sin ser nota de entrega, este pedido sí lleva portes");
+
+            pedido.EsNotaEntrega = true;
+
+            Assert.IsFalse(pedido.hayQueSumarPortes());
+        }
+
         [TestMethod]
         public void PedidoPicking_hayQueSumarPortes_siHayProductosQueNoSonSobrePedidoYElOriginalNoLlegabaAlMinimoSeSumanPortes()
         {
