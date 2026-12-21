@@ -97,12 +97,12 @@ namespace NestoAPI.Infraestructure.Agencias.CTT
             try
             {
                 RespuestaCTT respuesta = await cliente.EnviarAsync(HttpMethod.Get,
-                    AgenciaRemotaCTT.RUTA_SEGUIMIENTO + codigo + "?view=APITRACK&showItems=false", null, "Seguimiento (prueba de entrega)").ConfigureAwait(false);
+                    AgenciaRemotaCTT.RutaHistorial(codigo), null, "Seguimiento (prueba de entrega)").ConfigureAwait(false);
                 if (respuesta == null || !respuesta.Exito)
                 {
                     return;
                 }
-                DatosEntregaCTT datos = LeerEntrega(respuesta.Json?["data"]?["shipping_history"]?["events"] as JArray);
+                DatosEntregaCTT datos = LeerEntrega(AgenciaRemotaCTT.EventosDeHistorial(respuesta));
                 if (datos == null)
                 {
                     return;

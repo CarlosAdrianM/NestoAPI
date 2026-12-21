@@ -160,6 +160,39 @@ namespace NestoAPI.Infraestructure.Agencias
     }
 
     /// <summary>
+    /// Novedad 1743 (21/12/26): un paso del seguimiento de un envío tal como lo cuenta la agencia, ya en el modelo común.
+    /// <see cref="Detalle"/> es la incidencia u otra aclaración de la agencia (null si no hay); <see cref="Lugar"/>, la
+    /// delegación o el punto si la agencia lo da (null si no); <see cref="Estado"/>, el nuestro si ese paso se traduce a
+    /// uno (null si no: p. ej. un evento informativo).
+    /// </summary>
+    public class EventoSeguimientoRemoto
+    {
+        public System.DateTime? Fecha { get; set; }
+        public string Codigo { get; set; }
+        public string Descripcion { get; set; }
+        public string Detalle { get; set; }
+        public string Lugar { get; set; }
+        public EstadoEnvioSeguimiento? Estado { get; set; }
+    }
+
+    /// <summary>
+    /// Novedad 1743 (21/12/26): el HISTORIAL del seguimiento de un envío (todos sus pasos), opcional. Es lo ÚNICO que
+    /// implementa una agencia nueva para que su seguimiento se vea dentro de Nesto (GET api/EnviosAgencias/{id}/Seguimiento,
+    /// ventana «Seguimiento del envío»): el endpoint, los mensajes y la ventana son comunes y no saben de agencias. Las que no
+    /// lo implementan siguen abriendo su página en el navegador. Si la agencia sale por un decorador (reintentos), el decorador
+    /// también lo tiene que reenviar (lo comprueban con «as»).
+    /// </summary>
+    public interface IEventosSeguimientoAgenciaRemota
+    {
+        /// <summary>
+        /// Los pasos del envío (por su albarán), del más reciente al más antiguo. Lista vacía = la agencia no encuentra el
+        /// envío o aún no tiene ningún paso. Lanza <see cref="CupoAgenciaAgotadoException"/> si la agencia corta por cupo y
+        /// <see cref="AgenciaRemotaException"/> si falla. Solo lectura: no cambia nada ni en la agencia ni en nuestra BD.
+        /// </summary>
+        Task<IReadOnlyList<EventoSeguimientoRemoto>> ConsultarEventosAsync(string albaran);
+    }
+
+    /// <summary>
     /// 23/09/26: seguimiento POR LOTES, opcional. Una agencia que puede devolver el estado de muchos
     /// envíos en una sola llamada (CTT: listado por fechas) lo implementa además de
     /// <see cref="ISeguimientoAgenciaRemota"/>, y el poll la usa en vez de preguntar envío a envío: con

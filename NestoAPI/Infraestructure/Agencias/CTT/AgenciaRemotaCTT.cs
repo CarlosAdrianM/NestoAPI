@@ -24,7 +24,8 @@ namespace NestoAPI.Infraestructure.Agencias.CTT
     ///   GET  trf/web-tracking/v1.0/shippings?...&amp;shipping_date=A[range]B -> 200 {data:[{shipping_code, shipping_status_code...}], pagination}
     /// CTT no tiene "modificar": se anula y se registra de nuevo (albarán nuevo, etiqueta nueva).
     /// </summary>
-    public class AgenciaRemotaCTT : IAgenciaRemota, ISeguimientoPorLotes, IEtiquetaPdfRemota, IGestionEnTransitoAgenciaRemota
+    public class AgenciaRemotaCTT : IAgenciaRemota, ISeguimientoPorLotes, IEtiquetaPdfRemota, IGestionEnTransitoAgenciaRemota,
+        IEventosSeguimientoAgenciaRemota
     {
         // CTT pide medidas por bulto; no guardamos dimensiones (solo el peso), así que va la caja
         // MEDIANA, la más usada, igual que en Innovatrans. Si DatosEnvioRemoto trae medidas, prevalecen.
@@ -316,12 +317,25 @@ namespace NestoAPI.Infraestructure.Agencias.CTT
         internal static string RutaGestion(string centro, string albaran, string operacionCtt)
             => $"{RUTA_GESTION}{centro.Trim()}/{albaran.Trim()}/{operacionCtt}";
 
+        /// <summary>
+        /// Novedad 1743: la ruta del historial de un envío (item-history). La MISMA para el estado (<see cref="ConsultarSeguimientoAsync"/>),
+        /// el historial entero (<see cref="ConsultarEventosAsync"/>) y los datos de quién recibió de <see cref="PruebaEntregaCTT"/>.
+        /// </summary>
+        internal static string RutaHistorial(string albaran) => RUTA_SEGUIMIENTO + albaran.Trim() + "?view=APITRACK&showItems=false";
+
+        /// <summary>Novedad 1743: los eventos de la respuesta del historial (data.shipping_history.events), o null si no vienen.</summary>
+        internal static JArray EventosDeHistorial(RespuestaCTT respuesta)
+            => respuesta?.Json?["data"]?["shipping_history"]?["events"] as JArray;
+
+        /// <summary>Novedad 1743: la única petición del historial de un envío (una llamada al cupo de CTT).</summary>
+        private Task<RespuestaCTT> PedirHistorialAsync(string albaran)
+            => _cliente.EnviarAsync(HttpMethod.Get, RutaHistorial(albaran), null, "Seguimiento");
+
         public async Task<SeguimientoEnvioRemoto> ConsultarSeguimientoAsync(string albaran)
         {
             if (string.IsNullOrWhiteSpace(albaran)) throw new ArgumentNullException(nameof(albaran));
 
-            RespuestaCTT respuesta = await _cliente.EnviarAsync(HttpMethod.Get,
-                RUTA_SEGUIMIENTO + albaran.Trim() + "?view=APITRACK&showItems=false", null, "Seguimiento").ConfigureAwait(false);
+            RespuestaCTT respuesta = await PedirHistorialAsync(albaran).ConfigureAwait(false);
             if (respuesta != null && respuesta.CupoAgotado)
             {
                 return await BuscarEnListadoTrasCupoAgotadoAsync(albaran.Trim(), CrearCupoAgotado(respuesta, "Seguimiento")).ConfigureAwait(false);
@@ -336,8 +350,29 @@ namespace NestoAPI.Infraestructure.Agencias.CTT
                 throw new AgenciaRemotaException($"CTT (Seguimiento) del albarán {albaran.Trim()}: {respuesta.Error}");
             }
 
-            JArray eventos = respuesta.Json?["data"]?["shipping_history"]?["events"] as JArray;
-            return InterpretarEventos(eventos, albaran.Trim());
+            return InterpretarEventos(EventosDeHistorial(respuesta), albaran.Trim());
+        }
+
+        /// <summary>
+        /// Novedad 1743 (21/12/26): el historial entero del envío para la ventana «Seguimiento del envío» de Nesto, con la misma
+        /// petición que <see cref="ConsultarSeguimientoAsync"/>. Sin el rodeo por el listado si corta por cupo: el listado solo da
+        /// el último estado, no los pasos, así que el corte sube tal cual y quien llama dice «vuelva a intentarlo».
+        /// </summary>
+        public async Task<IReadOnlyList<EventoSeguimientoRemoto>> ConsultarEventosAsync(string albaran)
+        {
+            if (string.IsNullOrWhiteSpace(albaran)) throw new ArgumentNullException(nameof(albaran));
+
+            RespuestaCTT respuesta = await PedirHistorialAsync(albaran).ConfigureAwait(false);
+            LanzarSiCupoAgotado(respuesta, "Seguimiento");
+            if (respuesta == null || respuesta.Codigo == (int)HttpStatusCode.NotFound)
+            {
+                return new List<EventoSeguimientoRemoto>();
+            }
+            if (!respuesta.Exito)
+            {
+                throw new AgenciaRemotaException($"CTT (Seguimiento) del albarán {albaran.Trim()}: {respuesta.Error}");
+            }
+            return LeerTodosLosEventos(EventosDeHistorial(respuesta));
         }
 
         /// <summary>
@@ -747,6 +782,57 @@ namespace NestoAPI.Infraestructure.Agencias.CTT
             string incidencia = ultimo["detail"]?["incident_type_name"]?.ToString();
             DateTime? fecha = LeerFecha(ultimo["event_date"]?.ToString());
             return Traducir(codigo, descripcion, incidencia, fecha, albaran);
+        }
+
+        /// <summary>
+        /// Novedad 1743: TODOS los eventos del historial (no solo los STATUS), del más reciente al más antiguo, con los mismos
+        /// campos que ya lee <see cref="InterpretarEventos"/>: type, code, description, event_date y detail.incident_type_name.
+        /// CTT no da el lugar en lo que leemos: Lugar queda null. El estado nuestro sale de la MISMA tabla <see cref="ESTADOS_CTT"/>
+        /// y solo para los eventos STATUS con un código conocido (sin avisos a ELMAH por evento: eso lo hace el poll); «anulado»
+        /// (Desconocido) no es un estado nuestro y queda null. Empate de fechas: el que viene después en la lista es el más nuevo.
+        /// </summary>
+        internal static IReadOnlyList<EventoSeguimientoRemoto> LeerTodosLosEventos(JArray eventos)
+        {
+            if (eventos == null || !eventos.Any())
+            {
+                return new List<EventoSeguimientoRemoto>();
+            }
+            return eventos
+                .Select((e, indice) => new { Evento = LeerEvento(e), Indice = indice })
+                .OrderByDescending(x => x.Evento.Fecha.HasValue)
+                .ThenByDescending(x => x.Evento.Fecha)
+                .ThenByDescending(x => x.Indice)
+                .Select(x => x.Evento)
+                .ToList();
+        }
+
+        private static EventoSeguimientoRemoto LeerEvento(JToken evento)
+        {
+            string tipo = (evento?["type"]?.ToString() ?? string.Empty).Trim();
+            string codigo = (evento?["code"]?.ToString() ?? string.Empty).Trim();
+            string descripcion = (evento?["description"]?.ToString() ?? string.Empty).Trim();
+            string incidencia = (evento?["detail"]?["incident_type_name"]?.ToString() ?? string.Empty).Trim();
+            bool esEstado = tipo.Length == 0 || string.Equals(tipo, "STATUS", StringComparison.OrdinalIgnoreCase);
+            bool conocido = ESTADOS_CTT.TryGetValue(codigo, out var traduccion);
+
+            if (descripcion.Length == 0)
+            {
+                // Como en Traducir: un código conocido que llega sin descripción (el 2400) se explica con la tabla oficial.
+                descripcion = esEstado && conocido ? traduccion.Descripcion : tipo;
+            }
+            EstadoEnvioSeguimiento? estado = esEstado && conocido && traduccion.Estado != EstadoEnvioSeguimiento.Desconocido
+                ? traduccion.Estado
+                : (EstadoEnvioSeguimiento?)null;
+            return new EventoSeguimientoRemoto
+            {
+                Fecha = LeerFecha(evento?["event_date"]?.ToString()),
+                // El tipo se ve solo si no es un cambio de estado (STATUS), que es lo normal.
+                Codigo = esEstado ? codigo : $"{tipo} {codigo}".Trim(),
+                Descripcion = descripcion,
+                Detalle = incidencia.Length == 0 ? null : incidencia,
+                Lugar = null,
+                Estado = estado
+            };
         }
 
         /// <summary>

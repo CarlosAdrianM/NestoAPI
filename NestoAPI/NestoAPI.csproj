@@ -655,6 +655,7 @@
     <Compile Include="Controllers\EnviosAgenciasController.GestionEnTransito.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.BorrarPendiente.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.Perdidos.cs" />
+    <Compile Include="Controllers\EnviosAgenciasController.Seguimiento.cs" />
     <Compile Include="Controllers\EnviosAgenciasController.AvisosRetraso.cs" />
     <Compile Include="Infraestructure\Agencias\GestionEnTransitoEnvio.cs" />
     <Compile Include="Controllers\ExtractoProveedoresController.cs" />
@@ -1979,6 +1980,7 @@
     <Compile Include="Infraestructure\PlanesVentajas\IPlanesVentajasService.cs" />
     <Compile Include="Infraestructure\PlanesVentajas\PlanesVentajasService.cs" />
     <Compile Include="Infraestructure\Agencias\ReintentosAgenciaRemota.cs" />
+    <Compile Include="Infraestructure\Agencias\ConsultaSeguimientoEnvio.cs" />
     <Compile Include="Infraestructure\Pagos\FormateadorConcepto.cs" />
     <Compile Include="Infraestructure\Pagos\ReglasRevisionConcepto.cs" />
     <Compile Include="Infraestructure\Pagos\RevisorConcepto.cs" />

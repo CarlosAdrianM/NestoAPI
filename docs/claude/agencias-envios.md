@@ -376,3 +376,33 @@ Tests: `BorradoPendienteGlsTests` (cliente falso, nunca llama a GLS) y `CrearEti
   y a los clientes de la tienda.
 - Pendiente de decidir para encenderlo: si la tienda online entra, a quién responden (vendedor o Tienda Online), el aviso al vendedor en la campana
   y si hay segundo aviso. Comparar la sombra con lo que de verdad pasó (cuántos se entregaron al día siguiente) antes de mandar nada.
+
+## Seguimiento de un envío dentro de Nesto (novedad 1743, 21/12/26)
+- Por qué: Nesto va por escritorio remoto y el enlace de seguimiento se abría en el navegador DEL SERVIDOR; la web pública de CTT
+  (`cttexpress.com/localizador-de-envios?sc=…`) no enseña nada a la IP de RDS2016 (desde el correo, en el PC del usuario, sí). La API
+  ya habla con la API de integración de CTT con credenciales. Decisión de Carlos: enseñar el seguimiento DENTRO de Nesto, leído por la API,
+  con interfaces: lo común en un sitio y lo de cada agencia en su clase; en Nesto, nada propio de una agencia.
+- LO ÚNICO que implementa una agencia nueva: `IEventosSeguimientoAgenciaRemota.ConsultarEventosAsync(albaran)` → lista de
+  `EventoSeguimientoRemoto {Fecha, Codigo, Descripcion, Detalle, Lugar, Estado?}` del más reciente al más antiguo (vacía = no lo encuentra o
+  sin pasos; lanza `CupoAgenciaAgotadoException`/`AgenciaRemotaException`), en `IAgenciaRemota.cs`. Opcional: si la agencia sale por un
+  decorador, el decorador lo reenvía (CTT: `AgenciaRemotaCTTConReintentos`, con reintentos de transitorios).
+- Hoy SOLO CTT. Misma petición que el estado (`AgenciaRemotaCTT.RutaHistorial` / `EventosDeHistorial`, también en `PruebaEntregaCTT`) y la misma
+  tabla `ESTADOS_CTT`; `LeerTodosLosEventos` lee todos los eventos (no solo STATUS; el tipo va delante del código si no es STATUS) con los campos
+  que ya se leían: `type`, `code`, `description`, `event_date`, `detail.incident_type_name`. CTT no da el lugar en eso: `Lugar` null. Estado
+  nuestro solo en los STATUS de código conocido (anulado, no). Con 429 NO busca en el listado por fechas (solo da el último estado): sube el cupo.
+  Sin probar contra CTT real (los tests construyen el JSON con esos campos).
+- Las demás, no: GLS solo lee `estado`/`incidencia` de GetExpCli (habría que leer campos nuevos de su XML sin poder probarlo); Innovatrans
+  tiene los estados e incidencias de DataTrans ya leídos, pero su decorador es el común (`AgenciaRemotaConReintentos`) y habría que darle uno
+  propio; el reparto propio no es una agencia remota (su enlace es nuestra página firmada y se ve desde cualquier sitio). Siguen abriendo su página.
+- `GET api/EnviosAgencias/{id}/Seguimiento` (`EnviosAgenciasController.Seguimiento.cs`): 404 si no existe, 403 a clientes de la tienda; si no,
+  SIEMPRE 200 con `SeguimientoEnvioDTO {Numero, Agencia, NombreAgencia, CodigoSeguimiento, Estado, Url (el de …/EnlaceSeguimiento),
+  TieneEventos, AgenciaConsultada (aditivo: se le preguntó a la agencia), Eventos [{Fecha, Descripcion, Detalle, Lugar, Estado}], Mensaje}`.
+  Solo lectura (ni estado, ni historia, ni AgenciasLlamadasWeb). `ConsultaSeguimientoEnvio` orquesta; `ReglaSeguimientoEnvio.Decidir` (pura)
+  da el mensaje: sin interfaz «Esta agencia no da el detalle del seguimiento: se abre su página.»; sin código «El envío todavía no tiene número de
+  seguimiento.»; lista vacía «{Agencia} no encuentra todavía este envío.»; cupo «{Agencia} no permite más consultas ahora mismo. Vuelva a
+  intentarlo en unos minutos.» (no va a ELMAH, como «Actualizar estado»); error «No se ha podido consultar a {Agencia}: …» (a ELMAH).
+- Nesto: `ControlesUsuario.Services.MostradorSeguimientoEnvio` + diálogo `SeguimientoEnvioDialog` (común, como la prueba de entrega).
+  `TieneEventos` → la ventana con los pasos; `AgenciaConsultada` sin pasos → la ventana con el Mensaje y «Copiar enlace»/«Abrir en el
+  navegador»; si no (agencia sin historial, API vieja o caída) → el navegador como antes. Lo usan el detalle del pedido (columna «Enlace») y
+  Agencias («Abrir seguimiento»).
+- Tests: `SeguimientoEnvioEventosTests` (parseo, orden, vacía, 404, 429, error, decorador, regla, consulta y endpoint con agencia falsa).

@@ -115,19 +115,28 @@ namespace NestoAPI.Infraestructure.Agencias
     /// un segundo envío) y la fecha y la dirección se dejan igual por prudencia (el usuario reintenta con el error claro).
     /// La etiqueta en PDF es una lectura: con reintentos.
     /// </summary>
-    public class AgenciaRemotaCTTConReintentos : AgenciaRemotaPorLotesConReintentos, IGestionEnTransitoAgenciaRemota, IEtiquetaPdfRemota
+    public class AgenciaRemotaCTTConReintentos : AgenciaRemotaPorLotesConReintentos, IGestionEnTransitoAgenciaRemota, IEtiquetaPdfRemota,
+        IEventosSeguimientoAgenciaRemota
     {
         private readonly IGestionEnTransitoAgenciaRemota _gestion;
         private readonly IEtiquetaPdfRemota _etiquetaPdf;
+        private readonly IEventosSeguimientoAgenciaRemota _eventos;
         private readonly AsyncRetryPolicy _politicaPdf;
+        private readonly AsyncRetryPolicy _politicaEventos;
 
         public AgenciaRemotaCTTConReintentos(CTT.AgenciaRemotaCTT interior, AsyncRetryPolicy politica = null)
             : base(interior, interior, politica)
         {
             _gestion = interior;
             _etiquetaPdf = interior;
+            _eventos = interior;
             _politicaPdf = politica ?? PoliticasAgenciasRemotas.CrearPoliticaTransitorios();
+            _politicaEventos = politica ?? PoliticasAgenciasRemotas.CrearPoliticaTransitorios();
         }
+
+        /// <summary>Novedad 1743: el historial del envío es una lectura: con reintentos de transitorios (el cupo sube tal cual).</summary>
+        public Task<IReadOnlyList<EventoSeguimientoRemoto>> ConsultarEventosAsync(string albaran)
+            => _politicaEventos.ExecuteAsync(() => _eventos.ConsultarEventosAsync(albaran));
 
         public Task<ResultadoOperacionRemota> PararEnVueloAsync(string albaran) => _gestion.PararEnVueloAsync(albaran);
 

@@ -843,12 +843,22 @@ namespace NestoAPI.Controllers
             {
                 return NotFound();
             }
+            (string url, _) = await EnlaceSeguimientoDe(envio);
+            return Ok(new EnlaceSeguimientoEnvioDTO { Numero = envio.Numero, Url = url });
+        }
+
+        /// <summary>
+        /// El enlace de seguimiento de un envío (NestoAPI#748) y el nombre de su agencia (null en el reparto propio, que no lee la
+        /// agencia). Lo comparten …/EnlaceSeguimiento y …/Seguimiento (novedad 1743).
+        /// </summary>
+        private async Task<(string Url, string NombreAgencia)> EnlaceSeguimientoDe(EnviosAgencia envio)
+        {
             AgenciaTransporte agencia = envio.Agencia == Constantes.Agencias.AGENCIA_REPARTO_PROPIO
                 ? null // no hace falta: se firma el número del envío
                 : await db.AgenciasTransportes.FindAsync(envio.Agencia);
             string url = RegistroSeguimientoAgencias.UrlDeEnvio(envio.Numero, envio.Agencia, agencia?.Nombre,
                 agencia?.Identificador, envio.CodigoBarras, envio.CodPostal, envio.Cliente, envio.Pedido ?? 0);
-            return Ok(new EnlaceSeguimientoEnvioDTO { Numero = envio.Numero, Url = url });
+            return (url, agencia?.Nombre?.Trim());
         }
 
         /// <summary>Retornos pendientes de recibir (excluyendo el tipo "sin retorno" de cada
