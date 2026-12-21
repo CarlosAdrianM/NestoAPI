@@ -3,6 +3,12 @@
   "Fecha": "2026-12-21",
   "Novedades": [
     {
+      "Categoria": "Corregido",
+      "Titulo": "Pedido: la fila en blanco para añadir otra línea ya no desaparece",
+      "Descripcion": "En el detalle del pedido, pestaña «Líneas», al cambiar la cantidad de una línea nueva y pulsar Intro desaparecía la fila en blanco de abajo y ya no se podía añadir ninguna línea más. Ahora la fila en blanco se queda siempre.",
+      "SugerenciaId": 1751
+    },
+    {
       "Categoria": "Nuevo",
       "Titulo": "Pedido: «Pasar al extracto» un prepago que aún no se ha facturado",
       "Descripcion": "En el detalle del pedido, pestaña «Pago», cada prepago sin facturar tiene el botón «Pasar al extracto». Contabiliza el cobro en el extracto del cliente, con la fecha en que se cobró, y lo quita del pedido; el cobro queda reservado a ese pedido, así que sigue contando como pagado. Sirve para cuadrar el banco cuando un pedido tarda semanas en servirse. Antes de hacerlo enseña lo que va a pasar y pide confirmación.",
