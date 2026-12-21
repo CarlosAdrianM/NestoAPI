@@ -215,12 +215,16 @@ namespace NestoAPI.Controllers
         /// <param name="incluirBloqueados">Si es true (Nesto#370), devuelve tambien los regalos que todavia no se pueden canjear, marcados con Bloqueado e ImporteParaDesbloquear</param>
         /// <param name="maximoBloqueados">Cuantos regalos bloqueados como maximo se devuelven, los mas cercanos a desbloquearse. Null (default) los devuelve todos. TNV#65: el carrito de la app solo quiere los siguientes, y calcular el stock de todo el catalogo en cada refresco sale caro</param>
         /// <param name="incluirFotos">Si es false no se busca la foto de cada regalo (UrlFoto va null). Por defecto true, como siempre: lo manda en false la tienda online, que pinta la suya</param>
+        /// <param name="pedido">Novedades 1744/1746 (pedido 933707, 21/12/26): el pedido que se está MODIFICANDO, si lo hay. Las unidades que
+        /// ese mismo pedido ya tiene reservadas cuentan como disponibles para él (CalcularStockProducto con pedidoExcluir, NestoAPI#262):
+        /// si no, el regalo que ya lleva, con la única unidad del almacén, salía sin disponible y se caía de la plantilla. Sin él, como siempre</param>
         /// <returns>Lista de productos bonificables con sus Ganavisiones y stocks, ordenados por Ganavisiones ascendente</returns>
         [HttpGet]
         [Route("api/Ganavisiones/ProductosBonificables")]
         [ResponseType(typeof(ProductosBonificablesResponse))]
-        public async Task<IHttpActionResult> GetProductosBonificables(string empresa, decimal baseImponibleBonificable, string almacen = null, bool servirJunto = true, string cliente = null, string productosExcluir = null, bool incluirBloqueados = false, int? maximoBloqueados = null, bool incluirFotos = true)
+        public async Task<IHttpActionResult> GetProductosBonificables(string empresa, decimal baseImponibleBonificable, string almacen = null, bool servirJunto = true, string cliente = null, string productosExcluir = null, bool incluirBloqueados = false, int? maximoBloqueados = null, bool incluirFotos = true, int? pedido = null)
         {
+            int? pedidoExcluir = pedido.HasValue && pedido.Value > 0 ? pedido : null;
             if (baseImponibleBonificable < 0)
             {
                 return BadRequest("La base imponible bonificable no puede ser negativa");
@@ -321,7 +325,7 @@ namespace NestoAPI.Controllers
             // mismo orden, que es el de la lista de entrada, no el de llegada.
             var seleccionables = candidatos.Where(c => c.ImporteParaDesbloquear <= 0m).ToList();
             var dtosSeleccionables = await ConstruirProductosBonificables(
-                seleccionables, c => ConstruirProductoBonificable(c.Ganavision, c.ImporteParaDesbloquear))
+                seleccionables, c => ConstruirProductoBonificable(c.Ganavision, c.ImporteParaDesbloquear, pedidoExcluir))
                 .ConfigureAwait(false);
             productosBonificables.AddRange(dtosSeleccionables.Where(dto => HayDisponibilidad(dto, almacen, servirJunto)));
 
@@ -357,7 +361,7 @@ namespace NestoAPI.Controllers
                 siguienteBloqueado += tanda.Count;
 
                 var dtosTanda = await ConstruirProductosBonificables(
-                    tanda, c => ConstruirProductoBonificable(c.Ganavision, c.ImporteParaDesbloquear))
+                    tanda, c => ConstruirProductoBonificable(c.Ganavision, c.ImporteParaDesbloquear, pedidoExcluir))
                     .ConfigureAwait(false);
                 foreach (var dto in dtosTanda)
                 {
@@ -617,13 +621,14 @@ namespace NestoAPI.Controllers
         /// Monta el DTO de un regalo consultando su disponibilidad real en las tres sedes
         /// (Issue #117: disponible, no stock bruto). Es la parte cara: una consulta por sede.
         /// </summary>
-        private async Task<ProductoBonificableDTO> ConstruirProductoBonificable(Ganavision ganavision, decimal importeParaDesbloquear)
+        private async Task<ProductoBonificableDTO> ConstruirProductoBonificable(Ganavision ganavision, decimal importeParaDesbloquear, int? pedidoExcluir = null)
         {
             // Las tres sedes a la vez: cada llamada abre su propio contexto. Stocks conserva el
             // orden de ListaSedes (Task.WhenAll devuelve los resultados en el orden pedido).
+            // Novedades 1744/1746: con pedidoExcluir, lo que ese pedido ya tiene reservado cuenta como disponible para él.
             var sedes = Constantes.Sedes.ListaSedes.ToList();
             var stocksProducto = await Task.WhenAll(
-                sedes.Select(sede => productoService.CalcularStockProducto(ganavision.ProductoId, sede)))
+                sedes.Select(sede => productoService.CalcularStockProducto(ganavision.ProductoId, sede, pedidoExcluir)))
                 .ConfigureAwait(false);
 
             var stocks = new List<StockAlmacenDTO>();

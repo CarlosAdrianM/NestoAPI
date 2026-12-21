@@ -97,5 +97,11 @@ namespace NestoAPI.Models.PedidosVenta
         public int Cantidad { get; set; }
         public int IdLinea { get; set; }
         public bool TienePicking { get; set; }
+        /// <summary>
+        /// Novedades 1744/1746 (pedido 933707, 21/12/26), aditivo: el precio unitario y el IVA con los que está guardado el regalo,
+        /// para que la plantilla lo conserve tal cual aunque hoy no salga en la lista de regalos (sin disponible, caducado…).
+        /// </summary>
+        public decimal Precio { get; set; }
+        public string Iva { get; set; }
     }
 }

@@ -332,6 +332,22 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsTrue(resultado.Regalos.Single().TienePicking);
         }
 
+        // Novedades 1744/1746 (Sancho, pedido 933707, 21/12/26): el regalo con picking (43222) se caía de la plantilla porque
+        // hoy no salía en la lista de regalos; para conservarlo tal cual, ParaPlantilla manda también su precio y su IVA.
+        [TestMethod]
+        public void Convertir_Regalo_LlevaSuPrecioYSuIva()
+        {
+            var regalo = Linea(331568500, "43222", 1, 12.5m, descuento: 1m, ganavisiones: true);
+            regalo.iva = "G21 ";
+            regalo.picking = 100408;
+
+            RegaloParaPlantillaDTO resultado = ConvertidorPedidoAPlantilla.Convertir(Pedido(regalo)).Regalos.Single();
+
+            Assert.AreEqual(12.5m, resultado.Precio);
+            Assert.AreEqual("G21", resultado.Iva);
+            Assert.AreEqual(331568500, resultado.IdLinea);
+        }
+
         [TestMethod]
         public void Convertir_Cabecera_MapeaIdentidadYEntrega()
         {

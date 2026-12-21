@@ -1509,3 +1509,37 @@ Nesto, tenga o no líneas); si el primero se borró, sí. Se corta EN ORIGEN, en
 - Al guardar ya era así (`GestorPortes.CalcularPortes`: «Nota de entrega no lleva portes ni reembolso»). Faltaba en el picking:
   `PedidoPicking.hayQueSumarPortes` devuelve false si `EsNotaEntrega`, así que `GeneradorPortes` no se llama (ni portes ni comisión
   contra reembolso, que ya excluía las notas). Test: `PedidoPicking_hayQueSumarPortes_siEsNotaDeEntregaNuncaSeSumanPortes`.
+
+## Modificar con la plantilla un pedido con un regalo de Ganavisiones sin disponible (novedades 1744 y 1746 de Sancho, 21/12/26)
+
+Caso: pedido 933707 (cliente 4015), todo con picking 100408 y tres regalos de Ganavisiones (43222, 43223 y 43227). Sancho lo abre con
+«Modificar con plantilla» solo para AÑADIR tres productos y la plantilla le dice «La línea del producto 43222 ya tiene picking en el
+almacén y no se puede quitar desde la plantilla». Él no había quitado nada.
+
+Causa (comprobada en el código): el 43222 tenía UNA unidad en Algete y era la que tenía reservada el propio pedido. La página de
+Ganavisiones pide la lista de regalos que se pueden elegir hoy (GET api/Ganavisiones/ProductosBonificables, disponible = stock menos
+pendiente de entregar, #117) y el 43222 salía sin disponible, así que no venía. La plantilla solo ponía las cantidades de los regalos
+del pedido en los que SÍ venían en la lista (Issue #286): el 43222 se caía del DTO y saltaba la guardia de «línea con picking que
+falta» (novedad 750). La API, en cambio, sí lo habría respetado al guardar (ValidadorGanavisiones #228 y ValidadorRegaloSinStock #528
+solo miran las unidades nuevas).
+
+Arreglo, en los dos lados:
+- API, aditivo: `pedido` opcional en GET api/Ganavisiones/ProductosBonificables. Con él, lo que ESE pedido ya tiene reservado cuenta
+  como disponible para él (CalcularStockProducto con pedidoExcluir, el mismo de NestoAPI#262). Sin él, como siempre (NestoApp y la
+  tienda no cambian).
+- API, aditivo: `Precio` e `Iva` en los regalos de GET api/PedidosVenta/ParaPlantilla (RegaloParaPlantillaDTO).
+- Nesto: la plantilla manda `pedido` al modificar y LA REGLA `RegalosGuardadosPlantilla.Aplicar` (Modulos\PlantillaVenta\Models):
+  un regalo que el pedido ya lleva guardado (idLineaPedido <> 0) se queda en el pedido aunque hoy no venga en la lista (caducado,
+  retirado, sin Ganavisiones…) o venga bloqueado, con su precio, IVA y texto guardados (sin duplicar «(BONIFICADO)»). Sus
+  Ganavisiones, si no viene en la lista, no se conocen y cuentan 0 en el contador (la API lo respeta igual). Los regalos nuevos solo
+  se eligen de la lista, como siempre. Es el único punto donde se aplica el borrador a la lista (`PonerListaRegalos`).
+
+Orden de publicación: la API primero (con una API anterior, el regalo conservado iría con precio 0 y sin IVA); Nesto después.
+
+Mientras no se publica: añadir los productos desde el detalle del pedido (el PUT respeta los regalos guardados) o crear un pedido
+aparte con una plantilla NUEVA (pestaña nueva, sin «Modificar con plantilla»). «Tampoco puedo crearlo nuevo» no se ha podido
+reproducir con el código: lo más probable es que lo intentara en la misma plantilla, que tras el error sigue «modificando el pedido
+933707» (NumeroPedidoEnEdicion no se vacía) y vuelve a hacer el PUT.
+
+NestoApp (no tocado): su selector de regalos hace lo mismo (`limpiarSeleccionesInvalidas` quita los elegidos que no vienen en la
+lista y no manda `pedido`); issue propuesta a Carlos.

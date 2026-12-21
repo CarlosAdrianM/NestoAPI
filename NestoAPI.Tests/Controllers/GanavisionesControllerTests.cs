@@ -2290,6 +2290,27 @@ namespace NestoAPI.Tests.Controllers
                 "No debe ofrecer productos sin disponibilidad en el almacen especificado");
         }
 
+        // Novedades 1744/1746 (Sancho, pedido 933707, 21/12/26): el 43222 tenía UNA unidad en ALG y era la del propio pedido.
+        // Al modificarlo con la plantilla salía sin disponible, se caía de la lista de regalos y la plantilla no dejaba guardar.
+        [TestMethod]
+        public async Task GetProductosBonificables_ConElPedidoQueSeModifica_SusUnidadesCuentanComoDisponibles()
+        {
+            ConfigurarFakeDbSet(fakeGanavisiones, new List<Ganavision> { CrearGanavision(1, "43222", 5) }.AsQueryable());
+            // Sin excluir el pedido: stock 1 y 1 pendiente (la suya) → disponible 0
+            A.CallTo(() => fakeProductoService.CalcularStockProducto("43222", "ALG", A<int?>.That.IsNull()))
+                .Returns(Task.FromResult(new ProductoDTO.StockProducto { Almacen = "ALG", Stock = 1, PendienteEntregar = 1 }));
+            // Excluyendo el 933707: su unidad no cuenta como pendiente → disponible 1
+            A.CallTo(() => fakeProductoService.CalcularStockProducto("43222", "ALG", 933707))
+                .Returns(Task.FromResult(new ProductoDTO.StockProducto { Almacen = "ALG", Stock = 1, PendienteEntregar = 0 }));
+
+            var sinPedido = (OkNegotiatedContentResult<ProductosBonificablesResponse>)await controller.GetProductosBonificables("1", 100m);
+            var conPedido = (OkNegotiatedContentResult<ProductosBonificablesResponse>)await controller.GetProductosBonificables("1", 100m, pedido: 933707);
+
+            Assert.AreEqual(0, sinPedido.Content.Productos.Count, "Sin el pedido, como siempre: no hay disponible");
+            Assert.AreEqual(1, conPedido.Content.Productos.Count, "La unidad que el pedido ya tiene es suya");
+            Assert.AreEqual("43222", conPedido.Content.Productos[0].ProductoId);
+        }
+
         [TestMethod]
         public async Task GetProductosBonificables_PendientesEntregarEstadoAlbaran_NoSeRestan()
         {

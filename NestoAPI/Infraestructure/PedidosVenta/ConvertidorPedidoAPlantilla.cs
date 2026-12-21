@@ -91,7 +91,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         Texto = linea.texto?.Trim(),
                         Cantidad = linea.Cantidad,
                         IdLinea = linea.id,
-                        TienePicking = linea.picking != 0
+                        TienePicking = linea.picking != 0,
+                        Precio = linea.PrecioUnitario, // novedades 1744/1746
+                        Iva = linea.iva?.Trim()
                     });
                 }
                 else
