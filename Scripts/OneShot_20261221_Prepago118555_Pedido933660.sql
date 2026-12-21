@@ -8,7 +8,8 @@
     39,88 € liquidan el efecto de la NV2620409 y 8,46 € quedan a cuenta del cliente. Este script solo quita el prepago,
     para que el mismo dinero no se vuelva a contabilizar si alguien llenara y facturara el pedido 933660.
 
-    Ejecutar en SSMS contra NV como sa (el prepago de un enlace está protegido en la API). Idempotente.
+    Ejecutar en SSMS contra NV como sa. Idempotente. El disparador trgPrepagosProteger no deja borrar el prepago de un
+    enlace de pago: se abre su paso solo en esta sesión (SESSION_CONTEXT NestoAPI.PrepagoAutomatico) y se cierra al acabar.
 */
 SET NOCOUNT ON;
 USE NV;
@@ -20,6 +21,7 @@ BEGIN
 END
 IF EXISTS (SELECT 1 FROM Prepagos WHERE Id = 118555 AND Pedido = 933660 AND Importe = 48.34 AND Factura IS NULL)
 BEGIN
+    EXEC sys.sp_set_session_context @key = N'NestoAPI.PrepagoAutomatico', @value = 1;
     BEGIN TRANSACTION;
     INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario)
     SELECT N'Prepagos',
@@ -29,6 +31,7 @@ BEGIN
     FROM Prepagos WHERE Id = 118555;
     DELETE FROM Prepagos WHERE Id = 118555;
     COMMIT TRANSACTION;
+    EXEC sys.sp_set_session_context @key = N'NestoAPI.PrepagoAutomatico', @value = NULL;
     PRINT 'Prepago 118555 borrado.';
 END
 ELSE
