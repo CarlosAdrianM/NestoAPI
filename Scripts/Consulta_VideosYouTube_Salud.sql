@@ -27,7 +27,9 @@ WHERE CAST(j.Id AS varchar(20)) = (SELECT Value FROM #job WHERE Field = 'LastJob
 
 SELECT TOP 30 TimeUtc, LEFT([Message], 400) AS Mensaje
 FROM ELMAH_Error WITH (NOLOCK)
-WHERE TimeUtc > DATEADD(DAY, -15, GETUTCDATE()) AND [Message] LIKE N'[[]Vídeos de YouTube]%'
+-- 21/12/26: por el usuario del job y no solo por la etiqueta: ELMAH guarda en Message el error MÁS INTERNO (p. ej. «Se denegó el permiso
+-- INSERT en el objeto 'Videos'») y la etiqueta «[Vídeos de YouTube]» se queda en el detalle; filtrando por la etiqueta no salía nada.
+WHERE TimeUtc > DATEADD(DAY, -15, GETUTCDATE()) AND ([User] LIKE N'Sistema (v_deos de YouTube)%' OR [Message] LIKE N'%[[]Vídeos de YouTube]%')
 ORDER BY TimeUtc DESC;
 
 DROP TABLE #job;
