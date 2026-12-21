@@ -50,3 +50,23 @@ abrirá a tres más. El sistema le avisa SOLO cuando hay algo que contar.
 no ha decidido subirlo, no hay fila). Lo usan el job y los endpoints `GET …/Reposicion` y `POST …/EnviarSombra`; la push sigue sin grupo de
 control. El reparto es `FNV-1a(cliente) % 100 < porcentaje`: estable, y al subirlo nadie sale del control (solo entran clientes que hasta
 entonces recibían el correo, que ya no lo recibirán). `ResultadoRecordatorioReposicionDTO.PorcentajeGrupoControl` dice con cuál se calculó.
+
+## El correo post-compra es solo de productos: cursos y ficticios fuera (correo de un curso, 21/12/26)
+
+Una clienta recibió el correo post-compra semanal (`CorreosPostCompraJobsService.ProcesarCorreosSemanales`, núcleo
+`ServicioRecomendacionesPostCompra.ObtenerCorreosSemana`) con «Productos que compraste: 11/01/27. CURSO DE ESPECIALIZACIÓN EN PLASMA», su
+vídeo y tres recomendados (producto 90054: grupo `CUR`, subgrupo `PER`, ficticio, línea de tipo 1). Carlos: «No tiene sentido para cursos,
+esto debería ser solo para productos».
+
+- **LA regla**: `ReglaProductoPostCompra.EsProductoParaCorreo(grupoProducto, ficticio, grupoLinea)`: fuera el grupo de cursos
+  (`Constantes.Productos.GRUPO_CURSOS`, en la ficha o en la línea) y cualquier ficticio (cursos, cheques, servicios); sin datos de la ficha,
+  como antes. Se aplica en los dos sitios donde se eligen productos: `SeleccionarTopProductos` (lo comprado: un pedido solo de cursos no da
+  correo; en uno mixto el curso no sale ni es base de familias ni de puntuación) y `SeleccionarProductosRecomendados` (un curso no se
+  recomienda). El registro de recomendaciones (`RegistroRecomendacionesPostCompra`) y el grupo de control (`GrupoControlPostCompra`) se
+  construyen con el correo ya elegido, así que tampoco lo apuntan.
+- Datos: la consulta de líneas trae `LinPedidoVta.Grupo` y, por subconsulta, `Productos.Grupo` y `Productos.Ficticio` de la empresa; la de
+  productos de los vídeos, `Productos.Grupo` y `Productos.Ficticio` (mismo patrón que la `Familia` que ya leía). Sin consultas nuevas.
+- El recordatorio de reposición no se toca: `CalculadoraReposicion` ya deja fuera los ficticios (`MotivoExclusion`, `Habituales`) y solo
+  mira consumibles (`ConsumiblesReposicion`).
+- Tests en `ServicioRecomendacionesPostCompraTests` (región «Cursos y ficticios fuera»): la regla, pedido solo de cursos, pedido mixto y
+  curso o ficticio como candidato a recomendado.

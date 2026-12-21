@@ -705,5 +705,68 @@ namespace NestoAPI.Tests.Infrastructure.CorreosPostCompra
         }
 
         #endregion
+
+        #region Cursos y ficticios fuera (correo post-compra de un curso, 21/12/26)
+
+        [TestMethod]
+        public void ReglaProductoPostCompra_CursoYFicticioNoSonProductos()
+        {
+            Assert.IsFalse(ReglaProductoPostCompra.EsProductoParaCorreo("CUR", true), "el 90054: grupo CUR y ficticio");
+            Assert.IsFalse(ReglaProductoPostCompra.EsProductoParaCorreo("CUR ", false), "un curso aunque no sea ficticio");
+            Assert.IsFalse(ReglaProductoPostCompra.EsProductoParaCorreo("COS", true), "cualquier ficticio");
+            Assert.IsFalse(ReglaProductoPostCompra.EsProductoParaCorreo(null, null, "CUR"), "el grupo de la línea basta");
+            Assert.IsTrue(ReglaProductoPostCompra.EsProductoParaCorreo("COS", false, "COS"));
+            Assert.IsTrue(ReglaProductoPostCompra.EsProductoParaCorreo(null, null), "sin datos de la ficha, como antes");
+        }
+
+        [TestMethod]
+        public void SeleccionarTopProductos_PedidoSoloDeCursos_NoDaCorreo()
+        {
+            var lineas = new List<LineaAlbaranConVideo>
+            {
+                new LineaAlbaranConVideo { ProductoId = "90054", NombreProducto = "11/01/27. CURSO DE ESPECIALIZACIÓN EN PLASMA", BaseImponible = 300m,
+                    GrupoLinea = "CUR", GrupoProducto = "CUR", Ficticio = true }
+            };
+
+            var resultado = ServicioRecomendacionesPostCompra.SeleccionarTopProductos(lineas);
+
+            Assert.AreEqual(0, resultado.Count);
+        }
+
+        [TestMethod]
+        public void SeleccionarTopProductos_PedidoMixto_SoloSalenLosProductos()
+        {
+            var lineas = new List<LineaAlbaranConVideo>
+            {
+                new LineaAlbaranConVideo { ProductoId = "90054", NombreProducto = "CURSO", BaseImponible = 300m, GrupoLinea = "CUR", GrupoProducto = "CUR", Ficticio = true },
+                new LineaAlbaranConVideo { ProductoId = "FICT1", NombreProducto = "Servicio", BaseImponible = 200m, GrupoProducto = "COS", Ficticio = true },
+                new LineaAlbaranConVideo { ProductoId = "P1", NombreProducto = "Gel", BaseImponible = 40m, GrupoLinea = "COS", GrupoProducto = "COS", Ficticio = false }
+            };
+
+            var resultado = ServicioRecomendacionesPostCompra.SeleccionarTopProductos(lineas);
+
+            Assert.AreEqual(1, resultado.Count);
+            Assert.AreEqual("P1", resultado[0].ProductoId);
+        }
+
+        [TestMethod]
+        public void SeleccionarProductosRecomendados_UnCursoOUnFicticioNoSeRecomienda()
+        {
+            var productosEnVideos = new List<DatosProductoEnVideo>
+            {
+                new DatosProductoEnVideo { ProductoId = "90054", NombreProducto = "CURSO", VideoYoutubeId = "v1", EnlaceVideo = "l1", Grupo = "CUR", Ficticio = true },
+                new DatosProductoEnVideo { ProductoId = "CUR2", NombreProducto = "Otro curso", VideoYoutubeId = "v1", EnlaceVideo = "l2", Grupo = "CUR", Ficticio = false },
+                new DatosProductoEnVideo { ProductoId = "FICT1", NombreProducto = "Ficticio", VideoYoutubeId = "v1", EnlaceVideo = "l3", Grupo = "COS", Ficticio = true },
+                new DatosProductoEnVideo { ProductoId = "P2", NombreProducto = "Aceite", VideoYoutubeId = "v1", EnlaceVideo = "l4", Grupo = "COS", Ficticio = false }
+            };
+
+            var resultado = ServicioRecomendacionesPostCompra.SeleccionarProductosRecomendados(
+                productosEnVideos, new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+            CollectionAssert.AreEqual(new[] { "P2" }, resultado.Select(r => r.ProductoId).ToArray());
+        }
+
+        #endregion
     }
 }

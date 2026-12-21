@@ -57,7 +57,17 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
                         l.Nº_Cliente,
                         l.Producto,
                         l.Texto,
-                        l.Base_Imponible
+                        l.Base_Imponible,
+                        // 21/12/26: un curso o un ficticio no es un producto para este correo (ReglaProductoPostCompra)
+                        GrupoLinea = l.Grupo,
+                        GrupoProducto = _db.Productos
+                            .Where(p => p.Empresa == empresa && p.Número == l.Producto)
+                            .Select(p => p.Grupo)
+                            .FirstOrDefault(),
+                        Ficticio = _db.Productos
+                            .Where(p => p.Empresa == empresa && p.Número == l.Producto)
+                            .Select(p => (bool?)p.Ficticio)
+                            .FirstOrDefault()
                     })
                     .ToListAsync()
                     .ConfigureAwait(false);
@@ -166,6 +176,14 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
                         Familia = _db.Productos
                             .Where(p => p.Empresa == empresa && p.Número == vp.Referencia)
                             .Select(p => p.Familia)
+                            .FirstOrDefault(),
+                        Grupo = _db.Productos
+                            .Where(p => p.Empresa == empresa && p.Número == vp.Referencia)
+                            .Select(p => p.Grupo)
+                            .FirstOrDefault(),
+                        Ficticio = _db.Productos
+                            .Where(p => p.Empresa == empresa && p.Número == vp.Referencia)
+                            .Select(p => (bool?)p.Ficticio)
                             .FirstOrDefault()
                     })
                     .ToListAsync()
@@ -211,7 +229,10 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
                         {
                             ProductoId = l.Producto?.Trim(),
                             NombreProducto = l.Texto?.Trim(),
-                            BaseImponible = l.Base_Imponible
+                            BaseImponible = l.Base_Imponible,
+                            GrupoLinea = l.GrupoLinea,
+                            GrupoProducto = l.GrupoProducto,
+                            Ficticio = l.Ficticio
                         })
                         .ToList();
 
@@ -445,12 +466,14 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
         }
 
         /// <summary>
-        /// Agrupa líneas por producto, suma BaseImponible y devuelve los top 3.
+        /// Agrupa líneas por producto, suma BaseImponible y devuelve los top 3. Los cursos y los ficticios no cuentan
+        /// (<see cref="ReglaProductoPostCompra"/>): un pedido solo de cursos no da correo.
         /// </summary>
         internal static List<ProductoCompradoConVideoDTO> SeleccionarTopProductos(List<LineaAlbaranConVideo> lineas)
         {
             return lineas
-                .Where(l => !string.IsNullOrWhiteSpace(l.ProductoId))
+                .Where(l => !string.IsNullOrWhiteSpace(l.ProductoId) &&
+                            ReglaProductoPostCompra.EsProductoParaCorreo(l.GrupoProducto, l.Ficticio, l.GrupoLinea))
                 .GroupBy(l => l.ProductoId, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new ProductoCompradoConVideoDTO
                 {
@@ -501,6 +524,7 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
                 .Where(p => !string.IsNullOrWhiteSpace(p.ProductoId) &&
                             !productosCompradosHistorico.Contains(p.ProductoId.Trim()) &&
                             !productosPrincipales.Contains(p.ProductoId.Trim()) &&
+                            ReglaProductoPostCompra.EsProductoParaCorreo(p.Grupo, p.Ficticio) &&
                             EsProductoRecomendable(p, familiasCompradas))
                 .GroupBy(p => p.ProductoId.Trim(), StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.First())
@@ -652,6 +676,10 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
         public string ProductoId { get; set; }
         public string NombreProducto { get; set; }
         public decimal BaseImponible { get; set; }
+        /// <summary>21/12/26: para <see cref="ReglaProductoPostCompra"/> (cursos y ficticios fuera).</summary>
+        public string GrupoLinea { get; set; }
+        public string GrupoProducto { get; set; }
+        public bool? Ficticio { get; set; }
     }
 
     /// <summary>
@@ -677,6 +705,9 @@ namespace NestoAPI.Infraestructure.CorreosPostCompra
         public string EnlaceVideo { get; set; }
         public string Familia { get; set; }
         public string TipoExclusiva { get; set; }
+        /// <summary>21/12/26: para <see cref="ReglaProductoPostCompra"/> (un curso o un ficticio no se recomienda).</summary>
+        public string Grupo { get; set; }
+        public bool? Ficticio { get; set; }
     }
 
     #endregion
