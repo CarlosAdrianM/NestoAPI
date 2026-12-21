@@ -61,6 +61,8 @@ namespace NestoAPI
                 Infraestructure.PedidosVenta.DiasRepartoCodigosPostales.UsarBaseDeDatos(ex => Infraestructure.ElmahHelper.Log(ex));
                 // NestoAPI#799: y la excepción por cliente y contacto, que manda sobre el código postal (tabla ClientesDiaReparto).
                 Infraestructure.PedidosVenta.DiasRepartoClientes.UsarBaseDeDatos(ex => Infraestructure.ElmahHelper.Log(ex));
+                // Carlos 21/12/26: y las excepciones por fecha del día de reparto (tabla RutasDiaRepartoExcepciones; sin ella, ninguna).
+                Infraestructure.PedidosVenta.ExcepcionesDiaRepartoRutas.UsarBaseDeDatos(ex => Infraestructure.ElmahHelper.Log(ex));
                 // Feria online 12-16/11/26: productos de campaña con condición de contado (tabla CampanasCondicionContado).
                 Infraestructure.PedidosVenta.CondicionesCampana.CampanasCondicionContado.UsarBaseDeDatos(ex => Infraestructure.ElmahHelper.Log(ex));
                 // NestoAPI#889: productos de campaña cuyo descuento es solo para lo que haya en stock (tabla CampanasCondicionStock).

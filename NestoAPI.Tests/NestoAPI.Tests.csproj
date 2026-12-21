@@ -1165,6 +1165,7 @@
     <Compile Include="Infrastructure\PedidosVenta\CertezaFechaEntregaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\JuntoConPendienteTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\RutaInternaDiaRepartoTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\ExcepcionesDiaRepartoRutasTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\AvisoCampanaSoloEnStockTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\CampanaSoloEnStockPreguntaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\AvisoCondicionesCampanaTests.cs" />

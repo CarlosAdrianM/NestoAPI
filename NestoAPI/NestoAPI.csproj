@@ -601,6 +601,7 @@
     <Compile Include="Controllers\ClientesController.cs" />
     <Compile Include="Controllers\ClientesController.ContactoDefecto.cs" />
     <Compile Include="Controllers\ClientesController.DiaReparto.cs" />
+    <Compile Include="Controllers\ExcepcionesRutaInternaController.cs" />
     <Compile Include="Controllers\ClientesController.ClienteAnterior.cs" />
     <Compile Include="Controllers\ClientesController.Condiciones.cs" />
     <Compile Include="Controllers\ClientesController.DireccionFacturacion.cs" />
@@ -1565,6 +1566,7 @@
     <Compile Include="Infraestructure\PedidosVenta\TextosCertezaFechaEntrega.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CalendarioRutasDia.cs" />
     <Compile Include="Infraestructure\PedidosVenta\DiasRepartoCodigosPostales.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\ExcepcionesDiaRepartoRutas.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CondicionesCampana\AvisoCampanaSoloEnStock.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CondicionesCampana\AvisoCondicionesCampana.cs" />
     <Compile Include="Infraestructure\PedidosVenta\CondicionesCampana\CampanaSoloEnStockPregunta.cs" />

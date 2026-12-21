@@ -43,14 +43,16 @@ namespace NestoAPI.Models.Picking
                 {
                     continue;
                 }
-                List<LineaPedidoPicking> futuras = pedido.Lineas.Where(l => l.FechaEntrega.Date > hoy.Date).ToList();
+                // Carlos 21/12/26: con la fecha que CUENTA (una línea del jueves 24/12 sale el miércoles 23/12 si esa ruta se ha adelantado)
+                DayOfWeek diaRuta = dia.Value;
+                List<LineaPedidoPicking> futuras = pedido.Lineas.Where(l => CalendarioRutasDia.FechaQueCuenta(diaRuta, l.FechaEntrega, esFestivo).Date > hoy.Date).ToList();
                 if (futuras.Count > 0)
                 {
                     DateTime primera = futuras.Min(l => l.FechaEntrega);
                     pedido.PrimeraEntregaFuturaQuitada = pedido.PrimeraEntregaFuturaQuitada.HasValue && pedido.PrimeraEntregaFuturaQuitada < primera
                         ? pedido.PrimeraEntregaFuturaQuitada
                         : primera;
-                    _ = pedido.Lineas.RemoveAll(l => l.FechaEntrega.Date > hoy.Date);
+                    _ = pedido.Lineas.RemoveAll(l => futuras.Contains(l));
                 }
                 if (mirarDiaDeReparto && pedido.Lineas.Count > 0 && !CalendarioRutasDia.EsDiaDeReparto(dia.Value, hoy, esFestivo))
                 {

@@ -298,6 +298,35 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - `GET/PUT api/Clientes/DiaReparto` (PUT: Dirección/Almacén/Administración; Ruta null quita): invalida la caché y recalcula las líneas
   pendientes sin picking del contacto por ruta propia al día nuevo de ESA semana (`RepositorioDiasRepartoClientes.NuevaFechaEntrega`).
 
+### Excepciones del día de reparto de nuestra ruta: adelantar o retrasar una semana (Carlos 21/12/26, Navidad)
+- Para una fecha NOMINAL concreta (el día en que tocaría la ruta esa semana; afecta a los pedidos cuyo día de reparto es ese día de la
+  semana), la fecha en que sale de verdad, antes o después. Tabla `dbo.RutasDiaRepartoExcepciones` (FechaNominal PK, FechaReparto,
+  Motivo, Usuario, FechaModificacion; fuera del EDMX, `Scripts/RutasDiaRepartoExcepciones.sql`, que mete las cuatro de Navidad 2026:
+  jueves 24/12 → miércoles 23/12, viernes 25/12 → lunes 28/12, jueves 31/12 → miércoles 30/12, viernes 01/01/27 → lunes 04/01/27).
+  Sin tabla = sin excepciones (todo como antes) y los endpoints 503. Caché `ExcepcionesDiaRepartoRutas` (10 min, `Invalidar` al escribir).
+- LA REGLA, en un solo punto: `CalendarioRutasDia.DiaRepartoDeLaSemana` mira la excepción de la nominal antes del «siguiente laborable»;
+  la fecha de la excepción manda tal cual (no se vuelve a pasar por festivos: se valida al guardar). Las sobrecargas de siempre usan la
+  caché; las nuevas reciben las excepciones como `Func<DateTime, DateTime?>` (pura, para los tests). `ProximoDiaReparto` mira desde dos
+  semanas antes y, encontrado el primero, dos más, y se queda con el más temprano: con adelantos no se salta ni duplica semanas (desde el
+  23/12 la ruta del jueves da el 23; desde el 24, el 30). Sin excepciones los repartos van en orden y da lo mismo que antes (test día a día
+  de dos años contra el algoritmo anterior).
+- Líneas YA guardadas: `CalendarioRutasDia.FechaQueCuenta(dia, fecha)`. Si la fecha está entre una nominal con excepción y el día en que
+  esa ruta habría salido sin ella (el siguiente laborable), cuenta la de la excepción: una línea del jueves 24/12, o del lunes 28/12 como
+  se calculaba antes (24 y 25 festivos), sale el miércoles 23/12. La usan el picking (`GestorReservasStock.BorrarLineasEntregaFutura` y
+  `GestorRutaInternaPicking.Aplicar`, solo pedidos con día de reparto), `FechaRepartoPropio.Calcular` (día del envío de la 14) y la
+  fecha de entrega al guardar o recalcular (`ProximoDiaReparto` con hora de corte). Consecuencia buscada: una fecha pedida a mano que
+  cae en ese hueco también se adelanta (es el reparto de esa semana).
+- Así se reflejan solos: la fecha de entrega al guardar (`GestorPedidosVenta.FechaEntregaAjustada`), el picking automático de las 9:00
+  (el 23/12 saca la ruta del jueves; el 31/12, si no es festivo, no le toca), la fecha de entrega a la agencia y su explicación
+  (`CalculadoraFechaEntregaAgencia`), la sugerencia de ruta (`ReglasRutaPropia`), las paradas y recogidas reprogramadas
+  (`FechaRepartoPropio`). `GestorFestivos.EsFestivoRepartoPropio` NO cambia (un día adelantado no es festivo de nada).
+- `GET api/Festivos/RutaInterna?desde=` (por defecto hoy), `POST api/Festivos/RutaInterna` {FechaNominal, FechaReparto, Motivo}
+  (crear o cambiar la de esa nominal) y `DELETE api/Festivos/RutaInterna/{fechaNominal}`; escribir: Dirección, Informática, Almacén o
+  Administración (`ExcepcionesRutaInternaController`). 400 (`ReglaExcepcionDiaRepartoRuta`): nominal en fin de semana o pasada, salida
+  pasada, igual que la nominal, más de 7 días de diferencia, salida en fin de semana o festivo de reparto propio, sin motivo. Rastro en
+  Modificaciones (Tabla «RutasDiaRepartoExcepciones»). Sin pantalla en Nesto todavía.
+- Las agencias no cambian: son diarias (Carlos a Alfredo y Daniel, 21/12/26).
+
 ### Nota de cobro: parada de solo cobro (NestoAPI#786, 04/11/26)
 - `NotasEntregaCabecera.Tipo` = «Cobro» (`TiposNotaEntrega.COBRO`; `Scripts/Issue786_NotasCobro.sql`: CHECK ampliada, columna
   `ImporteCobro` y tabla `NotasEntregaCobroEfectos` con los Nº Orden de ExtractoCliente en su orden). Pedido con NotaEntrega = 1 **sin

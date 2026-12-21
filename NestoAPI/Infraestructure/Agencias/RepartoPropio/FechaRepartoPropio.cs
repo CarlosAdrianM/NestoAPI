@@ -44,7 +44,9 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             Func<DateTime, bool> festivo = esFestivo ?? (d => false);
             if (diaRuta.HasValue)
             {
-                return CalendarioRutasDia.ProximoDiaReparto(diaRuta.Value, desde, festivo);
+                // Carlos 21/12/26: un picking con la fecha de una ruta que se ha movido (excepción) va con ese reparto, aunque sea antes.
+                DateTime cuenta = CalendarioRutasDia.FechaQueCuenta(diaRuta.Value, desde, festivo).Date;
+                return cuenta <= dia ? dia : CalendarioRutasDia.ProximoDiaReparto(diaRuta.Value, cuenta, festivo);
             }
             DateTime resultado = desde;
             for (int i = 0; i < MAXIMO_DIAS_SALTO && festivo(resultado); i++)
