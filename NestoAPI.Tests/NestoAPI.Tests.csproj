@@ -424,6 +424,7 @@
     <Compile Include="Infraestructure\PedidosVenta\OrigenPrepagosTests.cs" />
     <Compile Include="Infraestructure\Pagos\PrepagosCanalExternoTests.cs" />
     <Compile Include="Infraestructure\Pagos\PrepagosHuerfanosTests.cs" />
+    <Compile Include="Infraestructure\Pagos\PrepagoAlExtractoTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\VersionPedidoVentaTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\VersionPedidoPickingTests.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AmpliacionPedidoEnPreparacionTests.cs" />

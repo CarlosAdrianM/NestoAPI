@@ -1072,6 +1072,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         ElmahHelper.Log(new Exception($"[Origen del prepago] Pedido {numero}: no se ha podido leer: {ex.Message}", ex));
                     }
                 }
+                foreach (var fila in filasPrepago)
+                {
+                    fila.Dto.Id = fila.Id; // Carlos 21/12/26: para «Pasar al extracto» (aditivo)
+                }
                 List<PrepagoDTO> prepagos = filasPrepago.Select(f => f.Dto).ToList();
 
                 List<EfectoPedidoVentaDTO> efectos = db.EfectosPedidosVentas.Where(p => p.Empresa == empresa && p.Pedido == numero).

@@ -356,3 +356,49 @@ regla que compare prepagos y enlaces cobrados con el total del pedido: el exceso
 933660 el exceso nació en Nesto viejo (borró los portes). Opciones: (1) dejarlo como hoy; (2) aviso de usted al
 guardar («el pedido queda en X € y tiene Y € cobrados: devuelva la diferencia o déjela a cuenta»); (3) 409 confirmable como
 `PRODUCTOS_REPETIDOS`. Lo mismo en Nesto viejo (otra clave de sombra) si se quiere.
+
+## «Pasar al extracto» un prepago sin facturar (Carlos/Dirección, 21/12/26)
+
+Por qué (Carlos): un pedido que tarda mucho en entregarse no se factura y su prepago no se contabiliza nunca (el 930634 llevaba más de
+un mes). Para cuadrar el banco prefiere el cobro en el extracto del cliente que colgando del pedido.
+
+- **`POST api/Prepagos/{id}/PasarAlExtracto`** (`PrepagosController.PasarAlExtracto`; [Authorize], cerrado a los clientes de la tienda,
+  solo Administración, Dirección e Informática, 403 de usted). Cuerpo `{ "Ensayo": true }`; **sin cuerpo o sin `Ensayo` = ensayo**.
+  Respuesta `ResultadoPrepagoAlExtractoDTO`: prepago, pedido, cliente/contacto, importe, cuenta y su nombre, fecha, diario, concepto,
+  documento, `Lineas` (las del asiento), `Avisos`, `Mensaje` (la frase de la confirmación o la del resultado) y `Asiento` (null en el
+  ensayo). Los «no», con `{ codigo, mensaje, Message }`: 404 `PREPAGO_NO_EXISTE` (también el segundo clic: «si acaba de pasarlo al
+  extracto, ya está hecho») y `PEDIDO_NO_EXISTE`; 409 `PREPAGO_FACTURADO`, `PREPAGO_CUENTA_ANULADA` (el texto de `ReglaCuentaPrepago`),
+  `PEDIDO_SIN_LINEAS` (sin líneas no se sabe la forma de venta ni la delegación) y `DIARIO_CON_LINEAS_PENDIENTES`; 400
+  `PREPAGO_IMPORTE_CERO`, `PREPAGO_SIN_CUENTA` y `PREPAGO_AL_EXTRACTO_ERROR` (lo que diga prdContabilizar, p. ej. periodo cerrado, sin
+  el ruido de transacciones; todo deshecho y a ELMAH «[Prepago al extracto]»).
+- **El asiento** (`ReglaPrepagoAlExtracto.Lineas`, pura), en el diario `_CobrosTPV` (el de los cobros con tarjeta: ya existe en
+  dbo.Diarios y se contabiliza al momento, así que no hace falta script), fecha = `FechaCobro` del prepago (sin ella o futura, hoy, con
+  aviso en el ensayo), `Nº Documento` = el pedido y concepto «S/Pago pedido {pedido} {ConceptoAdicional}» recortado a 50:
+  - Debe: la `CuentaContable` del prepago (cuenta contable, tipo de apunte 3) por el importe;
+  - Haber: el CLIENTE del pedido con su contacto, tipo de apunte 3 (pago), forma de pago TAR si el cobro vino de un enlace o de la app y
+    si no la del pedido, forma de venta y delegación de la primera línea del pedido, vendedor y ruta del pedido.
+  - Un importe negativo va al revés. Es el mismo asiento que hace Cajas para un cobro a cuenta; la factura, al no llevar ya el prepago,
+    deja su deuda en el cliente y el cobro la liquida como cualquier pago a cuenta.
+- **El cobro sigue reservado a SU pedido**: el concepto empieza por el pedido y el documento es el pedido, la convención del reembolso
+  de las agencias («S/Pago pedido N a … c/cliente»). `ClasificadorSaldoAFavor.Clasificar` (Models/Picking/ClasificadorSaldoAFavor.cs,
+  el primer número del concepto o del documento que sea un pedido del cliente) lo marca `PedidoReservado` = N: el picking ve el pedido
+  pagado (hasta lo que le falta por cubrir, novedad 1676) y ese saldo no paga otro pedido del cliente. Test con el clasificador real:
+  `ElCobroContabilizado_ElClasificadorLoReservaASuPedido_YNoCubreOtro` (con otro pedido del cliente en el concepto adicional).
+- **Todo o nada** (`ServicioPrepagoAlExtracto` + `RepositorioPrepagoAlExtractoSql` sobre `UnidadDeTrabajo.TodoONadaAsync`, UN contexto y
+  UNA transacción): 1) relee el prepago con UPDLOCK (el segundo clic espera aquí y luego ya no lo encuentra: 404, nunca dos asientos);
+  2) cuenta las líneas que haya en `_CobrosTPV` de esa empresa con UPDLOCK/HOLDLOCK y, si hay alguna, 409 (contabilizar el diario se
+  las llevaría); 3) `ContabilidadService.CrearLineasYContabilizarDiario(lineas, db)` (prdContabilizar en la misma conexión); 4) borra el
+  prepago (`Factura IS NULL`, exactamente una fila) y, si es automático, con `SESSION_CONTEXT 'NestoAPI.PrepagoAutomatico'` en la misma
+  sesión (`PermisoPrepagosAutomaticos.SQL_PERMITIR/SQL_QUITAR`, para `trgPrepagosProteger`); 5) rastro en `Modificaciones` (Tabla
+  «Prepagos», Anterior = Id, empresa, pedido, importe, cuenta, concepto, origen y fecha de cobro; Nuevo = «PasadoAlExtracto: asiento N
+  del dd/MM/yyyy en _CobrosTPV, cliente, «concepto»», Usuario). Cualquier fallo deshace los cinco pasos: el dinero nunca queda en el
+  extracto Y en el pedido ni en ninguno de los dos.
+- **Cobros automáticos** (enlace, app, financiera, canal externo): se pueden pasar (el dinero va entero al extracto; el ensayo lo avisa).
+- **Nesto**: `PrepagoDTO.Id` y `PrepagoDTO.PuedePasarAlExtracto` ADITIVOS en el GET del pedido (`GestorPedidosVenta.LeerPedido` pone el
+  Id; `GetPedidoVenta` marca el botón con `ReglaPrepagoAlExtracto.MarcarPuedePasar`: sin factura, importe ≠ 0 y el permiso del token,
+  sin consultas nuevas). El PUT los ignora (los prepagos se emparejan por concepto). En la pestaña Pago, botón «Pasar al extracto» por
+  fila; con cambios sin guardar pide guardar antes; ensayo, confirmación con la frase y los avisos («Cancelar» por defecto), real y
+  recarga del pedido (`DetallePedidoViewModel.PrepagoAlExtracto.vb`, `ControlesUsuario/Services/ServicioPrepagoAlExtracto.cs`).
+- Sin comprobar: contra la BD real (FechasPermitidas con una fecha de cobro de un periodo cerrado: lo dirá prdContabilizar y no se hace
+  nada), ni con el pedido 930634.
+- Tests: `PrepagoAlExtractoTests` (API) y `PrepagoAlExtractoDetalleTests` (Nesto, PedidoVentaTests).

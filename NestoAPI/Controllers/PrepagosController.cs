@@ -4,6 +4,7 @@ using NestoAPI.Infrastructure;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Security.Principal;
 using System.Web.Http;
@@ -102,6 +103,68 @@ namespace NestoAPI.Controllers
                 ElmahHelper.Log(new Exception($"[Prepagos de canal externo] POST api/Prepagos/CanalExterno/Buscar " +
                     $"({peticion?.AmazonOrderIds?.Count ?? 0} ids): {ex.Message}", ex));
                 return Content(HttpStatusCode.InternalServerError, MENSAJE_NO_SE_PUEDE_LEER_CANAL_EXTERNO);
+            }
+        }
+
+        public const string MENSAJE_ERROR_PASAR_AL_EXTRACTO = "No se ha podido pasar el prepago al extracto: no se ha contabilizado ni quitado nada.";
+
+        /// <summary>Para los tests: el servicio (null = el de verdad con su contexto).</summary>
+        internal Func<ServicioPrepagoAlExtracto> ServicioPasarAlExtracto { get; set; }
+
+        // POST api/Prepagos/118555/PasarAlExtracto   { "Ensayo": true }
+        /// <summary>
+        /// Carlos 21/12/26: contabiliza un prepago sin facturar como cobro a cuenta del cliente (asiento en _CobrosTPV, cliente al Haber y
+        /// la cuenta del prepago al Debe, «S/Pago pedido N …» con el pedido de documento: el saldo queda reservado a ese pedido) y lo quita
+        /// del pedido, todo o nada. Ensayo por defecto (también sin cuerpo): dice lo que haría sin escribir nada.
+        /// </summary>
+        [HttpPost]
+        [Route("api/Prepagos/{id:int}/PasarAlExtracto")]
+        [ResponseType(typeof(ResultadoPrepagoAlExtractoDTO))]
+        public async System.Threading.Tasks.Task<IHttpActionResult> PasarAlExtracto(int id, [FromBody] PeticionPrepagoAlExtractoDTO peticion)
+        {
+            if (!PuedeVer(User))
+            {
+                return Content(HttpStatusCode.Forbidden, ReglaPrepagoAlExtracto.MENSAJE_SIN_PERMISO);
+            }
+            bool ensayo = peticion?.Ensayo ?? true;
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, "API");
+            NVEntities db = null;
+            try
+            {
+                ServicioPrepagoAlExtracto servicio;
+                if (ServicioPasarAlExtracto != null)
+                {
+                    servicio = ServicioPasarAlExtracto();
+                }
+                else
+                {
+                    db = new NVEntities();
+                    db.Database.CommandTimeout = 120;
+                    servicio = new ServicioPrepagoAlExtracto(new RepositorioPrepagoAlExtractoSql(db));
+                }
+                return Ok(await servicio.Pasar(id, ensayo, usuario).ConfigureAwait(true));
+            }
+            catch (PrepagoAlExtractoException no)
+            {
+                return Content(no.Estado, new { codigo = no.Codigo, mensaje = no.Message, Message = no.Message });
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Prepago al extracto] POST api/Prepagos/{id}/PasarAlExtracto (ensayo {ensayo}, {usuario}): " +
+                    $"deshecho, ni asiento ni borrado: {ex.Message}", ex));
+                // Lo útil de la cadena (p. ej. el periodo cerrado de prdContabilizar), sin el ruido de transacciones
+                string detalle = string.Join(" ", Infraestructure.Exceptions.MensajesErrorSql.LineasUtiles(
+                    Infraestructure.Exceptions.MensajesErrorSql.TextoDeLaCadena(ex)).Distinct());
+                return Content(HttpStatusCode.BadRequest, new
+                {
+                    codigo = "PREPAGO_AL_EXTRACTO_ERROR",
+                    mensaje = MENSAJE_ERROR_PASAR_AL_EXTRACTO + (string.IsNullOrWhiteSpace(detalle) ? string.Empty : " " + detalle),
+                    Message = MENSAJE_ERROR_PASAR_AL_EXTRACTO + (string.IsNullOrWhiteSpace(detalle) ? string.Empty : " " + detalle)
+                });
+            }
+            finally
+            {
+                db?.Dispose();
             }
         }
 

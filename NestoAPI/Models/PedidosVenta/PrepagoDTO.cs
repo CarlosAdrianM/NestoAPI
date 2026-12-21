@@ -20,5 +20,16 @@
         /// existe se ignora: el origen no se cambia nunca.
         /// </summary>
         public string Origen { get; set; }
+        /// <summary>
+        /// Carlos 21/12/26 (aditivo): el Id del prepago (Prepagos.Id) al leer el pedido, para «Pasar al extracto». Null al crear; el PUT
+        /// lo ignora (los prepagos se emparejan por concepto, como siempre).
+        /// </summary>
+        public int? Id { get; set; }
+        /// <summary>
+        /// Carlos 21/12/26 (aditivo, solo lectura): el GET del pedido dice si este usuario puede «Pasar al extracto» este prepago
+        /// (sin factura, importe ≠ 0 y Administración, Dirección o Informática; <see cref="Infraestructure.Pagos.ReglaPrepagoAlExtracto"/>).
+        /// Se ignora al guardar.
+        /// </summary>
+        public bool PuedePasarAlExtracto { get; set; }
     }
 }

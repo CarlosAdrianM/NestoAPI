@@ -719,6 +719,8 @@ namespace NestoAPI.Controllers
                 .Calcular(User, empresa, numero, pedido.vendedor ?? string.Empty).ConfigureAwait(true);
             pedido.PuedeModificar = permiso?.Puede;
             pedido.MotivoNoPuedeModificar = permiso?.Motivo;
+            // Carlos 21/12/26: el botón «Pasar al extracto» de cada prepago, sin consultas (lo que ya trae el pedido y el token)
+            Infraestructure.Pagos.ReglaPrepagoAlExtracto.MarcarPuedePasar(pedido.Prepagos, PrepagosController.PuedeVer(User));
             return Ok(pedido);
         }
 

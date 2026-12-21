@@ -2061,6 +2061,7 @@
     <Compile Include="Infraestructure\Pagos\ServicioPagos.cs" />
     <Compile Include="Infraestructure\Pagos\PrepagosCanalExterno.cs" />
     <Compile Include="Infraestructure\Pagos\PrepagosHuerfanos.cs" />
+    <Compile Include="Infraestructure\Pagos\PrepagoAlExtracto.cs" />
     <Compile Include="Infraestructure\Pagos\FirmadorRedsys.cs" />
     <Compile Include="Infraestructure\Pagos\PoliticaPagoCanal.cs" />
     <Compile Include="Infraestructure\Pagos\PoliticaImporteMinimoEfecto.cs" />
