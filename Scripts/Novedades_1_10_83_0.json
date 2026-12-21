@@ -1,0 +1,63 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-21",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Seguimiento del envío dentro de Nesto",
+      "Descripcion": "El seguimiento de un envío se abre ahora en una ventana de Nesto, con los pasos que ha dado el paquete, en vez de abrir la página de la agencia en el navegador (que desde el escritorio remoto no siempre cargaba). De momento funciona con CTT; con las demás agencias se sigue abriendo su página. Lo pidió María José.",
+      "SugerenciaId": 1743
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Canales externos: un pedido que ya está en Nesto no se vuelve a crear",
+      "Descripcion": "Al traer los pedidos de la tienda online o de Amazon, si el pedido ya se había creado en Nesto y sigue vivo, Nesto avisa y no lo crea otra vez, para que no se duplique ni el pedido ni su cobro. Si el primero se borró, se puede volver a importar. Lo avisó Laura.",
+      "SugerenciaId": 1673,
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Plantilla: modificar un pedido que lleva un regalo de Ganavisiones",
+      "Descripcion": "Al modificar con la plantilla un pedido con un regalo de Ganavisiones cuya única unidad en stock era la del propio pedido, el regalo desaparecía y salía el aviso de que la línea ya tenía picking. Ahora el regalo que el pedido ya lleva se conserva. Lo avisó Sancho.",
+      "SugerenciaId": 1744,
+      "Perfiles": ["Vendedores", "Tiendas"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Fecha de entrega: «Listo para recoger en Algete» cuando el pedido se recoge en tienda",
+      "Descripcion": "Con «Recoge en tienda» marcada, el detalle del pedido y la plantilla dicen «Listo para recoger en Algete hoy» (o el día y la tienda que correspondan) en vez de «Se entrega a la agencia». El texto cambia al momento al marcar o desmarcar la casilla. Lo pidió Sancho.",
+      "SugerenciaId": 1745,
+      "Perfiles": ["Vendedores", "Tiendas"]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Picking: un reembolso ya cobrado no retiene los demás pedidos del cliente",
+      "Descripcion": "Si la agencia ya nos había pagado el reembolso de un pedido pero su factura seguía sin liquidar, el picking la contaba como deuda vencida y retenía todos los pedidos del cliente. Ahora el cobro que nombra un pedido compensa la factura de ese mismo pedido y los demás salen. Lo avisó Laura.",
+      "SugerenciaId": 1747,
+      "Perfiles": ["Almacén", "Administración", "Vendedores"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Remesas: el botón «Crear remesa» ya no se mueve bajo el cursor",
+      "Descripcion": "El total de los efectos seleccionados va ahora en su propia línea, debajo de los botones. Antes, al terminar de cargar, el total se movía y «Crear remesa» quedaba justo donde estaba el ratón, con el riesgo de crear una remesa sin querer.",
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Picking: las notas de entrega no llevan portes",
+      "Descripcion": "Una nota de entrega no se factura, así que el picking ya no le añade la línea de portes. Antes había que borrarla a mano, como pasó con las notas del regalo de Navidad.",
+      "Perfiles": ["Almacén"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Nuestra ruta en fiestas: la ruta del jueves sale el miércoles y la del viernes, el lunes",
+      "Descripcion": "Para Nochebuena y Nochevieja, los pedidos de nuestra ruta del jueves (24 y 31 de diciembre) salen el miércoles anterior, y los del viernes (25 de diciembre y 1 de enero), el lunes siguiente. La fecha de entrega del pedido y el picking automático de las 9:00 ya lo tienen en cuenta. Los envíos por agencia no cambian: salen cada día laborable como siempre. Estos cambios se ven, se añaden y se quitan en Herramientas › Recursos Humanos › Festivos, en la sección «Nuestra ruta: días que cambian».",
+      "Perfiles": ["Almacén", "Vendedores", "Tiendas"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Asesor: en «Validar» se vota la frase, no la respuesta del asesor",
+      "Descripcion": "La carta de validar explica ahora que lo que se vota es si la frase del recuadro es correcta, porque si se aprueba el asesor la seguirá como norma. La respuesta que dio el asesor se enseña solo para situarse: si la frase es correcta, vote «Sí» aunque aquella respuesta fuera mala."
+    }
+  ]
+}
