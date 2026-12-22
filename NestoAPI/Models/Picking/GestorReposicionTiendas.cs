@@ -1,4 +1,4 @@
-﻿using System;
+﻿using NestoAPI.Infraestructure.Stocks;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -58,24 +58,12 @@ namespace NestoAPI.Models.Picking
                 return false;
             }
 
-            int pool = stock.StockDisponible + stock.StockTienda + stock.EnCamino;
-            int delante = (todasLasLineas ?? new List<LineaPedidoPicking>())
-                .Where(o => o.Producto == linea.Producto
-                    && o.TipoLinea == Constantes.TiposLineaVenta.PRODUCTO
-                    && o.Cantidad > 0
-                    && o.Id != linea.Id
-                    && EsAnterior(o, linea))
-                .Sum(o => o.Cantidad);
-            int meCorrespondeDelPool = Math.Min(linea.Cantidad, Math.Max(0, pool - delante));
+            // Incidencia 1750 (corte 0): el núcleo común del reparto por antigüedad.
+            int pool = AdjudicacionPorAntiguedad.Pool(stock);
+            int delante = AdjudicacionPorAntiguedad.Delante(linea, todasLasLineas);
+            int meCorrespondeDelPool = AdjudicacionPorAntiguedad.MeCorrespondeDelPool(linea.Cantidad, pool, delante);
 
             return meCorrespondeDelPool > linea.CantidadReservada;
-        }
-
-        /// <summary>El orden del picking: Fecha_Modificación y, a igualdad, Nº Orden (GestorReservasStock).</summary>
-        private static bool EsAnterior(LineaPedidoPicking otra, LineaPedidoPicking linea)
-        {
-            return otra.FechaModificacion < linea.FechaModificacion
-                || (otra.FechaModificacion == linea.FechaModificacion && otra.Id < linea.Id);
         }
     }
 }

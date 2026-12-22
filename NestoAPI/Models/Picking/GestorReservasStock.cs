@@ -1,4 +1,5 @@
 ﻿using NestoAPI.Infraestructure.PedidosVenta;
+using NestoAPI.Infraestructure.Stocks;
 using NestoAPI.Models.RecursosHumanos;
 using System;
 using System.Collections.Generic;
@@ -12,7 +13,7 @@ namespace NestoAPI.Models.Picking
         public static void Reservar(List<StockProducto> stocks, List<PedidoPicking> candidatos, List<LineaPedidoPicking> todasLasLineas)
         {
             // Excluimos las notas de entrega, porque los ya facturados los metemos como pedido normal
-            List<LineaPedidoPicking> lineas = candidatos.Where(c => !c.EsNotaEntrega).SelectMany(l => l.Lineas).OrderBy(l => l.FechaModificacion).ThenBy(l => l.Id).ToList();
+            List<LineaPedidoPicking> lineas = AdjudicacionPorAntiguedad.Ordenar(candidatos.Where(c => !c.EsNotaEntrega).SelectMany(l => l.Lineas)).ToList();
 
             foreach (LineaPedidoPicking linea in todasLasLineas.Where(l=> l.Cantidad != 0 && l.TipoLinea == Constantes.TiposLineaVenta.PRODUCTO)) // no pongo > 0 por las bonificaciones
             {
@@ -49,7 +50,7 @@ namespace NestoAPI.Models.Picking
             }
 
             // Miramos las notas de entrega, para asignar las cuentas contables
-            List<LineaPedidoPicking> lineasContables = candidatos.Where(c => c.EsNotaEntrega).SelectMany(l => l.Lineas).OrderBy(l => l.FechaModificacion).ThenBy(l => l.Id).ToList();
+            List<LineaPedidoPicking> lineasContables = AdjudicacionPorAntiguedad.Ordenar(candidatos.Where(c => c.EsNotaEntrega).SelectMany(l => l.Lineas)).ToList();
             // Si es cuenta contable o línea de texto que no sea pedido especial, asignamos toda la cantidad
             foreach (LineaPedidoPicking lineaContable in lineasContables.Where(l => l.Cantidad != 0 && (l.TipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE || (l.TipoLinea == Constantes.TiposLineaVenta.TEXTO && !l.EsPedidoEspecial))))
             {

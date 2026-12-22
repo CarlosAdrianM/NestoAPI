@@ -132,10 +132,9 @@ namespace NestoAPI.Infraestructure.Stocks
                 };
             }
             List<LineaPedidoPicking> lineasPropias = propias.Where(p => p != null).ToList();
-            List<LineaPedidoPicking> todas = grabadas
+            List<LineaPedidoPicking> todas = AdjudicacionPorAntiguedad.Ordenar(grabadas
                 .Where(g => !EsDelPedido(g) && !lineasPropias.Any(p => p.Id == g.Id))
-                .Concat(lineasPropias)
-                .OrderBy(l => l.FechaModificacion).ThenBy(l => l.Id)
+                .Concat(lineasPropias))
                 .ToList();
 
             var candidato = new PedidoPicking { Empresa = empresaPedido, Id = pedido ?? 0, Lineas = lineasPropias };

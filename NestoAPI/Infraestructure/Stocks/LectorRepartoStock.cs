@@ -148,7 +148,7 @@ namespace NestoAPI.Infraestructure.Stocks
             }
             // TipoLinea != null: el picking ya ha parado antes si hay alguna (RellenadorPickingService); fuera del picking, una
             // línea mal grabada no puede tumbar el cálculo.
-            return db.LinPedidoVtas
+            List<LineaPedidoPicking> lineas = db.LinPedidoVtas
                 .Where(l => (l.Estado == Constantes.EstadosLineaVenta.PENDIENTE || l.Estado == Constantes.EstadosLineaVenta.EN_CURSO)
                     && (l.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO || l.Empresa == Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO)
                     && l.TipoLinea != null
@@ -170,9 +170,8 @@ namespace NestoAPI.Infraestructure.Stocks
                     FechaModificacion = l.Fecha_Modificación,
                     EsPedidoEspecial = l.TipoLinea == Constantes.TiposLineaVenta.TEXTO && db.PedidosEspeciales.FirstOrDefault(e => e.NºOrdenVta == l.Nº_Orden) != null
                 })
-                .ToList()
-                .OrderBy(l => l.FechaModificacion).ThenBy(l => l.Id)
                 .ToList();
+            return AdjudicacionPorAntiguedad.Ordenar(lineas).ToList();
         }
 
         private class LectorRepartoStockSinBloqueos : ILectorRepartoStock
