@@ -266,7 +266,7 @@ pena darlo.» Código en `Infraestructure/Club/BeneficiosClub.cs`; tests en `Nes
 | `ReservaCursos` | Platino reserva sin adelantar la señal (gratis y sin cupón) | «Inscribir» de eventos (`ReservaCursosClub`, 11/12/26, APAGADA con `Club.ReservaCursos`) | AUTOMÁTICO al inscribir (sin importe, referencia «Inscripcion {Id}»); también a mano | Encender el interruptor; dudas en la sección «Reserva de cursos de las Platino» |
 | `Eventos` | Plaza reservada 72 h Platino / 48 h Oro | En ningún sitio | A mano (sin importe) | El corte 5: guardar que la inscripción entró en el periodo reservado y apuntarlo |
 | `PrestamoAparato` | Préstamo de los 3 aparatos de Alberto | Nota de entrega de texto («PRESTAMO HIDRA 7»), sin cliente-aparato-días | A mano (Importe = cuota de alquiler de referencia de esos días) | El préstamo como dato (aparato, cliente, fechas, cuota) y su enganche |
-| `ContenidoRedes` | Zip mensual para redes (aplazado a febrero) | No existe | A mano | El corte 9 |
+| `ContenidoRedes` | Materiales para redes por mes y familia | La app de clientes por la API (22/12/26, APAGADO con `Club.MaterialesDifusion`; ver «Materiales de difusión») | A mano (las descargas no se apuntan) | Crear el permiso de Graph y encender |
 
   Fuera del catálogo (no son beneficios que se «disfruten» uno a uno): «centro de referencia» y la insignia; los protocolos privados se
   descartaron el 09/12. **Hoy ningún beneficio se concede en código de la API**: no hay enganche automático que conectar; todo lo nuevo, a mano.
@@ -493,6 +493,74 @@ nivel: resto 5 preguntas nuevas al día, 6 mensajes por conversación y 7 días 
 año; y en el gasto del día de los clientes se corta antes al resto (70 %) que a Oro (90 %) y a Platino (100 %). El nivel sale de
 `IServicioClub.NivelVigente` con el límite de 1,5 s del login (`NivelClubLogin`); apagado, suspendida o sin saberse = el resto. Detalle en
 `buscador.md`.
+
+## Materiales de difusión para redes en la app de clientes (NestoAPI#918, 22/12/26) — APAGADO
+Decisiones de Carlos del 22/12/26. Dirección Comercial (Alberto) deja en SharePoint los materiales para que las Oro y Platino los publiquen en
+sus redes, y la app (TNV) los lista por mes y familia y los descarga POR LA API. Código en `Infraestructure/Club/MaterialesClub.cs` (regla,
+servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Infrastructure/Club/MaterialesClubTests.cs`.
+- **Dónde**: sitio `https://nuevavisionsp.sharepoint.com/sites/comitecoordinacion`, biblioteca de documentos por defecto («Documentos»,
+  Shared Documents), carpeta `RRSS Clientas` / `{mes}` / `{marca}` / ficheros. Mes = carpeta que EMPIEZA por `yyyy-MM` («2027-02 Febrero»; lo de
+  detrás es libre); marca = carpeta que se llama EXACTAMENTE como la descripción de la familia en Nesto (empresa 1), comparando sin mayúsculas,
+  tildes ni espacios de más (`ReglaMaterialesClub.Normalizar`; la BD rellena con espacios). «Todas las marcas» se ofrece a todas. El
+  `LEEME.txt` (y cualquier otra cosa) de la raíz se ignora.
+- **LA regla (pura)** `ReglaMaterialesClub.Construir(listado plano, familias, hoy, meses)` → meses → marcas → ficheros, más lo que no casa:
+  - **Qué meses** (propuesta, no hay decisión de negocio en contra): el EN CURSO y los anteriores hasta `Club.MaterialesMeses` (3 por
+    defecto: febrero, enero y diciembre si hoy es febrero), NUNCA un mes futuro (Alberto los prepara antes: solo salen en el diagnóstico).
+    Más meses = más llamadas a Graph (una por marca y mes).
+  - **Tipos admitidos**: jpg, jpeg, png, gif, webp, heic, mp4, m4v, mov, webm y pdf (por la extensión; el MIME sale de ahí). Lo demás,
+    las subcarpetas dentro de una marca (no se baja más) y los ficheros sueltos en la carpeta del mes se ignoran con su motivo.
+  - **Carpeta sin familia**: no se ofrece y sale en el diagnóstico con hasta 3 familias de nombre parecido, para renombrar la carpeta.
+- **Qué familias ve cada clienta: NO está decidido** → hoy TODAS las del mes. Aislado en `ReglaFamiliasVisiblesClub.Ve(marca, clienta)` (pura;
+  la descarga pasa por la misma) para cambiarlo sin tocar nada más (por ejemplo, «solo las familias que ha comprado en 12 meses», que pediría
+  una lectura de sus compras por familia). Pregunta abierta para Carlos.
+- **Llaves**: `Club.Activo` y `Club.FechaVigor` (dentro de `IServicioClub.NivelVigente`, EL punto de consulta) y la suya,
+  `Club.MaterialesDifusion` en ParametrosUsuario «(defecto)» (sin fila o distinto de «1» = apagado; se lee con los demás `Club.%`). Ubicación
+  por dato, sin fila = lo de arriba: `Club.MaterialesSitio` (URL), `Club.MaterialesBiblioteca` (vacío = la de por defecto; si no, por nombre o
+  por el final de su dirección), `Club.MaterialesCarpeta`, `Club.MaterialesMeses` (1-24). Sin script: no hace falta ninguna fila para que
+  esté apagado.
+- **Graph** (`LectorMaterialesClubGraph`, HttpClient sin SDK, SOLO lectura): token de aplicación con EL núcleo `Infraestructure/Graph/
+  TokenAplicacionGraph.cs` (sacado del lector del buzón de Compras, #857, que ahora lo usa también). Credenciales: `ClubMaterialesTenant`,
+  `ClubMaterialesClientId`, `ClubMaterialesSecreto` en secretos.config si están las tres; si no, las de la aplicación del buzón de Compras
+  (`ComprasBuzonTenant/ClientId/Secreto`). Pasos: `GET /sites/{host}:/sites/comitecoordinacion`, `GET /sites/{id}/drive` (o `/drives`),
+  `GET /drives/{drive}/root:/RRSS Clientas:/children` y, de cada mes que interesa, sus marcas y lo de cada marca (`/items/{id}/children`,
+  páginas de 200 con `@odata.nextLink`). Descarga: `GET /drives/{drive}/items/{id}/content` (302 a la URL firmada, que HttpClient sigue sin el
+  token) y el flujo se reenvía a la app sin guardarlo.
+- **Permiso que falta crear (a mano)**: en la aplicación de Entra que lea (la de Compras si no se ponen claves propias), permiso de
+  APLICACIÓN **`Sites.Selected`** de Microsoft Graph con consentimiento de administrador; y luego, un administrador (Graph Explorer con
+  Sites.FullControl.All) concede `read` a esa aplicación SOLO sobre el sitio: `GET https://graph.microsoft.com/v1.0/sites/nuevavisionsp.sharepoint.com:/sites/comitecoordinacion`
+  para el id, y `POST https://graph.microsoft.com/v1.0/sites/{id}/permissions` con
+  `{"roles":["read"],"grantedToIdentities":[{"application":{"id":"{ClientId}","displayName":"NestoAPI"}}]}`. Ni Sites.Read.All ni
+  Files.Read.All (darían todo SharePoint).
+- **Sin permiso o sin configuración**: nunca un 500. 401/403 = `SinPermiso`, 404 = `NoEncontrado` (sitio, biblioteca o carpeta), sin claves =
+  `SinConfiguracion`, lo demás `Error`; para la clienta, «no disponible». A ELMAH («[Club Oro y Platino #918] [Materiales de difusión] …») UNA
+  vez cada vez que el problema cambia, no en cada petición.
+- **Caché** (en memoria, `CacheMaterialesClub.Global`): la lectura de SharePoint 15 min (2 min si ha fallado; aparte la de la app y la del
+  diagnóstico), las familias 1 h, con un cerrojo para que no lean varias peticiones a la vez. Un fichero que Graph ya no encuentra al
+  descargarlo vacía la caché.
+- **Endpoints** (`ClubController`, `[Authorize]`). La clienta, como en «Mi club»: la del token (claim «cliente»), `?cliente=` distinto = 403;
+  sin token de cliente, solo Dirección e Informática y con `?cliente=` (400 sin él); el resto, 403. La cuenta de demostración de Apple los
+  tiene en su lista como reales (`Club.GetMateriales`, `Club.GetDescargarMaterial`): no es socia, así que le sale «no disponible».
+  - `GET api/Club/Materiales?cliente=&empresa=1` → SIEMPRE 200, `MaterialesClubDTO` (CONTRATO con la app, no renombrar): `Estado` (`Ok`,
+    `Apagado`, `SinNivel`, `Suspendida`, `NoDisponible`), `Disponible`, `Motivo` (de usted; con Ok y sin nada este mes: «Todavía no hay
+    materiales este mes…»), `Nivel` ("" | "Oro" | "Platino"), `Meses` [{`Mes` «yyyy-MM», `Nombre` «Febrero 2027», `Familias` [{`Familia`
+    (número de Nesto; null en «Todas las marcas»), `Nombre` (la carpeta), `TodasLasMarcas`, `Ficheros` [{`Ruta` «mes/marca/fichero», `Nombre`,
+    `Tipo` Imagen/Video/Pdf, `Tamano` (bytes), `Modificado`, `Descargar` «api/Club/Materiales/Descargar?ruta=…»}]}]}]. Del mes más reciente al
+    más antiguo; «Todas las marcas» primero; solo familias con ficheros y meses con alguna.
+  - `GET api/Club/Materiales/Descargar?ruta=&cliente=&empresa=1` → 200 con el fichero (Content-Type por la extensión, `attachment` con
+    `filename*` UTF-8 y longitud si Graph la da); 400 si la ruta no es exactamente «mes/marca/fichero» (sin `..`, `\`, `:`, `%`, `~`, control,
+    barras al principio o al final, segmentos vacíos o con espacios alrededor); 404 si no está ENTRE LAS SUYAS (se busca en el catálogo que se
+    le enseña: nunca se pide a SharePoint una ruta que no salga de él, así que no hay recorrido de directorios); 403 con el motivo si está
+    apagado, sin nivel o en pausa; 503 si SharePoint no contesta.
+  - `GET api/Club/Materiales/Diagnostico?empresa=1&refrescar=false` (Dirección e Informática; TNV 403) → `DiagnosticoMaterialesClubDTO`:
+    interruptor y club, ubicación, `MesEnCurso`, `Aplicacion` (client id y qué claves; nunca el secreto), `Estado`/`Motivo`/`Http`/`LeidoEl`,
+    `PermisoNecesario`, `MesesEncontrados` (cada carpeta del primer nivel con Visible/Futuro/Anterior/NoEsMes), `CarpetasSinFamilia` (mes,
+    carpeta, ficheros, parecidas), `MarcasCasadas`, `Ficheros`, `Ignorados`. Lee el mes en curso, los de la ventana y los FUTUROS. Funciona con
+    el interruptor apagado (para preparar). `refrescar=true` salta la caché.
+- **Beneficio**: una descarga NO se apunta en `dbo.ClubBeneficios`: el catálogo ya tenía `ContenidoRedes` «a mano» y nada en esta
+  documentación prevé apuntar cada descarga (sin importe tampoco sumaría). Si se quiere contar, decisión de Carlos.
+- **No verificado**: nada contra Graph real (no hay permiso todavía): ni la resolución del sitio por ruta con Sites.Selected, ni el nombre
+  real de la biblioteca, ni la redirección de la descarga; tampoco la consulta de familias contra la BD (`LectorFamiliasMaterialesClubEf`, una
+  lectura de `Familias` por empresa). Para probar tras crear el permiso: `GET api/Club/Materiales/Diagnostico?refrescar=true`.
 
 ## Pendiente (otros cortes)
 2 portes: encender `Club.CondonacionPortes` cuando se cierren sus dudas (hecho el 11/12/26, apagado), 3 Nesto (ficha y pantalla de aprobación), 5

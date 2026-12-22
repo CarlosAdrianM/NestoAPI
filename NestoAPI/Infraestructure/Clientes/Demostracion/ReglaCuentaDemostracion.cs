@@ -73,6 +73,9 @@ namespace NestoAPI.Infraestructure.Clientes.Demostracion
                 ["PreferenciasCorreo.GetPreferenciasCorreo"] = () => Real(),
                 ["PreferenciasNotificaciones.GetPreferenciasNotificaciones"] = () => Real(),
                 ["Club.GetMiClub"] = () => Real(),
+                // Materiales de difusión del club (22/12/26): la cuenta de demostración no es socia, así que contestan «no disponible»
+                ["Club.GetMateriales"] = () => Real(),
+                ["Club.GetDescargarMaterial"] = () => Real(),
 
                 // Catálogo, precios, ofertas, vídeos y eventos: los de verdad
                 ["Productos.GetProducto"] = () => Real(),

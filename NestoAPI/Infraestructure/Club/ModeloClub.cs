@@ -101,6 +101,16 @@ namespace NestoAPI.Infraestructure.Club
         public const string CLAVE_CONDONACION_PORTES = "Club.CondonacionPortes";
         /// <summary>11/12/26: la reserva de cursos sin señal de las Platino (ReservaCursosClub). Sin fila o distinto de «1» = apagada.</summary>
         public const string CLAVE_RESERVA_CURSOS = "Club.ReservaCursos";
+        /// <summary>22/12/26: los materiales de difusión para redes de la app de clientes (MaterialesClub). Sin fila o distinto de «1» = apagado.</summary>
+        public const string CLAVE_MATERIALES_DIFUSION = "Club.MaterialesDifusion";
+        /// <summary>22/12/26: el sitio de SharePoint de los materiales (URL). Sin fila = <see cref="MATERIALES_SITIO_POR_DEFECTO"/>.</summary>
+        public const string CLAVE_MATERIALES_SITIO = "Club.MaterialesSitio";
+        /// <summary>22/12/26: la biblioteca del sitio. Sin fila = la biblioteca de documentos por defecto del sitio («Documentos», Shared Documents).</summary>
+        public const string CLAVE_MATERIALES_BIBLIOTECA = "Club.MaterialesBiblioteca";
+        /// <summary>22/12/26: la carpeta raíz dentro de la biblioteca. Sin fila = «RRSS Clientas».</summary>
+        public const string CLAVE_MATERIALES_CARPETA = "Club.MaterialesCarpeta";
+        /// <summary>22/12/26: cuántos meses se enseñan (el en curso y los anteriores). Sin fila = 3.</summary>
+        public const string CLAVE_MATERIALES_MESES = "Club.MaterialesMeses";
 
         public static readonly DateTime FECHA_VIGOR_POR_DEFECTO = new DateTime(2027, 1, 1);
         public const decimal MINIMO_PLATINO_POR_DEFECTO = 5000m;
@@ -114,12 +124,16 @@ namespace NestoAPI.Infraestructure.Club
         public const int DIAS_AVISO_IMPAGADO_POR_DEFECTO = 20;
         /// <summary>Las compras que cuentan: los últimos doce meses (no es un dato: es la regla).</summary>
         public const int MESES_COMPRAS = 12;
+        public const string MATERIALES_SITIO_POR_DEFECTO = "https://nuevavisionsp.sharepoint.com/sites/comitecoordinacion";
+        public const string MATERIALES_CARPETA_POR_DEFECTO = "RRSS Clientas";
+        public const int MATERIALES_MESES_POR_DEFECTO = 3;
 
         public static IReadOnlyList<string> Claves { get; } = new[]
         {
             CLAVE_ACTIVO, CLAVE_FECHA_VIGOR, CLAVE_MINIMO_PLATINO, CLAVE_MINIMO_ORO, CLAVE_PORCENTAJE_SALIDA, CLAVE_CERCA_DE_ORO,
             CLAVE_TOPE_EXCEPCIONES, CLAVE_IMPAGADOS_SALIDA, CLAVE_MESES_IMPAGADOS, CLAVE_DIAS_SUSPENSION, CLAVE_DIAS_AVISO_IMPAGADO,
-            CLAVE_APROBADORES_CALLE, CLAVE_APROBADORES_TELEFONO, CLAVE_CONDONACION_PORTES, CLAVE_RESERVA_CURSOS
+            CLAVE_APROBADORES_CALLE, CLAVE_APROBADORES_TELEFONO, CLAVE_CONDONACION_PORTES, CLAVE_RESERVA_CURSOS, CLAVE_MATERIALES_DIFUSION,
+            CLAVE_MATERIALES_SITIO, CLAVE_MATERIALES_BIBLIOTECA, CLAVE_MATERIALES_CARPETA, CLAVE_MATERIALES_MESES
         };
 
         public bool Activo { get; set; }
@@ -144,6 +158,13 @@ namespace NestoAPI.Infraestructure.Club
         public bool CondonacionPortes { get; set; }
         /// <summary>11/12/26: interruptor propio de la reserva de cursos sin señal de las Platino (además de Activo y FechaVigor).</summary>
         public bool ReservaCursos { get; set; }
+        /// <summary>22/12/26: interruptor propio de los materiales de difusión de la app (además de Activo y FechaVigor).</summary>
+        public bool MaterialesDifusion { get; set; }
+        public string MaterialesSitio { get; set; } = MATERIALES_SITIO_POR_DEFECTO;
+        /// <summary>Null = la biblioteca de documentos por defecto del sitio.</summary>
+        public string MaterialesBiblioteca { get; set; }
+        public string MaterialesCarpeta { get; set; } = MATERIALES_CARPETA_POR_DEFECTO;
+        public int MaterialesMeses { get; set; } = MATERIALES_MESES_POR_DEFECTO;
 
         public decimal Minimo(NivelClub nivel) => nivel == NivelClub.Platino ? MinimoPlatino : nivel == NivelClub.Oro ? MinimoOro : 0m;
 
@@ -173,6 +194,20 @@ namespace NestoAPI.Infraestructure.Club
             p.Activo = v.TryGetValue(CLAVE_ACTIVO, out string activo) && activo == "1";
             p.CondonacionPortes = v.TryGetValue(CLAVE_CONDONACION_PORTES, out string condonacion) && condonacion == "1";
             p.ReservaCursos = v.TryGetValue(CLAVE_RESERVA_CURSOS, out string reserva) && reserva == "1";
+            p.MaterialesDifusion = v.TryGetValue(CLAVE_MATERIALES_DIFUSION, out string materiales) && materiales == "1";
+            if (v.TryGetValue(CLAVE_MATERIALES_SITIO, out string sitio) && !string.IsNullOrWhiteSpace(sitio))
+            {
+                p.MaterialesSitio = sitio;
+            }
+            if (v.TryGetValue(CLAVE_MATERIALES_BIBLIOTECA, out string biblioteca) && !string.IsNullOrWhiteSpace(biblioteca))
+            {
+                p.MaterialesBiblioteca = biblioteca;
+            }
+            if (v.TryGetValue(CLAVE_MATERIALES_CARPETA, out string carpeta) && !string.IsNullOrWhiteSpace(carpeta))
+            {
+                p.MaterialesCarpeta = carpeta.Trim('/', ' ');
+            }
+            p.MaterialesMeses = Entero(v, CLAVE_MATERIALES_MESES, MATERIALES_MESES_POR_DEFECTO, 1, 24);
             if (v.TryGetValue(CLAVE_FECHA_VIGOR, out string fecha) && DateTime.TryParseExact(fecha, new[] { "yyyy-MM-dd", "dd/MM/yyyy" },
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime vigor))
             {

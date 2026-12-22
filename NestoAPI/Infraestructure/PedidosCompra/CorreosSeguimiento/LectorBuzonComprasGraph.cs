@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.Graph;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
@@ -111,8 +112,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
     /// </summary>
     public class LectorBuzonComprasGraph : ILectorBuzonCompras
     {
-        public const string URL_GRAPH = "https://graph.microsoft.com/v1.0";
-        public const string SCOPE = "https://graph.microsoft.com/.default";
+        public const string URL_GRAPH = TokenAplicacionGraph.URL_GRAPH;
+        public const string SCOPE = TokenAplicacionGraph.SCOPE;
         public const string CAMPOS = "id,internetMessageId,receivedDateTime,from,subject,body,hasAttachments";
         public const string CAMPOS_ADJUNTOS = "name,contentType,size,isInline";
         public const int TAMANO_PAGINA = 50;
@@ -123,15 +124,19 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
 
         private readonly ConfiguracionBuzonCompras configuracion;
         private readonly HttpClient http;
-        private readonly Func<DateTime> ahoraUtc;
-        private string token;
-        private DateTime caducaUtc;
+        /// <summary>EL núcleo de autenticación de Graph (compartido con los materiales del club, #918).</summary>
+        private readonly TokenAplicacionGraph tokens;
 
         public LectorBuzonComprasGraph(ConfiguracionBuzonCompras configuracion, HttpClient http = null, Func<DateTime> ahoraUtc = null)
         {
             this.configuracion = configuracion ?? throw new ArgumentNullException(nameof(configuracion));
             this.http = http ?? httpPorDefecto;
-            this.ahoraUtc = ahoraUtc ?? (() => DateTime.UtcNow);
+            tokens = new TokenAplicacionGraph(new CredencialesAppGraph
+            {
+                Tenant = configuracion.Tenant,
+                ClientId = configuracion.ClientId,
+                Secreto = configuracion.Secreto
+            }, this.http, ahoraUtc);
         }
 
         public string Buzon => configuracion.Buzon;
@@ -180,7 +185,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                     {
                         if (respuesta.StatusCode == HttpStatusCode.Unauthorized)
                         {
-                            token = null;
+                            tokens.Invalidar();
                         }
                         return new RespuestaGraph
                         {
@@ -403,7 +408,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                                 }
                                 if (respuesta.StatusCode == HttpStatusCode.Unauthorized)
                                 {
-                                    token = null;
+                                    tokens.Invalidar();
                                 }
                                 return lectura;
                             }
@@ -484,42 +489,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             };
         }
 
-        private async Task<string> Token()
-        {
-            if (token != null && ahoraUtc() < caducaUtc)
-            {
-                return token;
-            }
-            string url = $"https://login.microsoftonline.com/{Uri.EscapeDataString(configuracion.Tenant)}/oauth2/v2.0/token";
-            using (var contenido = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["client_id"] = configuracion.ClientId,
-                ["client_secret"] = configuracion.Secreto,
-                ["scope"] = SCOPE,
-                ["grant_type"] = "client_credentials"
-            }))
-            using (HttpResponseMessage respuesta = await http.PostAsync(url, contenido).ConfigureAwait(false))
-            {
-                string cuerpo = respuesta.Content == null ? null : await respuesta.Content.ReadAsStringAsync().ConfigureAwait(false);
-                if (!respuesta.IsSuccessStatusCode)
-                {
-                    // El cuerpo de error de Entra no lleva el secreto (solo el código AADSTS y la descripción)
-                    throw new InvalidOperationException($"{(int)respuesta.StatusCode} {Recortar(cuerpo, 300)}");
-                }
-                JObject json = JObject.Parse(cuerpo ?? "{}");
-                string nuevo = (string)json["access_token"];
-                if (string.IsNullOrEmpty(nuevo))
-                {
-                    throw new InvalidOperationException("La respuesta no trae access_token.");
-                }
-                int segundos = (int?)json["expires_in"] ?? 3600;
-                token = nuevo;
-                caducaUtc = ahoraUtc().AddSeconds(Math.Max(60, segundos - 300));
-                return token;
-            }
-        }
+        private Task<string> Token() => tokens.Obtener();
 
-        private static string Recortar(string texto, int maximo) =>
-            string.IsNullOrEmpty(texto) ? string.Empty : texto.Length <= maximo ? texto : texto.Substring(0, maximo);
+        private static string Recortar(string texto, int maximo) => TokenAplicacionGraph.Recortar(texto, maximo);
     }
 }

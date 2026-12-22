@@ -112,7 +112,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
         private static readonly string[] LISTA_ESPERADA =
         {
             "Clientes.GetClientePorEmailNif", "PersonasContactoCliente.GetPersonasDelCentro", "PreferenciasCorreo.GetPreferenciasCorreo",
-            "PreferenciasNotificaciones.GetPreferenciasNotificaciones", "Club.GetMiClub", "Productos.GetProducto", "Videos.GetVideos",
+            "PreferenciasNotificaciones.GetPreferenciasNotificaciones", "Club.GetMiClub", "Club.GetMateriales", "Club.GetDescargarMaterial", "Productos.GetProducto", "Videos.GetVideos",
             "Videos.GetVideoById", "Videos.Buscar", "Videos.GetVideosPorProducto", "OfertasCliente.GetOfertas", "OfertasCliente.GetTodas",
             "Ganavisiones.GetGruposBonificables", "Ganavisiones.GetProductosBonificables", "Eventos.GetEventos", "Eventos.GetInscripcionesCliente",
             "Cupones.GetCuponesCliente", "ChequesRegalo.GetChequeCliente", "PlazosPago.GetCondicionesPago", "Tarjetas.GetCapacidades",

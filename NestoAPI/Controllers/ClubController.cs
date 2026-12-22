@@ -55,6 +55,7 @@ namespace NestoAPI.Controllers
         private readonly Func<ILectorNifsClub> lectorNifs;
         private readonly Func<ServicioMiClub> miClub;
         private readonly Func<ServicioBeneficiosClub> beneficios;
+        private readonly Func<ServicioMaterialesClub> materiales;
 
         public ClubController()
         {
@@ -69,12 +70,15 @@ namespace NestoAPI.Controllers
             avisos = () => AvisosClubJobsService.DeProduccion(db);
             lectorNifs = () => LectorNifsClubSql.DesdeConfiguracion();
             beneficios = () => new ServicioBeneficiosClub(servicio);
+            materiales = () => ServicioMaterialesClub.Produccion(servicio);
         }
 
         internal ClubController(ServicioClub servicio, IServicioVendedoresVisibles visibles, IServicioVendedores vendedores,
             IProgramadorClub programador = null, Func<DateTime> ahoraMadrid = null, Func<ServicioAvisosClub> avisos = null,
-            Func<ILectorNifsClub> lectorNifs = null, Func<ServicioMiClub> miClub = null, Func<ServicioBeneficiosClub> beneficios = null)
+            Func<ILectorNifsClub> lectorNifs = null, Func<ServicioMiClub> miClub = null, Func<ServicioBeneficiosClub> beneficios = null,
+            Func<ServicioMaterialesClub> materiales = null)
         {
+            this.materiales = materiales;
             this.miClub = miClub;
             this.beneficios = beneficios ?? (() => new ServicioBeneficiosClub(servicio));
             this.avisos = avisos;
@@ -342,8 +346,24 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(MiClubDTO))]
         public IHttpActionResult GetMiClub(string cliente = null, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
         {
+            IHttpActionResult error = ClienteDeLaApp(cliente, out string pedido);
+            if (error != null)
+            {
+                return error;
+            }
+            ServicioMiClub mi = miClub?.Invoke() ?? ServicioMiClub.Produccion(servicio);
+            return Ok(mi.Leer(Empresa(empresa), pedido));
+        }
+
+        /// <summary>
+        /// La clienta de las pantallas del club de la app (Mi club, materiales): SIEMPRE la del token (claim «cliente»); un
+        /// <paramref name="cliente"/> distinto del suyo, 403. Sin token de cliente, solo Dirección e Informática y con <paramref name="cliente"/>
+        /// (para probar; sin él, 400); el resto, 403. Devuelve el error o null con <paramref name="pedido"/> relleno.
+        /// </summary>
+        private IHttpActionResult ClienteDeLaApp(string cliente, out string pedido)
+        {
+            pedido = null;
             string delToken = ClienteDelToken;
-            string pedido;
             if (!string.IsNullOrEmpty(delToken))
             {
                 if (!string.IsNullOrWhiteSpace(cliente) && !string.Equals(delToken, cliente.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -351,21 +371,96 @@ namespace NestoAPI.Controllers
                     return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
                 }
                 pedido = delToken;
+                return null;
             }
-            else
+            if (!ReglaPermisosClub.EsGestor(User))
             {
-                if (!ReglaPermisosClub.EsGestor(User))
-                {
-                    return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
-                }
-                if (string.IsNullOrWhiteSpace(cliente))
-                {
-                    return BadRequest("Indique el cliente.");
-                }
-                pedido = cliente.Trim();
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
             }
-            ServicioMiClub mi = miClub?.Invoke() ?? ServicioMiClub.Produccion(servicio);
-            return Ok(mi.Leer(Empresa(empresa), pedido));
+            if (string.IsNullOrWhiteSpace(cliente))
+            {
+                return BadRequest("Indique el cliente.");
+            }
+            pedido = cliente.Trim();
+            return null;
+        }
+
+        private ServicioMaterialesClub Materiales() => materiales?.Invoke() ?? ServicioMaterialesClub.Produccion(servicio);
+
+        // GET api/Club/Materiales   (empleados de Dirección e Informática, para probar: ?cliente=12345)
+        /// <summary>
+        /// NestoAPI#918 (22/12/26): los materiales de difusión para redes de las clientas Oro y Platino, por mes (el en curso y los anteriores,
+        /// nunca los futuros) y familia. La clienta, como en «Mi club». Siempre 200: con el interruptor Club.MaterialesDifusion apagado, sin
+        /// nivel, en pausa o si SharePoint no contesta, Disponible = false con el Estado y el Motivo de usted. Nunca un 500.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/Materiales")]
+        [ResponseType(typeof(MaterialesClubDTO))]
+        public async Task<IHttpActionResult> GetMateriales(string cliente = null, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            IHttpActionResult error = ClienteDeLaApp(cliente, out string pedido);
+            if (error != null)
+            {
+                return error;
+            }
+            return Ok(await Materiales().Leer(Empresa(empresa), pedido).ConfigureAwait(false));
+        }
+
+        // GET api/Club/Materiales/Descargar?ruta=2027-02%20Febrero/Marca/foto.jpg
+        /// <summary>
+        /// NestoAPI#918 (22/12/26): un material, que pasa POR la API (nunca un enlace a SharePoint). La ruta tiene que ser exactamente una de
+        /// las que da GET api/Club/Materiales a esa clienta (400 si la forma no vale, 404 si no está entre las suyas). 403 con el club o el
+        /// interruptor apagados, sin nivel o en pausa; 503 si SharePoint no contesta.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/Materiales/Descargar")]
+        public async Task<IHttpActionResult> GetDescargarMaterial(string ruta = null, string cliente = null, string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            IHttpActionResult error = ClienteDeLaApp(cliente, out string pedido);
+            if (error != null)
+            {
+                return error;
+            }
+            ResultadoDescargaMaterialClub r = await Materiales().Descargar(Empresa(empresa), pedido, ruta).ConfigureAwait(false);
+            if (r.Http != 200 || r.Descarga == null)
+            {
+                return Content((HttpStatusCode)(r.Http == 200 ? 503 : r.Http), r.Mensaje ?? ServicioMaterialesClub.MENSAJE_DESCARGA_FALLA);
+            }
+            var respuesta = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(r.Descarga.Contenido) };
+            respuesta.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(r.Descarga.Mime ?? "application/octet-stream");
+            if (r.Descarga.Tamano.HasValue)
+            {
+                respuesta.Content.Headers.ContentLength = r.Descarga.Tamano;
+            }
+            respuesta.Content.Headers.ContentDisposition = new System.Net.Http.Headers.ContentDispositionHeaderValue("attachment")
+            {
+                FileName = "\"" + ReglaMaterialesClub.NombreAscii(r.Nombre) + "\"",
+                FileNameStar = r.Nombre
+            };
+            Request?.RegisterForDispose(r.Descarga);
+            return ResponseMessage(respuesta);
+        }
+
+        // GET api/Club/Materiales/Diagnostico?empresa=1&refrescar=false
+        /// <summary>
+        /// NestoAPI#918 (22/12/26), Dirección e Informática: estado del permiso de SharePoint, meses encontrados (también los futuros que se
+        /// están preparando), carpetas que no casan con ninguna familia (para renombrarlas), lo ignorado y lo que casa. Funciona con el
+        /// interruptor apagado. <paramref name="refrescar"/> = true lee SharePoint sin esperar a la caché.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/Materiales/Diagnostico")]
+        [ResponseType(typeof(DiagnosticoMaterialesClubDTO))]
+        public async Task<IHttpActionResult> GetDiagnosticoMateriales(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO, bool refrescar = false)
+        {
+            if (ClienteDelToken != null)
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
+            }
+            if (!ReglaPermisosClub.EsGestor(User))
+            {
+                return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
+            }
+            return Ok(await Materiales().Diagnostico(Empresa(empresa), refrescar).ConfigureAwait(false));
         }
 
         // GET api/Club/Tienda/Miembros?empresa=1
