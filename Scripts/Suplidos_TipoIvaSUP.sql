@@ -87,16 +87,27 @@ ELSE
 BEGIN
     IF EXISTS (SELECT 1 FROM dbo.PlanCuentas WHERE [Nº Cuenta] = @CuentaPuente AND Empresa IN ('1', '3') AND ISNULL(IVA, '') <> 'SUP')
         PRINT '(b) AVISO: la cuenta ' + RTRIM(@CuentaPuente) + ' ya existe con otro IVA. No se cambia: si es la de suplidos, póngale IVA SUP a mano.';
-    INSERT INTO dbo.PlanCuentas (Empresa, [Nº Cuenta], Concepto, IVA, DebeHaber, SóloAuto, Bloqueada, Estado, Usuario, [Fecha Modificación])
-    SELECT m.Empresa, @CuentaPuente, 'Suplidos por cuenta de clientes', 'SUP', m.DebeHaber, m.SóloAuto, m.Bloqueada, m.Estado, @UsuarioB, GETDATE()
-    FROM dbo.PlanCuentas m
-    WHERE m.Empresa IN ('1', '3')
-      AND m.[Nº Cuenta] = (SELECT MIN(d.[Nº Cuenta]) FROM dbo.PlanCuentas d WHERE d.Empresa = m.Empresa AND d.[Nº Cuenta] LIKE '440000__' AND d.Estado >= 0)   -- modelo: la primera 440 viva de esa empresa
-      AND NOT EXISTS (SELECT 1 FROM dbo.PlanCuentas x WHERE x.Empresa = m.Empresa AND x.[Nº Cuenta] = @CuentaPuente);
-    IF @@ROWCOUNT = 0
+    -- De una en una: trgPlanCuentasUpd solo admite UNA fila por INSERT (22/12/26: con las dos empresas a la vez dio el error 512).
+    DECLARE @creadas int = 0, @emp char(3);
+    DECLARE empresas CURSOR LOCAL FAST_FORWARD FOR SELECT e FROM (VALUES ('1'), ('3')) v(e);
+    OPEN empresas;
+    FETCH NEXT FROM empresas INTO @emp;
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        INSERT INTO dbo.PlanCuentas (Empresa, [Nº Cuenta], Concepto, IVA, DebeHaber, SóloAuto, Bloqueada, Estado, Usuario, [Fecha Modificación])
+        SELECT m.Empresa, @CuentaPuente, 'Suplidos por cuenta de clientes', 'SUP', m.DebeHaber, m.SóloAuto, m.Bloqueada, m.Estado, @UsuarioB, GETDATE()
+        FROM dbo.PlanCuentas m
+        WHERE m.Empresa = @emp
+          AND m.[Nº Cuenta] = (SELECT MIN(d.[Nº Cuenta]) FROM dbo.PlanCuentas d WHERE d.Empresa = m.Empresa AND d.[Nº Cuenta] LIKE '440000__' AND d.Estado >= 0)   -- modelo: la primera 440 viva de esa empresa
+          AND NOT EXISTS (SELECT 1 FROM dbo.PlanCuentas x WHERE x.Empresa = m.Empresa AND x.[Nº Cuenta] = @CuentaPuente);
+        SET @creadas = @creadas + @@ROWCOUNT;
+        FETCH NEXT FROM empresas INTO @emp;
+    END
+    CLOSE empresas; DEALLOCATE empresas;
+    IF @creadas = 0
         PRINT '(b) Cuenta puente: ya existía (o no hay ninguna 440000xx viva de modelo). No se toca.';
     ELSE
-        PRINT '(b) Cuenta puente ' + RTRIM(@CuentaPuente) + ': creada con IVA SUP.';
+        PRINT '(b) Cuenta puente ' + RTRIM(@CuentaPuente) + ': creada con IVA SUP en ' + CAST(@creadas AS varchar(5)) + ' empresa(s).';
 END
 GO
 
