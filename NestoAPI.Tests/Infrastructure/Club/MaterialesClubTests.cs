@@ -411,6 +411,33 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Assert.AreEqual(1, familias.Errores.Count);
         }
 
+        // Carlos 22/12/26: descargar cuenta como beneficio disfrutado, una vez por mes y marca
+        [TestMethod]
+        public async Task Descargar_ApuntaElBeneficio_ConLaMismaReferenciaPorMesYMarca_YSoloSiSeDescarga()
+        {
+            Montaje m = Montar();
+            var apuntes = new List<ApunteBeneficioClub>();
+            m.Servicio.ApuntarBeneficio = apuntes.Add;
+
+            (await m.Servicio.Descargar("1", "1000", "2027-02 Febrero/anubis  barcelona/a.JPG")).Descarga.Dispose();
+            (await m.Servicio.Descargar("1", "1000", "2027-02 FEBRERO/Anubis  Barcelona/A.jpg")).Descarga.Dispose();
+            Assert.AreEqual(404, (await m.Servicio.Descargar("1", "1000", "2027-02 Febrero/anubis  barcelona/otra.jpg")).Http);
+
+            Assert.AreEqual(2, apuntes.Count, "solo las descargas hechas");
+            Assert.AreEqual(ClavesBeneficioClub.CONTENIDO_REDES, apuntes[0].Clave);
+            Assert.AreEqual("1000", apuntes[0].Cliente);
+            Assert.AreEqual("1000", apuntes[0].Titular);
+            Assert.AreEqual("Oro", apuntes[0].Nivel);
+            Assert.AreEqual("Materiales 2027-02 anubis  barcelona", apuntes[0].Referencia);
+            Assert.AreEqual(apuntes[0].Referencia, apuntes[1].Referencia, "la referencia hace que el registro no lo duplique");
+            StringAssert.Contains(apuntes[0].Detalle, "Febrero 2027");
+
+            m.Servicio.ApuntarBeneficio = a => throw new InvalidOperationException("registro caído");
+            ResultadoDescargaMaterialClub aunAsi = await m.Servicio.Descargar("1", "1000", "2027-02 Febrero/anubis  barcelona/a.JPG");
+            Assert.AreEqual(200, aunAsi.Http, "si el registro falla, la descarga sale igual");
+            aunAsi.Descarga.Dispose();
+        }
+
         [TestMethod]
         public async Task Descargar_PorLaApi_SoloLoQueLaClientaVe()
         {

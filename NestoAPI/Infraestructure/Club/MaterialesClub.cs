@@ -689,7 +689,58 @@ namespace NestoAPI.Infraestructure.Club
         {
             ILectorMaterialesClub lector = LectorMaterialesClubGraph.DesdeConfiguracion(clave => System.Configuration.ConfigurationManager.AppSettings[clave]);
             return new ServicioMaterialesClub(e => servicioClub.Parametros(e), servicioClub, lector, new LectorFamiliasMaterialesClubEf(),
-                cache: CacheMaterialesClub.Global, motivoSinLector: LectorMaterialesClubGraph.MOTIVO_SIN_CREDENCIALES);
+                cache: CacheMaterialesClub.Global, motivoSinLector: LectorMaterialesClubGraph.MOTIVO_SIN_CREDENCIALES)
+            {
+                ApuntarBeneficio = a => RegistroBeneficiosClub.Apuntar(a)
+            };
+        }
+
+        /// <summary>
+        /// Carlos 22/12/26: descargar los materiales cuenta como beneficio disfrutado (clave ContenidoRedes en «Mi club»). UN apunte por
+        /// clienta, mes y marca (la referencia lo hace idempotente: bajarse las veinte fotos de una marca es un beneficio, no veinte). Sin
+        /// asignar (los tests) no se apunta. El registro nunca lanza y, si lanzara, la descarga sale igual.
+        /// </summary>
+        public Action<ApunteBeneficioClub> ApuntarBeneficio { get; set; }
+
+        internal static ApunteBeneficioClub ApunteDescarga(ClientaMaterialesClub clienta, MesMaterialesClub mes, MarcaMaterialesClub marca, DateTime ahora)
+        {
+            return new ApunteBeneficioClub
+            {
+                Empresa = clienta.Empresa,
+                Cliente = clienta.Cliente,
+                Titular = string.IsNullOrWhiteSpace(clienta.Titular) ? clienta.Cliente : clienta.Titular,
+                Nivel = ReglaNivelClubTienda.Texto(clienta.Nivel),
+                Clave = ClavesBeneficioClub.CONTENIDO_REDES,
+                Fecha = ahora,
+                Detalle = $"Materiales para redes de {ReglaMaterialesClub.NombreMes(mes.Mes)}: {marca.Carpeta?.Trim()}",
+                Origen = OrigenesBeneficioClub.AUTOMATICO,
+                Referencia = $"Materiales {mes.Mes.ToString("yyyy-MM", CultureInfo.InvariantCulture)} {marca.Carpeta?.Trim()}",
+                Usuario = "App"
+            };
+        }
+
+        private void ApuntarDescarga(ClientaMaterialesClub clienta, List<MesMaterialesClub> visibles, FicheroMaterialClub fichero)
+        {
+            if (ApuntarBeneficio == null)
+            {
+                return;
+            }
+            try
+            {
+                foreach (MesMaterialesClub mes in visibles)
+                {
+                    MarcaMaterialesClub marca = mes.Marcas.FirstOrDefault(x => x.Ficheros.Contains(fichero));
+                    if (marca != null)
+                    {
+                        ApuntarBeneficio(ApunteDescarga(clienta, mes, marca, ahoraMadrid()));
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Registrar($"no se ha podido apuntar el beneficio de la descarga del cliente {clienta?.Cliente}", ex);
+            }
         }
 
         private ParametrosClub Parametros(string empresa)
@@ -822,7 +873,8 @@ namespace NestoAPI.Infraestructure.Club
                 {
                     return new ResultadoDescargaMaterialClub { Http = sin.Estado == ESTADO_NO_DISPONIBLE ? 503 : 403, Mensaje = sin.Motivo };
                 }
-                FicheroMaterialClub fichero = Visibles(catalogo, clienta)
+                List<MesMaterialesClub> visibles = Visibles(catalogo, clienta);
+                FicheroMaterialClub fichero = visibles
                     .SelectMany(m => m.Marcas).SelectMany(x => x.Ficheros)
                     .FirstOrDefault(f => string.Equals(f.Ruta, ruta, StringComparison.OrdinalIgnoreCase));
                 if (fichero == null || string.IsNullOrEmpty(fichero.Id))
@@ -846,6 +898,7 @@ namespace NestoAPI.Infraestructure.Club
                 descarga.Mime = string.IsNullOrWhiteSpace(descarga.Mime) || descarga.Mime.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase)
                     ? fichero.Mime
                     : descarga.Mime;
+                ApuntarDescarga(clienta, visibles, fichero);
                 return new ResultadoDescargaMaterialClub { Http = 200, Nombre = fichero.Nombre, Descarga = descarga };
             }
             catch (Exception ex)

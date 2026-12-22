@@ -266,7 +266,7 @@ pena darlo.» Código en `Infraestructure/Club/BeneficiosClub.cs`; tests en `Nes
 | `ReservaCursos` | Platino reserva sin adelantar la señal (gratis y sin cupón) | «Inscribir» de eventos (`ReservaCursosClub`, 11/12/26, APAGADA con `Club.ReservaCursos`) | AUTOMÁTICO al inscribir (sin importe, referencia «Inscripcion {Id}»); también a mano | Encender el interruptor; dudas en la sección «Reserva de cursos de las Platino» |
 | `Eventos` | Plaza reservada 72 h Platino / 48 h Oro | En ningún sitio | A mano (sin importe) | El corte 5: guardar que la inscripción entró en el periodo reservado y apuntarlo |
 | `PrestamoAparato` | Préstamo de los 3 aparatos de Alberto | Nota de entrega de texto («PRESTAMO HIDRA 7»), sin cliente-aparato-días | A mano (Importe = cuota de alquiler de referencia de esos días) | El préstamo como dato (aparato, cliente, fechas, cuota) y su enganche |
-| `ContenidoRedes` | Materiales para redes por mes y familia | La app de clientes por la API (22/12/26, APAGADO con `Club.MaterialesDifusion`; ver «Materiales de difusión») | A mano (las descargas no se apuntan) | Crear el permiso de Graph y encender |
+| `ContenidoRedes` | Materiales para redes por mes y familia | La app de clientes por la API (22/12/26, APAGADO con `Club.MaterialesDifusion`; ver «Materiales de difusión») | Cada descarga, una vez por mes y marca (22/12/26) | Crear el permiso de Graph y encender |
 
   Fuera del catálogo (no son beneficios que se «disfruten» uno a uno): «centro de referencia» y la insignia; los protocolos privados se
   descartaron el 09/12. **Hoy ningún beneficio se concede en código de la API**: no hay enganche automático que conectar; todo lo nuevo, a mano.
@@ -556,8 +556,11 @@ servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Inf
     `PermisoNecesario`, `MesesEncontrados` (cada carpeta del primer nivel con Visible/Futuro/Anterior/NoEsMes), `CarpetasSinFamilia` (mes,
     carpeta, ficheros, parecidas), `MarcasCasadas`, `Ficheros`, `Ignorados`. Lee el mes en curso, los de la ventana y los FUTUROS. Funciona con
     el interruptor apagado (para preparar). `refrescar=true` salta la caché.
-- **Beneficio**: una descarga NO se apunta en `dbo.ClubBeneficios`: el catálogo ya tenía `ContenidoRedes` «a mano» y nada en esta
-  documentación prevé apuntar cada descarga (sin importe tampoco sumaría). Si se quiere contar, decisión de Carlos.
+- **Beneficio** (Carlos 22/12/26: «sí, tiene que contar»): cada descarga que sale bien (200) se apunta como `ContenidoRedes` por
+  `RegistroBeneficiosClub.Apuntar` (`ServicioMaterialesClub.ApuntarBeneficio`, `ApunteDescarga`): UNA vez por clienta, mes y marca
+  (Referencia «Materiales {yyyy-MM} {carpeta de la marca}», idempotente: bajarse veinte ficheros de la misma marca y mes es un
+  beneficio), Detalle «Materiales para redes de {mes}: {marca}», Usuario «App», sin importe. Nunca impide la descarga (try/catch;
+  el registro ya no lanza). Una descarga que no llega a 200 no apunta nada.
 - **No verificado**: nada contra Graph real (no hay permiso todavía): ni la resolución del sitio por ruta con Sites.Selected, ni el nombre
   real de la biblioteca, ni la redirección de la descarga; tampoco la consulta de familias contra la BD (`LectorFamiliasMaterialesClubEf`, una
   lectura de `Familias` por empresa). Para probar tras crear el permiso: `GET api/Club/Materiales/Diagnostico?refrescar=true`.
