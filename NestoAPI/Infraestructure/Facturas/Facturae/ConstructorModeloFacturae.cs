@@ -58,11 +58,6 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         public List<FacturaOriginalFacturae> FacturasOriginales { get; set; } = new List<FacturaOriginalFacturae>();
         public DatosOrganismoFacturae Organismo { get; set; }
         public ReferenciasFacturae Referencias { get; set; }
-        /// <summary>
-        /// La cuenta puente de los suplidos (ParametrosUsuario «(defecto)», <see cref="ReglaSuplidoFactura.CLAVE_CUENTA_SUPLIDOS"/>).
-        /// Null o vacía = no hay suplidos: el fichero de siempre.
-        /// </summary>
-        public string CuentaSuplidos { get; set; }
     }
 
     /// <summary>NestoAPI#903: el modelo listo para escribir, o lo que falta (de usted) y los avisos que no impiden descargarlo.</summary>
@@ -164,12 +159,11 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
             // Líneas
             List<LineaFacturae> lineas = new List<LineaFacturae>();
             List<LinPedidoVta> todas = (datos.Lineas ?? new List<LinPedidoVta>()).OrderBy(l => l.Nº_Orden).ToList();
-            // Suplidos (Carlos 22/12/26): las líneas de la cuenta puente no van en Items ni en la base ni en los impuestos,
-            // sino en el bloque de suplidos. Sin cuenta configurada no hay ninguno y todo sigue como siempre.
-            string cuentaSuplidos = ReglaSuplidoFactura.Normalizar(datos.CuentaSuplidos);
-            List<LinPedidoVta> lineasSuplido = todas.Where(l => ReglaSuplidoFactura.EsSuplido(l, cuentaSuplidos)).ToList();
+            // Suplidos (Carlos 22/12/26): las líneas con tipo de IVA «SUP» no van en Items ni en la base ni en los impuestos,
+            // sino en el bloque de suplidos. Sin ninguna, todo sigue como siempre.
+            List<LinPedidoVta> lineasSuplido = todas.Where(ReglaSuplidoFactura.EsSuplido).ToList();
             List<LinPedidoVta> origen = todas.Except(lineasSuplido).ToList();
-            List<SuplidoFacturae> suplidos = Suplidos(lineasSuplido, cuentaSuplidos, emisor, receptor, resultado);
+            List<SuplidoFacturae> suplidos = Suplidos(lineasSuplido, emisor, receptor, resultado);
             var porLinea = new Dictionary<LineaFacturae, LinPedidoVta>();
             foreach (LinPedidoVta l in origen)
             {
@@ -349,7 +343,7 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         public const string AVISO_SUPLIDOS_VERIFACTU = "En el PDF y en Verifactu la línea del suplido sigue como una línea más, dentro de la base al 0 %: el fichero de FACe la saca de la base, pero lo declarado a Hacienda no cambia hasta que se decida con el asesor.";
 
         /// <summary>Las líneas de suplido con importe → <see cref="SuplidoFacturae"/>; las que llevan IVA, falta.</summary>
-        private static List<SuplidoFacturae> Suplidos(List<LinPedidoVta> lineasSuplido, string cuenta, ParteFacturae emisor, ParteFacturae receptor,
+        private static List<SuplidoFacturae> Suplidos(List<LinPedidoVta> lineasSuplido, ParteFacturae emisor, ParteFacturae receptor,
             ResultadoModeloFacturae resultado)
         {
             var suplidos = new List<SuplidoFacturae>();
@@ -369,7 +363,7 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
                 {
                     Linea = l.Nº_Orden,
                     Descripcion = l.Texto?.Trim(),
-                    Cuenta = cuenta,
+                    Cuenta = l.Producto?.Trim(), // informativo: la cuenta (o el producto) de la línea
                     // Carlos 22/12/26: vendedor = la empresa y comprador = el cliente (los dos opcionales en el esquema)
                     Vendedor = string.IsNullOrEmpty(emisor.Nif) ? null : new ParteFacturae { Nif = emisor.Nif, TipoPersona = emisor.TipoPersona },
                     Comprador = string.IsNullOrEmpty(receptor.Nif) ? null : new ParteFacturae { Nif = receptor.Nif, TipoPersona = receptor.TipoPersona },
@@ -380,8 +374,8 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
             {
                 decimal total = suplidos.Sum(x => RoundingHelper.DosDecimalesRound(x.Importe));
                 resultado.Avisos.Add(suplidos.Count == 1
-                    ? $"La línea {suplidos[0].Linea} ({suplidos[0].Descripcion}) es un suplido de {GeneradorFacturae.Dos(total)} € (cuenta {cuenta}): va en el bloque de suplidos, fuera de la base imponible y sin impuestos."
-                    : $"Las líneas {string.Join(", ", suplidos.Select(x => x.Linea))} son suplidos por {GeneradorFacturae.Dos(total)} € (cuenta {cuenta}): van en el bloque de suplidos, fuera de la base imponible y sin impuestos.");
+                    ? $"La línea {suplidos[0].Linea} ({suplidos[0].Descripcion}) es un suplido de {GeneradorFacturae.Dos(total)} € (tipo de IVA {Constantes.Empresas.IVA_SUPLIDO}): va en el bloque de suplidos, fuera de la base imponible y sin impuestos."
+                    : $"Las líneas {string.Join(", ", suplidos.Select(x => x.Linea))} son suplidos por {GeneradorFacturae.Dos(total)} € (tipo de IVA {Constantes.Empresas.IVA_SUPLIDO}): van en el bloque de suplidos, fuera de la base imponible y sin impuestos.");
                 resultado.Avisos.Add(AVISO_SUPLIDOS_VERIFACTU);
             }
             return suplidos;

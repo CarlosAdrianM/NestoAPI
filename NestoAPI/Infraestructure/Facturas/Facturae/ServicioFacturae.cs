@@ -46,31 +46,15 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         private readonly IServicioFacturas servicio;
         private readonly IRepositorioClientesFacturaElectronica repositorio;
         private readonly Func<string, string, Task<List<VerifactuFacturaRectificada>>> leerRectificadas;
-        private readonly Func<string> leerCuentaSuplidos;
 
         public ServicioFacturae(IGestorFacturas gestor, IServicioFacturas servicio, IRepositorioClientesFacturaElectronica repositorio,
             Func<string, string, Task<List<VerifactuFacturaRectificada>>> leerRectificadas)
-            : this(gestor, servicio, repositorio, leerRectificadas, null)
-        {
-        }
-
-        /// <param name="leerCuentaSuplidos">
-        /// La cuenta puente de los suplidos (<see cref="ReglaSuplidoFactura.CLAVE_CUENTA_SUPLIDOS"/>); null o sin valor = sin suplidos.
-        /// </param>
-        public ServicioFacturae(IGestorFacturas gestor, IServicioFacturas servicio, IRepositorioClientesFacturaElectronica repositorio,
-            Func<string, string, Task<List<VerifactuFacturaRectificada>>> leerRectificadas, Func<string> leerCuentaSuplidos)
         {
             this.gestor = gestor;
             this.servicio = servicio;
             this.repositorio = repositorio;
             this.leerRectificadas = leerRectificadas;
-            this.leerCuentaSuplidos = leerCuentaSuplidos;
         }
-
-        /// <summary>La cuenta de suplidos de ParametrosUsuario (empresa 1, «(defecto)»), o null si no hay fila o está vacía.</summary>
-        public static string LeerCuentaSuplidosParametro()
-            => ReglaSuplidoFactura.Normalizar(new LectorParametrosUsuario().LeerParametroSinDefecto(
-                Constantes.Empresas.EMPRESA_POR_DEFECTO, "(defecto)", ReglaSuplidoFactura.CLAVE_CUENTA_SUPLIDOS));
 
         public async Task<PreparacionFacturae> Preparar(string empresa, string numeroFactura, PeticionFacturae peticion)
         {
@@ -126,24 +110,8 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
                     .ToList();
             }
 
-            // Suplidos (Carlos 22/12/26): sin cuenta configurada, nada cambia. Si no se puede leer, la factura sale como siempre y se avisa.
-            string cuentaSuplidos = null;
-            string avisoSuplidos = null;
-            if (leerCuentaSuplidos != null)
-            {
-                try
-                {
-                    cuentaSuplidos = ReglaSuplidoFactura.Normalizar(leerCuentaSuplidos());
-                }
-                catch (Exception ex)
-                {
-                    avisoSuplidos = $"No se ha podido leer la cuenta de suplidos ({ReglaSuplidoFactura.CLAVE_CUENTA_SUPLIDOS}): si la factura lleva un suplido, va como una línea más. {ex.Message}";
-                }
-            }
-
             var datos = new DatosOrigenFacturae
             {
-                CuentaSuplidos = cuentaSuplidos,
                 Factura = factura,
                 Lineas = cabecera.LinPedidoVtas?.ToList() ?? new List<LinPedidoVta>(),
                 NifEmpresa = servicio.CargarEmpresa(laEmpresa)?.NIF,
@@ -161,10 +129,6 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
                 }
             };
             preparacion.Resultado = ConstructorModeloFacturae.Construir(datos);
-            if (avisoSuplidos != null)
-            {
-                preparacion.Resultado.Avisos.Add(avisoSuplidos);
-            }
             if (!preparacion.TablaCreada)
             {
                 preparacion.Resultado.Avisos.Add("Todavía no existe la tabla de los DIR3 de los clientes (Scripts/Issue903_ClientesFacturaElectronica.sql): los códigos solo pueden venir en la llamada.");

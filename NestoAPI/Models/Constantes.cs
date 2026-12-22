@@ -252,6 +252,12 @@ namespace NestoAPI.Models
             public const string FORMA_VENTA_POR_DEFECTO = "VAR";
             public const string IVA_POR_DEFECTO = "G21";
             public const string IVA_REDUCIDO = "R10";
+            /// <summary>
+            /// Tipo de IVA de LÍNEA de un suplido (Carlos 22/12/26): lo pagado en nombre y por cuenta del cliente (art. 78.Tres.3º LIVA), fuera de
+            /// la base imponible. Se marca línea a línea por su tipo de IVA (normalmente el de la cuenta puente 555 en PlanCuentas.IVA).
+            /// Ver ReglaSuplidoFactura y Scripts/Suplidos_TipoIvaSUP.sql.
+            /// </summary>
+            public const string IVA_SUPLIDO = "SUP";
         }
 
 

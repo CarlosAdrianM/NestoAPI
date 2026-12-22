@@ -1625,42 +1625,55 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
 - Por qué: aparatos vendidos a un organismo público de Canarias (cliente 40736, IVA «EX»). La agencia de aduanas exige el IGIC de importación
   y el organismo solo paga por FACe (más de 1.000 €). Nueva Visión paga el IGIC en nombre y por cuenta del organismo (suplido, art. 78.Tres.3º
   LIVA: fuera de la base imponible y sin IVA) y se lo cobra en una factura electrónica. Hará falta más veces.
-- Qué es un suplido (UNA regla pura, `ReglaSuplidoFactura`, `Infraestructure/Facturas/`): una línea de CUENTA CONTABLE (TipoLinea 2) cuya
-  cuenta (`LinPedidoVta.Producto`) es la cuenta puente configurada en ParametrosUsuario, empresa 1, usuario «(defecto)», clave
-  `Facturacion.CuentaSuplidos` (comparación sin espacios). Sin fila o vacía = no hay suplidos y todo sigue como siempre. `MotivoNoValido`:
-  un suplido con IVA o recargo (cliente que no es «EX» o «sin IVA») es una falta, no se manda. Sin columnas nuevas ni scripts.
-- Cómo se factura hoy esa línea (sin cambiar nada): `GestorPedidosVenta.CrearLineaVta` pone a la línea de cuenta contable el grupo de IVA de
-  la cuenta (`PlanCuenta.IVA`) y el % sale de ParametrosIVA con el IVA de la cabecera («EX» → 0 %); va en la base imponible. Al facturar,
-  `prdCrearFacturaVta` la marca aparte (tipo 2) y apunta su `ROUND(Bruto, 2)` al HABER de esa cuenta (diario _FRAVTA), con su base, según
-  `vstContabilizarFacturaVta` (no está en el repo: sin comprobar), en el apunte de IVA de su tipo (al 0 %), y dentro del total del cliente (430). Así, contra la cuenta puente, el asiento cancela el pago del IGIC
-  (Debe puente / Haber banco) y el cliente debe la factura entera: la contabilidad ya cuadra.
-- Facturae (`ConstructorModeloFacturae` con `DatosOrigenFacturae.CuentaSuplidos`, que `ServicioFacturae` lee con
-  `LeerCuentaSuplidosParametro`; si no se puede leer, el fichero de siempre y un aviso): las líneas suplido NO van en Items, ni en la base, ni
-  en TaxesOutputs; van en `InvoiceTotals/ReimbursableExpenses` (uno por línea: `ReimbursableExpensesSellerParty` = NIF de la empresa,
-  `…BuyerParty` = NIF del cliente, `ReimbursableExpensesAmount` = la base de la línea; IssueDate/InvoiceNumber/InvoiceSeriesCode existen en el
-  modelo pero hoy no se rellenan: la línea no guarda el documento del suplido). InvoiceTotal y TotalOutstandingAmount SIN suplidos;
-  `TotalExecutableAmount` (cabecera y lote) = InvoiceTotal + `TotalReimbursableExpenses`; el lote: TotalInvoicesAmount y
-  TotalOutstandingAmount sin suplidos. El total a ejecutar tiene que ser el de la factura (el PDF lo cuenta dentro) y los vencimientos lo
-  tienen que sumar; si no, falta. Orden del esquema: … InvoiceTotal, ReimbursableExpenses, TotalOutstandingAmount, TotalExecutableAmount,
-  TotalReimbursableExpenses.
+- Qué es un suplido (decisión de Carlos, 22/12/26: LÍNEA A LÍNEA, no por un parámetro con la cuenta):
+  una línea cuyo TIPO DE IVA (`LinPedidoVta.IVA`, char(3), sin espacios ni mayúsculas) es
+  «SUP» (`Constantes.Empresas.IVA_SUPLIDO`). UNA regla pura, `ReglaSuplidoFactura` (`Infraestructure/Facturas/`): `EsSuplido` no mira el
+  tipo de línea ni la cuenta; `MotivoNoValido`: una línea «SUP» con cuota de IVA o recargo es falta (la fila «SUP» del IVA del cliente no está
+  al 0 %). Sin columnas nuevas; el primer commit (`ad59a472`, parámetro `Facturacion.CuentaSuplidos`) quedó sustituido y el parámetro no existe.
+- De dónde sale el «SUP» de la línea: NO se escribe a mano. En Nesto, `CuentaContableBehavior` pone a la línea de cuenta contable el IVA de su
+  cuenta y la rejilla de propiedades de la línea es de solo lectura; en la API, `GestorPedidosVenta.CrearLineaVta` lo vuelve a poner desde
+  `PlanCuentas.IVA` (o `Producto.IVA_Repercutido`) siempre que el pedido lleva IVA, y el POST completa con `CompletarIvaLineasDeCuenta` la que
+  llega sin él. El PUT no cambia el IVA de las líneas que ya existen (solo recalcula importes). Por eso basta con que la cuenta puente tenga
+  IVA «SUP» en el plan de cuentas.
+- Lo que hace falta ANTES (`Scripts/Suplidos_TipoIvaSUP.sql`, SIN LANZAR, idempotente):
+  (a) filas de ParámetrosIVA `[IVA Producto]` = «SUP» al 0 % y RE 0 para cada `[IVA Cliente/Prov]` de las empresas 1 y 3 (cuentas y país de la
+  fila «EX» del mismo IVA de cliente, o 47700000/47200000). Sin ellas, el POST de pedidos (`ValidarIvaLineas`) da 400 «tiene el Tipo de IVA
+  SUP, que no existe para el IVA de este cliente»; el PUT y `CalcularImportesLinea` no fallan (sin fila = 0 %), y `prdCrearFacturaVta` (copia
+  del repo) tampoco: al 0 % sin cuenta de IVA no exige nada, y el total del 430 sale de `vstContabilizarFacturaVta`, que no se toca.
+  (b) la cuenta puente, una 555 NUEVA con IVA «SUP» («Suplidos por cuenta de clientes»; el número lo decide Carlos, por variable): tiene que
+  ser 555 porque `prdInformeCuadreIvaBaseImponible` excluye 555% del lado contable; la 55500000 «Abonos Cargos Clientes» (IVA GN) no se usa.
+  (c) `vstLibroIVA`, el libro de IVA repercutido del que bebe `prdLibroIVAResumido`: hoy suma todas las líneas facturadas (tipolinea <> 0)
+  por PorcentajeIVA y el IVA de la CABECERA sin mirar el de la línea, así que el suplido engordaría la base del 0 % (exentas). Se añade en la
+  rama «R» `AND ISNULL(l.IVA, '') <> 'SUP'` leyendo la definición con OBJECT_DEFINITION y cambiando solo «(tipolinea > 0 OR tipolinea < 0)»
+  si aparece una vez, en la parte de LinPedidoVta, con CREATE … VIEW y sin índices; si no, no toca nada. Por defecto ENSAYO (`@Aplicar = 0`).
+  El libro deja de llevar el suplido en la base y en su «Total» (la factura sí): confirmarlo con el asesor.
+- Cómo se factura la línea (sin cambiar nada): `prdCrearFacturaVta` marca aparte las de tipo 2 y apunta su `ROUND(Bruto, 2)` al HABER de su
+  cuenta (la 555 puente), y el cliente (430) carga el total entero; el pago del IGIC va al Debe de la 555: el asiento cancela el suplido.
+- Facturae (`ConstructorModeloFacturae`): las líneas «SUP» NO van en Items, ni en la base, ni en TaxesOutputs; van en
+  `InvoiceTotals/ReimbursableExpenses` (uno por línea: `ReimbursableExpensesSellerParty` = NIF de la empresa, `…BuyerParty` = NIF del
+  cliente, `ReimbursableExpensesAmount` = la base de la línea; IssueDate/InvoiceNumber/InvoiceSeriesCode existen en el modelo pero hoy no se
+  rellenan). InvoiceTotal y TotalOutstandingAmount SIN suplidos; `TotalExecutableAmount` (cabecera y lote) = InvoiceTotal +
+  `TotalReimbursableExpenses`. El total a ejecutar tiene que ser el de la factura y los vencimientos lo tienen que sumar; si no, falta.
+  Orden del esquema: … InvoiceTotal, ReimbursableExpenses, TotalOutstandingAmount, TotalExecutableAmount, TotalReimbursableExpenses.
 - Factura SOLO de suplidos: el esquema exige al menos una InvoiceLine y un Tax, así que va una línea informativa de 0,00 € al 0 % («Suplidos
-  pagados en nombre y por cuenta del cliente: …», con la referencia de pedido) y un Tax al 0 % con base 0; InvoiceTotal 0,00 y el importe en
-  el bloque de suplidos. Aviso `AVISO_SOLO_SUPLIDOS`: comprobar en B2Brouter que la acepta (FACe no se ha probado con una factura de total 0).
-- `comprobar=true` (aditivo): `Suplidos` [{Linea, Descripcion, Cuenta, Importe}], `TotalSuplidos` y `TotalAEjecutar` (= Total +
-  TotalSuplidos = total de la factura). `Total` sigue siendo InvoiceTotal (sin suplidos); sin suplidos, TotalAEjecutar = Total.
+  pagados en nombre y por cuenta del cliente: …», con la referencia de pedido) y un Tax al 0 % con base 0. Aviso `AVISO_SOLO_SUPLIDOS`:
+  comprobar en B2Brouter que la acepta (FACe no se ha probado con una factura de total 0).
+- `comprobar=true` (aditivo): `Suplidos` [{Linea, Descripcion, Cuenta (informativa: la de la línea), Importe}], `TotalSuplidos` y
+  `TotalAEjecutar` (= Total + TotalSuplidos = total de la factura). `Total` sigue siendo InvoiceTotal; sin suplidos, TotalAEjecutar = Total.
 - Validado contra el XSD oficial de Facturae 3.2.2 (copia de OCA/l10n-spain, idéntica a la de B2Brouter salvo sus extensiones, con
   xmldsig-core-schema.xsd del W3C) el 22/12/26: sin suplidos, productos + suplido, productos al 21 % + suplido y solo suplido, todos válidos
   (y un control negativo con el orden cambiado, inválido). El XSD no está en el repo; la validación se hizo aparte, no es un test.
-- Sin suplidos, el fichero es el de siempre: el generador solo escribe algo nuevo si hay suplidos, con o sin cuenta configurada sale el
-  mismo texto (`FacturaeSuplidosTests.SinSuplidos_…`) y los tests de siempre siguen sin tocar.
+- Sin líneas «SUP», el fichero es el de siempre: el generador solo escribe algo nuevo si hay suplidos, y los tests de siempre siguen sin tocar.
 - NO cambia (decisión de Carlos y su asesor): el PDF (`GestorFacturas.LeerFactura`) pinta la línea como una más y la suma en la base del 0 %;
-  Verifactu (`MapeadorFacturaVerifactu`) la mete en el desglose del 0 % como sujeta y no exenta (S1, tipo 0, sin causa de exención) y en
-  `ImporteTotal`. Para sacarla de la base habría que, con la misma `ReglaSuplidoFactura`: quitarla del desglose y decidir si entra en
-  `ImporteTotal`; en una factura solo de suplidos el desglose se quedaría vacío (la AEAT exige al menos uno); y en el PDF, un bloque
-  «Suplidos» aparte de las bases. Mientras tanto, el aviso `AVISO_SUPLIDOS_VERIFACTU` lo recuerda en cada fichero con suplidos.
-- Cómo se usa: 1) dar de alta la cuenta puente en el plan de cuentas y poner su número en `Facturacion.CuentaSuplidos` («(defecto)», empresa
-  1); 2) contabilizar el pago del IGIC contra esa cuenta (Debe); 3) en el pedido del cliente, una línea de cuenta contable con esa cuenta,
-  cantidad 1 y precio = el IGIC pagado (texto con el DUA); 4) facturar como siempre; 5) `GET api/Facturas/Facturae?…&comprobar=true` para ver
-  los suplidos y el total a ejecutar, y descargar el fichero para B2Brouter.
-- Tests: `FacturaeSuplidosTests` (regla, sin suplidos igual con y sin cuenta, parámetro vacío como hoy, productos + suplido, 21 % + suplido,
-  solo suplido, falta con IVA, vencimientos y total, comprobación, servicio con lector, sin lector y con lector que falla).
+  Verifactu (`MapeadorFacturaVerifactu`) agrupa por porcentaje, así que la mete en el desglose del 0 % como sujeta y no exenta (S1, tipo 0)
+  y en `ImporteTotal`. Con el tipo «SUP» el cambio, cuando se decida, es más limpio: los dos ya agrupan las líneas y basta con apartar las
+  `ReglaSuplidoFactura.EsSuplido` antes de agrupar (en el PDF, un bloque «Suplidos» aparte de las bases; en Verifactu, fuera del desglose y
+  decidir con el asesor si entran en `ImporteTotal`; una factura solo de suplidos se quedaría sin desglose, y la AEAT exige al menos uno).
+  Mientras tanto, `AVISO_SUPLIDOS_VERIFACTU` lo recuerda en cada fichero con suplidos.
+- Prorrata y consultas de IVA: no hay ningún objeto en la BD con la prorrata (se hace a mano); por revisar con Carlos este trimestre. En
+  principio las líneas «SUP» no deberían contar en la prorrata (no son entregas ni servicios de Nueva Visión): confirmarlo con el asesor.
+- Cómo se usa: 1) lanzar el script (a, b con el número de la cuenta y c con `@Aplicar = 1` tras el ensayo); 2) contabilizar el pago del IGIC
+  al Debe de la 555; 3) en el pedido del cliente, una línea de cuenta contable con la 555, cantidad 1 y precio = el IGIC pagado (texto con el
+  DUA); 4) facturar como siempre; 5) `GET api/Facturas/Facturae?…&comprobar=true` y descargar el fichero para B2Brouter.
+- Tests: `FacturaeSuplidosTests` (regla por el tipo de IVA, sin «SUP» el mismo fichero, la misma línea con «EX» como hoy, productos +
+  suplido, 21 % + suplido, solo suplido, falta con IVA, vencimientos y total, comprobación y servicio).

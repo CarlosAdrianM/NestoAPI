@@ -140,7 +140,7 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         public int Linea { get; set; }
         /// <summary>El texto de la línea (solo para la comprobación: el esquema no tiene descripción del suplido).</summary>
         public string Descripcion { get; set; }
-        /// <summary>La cuenta puente de la línea (solo para la comprobación).</summary>
+        /// <summary>La cuenta (o el producto) de la línea, informativo (solo para la comprobación).</summary>
         public string Cuenta { get; set; }
         /// <summary>ReimbursableExpensesSellerParty, o null para no escribirlo.</summary>
         public ParteFacturae Vendedor { get; set; }

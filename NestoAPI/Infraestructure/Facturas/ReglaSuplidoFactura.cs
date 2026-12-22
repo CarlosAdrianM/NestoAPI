@@ -1,39 +1,30 @@
 using NestoAPI.Models;
+using System;
 
 namespace NestoAPI.Infraestructure.Facturas
 {
     /// <summary>
     /// Suplidos en la factura (Carlos 22/12/26; IGIC de importación pagado en nombre y por cuenta de un organismo de Canarias,
-    /// art. 78.Tres.3º LIVA: fuera de la base imponible y sin IVA). Un suplido es una línea de CUENTA CONTABLE (TipoLinea 2)
-    /// contra la cuenta puente de suplidos, configurada en ParametrosUsuario «(defecto)» de la empresa 1 con la clave
-    /// <see cref="CLAVE_CUENTA_SUPLIDOS"/>. Sin fila o vacía = no hay suplidos y todo sigue como siempre. Pura.
+    /// art. 78.Tres.3º LIVA: fuera de la base imponible y sin IVA). Un suplido se marca LÍNEA A LÍNEA por su tipo de IVA:
+    /// <c>LinPedidoVta.IVA</c> = «SUP» (<see cref="Constantes.Empresas.IVA_SUPLIDO"/>), sin espacios ni mayúsculas. No depende del
+    /// tipo de línea ni de la cuenta: en la práctica es una línea de cuenta contable contra una cuenta puente 555 cuyo IVA en el plan
+    /// de cuentas es «SUP», que la línea hereda (Scripts/Suplidos_TipoIvaSUP.sql). Pura.
     /// <para>Hoy solo lo usa el Facturae (<see cref="Facturae.ConstructorModeloFacturae"/>). Verifactu y el PDF siguen tratando
-    /// la línea como una más (dentro de la base, al tipo que le salga): eso lo deciden Carlos y su asesor.</para>
+    /// la línea como una más (dentro de la base, al 0 %): eso lo deciden Carlos y su asesor.</para>
     /// </summary>
     public static class ReglaSuplidoFactura
     {
-        /// <summary>ParametrosUsuario (empresa 1, usuario «(defecto)»): la cuenta contable puente de los suplidos.</summary>
-        public const string CLAVE_CUENTA_SUPLIDOS = "Facturacion.CuentaSuplidos";
+        /// <summary>¿Es un suplido? Su tipo de IVA es «SUP» (comparando sin espacios y sin distinguir mayúsculas).</summary>
+        public static bool EsSuplido(LinPedidoVta linea)
+            => linea != null && EsTipoIvaSuplido(linea.IVA);
 
-        /// <summary>La cuenta configurada sin espacios, o null si no hay ninguna (= no hay suplidos).</summary>
-        public static string Normalizar(string cuentaSuplidos)
-        {
-            string limpia = cuentaSuplidos?.Trim();
-            return string.IsNullOrEmpty(limpia) ? null : limpia;
-        }
-
-        /// <summary>¿Es un suplido? Línea de cuenta contable cuya cuenta (LinPedidoVta.Producto) es la configurada, comparando sin espacios.</summary>
-        public static bool EsSuplido(LinPedidoVta linea, string cuentaSuplidos)
-        {
-            string cuenta = Normalizar(cuentaSuplidos);
-            return cuenta != null && linea != null
-                && linea.TipoLinea == Constantes.TiposLineaVenta.CUENTA_CONTABLE
-                && string.Equals(linea.Producto?.Trim(), cuenta, System.StringComparison.OrdinalIgnoreCase);
-        }
+        /// <summary>¿El tipo de IVA de una línea es el de los suplidos?</summary>
+        public static bool EsTipoIvaSuplido(string tipoIva)
+            => string.Equals(tipoIva?.Trim(), Constantes.Empresas.IVA_SUPLIDO, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Por qué una línea de suplido no puede ir como suplido (null si puede): un suplido no lleva IVA ni recargo. Con un
-        /// cliente «EX» la línea sale al 0 %; con otro IVA saldría con cuota y no sería un suplido.
+        /// Por qué una línea «SUP» no puede ir como suplido (null si puede): un suplido no lleva IVA ni recargo. Si la fila de
+        /// ParametrosIVA de «SUP» para el IVA del cliente no está al 0 %, la línea saldría con cuota y no sería un suplido.
         /// </summary>
         public static string MotivoNoValido(LinPedidoVta linea)
         {
@@ -43,9 +34,9 @@ namespace NestoAPI.Infraestructure.Facturas
             }
             if (linea.PorcentajeIVA != 0 || linea.ImporteIVA != 0 || linea.PorcentajeRE != 0 || linea.ImporteRE != 0)
             {
-                return $"La línea {linea.Nº_Orden} ({linea.Texto?.Trim()}) es un suplido (cuenta {linea.Producto?.Trim()}) pero lleva IVA del {linea.PorcentajeIVA} %"
+                return $"La línea {linea.Nº_Orden} ({linea.Texto?.Trim()}) es un suplido (tipo de IVA {Constantes.Empresas.IVA_SUPLIDO}) pero lleva IVA del {linea.PorcentajeIVA} %"
                     + (linea.PorcentajeRE != 0 ? " y recargo de equivalencia" : string.Empty)
-                    + ". Un suplido va sin IVA: revise el IVA de la línea (o de la cuenta) y rehaga la factura.";
+                    + ". Un suplido va sin IVA: revise el tipo «SUP» en los parámetros de IVA para el IVA de este cliente y rehaga la factura.";
             }
             return null;
         }

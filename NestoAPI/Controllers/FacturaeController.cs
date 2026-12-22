@@ -60,12 +60,13 @@ namespace NestoAPI.Controllers
         public string Iban { get; set; }
     }
 
-    /// <summary>Un suplido de la comprobación (Carlos 22/12/26): la línea de la cuenta puente que va fuera de la base.</summary>
+    /// <summary>Un suplido de la comprobación (Carlos 22/12/26): la línea de tipo de IVA «SUP» que va fuera de la base.</summary>
     public class SuplidoComprobacionFacturaeDTO
     {
         /// <summary>Nº de orden de la línea en la factura.</summary>
         public int Linea { get; set; }
         public string Descripcion { get; set; }
+        /// <summary>Informativo: la cuenta (o el producto) de la línea.</summary>
         public string Cuenta { get; set; }
         public decimal Importe { get; set; }
     }
@@ -110,7 +111,7 @@ namespace NestoAPI.Controllers
         public decimal TotalImpuestos { get; set; }
         /// <summary>InvoiceTotal: base + impuestos. Con suplidos NO los incluye (ver <see cref="TotalAEjecutar"/>).</summary>
         public decimal Total { get; set; }
-        /// <summary>Suplidos (aditivo, 22/12/26): las líneas de la cuenta puente que van en ReimbursableExpenses, fuera de la base.</summary>
+        /// <summary>Suplidos (aditivo, 22/12/26): las líneas de tipo de IVA «SUP» que van en ReimbursableExpenses, fuera de la base.</summary>
         public List<SuplidoComprobacionFacturaeDTO> Suplidos { get; set; } = new List<SuplidoComprobacionFacturaeDTO>();
         /// <summary>TotalReimbursableExpenses (aditivo): la suma de los suplidos; 0 sin suplidos.</summary>
         public decimal TotalSuplidos { get; set; }
@@ -137,8 +138,7 @@ namespace NestoAPI.Controllers
         {
             var servicioFacturas = new ServicioFacturas();
             repositorio = new RepositorioClientesFacturaElectronica();
-            servicio = new ServicioFacturae(new GestorFacturas(servicioFacturas), servicioFacturas, repositorio, servicioFacturas.CargarFacturasRectificadas,
-                ServicioFacturae.LeerCuentaSuplidosParametro);
+            servicio = new ServicioFacturae(new GestorFacturas(servicioFacturas), servicioFacturas, repositorio, servicioFacturas.CargarFacturasRectificadas);
         }
 
         internal FacturaeController(ServicioFacturae servicio, IRepositorioClientesFacturaElectronica repositorio)

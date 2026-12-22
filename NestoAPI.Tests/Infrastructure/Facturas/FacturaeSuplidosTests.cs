@@ -17,26 +17,27 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
 {
     /// <summary>
     /// Suplidos en el Facturae (Carlos 22/12/26: IGIC de importación pagado en nombre de un organismo de Canarias, cliente «EX»).
-    /// La línea de cuenta contable contra la cuenta puente (Facturacion.CuentaSuplidos) va en InvoiceTotals/ReimbursableExpenses,
-    /// fuera de Items, de la base y de los impuestos; sin cuenta configurada, todo como siempre.
+    /// La línea con tipo de IVA «SUP» (normalmente de cuenta contable contra una cuenta puente 555) va en InvoiceTotals/ReimbursableExpenses,
+    /// fuera de Items, de la base y de los impuestos; sin líneas «SUP», todo como siempre.
     /// </summary>
     [TestClass]
     public class FacturaeSuplidosTests
     {
         private const string CUENTA = "55500099";
+        private const string SUP = "SUP";
 
         private static LinPedidoVta Producto(int orden, short cantidad, decimal precio, byte iva = 0)
             => FacturaeTests.Linea(orden, cantidad, precio, 0, iva, producto: "AP0001", texto: "APARATO DE PRESOTERAPIA");
 
-        private static LinPedidoVta Suplido(int orden, decimal importe, string cuenta = CUENTA, byte iva = 0)
-            => FacturaeTests.Linea(orden, 1, importe, 0, iva, producto: cuenta, texto: "IGIC IMPORTACIÓN DUA 26ES0001", tipoLinea: 2, albaran: 732940);
-
-        private static DatosOrigenFacturae Datos(List<LinPedidoVta> lineas, string cuenta, params (DateTime fecha, decimal importe, string forma)[] vencimientos)
+        private static LinPedidoVta Suplido(int orden, decimal importe, string tipoIva = SUP, byte iva = 0)
         {
-            DatosOrigenFacturae datos = FacturaeTests.Datos(lineas, vencimientos);
-            datos.CuentaSuplidos = cuenta;
-            return datos;
+            LinPedidoVta linea = FacturaeTests.Linea(orden, 1, importe, 0, iva, producto: CUENTA, texto: "IGIC IMPORTACIÓN DUA 26ES0001", tipoLinea: 2, albaran: 732940);
+            linea.IVA = tipoIva;
+            return linea;
         }
+
+        private static DatosOrigenFacturae Datos(List<LinPedidoVta> lineas, params (DateTime fecha, decimal importe, string forma)[] vencimientos)
+            => FacturaeTests.Datos(lineas, vencimientos);
 
         private static decimal D(XElement e) => decimal.Parse(e.Value, CultureInfo.InvariantCulture);
         private static string[] Nombres(XElement e) => e.Elements().Select(x => x.Name.LocalName).ToArray();
@@ -50,46 +51,51 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         }
 
         [TestMethod]
-        public void ReglaSuplidoFactura_SoloCuentaContableDeLaCuentaConfigurada()
+        public void ReglaSuplidoFactura_PorElTipoDeIvaDeLaLinea()
         {
-            Assert.IsTrue(ReglaSuplidoFactura.EsSuplido(Suplido(1, 10M, cuenta: CUENTA + "  "), " " + CUENTA + " "), "Se compara sin espacios");
-            Assert.IsFalse(ReglaSuplidoFactura.EsSuplido(Suplido(1, 10M, cuenta: "62400003"), CUENTA), "Otra cuenta");
-            Assert.IsFalse(ReglaSuplidoFactura.EsSuplido(FacturaeTests.Linea(1, 1, 10M, 0, 0, producto: CUENTA), CUENTA), "Un producto con el mismo código no es suplido");
-            Assert.IsFalse(ReglaSuplidoFactura.EsSuplido(Suplido(1, 10M), null), "Sin cuenta configurada no hay suplidos");
-            Assert.IsFalse(ReglaSuplidoFactura.EsSuplido(Suplido(1, 10M), "   "), "Cuenta vacía = sin suplidos");
+            Assert.AreEqual("SUP", Constantes.Empresas.IVA_SUPLIDO);
+            Assert.IsTrue(ReglaSuplidoFactura.EsSuplido(Suplido(1, 10M, tipoIva: "sup")), "Sin distinguir mayúsculas");
+            Assert.IsTrue(ReglaSuplidoFactura.EsSuplido(Suplido(1, 10M, tipoIva: " SUP ")), "Sin espacios (char(3) de la BD)");
+            Assert.IsFalse(ReglaSuplidoFactura.EsSuplido(Suplido(1, 10M, tipoIva: "EX")), "La misma cuenta con otro tipo de IVA no es suplido");
+            Assert.IsFalse(ReglaSuplidoFactura.EsSuplido(Suplido(1, 10M, tipoIva: null)), "Sin tipo de IVA");
+            LinPedidoVta producto = FacturaeTests.Linea(1, 1, 10M, 0, 0);
+            producto.IVA = SUP;
+            Assert.IsTrue(ReglaSuplidoFactura.EsSuplido(producto), "No depende del tipo de línea ni de la cuenta");
+            Assert.IsFalse(ReglaSuplidoFactura.EsSuplido(null));
             Assert.IsNull(ReglaSuplidoFactura.MotivoNoValido(Suplido(1, 10M)));
             StringAssert.Contains(ReglaSuplidoFactura.MotivoNoValido(Suplido(1, 10M, iva: 21)), "Un suplido va sin IVA");
         }
 
         [TestMethod]
-        public void SinSuplidos_ElFicheroEsElMismoConOSinCuentaConfigurada()
+        public void SinSuplidos_ElFicheroNoCambiaPorElTipoDeIvaDeLasDemasLineas()
         {
-            // Una factura de siempre (productos y portes de cuenta contable): la cuenta de suplidos no la toca
+            // Una factura de siempre (productos y portes de cuenta contable): el fichero es el mismo lleven el tipo de IVA que lleven
             var lineas = new List<LinPedidoVta>
             {
                 FacturaeTests.Linea(1, 4, 12.5M, 0.15M, 21),
                 FacturaeTests.Linea(2, 1, 6.95M, 0, 21, producto: "62400003", texto: "PORTES", tipoLinea: 2)
             };
-            string sinCuenta = GeneradorFacturae.Generar(ConstructorModeloFacturae.Construir(Datos(lineas, null)).Modelo);
+            string sinTipo = GeneradorFacturae.Generar(ConstructorModeloFacturae.Construir(Datos(lineas)).Modelo);
 
-            foreach (string cuenta in new[] { "", "   ", CUENTA })
+            foreach (string tipo in new[] { "", "G21", "EX " })
             {
-                ResultadoModeloFacturae resultado = ConstructorModeloFacturae.Construir(Datos(lineas, cuenta));
+                lineas.ForEach(l => l.IVA = tipo);
+                ResultadoModeloFacturae resultado = ConstructorModeloFacturae.Construir(Datos(lineas));
                 Assert.IsTrue(resultado.Listo, string.Join(" | ", resultado.Faltas));
-                Assert.AreEqual(sinCuenta, GeneradorFacturae.Generar(resultado.Modelo), $"Cuenta «{cuenta}»");
+                Assert.AreEqual(sinTipo, GeneradorFacturae.Generar(resultado.Modelo), $"Tipo «{tipo}»");
                 Assert.IsFalse(resultado.Avisos.Any(a => a.Contains("suplido")), "Sin suplidos no se avisa de nada");
             }
-            XElement totales = Invoice(XDocument.Parse(sinCuenta)).Element("InvoiceTotals");
+            XElement totales = Invoice(XDocument.Parse(sinTipo)).Element("InvoiceTotals");
             Assert.IsNull(totales.Element("ReimbursableExpenses"));
             Assert.IsNull(totales.Element("TotalReimbursableExpenses"));
         }
 
         [TestMethod]
-        public void ParametroVacio_LaLineaDeLaCuentaPuenteVaComoHoy()
+        public void LaMismaLineaSinTipoSup_VaComoHoy()
         {
-            var lineas = new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) };
+            var lineas = new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M, tipoIva: "EX") };
 
-            XDocument doc = Xml(Datos(lineas, null), out ResultadoModeloFacturae resultado);
+            XDocument doc = Xml(Datos(lineas), out ResultadoModeloFacturae resultado);
 
             XElement invoice = Invoice(doc);
             Assert.AreEqual(2, invoice.Element("Items").Elements("InvoiceLine").Count(), "La línea va en Items, como hoy");
@@ -104,7 +110,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         {
             var lineas = new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) };
 
-            XDocument doc = Xml(Datos(lineas, CUENTA), out ResultadoModeloFacturae resultado);
+            XDocument doc = Xml(Datos(lineas), out ResultadoModeloFacturae resultado);
 
             XElement invoice = Invoice(doc);
             List<XElement> items = invoice.Element("Items").Elements("InvoiceLine").ToList();
@@ -141,7 +147,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             Assert.AreEqual(2234.56M, invoice.Element("PaymentDetails").Elements("Installment").Sum(i => D(i.Element("InstallmentAmount"))),
                 "Los vencimientos de la factura suman el total a ejecutar");
 
-            Assert.IsTrue(resultado.Avisos.Any(a => a.StartsWith("La línea 2 (IGIC IMPORTACIÓN DUA 26ES0001) es un suplido de 1234.56 €")), string.Join(" | ", resultado.Avisos));
+            Assert.IsTrue(resultado.Avisos.Any(a => a.StartsWith("La línea 2 (IGIC IMPORTACIÓN DUA 26ES0001) es un suplido de 1234.56 € (tipo de IVA SUP)")), string.Join(" | ", resultado.Avisos));
             CollectionAssert.Contains(resultado.Avisos, ConstructorModeloFacturae.AVISO_SUPLIDOS_VERIFACTU);
             CollectionAssert.DoesNotContain(resultado.Avisos, ConstructorModeloFacturae.AVISO_SOLO_SUPLIDOS);
         }
@@ -151,7 +157,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         {
             var lineas = new List<LinPedidoVta> { Producto(1, 3, 33.33M, iva: 21), Suplido(2, 50M) };
 
-            XDocument doc = Xml(Datos(lineas, CUENTA), out _);
+            XDocument doc = Xml(Datos(lineas), out _);
 
             XElement invoice = Invoice(doc);
             List<XElement> impuestos = invoice.Element("TaxesOutputs").Elements("Tax").ToList();
@@ -169,7 +175,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         {
             var lineas = new List<LinPedidoVta> { Suplido(1, 1234.56M) };
 
-            XDocument doc = Xml(Datos(lineas, CUENTA), out ResultadoModeloFacturae resultado);
+            XDocument doc = Xml(Datos(lineas), out ResultadoModeloFacturae resultado);
 
             XElement invoice = Invoice(doc);
             CollectionAssert.AreEqual(new[] { "InvoiceHeader", "InvoiceIssueData", "TaxesOutputs", "InvoiceTotals", "Items", "PaymentDetails" }, Nombres(invoice),
@@ -201,7 +207,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         [TestMethod]
         public void SoloSuplido_SinPedidoDelOrganismo_LaLineaInformativaLlevaNuestroPedido()
         {
-            DatosOrigenFacturae datos = Datos(new List<LinPedidoVta> { Suplido(1, 80M) }, CUENTA);
+            DatosOrigenFacturae datos = Datos(new List<LinPedidoVta> { Suplido(1, 80M) });
             datos.Referencias = new ReferenciasFacturae();
 
             ResultadoModeloFacturae resultado = ConstructorModeloFacturae.Construir(datos);
@@ -216,10 +222,10 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         {
             var lineas = new List<LinPedidoVta> { Producto(1, 1, 100M, iva: 21), Suplido(2, 50M, iva: 21) };
 
-            ResultadoModeloFacturae resultado = ConstructorModeloFacturae.Construir(Datos(lineas, CUENTA));
+            ResultadoModeloFacturae resultado = ConstructorModeloFacturae.Construir(Datos(lineas));
 
             Assert.IsFalse(resultado.Listo);
-            Assert.IsTrue(resultado.Faltas.Any(f => f.StartsWith("La línea 2 (IGIC IMPORTACIÓN DUA 26ES0001) es un suplido (cuenta 55500099) pero lleva IVA del 21 %")),
+            Assert.IsTrue(resultado.Faltas.Any(f => f.StartsWith("La línea 2 (IGIC IMPORTACIÓN DUA 26ES0001) es un suplido (tipo de IVA SUP) pero lleva IVA del 21 %")),
                 string.Join(" | ", resultado.Faltas));
         }
 
@@ -227,7 +233,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         public void Vencimientos_DosPlazosQueSumanElTotalConSuplidos_Cuadra()
         {
             var lineas = new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) };
-            DatosOrigenFacturae datos = Datos(lineas, CUENTA, (new DateTime(2026, 12, 24), 1000M, "TRN"), (new DateTime(2027, 1, 24), 1234.56M, "TRN"));
+            DatosOrigenFacturae datos = Datos(lineas, (new DateTime(2026, 12, 24), 1000M, "TRN"), (new DateTime(2027, 1, 24), 1234.56M, "TRN"));
 
             XDocument doc = Xml(datos, out _);
 
@@ -240,7 +246,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         public void Vencimientos_QueSoloSumanLaBase_Falta()
         {
             var lineas = new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) };
-            DatosOrigenFacturae datos = Datos(lineas, CUENTA, (new DateTime(2026, 12, 24), 1000M, "TRN"));
+            DatosOrigenFacturae datos = Datos(lineas, (new DateTime(2026, 12, 24), 1000M, "TRN"));
 
             ResultadoModeloFacturae resultado = ConstructorModeloFacturae.Construir(datos);
 
@@ -251,7 +257,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         public void TotalDeLaFacturaDistinto_Falta()
         {
             var lineas = new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) };
-            DatosOrigenFacturae datos = Datos(lineas, CUENTA);
+            DatosOrigenFacturae datos = Datos(lineas);
             datos.Factura.ImporteTotal = 1000M;
             datos.Factura.Vencimientos[0].Importe = 1000M;
 
@@ -264,7 +270,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         public void Comprobacion_ListaDeSuplidosYTotales()
         {
             var lineas = new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) };
-            var preparacion = new PreparacionFacturae { Cliente = "40736", Resultado = ConstructorModeloFacturae.Construir(Datos(lineas, CUENTA)) };
+            var preparacion = new PreparacionFacturae { Cliente = "40736", Resultado = ConstructorModeloFacturae.Construir(Datos(lineas)) };
 
             ComprobacionFacturaeDTO dto = FacturaeController.Comprobacion("1", "NV2616075", preparacion);
 
@@ -285,7 +291,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         [TestMethod]
         public void Comprobacion_SinSuplidos_ListaVaciaYTotalAEjecutarIgualAlTotal()
         {
-            var preparacion = new PreparacionFacturae { Resultado = ConstructorModeloFacturae.Construir(Datos(new List<LinPedidoVta> { Producto(1, 1, 10M, iva: 21) }, null)) };
+            var preparacion = new PreparacionFacturae { Resultado = ConstructorModeloFacturae.Construir(Datos(new List<LinPedidoVta> { Producto(1, 1, 10M, iva: 21) })) };
 
             ComprobacionFacturaeDTO dto = FacturaeController.Comprobacion("1", "NV2616075", preparacion);
 
@@ -295,7 +301,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             Assert.AreEqual(dto.Total, dto.TotalAEjecutar);
         }
 
-        private static ServicioFacturae Servicio(List<LinPedidoVta> lineas, Func<string> leerCuenta)
+        private static ServicioFacturae Servicio(List<LinPedidoVta> lineas)
         {
             var servicioFacturas = A.Fake<IServicioFacturas>();
             var gestor = A.Fake<IGestorFacturas>();
@@ -308,45 +314,22 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             A.CallTo(() => gestor.LeerFactura("1", "NV2616075")).Returns(datos.Factura);
             A.CallTo(() => servicioFacturas.CargarEmpresa("1")).Returns(new Empresa { NIF = "B99999999" });
             A.CallTo(() => repositorio.Leer(A<string>._, A<string>._, A<string>._)).Returns(new LecturaClienteFacturaElectronica { HayTabla = true });
-            return new ServicioFacturae(gestor, servicioFacturas, repositorio, (e, n) => Task.FromResult(new List<VerifactuFacturaRectificada>()), leerCuenta);
+            return new ServicioFacturae(gestor, servicioFacturas, repositorio, (e, n) => Task.FromResult(new List<VerifactuFacturaRectificada>()));
         }
 
         private static readonly PeticionFacturae PETICION = new PeticionFacturae { OficinaContable = "L01280796", OrganoGestor = "L01280796", UnidadTramitadora = "LA0007357" };
 
         [TestMethod]
-        public async Task Servicio_ConLaCuentaDelParametro_ElSuplidoVaAparte()
+        public async Task Servicio_LineaSupDeLaFactura_VaAparteSinLeerNadaMas()
         {
-            ServicioFacturae servicio = Servicio(new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) }, () => " " + CUENTA + " ");
+            ServicioFacturae servicio = Servicio(new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M, tipoIva: "SUP") });
 
             PreparacionFacturae preparacion = await servicio.Preparar("1", "NV2616075", PETICION);
 
             Assert.IsTrue(preparacion.Resultado.Listo, string.Join(" | ", preparacion.Resultado.Faltas));
             Assert.AreEqual(1, preparacion.Resultado.Modelo.Suplidos.Count);
+            Assert.AreEqual(CUENTA, preparacion.Resultado.Modelo.Suplidos[0].Cuenta, "La cuenta de la línea, informativa");
             Assert.AreEqual(1, preparacion.Resultado.Modelo.Lineas.Count);
-        }
-
-        [TestMethod]
-        public async Task Servicio_SinLector_ComoSiempre()
-        {
-            ServicioFacturae servicio = Servicio(new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) }, null);
-
-            PreparacionFacturae preparacion = await servicio.Preparar("1", "NV2616075", PETICION);
-
-            Assert.IsTrue(preparacion.Resultado.Listo, string.Join(" | ", preparacion.Resultado.Faltas));
-            Assert.AreEqual(0, preparacion.Resultado.Modelo.Suplidos.Count);
-            Assert.AreEqual(2, preparacion.Resultado.Modelo.Lineas.Count);
-        }
-
-        [TestMethod]
-        public async Task Servicio_SiNoSePuedeLeerLaCuenta_ComoSiempreYAvisa()
-        {
-            ServicioFacturae servicio = Servicio(new List<LinPedidoVta> { Producto(1, 2, 500M), Suplido(2, 1234.56M) }, () => throw new InvalidOperationException("sin conexión"));
-
-            PreparacionFacturae preparacion = await servicio.Preparar("1", "NV2616075", PETICION);
-
-            Assert.IsTrue(preparacion.Resultado.Listo, string.Join(" | ", preparacion.Resultado.Faltas));
-            Assert.AreEqual(2, preparacion.Resultado.Modelo.Lineas.Count);
-            Assert.IsTrue(preparacion.Resultado.Avisos.Any(a => a.StartsWith("No se ha podido leer la cuenta de suplidos (Facturacion.CuentaSuplidos)")));
         }
     }
 }
