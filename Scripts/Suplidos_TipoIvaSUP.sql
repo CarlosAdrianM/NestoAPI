@@ -41,6 +41,11 @@ GO
 /* ---------- (a) ParámetrosIVA: «SUP» al 0 % para cada IVA de cliente ---------- */
 BEGIN TRANSACTION;
 DECLARE @UsuarioA varchar(30) = 'Suplidos_TipoIvaSUP';
+-- Antes que nada, el tipo en dbo.TiposIVA: ParámetrosIVA y PlanCuentas tienen clave ajena a (Empresa, Número) (visto en la base el 22/12/26).
+INSERT INTO dbo.TiposIVA (Empresa, [Número], [Descripción], Usuario, [Fecha Modificación])
+SELECT e.Empresa, 'SUP', 'Suplido (0%, fuera de la base)', @UsuarioA, GETDATE()
+FROM (SELECT DISTINCT Empresa FROM dbo.TiposIVA WHERE Empresa IN ('1', '3')) e
+WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposIVA t WHERE t.Empresa = e.Empresa AND t.[Número] = 'SUP');
 INSERT INTO dbo.ParámetrosIVA (Empresa, [IVA Producto], [IVA Cliente/Prov], [% IVA], [% RE], CtaRepercutido, CtaSoportado,
                                CtaRecargoRepercutido, CtaRecargoSoportado, Usuario, [Fecha Modificación], Pais)
 SELECT c.Empresa, 'SUP', c.Cliente, 0, 0,
@@ -98,8 +103,9 @@ GO
 /* ---------- (c) vstLibroIVA: los suplidos fuera del libro de IVA repercutido ---------- */
 DECLARE @Aplicar bit = 0;   -- 0 = ENSAYO (enseña el cambio); 1 = lo aplica.
 DECLARE @def nvarchar(max) = OBJECT_DEFINITION(OBJECT_ID('dbo.vstLibroIVA'));
-DECLARE @ancla nvarchar(100) = N'(tipolinea > 0 OR tipolinea < 0)';
-DECLARE @nueva nvarchar(400) = @ancla + N' AND ISNULL(l.IVA, '''') <> ''SUP'' /* Suplidos-SUP (22/12/26): los suplidos no son base del libro de IVA */';
+-- El ancla es el final del filtro de la rama «R» tal como está en la base (visto el 22/12/26): solo esa rama lleva la lista de facturas.
+DECLARE @ancla nvarchar(100) = N'tipolinea < 0) AND [nº factura] NOT IN';
+DECLARE @nueva nvarchar(400) = N'tipolinea < 0) AND ISNULL(l.IVA, '''') <> ''SUP'' /* Suplidos-SUP (22/12/26): los suplidos no son base del libro de IVA */ AND [nº factura] NOT IN';
 DECLARE @veces int, @posAncla int, @posCmp int, @posCreate int, @inicio nvarchar(60);
 IF @def IS NULL
     RAISERROR('(c) No existe dbo.vstLibroIVA o no se puede leer su definición. No se ha cambiado nada.', 16, 1);
@@ -113,7 +119,7 @@ BEGIN
     SET @posCreate = PATINDEX(N'%CREATE%', @def);
     SET @inicio = REPLACE(REPLACE(REPLACE(SUBSTRING(@def, @posCreate, 60), NCHAR(13), N' '), NCHAR(10), N' '), NCHAR(9), N' ');
     IF @veces <> 1
-        RAISERROR('(c) El fragmento «(tipolinea > 0 OR tipolinea < 0)» aparece %d veces en vstLibroIVA (tiene que ser 1). No se ha cambiado nada: hay que hacerlo a mano.', 16, 1, @veces);
+        RAISERROR('(c) El fragmento «tipolinea < 0) AND [nº factura] NOT IN» aparece %d veces en vstLibroIVA (tiene que ser 1). No se ha cambiado nada: hay que hacerlo a mano.', 16, 1, @veces);
     ELSE IF CHARINDEX(N'LinPedidoVta', @def) = 0 OR CHARINDEX(N'LinPedidoVta', @def) > @posAncla OR (@posCmp > 0 AND @posCmp < @posAncla)
         RAISERROR('(c) El fragmento no está en la parte de LinPedidoVta (rama «R»). No se ha cambiado nada: hay que hacerlo a mano.', 16, 1);
     ELSE IF @posCreate = 0 OR @inicio NOT LIKE N'CREATE%VIEW%'
