@@ -1677,3 +1677,15 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
   DUA); 4) facturar como siempre; 5) `GET api/Facturas/Facturae?…&comprobar=true` y descargar el fichero para B2Brouter.
 - Tests: `FacturaeSuplidosTests` (regla por el tipo de IVA, sin «SUP» el mismo fichero, la misma línea con «EX» como hoy, productos +
   suplido, 21 % + suplido, solo suplido, falta con IVA, vencimientos y total, comprobación y servicio).
+
+### El cuadre de la cuenta de suplidos (Carlos 22/12/26)
+
+La cuenta puente es la **44000004 «Suplidos por cuenta de clientes»** (una 440 de deudores, la primera libre en todas las empresas; la crea
+el script con IVA «SUP»). Es de saldo cero y no hay que puntearla desde el principio: su saldo tiene que ser SIEMPRE **lo pagado por cuenta
+de clientes y aún sin facturar**, que está en los pedidos: las líneas con IVA «SUP» en estado -1 a 2. Al pagar a la agencia, Debe de la
+cuenta y EN ESE MOMENTO la línea «SUP» en el pedido del cliente con el importe exacto; al facturar, Haber de la cuenta por lo mismo.
+
+Lo vigila la invariante `suplidos-saldo-descuadrado` (área Contabilidad, `CatalogoInvariantes.SQL_SUPLIDOS_SALDO_DESCUADRADO`): por empresa
+con alguna cuenta de IVA «SUP» en el plan, saldo de esas cuentas menos la suma de la base de las líneas «SUP» sin facturar; una fila si no
+es cero, con la diferencia en la referencia (si cambia, vuelve a avisar). La cuenta no va escrita en el código: es la que tenga IVA «SUP».
+Sin cuenta creada no devuelve nada. Medida el 22/12/26 con «EX» de sustituto (69 cuentas): 85 ms.

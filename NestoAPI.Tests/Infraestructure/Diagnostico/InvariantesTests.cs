@@ -118,6 +118,22 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
         }
 
         [TestMethod]
+        public void Catalogo_SuplidosSaldoDescuadrado_SaldoDeLaCuentaSupContraLasLineasSupSinFacturar()
+        {
+            // Carlos 22/12/26: la cuenta de suplidos es de saldo cero; su saldo tiene que ser lo pagado y aún sin facturar.
+            Invariante i = CatalogoInvariantes.Crear().Single(x => x.Clave == "suplidos-saldo-descuadrado");
+            Assert.AreEqual(AreasInvariante.CONTABILIDAD, i.Area);
+            Assert.IsFalse(i.SinCorreo, "tiene que salir en el correo de invariantes");
+            StringAssert.Contains(i.Sql, "p.IVA = 'SUP'", "la cuenta no va escrita: es la que tenga IVA SUP en el plan de cuentas");
+            StringAssert.Contains(i.Sql, "l.IVA = 'SUP'");
+            StringAssert.Contains(i.Sql, "l.Estado BETWEEN -1 AND 2", "pendientes y en albarán: lo facturado ya ha bajado de la cuenta");
+            StringAssert.Contains(i.Sql, "SUM(c.Debe - c.Haber)");
+            StringAssert.Contains(i.Sql, "ROUND(s.Saldo - q.Pendiente, 2) <> 0");
+            StringAssert.Contains(i.Sql, "WHERE EXISTS (SELECT 1 FROM dbo.PlanCuentas p2", "sin cuenta de suplidos en la empresa no hay nada que cuadrar");
+            Assert.IsFalse(i.Sql.Contains("44000004"), "el número de la cuenta no se repite en el código");
+        }
+
+        [TestMethod]
         public void Catalogo_DiariosVigilados_ListaBlancaSinLosQueSeDejanPendientesAProposito()
         {
             CollectionAssert.Contains(CatalogoInvariantes.DIARIOS_PRODUCTO_AL_MOMENTO, "_EntregFac");

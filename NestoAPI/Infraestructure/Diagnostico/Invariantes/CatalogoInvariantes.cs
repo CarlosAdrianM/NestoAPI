@@ -77,6 +77,33 @@ namespace NestoAPI.Infraestructure.Diagnostico.Invariantes
         public static readonly DateTime DESDE_EXTRACTO_TIENDA = new DateTime(2026, 11, 13);
 
         /// <summary>
+        /// Suplidos (Carlos 22/12/26): la cuenta puente de suplidos (la que tiene IVA «SUP» en el plan de cuentas; hoy la 44000004) es de
+        /// saldo cero: sube al pagar por cuenta del cliente y baja al facturárselo. Su saldo tiene que ser SIEMPRE la suma de las líneas
+        /// «SUP» de pedido que aún no se han facturado (la línea se mete al pagar). Una fila por empresa que no cuadra; la referencia lleva la
+        /// diferencia, así que si cambia se vuelve a avisar. Sin ninguna cuenta con IVA SUP no lee nada más. Foto de hoy: @Desde solo está
+        /// por la forma común.
+        /// </summary>
+        public static readonly DateTime DESDE_SUPLIDOS = new DateTime(2026, 12, 22);
+
+        internal static readonly string SQL_SUPLIDOS_SALDO_DESCUADRADO = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(e.[Número]) + '|' + CONVERT(varchar(30), CAST(s.Saldo - q.Pendiente AS money)) AS Referencia,
+       'Empresa ' + RTRIM(e.[Número]) + ': la cuenta de suplidos tiene un saldo de ' + CONVERT(varchar(30), CAST(s.Saldo AS money)) +
+       ' € y las líneas de suplido sin facturar suman ' + CONVERT(varchar(30), CAST(q.Pendiente AS money)) + ' € (diferencia ' +
+       CONVERT(varchar(30), CAST(s.Saldo - q.Pendiente AS money)) + ' €)' AS Detalle
+FROM dbo.Empresas e WITH (NOLOCK)
+CROSS APPLY (SELECT ISNULL(SUM(c.Debe - c.Haber), 0) AS Saldo
+             FROM dbo.PlanCuentas p WITH (NOLOCK)
+             JOIN dbo.Contabilidad c WITH (NOLOCK) ON c.Empresa = p.Empresa AND c.[Nº Cuenta] = p.[Nº Cuenta]
+             WHERE p.Empresa = e.[Número] AND p.IVA = '{Constantes.Empresas.IVA_SUPLIDO}') s
+CROSS APPLY (SELECT ISNULL(SUM(l.[Base Imponible]), 0) AS Pendiente
+             FROM dbo.LinPedidoVta l WITH (NOLOCK)
+             WHERE l.Empresa = e.[Número] AND l.Estado BETWEEN {Constantes.EstadosLineaVenta.PENDIENTE} AND {Constantes.EstadosLineaVenta.ALBARAN}
+               AND l.IVA = '{Constantes.Empresas.IVA_SUPLIDO}') q
+WHERE EXISTS (SELECT 1 FROM dbo.PlanCuentas p2 WITH (NOLOCK) WHERE p2.Empresa = e.[Número] AND p2.IVA = '{Constantes.Empresas.IVA_SUPLIDO}')
+  AND ROUND(s.Saldo - q.Pendiente, 2) <> 0 AND @Ahora >= @Desde
+ORDER BY e.[Número]";
+
+        /// <summary>
         /// Novedad 1659: el extracto del cliente genérico de la tienda online (facturas simplificadas, todo al contado) debe estar SIEMPRE a
         /// cero. Apuntes con pendiente modificados hace más de un día.
         /// </summary>
@@ -490,6 +517,18 @@ ORDER BY c.[Fecha Modificación]",
                         "(novedad 1659). Si son céntimos (±0,01 € entre la factura y el prepago), regularícelos con POST " +
                         "api/ExtractosCliente/RegularizarCentimos (ensayo primero) y mire en ELMAH «[Céntimo del extracto]» por qué no se hizo al " +
                         "facturar. Si es más, falta liquidar un cobro con su factura o hay un prepago mal aplicado: Administración."
+                },
+                new Invariante
+                {
+                    Clave = "suplidos-saldo-descuadrado",
+                    Nombre = "La cuenta de suplidos no cuadra con las líneas de suplido de pedido sin facturar",
+                    Area = AreasInvariante.CONTABILIDAD,
+                    Desde = DESDE_SUPLIDOS,
+                    Sql = SQL_SUPLIDOS_SALDO_DESCUADRADO,
+                    QueHacer = "La cuenta de suplidos (IVA «SUP» en el plan de cuentas) es de saldo cero: lo pagado por cuenta de un cliente tiene que " +
+                        "estar en una línea de suplido de su pedido hasta que se le factura. Si el saldo es mayor, hay un pago sin su línea en el " +
+                        "pedido (o con menos importe); si es menor, una línea de suplido sin su pago contabilizado. Mire solo lo abierto: los " +
+                        "últimos apuntes de la cuenta y las líneas con IVA SUP sin facturar. Administración."
                 },
                 new Invariante
                 {
