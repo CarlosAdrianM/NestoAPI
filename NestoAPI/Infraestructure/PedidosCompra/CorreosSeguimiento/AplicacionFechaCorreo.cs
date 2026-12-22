@@ -217,7 +217,28 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             Func<DateTime, bool> diaAunAbierto = null)
         {
             DateTime? dia = DiaDeLlegada(envio, esFestivo, diaAunAbierto);
-            return !dia.HasValue || dia.Value < hoy.Date ? hoy.Date : dia.Value;
+            DateTime fecha = !dia.HasValue || dia.Value < hoy.Date ? hoy.Date : dia.Value;
+            // El suelo de «hoy» también puede caer en un día cerrado
+            return Origen(envio, diaAunAbierto) == ORIGEN_ENTREGADO ? fecha : DiaQueSeRecibe(fecha, esFestivo);
+        }
+
+        private const int TOPE_DIAS_CERRADOS = 30;
+
+        /// <summary>
+        /// Carlos 22/12/26 (Tevian → 221050: «lo recibirá a partir de mañana» en un correo del 22/12 daba el 24/12, Nochebuena, con el almacén
+        /// cerrado; hasta el 28 no se puede recibir): una llegada PREVISTA nunca cae en un día en que Algete no recibe (sábado, domingo o
+        /// festivo de Algete, los de empresa incluidos): pasa al siguiente laborable. Lo diga quien lo diga (agencia, proveedor o el plazo
+        /// en horas): el camión no puede entregar con el almacén cerrado. Lo ya ENTREGADO no se mueve (es un hecho). Sin
+        /// <paramref name="esFestivo"/>, solo fines de semana. PURA.
+        /// </summary>
+        public static DateTime DiaQueSeRecibe(DateTime dia, Func<DateTime, bool> esFestivo = null)
+        {
+            DateTime d = dia.Date;
+            for (int i = 0; i < TOPE_DIAS_CERRADOS && (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday || (esFestivo != null && esFestivo(d))); i++)
+            {
+                d = d.AddDays(1);
+            }
+            return d;
         }
 
         /// <summary>
@@ -233,7 +254,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
             {
                 return null;
             }
-            return LlegadaDelEnvio(correos, diaAunAbierto) ?? LlegadaSinFecha(correos, esFestivo);
+            DateTime? llegada = LlegadaDelEnvio(correos, diaAunAbierto) ?? LlegadaSinFecha(correos, esFestivo);
+            // Carlos 22/12/26: lo previsto nunca en un día cerrado; lo entregado, el día que fue
+            return !llegada.HasValue || Origen(correos, diaAunAbierto) == ORIGEN_ENTREGADO ? llegada : DiaQueSeRecibe(llegada.Value, esFestivo);
         }
 
         /// <summary>

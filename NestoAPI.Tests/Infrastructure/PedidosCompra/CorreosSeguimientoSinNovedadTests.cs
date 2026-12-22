@@ -94,7 +94,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.AreEqual(DIA_27, ReglaFechaRecepcionPorCorreo.DiaDeLlegada(envio));
 
             // Sin ninguna conocida, 48 h desde el primero
-            Assert.AreEqual(new DateTime(2026, 11, 28), ReglaFechaRecepcionPorCorreo.DiaDeLlegada(new[] { Fila(3, RECIBIDO_41, null), Fila(4, RECIBIDO_46, null) }));
+            // 22/12/26: el plazo da el sábado 28/11 y Algete no recibe en sábado: lunes 30/11
+            Assert.AreEqual(new DateTime(2026, 11, 30), ReglaFechaRecepcionPorCorreo.DiaDeLlegada(new[] { Fila(3, RECIBIDO_41, null), Fila(4, RECIBIDO_46, null) }));
         }
 
         [TestMethod]
@@ -106,7 +107,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
                 Fila(2, RECIBIDO_41.AddDays(2), "DHL", "4313144111"), // el mismo bulto otra vez: no cuenta
                 Fila(3, RECIBIDO_41.AddDays(1), "DHL", "4313144222")  // otro bulto que salió un día después
             };
-            Assert.AreEqual(new DateTime(2026, 11, 28), ReglaFechaRecepcionPorCorreo.DiaDeLlegada(envio));
+            // 22/12/26: sábado 28/11 → lunes 30/11 (Algete no recibe en sábado)
+            Assert.AreEqual(new DateTime(2026, 11, 30), ReglaFechaRecepcionPorCorreo.DiaDeLlegada(envio));
         }
 
         [TestMethod]
@@ -252,5 +254,21 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         }
 
         #endregion
-    }
+
+        // Carlos 22/12/26 (Tevian → 221050): el correo del 22/12 decía «a partir de mañana» y salía el 24/12, Nochebuena, con el almacén
+        // cerrado (festivo de empresa); el 25 es festivo y el 26 y 27, fin de semana: hasta el lunes 28 no se puede recibir.
+        [TestMethod]
+        public void LlegadaPrevistaEnDiaCerrado_PasaAlSiguienteLaborableDeAlgete()
+        {
+            Func<DateTime, bool> festivos = d => d == new DateTime(2026, 12, 24) || d == new DateTime(2026, 12, 25);
+
+            Assert.AreEqual(new DateTime(2026, 12, 28), ReglaFechaRecepcionPorCorreo.DiaQueSeRecibe(new DateTime(2026, 12, 24), festivos));
+            Assert.AreEqual(new DateTime(2026, 12, 23), ReglaFechaRecepcionPorCorreo.DiaQueSeRecibe(new DateTime(2026, 12, 23), festivos), "un laborable no se mueve");
+            Assert.AreEqual(new DateTime(2026, 12, 28), ReglaFechaRecepcionPorCorreo.DiaQueSeRecibe(new DateTime(2026, 12, 26)), "sin festivos, al menos los fines de semana");
+
+            CorreoSeguimientoFila aviso = Fila(1, new DateTime(2026, 12, 22, 10, 17, 0), null);
+            aviso.EntregaEstimadaDia = new DateTime(2026, 12, 24);
+            Assert.AreEqual(new DateTime(2026, 12, 28), ReglaFechaRecepcionPorCorreo.DiaDeLlegada(new[] { aviso }, festivos));
+            Assert.AreEqual(new DateTime(2026, 12, 28), ReglaFechaRecepcionPorCorreo.Calcular(new[] { aviso }, new DateTime(2026, 12, 22), festivos));
+        }    }
 }

@@ -1015,3 +1015,18 @@ guarda por el POST de siempre (`api/PedidosCompra`, `CrearPedido`) cuando tiene 
 - **Sin probar contra la base real**: `SQL_CONDICIONES` (nombres de columna `[NºProveedor]`, `[ImporteMínimo]`, como en el procedimiento) y
   la llamada `EXEC prdCalcularFechaPrimerVtoProveedor @p0…@p5 OUTPUT` (por posición: empresa, proveedor, contacto, fecha, plazos y la
   fecha de salida, como en `prdCrearPedidoCmpAuto`).
+
+## Una llegada prevista nunca cae en un día que Algete no recibe (Carlos 22/12/26; Tevian → 221050)
+
+- Caso: correo de Tevian del 22/12/26 («lo recibirá a partir de mañana») → Nesto puso el 24/12, Nochebuena, festivo de EMPRESA en
+  `Festivos`: el almacén está cerrado y hasta el lunes 28 no se puede recibir. Carlos: «hay que poner esa variante en el cálculo».
+- LA regla: `ReglaFechaRecepcionPorCorreo.DiaQueSeRecibe(dia, esFestivo)` (pura): sábado, domingo o festivo de Algete (los de empresa
+  incluidos) → el siguiente laborable. Se aplica en los DOS puntos por los que pasa todo: `DiaDeLlegada(envio…)` (job de correos,
+  asignación a mano, fechas vencidas #865) y `Calcular(envio…)` (también tras el suelo de «hoy»). Lo diga quien lo diga: la agencia,
+  el proveedor o el plazo en horas.
+- Lo ENTREGADO no se mueve (origen `Entregado`: es un hecho, no una previsión).
+- Sin `esFestivo` (llamadas que no lo pasan), solo fines de semana. Cambia lo de antes: «24 h» recibidas un viernes daban sábado y
+  ahora dan lunes (tests de `CorreosSeguimientoSinNovedadTests` actualizados).
+- NO cambia: la fecha puesta A MANO (`PUT …/FechaRecepcion`) sigue aceptando un día no laborable con su aviso `SiguienteLaborable`
+  (la persona sabe lo que pone), y `ReglaFechaRecepcionPorCorreo.Calcular(fila…)` de una sola fila.
+- Tests: `LlegadaPrevistaEnDiaCerrado_PasaAlSiguienteLaborableDeAlgete`.
