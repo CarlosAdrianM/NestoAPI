@@ -48,14 +48,55 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         }
 
         [TestMethod]
-        public void Decidir_SinNif_SeFacturaConAviso()
+        public void Decidir_FacturaCompletaSinNif_NoSeFactura()
         {
-            // Se factura sin NIF y Administración puede declararla simplificada (NestoAPI#392): el NIF no bloquea.
-            DecisionDatosFiscalesFactura d = ReglaDatosFiscalesParaFacturar.Decidir("17159", Ficha("CENTRO DE ESTÉTICA", "  "));
+            // Carlos 21/12/26, confirmado el 22/12/26: una factura completa no sale sin el NIF del cliente.
+            DecisionDatosFiscalesFactura d = ReglaDatosFiscalesParaFacturar.Decidir("17159     ", Ficha("CENTRO DE ESTÉTICA", "  "));
+
+            Assert.IsFalse(d.SePuedeFacturar);
+            Assert.AreEqual(ReglaDatosFiscalesParaFacturar.CODIGO, d.Codigo);
+            Assert.AreEqual("No se puede facturar al cliente 17159: su ficha principal (contacto 0) no tiene NIF, y una factura completa " +
+                "tiene que llevarlo (Verifactu la rechaza sin él). Escríbalo en la ficha del cliente y vuelva a facturar.", d.Motivo);
+            Assert.AreEqual(ReglaDatosFiscalesParaFacturar.CODIGO, ReglaDatosFiscalesParaFacturar.Decidir("17159", Ficha("CENTRO", null), exigeNif: true).Codigo);
+        }
+
+        [TestMethod]
+        public void Decidir_SinNifCuandoNoSeExige_SeFacturaConAviso()
+        {
+            // Rectificativa, abono puro o empresa espejo: no se sabe con certeza que sea completa; se factura y se avisa, como antes.
+            DecisionDatosFiscalesFactura d = ReglaDatosFiscalesParaFacturar.Decidir("17159", Ficha("CENTRO DE ESTÉTICA", "  "), exigeNif: false);
 
             Assert.IsTrue(d.SePuedeFacturar);
             StringAssert.Contains(d.AvisoSinNif, "no tiene NIF");
             StringAssert.Contains(d.AvisoSinNif, "17159");
+        }
+
+        [TestMethod]
+        public void Decidir_SinNombreCuandoNoSeExigeNif_SigueSinFacturarse()
+        {
+            Assert.AreEqual(ReglaDatosFiscalesParaFacturar.CODIGO, ReglaDatosFiscalesParaFacturar.Decidir("17159", Ficha(null, null), exigeNif: false).Codigo);
+        }
+
+        [TestMethod]
+        public void Decidir_ClienteDeFacturasSimplificadas_SinNifSeFactura()
+        {
+            // Las simplificadas (F2 sin destinatario) siguen saliendo sin NIF, como hoy.
+            foreach (string cliente in Constantes.ClientesEspeciales.ClientesFacturaSimplificada)
+            {
+                DecisionDatosFiscalesFactura d = ReglaDatosFiscalesParaFacturar.Decidir(cliente + "  ", Ficha("FACT. SIMP.", null), exigeNif: true);
+                Assert.IsTrue(d.SePuedeFacturar, cliente);
+                Assert.IsNull(d.AvisoSinNif, cliente);
+            }
+        }
+
+        [TestMethod]
+        public void ExigeNif_SoloLaFacturaCompletaDeLaEmpresaPorDefectoConIva()
+        {
+            Assert.IsTrue(ReglaDatosFiscalesParaFacturar.ExigeNif("1  ", "G21", esRectificativa: false));
+            Assert.IsTrue(ReglaDatosFiscalesParaFacturar.ExigeNif(null, "G21", esRectificativa: false), "sin empresa = la por defecto");
+            Assert.IsFalse(ReglaDatosFiscalesParaFacturar.ExigeNif("1", "G21", esRectificativa: true), "rectificativa o abono puro");
+            Assert.IsFalse(ReglaDatosFiscalesParaFacturar.ExigeNif("3", "G21", esRectificativa: false), "empresa espejo (serie GB)");
+            Assert.IsFalse(ReglaDatosFiscalesParaFacturar.ExigeNif("1", null, esRectificativa: false), "sin IVA va a la espejo");
         }
 
         [TestMethod]
@@ -102,7 +143,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         public void MotivoSaltoFinDeMes_SoloLaFaltaDeNombre()
         {
             Assert.IsNotNull(ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes("17159", Ficha(null, "44148510X")));
-            Assert.IsNull(ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes("17159", Ficha("CENTRO", null)), "sin NIF se factura");
+            StringAssert.Contains(ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes("17159", Ficha("CENTRO", null)), "no tiene NIF");
+            Assert.IsNull(ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes("17159", Ficha("CENTRO", null), exigeNif: false), "en la espejo sin NIF se factura");
             Assert.IsNull(ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes("17159", null), "sin poder leer, decide CrearFactura");
             Assert.IsNull(ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes("17159", new List<FichaFiscalPrincipal>()),
                 "sin ficha principal lo sigue diciendo CrearFactura");
@@ -182,14 +224,45 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         }
 
         [TestMethod]
-        public async Task CrearFactura_FichaSinNif_SeFactura()
+        public async Task CrearFactura_FacturaCompletaSinNif_400SinLlamarAlSP()
         {
             var llamadas = new List<int>();
             ServicioFacturas servicio = Servicio(PedidoCurso(), Ficha("CENTRO DE ESTÉTICA", null), llamadas);
 
+            FacturacionException ex = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 933700, "Aida"));
+
+            Assert.AreEqual(ReglaDatosFiscalesParaFacturar.CODIGO, ex.Context.ErrorCode);
+            Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, ex.StatusCode);
+            StringAssert.Contains(ex.Message, "no tiene NIF");
+            StringAssert.Contains(ex.Message, "17159");
+            Assert.AreEqual(0, llamadas.Count, "no se crea la factura");
+        }
+
+        [TestMethod]
+        public async Task CrearFactura_RectificativaSinNif_SeFacturaComoAntes()
+        {
+            // Puede heredar la marca «declarar como simplificada» de la factura que rectifica (R5 sin destinatario): no se bloquea.
+            var llamadas = new List<int>();
+            CabPedidoVta pedido = PedidoCurso();
+            pedido.Serie = "RC";
+            ServicioFacturas servicio = Servicio(pedido, Ficha("CENTRO DE ESTÉTICA", null), llamadas);
+
             _ = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 933700, "Aida"));
 
-            CollectionAssert.AreEqual(new[] { 933700 }, llamadas, "sin NIF llega al procedimiento");
+            CollectionAssert.AreEqual(new[] { 933700 }, llamadas, "sin NIF una rectificativa llega al procedimiento");
+        }
+
+        [TestMethod]
+        public async Task CrearFactura_ClienteDeFacturasSimplificadasSinNif_SeFactura()
+        {
+            var llamadas = new List<int>();
+            CabPedidoVta pedido = PedidoCurso();
+            pedido.Nº_Cliente = Constantes.ClientesEspeciales.PUBLICO_FINAL;
+            ServicioFacturas servicio = Servicio(pedido, Ficha("PÚBLICO FINAL", null), llamadas);
+
+            _ = await Assert.ThrowsExceptionAsync<FacturacionException>(() => servicio.CrearFactura("1", 933700, "Aida"));
+
+            CollectionAssert.AreEqual(new[] { 933700 }, llamadas);
         }
 
         [TestMethod]

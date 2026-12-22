@@ -542,7 +542,8 @@ namespace NestoAPI.Infraestructure.Facturas
             await ComprobarPOEntera(cabPedido, empresa, pedido, usuario);
 
             // Factura CV2600877 (Carlos 21/12/26): la ficha principal tiene que tener nombre fiscal (y ser una sola) ANTES de crear
-            // nada; sin NIF se factura y se avisa. Ver ReglaDatosFiscalesParaFacturar.
+            // nada; y NIF si la factura es completa (22/12/26); sin NIF una rectificativa o un abono se factura y se avisa. Ver
+            // ReglaDatosFiscalesParaFacturar.
             string avisoSinNif = await ComprobarDatosFiscales(cabPedido, empresa, pedido, usuario);
 
             // Carlos 15/12/26: el resto al contado de un pedido «Por entregas» con plazos partidos, SOLO con la aceptación guardada. Se decide
@@ -1327,9 +1328,10 @@ namespace NestoAPI.Infraestructure.Facturas
 
         /// <summary>
         /// Factura CV2600877 (21/12/26): 400 si la ficha principal no tiene nombre fiscal, o no hay ninguna o hay varias (los dos últimos con
-        /// el código y el mensaje que ya daba <see cref="PersistirDatosFiscalesFactura"/>, ahora antes de crear la factura). Sin NIF devuelve
-        /// el aviso (y lo apunta en ELMAH). Si no se puede leer, sigue: después de crearla, PersistirDatosFiscalesFactura sigue mirando
-        /// lo de las fichas principales.
+        /// el código y el mensaje que ya daba <see cref="PersistirDatosFiscalesFactura"/>, ahora antes de crear la factura). Sin NIF (22/12/26),
+        /// 400 si la factura es completa (<see cref="ReglaDatosFiscalesParaFacturar.ExigeNif"/>); si es una rectificativa o un abono puro, o va
+        /// a la espejo, devuelve el aviso (y lo apunta en ELMAH). Si no se puede leer, sigue: después de crearla,
+        /// PersistirDatosFiscalesFactura sigue mirando lo de las fichas principales.
         /// </summary>
         internal async Task<string> ComprobarDatosFiscales(CabPedidoVta cabPedido, string empresa, int pedido, string usuario)
         {
@@ -1346,7 +1348,11 @@ namespace NestoAPI.Infraestructure.Facturas
                     $"del pedido {pedido}: se comprueba después de facturar. {ex.Message}", ex));
                 return null;
             }
-            DecisionDatosFiscalesFactura decision = ReglaDatosFiscalesParaFacturar.Decidir(cabPedido.Nº_Cliente, fichas);
+            // Antes del cambio de serie del abono puro (#39), que viene después: el abono puro también cuenta como rectificativa.
+            bool esRectificativa = RegistroSeriesVerifactu.EsSerieRectificativa(cabPedido.Serie)
+                || SerieRectificativaParaAbono(cabPedido.Serie, cabPedido.LinPedidoVtas) != null;
+            bool exigeNif = ReglaDatosFiscalesParaFacturar.ExigeNif(empresa, cabPedido.IVA, esRectificativa);
+            DecisionDatosFiscalesFactura decision = ReglaDatosFiscalesParaFacturar.Decidir(cabPedido.Nº_Cliente, fichas, exigeNif);
             if (!decision.SePuedeFacturar)
             {
                 throw new FacturacionException(decision.Motivo, decision.Codigo, empresa: empresa, pedido: pedido, usuario: usuario);

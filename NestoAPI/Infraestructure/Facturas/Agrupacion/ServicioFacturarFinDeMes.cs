@@ -566,9 +566,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             }
 
             // Factura CV2600877 (21/12/26): sin nombre fiscal en la ficha principal CrearFactura no factura; se salta al cliente ANTES de
-            // reunir sus albaranes (si no, se quedarían reunidos y sin factura). Si no se puede leer, decide CrearFactura.
+            // reunir sus albaranes (si no, se quedarían reunidos y sin factura). Si no se puede leer, decide CrearFactura. Desde el
+            // 22/12/26, también sin NIF (la factura del fin de mes es completa; en la espejo o sin IVA no se exige, como en CrearFactura).
             string motivoDatosFiscales = ReglaDatosFiscalesParaFacturar.MotivoSaltoFinDeMes(grupo.Cliente,
-                (LeerFichasPrincipales ?? (c => ReglaDatosFiscalesParaFacturar.LeerSeguro(db, c)))(grupo.Cliente));
+                (LeerFichasPrincipales ?? (c => ReglaDatosFiscalesParaFacturar.LeerSeguro(db, c)))(grupo.Cliente),
+                ReglaDatosFiscalesParaFacturar.ExigeNif(grupo.Empresa, grupo.IVA, esRectificativa: false));
             if (motivoDatosFiscales != null)
             {
                 plan.MotivoSalto = motivoDatosFiscales;

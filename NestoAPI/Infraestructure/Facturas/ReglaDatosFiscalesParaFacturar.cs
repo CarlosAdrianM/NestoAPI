@@ -22,7 +22,10 @@ namespace NestoAPI.Infraestructure.Facturas
         public bool SePuedeFacturar => Codigo == null;
         public string Codigo { get; set; }
         public string Motivo { get; set; }
-        /// <summary>No impide facturar: la ficha principal no tiene NIF (ver <see cref="ReglaDatosFiscalesParaFacturar"/>).</summary>
+        /// <summary>
+        /// No impide facturar: la ficha principal no tiene NIF y la factura no lo exige (rectificativa o abono, o en la empresa espejo;
+        /// ver <see cref="ReglaDatosFiscalesParaFacturar.ExigeNif"/>).
+        /// </summary>
         public string AvisoSinNif { get; set; }
     }
 
@@ -38,11 +41,14 @@ namespace NestoAPI.Infraestructure.Facturas
     /// ficha principal o varias), con los mismos códigos y mensajes: así no queda una factura creada sin datos.
     /// </para>
     /// <para>
-    /// El NIF NO bloquea (decisión del 21/12/26): hoy se factura legítimamente sin NIF y Administración la declara después como
-    /// simplificada (POST api/Verifactu/DeclararSimplificada, NestoAPI#392, «factura completa cuyo NIF no se puede conseguir»).
-    /// Bloquearlo cerraría ese camino. Sin NIF, se factura y se avisa (respuesta y ELMAH). Los clientes de facturas simplificadas
-    /// (<see cref="Constantes.ClientesEspeciales.EsClienteFacturaSimplificada"/>: van a Verifactu sin destinatario) no necesitan ni
-    /// nombre ni NIF.
+    /// Sin NIF (Carlos 21/12/26, confirmado el 22/12/26): una factura COMPLETA no sale sin el NIF del cliente, con el mismo código
+    /// <see cref="CODIGO"/>. Simplificada = el criterio único que ya hay (<see cref="Constantes.ClientesEspeciales.EsClienteFacturaSimplificada"/>,
+    /// el mismo de Verifactu, MapeadorFacturaVerifactu.EsFacturaSimplificada: van como F2 sin destinatario): esas no necesitan ni
+    /// nombre ni NIF. La marca a mano «declarar como simplificada» (NestoAPI#392) se pone DESPUÉS de crear la factura, así que no sirve
+    /// para decidir aquí. Lo que no se sabe con certeza antes de crearla no se bloquea, como antes se factura y se avisa
+    /// (<see cref="ExigeNif"/>): las rectificativas y los abonos puros (pueden heredar esa marca de la factura que rectifican e ir
+    /// como R5 sin destinatario, y la vinculación se hace después) y la empresa espejo (serie GB, que no va a Verifactu; tampoco la
+    /// valida el censo).
     /// </para>
     /// </summary>
     public static class ReglaDatosFiscalesParaFacturar
@@ -52,7 +58,9 @@ namespace NestoAPI.Infraestructure.Facturas
         public const string CODIGO_VARIOS_PRINCIPALES = "FACTURACION_MULTIPLES_CLIENTES_PRINCIPALES";
 
         /// <summary>Puro. <paramref name="cliente"/> tal cual viene del pedido; <paramref name="principales"/>, las fichas con ClientePrincipal.</summary>
-        public static DecisionDatosFiscalesFactura Decidir(string cliente, IEnumerable<FichaFiscalPrincipal> principales)
+        /// <paramref name="exigeNif"/>: si la factura que va a salir es completa y tiene que llevar NIF (<see cref="ExigeNif"/>); sin
+        /// él, el NIF solo se avisa.
+        public static DecisionDatosFiscalesFactura Decidir(string cliente, IEnumerable<FichaFiscalPrincipal> principales, bool exigeNif = true)
         {
             List<FichaFiscalPrincipal> lista = (principales ?? Enumerable.Empty<FichaFiscalPrincipal>()).Where(f => f != null).ToList();
             if (lista.Count == 0)
@@ -95,27 +103,49 @@ namespace NestoAPI.Infraestructure.Facturas
                         "y la factura saldría sin el nombre del cliente (Verifactu la rechaza). Escríbalo en la ficha del cliente y vuelva a facturar."
                 };
             }
+            if (sinNif && exigeNif)
+            {
+                return new DecisionDatosFiscalesFactura
+                {
+                    Codigo = CODIGO,
+                    Motivo = $"No se puede facturar al cliente {numero}: su ficha principal (contacto {contacto}) no tiene NIF, y una factura " +
+                        "completa tiene que llevarlo (Verifactu la rechaza sin él). Escríbalo en la ficha del cliente y vuelva a facturar."
+                };
+            }
             var decision = new DecisionDatosFiscalesFactura();
             if (sinNif)
             {
                 decision.AvisoSinNif = $"La ficha principal del cliente {numero} (contacto {contacto}) no tiene NIF: la factura sale sin él y " +
-                    "Verifactu la rechazará salvo que Administración la declare como simplificada. Póngalo en la ficha del cliente.";
+                    "Verifactu la rechazará salvo que se declare como simplificada (o rectifique una declarada así). Póngalo en la ficha del cliente.";
             }
             return decision;
         }
 
         /// <summary>
+        /// Puro. ¿La factura que va a salir es completa y tiene que llevar NIF? Solo lo inequívoco: en la empresa por defecto (la que
+        /// declara a Verifactu y valida el NIF en el censo; la espejo factura en serie GB), con IVA (sin él va a la espejo) y que no sea una
+        /// rectificativa ni un abono puro que va a pasar a su serie rectificativa (<paramref name="esRectificativa"/>). Los clientes de
+        /// facturas simplificadas ya quedan fuera en <see cref="Decidir"/>.
+        /// </summary>
+        public static bool ExigeNif(string empresa, string iva, bool esRectificativa)
+        {
+            return (string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim()) == Constantes.Empresas.EMPRESA_POR_DEFECTO
+                && !Traspasos.ServicioTraspasoEmpresa.VaAEmpresaEspejo(iva)
+                && !esRectificativa;
+        }
+
+        /// <summary>
         /// El motivo para saltar al cliente en el fin de mes (antes de reunir nada), o null si se le puede facturar o si no se ha podido
         /// leer (entonces decide <see cref="ServicioFacturas.CrearFactura(string, int, string, string, OpcionesPlazoLegalFactura)"/>). Solo
-        /// la falta de nombre: lo de las fichas principales lo sigue diciendo CrearFactura como siempre.
+        /// la falta de nombre o, si <paramref name="exigeNif"/>, de NIF: lo de las fichas principales lo sigue diciendo CrearFactura como siempre.
         /// </summary>
-        public static string MotivoSaltoFinDeMes(string cliente, IEnumerable<FichaFiscalPrincipal> principales)
+        public static string MotivoSaltoFinDeMes(string cliente, IEnumerable<FichaFiscalPrincipal> principales, bool exigeNif = true)
         {
             if (principales == null)
             {
                 return null;
             }
-            DecisionDatosFiscalesFactura decision = Decidir(cliente, principales);
+            DecisionDatosFiscalesFactura decision = Decidir(cliente, principales, exigeNif);
             return decision.Codigo == CODIGO ? decision.Motivo : null;
         }
 

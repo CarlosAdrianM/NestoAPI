@@ -43,11 +43,11 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             ConfigurarDbSet(s => A.CallTo(() => db.CabPedidoVtas).Returns(s), pedidos);
             ConfigurarDbSet(s => A.CallTo(() => db.Clientes).Returns(s), new List<Cliente>
             {
-                new Cliente { Empresa = "1", Nº_Cliente = "2341", Contacto = "0  ", ClientePrincipal = true, IVA = "G21", Nombre = "Centro 2341", Dirección = "Calle Principal 1", CodPostal = "28001", Población = "Madrid", Provincia = "Madrid" },
+                new Cliente { Empresa = "1", Nº_Cliente = "2341", Contacto = "0  ", ClientePrincipal = true, CIF_NIF = "B12345678", IVA = "G21", Nombre = "Centro 2341", Dirección = "Calle Principal 1", CodPostal = "28001", Población = "Madrid", Provincia = "Madrid" },
                 new Cliente { Empresa = "1", Nº_Cliente = "2341", Contacto = "2  ", ClientePrincipal = false, IVA = "G21", Nombre = "Centro 2341 Norte", Dirección = "Calle Norte 2", CodPostal = "28100", Población = "Alcobendas", Provincia = "Madrid" },
                 new Cliente { Empresa = "1", Nº_Cliente = "2341", Contacto = "17 ", ClientePrincipal = false, IVA = "G21", Nombre = "Centro 2341 Sur", Dirección = "Calle Sur 17", CodPostal = "28900", Población = "Getafe", Provincia = "Madrid" },
-                new Cliente { Empresa = "1", Nº_Cliente = "40183", Contacto = "0", ClientePrincipal = true, Nombre = "Centro", IVA = "G21" },
-                new Cliente { Empresa = "1", Nº_Cliente = "50000", Contacto = "0", ClientePrincipal = true, Nombre = "Centro", IVA = "G21", Dirección = "Principal 50000" },
+                new Cliente { Empresa = "1", Nº_Cliente = "40183", Contacto = "0", ClientePrincipal = true, CIF_NIF = "B12345678", Nombre = "Centro", IVA = "G21" },
+                new Cliente { Empresa = "1", Nº_Cliente = "50000", Contacto = "0", ClientePrincipal = true, CIF_NIF = "B12345678", Nombre = "Centro", IVA = "G21", Dirección = "Principal 50000" },
                 new Cliente { Empresa = "1", Nº_Cliente = "50000", Contacto = "3", ClientePrincipal = false, IVA = "G21" }
             });
 

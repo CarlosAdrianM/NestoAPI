@@ -346,7 +346,8 @@ WHERE f.Empresa = '{Constantes.Empresas.EMPRESA_POR_DEFECTO}'
 ORDER BY f.Fecha",
                     QueHacer = "La factura se creó pero no se guardaron los datos fiscales del cliente (ServicioFacturas.PersistirDatosFiscalesFactura): la " +
                         "factura y Verifactu saldrían con los datos de hoy de la ficha, no con los del día de la factura. Desde el 21/12/26 la API no factura " +
-                        "si la ficha principal no tiene nombre (ReglaDatosFiscalesParaFacturar); sin NIF sí factura y avisa (puede declararse simplificada). " +
+                        "si la ficha principal no tiene nombre (ReglaDatosFiscalesParaFacturar), y desde el 22/12/26 tampoco una factura completa sin NIF " +
+                        "(rectificativas, abonos y la espejo sí, con aviso). " +
                         "Si falta el nombre, vino de Nesto viejo u otro programa: rellénelo en la ficha. Avise a Informática."
                 },
                 // Incidencia 1629, capa 2 (11/12/26): el «a medias» de un camino que NO va en una transacción (facturar encadena procedimientos):

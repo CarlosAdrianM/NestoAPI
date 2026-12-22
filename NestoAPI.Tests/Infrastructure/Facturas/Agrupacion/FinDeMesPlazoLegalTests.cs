@@ -50,9 +50,9 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             ConfigurarDbSet(s => A.CallTo(() => db.CabPedidoVtas).Returns(s), pedidos);
             ConfigurarDbSet(s => A.CallTo(() => db.Clientes).Returns(s), new List<Cliente>
             {
-                new Cliente { Empresa = "1", Nº_Cliente = "12345", Contacto = "0  ", ClientePrincipal = true, IVA = "G21", Nombre = "Peluquería Lejana" },
-                new Cliente { Empresa = "1", Nº_Cliente = "22222", Contacto = "0  ", ClientePrincipal = true, IVA = "G21", Nombre = "Centro Cercano" },
-                new Cliente { Empresa = "1", Nº_Cliente = "33333", Contacto = "0  ", ClientePrincipal = true, IVA = "G21", Nombre = "Otro Lejano" }
+                new Cliente { Empresa = "1", Nº_Cliente = "12345", Contacto = "0  ", ClientePrincipal = true, CIF_NIF = "B12345678", IVA = "G21", Nombre = "Peluquería Lejana" },
+                new Cliente { Empresa = "1", Nº_Cliente = "22222", Contacto = "0  ", ClientePrincipal = true, CIF_NIF = "B12345678", IVA = "G21", Nombre = "Centro Cercano" },
+                new Cliente { Empresa = "1", Nº_Cliente = "33333", Contacto = "0  ", ClientePrincipal = true, CIF_NIF = "B12345678", IVA = "G21", Nombre = "Otro Lejano" }
             });
 
             facturados = new List<int>();

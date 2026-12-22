@@ -126,8 +126,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             ConfigurarDbSet(s => A.CallTo(() => db.CabPedidoVtas).Returns(s), pedidos);
             ConfigurarDbSet(s => A.CallTo(() => db.Clientes).Returns(s), new List<Cliente>
             {
-                new Cliente { Empresa = "1", Nº_Cliente = "40183", Contacto = "0", ClientePrincipal = true, IVA = "G21", Nombre = "Centro 40183" },
-                new Cliente { Empresa = "1", Nº_Cliente = "50000", Contacto = "0", ClientePrincipal = true, Nombre = "Centro", IVA = "G21" }
+                new Cliente { Empresa = "1", Nº_Cliente = "40183", Contacto = "0", ClientePrincipal = true, CIF_NIF = "B12345678", IVA = "G21", Nombre = "Centro 40183" },
+                new Cliente { Empresa = "1", Nº_Cliente = "50000", Contacto = "0", ClientePrincipal = true, CIF_NIF = "B12345678", Nombre = "Centro", IVA = "G21" }
             });
             LinPedidoVta lineaRetenida = Linea(1, Constantes.EstadosLineaVenta.ALBARAN, new DateTime(2026, 11, 3));
             lineaRetenida.Nº_Albarán = 7001;
