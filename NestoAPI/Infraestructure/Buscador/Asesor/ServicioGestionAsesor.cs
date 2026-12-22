@@ -578,7 +578,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 List<VotoLeidoAsesor> votos = leida.Votos.TryGetValue(pr.Id, out List<VotoLeidoAsesor> v) ? v : new List<VotoLeidoAsesor>();
                 List<string> autores = x.Aportaciones.Select(a => a.Usuario).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 ControlVotanteAsesor Control(string u) => leida.Control.TryGetValue(ReglaPuntosAsesor.UsuarioLibro(u), out ControlVotanteAsesor c) ? c : null;
-                DecisionVotacionAsesor d = ReglaVotacionCriterio.Decidir(autores.Count, votos, pr.Seguridad, p, u => ReglaFiabilidadVotante.Cuenta(Control(u), p));
+                DecisionVotacionAsesor d = ReglaVotacionCriterio.Decidir(ReglaVotacionCriterio.AutoresQueCuentan(autores, p), votos, pr.Seguridad, p, u => ReglaFiabilidadVotante.Cuenta(Control(u), p));
                 r.Filas.Add(new PropuestaSupervisionAsesorDTO
                 {
                     Propuesta = pr.Id,

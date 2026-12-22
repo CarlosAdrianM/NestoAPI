@@ -43,6 +43,34 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
             Assert.AreEqual("Votos", d.DecididaPor);
         }
 
+        // Carlos 22/12/26: las propuestas 1, 2 y 4 se aceptaron con dos personas (Carlos, autor, y Lidia) porque la cuenta de pruebas
+        // «Asesor» figuraba como autora y sumó el tercer «Sí».
+        [TestMethod]
+        public void Votacion_LaCuentaDePruebas_NoCuentaNiComoAutoraNiComoVotante()
+        {
+            ParametrosVotacionAsesor p = P();
+            p.CuentasDePrueba.Add("Asesor");
+
+            int autores = ReglaVotacionCriterio.AutoresQueCuentan(new[] { @"NUEVAVISION\Asesor", "Carlos", "carlos" }, p);
+            Assert.AreEqual(1, autores);
+            DecisionVotacionAsesor d = ReglaVotacionCriterio.Decidir(autores, new[] { V("Lidia", "Si"), V("Asesor", "Si") }, false, p);
+            Assert.AreEqual(EstadosPropuestaAsesor.EN_VOTACION, d.Estado);
+            Assert.AreEqual(2, d.Si);
+            Assert.AreEqual(1, d.FaltanParaDecidir);
+
+            Assert.AreEqual(2, ReglaVotacionCriterio.AutoresQueCuentan(new[] { "Asesor", "Carlos" }, P()), "Sin cuentas de prueba, como siempre");
+        }
+
+        [TestMethod]
+        public void ParametrosVotacion_LasCuentasDePrueba_SonLasDeFueraDelMarcador()
+        {
+            ParametrosVotacionAsesor p = ReglaParametrosVotacionAsesor.Interpretar(c => c == ReglaMarcadorAsesor.CLAVE_FUERA_DEL_MARCADOR ? "Asesor; pruebas" : null);
+            Assert.IsTrue(ReglaVotacionCriterio.EsCuentaDePrueba(p, @"NUEVAVISION\Asesor"));
+            Assert.IsTrue(ReglaVotacionCriterio.EsCuentaDePrueba(p, "PRUEBAS"));
+            Assert.IsFalse(ReglaVotacionCriterio.EsCuentaDePrueba(p, "Lidia"));
+            Assert.IsFalse(ReglaVotacionCriterio.EsCuentaDePrueba(ReglaParametrosVotacionAsesor.Interpretar(null), "Asesor"));
+        }
+
         [TestMethod]
         public void Votacion_SinVentajaDeDos_SigueEnVotacion_YDiceCuantosFaltan()
         {

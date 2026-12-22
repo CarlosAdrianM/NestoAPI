@@ -123,7 +123,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 votos.RemoveAll(v => ReglaPuntosAsesor.MismaPersona(v.Usuario, usuario));
                 votos.Add(plan.Voto);
                 Dictionary<string, ControlVotanteAsesor> control = e.Control ?? new Dictionary<string, ControlVotanteAsesor>(StringComparer.OrdinalIgnoreCase);
-                DecisionVotacionAsesor d = ReglaVotacionCriterio.Decidir(autores.Count, votos, pr.Seguridad, p,
+                DecisionVotacionAsesor d = ReglaVotacionCriterio.Decidir(ReglaVotacionCriterio.AutoresQueCuentan(autores, p), votos, pr.Seguridad, p,
                     u => ReglaFiabilidadVotante.Cuenta(control.TryGetValue(ReglaPuntosAsesor.UsuarioLibro(u), out ControlVotanteAsesor c) ? c : null, p));
                 nuevoEstado = d.Estado;
                 decididaPor = d.DecididaPor;

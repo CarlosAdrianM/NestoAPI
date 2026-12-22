@@ -331,3 +331,11 @@ Carlos quiere que, de momento, el asesor lo vea solo él y se vaya abriendo usua
 - `GET …/Estado`: `Modo` = «Usuarios» y `UsuariosEnLaLista` (aditivo).
 - Nesto no cambia: le basta `GET …/Puede`.
 - Pruebas: `BuscadorAsesorControllerTests.ModoUsuarios_*` y `LosOtrosModos_NoMiranLaLista`.
+
+## Las cuentas de prueba no cuentan en la votación (Carlos 22/12/26)
+
+Las propuestas 1, 2 y 4 se aceptaron con dos personas (Carlos, autor, y Lidia) porque la cuenta `Asesor` de las pruebas del 18/12 figuraba
+como autora y sumó el tercer «Sí». Desde hoy las cuentas de `Buscador.Asesor.Juego.FueraDelMarcador` («las cuentas de prueba») no cuentan ni
+como autoras ni como votantes: `ParametrosVotacionAsesor.CuentasDePrueba`, `ReglaVotacionCriterio.AutoresQueCuentan` y el filtro en `Decidir`
+(los dos sitios que deciden: `DecisionPropuestaAsesor` y la supervisión de `ServicioGestionAsesor`). Lo ya aceptado no se toca. El orden de
+las candidatas de la carta (`Faltan` con el recuento de SQL) sigue contando a todas: solo ordena.

@@ -200,6 +200,12 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         /// <summary>Los usuarios (sin dominio) cuyo voto decide.</summary>
         public HashSet<string> DirectoraTecnica { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public int VotosParaAceptar { get; set; } = VOTOS_PARA_ACEPTAR_POR_DEFECTO;
+        /// <summary>
+        /// Carlos 22/12/26: las cuentas de prueba (las de «fuera del marcador», <see cref="ReglaMarcadorAsesor.CLAVE_FUERA_DEL_MARCADOR"/>)
+        /// no cuentan en la votación ni como autoras ni como votantes: las propuestas 1, 2 y 4 se aceptaron con dos personas porque la
+        /// cuenta «Asesor» de las pruebas del 18/12 figuraba como autora y sumó el tercer «Sí».
+        /// </summary>
+        public HashSet<string> CuentasDePrueba { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool SeguridadSoloDirectoraTecnica { get; set; } = true;
         public int TrivialCadaPreguntas { get; set; } = TRIVIAL_CADA_PREGUNTAS_POR_DEFECTO;
         public int TrivialMaximoDia { get; set; } = TRIVIAL_MAXIMO_DIA_POR_DEFECTO;
@@ -242,6 +248,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             leer = leer ?? (_ => null);
             return new ParametrosVotacionAsesor
             {
+                CuentasDePrueba = Lista(leer(ReglaMarcadorAsesor.CLAVE_FUERA_DEL_MARCADOR)),
                 DirectoraTecnica = Lista(leer(CLAVE_DIRECTORA_TECNICA)),
                 VotosParaAceptar = Entero(leer(CLAVE_VOTOS_PARA_ACEPTAR), ParametrosVotacionAsesor.VOTOS_PARA_ACEPTAR_POR_DEFECTO, 1, 100),
                 SeguridadSoloDirectoraTecnica = Si(leer(CLAVE_SEGURIDAD_SOLO_DIRECTORA)),
@@ -369,12 +376,21 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
 
         /// <param name="cuenta">Si el voto de ese usuario cuenta (<see cref="ReglaFiabilidadVotante"/>); null = todos. La directora técnica
         /// cuenta siempre.</param>
+        public static bool EsCuentaDePrueba(ParametrosVotacionAsesor p, string usuario) =>
+            p?.CuentasDePrueba != null && p.CuentasDePrueba.Contains(ReglaPuntosAsesor.UsuarioLibro(usuario));
+
+        /// <summary>Los autores que suman un «Sí» cada uno: personas distintas, sin las cuentas de prueba (Carlos 22/12/26).</summary>
+        public static int AutoresQueCuentan(IEnumerable<string> autores, ParametrosVotacionAsesor p) =>
+            (autores ?? Enumerable.Empty<string>()).Where(a => !string.IsNullOrWhiteSpace(a)).Select(ReglaPuntosAsesor.UsuarioLibro)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count(a => !EsCuentaDePrueba(p, a));
+
         public static DecisionVotacionAsesor Decidir(int autores, IEnumerable<VotoLeidoAsesor> votos, bool seguridad, ParametrosVotacionAsesor p,
             Func<string, bool> cuenta = null)
         {
             p = p ?? new ParametrosVotacionAsesor();
             List<VotoLeidoAsesor> lista = (votos ?? Enumerable.Empty<VotoLeidoAsesor>())
-                .Where(v => v != null && VotosAsesor.Normalizar(v.Voto) != null && (cuenta == null || EsDirectora(p, v.Usuario) || cuenta(v.Usuario)))
+                .Where(v => v != null && VotosAsesor.Normalizar(v.Voto) != null && !EsCuentaDePrueba(p, v.Usuario)
+                    && (cuenta == null || EsDirectora(p, v.Usuario) || cuenta(v.Usuario)))
                 .ToList();
             DecisionVotacionAsesor d = new DecisionVotacionAsesor
             {
