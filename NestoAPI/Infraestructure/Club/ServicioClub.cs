@@ -594,6 +594,65 @@ namespace NestoAPI.Infraestructure.Club
         public const string MENSAJE_COMPRAS_SIN_PERMISO = "No tiene permiso para ver las compras de esta clienta del club.";
 
         /// <summary>
+        /// LA forma de reunir las fichas de una clienta (el desglose de compras y los materiales de difusión): las de la clienta en la última
+        /// foto (titular primero) más la pedida; si no está en la foto, su grupo de equivalentes (<see cref="ReglaClientesEquivalentes"/>) con el
+        /// titular de <see cref="ReglaTitularClub"/>. Sin los clientes que nunca son del club. Si los enlaces fallan, solo la ficha pedida.
+        /// </summary>
+        private (string Titular, List<string> Fichas, FotoClientaClub Fila) FichasDe(EstadoClub e, string emp, string ficha)
+        {
+            string titular = Titular(e, ficha);
+            e.PorTitular.TryGetValue(titular, out FotoClientaClub fila);
+            List<string> fichas;
+            if (fila != null)
+            {
+                fichas = new[] { titular }.Concat(fila.Fichas ?? new List<string>()).Concat(new[] { ficha }).ToList();
+            }
+            else
+            {
+                List<string> grupo;
+                try
+                {
+                    grupo = ReglaClientesEquivalentes.Grupo(ficha, leerEnlaces(emp) ?? new Dictionary<string, string>())
+                        .Where(g => !ReglaExclusionClub.Excluida(g)).ToList();
+                }
+                catch (Exception ex)
+                {
+                    Registrar("No se han podido leer las fichas equivalentes de una clienta (solo la ficha pedida)", ex);
+                    grupo = new List<string>();
+                }
+                grupo.Add(ficha);
+                titular = ReglaTitularClub.Elegir(grupo, e.Miembros.Keys.ToList()) ?? ficha;
+                fichas = new[] { titular }.Concat(grupo).ToList();
+            }
+            fichas = fichas.Select(f => f?.Trim()).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return (titular, fichas, fila);
+        }
+
+        /// <summary>
+        /// 22/12/26 (materiales de difusión): la titular y todas las fichas de una clienta, por <see cref="FichasDe"/> (las mismas que suma el
+        /// desglose de compras). Nunca lanza: si algo falla, solo la ficha pedida.
+        /// </summary>
+        public FichasClientaClub FichasDeLaClienta(string empresa, string cliente)
+        {
+            string ficha = cliente?.Trim();
+            try
+            {
+                if (string.IsNullOrEmpty(ficha))
+                {
+                    return new FichasClientaClub();
+                }
+                string emp = Empresa(empresa);
+                (string titular, List<string> fichas, _) = FichasDe(Estado(emp), emp, ficha);
+                return new FichasClientaClub { Titular = titular, Fichas = fichas };
+            }
+            catch (Exception ex)
+            {
+                Registrar("No se han podido reunir las fichas de una clienta (solo la ficha pedida)", ex);
+                return new FichasClientaClub { Titular = ficha, Fichas = new List<string> { ficha } };
+            }
+        }
+
+        /// <summary>
         /// El desglose de compras de una clienta (GET api/Club/Clientes/{empresa}/{cliente}/Compras): lo que cuenta para el club en los 12
         /// meses (el mismo periodo que la foto de esta noche), por mes y por ficha, los aparatos aparte y los impagados que cuentan, con
         /// LAS MISMAS condiciones que la foto (<see cref="RepositorioClubSql.FILTRO_LINEAS_COMPRAS"/>…). Las fichas: las de la clienta en la
@@ -616,31 +675,7 @@ namespace NestoAPI.Infraestructure.Club
             DateTime momento = ahora();
             (DateTime desde, DateTime hasta) = ReglaPeriodoClub.Compras(momento);
             DateTime desdeImpagados = hasta.AddMonths(-e.Parametros.MesesImpagados);
-            string titular = Titular(e, ficha);
-            e.PorTitular.TryGetValue(titular, out FotoClientaClub fila);
-            List<string> fichas;
-            if (fila != null)
-            {
-                fichas = new[] { titular }.Concat(fila.Fichas ?? new List<string>()).Concat(new[] { ficha }).ToList();
-            }
-            else
-            {
-                List<string> grupo;
-                try
-                {
-                    grupo = ReglaClientesEquivalentes.Grupo(ficha, leerEnlaces(emp) ?? new Dictionary<string, string>())
-                        .Where(g => !ReglaExclusionClub.Excluida(g)).ToList();
-                }
-                catch (Exception ex)
-                {
-                    Registrar("No se han podido leer las fichas equivalentes del desglose (solo la ficha pedida)", ex);
-                    grupo = new List<string>();
-                }
-                grupo.Add(ficha);
-                titular = ReglaTitularClub.Elegir(grupo, e.Miembros.Keys.ToList()) ?? ficha;
-                fichas = new[] { titular }.Concat(grupo).ToList();
-            }
-            fichas = fichas.Select(f => f?.Trim()).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            (string titular, List<string> fichas, FotoClientaClub fila) = FichasDe(e, emp, ficha);
             DesgloseComprasClub desglose;
             try
             {

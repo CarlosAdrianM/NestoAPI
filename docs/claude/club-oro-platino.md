@@ -510,9 +510,31 @@ servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Inf
   - **Tipos admitidos**: jpg, jpeg, png, gif, webp, heic, mp4, m4v, mov, webm y pdf (por la extensión; el MIME sale de ahí). Lo demás,
     las subcarpetas dentro de una marca (no se baja más) y los ficheros sueltos en la carpeta del mes se ignoran con su motivo.
   - **Carpeta sin familia**: no se ofrece y sale en el diagnóstico con hasta 3 familias de nombre parecido, para renombrar la carpeta.
-- **Qué familias ve cada clienta: NO está decidido** → hoy TODAS las del mes. Aislado en `ReglaFamiliasVisiblesClub.Ve(marca, clienta)` (pura;
-  la descarga pasa por la misma) para cambiarlo sin tocar nada más (por ejemplo, «solo las familias que ha comprado en 12 meses», que pediría
-  una lectura de sus compras por familia). Pregunta abierta para Carlos.
+- **Qué marcas ve cada clienta (decisión de Alberto, 22/12/26, la traslada Carlos)**: «Creo que deberían tener acceso solo a las familias que
+  compren. Aquellas familias que en los últimos 12 meses hayan comprado más de 200 €». LA regla pura `ReglaFamiliasVisiblesClub.Ve(marca,
+  clienta)` (el listado y la descarga pasan por la misma: la descarga no da nada que el listado no enseñe):
+  - «Todas las marcas»: todas, siempre (también si sus compras no se han podido leer).
+  - Una marca (carpeta casada con una familia): solo si lo comprado de ESA familia, sumando todas sus fichas, es ESTRICTAMENTE MAYOR que el
+    mínimo (200,00 € no; 200,01 € sí).
+  - Parámetros en ParametrosUsuario «(defecto)», con los demás `Club.%` (`ParametrosClub`): `Club.MaterialesMinimoFamilia` (sin fila = 200;
+    0 o negativo = no se exige compra y se ven todas, como al principio, sin leer nada) y `Club.MaterialesMesesCompras` (sin fila = 12; 1-60).
+  - **De dónde salen las compras**: `RepositorioClubSql.SQL_COMPRAS_FAMILIA` (implementa `ILectorComprasFamiliaClub.LeerComprasPorFamilia`),
+    UNA consulta por clienta, NOLOCK, por el índice de cliente, con EL MISMO filtro de líneas que las compras del club
+    (`FILTRO_LINEAS_COMPRAS`: producto, facturadas, empresa 1 y espejo 3, base imponible sin IVA; abonos y rectificativas restan) pero **CON
+    los aparatos** (sin `NO_ES_APARATO`: aquí se mira qué marcas compra, no su nivel; diferencia deliberada). Agrupa por ficha y por la
+    familia DE LA LÍNEA (`LinPedidoVta.Familia`, FK a `Familias` por Empresa + Número, con RTRIM; la espejo conserva el número al clonar la
+    línea, `ClonarParaEmpresa`), y la regla suma las fichas (`SumarPorFamilia`, sin relleno ni mayúsculas). Fichas: las de la clienta por
+    `ServicioClub.FichasDeLaClienta` (EL mismo `FichasDe` del desglose de compras: titular y fichas de la foto o, si no está, su grupo de
+    equivalentes), hasta 50. Ventana `ReglaFamiliasVisiblesClub.Ventana`: los últimos N meses HASTA HOY ([hoy − N meses, mañana): lo
+    facturado hoy cuenta), no el periodo cerrado del nivel (`ReglaPeriodoClub`), porque aquí no se compara con nadie ni hay foto que cuadrar.
+    Solo se leen si en el catálogo visible hay alguna marca que decidir. Caché en memoria por clienta 15 min (2 si falla;
+    `CacheMaterialesClub.Compras`): una descarga no vuelve a consultar. Consulta SIN PROBAR contra la base real.
+  - **Si la lectura falla** (o no hay lector): nunca un 500; solo «Todas las marcas», ELMAH con «[Club Oro y Platino #918] [Materiales de
+    difusión] Compras: …» una vez mientras siga igual, y si no queda nada que enseñar, `NoDisponible` con el mensaje de siempre. Descargar una
+    marca que no ve (o con la lectura fallida) = 404 «Ese material ya no está disponible.», como lo que no existe.
+  - Con materiales del mes pero ninguno de sus marcas: `Ok`, sin meses, `Motivo` «Todavía no hay materiales de las marcas que usted compra.
+    Los verá aquí en cuanto los publiquemos.» (`MENSAJE_SIN_MARCAS_SUYAS`). El contrato con la app no cambia.
+  - El beneficio `ContenidoRedes` de la descarga no cambia.
 - **Llaves**: `Club.Activo` y `Club.FechaVigor` (dentro de `IServicioClub.NivelVigente`, EL punto de consulta) y la suya,
   `Club.MaterialesDifusion` en ParametrosUsuario «(defecto)» (sin fila o distinto de «1» = apagado; se lee con los demás `Club.%`). Ubicación
   por dato, sin fila = lo de arriba: `Club.MaterialesSitio` (URL), `Club.MaterialesBiblioteca` (vacío = la de por defecto; si no, por nombre o
@@ -555,7 +577,11 @@ servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Inf
     interruptor y club, ubicación, `MesEnCurso`, `Aplicacion` (client id y qué claves; nunca el secreto), `Estado`/`Motivo`/`Http`/`LeidoEl`,
     `PermisoNecesario`, `MesesEncontrados` (cada carpeta del primer nivel con Visible/Futuro/Anterior/NoEsMes), `CarpetasSinFamilia` (mes,
     carpeta, ficheros, parecidas), `MarcasCasadas`, `Ficheros`, `Ignorados`. Lee el mes en curso, los de la ventana y los FUTUROS. Funciona con
-    el interruptor apagado (para preparar). `refrescar=true` salta la caché.
+    el interruptor apagado (para preparar). `refrescar=true` salta la caché (también la de las compras). Aditivo (22/12/26): siempre
+    `MinimoFamilia` y `MesesCompras` en vigor; con `&cliente=N`, `Clienta` {`Cliente`, `Titular`, `Fichas`, `Desde`, `Hasta` (hoy), `Minimo`,
+    `ExigeCompras`, `ComprasLeidas`, `Motivo` (si ha fallado), `Compras` [{`Familia`, `Descripcion`, `Compras`, `SuperaMinimo`}] de la que más a
+    la que menos, `Marcas` [{`Mes`, `Carpeta`, `Familia`, `Ficheros`, `Ve`, `Motivo`}] de todo el catálogo leído (también lo futuro)}; sin el
+    parámetro, `Clienta` null. No mira si es socia (vale para preparar).
 - **Beneficio** (Carlos 22/12/26: «sí, tiene que contar»): cada descarga que sale bien (200) se apunta como `ContenidoRedes` por
   `RegistroBeneficiosClub.Apuntar` (`ServicioMaterialesClub.ApuntarBeneficio`, `ApunteDescarga`): UNA vez por clienta, mes y marca
   (Referencia «Materiales {yyyy-MM} {carpeta de la marca}», idempotente: bajarse veinte ficheros de la misma marca y mes es un
@@ -563,7 +589,10 @@ servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Inf
   el registro ya no lanza). Una descarga que no llega a 200 no apunta nada.
 - **No verificado**: nada contra Graph real (no hay permiso todavía): ni la resolución del sitio por ruta con Sites.Selected, ni el nombre
   real de la biblioteca, ni la redirección de la descarga; tampoco la consulta de familias contra la BD (`LectorFamiliasMaterialesClubEf`, una
-  lectura de `Familias` por empresa). Para probar tras crear el permiso: `GET api/Club/Materiales/Diagnostico?refrescar=true`.
+  lectura de `Familias` por empresa), ni `SQL_COMPRAS_FAMILIA` (ni su tiempo, ni que `LinPedidoVta.Familia` venga relleno en todas las líneas
+  de producto). Para probar tras crear el permiso: `GET api/Club/Materiales/Diagnostico?refrescar=true&cliente=N`.
+- **Por decidir (Carlos/Alberto)**: si los aparatos deben contar para «compra la marca» (hoy SÍ; una clienta que solo compró un aparato de
+  una marca ve sus materiales); si la marca de un aparato debe ser su familia o no dar materiales.
 
 ## Pendiente (otros cortes)
 2 portes: encender `Club.CondonacionPortes` cuando se cierren sus dudas (hecho el 11/12/26, apagado), 3 Nesto (ficha y pantalla de aprobación), 5

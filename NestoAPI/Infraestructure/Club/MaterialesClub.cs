@@ -505,7 +505,7 @@ namespace NestoAPI.Infraestructure.Club
         }
     }
 
-    // ------------------------------------------------------------------ qué familias ve cada clienta (SIN DECIDIR)
+    // ------------------------------------------------------------------ qué familias ve cada clienta (decisión de Alberto, 22/12/26)
 
     public class ClientaMaterialesClub
     {
@@ -513,16 +513,123 @@ namespace NestoAPI.Infraestructure.Club
         public string Cliente { get; set; }
         public string Titular { get; set; }
         public NivelClub Nivel { get; set; }
+        /// <summary>Lo que ha comprado por familia (sumadas sus fichas); null si no se han leído (no hacía falta o la lectura ha fallado).</summary>
+        public ComprasFamiliasClienta Compras { get; set; }
+    }
+
+    /// <summary>Una fila de la lectura: lo comprado de una familia por una ficha en la ventana.</summary>
+    public class CompraFamiliaClub
+    {
+        public string Cliente { get; set; }
+        public string Familia { get; set; }
+        public decimal Compras { get; set; }
+    }
+
+    /// <summary>La titular y todas las fichas de una clienta (<see cref="ServicioClub.FichasDeLaClienta"/>).</summary>
+    public class FichasClientaClub
+    {
+        public string Titular { get; set; }
+        public List<string> Fichas { get; set; } = new List<string>();
     }
 
     /// <summary>
-    /// Qué marcas ve cada clienta. NO ESTÁ DECIDIDO (22/12/26, pregunta abierta para Carlos): hoy, TODAS las del mes (y «Todas las marcas»).
-    /// Aislado aquí para cambiarlo sin tocar nada más (por ejemplo, «solo las familias que ha comprado en 12 meses», que necesitaría una
-    /// lectura de sus compras por familia y entrar en el contexto de la clienta). La descarga pasa por la misma regla.
+    /// Lo que ha comprado una clienta por familia en una ventana, por ficha, con LAS MISMAS líneas que las compras del club pero con los
+    /// aparatos (<see cref="RepositorioClubSql.SQL_COMPRAS_FAMILIA"/>). Solo lectura. Puede lanzar: quien llama lo trata.
+    /// </summary>
+    public interface ILectorComprasFamiliaClub
+    {
+        List<CompraFamiliaClub> LeerComprasPorFamilia(string empresa, IReadOnlyCollection<string> fichas, DateTime desde, DateTime hasta);
+    }
+
+    /// <summary>Las compras por familia de una clienta, ya sumadas sus fichas (lo que guarda la caché y usa la regla).</summary>
+    public class ComprasFamiliasClienta
+    {
+        public string Titular { get; set; }
+        public List<string> Fichas { get; set; } = new List<string>();
+        public DateTime Desde { get; set; }
+        /// <summary>Exclusivo (mañana: lo facturado hoy cuenta).</summary>
+        public DateTime Hasta { get; set; }
+        public decimal Minimo { get; set; }
+        /// <summary>False si la lectura ha fallado: entonces solo «Todas las marcas».</summary>
+        public bool Leidas { get; set; }
+        /// <summary>Familia (número, sin espacios) → euros sin IVA, sin distinguir mayúsculas.</summary>
+        public Dictionary<string, decimal> PorFamilia { get; set; } = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Qué marcas ve cada clienta (pura). Decisión de Alberto (22/12/26, la traslada Carlos): «solo las familias que compren: las que en los
+    /// últimos 12 meses hayan comprado más de 200 €». Así:
+    /// <list type="bullet">
+    /// <item>«Todas las marcas»: todas, siempre (también si sus compras no se han podido leer).</item>
+    /// <item>Mínimo (Club.MaterialesMinimoFamilia, 200 sin fila) 0 o negativo: no se exige compra, todas las marcas (lo de antes).</item>
+    /// <item>Si no: la marca (su familia) solo si lo comprado de esa familia, sumando todas sus fichas, es ESTRICTAMENTE MAYOR que el mínimo
+    /// (200,00 no; 200,01 sí). Compras sin leer (fallo): ninguna marca.</item>
+    /// </list>
+    /// Las compras: base imponible de líneas de producto facturadas en la empresa y la espejo, en los últimos Club.MaterialesMesesCompras meses
+    /// hasta hoy (<see cref="Ventana"/>), CON aparatos y restando abonos. El listado y la descarga pasan por la misma regla.
     /// </summary>
     public static class ReglaFamiliasVisiblesClub
     {
-        public static bool Ve(MarcaMaterialesClub marca, ClientaMaterialesClub clienta) => marca != null;
+        public static bool ExigeCompras(decimal minimo) => minimo > 0m;
+
+        /// <summary>[hoy − meses, mañana): los últimos N meses HASTA HOY (no el periodo cerrado del nivel del club).</summary>
+        public static (DateTime Desde, DateTime Hasta) Ventana(DateTime hoy, int meses) =>
+            (hoy.Date.AddMonths(-Math.Max(1, meses)), hoy.Date.AddDays(1));
+
+        /// <summary>Suma lo de todas las fichas por familia (sin espacios de relleno ni distinguir mayúsculas); sin familia, fuera.</summary>
+        public static Dictionary<string, decimal> SumarPorFamilia(IEnumerable<CompraFamiliaClub> compras) =>
+            (compras ?? Enumerable.Empty<CompraFamiliaClub>())
+                .Where(c => c != null && !string.IsNullOrWhiteSpace(c.Familia))
+                .GroupBy(c => c.Familia.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Sum(c => c.Compras), StringComparer.OrdinalIgnoreCase);
+
+        public static decimal Comprado(ComprasFamiliasClienta compras, string familia) =>
+            compras?.PorFamilia != null && !string.IsNullOrWhiteSpace(familia) && compras.PorFamilia.TryGetValue(familia.Trim(), out decimal importe)
+                ? importe : 0m;
+
+        public static bool Ve(MarcaMaterialesClub marca, ClientaMaterialesClub clienta)
+        {
+            if (marca == null)
+            {
+                return false;
+            }
+            if (marca.TodasLasMarcas)
+            {
+                return true;
+            }
+            ComprasFamiliasClienta compras = clienta?.Compras;
+            if (compras == null || !compras.Leidas)
+            {
+                return false;
+            }
+            return !ExigeCompras(compras.Minimo) || Comprado(compras, marca.FamiliaNumero) > compras.Minimo;
+        }
+
+        /// <summary>Por qué la ve o no (para el diagnóstico de Dirección e Informática).</summary>
+        public static string Motivo(MarcaMaterialesClub marca, ClientaMaterialesClub clienta)
+        {
+            if (marca == null)
+            {
+                return "No hay marca.";
+            }
+            if (marca.TodasLasMarcas)
+            {
+                return "«Todas las marcas»: la ven todas.";
+            }
+            ComprasFamiliasClienta compras = clienta?.Compras;
+            if (compras == null || !compras.Leidas)
+            {
+                return "No se han podido leer sus compras: solo se le enseña «Todas las marcas».";
+            }
+            if (!ExigeCompras(compras.Minimo))
+            {
+                return "No se exige compra (Club.MaterialesMinimoFamilia es 0 o negativo).";
+            }
+            decimal comprado = Comprado(compras, marca.FamiliaNumero);
+            string texto = $"ha comprado {comprado.ToString("N2", CultureInfo.GetCultureInfo("es-ES"))} € de la familia {marca.FamiliaNumero} desde el " +
+                $"{compras.Desde:dd/MM/yyyy} y hace falta más de {compras.Minimo.ToString("N2", CultureInfo.GetCultureInfo("es-ES"))} €.";
+            return (comprado > compras.Minimo ? "La ve: " : "No la ve: ") + texto;
+        }
     }
 
     // ------------------------------------------------------------------ lo que recibe la app
@@ -606,6 +713,52 @@ namespace NestoAPI.Infraestructure.Club
         public List<string> MarcasCasadas { get; set; } = new List<string>();
         public int Ficheros { get; set; }
         public List<IgnoradoMaterialClub> Ignorados { get; set; } = new List<IgnoradoMaterialClub>();
+        /// <summary>22/12/26: el mínimo por familia en vigor (Club.MaterialesMinimoFamilia; 0 o negativo = no se exige compra).</summary>
+        public decimal MinimoFamilia { get; set; }
+        /// <summary>22/12/26: los meses de compras que se miran (Club.MaterialesMesesCompras), hasta hoy.</summary>
+        public int MesesCompras { get; set; }
+        /// <summary>22/12/26: solo con ?cliente=: lo que ha comprado por familia y qué marcas ve y por qué. Null sin el parámetro.</summary>
+        public DiagnosticoClientaMaterialesClubDTO Clienta { get; set; }
+    }
+
+    /// <summary>GET api/Club/Materiales/Diagnostico?cliente=: lo que decide qué marcas ve una clienta.</summary>
+    public class DiagnosticoClientaMaterialesClubDTO
+    {
+        public string Cliente { get; set; }
+        public string Titular { get; set; }
+        public List<string> Fichas { get; set; } = new List<string>();
+        public DateTime Desde { get; set; }
+        /// <summary>El último día que cuenta (hoy).</summary>
+        public DateTime Hasta { get; set; }
+        public decimal Minimo { get; set; }
+        public bool ExigeCompras { get; set; }
+        /// <summary>False si la lectura de sus compras ha fallado (entonces solo ve «Todas las marcas»).</summary>
+        public bool ComprasLeidas { get; set; }
+        /// <summary>Qué ha fallado, si ha fallado.</summary>
+        public string Motivo { get; set; }
+        /// <summary>De la que más ha comprado a la que menos.</summary>
+        public List<CompraFamiliaDiagnosticoMaterialesClubDTO> Compras { get; set; } = new List<CompraFamiliaDiagnosticoMaterialesClubDTO>();
+        /// <summary>Cada marca del catálogo leído (también los meses que se preparan), con si la ve y por qué.</summary>
+        public List<MarcaDiagnosticoMaterialesClubDTO> Marcas { get; set; } = new List<MarcaDiagnosticoMaterialesClubDTO>();
+    }
+
+    public class CompraFamiliaDiagnosticoMaterialesClubDTO
+    {
+        public string Familia { get; set; }
+        public string Descripcion { get; set; }
+        public decimal Compras { get; set; }
+        public bool SuperaMinimo { get; set; }
+    }
+
+    public class MarcaDiagnosticoMaterialesClubDTO
+    {
+        public string Mes { get; set; }
+        public string Carpeta { get; set; }
+        /// <summary>Null en «Todas las marcas».</summary>
+        public string Familia { get; set; }
+        public int Ficheros { get; set; }
+        public bool Ve { get; set; }
+        public string Motivo { get; set; }
     }
 
     // ------------------------------------------------------------------ el servicio
@@ -619,6 +772,9 @@ namespace NestoAPI.Infraestructure.Club
             new ConcurrentDictionary<string, (LecturaMaterialesClub, DateTime)>(StringComparer.OrdinalIgnoreCase);
         internal readonly ConcurrentDictionary<string, (List<FamiliaMaterialesClub> Familias, DateTime CaducaUtc)> Familias =
             new ConcurrentDictionary<string, (List<FamiliaMaterialesClub>, DateTime)>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>22/12/26: las compras por familia de cada clienta (15 minutos; 2 si la lectura ha fallado).</summary>
+        internal readonly ConcurrentDictionary<string, (ComprasFamiliasClienta Compras, DateTime CaducaUtc)> Compras =
+            new ConcurrentDictionary<string, (ComprasFamiliasClienta, DateTime)>(StringComparer.OrdinalIgnoreCase);
         internal readonly SemaphoreSlim Cerrojo = new SemaphoreSlim(1, 1);
         internal string UltimoProblemaRegistrado;
 
@@ -626,6 +782,7 @@ namespace NestoAPI.Infraestructure.Club
         {
             Lecturas.Clear();
             Familias.Clear();
+            Compras.Clear();
         }
     }
 
@@ -653,6 +810,8 @@ namespace NestoAPI.Infraestructure.Club
         public const string MENSAJE_SUSPENDIDA = "Sus beneficios del club están en pausa por un pago pendiente. En cuanto quede resuelto, podrá descargar los materiales.";
         public const string MENSAJE_NO_DISPONIBLE = "Ahora mismo no podemos mostrarle los materiales. Inténtelo de nuevo más tarde.";
         public const string MENSAJE_SIN_MATERIALES = "Todavía no hay materiales este mes. Vuelva a mirarlo más adelante.";
+        /// <summary>22/12/26: hay materiales, pero de marcas que ella no compra (o no lo bastante).</summary>
+        public const string MENSAJE_SIN_MARCAS_SUYAS = "Todavía no hay materiales de las marcas que usted compra. Los verá aquí en cuanto los publiquemos.";
         public const string MENSAJE_NO_ENCONTRADO = "Ese material ya no está disponible.";
         public const string MENSAJE_DESCARGA_FALLA = "Ahora mismo no podemos descargar el material. Inténtelo de nuevo más tarde.";
 
@@ -670,11 +829,18 @@ namespace NestoAPI.Infraestructure.Club
         private readonly Action<Exception> registrarError;
         private readonly CacheMaterialesClub cache;
         private readonly string motivoSinLector;
+        private readonly ILectorComprasFamiliaClub compras;
+        private readonly Func<string, string, FichasClientaClub> fichas;
 
+        /// <param name="compras">Las compras por familia (22/12/26). Null = no se pueden leer: solo «Todas las marcas» (salvo mínimo ≤ 0).</param>
+        /// <param name="fichas">La titular y las fichas de la clienta (<see cref="ServicioClub.FichasDeLaClienta"/>). Null = la ficha y su titular.</param>
         public ServicioMaterialesClub(Func<string, ParametrosClub> parametros, IServicioClub club, ILectorMaterialesClub lector,
             ILectorFamiliasMaterialesClub familias, Func<DateTime> ahoraMadrid = null, Action<Exception> registrarError = null,
-            CacheMaterialesClub cache = null, string motivoSinLector = null)
+            CacheMaterialesClub cache = null, string motivoSinLector = null, ILectorComprasFamiliaClub compras = null,
+            Func<string, string, FichasClientaClub> fichas = null)
         {
+            this.compras = compras;
+            this.fichas = fichas;
             this.parametros = parametros ?? (e => new ParametrosClub());
             this.club = club;
             this.lector = lector;
@@ -688,8 +854,19 @@ namespace NestoAPI.Infraestructure.Club
         public static ServicioMaterialesClub Produccion(ServicioClub servicioClub)
         {
             ILectorMaterialesClub lector = LectorMaterialesClubGraph.DesdeConfiguracion(clave => System.Configuration.ConfigurationManager.AppSettings[clave]);
+            ILectorComprasFamiliaClub compras;
+            try
+            {
+                compras = RepositorioClubSql.DesdeConfiguracion();
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception(PREFIJO + " no se puede leer la conexión para las compras por familia: " + ex.Message, ex));
+                compras = null;
+            }
             return new ServicioMaterialesClub(e => servicioClub.Parametros(e), servicioClub, lector, new LectorFamiliasMaterialesClubEf(),
-                cache: CacheMaterialesClub.Global, motivoSinLector: LectorMaterialesClubGraph.MOTIVO_SIN_CREDENCIALES)
+                cache: CacheMaterialesClub.Global, motivoSinLector: LectorMaterialesClubGraph.MOTIVO_SIN_CREDENCIALES, compras: compras,
+                fichas: servicioClub.FichasDeLaClienta)
             {
                 ApuntarBeneficio = a => RegistroBeneficiosClub.Apuntar(a)
             };
@@ -798,6 +975,11 @@ namespace NestoAPI.Infraestructure.Club
                 return (Sin(ESTADO_NO_DISPONIBLE, MENSAJE_NO_DISPONIBLE, textoNivel), null, null, lectura);
             }
             var clienta = new ClientaMaterialesClub { Empresa = empresa, Cliente = cliente, Titular = nivel.Titular, Nivel = nivel.Nivel };
+            if (catalogo.Meses.Any(m => m.Visible && m.Marcas.Any(x => !x.TodasLasMarcas && x.Ficheros.Count > 0)))
+            {
+                // Solo se leen sus compras si hay alguna marca que decidir
+                clienta.Compras = ComprasDe(empresa, cliente, nivel.Titular, p, hoy, refrescar: false);
+            }
             return (null, catalogo, clienta, lectura);
         }
 
@@ -824,12 +1006,20 @@ namespace NestoAPI.Infraestructure.Club
                     return sin;
                 }
                 List<MesMaterialesClub> meses = Visibles(catalogo, clienta);
+                string textoNivel = ReglaNivelClubTienda.Texto(clienta.Nivel) ?? string.Empty;
+                bool hayDeOtrasMarcas = meses.Count == 0
+                    && catalogo.Meses.Any(m => m.Visible && m.Marcas.Any(x => !x.TodasLasMarcas && x.Ficheros.Count > 0));
+                if (hayDeOtrasMarcas && clienta.Compras != null && !clienta.Compras.Leidas)
+                {
+                    // Sus compras no se han podido leer y no queda nada que enseñar (ni «Todas las marcas»)
+                    return Sin(ESTADO_NO_DISPONIBLE, MENSAJE_NO_DISPONIBLE, textoNivel);
+                }
                 return new MaterialesClubDTO
                 {
                     Estado = ESTADO_OK,
                     Disponible = true,
-                    Nivel = ReglaNivelClubTienda.Texto(clienta.Nivel) ?? string.Empty,
-                    Motivo = meses.Count == 0 ? MENSAJE_SIN_MATERIALES : null,
+                    Nivel = textoNivel,
+                    Motivo = meses.Count == 0 ? (hayDeOtrasMarcas ? MENSAJE_SIN_MARCAS_SUYAS : MENSAJE_SIN_MATERIALES) : null,
                     Meses = meses.Select(m => new MesMaterialesClubDTO
                     {
                         Mes = m.Mes.ToString("yyyy-MM", CultureInfo.InvariantCulture),
@@ -908,7 +1098,7 @@ namespace NestoAPI.Infraestructure.Club
             }
         }
 
-        public async Task<DiagnosticoMaterialesClubDTO> Diagnostico(string empresa, bool refrescar)
+        public async Task<DiagnosticoMaterialesClubDTO> Diagnostico(string empresa, bool refrescar, string cliente = null)
         {
             ParametrosClub p = Parametros(empresa);
             UbicacionMaterialesClub ubicacion = UbicacionMaterialesClub.Desde(p);
@@ -923,7 +1113,9 @@ namespace NestoAPI.Infraestructure.Club
                 Carpeta = ubicacion.Carpeta,
                 Meses = p.MaterialesMeses,
                 MesEnCurso = ReglaMaterialesClub.MesEnCurso(hoy).ToString("yyyy-MM", CultureInfo.InvariantCulture),
-                Aplicacion = lector?.Descripcion
+                Aplicacion = lector?.Descripcion,
+                MinimoFamilia = p.MaterialesMinimoFamilia,
+                MesesCompras = p.MaterialesMesesCompras
             };
             try
             {
@@ -941,6 +1133,10 @@ namespace NestoAPI.Infraestructure.Club
                     dto.MarcasCasadas = catalogo.Meses.SelectMany(m => m.Marcas.Select(x =>
                         $"{m.Carpeta} / {x.Carpeta} → {(x.TodasLasMarcas ? "todas las clientas" : "familia " + x.FamiliaNumero)} ({x.Ficheros.Count} ficheros)")).ToList();
                     dto.Ficheros = catalogo.Meses.Sum(m => m.Marcas.Sum(x => x.Ficheros.Count));
+                }
+                if (!string.IsNullOrWhiteSpace(cliente))
+                {
+                    dto.Clienta = DiagnosticoClienta(empresa, cliente.Trim(), p, hoy, refrescar, catalogo);
                 }
             }
             catch (Exception ex)
@@ -1045,6 +1241,132 @@ namespace NestoAPI.Infraestructure.Club
                 RegistrarProblema("Familias", EstadoLecturaMaterialesClub.Error, null, "no se han podido leer las familias: " + ex.Message);
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Las compras por familia de la clienta (sumadas sus fichas) con caché de 15 minutos por clienta (2 si ha fallado). Con el mínimo a 0
+        /// o negativo no se lee nada. Nunca lanza: si la lectura falla, <see cref="ComprasFamiliasClienta.Leidas"/> = false (solo «Todas las
+        /// marcas») y ELMAH una vez mientras siga igual.
+        /// </summary>
+        private ComprasFamiliasClienta ComprasDe(string empresa, string cliente, string titular, ParametrosClub p, DateTime hoy, bool refrescar)
+        {
+            (DateTime desde, DateTime hasta) = ReglaFamiliasVisiblesClub.Ventana(hoy, p.MaterialesMesesCompras);
+            decimal minimo = p.MaterialesMinimoFamilia;
+            if (!ReglaFamiliasVisiblesClub.ExigeCompras(minimo))
+            {
+                return new ComprasFamiliasClienta { Titular = titular, Desde = desde, Hasta = hasta, Minimo = minimo, Leidas = true };
+            }
+            string ficha = cliente?.Trim() ?? string.Empty;
+            string clave = $"{empresa}|{(string.IsNullOrWhiteSpace(titular) ? ficha : titular.Trim())}|{ficha}|{desde:yyyyMMdd}";
+            if (!refrescar && cache.Compras.TryGetValue(clave, out var guardadas) && DateTime.UtcNow < guardadas.CaducaUtc)
+            {
+                return Con(guardadas.Compras, minimo);
+            }
+            var resultado = new ComprasFamiliasClienta { Titular = titular, Desde = desde, Hasta = hasta, Minimo = minimo };
+            try
+            {
+                FichasClientaClub reunidas = null;
+                if (fichas != null)
+                {
+                    try
+                    {
+                        reunidas = fichas(empresa, ficha);
+                    }
+                    catch (Exception ex)
+                    {
+                        Registrar($"no se han podido reunir las fichas del cliente {ficha} (solo la suya y su titular)", ex);
+                    }
+                }
+                resultado.Titular = reunidas?.Titular ?? titular;
+                resultado.Fichas = new[] { ficha, titular, reunidas?.Titular }.Concat(reunidas?.Fichas ?? new List<string>())
+                    .Select(f => f?.Trim()).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (compras == null)
+                {
+                    throw new InvalidOperationException("no hay lector de compras por familia");
+                }
+                resultado.PorFamilia = ReglaFamiliasVisiblesClub.SumarPorFamilia(compras.LeerComprasPorFamilia(empresa, resultado.Fichas, desde, hasta));
+                resultado.Leidas = true;
+            }
+            catch (Exception ex)
+            {
+                resultado.Leidas = false;
+                resultado.PorFamilia = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                RegistrarProblema("Compras", EstadoLecturaMaterialesClub.Error, null,
+                    $"no se han podido leer las compras por familia del cliente {ficha} (se le enseña solo «Todas las marcas»): {ex.Message}");
+            }
+            cache.Compras[clave] = (resultado, DateTime.UtcNow + (resultado.Leidas ? DURACION_CACHE : DURACION_CACHE_FALLO));
+            return resultado;
+        }
+
+        /// <summary>Lo guardado con el mínimo de ahora (si alguien lo cambia, no hace falta esperar a la caché).</summary>
+        private static ComprasFamiliasClienta Con(ComprasFamiliasClienta c, decimal minimo) => new ComprasFamiliasClienta
+        {
+            Titular = c.Titular,
+            Fichas = c.Fichas,
+            Desde = c.Desde,
+            Hasta = c.Hasta,
+            Minimo = minimo,
+            Leidas = c.Leidas,
+            PorFamilia = c.PorFamilia
+        };
+
+        private DiagnosticoClientaMaterialesClubDTO DiagnosticoClienta(string empresa, string cliente, ParametrosClub p, DateTime hoy, bool refrescar,
+            CatalogoMaterialesClub catalogo)
+        {
+            string titular = null;
+            try
+            {
+                titular = club?.NivelVigente(empresa, cliente)?.Titular;
+            }
+            catch (Exception ex)
+            {
+                Registrar($"no se ha podido saber la titular del cliente {cliente} (diagnóstico)", ex);
+            }
+            ComprasFamiliasClienta c = ComprasDe(empresa, cliente, titular, p, hoy, refrescar);
+            var clienta = new ClientaMaterialesClub { Empresa = empresa, Cliente = cliente, Titular = c.Titular, Compras = c };
+            Dictionary<string, string> descripciones = (Familias(empresa) ?? new List<FamiliaMaterialesClub>())
+                .Where(f => !string.IsNullOrWhiteSpace(f.Numero))
+                .GroupBy(f => f.Numero.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Descripcion?.Trim(), StringComparer.OrdinalIgnoreCase);
+            bool exige = ReglaFamiliasVisiblesClub.ExigeCompras(c.Minimo);
+            var dto = new DiagnosticoClientaMaterialesClubDTO
+            {
+                Cliente = cliente,
+                Titular = c.Titular,
+                Fichas = c.Fichas ?? new List<string>(),
+                Desde = c.Desde,
+                Hasta = c.Hasta.AddDays(-1),
+                Minimo = c.Minimo,
+                ExigeCompras = exige,
+                ComprasLeidas = c.Leidas,
+                Motivo = !exige ? "No se exige compra: no se han leído sus compras." : c.Leidas ? null
+                    : "No se han podido leer sus compras (ver ELMAH): solo ve «Todas las marcas».",
+                Compras = (c.PorFamilia ?? new Dictionary<string, decimal>())
+                    .OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(x => new CompraFamiliaDiagnosticoMaterialesClubDTO
+                    {
+                        Familia = x.Key,
+                        Descripcion = descripciones.TryGetValue(x.Key, out string d) ? d : null,
+                        Compras = x.Value,
+                        SuperaMinimo = !exige || x.Value > c.Minimo
+                    }).ToList()
+            };
+            foreach (MesMaterialesClub mes in catalogo?.Meses ?? new List<MesMaterialesClub>())
+            {
+                foreach (MarcaMaterialesClub marca in mes.Marcas)
+                {
+                    dto.Marcas.Add(new MarcaDiagnosticoMaterialesClubDTO
+                    {
+                        Mes = mes.Carpeta,
+                        Carpeta = marca.Carpeta,
+                        Familia = marca.FamiliaNumero,
+                        Ficheros = marca.Ficheros.Count,
+                        Ve = ReglaFamiliasVisiblesClub.Ve(marca, clienta),
+                        Motivo = ReglaFamiliasVisiblesClub.Motivo(marca, clienta)
+                    });
+                }
+            }
+            return dto;
         }
 
         /// <summary>A ELMAH solo cuando el problema cambia (no en cada petición mientras siga igual).</summary>

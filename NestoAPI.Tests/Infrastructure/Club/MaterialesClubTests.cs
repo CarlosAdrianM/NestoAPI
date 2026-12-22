@@ -185,11 +185,87 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Assert.IsTrue(c.CarpetasMes.Single(x => x.Carpeta == "2027-02 Febrero").Leida);
         }
 
+        // Alberto 22/12/26: solo las familias de las que ha comprado MÁS de 200 € en los últimos 12 meses
+        private static ClientaMaterialesClub ClientaCon(decimal minimo, bool leidas, params (string Familia, decimal Compras)[] compras) =>
+            new ClientaMaterialesClub
+            {
+                Cliente = "1",
+                Nivel = NivelClub.Oro,
+                Compras = new ComprasFamiliasClienta
+                {
+                    Minimo = minimo,
+                    Leidas = leidas,
+                    Desde = new DateTime(2026, 2, 15),
+                    PorFamilia = compras.ToDictionary(c => c.Familia, c => c.Compras, StringComparer.OrdinalIgnoreCase)
+                }
+            };
+
         [TestMethod]
-        public void FamiliasVisibles_HoyTodas()
+        public void FamiliasVisibles_SoloMasDelMinimo_200NoY200ConUnCentimoSi()
         {
-            var marca = new MarcaMaterialesClub { Carpeta = "Anubis Barcelona", FamiliaNumero = "ANU" };
-            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(marca, new ClientaMaterialesClub { Cliente = "1", Nivel = NivelClub.Oro }));
+            var anubis = new MarcaMaterialesClub { Carpeta = "Anubis Barcelona", FamiliaNumero = "ANU" };
+            Assert.IsFalse(ReglaFamiliasVisiblesClub.Ve(anubis, ClientaCon(200m, true, ("ANU", 200m))), "justo 200: no (más de 200)");
+            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(anubis, ClientaCon(200m, true, ("ANU", 200.01m))));
+            Assert.IsFalse(ReglaFamiliasVisiblesClub.Ve(anubis, ClientaCon(200m, true, ("UNA", 5000m))), "de otra familia no cuenta");
+            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(new MarcaMaterialesClub { Carpeta = "ANU", FamiliaNumero = "anu  " },
+                ClientaCon(200m, true, ("ANU", 300m))), "el número de familia sin relleno ni mayúsculas");
+            StringAssert.StartsWith(ReglaFamiliasVisiblesClub.Motivo(anubis, ClientaCon(200m, true, ("ANU", 200m))), "No la ve:");
+            StringAssert.StartsWith(ReglaFamiliasVisiblesClub.Motivo(anubis, ClientaCon(200m, true, ("ANU", 200.01m))), "La ve:");
+        }
+
+        [TestMethod]
+        public void FamiliasVisibles_TodasLasMarcasSiempre_YMinimoCeroOFalloDeLectura()
+        {
+            var todas = new MarcaMaterialesClub { Carpeta = "Todas las marcas", TodasLasMarcas = true };
+            var anubis = new MarcaMaterialesClub { Carpeta = "Anubis Barcelona", FamiliaNumero = "ANU" };
+            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(todas, ClientaCon(200m, true)));
+            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(todas, ClientaCon(200m, false)), "aunque sus compras no se puedan leer");
+            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(todas, new ClientaMaterialesClub()), "sin compras leídas");
+            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(anubis, ClientaCon(0m, true)), "mínimo 0: no se exige compra");
+            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(anubis, ClientaCon(-5m, true)), "mínimo negativo: tampoco");
+            Assert.IsFalse(ReglaFamiliasVisiblesClub.Ve(anubis, ClientaCon(200m, false, ("ANU", 5000m))), "lectura fallida: ninguna marca");
+            Assert.IsFalse(ReglaFamiliasVisiblesClub.Ve(anubis, new ClientaMaterialesClub()));
+            Assert.IsFalse(ReglaFamiliasVisiblesClub.Ve(null, ClientaCon(0m, true)));
+        }
+
+        [TestMethod]
+        public void FamiliasVisibles_SumaLasFichasEquivalentes_ConAbonosQueRestan()
+        {
+            Dictionary<string, decimal> suma = ReglaFamiliasVisiblesClub.SumarPorFamilia(new[]
+            {
+                new CompraFamiliaClub { Cliente = "1000", Familia = "ANU       ", Compras = 120m },
+                new CompraFamiliaClub { Cliente = "2000", Familia = "ANU", Compras = 90m },
+                new CompraFamiliaClub { Cliente = "2000", Familia = "UNA", Compras = 300m },
+                new CompraFamiliaClub { Cliente = "1000", Familia = "UNA", Compras = -150m },
+                new CompraFamiliaClub { Cliente = "1000", Familia = null, Compras = 999m },
+                null
+            });
+            Assert.AreEqual(210m, suma["anu"], "120 + 90: ninguna de las dos fichas pasa sola de 200; juntas, sí");
+            Assert.AreEqual(150m, suma["UNA"], "el abono resta");
+            Assert.AreEqual(2, suma.Count);
+            var c = ClientaCon(200m, true);
+            c.Compras.PorFamilia = suma;
+            Assert.IsTrue(ReglaFamiliasVisiblesClub.Ve(new MarcaMaterialesClub { FamiliaNumero = "ANU" }, c));
+            Assert.IsFalse(ReglaFamiliasVisiblesClub.Ve(new MarcaMaterialesClub { FamiliaNumero = "UNA" }, c));
+        }
+
+        [TestMethod]
+        public void FamiliasVisibles_VentanaDeLosUltimosMesesHastaHoy()
+        {
+            var (desde, hasta) = ReglaFamiliasVisiblesClub.Ventana(HOY, 12);
+            Assert.AreEqual(new DateTime(2026, 2, 15), desde);
+            Assert.AreEqual(new DateTime(2027, 2, 16), hasta, "lo facturado hoy cuenta (hasta exclusivo)");
+        }
+
+        [TestMethod]
+        public void ComprasFamilia_Sql_LasMismasLineasQueElClub_ConAparatos()
+        {
+            string sql = RepositorioClubSql.SqlComprasFamilia(3);
+            StringAssert.Contains(sql, RepositorioClubSql.FILTRO_LINEAS_COMPRAS, "el mismo filtro de líneas que la foto");
+            Assert.IsFalse(sql.Contains("@grupoAparatos"), "aquí los aparatos sí cuentan");
+            StringAssert.Contains(sql, "l.[Nº Cliente] IN (@f0, @f1, @f2)");
+            StringAssert.Contains(sql, "WITH (NOLOCK)");
+            StringAssert.Contains(sql, "GROUP BY RTRIM(l.[Nº Cliente]), RTRIM(l.Familia)");
         }
 
         [TestMethod]
@@ -213,6 +289,19 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Assert.AreEqual("Documentos", p.MaterialesBiblioteca);
             Assert.AreEqual("Otra carpeta", p.MaterialesCarpeta);
             Assert.AreEqual(3, p.MaterialesMeses, "fuera de rango, por defecto");
+            Assert.AreEqual(200m, defecto.MaterialesMinimoFamilia, "sin fila, 200");
+            Assert.AreEqual(12, defecto.MaterialesMesesCompras, "sin fila, 12");
+            ParametrosClub q = ParametrosClub.Desde(new Dictionary<string, string>
+            {
+                ["Club.MaterialesMinimoFamilia"] = "150,5",
+                ["Club.MaterialesMesesCompras"] = "6"
+            });
+            Assert.AreEqual(150.5m, q.MaterialesMinimoFamilia);
+            Assert.AreEqual(6, q.MaterialesMesesCompras);
+            Assert.AreEqual(0m, ParametrosClub.Desde(new Dictionary<string, string> { ["Club.MaterialesMinimoFamilia"] = "0" }).MaterialesMinimoFamilia);
+            Assert.AreEqual(-1m, ParametrosClub.Desde(new Dictionary<string, string> { ["Club.MaterialesMinimoFamilia"] = "-1" }).MaterialesMinimoFamilia);
+            Assert.AreEqual(12, ParametrosClub.Desde(new Dictionary<string, string> { ["Club.MaterialesMesesCompras"] = "0" }).MaterialesMesesCompras);
+            CollectionAssert.Contains(ParametrosClub.Claves.ToList(), "Club.MaterialesMinimoFamilia");
             Assert.IsFalse(ParametrosClub.Desde(new Dictionary<string, string> { ["Club.MaterialesDifusion"] = "si" }).MaterialesDifusion);
         }
 
@@ -262,6 +351,26 @@ namespace NestoAPI.Tests.Infrastructure.Club
             }
         }
 
+        private class ComprasFalsas : ILectorComprasFamiliaClub
+        {
+            public Func<List<CompraFamiliaClub>> Filas { get; set; } = () => new List<CompraFamiliaClub>
+            {
+                new CompraFamiliaClub { Cliente = "1000", Familia = "ANU", Compras = 500m },
+                new CompraFamiliaClub { Cliente = "1000", Familia = "UNA", Compras = 300m }
+            };
+            public int Lecturas { get; private set; }
+            public List<IReadOnlyCollection<string>> Fichas { get; } = new List<IReadOnlyCollection<string>>();
+            public List<(DateTime Desde, DateTime Hasta)> Ventanas { get; } = new List<(DateTime, DateTime)>();
+
+            public List<CompraFamiliaClub> LeerComprasPorFamilia(string empresa, IReadOnlyCollection<string> fichas, DateTime desde, DateTime hasta)
+            {
+                Lecturas++;
+                Fichas.Add(fichas);
+                Ventanas.Add((desde, hasta));
+                return Filas();
+            }
+        }
+
         private static LecturaMaterialesClub LecturaOk() =>
             new LecturaMaterialesClub { Estado = EstadoLecturaMaterialesClub.Ok, DriveId = "b!drive", Elementos = Arbol(), LeidoUtc = DateTime.UtcNow };
 
@@ -273,6 +382,7 @@ namespace NestoAPI.Tests.Infrastructure.Club
             public ILectorFamiliasMaterialesClub Familias;
             public List<Exception> Errores = new List<Exception>();
             public Dictionary<string, string> Parametros;
+            public ComprasFalsas Compras;
         }
 
         private static Montaje Montar(bool encendido = true, NivelVigenteClub nivel = null, bool conLector = true)
@@ -282,7 +392,8 @@ namespace NestoAPI.Tests.Infrastructure.Club
                 Lector = new LectorFalso { Lectura = LecturaOk },
                 Club = A.Fake<IServicioClub>(),
                 Familias = A.Fake<ILectorFamiliasMaterialesClub>(),
-                Parametros = new Dictionary<string, string> { ["Club.Activo"] = "1" }
+                Parametros = new Dictionary<string, string> { ["Club.Activo"] = "1" },
+                Compras = new ComprasFalsas()
             };
             if (encendido)
             {
@@ -292,7 +403,8 @@ namespace NestoAPI.Tests.Infrastructure.Club
                 .Returns(nivel ?? new NivelVigenteClub { Nivel = NivelClub.Oro, Sabido = true, Titular = "1000" });
             A.CallTo(() => m.Familias.Leer(A<string>._)).Returns(Familias());
             m.Servicio = new ServicioMaterialesClub(e => ParametrosClub.Desde(m.Parametros), m.Club, conLector ? m.Lector : null, m.Familias,
-                () => HOY, ex => m.Errores.Add(ex), new CacheMaterialesClub());
+                () => HOY, ex => m.Errores.Add(ex), new CacheMaterialesClub(), compras: m.Compras,
+                fichas: (e, c) => new FichasClientaClub { Titular = "1000", Fichas = new List<string> { "1000", "2000" } });
             return m;
         }
 
@@ -512,6 +624,135 @@ namespace NestoAPI.Tests.Infrastructure.Club
             Assert.AreEqual(6, d.Ficheros);
             StringAssert.Contains(d.PermisoNecesario, "Sites.Selected");
             A.CallTo(() => m.Club.NivelVigente(A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        // ------------------------------------------------------------------ qué marcas ve (Alberto, 22/12/26), con el servicio
+
+        [TestMethod]
+        public async Task Leer_SoloLasMarcasQueCompraMasDelMinimo_SumandoSusFichas_YCacheDeSusCompras()
+        {
+            Montaje m = Montar();
+            m.Compras.Filas = () => new List<CompraFamiliaClub>
+            {
+                new CompraFamiliaClub { Cliente = "1000", Familia = "ANU", Compras = 150m },
+                new CompraFamiliaClub { Cliente = "2000", Familia = "ANU", Compras = 50.01m },
+                new CompraFamiliaClub { Cliente = "2000", Familia = "UNA", Compras = 200m }
+            };
+            MaterialesClubDTO r = await m.Servicio.Leer("1", "1000");
+            Assert.AreEqual("Ok", r.Estado);
+            CollectionAssert.AreEqual(new[] { "Todas las marcas", "anubis  barcelona" }, r.Meses[0].Familias.Select(f => f.Nombre).ToArray(),
+                "Anubis: 150 + 50,01 de sus dos fichas; Uñas: justo 200, no");
+            CollectionAssert.AreEquivalent(new[] { "1000", "2000" }, m.Compras.Fichas.Single().ToArray(), "todas sus fichas, en una lectura");
+            Assert.AreEqual((new DateTime(2026, 2, 15), new DateTime(2027, 2, 16)), m.Compras.Ventanas.Single(), "12 meses hasta hoy");
+
+            await m.Servicio.Leer("1", "1000");
+            (await m.Servicio.Descargar("1", "1000", "2027-02 Febrero/anubis  barcelona/a.JPG")).Descarga.Dispose();
+            Assert.AreEqual(1, m.Compras.Lecturas, "sus compras salen de la caché (15 minutos)");
+            await m.Servicio.Leer("1", "1001");
+            Assert.AreEqual(2, m.Compras.Lecturas, "otra clienta, otra lectura");
+        }
+
+        [TestMethod]
+        public async Task Leer_MinimoCero_TodasLasMarcasSinLeerCompras()
+        {
+            Montaje m = Montar();
+            m.Parametros["Club.MaterialesMinimoFamilia"] = "0";
+            m.Compras.Filas = () => new List<CompraFamiliaClub>();
+            MaterialesClubDTO r = await m.Servicio.Leer("1", "1000");
+            CollectionAssert.AreEqual(new[] { "Todas las marcas", "anubis  barcelona", "UÑAS MEDICAS" }, r.Meses[0].Familias.Select(f => f.Nombre).ToArray());
+            Assert.AreEqual(0, m.Compras.Lecturas);
+        }
+
+        [TestMethod]
+        public async Task Leer_ConMaterialesPeroDeMarcasQueNoCompra_OkSinMesesYMotivo()
+        {
+            Montaje m = Montar();
+            m.Compras.Filas = () => new List<CompraFamiliaClub> { new CompraFamiliaClub { Cliente = "1000", Familia = "EVA", Compras = 900m } };
+            m.Lector.Lectura = () => new LecturaMaterialesClub
+            {
+                Estado = EstadoLecturaMaterialesClub.Ok,
+                DriveId = "b!d",
+                Elementos = { Carpeta("2027-02 Febrero"), Carpeta("2027-02 Febrero/Anubis Barcelona"), Fichero("2027-02 Febrero/Anubis Barcelona/a.jpg") }
+            };
+            MaterialesClubDTO r = await m.Servicio.Leer("1", "1000");
+            Assert.AreEqual("Ok", r.Estado);
+            Assert.IsTrue(r.Disponible);
+            Assert.AreEqual(0, r.Meses.Count);
+            Assert.AreEqual(ServicioMaterialesClub.MENSAJE_SIN_MARCAS_SUYAS, r.Motivo);
+            Assert.AreEqual(404, (await m.Servicio.Descargar("1", "1000", "2027-02 Febrero/Anubis Barcelona/a.jpg")).Http);
+        }
+
+        [TestMethod]
+        public async Task Leer_ComprasQueFallan_SoloTodasLasMarcas_ONoDisponibleSiNoQuedaNada_NuncaRompe()
+        {
+            Montaje m = Montar();
+            m.Compras.Filas = () => throw new InvalidOperationException("BD caída");
+            MaterialesClubDTO r = await m.Servicio.Leer("1", "1000");
+            Assert.AreEqual("Ok", r.Estado);
+            CollectionAssert.AreEqual(new[] { "Todas las marcas" }, r.Meses[0].Familias.Select(f => f.Nombre).ToArray());
+            Assert.AreEqual(1, m.Errores.Count);
+            StringAssert.Contains(m.Errores[0].Message, "[Materiales de difusión]");
+            StringAssert.Contains(m.Errores[0].Message, "BD caída");
+            ResultadoDescargaMaterialClub d = await m.Servicio.Descargar("1", "1000", "2027-02 Febrero/anubis  barcelona/a.JPG");
+            Assert.AreEqual(404, d.Http);
+            Assert.AreEqual(ServicioMaterialesClub.MENSAJE_NO_ENCONTRADO, d.Mensaje);
+            Assert.AreEqual(200, (await m.Servicio.Descargar("1", "1000", "2027-02 Febrero/Todas las marcas/san valentin.mp4")).Http);
+
+            Montaje nada = Montar();
+            nada.Compras.Filas = () => throw new InvalidOperationException("BD caída");
+            nada.Lector.Lectura = () => new LecturaMaterialesClub
+            {
+                Estado = EstadoLecturaMaterialesClub.Ok,
+                DriveId = "b!d",
+                Elementos = { Carpeta("2027-02 Febrero"), Carpeta("2027-02 Febrero/Anubis Barcelona"), Fichero("2027-02 Febrero/Anubis Barcelona/a.jpg") }
+            };
+            MaterialesClubDTO sin = await nada.Servicio.Leer("1", "1000");
+            Assert.AreEqual("NoDisponible", sin.Estado);
+            Assert.AreEqual(ServicioMaterialesClub.MENSAJE_NO_DISPONIBLE, sin.Motivo);
+            Assert.AreEqual("Oro", sin.Nivel);
+
+            Montaje sinLector = Montar();
+            sinLector.Servicio = new ServicioMaterialesClub(e => ParametrosClub.Desde(sinLector.Parametros), sinLector.Club, sinLector.Lector,
+                sinLector.Familias, () => HOY, ex => sinLector.Errores.Add(ex), new CacheMaterialesClub());
+            CollectionAssert.AreEqual(new[] { "Todas las marcas" }, (await sinLector.Servicio.Leer("1", "1000")).Meses[0].Familias.Select(f => f.Nombre).ToArray(),
+                "sin lector de compras, lo mismo que si falla");
+        }
+
+        [TestMethod]
+        public async Task Diagnostico_ConCliente_SusComprasElMinimoYQueMarcasVe()
+        {
+            Montaje m = Montar(encendido: false);
+            DiagnosticoMaterialesClubDTO sin = await m.Servicio.Diagnostico("1", false);
+            Assert.IsNull(sin.Clienta, "sin ?cliente=, como antes");
+            Assert.AreEqual(200m, sin.MinimoFamilia);
+            Assert.AreEqual(12, sin.MesesCompras);
+            Assert.AreEqual(0, m.Compras.Lecturas);
+
+            m.Compras.Filas = () => new List<CompraFamiliaClub>
+            {
+                new CompraFamiliaClub { Cliente = "1000", Familia = "ANU", Compras = 200m },
+                new CompraFamiliaClub { Cliente = "2000", Familia = "UNA", Compras = 450m }
+            };
+            DiagnosticoMaterialesClubDTO d = await m.Servicio.Diagnostico("1", false, "1000");
+            DiagnosticoClientaMaterialesClubDTO c = d.Clienta;
+            Assert.IsNotNull(c);
+            Assert.AreEqual("1000", c.Titular);
+            CollectionAssert.AreEquivalent(new[] { "1000", "2000" }, c.Fichas);
+            Assert.AreEqual(new DateTime(2026, 2, 15), c.Desde);
+            Assert.AreEqual(new DateTime(2027, 2, 15), c.Hasta, "el último día que cuenta, hoy");
+            Assert.AreEqual(200m, c.Minimo);
+            Assert.IsTrue(c.ExigeCompras);
+            Assert.IsTrue(c.ComprasLeidas);
+            CollectionAssert.AreEqual(new[] { "UNA", "ANU" }, c.Compras.Select(x => x.Familia).ToArray(), "de la que más a la que menos");
+            Assert.AreEqual("Uñas Médicas", c.Compras[0].Descripcion);
+            Assert.IsTrue(c.Compras[0].SuperaMinimo);
+            Assert.IsFalse(c.Compras[1].SuperaMinimo, "justo 200, no");
+            MarcaDiagnosticoMaterialesClubDTO anubis = c.Marcas.Single(x => x.Mes == "2027-02 Febrero" && x.Familia == "ANU");
+            Assert.IsFalse(anubis.Ve);
+            StringAssert.StartsWith(anubis.Motivo, "No la ve:");
+            Assert.IsTrue(c.Marcas.Single(x => x.Mes == "2027-02 Febrero" && x.Familia == "UNA").Ve);
+            Assert.IsTrue(c.Marcas.Where(x => x.Carpeta == "Todas las marcas").All(x => x.Ve));
+            Assert.IsTrue(c.Marcas.Any(x => x.Mes == "2027-03 Marzo"), "también lo que se está preparando");
         }
 
         // ------------------------------------------------------------------ el lector de Graph con un HttpMessageHandler falso
@@ -794,6 +1035,9 @@ namespace NestoAPI.Tests.Infrastructure.Club
             var ok = await direccion.GetDiagnosticoMateriales() as OkNegotiatedContentResult<DiagnosticoMaterialesClubDTO>;
             Assert.IsNotNull(ok);
             Assert.AreEqual(2, ok.Content.CarpetasSinFamilia.Count);
+            Assert.IsNull(ok.Content.Clienta);
+            var conCliente = await direccion.GetDiagnosticoMateriales(cliente: "1000") as OkNegotiatedContentResult<DiagnosticoMaterialesClubDTO>;
+            Assert.AreEqual("1000", conCliente.Content.Clienta.Cliente);
         }
     }
 }

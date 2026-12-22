@@ -83,7 +83,7 @@ namespace NestoAPI.Infraestructure.Club
             DateTime desdeImpagados, DateTime hasta);
     }
 
-    public class RepositorioClubSql : IRepositorioClub
+    public class RepositorioClubSql : IRepositorioClub, ILectorComprasFamiliaClub
     {
         internal const string NOMBRE_APLICACION = "NestoAPI (club Oro y Platino #918)";
         internal const int TIMEOUT_SEGUNDOS = 60;
@@ -182,6 +182,21 @@ SELECT TOP (500) RTRIM(e.Empresa) AS Empresa, RTRIM(e.[Número]) AS Cliente, e.F
 FROM ExtractoCliente e WITH (NOLOCK)
 WHERE e.[Número] IN ({0}) AND " + FILTRO_IMPAGADOS + @"
 ORDER BY e.Fecha DESC;";
+
+        /// <summary>
+        /// 22/12/26 (materiales de difusión, decisión de Alberto): lo que ha comprado UNA clienta por FAMILIA, por ficha (la suma de las fichas
+        /// la hace <see cref="ReglaFamiliasVisiblesClub.SumarPorFamilia"/>). Las MISMAS líneas que las compras del club
+        /// (<see cref="FILTRO_LINEAS_COMPRAS"/>: producto, facturadas, empresa y espejo, por Fecha Factura en [@desdeCompras, @hasta); abonos y
+        /// rectificativas restan solos) pero CON los aparatos (aquí se mira qué marcas compra, no el nivel). La familia es la de la línea
+        /// (LinPedidoVta.Familia, FK a Familias por Empresa + Número; la espejo conserva el número al clonar la línea). Las fichas (@f0…@fN) las
+        /// pone el código; por el índice de cliente. Sin probar contra la base real.
+        /// </summary>
+        internal const string SQL_COMPRAS_FAMILIA = @"SET NOCOUNT ON;
+SELECT RTRIM(l.[Nº Cliente]) AS Cliente, RTRIM(l.Familia) AS Familia, CAST(SUM(l.[Base Imponible]) AS decimal(18, 2)) AS Compras
+FROM LinPedidoVta l WITH (NOLOCK)
+WHERE l.[Nº Cliente] IN ({0}) AND " + FILTRO_LINEAS_COMPRAS + @"
+  AND l.Familia IS NOT NULL
+GROUP BY RTRIM(l.[Nº Cliente]), RTRIM(l.Familia);";
 
         /// <summary>Como el impagado sin liquidar: una clienta con más fichas que esto es un dato roto.</summary>
         internal const int MAXIMO_FICHAS_DESGLOSE = 50;
@@ -810,6 +825,45 @@ WHERE Id = @id AND Estado = 'Pendiente'";
                 }
             }
             return desglose;
+        }
+
+        /// <summary>El SQL de las compras por familia con <paramref name="fichas"/> parámetros @f0…</summary>
+        internal static string SqlComprasFamilia(int fichas) => string.Format(CultureInfo.InvariantCulture, SQL_COMPRAS_FAMILIA,
+            string.Join(", ", Enumerable.Range(0, Math.Max(1, fichas)).Select(i => "@f" + i.ToString(CultureInfo.InvariantCulture))));
+
+        public List<CompraFamiliaClub> LeerComprasPorFamilia(string empresa, IReadOnlyCollection<string> fichas, DateTime desde, DateTime hasta)
+        {
+            List<string> lista = Limpia(fichas).Take(MAXIMO_FICHAS_DESGLOSE).ToList();
+            var compras = new List<CompraFamiliaClub>();
+            if (lista.Count == 0)
+            {
+                return compras;
+            }
+            using (SqlConnection conexion = Abrir())
+            using (SqlCommand comando = Comando(conexion, SqlComprasFamilia(lista.Count)))
+            {
+                comando.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = empresa;
+                comando.Parameters.Add("@espejo", SqlDbType.Char, 3).Value = Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO;
+                comando.Parameters.Add("@desdeCompras", SqlDbType.DateTime).Value = desde;
+                comando.Parameters.Add("@hasta", SqlDbType.DateTime).Value = hasta;
+                for (int i = 0; i < lista.Count; i++)
+                {
+                    comando.Parameters.Add("@f" + i.ToString(CultureInfo.InvariantCulture), SqlDbType.Char, 10).Value = lista[i];
+                }
+                using (SqlDataReader r = comando.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        compras.Add(new CompraFamiliaClub
+                        {
+                            Cliente = Cadena(r, "Cliente"),
+                            Familia = Cadena(r, "Familia"),
+                            Compras = Convert.ToDecimal(r["Compras"], CultureInfo.InvariantCulture)
+                        });
+                    }
+                }
+            }
+            return compras;
         }
 
         public ResultadoCambioClub AplicarCambio(CambioClub c)

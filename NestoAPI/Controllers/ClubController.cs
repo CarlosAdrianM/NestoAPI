@@ -445,12 +445,14 @@ namespace NestoAPI.Controllers
         /// <summary>
         /// NestoAPI#918 (22/12/26), Dirección e Informática: estado del permiso de SharePoint, meses encontrados (también los futuros que se
         /// están preparando), carpetas que no casan con ninguna familia (para renombrarlas), lo ignorado y lo que casa. Funciona con el
-        /// interruptor apagado. <paramref name="refrescar"/> = true lee SharePoint sin esperar a la caché.
+        /// interruptor apagado. <paramref name="refrescar"/> = true lee SharePoint sin esperar a la caché. Con <paramref name="cliente"/>
+        /// (22/12/26, aditivo): lo que ha comprado por familia, el mínimo y qué marcas ve y por qué (Clienta); sin él, como antes.
         /// </summary>
         [HttpGet]
         [Route("api/Club/Materiales/Diagnostico")]
         [ResponseType(typeof(DiagnosticoMaterialesClubDTO))]
-        public async Task<IHttpActionResult> GetDiagnosticoMateriales(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO, bool refrescar = false)
+        public async Task<IHttpActionResult> GetDiagnosticoMateriales(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO, bool refrescar = false,
+            string cliente = null)
         {
             if (ClienteDelToken != null)
             {
@@ -460,7 +462,7 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.Forbidden, MENSAJE_SOLO_GESTION);
             }
-            return Ok(await Materiales().Diagnostico(Empresa(empresa), refrescar).ConfigureAwait(false));
+            return Ok(await Materiales().Diagnostico(Empresa(empresa), refrescar, cliente).ConfigureAwait(false));
         }
 
         // GET api/Club/Tienda/Miembros?empresa=1
