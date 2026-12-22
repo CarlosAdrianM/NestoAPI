@@ -1,0 +1,64 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-22",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Menú lateral: «Favoritos» arriba del todo",
+      "Descripcion": "Como el «Acceso rápido» del Explorador de Windows: las opciones del menú que más use se pueden marcar como favoritas y quedan arriba del todo, sin tener que buscarlas en su grupo. Se marcan y se quitan con el botón derecho sobre la opción, y cada usuario tiene las suyas.",
+      "SugerenciaId": 1759
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Gracias a Laura Camacho, María José y Lidia por su ayuda con el asesor",
+      "Descripcion": "Son, por este orden, segunda, tercera y cuarta en el marcador del asesor del buscador. Cada pregunta que hacen, cada opción que juzgan y cada frase que validan corrige al asesor, y de eso nos beneficiamos todos: gracias a su colaboración, todos los compañeros tendremos un asesor mucho más preciso. Además, desde hoy el asesor está abierto a toda la plantilla y ya responde con las aclaraciones que ha dado Formación a las dudas de estos días."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Asesor › Validar: la carta enseña solo la frase que se vota",
+      "Descripcion": "La carta de «Validar» queda más limpia: arriba la frase sobre la que se pregunta «¿Está de acuerdo?» y, plegado en «Ver de dónde sale», la pregunta y la respuesta del asesor que la originaron, por si hacen falta para decidir."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Reposición puntual en un día sin viaje, si el repartidor pasa por la tienda o la lleva un compañero",
+      "Descripcion": "Hasta ahora la reposición puntual solo se podía hacer los días con viaje en el calendario. Ahora también se puede un día sin viaje cuando el repartidor tiene ese día una parada pendiente en la tienda o cuando se la lleva un compañero, indicando quién. Si el repartidor ya ha pasado, Nesto lo dice en lugar de dejarla preparada para nadie.",
+      "Perfiles": ["Tiendas", "Almacén"],
+      "SugerenciaId": 1760
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Ya se puede borrar un pedido cuyo enlace de pago está cobrado, contabilizado y liquidado",
+      "Descripcion": "Nesto no dejaba borrar un pedido que tuvo un enlace de pago cobrado, aunque ese cobro ya estuviera contabilizado y liquidado con su factura. Ahora ese cobro no cuenta como dinero en marcha y el pedido se puede borrar. Si el cobro está sin contabilizar o le queda algo pendiente, sigue sin dejar, como antes.",
+      "SugerenciaId": 1748
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pedidos: aviso si, al quitar líneas, lo cobrado pasa a ser más que el total",
+      "Descripcion": "Al modificar un pedido con prepagos o con un enlace de pago cobrado, si el total baja y lo cobrado queda por encima, Nesto avisa y pide confirmación antes de guardar. Si se confirma, Administración recibe un aviso para devolver o aplicar la diferencia."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "No se hace una factura completa a un cliente sin NIF",
+      "Descripcion": "Si la ficha principal del cliente no tiene NIF y la factura no puede ser simplificada, Nesto no la crea y dice qué falta, en vez de emitir una factura que luego hay que rectificar. Las rectificativas y los abonos de facturas que ya existían sí se pueden hacer, con un aviso.",
+      "Perfiles": ["Almacén", "Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Compras: la llegada prevista nunca cae en un día que Algete no recibe",
+      "Descripcion": "Si la agencia, el proveedor o el plazo calculado dan una fecha de llegada en sábado, domingo o festivo (también los de empresa), la fecha de recepción pasa al siguiente día laborable. Las fechas puestas a mano no se tocan.",
+      "Perfiles": ["Compras", "Almacén"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Cuadre de banco: el IBI de Madrid y el seguro de accidentes con el texto nuevo del banco",
+      "Descripcion": "Las reglas del IBI del Ayuntamiento de Madrid y del seguro de accidentes de Mapfre vuelven a reconocer los cargos, que el banco escribe ahora de otra forma.",
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Facturas a organismos públicos con suplidos (impuestos pagados en su nombre)",
+      "Descripcion": "Cuando pagamos un impuesto en nombre de un organismo (por ejemplo, el IGIC de importación en Canarias), ese importe se le factura como suplido: una línea contra la cuenta «Suplidos por cuenta de clientes», que no lleva IVA, no es base imponible ni cuenta como venta, y que en el fichero para FACe va en su apartado de suplidos. Cada noche se comprueba que el saldo de esa cuenta coincide con lo pagado y aún sin facturar.",
+      "Perfiles": ["Administración"]
+    }
+  ]
+}
