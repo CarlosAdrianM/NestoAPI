@@ -12,9 +12,9 @@
         cuentas de esa empresa; si no, NULL: al 0 % prdCrearFacturaVta no exige cuenta de IVA). HACE FALTA ANTES de meter la primera línea
         «SUP»: el POST de pedidos (ValidarIvaLineas) rechaza un tipo de IVA de línea que no exista para el IVA del cliente.
 
-    (b) La cuenta puente 555 con IVA 'SUP' (Concepto «Suplidos por cuenta de clientes»). NO se crea por defecto: el número lo decide Carlos.
+    (b) La cuenta puente con IVA 'SUP' (Concepto «Suplidos por cuenta de clientes»). NO se crea por defecto: el número lo decide Carlos.
         Ponga @CuentaPuente. Se copia DebeHaber, SóloAuto, Bloqueada y Estado de la 55500000 de cada empresa. Si ya existe, no se toca
-        (y si tiene otro IVA, se avisa). Tiene que ser una 555: prdInformeCuadreIvaBaseImponible excluye 555% del lado contable.
+        (y si tiene otro IVA, se avisa). Vale cualquier cuenta de balance que el cuadre de IVA no sume (p. ej. una 440 de deudores o una 555): NO de los grupos 2, 6 o 7, que prdInformeCuadreIvaBaseImponible suma del lado contable.
         NO usar la 55500000 «Abonos Cargos Clientes» (IVA GN), que es otra cosa.
 
     (c) vstLibroIVA (libro de IVA repercutido, de la que bebe prdLibroIVAResumido): hoy suma TODAS las líneas facturadas con tipolinea <> 0
@@ -26,7 +26,7 @@
         cuadra, no cambia nada y lo dice. Por defecto es un ENSAYO (@Aplicar = 0): enseña el trozo cambiado; con @Aplicar = 1, lo aplica.
         Los permisos de la vista se conservan con ALTER.
         Consecuencia: el libro de IVA deja de llevar el suplido en la base del 0 % y en su «Total» (la factura sí lo lleva). Confirmarlo
-        con el asesor. El lado contable del cuadre ya excluye la 555, así que el cuadre de IVA sigue cuadrando.
+        con el asesor. El lado contable del cuadre no suma la cuenta puente (si no es de los grupos 2, 6 o 7), así que el cuadre de IVA sigue cuadrando.
 
     Ejecutar en SSMS contra NV como sa. No toca vstContabilizarFacturaVta (prdCrearFacturaVta la necesita tal cual para el total del 430)
     ni la prorrata (no hay ningún objeto en la BD que la calcule; se revisa con Carlos).
@@ -71,13 +71,13 @@ BEGIN
 END
 GO
 
-/* ---------- (b) La cuenta puente 555 con IVA «SUP» (solo si se pone @CuentaPuente) ---------- */
-DECLARE @CuentaPuente char(10) = NULL;   -- p. ej. '55500010': la decide Carlos. NULL = no se crea nada.
+/* ---------- (b) La cuenta puente con IVA «SUP» (solo si se pone @CuentaPuente) ---------- */
+DECLARE @CuentaPuente char(10) = NULL;   -- p. ej. una 440 «Deudores por suplidos»: la decide Carlos. NULL = no se crea nada.
 DECLARE @UsuarioB varchar(30) = 'Suplidos_TipoIvaSUP';
 IF @CuentaPuente IS NULL
     PRINT '(b) Cuenta puente: SALTADO (ponga @CuentaPuente para crearla).';
-ELSE IF LEFT(@CuentaPuente, 3) <> '555'
-    RAISERROR('(b) La cuenta puente tiene que ser una 555 (el cuadre de IVA excluye 555%%). No se ha creado nada.', 16, 1);
+ELSE IF LEFT(@CuentaPuente, 1) IN ('2', '6', '7')
+    RAISERROR('(b) La cuenta puente no puede ser de los grupos 2, 6 o 7 (el cuadre de IVA los suma). No se ha creado nada.', 16, 1);
 ELSE
 BEGIN
     IF EXISTS (SELECT 1 FROM dbo.PlanCuentas WHERE [Nº Cuenta] = @CuentaPuente AND Empresa IN ('1', '3') AND ISNULL(IVA, '') <> 'SUP')

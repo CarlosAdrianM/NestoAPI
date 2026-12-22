@@ -1640,15 +1640,15 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
   fila «EX» del mismo IVA de cliente, o 47700000/47200000). Sin ellas, el POST de pedidos (`ValidarIvaLineas`) da 400 «tiene el Tipo de IVA
   SUP, que no existe para el IVA de este cliente»; el PUT y `CalcularImportesLinea` no fallan (sin fila = 0 %), y `prdCrearFacturaVta` (copia
   del repo) tampoco: al 0 % sin cuenta de IVA no exige nada, y el total del 430 sale de `vstContabilizarFacturaVta`, que no se toca.
-  (b) la cuenta puente, una 555 NUEVA con IVA «SUP» («Suplidos por cuenta de clientes»; el número lo decide Carlos, por variable): tiene que
-  ser 555 porque `prdInformeCuadreIvaBaseImponible` excluye 555% del lado contable; la 55500000 «Abonos Cargos Clientes» (IVA GN) no se usa.
+  (b) la cuenta puente, una cuenta NUEVA de balance con IVA «SUP» («Suplidos por cuenta de clientes»; el número lo decide Carlos, por variable): no hace
+  falta que sea 555 (Carlos 22/12/26): vale cualquiera que `prdInformeCuadreIvaBaseImponible` no sume (no de los grupos 2, 6 o 7), p. ej. una 440 de deudores; la 55500000 «Abonos Cargos Clientes» (IVA GN) no se usa.
   (c) `vstLibroIVA`, el libro de IVA repercutido del que bebe `prdLibroIVAResumido`: hoy suma todas las líneas facturadas (tipolinea <> 0)
   por PorcentajeIVA y el IVA de la CABECERA sin mirar el de la línea, así que el suplido engordaría la base del 0 % (exentas). Se añade en la
   rama «R» `AND ISNULL(l.IVA, '') <> 'SUP'` leyendo la definición con OBJECT_DEFINITION y cambiando solo «(tipolinea > 0 OR tipolinea < 0)»
   si aparece una vez, en la parte de LinPedidoVta, con CREATE … VIEW y sin índices; si no, no toca nada. Por defecto ENSAYO (`@Aplicar = 0`).
   El libro deja de llevar el suplido en la base y en su «Total» (la factura sí): confirmarlo con el asesor.
 - Cómo se factura la línea (sin cambiar nada): `prdCrearFacturaVta` marca aparte las de tipo 2 y apunta su `ROUND(Bruto, 2)` al HABER de su
-  cuenta (la 555 puente), y el cliente (430) carga el total entero; el pago del IGIC va al Debe de la 555: el asiento cancela el suplido.
+  cuenta (la cuenta puente), y el cliente (430) carga el total entero; el pago del IGIC va al Debe de esa cuenta: el asiento cancela el suplido.
 - Facturae (`ConstructorModeloFacturae`): las líneas «SUP» NO van en Items, ni en la base, ni en TaxesOutputs; van en
   `InvoiceTotals/ReimbursableExpenses` (uno por línea: `ReimbursableExpensesSellerParty` = NIF de la empresa, `…BuyerParty` = NIF del
   cliente, `ReimbursableExpensesAmount` = la base de la línea; IssueDate/InvoiceNumber/InvoiceSeriesCode existen en el modelo pero hoy no se
