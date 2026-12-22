@@ -265,6 +265,19 @@ namespace NestoAPI.Models.PedidosVenta
         /// </summary>
         public bool? AceptaRestoAlContado { get; set; }
         /// <summary>
+        /// Carlos 22/12/26 (pedido 933660): el cliente sabe preguntar por lo cobrado de más. Con true, un PUT que baja el total del pedido
+        /// (líneas sin facturar) de forma que lo ya cobrado (prepagos sin facturar + enlaces de pago cobrados que aún no son un prepago) pasa a
+        /// superarlo, o a superarlo en más que antes, contesta 409 COBRO_SUPERA_TOTAL (error.details.cobrado, totalAnterior, totalNuevo,
+        /// sobra, sobraAntes y puedeConfirmar = true) sin guardar nada. Null o false (NestoApp, TiendasNuevaVision, Nesto viejo): se guarda
+        /// como siempre, sin aviso. Ver ReglaCobroSuperaTotal.
+        /// </summary>
+        public bool? AvisaCobroSuperaTotal { get; set; }
+        /// <summary>
+        /// Carlos 22/12/26: el usuario sabe que sobra dinero y guarda igualmente: se guarda, campana a Administración (pedido, cliente y cuánto
+        /// sobra) y rastro en Modificaciones (Tabla «CobroSuperaTotal»); en la respuesta, el aviso «CobroSuperaTotal».
+        /// </summary>
+        public bool? ConfirmarCobroSuperaTotal { get; set; }
+        /// <summary>
         /// NestoAPI#538: el PUT lo hace la propia API (unir pedidos deja la ampliación vacía a propósito): no se pregunta por el pedido
         /// que se queda sin líneas. Nunca viaja.
         /// </summary>

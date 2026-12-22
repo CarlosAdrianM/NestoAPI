@@ -349,7 +349,7 @@ de la misma clienta y se factura con él, sin cambiar su Fecha Modificación ni 
 | «Pagar todo y servir lo que falta» y la nota automática | No: escribe `Recoger` y la nota es un pedido nuevo; no quita líneas del original. |
 | Copias, rectificativas, abonos | No: copian, no quitan. |
 
-**Decisión abierta para Carlos (no se ha bloqueado nada)**: en la API, un PUT puede quitar líneas de un pedido cuyo enlace ya está
+**Decidido el 22/12/26: opción (3), ver «Cobro por encima del total al modificar» más abajo.** Lo que se escribió el 21/12/26: en la API, un PUT puede quitar líneas de un pedido cuyo enlace ya está
 cobrado (o con prepago) dejando el cobro POR ENCIMA del total, mientras quede alguna línea (su importe de portes solo lo cambian Almacén
 y Compras; qué hace exactamente el PUT al quitar la línea de portes no se ha vuelto a mirar en este repaso), y cualquier producto. No hay ninguna
 regla que compare prepagos y enlaces cobrados con el total del pedido: el exceso se queda como saldo del cliente al facturar. En el caso
@@ -416,3 +416,41 @@ Caso: María José no podía borrar el presupuesto 933023 («tiene un cobro por 
 - Sigue impidiendo borrar (y vaciar, y traspasar: es la misma regla): el enlace cobrado SIN contabilizar, el contabilizado con pendiente
   (dinero a cuenta del cliente) y el «Pendiente». Si la lectura falla, todo cuenta, como antes.
 - La regla `ReglaBorrarPedidoVenta` no cambia. Tests en `ReglaBorrarPedidoVentaTests`. La consulta se probó a mano con el 1233.
+
+## Cobro por encima del total al modificar un pedido: 409 COBRO_SUPERA_TOTAL confirmable (Carlos 21/12/26, confirmado 22/12/26)
+
+Caso: en el 933660 se quitaron líneas después de cobrarlo y el cliente se quedó con 8,47 € pagados de más sin que nadie se enterara.
+Decisión: la opción (3) del repaso de arriba, como `PRODUCTOS_REPETIDOS`.
+
+- **Cuándo**: en el PUT de `api/PedidosVenta`, si el cliente manda `AvisaCobroSuperaTotal = true` (el Nesto nuevo, siempre), el total del
+  pedido BAJA con este cambio (quitar o vaciar líneas, bajar cantidad, precio o descuento, quitar portes…) y lo cobrado pasa a superar el
+  total nuevo, o a superarlo en más que antes. Si ya sobraba y el cambio no lo empeora, no se pregunta; menos de un céntimo no cuenta.
+  El Edén nunca. Sin el campo (NestoApp, TiendasNuevaVision, Nesto viejo, llamadas internas como unir pedidos) se guarda como siempre.
+- **Total** = suma de `Total` de las líneas pendientes, en curso y en albarán (Estado −1..3; ni presupuestos, ni notas procesadas, ni
+  facturadas: lo facturado ya no tiene prepago sin facturar), antes de tocar las líneas y con las líneas tal como se van a guardar
+  (portes repuestos o quitados, cupón, cheque e IVA de la cabecera incluidos), justo antes de cambiar la fecha en la agencia y de guardar.
+- **Cobrado** = prepagos sin facturar del pedido tal como quedan tras el PUT (los que el propio PUT quita no cuentan) + enlaces de pago
+  «Autorizado» del pedido (LA lectura `LectorEnlacesPagoPedido.Leer`: pedido guardado o concepto) cuyo cobro NO es ya un prepago (#849:
+  algún prepago de la empresa lleva su `NumeroOrden` en `ConceptoAdicional`, el mismo criterio que la invariante `pedido-vacio-con-cobro`),
+  para no contarlo dos veces. Los enlaces solo se leen si el cliente avisa y el total baja; si la lectura falla, cuentan solo los prepagos
+  (ELMAH «[Cobro supera el total]»).
+- **El 409** (nada guardado): `error.code` = `COBRO_SUPERA_TOTAL`, `error.message` = «Con este cambio sobran 8,47 € de lo que el cliente
+  ya ha pagado. ¿Quiere guardar igualmente? Se avisará a Administración.» y `error.details` = `{ cobrado, totalAnterior, totalNuevo,
+  sobra, sobraAntes, puedeConfirmar: true }`. Sí → el mismo PUT con `ConfirmarCobroSuperaTotal = true`.
+- **Guardado con la confirmación**: rastro en `Modificaciones` en el mismo SaveChanges (Tabla `CobroSuperaTotal`; Anterior = empresa/pedido,
+  cliente, total anterior, cobrado y lo que ya sobraba; Nuevo = total nuevo y lo que sobra; Usuario = el de auditoría), aviso
+  `CobroSuperaTotal` en la respuesta y en el correo de la modificación («El pedido N se queda en X € y el cliente ya ha pagado Y €: sobran
+  Z €. Se ha avisado a Administración.») y, ya guardado, campana a cada miembro del grupo Administración del dominio por Hangfire
+  (`ServicioCobroSuperaTotal.AvisarAdministracion`, sin reintentos; título «Cobro de más en el pedido N», cuerpo con el cliente y su nombre,
+  el total, lo cobrado, lo que sobra, «Devuélvalos o déjelos a cuenta.» y quién lo guardó; Tipo `CobroSuperaTotal`). Nadie avisado = ELMAH.
+- **Código**: `Infraestructure/PedidosVenta/ReglaCobroSuperaTotal.cs` (regla pura, `ILectorCobroPedido`/`LectorCobroPedidoSql`,
+  `ServicioCobroSuperaTotal`); en el controller solo el total de antes, la llamada a `Comprobar`, el rastro y el aviso (sustituibles en tests:
+  `LectorCobroPedido`, `EncoladorAvisoCobroSuperaTotal`). Tests: `CobroSuperaTotalTests` (API) y en Nesto `CobroSuperaTotalDetalleTests` y
+  `CobroSuperaTotalPlantillaTests`.
+- **Nesto** (detalle y plantilla, por `GuardadoPedidoConAvisos`): `CobroSuperaTotalException` en Nesto.Models; manda siempre el aviso,
+  pregunta con «No» como botón por defecto (`ShowConfirmationAnswer(…, porDefectoNo: True)`, parámetro `preguntarPorDefectoNo`) y reenvía
+  confirmando; la confirmación vale para los reintentos del mismo guardado y se olvida en el siguiente. NestoApp: issue aparte con el contrato.
+- **Lo que NO cubre** (no se ha tocado): Nesto viejo (el 933660 nació ahí: borró los portes); el traspaso a la empresa espejo, que deja la
+  cabecera vacía con su cobro a propósito; la agrupación (P.O., fin de mes) si el prepago se queda con menos líneas; los PUT de NestoApp y
+  TiendasNuevaVision mientras no manden el campo; y un cobro que llega por encima del total (un enlace por más importe que el pedido), que no
+  es un cambio del pedido.

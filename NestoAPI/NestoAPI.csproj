@@ -1269,6 +1269,7 @@
     <Compile Include="Infraestructure\PedidosVenta\ReglaBorrarPedidoVenta.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaPedidoCanalYaImportado.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaPedidoSinLineas.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\ReglaCobroSuperaTotal.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaProductosRepetidos.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ServicioBorrarPedidoVenta.cs" />
     <Compile Include="Infraestructure\Cobros\EfectosLiquidados\ReglasEfectosLiquidados.cs" />

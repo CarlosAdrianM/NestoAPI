@@ -1395,6 +1395,21 @@ namespace NestoAPI.Controllers
         private ServicioRestoAlContado ServicioDelRestoAlContado()
             => new ServicioRestoAlContado(RepositorioRestoAlContado ?? new RepositorioRestoAlContadoSql(db));
 
+        /// <summary>Carlos 22/12/26: los enlaces cobrados del pedido que no son ya un prepago. Sustituible en los tests; null = la lectura de verdad.</summary>
+        internal ILectorCobroPedido LectorCobroPedido { get; set; }
+
+        /// <summary>Carlos 22/12/26: en los tests, en vez de Hangfire. Null = BackgroundJob.Enqueue.</summary>
+        internal Action<AvisoCobroSuperaTotalDTO> EncoladorAvisoCobroSuperaTotal { get; set; }
+
+        private ServicioCobroSuperaTotal ServicioDelCobroSuperaTotal()
+            => new ServicioCobroSuperaTotal(LectorCobroPedido ?? new LectorCobroPedidoSql(db));
+
+        /// <summary>Los importes de los prepagos sin facturar tal como quedan tras el PUT (los que se quitan, no).</summary>
+        private List<decimal> PrepagosSinFacturarTrasElPut(CabPedidoVta cabecera)
+            => (cabecera?.Prepagos ?? Enumerable.Empty<Prepago>())
+                .Where(p => p != null && p.Factura == null && db.Entry(p).State != EntityState.Deleted && db.Entry(p).State != EntityState.Detached)
+                .Select(p => p.Importe).ToList();
+
         /// <summary>
         /// NestoAPI#542: la misma pregunta que hacen los triggers trgCabPedidoVtaIns/Upd: ¿los plazos del pedido son
         /// alguno de los de la ficha (CondPagoClientes) del contacto de cobro?
@@ -2289,6 +2304,8 @@ namespace NestoAPI.Controllers
             // la pregunta o, con SiQuedaSinLineas = «Borrar», se borra por el camino del DELETE. Antes de tocar nada (y antes de la pregunta
             // de las inscripciones, que al borrar se hace con borrarPedido). Ni notas de entrega ni llamadas internas (unir pedidos).
             List<LineaPedidoSinLineas> lineasAntesSinLineas = cabPedidoVta.LinPedidoVtas.Select(LineaPedidoSinLineas.De).ToList();
+            // Carlos 22/12/26 (pedido 933660): el total sin facturar ANTES de tocar las líneas, para ver si el cambio hace que sobre lo cobrado
+            decimal totalAnteriorCobro = ReglaCobroSuperaTotal.TotalSinFacturar(cabPedidoVta.LinPedidoVtas);
             IHttpActionResult respuestaSinLineas = await ComprobarPedidoSinLineas(pedido, cabPedidoVta).ConfigureAwait(true);
             if (respuestaSinLineas != null)
             {
@@ -3380,6 +3397,17 @@ namespace NestoAPI.Controllers
             // Incidencia 1460: el rastro de las muestras quitadas, en el mismo guardado que el pedido
             AnotarMuestrasQuitadasTienda(muestrasQuitadasTienda, pedido.empresa, pedido.numero, pedido.Usuario);
 
+            // Carlos 22/12/26 (pedido 933660): si el cambio baja el total y lo ya cobrado pasa a superarlo, se pregunta (409 COBRO_SUPERA_TOTAL,
+            // nada guardado; solo con AvisaCobroSuperaTotal). Confirmado: rastro en este mismo guardado y campana a Administración después.
+            // Con las líneas y los prepagos tal como se van a guardar (cupón, portes e IVA incluidos) y antes de tocar la agencia.
+            ResultadoCobroSuperaTotal cobroSuperaTotal = ServicioDelCobroSuperaTotal().Comprobar(pedido, totalAnteriorCobro,
+                ReglaCobroSuperaTotal.TotalSinFacturar(lineasVivasTrasElPut.ToList()), PrepagosSinFacturarTrasElPut(cabPedidoVta));
+            if (cobroSuperaTotal != null)
+            {
+                _ = db.Modificaciones.Add(ReglaCobroSuperaTotal.Rastro(pedido.empresa, pedido.numero, pedido.cliente, cobroSuperaTotal,
+                    UsuarioAuditoriaHelper.Resolver(User, pedido.Usuario)));
+            }
+
             // NestoAPI#722: la fecha nueva en la agencia (la misma lógica que POST api/EnviosAgencias/{id}/FechaEntrega), lo último
             // antes de guardar: si la agencia la rechaza o no responde, el pedido no se guarda.
             ResultadoCambioFechaEnAgencia fechaCambiadaEnAgencia = null;
@@ -3478,6 +3506,20 @@ namespace NestoAPI.Controllers
             {
                 avisos.Add(avisoRestoAlContado);
                 avisosCorreoModificacion.Add(avisoRestoAlContado.Mensaje);
+            }
+            // Carlos 22/12/26: guardado sabiendo que sobra lo cobrado: se dice en la respuesta y en el correo, y campana a Administración por Hangfire
+            if (cobroSuperaTotal != null)
+            {
+                string textoCobroSuperaTotal = ReglaCobroSuperaTotal.TextoGuardado(pedido.numero, cobroSuperaTotal);
+                avisos.Add(new AvisoPedidoDTO
+                {
+                    Tipo = ReglaCobroSuperaTotal.TIPO_AVISO,
+                    Mensaje = textoCobroSuperaTotal,
+                    Datos = new { cobroSuperaTotal.Cobrado, cobroSuperaTotal.TotalNuevo, cobroSuperaTotal.Sobra }
+                });
+                avisosCorreoModificacion.Add(textoCobroSuperaTotal);
+                ServicioCobroSuperaTotal.ProgramarAviso(ReglaCobroSuperaTotal.Aviso(pedido.empresa, pedido.numero, pedido.cliente, pedido.contacto,
+                    cliente?.Nombre, cobroSuperaTotal, UsuarioAuditoriaHelper.Resolver(User, pedido.Usuario)), EncoladorAvisoCobroSuperaTotal);
             }
             // NestoAPI#688: la casilla «¿Servir lo pendiente en cuanto haya stock?» (columna fuera del EDMX). Nunca lanza.
             GuardarServirPendiente(pedido, servirPendienteAGuardar);
