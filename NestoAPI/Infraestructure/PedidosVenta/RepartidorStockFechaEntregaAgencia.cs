@@ -37,6 +37,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// </summary>
     public static class RepartidorStockFechaEntregaAgencia
     {
+        /// <summary>
+        /// Incidencia 1750 (corte 1, solo con la adjudicación por antigüedad encendida): lo que falta de la línea no tiene fecha porque lo que hay
+        /// en las tiendas, lo que viene de camino o lo pedido al proveedor ya es de pedidos metidos antes.
+        /// </summary>
+        public const string MOTIVO_PARA_PEDIDOS_ANTERIORES = "lo que hay y lo que viene ya es para pedidos anteriores";
+
         public static readonly IReadOnlyList<string> TIENDAS = new[] { Constantes.Almacenes.REINA, Constantes.Almacenes.ALCOBENDAS };
 
         public static bool EsDeAlgete(string almacen) =>
@@ -47,10 +53,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// antigüedad del picking (<see cref="Stocks.IRepartoStockPorAntiguedad"/>). Es lo que usa siempre
         /// <see cref="ServicioFechaEntregaAgencia"/>; sin él (solo los tests del resto del reparto) las libres son stock −
         /// pendientes de los demás, la regla de antes.</param>
+        /// <param name="adjudicacion">Incidencia 1750 (corte 1): lo que le corresponde a cada línea por antigüedad fuera de Algete y la deuda de
+        /// las anteriores (<see cref="Stocks.IRepartoStockPorAntiguedad.Adjudicar"/>). Null = la regla de antes (el disponible de todas las sedes,
+        /// que resta lo pendiente de TODOS los demás sin mirar quién va antes). Ver <see cref="AdjudicacionGrupo"/>.</param>
         public static List<LineaFechaEntregaAgencia> Repartir(IEnumerable<LineaPedidoFechaEntregaAgencia> lineas, DatosSombraModoServicio datos,
-            IEnumerable<string> tiendasPorOrden, DateTime hoy, IReadOnlyDictionary<LineaPedidoFechaEntregaAgencia, int> enAlgetePorAntiguedad = null)
+            IEnumerable<string> tiendasPorOrden, DateTime hoy, IReadOnlyDictionary<LineaPedidoFechaEntregaAgencia, int> enAlgetePorAntiguedad = null,
+            IReadOnlyDictionary<LineaPedidoFechaEntregaAgencia, Stocks.AdjudicacionLineaStock> adjudicacion = null)
         {
-            return Repartir(lineas, datos, tiendasPorOrden, hoy, enAlgetePorAntiguedad, conKits: true, descontarDisponible: null);
+            return Repartir(lineas, datos, tiendasPorOrden, hoy, enAlgetePorAntiguedad, conKits: true, descontarDisponible: null, adjudicacion: adjudicacion);
         }
 
         /// <param name="conKits">False en los componentes de un pack que faltan: un solo nivel (ni se desmonta ni se monta nada para ellos).</param>
@@ -58,7 +68,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// componente, que ya se han contado para montar: lo que falta no puede «estar en las tiendas» por tenerlo Algete).</param>
         private static List<LineaFechaEntregaAgencia> Repartir(IEnumerable<LineaPedidoFechaEntregaAgencia> lineas, DatosSombraModoServicio datos,
             IEnumerable<string> tiendasPorOrden, DateTime hoy, IReadOnlyDictionary<LineaPedidoFechaEntregaAgencia, int> enAlgetePorAntiguedad,
-            bool conKits, IReadOnlyDictionary<string, int> descontarDisponible)
+            bool conKits, IReadOnlyDictionary<string, int> descontarDisponible,
+            IReadOnlyDictionary<LineaPedidoFechaEntregaAgencia, Stocks.AdjudicacionLineaStock> adjudicacion = null)
         {
             datos = datos ?? new DatosSombraModoServicio();
             List<string> tiendas = (tiendasPorOrden ?? TIENDAS).ToList();
@@ -85,6 +96,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 if (descontarDisponible != null && descontarDisponible.TryGetValue(ResumenStocksProductos.Clave(producto), out int descontar) && descontar > 0)
                 {
                     datosProducto = ConDisponibleTodos(datosProducto, datosProducto.DisponibleTodos - descontar);
+                }
+                // Incidencia 1750 (corte 1): tiendas y proveedor por antigüedad, si hay adjudicación de TODAS las líneas del grupo.
+                AdjudicacionGrupo porAntiguedad = enAlgetePorAntiguedad != null && adjudicacion != null && grupo.All(adjudicacion.ContainsKey)
+                    ? AdjudicacionGrupo.De(grupo.Select(l => adjudicacion[l]), datosProducto.StockAlmacen - datosProducto.PendientesAlmacen)
+                    : null;
+                if (porAntiguedad != null)
+                {
+                    datosProducto = ConDisponibleTodos(datosProducto, porAntiguedad.DisponibleTodosEquivalente);
                 }
                 CausasLineaModoServicio causas = ClasificadorCausasModoServicio.ClasificarLinea(producto, Constantes.Almacenes.ALGETE,
                     cantidad, datosProducto, hoy);
@@ -162,6 +181,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                         d => CalculadoraFechaEntregaAgencia.Dia(d, hoy));
                 }
                 string empresaProveedor = EmpresaProveedor(datos, producto, previstaLejana ?? causas.FechaPrevista);
+                // Incidencia 1750: lo que hay (o viene) se lo llevan pedidos anteriores; solo con la adjudicación por antigüedad.
+                if (porAntiguedad != null && motivoSinFecha == null && causas.SinFecha > 0
+                    && porAntiguedad.HayParaAnteriores(datosProducto, causas))
+                {
+                    motivoSinFecha = MOTIVO_PARA_PEDIDOS_ANTERIORES;
+                }
 
                 foreach (LineaPedidoFechaEntregaAgencia linea in grupo.OrderByDescending(l => l.YaEnPicking))
                 {
@@ -513,6 +538,54 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 }
             }
             return tomadas;
+        }
+
+        /// <summary>
+        /// Incidencia 1750 (corte 1): la adjudicación por antigüedad de las líneas de un grupo (mismo producto, Algete) traducida a lo que
+        /// <see cref="ClasificadorCausasModoServicio.ClasificarLinea"/> sabe leer. El clasificador da a las tiendas «disponible de todas las sedes −
+        /// libres» y al proveedor lo que llega menos «−disponible» (la deuda de los demás). Antes ese disponible restaba lo pendiente de TODOS los
+        /// demás sin orden: con una unidad en una tienda y dos pedidos de Algete, a los dos les salía 0 y «sin fecha» (1750); con una compra de 1
+        /// y dos pedidos esperando, igual. Ahora el disponible equivalente es:
+        /// <list type="bullet">
+        /// <item>si le corresponde algo fuera de Algete: libres + lo que le corresponde fuera (tiendas y de camino; deuda 0);</item>
+        /// <item>si no, y las anteriores necesitan más de lo que hay: −deuda de las anteriores (lo primero que llegue es para ellas);</item>
+        /// <item>si no: las libres (ni tiendas ni deuda).</item>
+        /// </list>
+        /// Las dos cosas no pueden pasar a la vez: si a la primera línea le toca algo del montón, las anteriores ya están cubiertas. La deuda es la
+        /// de la línea más antigua del grupo (la que menos tiene delante). Puro.
+        /// </summary>
+        internal class AdjudicacionGrupo
+        {
+            public int Pool { get; private set; }
+            public int Libres { get; private set; }
+            public int FueraDeAlgete { get; private set; }
+            public int DeudaAnteriores { get; private set; }
+
+            public int DisponibleTodosEquivalente =>
+                FueraDeAlgete > 0 ? Libres + FueraDeAlgete
+                : DeudaAnteriores > 0 ? -DeudaAnteriores
+                : Libres;
+
+            public static AdjudicacionGrupo De(IEnumerable<Stocks.AdjudicacionLineaStock> lineas, int libres)
+            {
+                List<Stocks.AdjudicacionLineaStock> lista = (lineas ?? Enumerable.Empty<Stocks.AdjudicacionLineaStock>()).Where(a => a != null).ToList();
+                return new AdjudicacionGrupo
+                {
+                    Pool = lista.Any() ? lista.Max(a => a.Pool) : 0,
+                    Libres = Math.Max(0, libres),
+                    FueraDeAlgete = lista.Sum(a => a.FueraDeAlgete),
+                    DeudaAnteriores = lista.Any() ? lista.Min(a => a.DeudaAnteriores) : 0
+                };
+            }
+
+            /// <summary>
+            /// Si lo que falta sin fecha es porque se lo llevan las anteriores: había en el montón más de lo que le ha tocado a este grupo, o hay
+            /// pedido al proveedor (cerca) que se comen las anteriores.
+            /// </summary>
+            public bool HayParaAnteriores(DatosStockCausaModoServicio datos, CausasLineaModoServicio causas)
+            {
+                return Pool > Libres + FueraDeAlgete || (DeudaAnteriores > 0 && (datos?.PendienteRecibir ?? 0) > causas.EnCamino);
+            }
         }
 
         private static DatosStockCausaModoServicio ConDisponibleTodos(DatosStockCausaModoServicio datos, int disponibleTodos)

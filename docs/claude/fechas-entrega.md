@@ -366,3 +366,62 @@ del motor; el motor no decía a dónde iba el pedido, y el motivo del tooltip ta
   cambiar ese texto queda para Carlos). NestoApp redacta su propio texto (fecha-entrega-agencia.model.ts): issue propuesta.
 - Tests: `ReglaDestinoFechaEntregaTests`, `CalculadoraFechaEntregaAgenciaTests.RecogeEnTiendaDeAlgete_ElMotivoNoHablaDeAgencia`; en Nesto
   `FechaEntregaAgenciaTests` (Infrastructure.Tests) y `FechaEntregaAgenciaDetalleTests`.
+
+## Adjudicación por antigüedad fuera de Algete: tiendas y compras (incidencia 1750, cortes 0 y 1, 22/12/26)
+
+Caso (Lidia): dos pedidos de Algete del mismo producto y UNA unidad libre fuera de Algete, en una tienda. El motor de fechas se la
+prometía a los dos (o a ninguno): para tiendas y compras usaba el «disponible de todas las sedes» (`DisponibleTodos` = stock de las sedes −
+lo pendiente de TODOS los demás + reposiciones), sin mirar quién iba antes; el picking la da al más antiguo. Carlos: «debería adjudicarlo al
+más antiguo… no me gusta tener dos códigos que hagan la misma función». El tramo de Algete ya era común desde NestoAPI#730; esto es el
+siguiente. El mismo error, en compras: dos pedidos esperando una compra de 1 → los dos «sin fecha» (la deuda era la de todos los demás).
+
+- **Corte 0, el núcleo** (`Infraestructure/Stocks/AdjudicacionPorAntiguedad`, puro): el orden (Fecha_Modificación y luego Nº_Orden:
+  `Ordenar`, `EsAnterior`), lo pendiente que va delante de una línea (`Delante`: mismo producto, de producto, cantidad > 0, de cualquier
+  almacén y pedido, también del suyo), el montón (`Pool` = Algete + tiendas + en camino, la lectura del picking) y lo que le corresponde
+  (`MeCorrespondeDelPool` = min(cantidad, max(0, montón − delante))) y la deuda de las anteriores (`DeudaAnteriores` = max(0, delante −
+  montón): lo primero que llegue del proveedor es para ellas). Lo usan `GestorReservasStock`, `GestorReposicionTiendas` (modo 3),
+  `LectorRepartoStock` y `RepartoStockPorAntiguedad`. Sin cambio de comportamiento.
+- **Corte 1**: `IRepartoStockPorAntiguedad.Adjudicar` (aditivo; `UnidadesReservadas` es su `EnAlgete`) da por línea, con la MISMA lectura y
+  sin consultas nuevas, `EnAlgete`, `Pool`, `Delante`, `DelPool`, `FueraDeAlgete` y `DeudaAnteriores`. El repartidor
+  (`RepartidorStockFechaEntregaAgencia.Repartir`, parámetro `adjudicacion`) lo traduce al clasificador de siempre con un disponible
+  equivalente (`AdjudicacionGrupo.DisponibleTodosEquivalente`: libres + lo de fuera que le corresponde; o −deuda de las anteriores; o las
+  libres), así que tiendas, `PrevistaLejana` y proveedor salen por antigüedad. Lo que queda sin fecha porque se lo llevan pedidos anteriores
+  lleva `MotivoSinFecha` = `MOTIVO_PARA_PEDIDOS_ANTERIORES` («lo que hay y lo que viene ya es para pedidos anteriores») y la promesa en
+  riesgo lo dice así (`TextosPromesaRiesgo.FraseLarga`/`FraseCorta`) en vez de «no hay stock ni pedido al proveedor», que era falso.
+- **Interruptor** `FechasEntrega.AdjudicacionPorAntiguedad` (ParametrosUsuario empresa 1, «(defecto)»; `InterruptorAdjudicacionPorAntiguedad`,
+  caché de 5 minutos): **sin fila = Sombra**; «Apagado»/«0» = ni se calcula ni se apunta; «Encendido»/«1» = la fecha sale por antigüedad y se
+  sigue apuntando la diferencia. En Sombra y Apagado lo que ve el usuario y los textos NO cambian (`MOTIVO_PARA_PEDIDOS_ANTERIORES` solo
+  sale con el reparto nuevo). Para encenderlo: fila con «Encendido» (sin deploy; tarda hasta 5 minutos).
+- **La sombra**: en cada cálculo de un pedido GRABADO (con número; la plantilla de un pedido nuevo no) se reparte también con la regla
+  nueva (pura, en memoria); si el reparto no coincide línea a línea (`ReglaSombraAdjudicacion.Comparar`), se calcula la fecha que no se
+  ha usado (su certeza se lee SOLO entonces) y la fila va a Hangfire (`SombraAdjudicacionJobs.Encolar` → `Apuntar`, sin reintentos) a
+  `dbo.FechasEntregaAdjudicacionSombra` (Scripts/Incidencia1750_FechasEntregaAdjudicacionSombra.sql, **SIN LANZAR**; sin la tabla, nada se
+  apunta y ELMAH lo dice una vez al día). Una fila por pedido, día y huella de la diferencia. Nunca rompe ni cambia la fecha.
+- **Cómo leerla**: `GET api/PedidosVenta/FechasEntrega/AdjudicacionSombra?desde=&hasta=&pedido=` (por defecto los últimos 7 días, como
+  mucho 92; solo Dirección e Informática, `FechasEntregaErrorController.PuedeVer`): `Modo`, `TablaDisponible`, `Filas`, `PedidosDistintos`,
+  `CambianFecha`, `Adelantan` (con la nueva sale antes: el más antiguo gana lo que le corresponde) y `Retrasan` (el posterior deja de
+  contar con lo de otro), y cada fila con `Diferencias` («X x1: tiendas 0 → REI 1, sin fecha 1 → 0»), los dos repartos, las dos fechas y
+  sus motivos. Lo esperado: pares de pedidos del mismo producto, uno que adelanta y otro que retrasa. Avisos de la promesa en riesgo al
+  encender: al más antiguo le puede desaparecer y al posterior aparecer antes.
+- **Decisión de Carlos del 22/12/26 (para el corte 2)**: ante un pedido más antiguo, la unidad que está en una tienda es ANTES para el
+  pedido que se metió antes (el «de ruta»/Algete más antiguo), no para la línea posterior de esa tienda: «En principio es siempre para el
+  cliente que antes metió el pedido». Es antigüedad pura, la que ya hace el núcleo (y lo CONTRARIO de lo que proponía el estudio, «cada
+  línea primero de su sede»). **Puerta pendiente, sin implementar**: si la unidad sigue en la estantería de la tienda (no se ha retirado
+  para la reposición) y una clienta la coge y está en caja, la venta no se bloquea del todo. El núcleo no la cierra: hoy el picking sigue
+  reservando a la línea de tienda su stock de tienda (`GestorReservasStock`, sin tocar), y el motor de fechas solo reparte líneas de Algete.
+- **Qué queda igual en el corte 1** (corte 2): el reparto entre Reina y Alcobendas sigue por las libres de cada tienda (stock − SUS
+  pendientes), así que con antigüedad pura puede tocar una unidad que «no se sabe situar» (sale como `MOTIVO_TRASPASO_SIN_SITUAR`, como
+  antes con el disponible a 0); `TomarEnCaminoAAlgete` (los demás de Algete van primero), los kits (`BolsaKitsAlgete`), los componentes de
+  un pack (`RepartirComponentes`) y el sugeridor de modo de servicio (#563) siguen con la regla de antes. La deuda del grupo es la de su
+  línea más antigua (si otro pedido tiene líneas entre dos del mismo pedido y producto, no se separa).
+- **Lecturas distintas** (corte 3): el montón sale de la lectura del picking (`LectorRepartoStock`: ExtractoProducto de todas las empresas,
+  líneas −1/1 de las empresas 1 y 3, Cantidad − Recoger, en camino = PreExtrProducto con traspaso sin filtrar empresa) y el resto del motor de
+  `RepositorioSombraModoServicioSql`; con la sombra se verá si eso da diferencias.
+- **Cortes siguientes**: 2 = reparto por sede, en camino a Algete y kits por antigüedad, la puerta de la tienda y el modo 3 del picking sobre
+  el núcleo en sombra; 3 = una sola lectura y caché por pasada para la promesa en riesgo; 4 = colores, sugeridor y correo como vista del
+  núcleo; 5 (opcional) = comparar `prdRellenarReposicionStock2` con el núcleo.
+- Tests: `AdjudicacionPorAntiguedadTests` (núcleo), `AdjudicacionPorAntiguedadFechaEntregaTests` (1750 de punta a punta en Apagado, Sombra
+  y Encendido; gemelo de compras; textos; propiedad «nunca más de lo que hay, ninguna posterior antes que una anterior corta y orden
+  estable» con 500 casos; GET y resumen). Los de siempre (`GestorReservasStockTest`, `RepartoStockPorAntiguedadTests`,
+  `GestorReposicionTiendasTest`, `RepartidorStockFechaEntregaAgenciaTests`, `ClasificadorCausasModoServicioTests`…) sin tocar: el
+  constructor de tests del servicio deja el interruptor en Apagado.

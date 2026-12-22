@@ -839,6 +839,7 @@
     <Compile Include="Controllers\EnvioDocumentosCorreoController.cs" />
     <Compile Include="Controllers\DocumentosController.cs" />
     <Compile Include="Controllers\PedidosVentaPromesaRiesgoController.cs" />
+    <Compile Include="Controllers\FechasEntregaAdjudicacionSombraController.cs" />
     <Compile Include="Controllers\FechasEntregaErrorController.cs" />
     <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\CorreoCompras.cs" />
     <Compile Include="Infraestructure\PedidosCompra\CorreosSeguimiento\AlbaranEnReferencia.cs" />
@@ -1608,6 +1609,8 @@
     <Compile Include="Infraestructure\PedidosVenta\MontajeKitsAlgete.cs" />
     <Compile Include="Infraestructure\PedidosVenta\DondeEstaLoQueFalta.cs" />
     <Compile Include="Infraestructure\PedidosVenta\RepartidorStockFechaEntregaAgencia.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\AdjudicacionFechaEntrega.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\RepositorioSombraAdjudicacion.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaColorLineaCorreo.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaEstadoLineasCorreo.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaReposicionDeCamino.cs" />

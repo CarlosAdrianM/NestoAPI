@@ -19,6 +19,26 @@ namespace NestoAPI.Infraestructure.Stocks
         public DateTime? FechaModificacion { get; set; }
     }
 
+    /// <summary>
+    /// Incidencia 1750 (corte 1): lo que le corresponde a una línea por antigüedad, dentro y fuera de Algete, con el núcleo
+    /// <see cref="AdjudicacionPorAntiguedad"/>.
+    /// </summary>
+    public class AdjudicacionLineaStock
+    {
+        /// <summary>Lo que el picking le reservaría ahora (lo de siempre de <see cref="IRepartoStockPorAntiguedad.UnidadesReservadas"/>).</summary>
+        public int EnAlgete { get; set; }
+        /// <summary>El montón del producto antes de repartir: Algete + tiendas + en camino (la misma lectura que el picking).</summary>
+        public int Pool { get; set; }
+        /// <summary>Lo pendiente del mismo producto que va delante de la línea (cualquier pedido y almacén, también el suyo).</summary>
+        public int Delante { get; set; }
+        /// <summary>Lo que le corresponde del montón: min(cantidad, max(0, montón − delante)).</summary>
+        public int DelPool { get; set; }
+        /// <summary>De lo que le corresponde, lo que no tiene ya en Algete: está en una tienda o de camino.</summary>
+        public int FueraDeAlgete => Math.Max(0, DelPool - EnAlgete);
+        /// <summary>Lo que necesitan las líneas anteriores por encima del montón: lo primero que llegue del proveedor es para ellas.</summary>
+        public int DeudaAnteriores => AdjudicacionPorAntiguedad.DeudaAnteriores(Pool, Delante);
+    }
+
     /// <summary>NestoAPI#730: lo que le toca a cada línea de un pedido si ahora mismo se sacara el picking.</summary>
     public interface IRepartoStockPorAntiguedad
     {
@@ -31,6 +51,13 @@ namespace NestoAPI.Infraestructure.Stocks
         /// null si aún no está grabado.</param>
         /// <param name="ahora">La Fecha_Modificación que tendrían las líneas nuevas al grabarlas.</param>
         int[] UnidadesReservadas(string empresa, int? pedido, IReadOnlyList<LineaRepartoStock> lineas, DateTime ahora);
+
+        /// <summary>
+        /// Incidencia 1750 (corte 1): lo mismo que <see cref="UnidadesReservadas"/> (en <see cref="AdjudicacionLineaStock.EnAlgete"/>) y, con la
+        /// MISMA lectura, lo que le corresponde a cada línea fuera de Algete y la deuda de las anteriores. Una fila por línea, en el mismo orden
+        /// (todo a cero en las que no tienen producto o cantidad).
+        /// </summary>
+        AdjudicacionLineaStock[] Adjudicar(string empresa, int? pedido, IReadOnlyList<LineaRepartoStock> lineas, DateTime ahora);
     }
 
     /// <summary>
@@ -56,6 +83,9 @@ namespace NestoAPI.Infraestructure.Stocks
         public static IRepartoStockPorAntiguedad PorDefecto() => new RepartoStockPorAntiguedad(LectorRepartoStock.SinBloqueos());
 
         public int[] UnidadesReservadas(string empresa, int? pedido, IReadOnlyList<LineaRepartoStock> lineas, DateTime ahora)
+            => Adjudicar(empresa, pedido, lineas, ahora).Select(a => a.EnAlgete).ToArray();
+
+        public AdjudicacionLineaStock[] Adjudicar(string empresa, int? pedido, IReadOnlyList<LineaRepartoStock> lineas, DateTime ahora)
         {
             lineas = lineas ?? new List<LineaRepartoStock>();
             string empresaPedido = Normalizar(empresa) ?? Constantes.Empresas.EMPRESA_POR_DEFECTO;
@@ -66,7 +96,7 @@ namespace NestoAPI.Infraestructure.Stocks
                 .ToList();
             if (!productos.Any())
             {
-                return new int[lineas.Count];
+                return lineas.Select(_ => new AdjudicacionLineaStock()).ToArray();
             }
 
             List<StockProducto> stocks = (lector.LeerStocks(productos) ?? new List<StockProducto>())
@@ -137,10 +167,28 @@ namespace NestoAPI.Infraestructure.Stocks
                 .Concat(lineasPropias))
                 .ToList();
 
+            // Incidencia 1750: el montón de cada producto ANTES de repartir (Reservar lo va gastando).
+            Dictionary<string, int> pools = stocks.ToDictionary(s => s.Producto, AdjudicacionPorAntiguedad.Pool);
+
             var candidato = new PedidoPicking { Empresa = empresaPedido, Id = pedido ?? 0, Lineas = lineasPropias };
             GestorReservasStock.Reservar(stocks, new List<PedidoPicking> { candidato }, todas);
 
-            return propias.Select(p => p?.CantidadReservada ?? 0).ToArray();
+            return propias.Select(p =>
+            {
+                if (p == null)
+                {
+                    return new AdjudicacionLineaStock();
+                }
+                int pool = pools.TryGetValue(p.Producto, out int valor) ? valor : 0;
+                int delante = AdjudicacionPorAntiguedad.Delante(p, todas);
+                return new AdjudicacionLineaStock
+                {
+                    EnAlgete = p.CantidadReservada,
+                    Pool = pool,
+                    Delante = delante,
+                    DelPool = p.Cantidad > 0 ? AdjudicacionPorAntiguedad.MeCorrespondeDelPool(p.Cantidad, pool, delante) : 0
+                };
+            }).ToArray();
         }
 
         private static string Normalizar(string valor) =>

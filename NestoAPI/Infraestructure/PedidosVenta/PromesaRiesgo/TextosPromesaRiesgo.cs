@@ -439,6 +439,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     {
                         return $"el proveedor lo{s} trae hacia {ElDia(p.FechaPrevistaProveedorOrientativo.Value, hoy)}";
                     }
+                    if (p.MotivoSinFecha == RepartidorStockFechaEntregaAgencia.MOTIVO_PARA_PEDIDOS_ANTERIORES)
+                    {
+                        // Incidencia 1750 (solo con la adjudicación por antigüedad encendida): hay stock o compra, pero es de pedidos anteriores.
+                        // Antes decía «no hay stock ni pedido al proveedor», que era falso.
+                        return RepartidorStockFechaEntregaAgencia.MOTIVO_PARA_PEDIDOS_ANTERIORES + ", sin fecha";
+                    }
                     return p.FechaOrientativa.HasValue ? $"aún no está{n} pedido{s} al proveedor" : "no hay stock ni pedido al proveedor";
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_KIT:
                     return "hay que desmontar un kit en Algete";
@@ -487,6 +493,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     if (p.FechaPrevistaProveedorOrientativo.HasValue)
                     {
                         return Con("del proveedor", p.FechaPrevistaProveedorOrientativo);
+                    }
+                    if (p.MotivoSinFecha == RepartidorStockFechaEntregaAgencia.MOTIVO_PARA_PEDIDOS_ANTERIORES)
+                    {
+                        return "para pedidos anteriores, sin fecha"; // Incidencia 1750
                     }
                     return p.FechaOrientativa.HasValue ? "sin pedir al proveedor" : "sin stock ni pedido";
                 case PartidaFechaEntregaAgenciaDTO.ORIGEN_KIT:

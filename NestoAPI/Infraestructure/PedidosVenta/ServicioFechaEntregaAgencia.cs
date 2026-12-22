@@ -108,10 +108,20 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// </summary>
         private readonly Func<DateTime, HorasLlegadaReposiciones> horasLlegada;
 
+        /// <summary>
+        /// Incidencia 1750 (corte 1): el interruptor de la adjudicación por antigüedad (<see cref="InterruptorAdjudicacionPorAntiguedad"/>). Null =
+        /// Apagado (los tests de siempre).
+        /// </summary>
+        private readonly Func<ModoAdjudicacionPorAntiguedad> modoAdjudicacion;
+
+        /// <summary>Incidencia 1750: dónde se apunta la diferencia (Hangfire, <see cref="SombraAdjudicacionJobs.Encolar"/>). Null = en ningún sitio.</summary>
+        private readonly Action<FilaSombraAdjudicacionDTO> apuntarSombraAdjudicacion;
+
         public ServicioFechaEntregaAgencia(NVEntities db)
             : this(new RepositorioFechaEntregaAgencia(db), () => DateTime.Now, GestorFestivos.EsFestivo,
                   ex => ElmahHelper.Log(ex), new AvisadorProveedorVencido(), lectorCerteza: LectorCertezaPorDefecto(),
-                  juntoConPendiente: new RepositorioJuntoConPendiente(), horasLlegada: HorasLlegadaReposiciones.PorDefecto)
+                  juntoConPendiente: new RepositorioJuntoConPendiente(), horasLlegada: HorasLlegadaReposiciones.PorDefecto,
+                  modoAdjudicacion: InterruptorAdjudicacionPorAntiguedad.Modo, apuntarSombraAdjudicacion: SombraAdjudicacionJobs.Encolar)
         {
         }
 
@@ -132,8 +142,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             Func<DateTime, string, bool> esFestivo, Action<Exception> registrar, IAvisadorProveedorVencido avisadorProveedorVencido = null,
             Action<string, IEnumerable<string>, string, IDictionary<string, CausaPromesaRiesgo>> anotarPedidoGrabado = null,
             IRepartoStockPorAntiguedad repartoStock = null, ILectorCertezaFechaEntrega lectorCerteza = null,
-            IRepositorioJuntoConPendiente juntoConPendiente = null, Func<DateTime, HorasLlegadaReposiciones> horasLlegada = null)
+            IRepositorioJuntoConPendiente juntoConPendiente = null, Func<DateTime, HorasLlegadaReposiciones> horasLlegada = null,
+            Func<ModoAdjudicacionPorAntiguedad> modoAdjudicacion = null, Action<FilaSombraAdjudicacionDTO> apuntarSombraAdjudicacion = null)
         {
+            this.modoAdjudicacion = modoAdjudicacion;
+            this.apuntarSombraAdjudicacion = apuntarSombraAdjudicacion;
             this.horasLlegada = horasLlegada;
             this.lectorCerteza = lectorCerteza;
             this.juntoConPendiente = juntoConPendiente;
@@ -483,17 +496,18 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             // quedaba muerta y la unión fallaba entera. Son lecturas de apoyo (el stock con NOLOCK): fuera de la transacción.
             DatosSombraModoServicio datos;
             TimeSpan horaCorte;
-            Dictionary<LineaPedidoFechaEntregaAgencia, int> enAlgete;
+            Dictionary<LineaPedidoFechaEntregaAgencia, AdjudicacionLineaStock> adjudicadas;
             using (SinTransaccion())
             {
                 datos = productos.Any()
                     ? repositorio.LeerStock(empresa, pedidoExcluir, productos)
                     : new DatosSombraModoServicio();
                 horaCorte = repositorio.LeerHoraCorte(empresa);
-                enAlgete = productos.Any()
-                    ? EnAlgetePorAntiguedad(empresa, pedidoExcluir, lineas, ahora)
-                    : new Dictionary<LineaPedidoFechaEntregaAgencia, int>();
+                adjudicadas = productos.Any()
+                    ? AdjudicarPorAntiguedad(empresa, pedidoExcluir, lineas, ahora)
+                    : new Dictionary<LineaPedidoFechaEntregaAgencia, AdjudicacionLineaStock>();
             }
+            Dictionary<LineaPedidoFechaEntregaAgencia, int> enAlgete = adjudicadas.ToDictionary(a => a.Key, a => a.Value?.EnAlgete ?? 0);
             List<ReposicionCalendario> calendario = await repositorio.LeerCalendario(empresa).ConfigureAwait(false) ?? new List<ReposicionCalendario>();
 
             // Carlos (03/12/26): una lectura de las horas aprendidas por cálculo (con caché de 10 minutos detrás); si falla, el calendario
@@ -502,6 +516,16 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 horas != null ? horas.Aplicar(calendario) : calendario, horaCorte, ahora, empresa);
 
             List<LineaFechaEntregaAgencia> repartidas = RepartidorStockFechaEntregaAgencia.Repartir(deAlgete, datos, tiendasPorOrden, ahora.Date, enAlgete);
+            // Incidencia 1750 (corte 1): tiendas y proveedor por antigüedad. En Sombra se calcula y se apunta la diferencia, pero se usa lo de antes.
+            ModoAdjudicacionPorAntiguedad modoAntiguedad = LeerModoAdjudicacion();
+            List<LineaFechaEntregaAgencia> reglaDeAntes = repartidas;
+            List<LineaFechaEntregaAgencia> porAntiguedad = modoAntiguedad != ModoAdjudicacionPorAntiguedad.Apagado && productos.Any()
+                ? RepartirPorAntiguedad(deAlgete, datos, tiendasPorOrden, ahora.Date, enAlgete, adjudicadas)
+                : null;
+            if (modoAntiguedad == ModoAdjudicacionPorAntiguedad.Encendido && porAntiguedad != null)
+            {
+                repartidas = porAntiguedad;
+            }
             CompletarCerteza(repartidas, empresa, ahora.Date);
 
             var entrada = new EntradaFechaEntregaAgencia
@@ -521,6 +545,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 HorasLlegada = horas
             };
             ResultadoFechaEntregaAgencia resultado = new CalculadoraFechaEntregaAgencia(esFestivo).Calcular(entrada);
+            if (porAntiguedad != null && pedidoExcluir.HasValue)
+            {
+                ApuntarSombraAdjudicacion(empresa, pedidoExcluir.Value, modoAntiguedad, quienEspera, reglaDeAntes, porAntiguedad, entrada, resultado);
+            }
 
             // Decisión de Carlos (08/10): si la fecha depende de un pedido a proveedor con la fecha prevista vencida, aviso en la
             // campana a Compras (deduplicado por línea y día; nunca lanza).
@@ -580,18 +608,95 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
         }
 
+        /// <summary>Incidencia 1750: el interruptor; sin lector (tests) o si falla, Apagado.</summary>
+        private ModoAdjudicacionPorAntiguedad LeerModoAdjudicacion()
+        {
+            try
+            {
+                return modoAdjudicacion?.Invoke() ?? ModoAdjudicacionPorAntiguedad.Apagado;
+            }
+            catch
+            {
+                return ModoAdjudicacionPorAntiguedad.Apagado;
+            }
+        }
+
+        /// <summary>Incidencia 1750: el reparto con la adjudicación por antigüedad. Si falla, null (se queda lo de antes) y ELMAH con su límite.</summary>
+        private List<LineaFechaEntregaAgencia> RepartirPorAntiguedad(List<LineaPedidoFechaEntregaAgencia> deAlgete, DatosSombraModoServicio datos,
+            List<string> tiendasPorOrden, DateTime hoy, Dictionary<LineaPedidoFechaEntregaAgencia, int> enAlgete,
+            Dictionary<LineaPedidoFechaEntregaAgencia, AdjudicacionLineaStock> adjudicadas)
+        {
+            try
+            {
+                return RepartidorStockFechaEntregaAgencia.Repartir(deAlgete, datos, tiendasPorOrden, hoy, enAlgete, adjudicadas);
+            }
+            catch (Exception ex)
+            {
+                Registrar("no se ha podido repartir con la adjudicación por antigüedad (incidencia 1750); la fecha sale con la regla de antes", ex);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Incidencia 1750: si el reparto de antes y el nuevo no coinciden, calcula la fecha que no se ha usado (con su certeza: solo entonces se
+        /// lee) y deja la fila para Hangfire. Nunca rompe ni cambia el resultado.
+        /// </summary>
+        private void ApuntarSombraAdjudicacion(string empresa, int pedido, ModoAdjudicacionPorAntiguedad modo, string quienEspera,
+            List<LineaFechaEntregaAgencia> antes, List<LineaFechaEntregaAgencia> nuevo, EntradaFechaEntregaAgencia entrada, ResultadoFechaEntregaAgencia resultado)
+        {
+            if (apuntarSombraAdjudicacion == null)
+            {
+                return;
+            }
+            try
+            {
+                FilaSombraAdjudicacionDTO fila = ReglaSombraAdjudicacion.Comparar(empresa, pedido, modo, quienEspera, antes, nuevo, entrada.Ahora);
+                if (fila == null)
+                {
+                    return;
+                }
+                bool usadaLaNueva = ReferenceEquals(entrada.Lineas, nuevo);
+                List<LineaFechaEntregaAgencia> otra = usadaLaNueva ? antes : nuevo;
+                CompletarCerteza(otra, empresa, entrada.Ahora.Date);
+                ResultadoFechaEntregaAgencia resultadoOtra = new CalculadoraFechaEntregaAgencia(esFestivo).Calcular(new EntradaFechaEntregaAgencia
+                {
+                    Empresa = entrada.Empresa,
+                    Lineas = otra,
+                    ModoServicio = entrada.ModoServicio,
+                    ModoFacturacion = entrada.ModoFacturacion,
+                    Ruta = entrada.Ruta,
+                    DiaRutaInterna = entrada.DiaRutaInterna,
+                    DiasEnServir = entrada.DiasEnServir,
+                    TieneLineasServidas = entrada.TieneLineasServidas,
+                    Ahora = entrada.Ahora,
+                    HoraCorte = entrada.HoraCorte,
+                    Calendario = entrada.Calendario,
+                    HorasLlegada = entrada.HorasLlegada
+                });
+                ResultadoFechaEntregaAgencia deAntes = usadaLaNueva ? resultadoOtra : resultado;
+                ResultadoFechaEntregaAgencia delNuevo = usadaLaNueva ? resultado : resultadoOtra;
+                ReglaSombraAdjudicacion.ConFechas(fila, deAntes.FechaQueAplica, deAntes.Motivo, delNuevo.FechaQueAplica, delNuevo.Motivo);
+                apuntarSombraAdjudicacion(fila);
+            }
+            catch (Exception ex)
+            {
+                Registrar("no se ha podido apuntar la sombra de la adjudicación por antigüedad (incidencia 1750); no afecta a la fecha", ex);
+            }
+        }
+
         /// <summary>
         /// NestoAPI#730 (sugerencia 861): lo que el picking le daría ahora de Algete a cada línea del pedido, repartiendo por
         /// antigüedad con TODAS las líneas pendientes de sus productos (<see cref="IRepartoStockPorAntiguedad"/>). Van todas las
-        /// líneas del pedido, también las de tienda: en el picking compiten igual.
+        /// líneas del pedido, también las de tienda: en el picking compiten igual. Incidencia 1750: con la MISMA lectura, lo que le
+        /// corresponde fuera de Algete y la deuda de las anteriores (<see cref="IRepartoStockPorAntiguedad.Adjudicar"/>).
         /// </summary>
-        private Dictionary<LineaPedidoFechaEntregaAgencia, int> EnAlgetePorAntiguedad(string empresa, int? pedido,
+        private Dictionary<LineaPedidoFechaEntregaAgencia, AdjudicacionLineaStock> AdjudicarPorAntiguedad(string empresa, int? pedido,
             List<LineaPedidoFechaEntregaAgencia> lineas, DateTime ahora)
         {
             List<LineaPedidoFechaEntregaAgencia> conCantidad = (lineas ?? new List<LineaPedidoFechaEntregaAgencia>())
                 .Where(l => l != null && l.Cantidad != 0 && !string.IsNullOrWhiteSpace(l.Producto))
                 .ToList();
-            int[] reservadas = repartoStock.UnidadesReservadas(empresa, pedido, conCantidad
+            AdjudicacionLineaStock[] reservadas = repartoStock.Adjudicar(empresa, pedido, conCantidad
                 .Select(l => new LineaRepartoStock
                 {
                     Id = l.Id,
@@ -600,11 +705,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     Cantidad = l.Cantidad,
                     FechaModificacion = l.FechaModificacion
                 })
-                .ToList(), ahora) ?? new int[0];
-            var resultado = new Dictionary<LineaPedidoFechaEntregaAgencia, int>();
+                .ToList(), ahora) ?? new AdjudicacionLineaStock[0];
+            var resultado = new Dictionary<LineaPedidoFechaEntregaAgencia, AdjudicacionLineaStock>();
             for (int i = 0; i < conCantidad.Count; i++)
             {
-                resultado[conCantidad[i]] = i < reservadas.Length ? reservadas[i] : 0;
+                resultado[conCantidad[i]] = i < reservadas.Length && reservadas[i] != null ? reservadas[i] : new AdjudicacionLineaStock();
             }
             return resultado;
         }

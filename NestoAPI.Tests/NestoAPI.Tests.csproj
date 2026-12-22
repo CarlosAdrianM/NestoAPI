@@ -397,6 +397,7 @@
     <Compile Include="Controllers\VentasClienteControllerTests.cs" />
     <Compile Include="Controllers\PedidosVentaControllerTests.cs" />
     <Compile Include="Controllers\NotaEntregaSoloCabeceraTests.cs" />
+    <Compile Include="Infrastructure\PedidosVenta\AdjudicacionPorAntiguedadFechaEntregaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ModosServicioPlanesTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ReglaBorrarPedidoVentaTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\ReglaPedidoCanalYaImportadoTests.cs" />
