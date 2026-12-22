@@ -12,8 +12,8 @@
         cuentas de esa empresa; si no, NULL: al 0 % prdCrearFacturaVta no exige cuenta de IVA). HACE FALTA ANTES de meter la primera línea
         «SUP»: el POST de pedidos (ValidarIvaLineas) rechaza un tipo de IVA de línea que no exista para el IVA del cliente.
 
-    (b) La cuenta puente con IVA 'SUP' (Concepto «Suplidos por cuenta de clientes»). NO se crea por defecto: el número lo decide Carlos.
-        Ponga @CuentaPuente. Se copia DebeHaber, SóloAuto, Bloqueada y Estado de la 55500000 de cada empresa. Si ya existe, no se toca
+    (b) La cuenta puente con IVA 'SUP' (Concepto «Suplidos por cuenta de clientes»). Por defecto la 44000004 (Carlos 22/12/26: una 440 de deudores,
+        la primera libre en todas las empresas); @CuentaPuente a NULL = no se crea. Se copia DebeHaber, SóloAuto, Bloqueada y Estado de la primera 440000xx viva de cada empresa. Si ya existe, no se toca
         (y si tiene otro IVA, se avisa). Vale cualquier cuenta de balance que el cuadre de IVA no sume (p. ej. una 440 de deudores o una 555): NO de los grupos 2, 6 o 7, que prdInformeCuadreIvaBaseImponible suma del lado contable.
         NO usar la 55500000 «Abonos Cargos Clientes» (IVA GN), que es otra cosa.
 
@@ -72,10 +72,10 @@ END
 GO
 
 /* ---------- (b) La cuenta puente con IVA «SUP» (solo si se pone @CuentaPuente) ---------- */
-DECLARE @CuentaPuente char(10) = NULL;   -- p. ej. una 440 «Deudores por suplidos»: la decide Carlos. NULL = no se crea nada.
+DECLARE @CuentaPuente char(10) = '44000004';   -- Carlos 22/12/26: una 440 de deudores, la primera libre en todas las empresas (sin fila en PlanCuentas ni apuntes, mirado ese día). NULL = no se crea nada.
 DECLARE @UsuarioB varchar(30) = 'Suplidos_TipoIvaSUP';
 IF @CuentaPuente IS NULL
-    PRINT '(b) Cuenta puente: SALTADO (ponga @CuentaPuente para crearla).';
+    PRINT '(b) Cuenta puente: SALTADO (@CuentaPuente a NULL).';
 ELSE IF LEFT(@CuentaPuente, 1) IN ('2', '6', '7')
     RAISERROR('(b) La cuenta puente no puede ser de los grupos 2, 6 o 7 (el cuadre de IVA los suma). No se ha creado nada.', 16, 1);
 ELSE
@@ -85,10 +85,11 @@ BEGIN
     INSERT INTO dbo.PlanCuentas (Empresa, [Nº Cuenta], Concepto, IVA, DebeHaber, SóloAuto, Bloqueada, Estado, Usuario, [Fecha Modificación])
     SELECT m.Empresa, @CuentaPuente, 'Suplidos por cuenta de clientes', 'SUP', m.DebeHaber, m.SóloAuto, m.Bloqueada, m.Estado, @UsuarioB, GETDATE()
     FROM dbo.PlanCuentas m
-    WHERE m.[Nº Cuenta] = '55500000' AND m.Empresa IN ('1', '3')
+    WHERE m.Empresa IN ('1', '3')
+      AND m.[Nº Cuenta] = (SELECT MIN(d.[Nº Cuenta]) FROM dbo.PlanCuentas d WHERE d.Empresa = m.Empresa AND d.[Nº Cuenta] LIKE '440000__' AND d.Estado >= 0)   -- modelo: la primera 440 viva de esa empresa
       AND NOT EXISTS (SELECT 1 FROM dbo.PlanCuentas x WHERE x.Empresa = m.Empresa AND x.[Nº Cuenta] = @CuentaPuente);
     IF @@ROWCOUNT = 0
-        PRINT '(b) Cuenta puente: ya existía (o no hay 55500000 de modelo). No se toca.';
+        PRINT '(b) Cuenta puente: ya existía (o no hay ninguna 440000xx viva de modelo). No se toca.';
     ELSE
         PRINT '(b) Cuenta puente ' + RTRIM(@CuentaPuente) + ': creada con IVA SUP.';
 END
