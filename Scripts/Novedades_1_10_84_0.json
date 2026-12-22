@@ -22,7 +22,10 @@
       "Categoria": "Mejorado",
       "Titulo": "Reposición puntual en un día sin viaje, si el repartidor pasa por la tienda o la lleva un compañero",
       "Descripcion": "Hasta ahora la reposición puntual solo se podía hacer los días con viaje en el calendario. Ahora también se puede un día sin viaje cuando el repartidor tiene ese día una parada pendiente en la tienda o cuando se la lleva un compañero, indicando quién. Si el repartidor ya ha pasado, Nesto lo dice en lugar de dejarla preparada para nadie.",
-      "Perfiles": ["Tiendas", "Almacén"],
+      "Perfiles": [
+        "Tiendas",
+        "Almacén"
+      ],
       "SugerenciaId": 1760
     },
     {
@@ -40,25 +43,45 @@
       "Categoria": "Mejorado",
       "Titulo": "No se hace una factura completa a un cliente sin NIF",
       "Descripcion": "Si la ficha principal del cliente no tiene NIF y la factura no puede ser simplificada, Nesto no la crea y dice qué falta, en vez de emitir una factura que luego hay que rectificar. Las rectificativas y los abonos de facturas que ya existían sí se pueden hacer, con un aviso.",
-      "Perfiles": ["Almacén", "Administración"]
+      "Perfiles": [
+        "Almacén",
+        "Administración"
+      ]
     },
     {
       "Categoria": "Mejorado",
       "Titulo": "Compras: la llegada prevista nunca cae en un día que Algete no recibe",
       "Descripcion": "Si la agencia, el proveedor o el plazo calculado dan una fecha de llegada en sábado, domingo o festivo (también los de empresa), la fecha de recepción pasa al siguiente día laborable. Las fechas puestas a mano no se tocan.",
-      "Perfiles": ["Compras", "Almacén"]
+      "Perfiles": [
+        "Compras",
+        "Almacén"
+      ]
     },
     {
       "Categoria": "Mejorado",
       "Titulo": "Cuadre de banco: el IBI de Madrid y el seguro de accidentes con el texto nuevo del banco",
       "Descripcion": "Las reglas del IBI del Ayuntamiento de Madrid y del seguro de accidentes de Mapfre vuelven a reconocer los cargos, que el banco escribe ahora de otra forma.",
-      "Perfiles": ["Administración"]
+      "Perfiles": [
+        "Administración"
+      ]
     },
     {
       "Categoria": "Nuevo",
       "Titulo": "Facturas a organismos públicos con suplidos (impuestos pagados en su nombre)",
       "Descripcion": "Cuando pagamos un impuesto en nombre de un organismo (por ejemplo, el IGIC de importación en Canarias), ese importe se le factura como suplido: una línea contra la cuenta «Suplidos por cuenta de clientes», que no lleva IVA, no es base imponible ni cuenta como venta, y que en el fichero para FACe va en su apartado de suplidos. Cada noche se comprueba que el saldo de esa cuenta coincide con lo pagado y aún sin facturar.",
-      "Perfiles": ["Administración"]
+      "Perfiles": [
+        "Administración"
+      ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Pedidos de compra sin crear: ya no sale «el plazo ya no está permitido para este cliente»",
+      "Descripcion": "En los pedidos de compra sin crear, junto a los plazos de pago salía en rojo «El plazo '1/30' ya no está permitido para este cliente» y el desplegable quedaba vacío. El plazo era correcto: Nesto lo comparaba con espacios de más. Ahora aparece seleccionado el plazo del proveedor, sin aviso.",
+      "Perfiles": [
+        "Compras",
+        "Administración"
+      ],
+      "SugerenciaId": 1764
     }
   ]
 }
