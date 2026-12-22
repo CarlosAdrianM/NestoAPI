@@ -1,0 +1,25 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-22",
+  "Novedades": [
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Asesor › Validar: ya se ve la frase que hay que valorar",
+      "Descripcion": "En «Validar», el recuadro «¿Es correcta esta frase?» salía vacío: faltaban la frase y los productos que recomienda o evita, y solo se veían la pregunta y lo que contestó el asesor. Ahora la frase aparece dentro del recuadro. Los votos que se dieron sin verla se han borrado y esas afirmaciones se vuelven a proponer.",
+      "SugerenciaId": 1757
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Rapports: ya no se pregunta por el contacto si el cliente no tiene ninguno de visita",
+      "Descripcion": "Al guardar un rapport nuevo en un cliente sin ningún contacto en estado 0 (o 9 para los vendedores de teléfono), Nesto preguntaba si se quería registrar en el contacto desde el que se había empezado. Como no hay otro contacto donde ponerlo, ahora se guarda directamente, sin preguntar. Si el cliente sí tiene contactos de visita, se sigue proponiendo o dejando elegir como hasta ahora.",
+      "Perfiles": ["Vendedores"],
+      "SugerenciaId": 1749
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Cuadre de banco: los embargos de nómina con el formato nuevo del banco",
+      "Descripcion": "El banco ha cambiado cómo escribe los cargos de los embargos de nómina («01600054DIS / TRIBUTOS», sin nombre ni expediente) y la regla «Embargos nómina» no los reconocía. Ahora los propone cuando hay un único embargo de nómina de ese importe pendiente de saldar; los tributos municipales, que llevan el mismo texto, no se confunden con ellos.",
+      "Perfiles": ["Administración"]
+    }
+  ]
+}
