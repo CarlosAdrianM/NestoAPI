@@ -3,6 +3,51 @@
 Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.md`). Diferencias de reposición, excepciones del calendario, festivos y días sin reparto.
 Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
 
+### Reposición puntual en un día sin viaje del calendario (sugerencia 1760, Carlos 22/12/26)
+- Laura Camacho (Reina): «poder hacer una reposición puntual cualquier día de la semana». Carlos: «La API sabe cuándo el repartidor va a ir a
+  Reina o a Alcobendas, porque tiene la parada apuntada en su ruta. Si esa parada existe, se puede preparar una reposición y entregársela
+  cuando llegue». Hasta ahora la puntual (`POST api/Reposiciones/Puntual`) solo se podía los días con viaje tienda → Algete en el calendario
+  (Reina L, X y V; Alcobendas L-V) y daba 409 «Hoy no hay viaje de Reina a Algete.».
+- Días CON viaje del calendario: nada cambia (ni se lee el reparto).
+- Días SIN viaje y Algete cerrado (sábado, domingo o festivo de ALG, `CalculadoraFechaReposicion.EsLaborableAlmacen`): lo de siempre, 409
+  «Hoy no hay viaje… (: es festivo).» (nadie la recibe).
+- Días SIN viaje con Algete abierto (también festivo solo en la tienda): `ReglasReposicionPuntual.CalcularSinViaje` (pura), en orden:
+  1. El repartidor ya se ha llevado hoy una puntual de la tienda (FechaRecogida de una cabecera «Puntual» de hoy sin LaLleva) → `Recogida`,
+     solo con compañero (#814), como en un día con viaje.
+  2. Una reposición en preparación → `SinEnviar`, «Primero envíe la reposición que tiene en preparación.» (no hay «la de hoy»).
+  3. Parada PENDIENTE del repartidor en la tienda → `Abierta`, SePuede, PuedeMarcarRecogida; aditivos `SinViajeCalendario` = true,
+     `ParadaRepartoHoy` = true y `Aviso` «Hoy no hay viaje de Reina a Algete, pero el repartidor tiene parada hoy en Reina (una reposición de
+     Algete): se la llevará al pasar.». CierreHoy = null.
+  4. Ya hizo hoy su parada → `RepartidorYaPaso` (valor NUEVO de Situacion): SePuede solo con compañero (SoloConCompanero), `RepartidorPasoHoy`
+     con la hora, Motivo «Hoy no hay viaje a Algete en el calendario y el repartidor ya ha pasado por Reina (a las 12:40). Si la lleva un
+     compañero, indique quién.». PuedeMarcarRecogida (ver abajo).
+  5. No pasa hoy → `SinViaje` como antes pero SePuede = true solo con compañero (SoloConCompanero) y Motivo «Hoy no hay viaje de Reina a
+     Algete y el repartidor no tiene hoy ninguna parada en Reina. Si la lleva un compañero, indique quién.». Sin `LaLleva` en el POST, 409 con
+     ese texto. Sin la columna LaLleva (script #814 sin lanzar), SePuede = false y el texto sin la frase del compañero.
+  Inventario en curso, stock, «lo necesitan sus pedidos» y permisos, igual que siempre. «Todavía no se ha rellenado la de hoy» no aplica.
+- QUÉ CUENTA como parada en la tienda (LA REGLA pura `ReglaParadaRepartoTienda`, `Infraestructure/Reposiciones/ParadaRepartoTienda.cs`):
+  - Parada «Reposición {tienda}» de HOY sin entregar (`RepartoParadasReposicion`, Fecha = hoy, EnReparto). OJO: nace cuando el repartidor
+    CARGA en Algete el primer bulto de una reposición Algete → tienda; antes de cargar no hay parada (por la mañana temprano puede decir «no
+    pasa» y a media mañana «sí»: Nesto lo relee).
+  - Envío interno vivo con ENTREGA en la tienda y algún bulto ya en una furgoneta (último movimiento Cargado o Recogido).
+  - Envío interno vivo con RECOGIDA en la tienda dado de alta HOY y con algún bulto aún allí.
+- QUÉ NO CUENTA (decisiones a confirmar con Carlos): el calendario Algete → tienda; una reposición Algete → tienda terminada pero sin cargar;
+  paradas de reposición de días anteriores sin entregar; envíos internos de días anteriores sin ningún bulto en una furgoneta; envíos de la
+  agencia 14 y notas de recogida o cobro a la dirección de la tienda (no se puede saber sin casar direcciones).
+- YA HA PASADO = sin parada pendiente, la última parada hecha hoy en la tienda: reposición entregada, envío interno entregado o último bulto de
+  envío interno recogido allí. Con una pendiente, manda la pendiente.
+- Lector: `LectorParadasTiendaSql`, UNA consulta de solo lectura (NOLOCK; tablas y columnas opcionales comprobadas, lo que nombra columnas
+  opcionales por sp_executesql) que solo se hace en un día sin viaje y con Algete abierto. Si falla: ELMAH «[Puntual sin viaje]» y «sin parada».
+- La recogida en un día sin viaje: bultos y etiquetas no dependían del calendario (R{traspaso}-{n}, `Recoger` en Ariadna) y siguen igual.
+  `MarcarRecogida` (POST Reposiciones/Recogida y el último bulto en Ariadna) se acepta en `Abierta` y, sin viaje, también en
+  `RepartidorYaPaso` (entrega primero y recoge después en la misma visita); marca las puntuales de hoy (el día de corte es hoy: sin viaje no hay
+  cabecera del job). Dentro del bloqueo de la puntual se vuelve a mirar el estado (si el repartidor hace su parada mientras tanto, 409).
+- Fechas de entrega: ver «La puntual de un día sin viaje llega hoy» en `fechas-entrega.md`.
+- Nesto (hipótesis, sin probar): `EnviarReposicionViewModel` habilita el botón con SePuede y obliga al compañero con SoloConCompanero, así
+  que ya funciona; pero con SePuede y SoloConCompanero sin FechaRecogida NO enseña el Motivo (solo lo pinta si está bloqueada o en `Recogida`)
+  ni el `Aviso`. Ariadna no lee este estado.
+- Tests: `ServicioPreparacionReposicionTests` (SinViaje_…, ReglaParada_…, SqlParadasTienda_…) y los 409 «sin viaje» de siempre con su texto nuevo.
+
 ### La reposición que sale de una tienda, por casa (sugerencia 1698, 16/12/26)
 
 Paloma: en «De Alcobendas a Algete» (Ariadna, Enviar reposición) las líneas salían por subgrupo y producto y las casas se mezclaban. Desde

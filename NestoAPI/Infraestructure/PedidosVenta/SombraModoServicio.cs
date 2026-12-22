@@ -84,6 +84,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// Null = no se sabe (como antes: llega el laborable siguiente a hoy). Ver <see cref="ReglaReposicionDeCamino"/>.
         /// </summary>
         public DateTime? Terminada { get; set; }
+        /// <summary>
+        /// Sugerencia 1760 (Carlos, 22/12/26): es una reposición PUNTUAL (cabecera ReposicionesTraspasos con Herramienta «Puntual»). Ver
+        /// <see cref="ReglaReposicionDeCamino"/>: la de un día sin viaje del calendario llega a Algete el mismo día.
+        /// </summary>
+        public bool Puntual { get; set; }
     }
 
     /// <summary>NestoAPI#606 (kits): una fila de la tabla Kits: <see cref="Cantidad"/> unidades de <see cref="Componente"/> por cada <see cref="Kit"/>.</summary>

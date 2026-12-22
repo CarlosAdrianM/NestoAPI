@@ -22,9 +22,32 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// </list>
     /// Laborables de camino = laborables de Algete desde el día siguiente a la terminación hasta el día de llegada, ambos incluidos
     /// (terminada el viernes y hoy lunes → 1; terminada el miércoles y hoy jueves → 1).
+    /// <para>Sugerencia 1760 (Carlos, 22/12/26: «en cuanto Reina o Alcobendas rellenan la reposición para dar al repartidor, aunque no sea su
+    /// día de ruta, tenemos que empezar a tener en cuenta esos productos […] porque llegarán a Algete antes de lo previsto»). Solo con una
+    /// reposición PUNTUAL (<see cref="HoraPuntual"/>), que desde ese día solo se puede hacer si el repartidor pasa hoy por la tienda o la lleva
+    /// un compañero:</para>
+    /// <list type="bullet">
+    /// <item>Terminada HOY, en un día laborable de Algete SIN viaje de su ruta en el calendario: llega hoy a la hora (a) de su ruta
+    /// (<see cref="HoraPuntual.MismoDia"/>); si es antes de la hora de corte, sale hoy; si no, como siempre. Con viaje hoy, como siempre (no
+    /// cambia nada de lo de antes).</item>
+    /// <item>Terminada ANTES de hoy y sin viaje de su ruta el día de llegada: ya salió de la tienda, así que llega con la hora (b) de su ruta
+    /// (<see cref="HoraPuntual.DiaPosterior"/>) en vez de esperar al siguiente viaje del calendario. El tope de laborables de camino, igual.</item>
+    /// </list>
     /// </summary>
     public static class ReglaReposicionDeCamino
     {
+        /// <summary>
+        /// Sugerencia 1760: las horas de llegada a Algete de la ruta de una reposición PUNTUAL para un día sin viaje en el calendario (la
+        /// aprendida o, sin ella, la más tardía del calendario de su ruta). Null en <see cref="SaleEl"/> = no es puntual.
+        /// </summary>
+        public class HoraPuntual
+        {
+            /// <summary>(a) La de lo que se lee el mismo día en que se preparó. Null: no se sabe (como siempre).</summary>
+            public TimeSpan? MismoDia { get; set; }
+            /// <summary>(b) La de lo que se lee un día posterior. Null: no se sabe (como siempre).</summary>
+            public TimeSpan? DiaPosterior { get; set; }
+        }
+
         /// <summary>
         /// Laborables de camino a partir de los cuales ya no se da por llegada «hoy» (3: lo normal es 1; 2 es un día de retraso de la
         /// recepción; con más, que lo mire alguien).
@@ -40,9 +63,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// sabe la tienda).</param>
         /// <param name="horaCorte">Hora de corte del picking de Algete.</param>
         /// <param name="esLaborable">Día → ¿es laborable en Algete?</param>
+        /// <param name="puntual">Sugerencia 1760: las horas de su ruta si es una reposición puntual; null si no lo es (lo de siempre).</param>
         /// <returns>El día (sin hora) desde el que esas unidades pueden salir en un picking.</returns>
         public static DateTime SaleEl(DateTime ahora, DateTime? terminada, Func<DateTime, TimeSpan?> horaLlegada, TimeSpan horaCorte,
-            Func<DateTime, bool> esLaborable)
+            Func<DateTime, bool> esLaborable, HoraPuntual puntual = null)
         {
             if (esLaborable == null)
             {
@@ -50,16 +74,26 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             }
             DateTime hoy = ahora.Date;
             DateTime comoSiempre = PrimerLaborableDesde(hoy.AddDays(1), esLaborable);
-            if (!terminada.HasValue || terminada.Value.Date >= hoy)
+            if (!terminada.HasValue || terminada.Value.Date > hoy)
             {
                 return comoSiempre;
+            }
+            if (terminada.Value.Date == hoy)
+            {
+                // Sugerencia 1760: la puntual de hoy en un día sin viaje de su ruta sale hoy de la tienda y llega hoy a Algete
+                if (puntual?.MismoDia == null || !esLaborable(hoy) || horaLlegada?.Invoke(hoy) != null)
+                {
+                    return comoSiempre;
+                }
+                return puntual.MismoDia.Value < horaCorte && hoy < comoSiempre ? hoy : comoSiempre;
             }
             DateTime diaLlegada = PrimerLaborableDesde(hoy, esLaborable);
             if (LaborablesDeCamino(terminada.Value, diaLlegada, esLaborable) > LABORABLES_MAXIMOS_DE_CAMINO)
             {
                 return comoSiempre;
             }
-            TimeSpan? hora = horaLlegada?.Invoke(diaLlegada);
+            // Sugerencia 1760: la puntual ya salió de la tienda; sin viaje ese día, con la hora (b) de su ruta
+            TimeSpan? hora = horaLlegada?.Invoke(diaLlegada) ?? puntual?.DiaPosterior;
             if (!hora.HasValue || hora.Value >= horaCorte)
             {
                 return comoSiempre;

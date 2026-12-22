@@ -168,6 +168,25 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Tests: `ReglaReposicionDeCaminoTests` (Bellsur, hoy, sin fecha, después del corte, sin viaje, fin de semana, puente del 07-08/12, 3 y 4
   laborables, y el motor de verdad). Supuesto sin comprobar: el viaje de Reina del jueves llega antes de las 11:00.
 - La hora de llegada que usa ya no es la fija del calendario: es la (b) aprendida de las lecturas (ver la sección siguiente).
+- La puntual de un día sin viaje llega hoy (sugerencia 1760, Carlos 22/12/26): ver la sección del mismo nombre aquí abajo.
+
+### La puntual de un día sin viaje llega hoy (sugerencia 1760, Carlos 22/12/26)
+- Carlos: «en cuanto Reina o Alcobendas rellenan la reposición para dar al repartidor, aunque no sea su día de ruta, tenemos que empezar a
+  tener en cuenta esos productos […] porque llegarán a Algete antes de lo previsto». La puntual en un día sin viaje solo se hace si el
+  repartidor pasa hoy por la tienda o la lleva un compañero (`reposiciones-festivos.md`).
+- Dato: `SQL_EN_CAMINO_A_ALGETE` (MISMA consulta, sin consultas nuevas por pedido) trae una 7.ª columna: si el traspaso tiene cabecera
+  `ReposicionesTraspasos` con Herramienta «Puntual» → `ReposicionEnCaminoAlgete.Puntual`.
+- LA REGLA (`ReglaReposicionDeCamino.SaleEl`, parámetro opcional `HoraPuntual`; null = lo de siempre), solo para puntuales:
+  - Terminada HOY, hoy laborable en Algete y SIN viaje de su ruta en el calendario: llega hoy a la hora (a) de su ruta; antes del corte del
+    picking sale hoy; si no, como siempre (el laborable siguiente). Con viaje hoy, como siempre: la del día con viaje NO cambia.
+  - Terminada ANTES de hoy y sin viaje de su ruta el día de llegada: ya salió de la tienda, llega con la hora (b) de su ruta en vez de esperar
+    al siguiente viaje del calendario. El tope de 3 laborables de camino, igual.
+- La hora (`CalculadoraFechaEntregaAgencia.HoraPuntual`): ese día no hay fila del calendario, así que la base es la hora de llegada MÁS TARDÍA
+  de las filas activas de su ruta (la prudente) y encima la aprendida (a)/(b) con sus límites de siempre (`HorasLlegadaReposiciones.MismoDia`
+  nuevo y `DiaPosterior`). Sin filas de su ruta, como siempre. Con la (a) aprendida de Reina y Alcobendas (≈14:30-15:00) y un corte por la
+  mañana, en la práctica la puntual de hoy suele seguir dando «mañana» (lo que ya daba antes: lo de camino sale el laborable siguiente);
+  la diferencia está en las de días anteriores sin leer y en cortes más tardíos.
+- Tests: `ReglaReposicionDeCaminoTests` (Puntual_… y Motor_Puntual…, los de siempre sin tocar).
 
 ### Hora de llegada de las reposiciones aprendida de las lecturas reales (Carlos 03/12/26)
 - Por qué: el calendario dice 13:30 en ALC→ALG y REI→ALG, pero de verdad (dbo.ReposicionesTraspasos desde el 13/10/26, 156 reposiciones,

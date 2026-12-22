@@ -67,10 +67,16 @@ GROUP BY p.Número";
         /// de la entrada (5.ª columna) y el código reparte: ALG → <see cref="DatosSombraModoServicio.EnCaminoAAlgete"/>, REI/ALC →
         /// <see cref="DatosSombraModoServicio.EnCaminoATiendas"/> (lo que Algete manda a una tienda, que antes se daba por «de camino a Algete»).
         /// Mide lo mismo que antes (neto por empresa, traspaso y producto &gt; 0 = terminada y sin recibir), para cualquier destino.</para>
+        /// <para>Sugerencia 1760 (Carlos, 22/12/26): y si el traspaso es una reposición PUNTUAL (7.ª columna, cabecera ReposicionesTraspasos con
+        /// Herramienta «Puntual»), para <see cref="ReglaReposicionDeCamino"/>: la puntual de un día sin viaje del calendario sale ese día de la
+        /// tienda (con el repartidor que tiene parada allí o con un compañero) y llega a Algete ese mismo día.</para>
         /// </summary>
         internal const string SQL_EN_CAMINO_A_ALGETE = @"
 SELECT RTRIM(p.Número), p.NºTraspaso, RTRIM(MAX(CASE WHEN p.Cantidad > 0 THEN p.[Delegación] END)), SUM(CAST(p.Cantidad AS int)),
-       MAX(CASE WHEN p.Cantidad > 0 THEN p.Fecha END), RTRIM(MAX(CASE WHEN p.Cantidad > 0 THEN p.[Almacén] END))
+       MAX(CASE WHEN p.Cantidad > 0 THEN p.Fecha END), RTRIM(MAX(CASE WHEN p.Cantidad > 0 THEN p.[Almacén] END)),
+       CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.ReposicionesTraspasos t WITH (NOLOCK)
+                              WHERE t.Empresa = p.Empresa AND t.NumTraspaso = p.NºTraspaso AND t.Herramienta = '" + Reposiciones.HerramientasReposicion.PUNTUAL + @"')
+                 THEN 1 ELSE 0 END AS bit)
 FROM PreExtrProducto p WITH (NOLOCK)
 WHERE p.Empresa IN (@empresa, @espejo) AND p.Número IN ({0}) AND p.NºTraspaso > 0
 GROUP BY p.Empresa, p.Número, p.NºTraspaso
@@ -243,7 +249,8 @@ VALUES (@origen, @empresa, @pedido, @esPresupuesto, @cliente, @contacto, @usuari
                         if (!lector.IsDBNull(1))
                         {
                             AnadirEnCamino(datos, Cadena(lector, 0), Convert.ToInt32(lector.GetValue(1)), Cadena(lector, 2), lector.GetInt32(3),
-                                lector.IsDBNull(4) ? (DateTime?)null : lector.GetDateTime(4), Cadena(lector, 5));
+                                lector.IsDBNull(4) ? (DateTime?)null : lector.GetDateTime(4), Cadena(lector, 5),
+                                puntual: lector.FieldCount > 6 && !lector.IsDBNull(6) && lector.GetBoolean(6));
                         }
                     });
                 }
@@ -279,8 +286,9 @@ VALUES (@origen, @empresa, @pedido, @esPresupuesto, @cliente, @contacto, @usuari
         /// del 15/12/26) → <see cref="DatosSombraModoServicio.EnCaminoAAlgete"/>; una tienda (REI, ALC) →
         /// <see cref="DatosSombraModoServicio.EnCaminoATiendas"/>; cualquier otro almacén, a ninguna (no es de las sedes: no se sabe situar). Pura.
         /// </summary>
+        /// <param name="puntual">Sugerencia 1760: el traspaso es una reposición puntual (solo cuenta en lo que va a Algete).</param>
         internal static void AnadirEnCamino(DatosSombraModoServicio datos, string producto, int traspaso, string delegacion, int unidades,
-            DateTime? terminada, string almacenEntrada)
+            DateTime? terminada, string almacenEntrada, bool puntual = false)
         {
             string destino = almacenEntrada?.Trim().ToUpperInvariant();
             if (string.IsNullOrEmpty(destino) || destino == Constantes.Almacenes.ALGETE)
@@ -291,7 +299,8 @@ VALUES (@origen, @empresa, @pedido, @esPresupuesto, @cliente, @contacto, @usuari
                     Traspaso = traspaso,
                     Tienda = delegacion,
                     Unidades = unidades,
-                    Terminada = terminada
+                    Terminada = terminada,
+                    Puntual = puntual
                 });
             }
             else if (RepartidorStockFechaEntregaAgencia.TIENDAS.Contains(destino))

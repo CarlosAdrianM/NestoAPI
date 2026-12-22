@@ -848,6 +848,8 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
         private readonly IRegistroReposicionesTraspasos registro;
         private readonly Func<string, string, DateTime, Task<IDisposable>> bloquear;
         private readonly IViajesReposicionPuntual viajes;
+        /// <summary>Sugerencia 1760: si el repartidor pasa hoy por la tienda (solo se lee en un día sin viaje del calendario).</summary>
+        private readonly ILectorParadasTienda paradasTienda;
         private readonly CalculadoraFechaReposicion calculadora;
         private readonly IStockLibreReposicionPuntual stockLibre;
         /// <summary>Sugerencia 753: el stock a 0 de lo que «No está». Null: no se toca (pruebas que no lo miran).</summary>
@@ -871,7 +873,8 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
                 new ViajesReposicionPuntualSql(db),
                 new StockLibreReposicionPuntualSql(db),
                 new CalculadoraFechaReposicion(),
-                new ServicioStockACeroNoEsta())
+                new ServicioStockACeroNoEsta(),
+                paradasTienda: new LectorParadasTiendaSql(db))
         {
             dbPropio = db;
         }
@@ -891,6 +894,9 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
         /// <param name="stockLibre">Sugerencia 581: lo que la tienda puede mandar sin dejar sin servir sus pedidos. Null: no se mira (pruebas).</param>
         /// <param name="calculadora">Sugerencia 581: festivos y viaje de hoy, como el job. Null: sin festivos (pruebas).</param>
         /// <param name="stockACero">Sugerencia 753: el stock a 0 de lo que «No está», después de terminar. Null: no se toca (pruebas).</param>
+        /// <param name="paradasTienda">
+        /// Sugerencia 1760: en un día sin viaje del calendario, si el repartidor pasa hoy por la tienda. Null: no se sabe (sin parada).
+        /// </param>
         internal ServicioPreparacionReposicion(IRepositorioPreparacionReposicion repositorio,
             Func<string, string, string, DateTime?, Task<List<LineaPropuestaReposicionDTO>>> propuesta,
             Func<string, bool, IUbicacionesReposicion> ubicaciones,
@@ -902,8 +908,10 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
             IStockLibreReposicionPuntual stockLibre = null,
             CalculadoraFechaReposicion calculadora = null,
             IServicioStockACeroNoEsta stockACero = null,
-            IRepositorioDescartarReposicion descartes = null)
+            IRepositorioDescartarReposicion descartes = null,
+            ILectorParadasTienda paradasTienda = null)
         {
+            this.paradasTienda = paradasTienda ?? SinLectorParadasTienda.Instancia;
             this.descartes = descartes ?? repositorio as IRepositorioDescartarReposicion;
             this.stockACero = stockACero;
             this.viajes = viajes ?? ViajesReposicionPuntualSinControl.Instancia;
@@ -1632,10 +1640,13 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
             {
                 throw Conflicto(estado.Motivo);
             }
-            // NestoAPI#814: si el repartidor ya ha pasado, solo con un compañero
-            if (laLleva == null && estado.SoloConCompanero && estado.FechaRecogida.HasValue)
+            // NestoAPI#814: si el repartidor ya ha pasado, solo con un compañero. Sugerencia 1760: y en un día sin viaje en el que el
+            // repartidor no pasa por la tienda (o ya ha pasado), también.
+            if (laLleva == null && estado.SoloConCompanero)
             {
-                throw Conflicto(ReglasReposicionPuntual.TextoRecogidaSoloCompanero(estado.FechaRecogida.Value));
+                throw Conflicto(estado.FechaRecogida.HasValue
+                    ? ReglasReposicionPuntual.TextoRecogidaSoloCompanero(estado.FechaRecogida.Value)
+                    : estado.Motivo);
             }
             if (laLleva != null && !estado.PuedeLlevarlaCompanero)
             {
@@ -1664,12 +1675,23 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
                 }
                 // Y que no se haya marcado la recogida mientras tanto (MarcarRecogida usa el mismo bloqueo). NestoAPI#814: con un
                 // compañero da igual: no la lleva el repartidor.
-                if (laLleva == null)
+                if (laLleva == null && estado.CierreHoy.HasValue)
                 {
                     ViajeReposicionDelDia viajeAhora = await viajes.LeerViajeDelDia(empresa, origen, destino, estado.CierreHoy.Value.Date).ConfigureAwait(false);
                     if (viajeAhora?.FechaRecogida != null)
                     {
                         throw Conflicto(ReglasReposicionPuntual.TextoRecogidaSoloCompanero(viajeAhora.FechaRecogida.Value));
+                    }
+                }
+                else if (laLleva == null)
+                {
+                    // Sugerencia 1760: día sin viaje; que el repartidor no haya hecho su parada (ni se haya llevado otra) mientras tanto
+                    EstadoReposicionPuntualDTO estadoAhora = await CalcularEstadoPuntual(empresa, origen, destino, momento, enPreparacion: false).ConfigureAwait(false);
+                    if (!estadoAhora.SePuede || estadoAhora.SoloConCompanero)
+                    {
+                        throw Conflicto(estadoAhora.FechaRecogida.HasValue
+                            ? ReglasReposicionPuntual.TextoRecogidaSoloCompanero(estadoAhora.FechaRecogida.Value)
+                            : estadoAhora.Motivo);
                     }
                 }
                 await ComprobarQueNoFaltaParaSusPedidos(empresa, origen, lineas).ConfigureAwait(false);
@@ -1777,7 +1799,10 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
             {
                 bool enPreparacion = (await repositorio.LeerLineasEnPreparacion(empresa, almacenOrigen.DiarioSalidaRep, origen).ConfigureAwait(false)).Any();
                 EstadoReposicionPuntualDTO estado = await CalcularEstadoPuntual(empresa, origen, destino, momento, enPreparacion).ConfigureAwait(false);
-                if (estado.Situacion != SituacionesReposicionPuntual.ABIERTA)
+                // Sugerencia 1760: en un día sin viaje, también si el repartidor ya ha hecho su parada (entrega primero y luego recoge
+                // los bultos de la puntual en la misma visita: Ariadna marca la recogida con el último bulto).
+                bool yaPasoSinViaje = estado.SinViajeCalendario && estado.Situacion == SituacionesReposicionPuntual.REPARTIDOR_YA_PASO;
+                if (estado.Situacion != SituacionesReposicionPuntual.ABIERTA && !yaPasoSinViaje)
                 {
                     throw Conflicto(estado.Motivo);
                 }
@@ -1785,7 +1810,8 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
                 {
                     throw Conflicto("Todavía no se puede marcar la recogida: falta lanzar Scripts/Issue581_ReposicionesTraspasos_Recogida.sql en la base de datos.");
                 }
-                await viajes.MarcarRecogida(empresa, origen, destino, estado.CierreHoy.Value.Date, momento, quien).ConfigureAwait(false);
+                // Sin viaje del calendario no hay cabeceras del job con el corte de hoy: se marcan las puntuales de hoy
+                await viajes.MarcarRecogida(empresa, origen, destino, (estado.CierreHoy ?? momento).Date, momento, quien).ConfigureAwait(false);
                 return await CalcularEstadoPuntual(empresa, origen, destino, momento, enPreparacion).ConfigureAwait(false);
             }
         }
@@ -1820,6 +1846,13 @@ INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @
                     && calculadora.ExcepcionDelDia(empresa, origen, destino, momento) == null;
                 nombreOrigen = await repositorio.LeerNombreAlmacen(empresa, origen).ConfigureAwait(false);
                 nombreDestino = await repositorio.LeerNombreAlmacen(empresa, destino).ConfigureAwait(false);
+                // Sugerencia 1760 (Carlos, 22/12/26): sin viaje del calendario, la puntual sale si el repartidor pasa hoy por la tienda
+                // (o la lleva un compañero). Con Algete cerrado hoy nadie la recibe: como siempre.
+                if (calculadora.EsLaborableAlmacen(momento, destino))
+                {
+                    LecturaParadasTienda paradas = await paradasTienda.Leer(empresa, origen, destino, momento.Date).ConfigureAwait(false);
+                    return ReglasReposicionPuntual.CalcularSinViaje(origen, destino, nombreOrigen, nombreDestino, festivo, paradas, enPreparacion);
+                }
             }
             return ReglasReposicionPuntual.Calcular(origen, destino, nombreOrigen, nombreDestino, viajeHoy, festivo, viaje, enPreparacion, momento);
         }

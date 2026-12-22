@@ -218,7 +218,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                                 Traspaso = porReposicion[i].Traspaso,
                                 Tienda = porReposicion[i].Tienda,
                                 Unidades = unidades,
-                                Terminada = porReposicion[i].Terminada
+                                Terminada = porReposicion[i].Terminada,
+                                Puntual = porReposicion[i].Puntual
                             });
                             deReposiciones += unidades;
                         }
@@ -446,7 +447,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     Traspaso = reposicion.Traspaso,
                     Tienda = reposicion.Tienda?.Trim(),
                     Unidades = paraEste,
-                    Terminada = reposicion.Terminada
+                    Terminada = reposicion.Terminada,
+                    Puntual = reposicion.Puntual
                 });
             }
             return tomadas;

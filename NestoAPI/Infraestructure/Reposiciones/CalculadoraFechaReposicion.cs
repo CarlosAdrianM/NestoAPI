@@ -327,6 +327,12 @@ namespace NestoAPI.Infraestructure.Reposiciones
             return siguiente;
         }
 
+        /// <summary>
+        /// Sugerencia 1760: ¿ese almacén trabaja ese día (ni sábado, ni domingo, ni festivo)? Para la puntual en un día sin viaje: con
+        /// Algete cerrado, nadie la recibe.
+        /// </summary>
+        public bool EsLaborableAlmacen(DateTime dia, string almacen) => EsLaborable(dia.Date, Limpiar(almacen));
+
         private bool EsLaborable(DateTime dia, string almacen)
         {
             return dia.DayOfWeek != DayOfWeek.Saturday && dia.DayOfWeek != DayOfWeek.Sunday && !esFestivo(dia, almacen);

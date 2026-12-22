@@ -1928,6 +1928,7 @@
     <Compile Include="Infraestructure\Reposiciones\AvisosReposicionAutomatica.cs" />
     <Compile Include="Infraestructure\Reposiciones\PermisoRellenarReposicionManual.cs" />
     <Compile Include="Infraestructure\Reposiciones\ProductosReposicionPuntual.cs" />
+    <Compile Include="Infraestructure\Reposiciones\ParadaRepartoTienda.cs" />
     <Compile Include="Infraestructure\Reposiciones\RecogidaReposiciones.cs" />
     <Compile Include="Infraestructure\Reposiciones\SeguimientoReposiciones.cs" />
     <Compile Include="Infraestructure\Reposiciones\DiferenciasReposicion.cs" />

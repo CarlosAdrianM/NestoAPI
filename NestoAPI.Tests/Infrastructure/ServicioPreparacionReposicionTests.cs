@@ -1273,7 +1273,23 @@ namespace NestoAPI.Tests.Infrastructure
                 },
                 viajes,
                 stockLibre,
-                calculadora);
+                calculadora,
+                paradasTienda: paradas);
+        }
+
+        /// <summary>Sugerencia 1760: lo que el reparto propio tiene hoy en la tienda (null = no se sabe, como sin lector).</summary>
+        private readonly LectorParadasEnMemoria paradas = new LectorParadasEnMemoria();
+
+        private sealed class LectorParadasEnMemoria : ILectorParadasTienda
+        {
+            public LecturaParadasTienda Lectura;
+            public readonly List<string> Lecturas = new List<string>();
+
+            public Task<LecturaParadasTienda> Leer(string empresa, string tienda, string destino, DateTime hoy)
+            {
+                Lecturas.Add($"{empresa} {tienda}→{destino} {hoy:dd/MM/yyyy}");
+                return Task.FromResult(Lectura);
+            }
         }
 
         private sealed class Soltar : IDisposable
@@ -1670,19 +1686,300 @@ namespace NestoAPI.Tests.Infrastructure
 
             NestoBusinessException error = await PuntualRechazada(ServicioPuntual());
 
-            Assert.AreEqual("Hoy no hay viaje de Alcobendas a Algete.", error.Message);
+            // Sugerencia 1760: sin parada del repartidor en la tienda (y sin compañero), el 409 lo explica
+            Assert.AreEqual("Hoy no hay viaje de Alcobendas a Algete y el repartidor no tiene hoy ninguna parada en Alcobendas.", error.Message);
             Assert.AreEqual(0, repositorio.Llamadas.Count, "No se bloquea ni se escribe nada");
         }
 
         [DataTestMethod]
-        [DataRow("ALC", DisplayName = "Festivo en la tienda")]
-        [DataRow("ALG", DisplayName = "Festivo en Algete")]
-        public async Task Puntual_DiaFestivo_NoHayViaje_Es409(string almacenFestivo)
+        [DataRow("ALC", "Hoy no hay viaje de Alcobendas a Algete: es festivo y el repartidor no tiene hoy ninguna parada en Alcobendas.",
+            DisplayName = "Festivo en la tienda")]
+        [DataRow("ALG", "Hoy no hay viaje de Alcobendas a Algete: es festivo.", DisplayName = "Festivo en Algete")]
+        public async Task Puntual_DiaFestivo_NoHayViaje_Es409(string almacenFestivo, string mensaje)
         {
             NestoBusinessException error = await PuntualRechazada(ServicioPuntual(calculadora: FestivoEn(almacenFestivo)));
 
-            Assert.AreEqual("Hoy no hay viaje de Alcobendas a Algete: es festivo.", error.Message);
+            // Sugerencia 1760: con Algete cerrado nadie la recibe (el texto de siempre); festivo solo en la tienda = día sin viaje
+            Assert.AreEqual(mensaje, error.Message);
             Assert.AreEqual(0, repositorio.Llamadas.Count);
+        }
+
+        // ---------------------------------------------------------------- Sugerencia 1760 (Carlos, 22/12/26): puntual en un día sin viaje
+
+        /// <summary>El martes 06/10/26 sin viaje de Alcobendas a Algete en el calendario (sí el lunes).</summary>
+        private void SinViajeHoyDeAlcobendas()
+        {
+            viajes.Calendario.RemoveAll(f => f.AlmacenOrigen == "ALC");
+            viajes.Calendario.Add(ViajesEnMemoria.Fila("ALC", 1, "09:00"));
+        }
+
+        private static LecturaParadasTienda Lectura(int reposicionesPendientes = 0, DateTime? reposicionEntregada = null, int internosEntrega = 0,
+            int internosRecogida = 0, DateTime? recogidaPuntual = null, bool laLleva = true) => new LecturaParadasTienda
+            {
+                HayTablaParadas = true,
+                HayTablaEnviosInternos = true,
+                ReposicionesPendientes = reposicionesPendientes,
+                ReposicionEntregada = reposicionEntregada,
+                InternosEntregaEnFurgoneta = internosEntrega,
+                InternosRecogidaPendiente = internosRecogida,
+                HayColumnaRecogida = true,
+                HayColumnaLaLleva = laLleva,
+                FechaRecogidaPuntual = recogidaPuntual,
+                UsuarioRecogidaPuntual = recogidaPuntual.HasValue ? "NUEVAVISION\\Andre" : null
+            };
+
+        [TestMethod]
+        public async Task SinViaje_ConParadaDelRepartidorEnLaTienda_SePuedeConElRepartidor_YSeHace()
+        {
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura(reposicionesPendientes: 1);
+            repositorio.Stocks["41980"] = 5;
+            repositorio.UltimoTraspaso = 80950;
+
+            EstadoReposicionPuntualDTO estado = await ServicioPuntual().LeerEstadoPuntual("1", "ALC");
+
+            Assert.AreEqual(SituacionesReposicionPuntual.ABIERTA, estado.Situacion);
+            Assert.IsTrue(estado.SePuede);
+            Assert.IsFalse(estado.SoloConCompanero);
+            Assert.IsTrue(estado.SinViajeCalendario);
+            Assert.IsTrue(estado.ParadaRepartoHoy);
+            Assert.IsTrue(estado.PuedeMarcarRecogida);
+            Assert.IsTrue(estado.PuedeLlevarlaCompanero);
+            Assert.IsNull(estado.Motivo);
+            Assert.IsNull(estado.CierreHoy);
+            Assert.AreEqual("Hoy no hay viaje de Alcobendas a Algete, pero el repartidor tiene parada hoy en Alcobendas (una reposición de Algete): " +
+                "se la llevará al pasar.", estado.Aviso);
+            CollectionAssert.AreEqual(new[] { "1 ALC→ALG 06/10/2026" }, paradas.Lecturas);
+
+            ResultadoTerminarReposicionDTO resultado = await ServicioPuntual().CrearPuntual(Peticion(("41980", 2)), Paloma);
+
+            Assert.AreEqual(80951, resultado.NumTraspaso);
+            Assert.IsNull(resultado.LaLleva);
+            Assert.IsTrue(repositorio.Llamadas.Contains("CABECERA crear 80951 ALC→ALG Puntual NUEVAVISION\\Paloma 06/10/2026 9:32 corte -"),
+                string.Join(" | ", repositorio.Llamadas));
+            Assert.IsFalse(repositorio.Llamadas.Any(l => l.StartsWith("COMPAÑERO")));
+            Assert.AreEqual(0, viajes.Lecturas.Count, "Sin viaje de hoy no se lee el viaje del calendario");
+        }
+
+        [TestMethod]
+        public async Task SinViaje_SinParadaNiCompanero_Es409QueLoExplica_YConCompaneroSeHace()
+        {
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura();
+            repositorio.Stocks["41980"] = 5;
+            repositorio.UltimoTraspaso = 80950;
+            const string motivo = "Hoy no hay viaje de Alcobendas a Algete y el repartidor no tiene hoy ninguna parada en Alcobendas. " +
+                "Si la lleva un compañero, indique quién.";
+
+            EstadoReposicionPuntualDTO estado = await ServicioPuntual().LeerEstadoPuntual("1", "ALC");
+            Assert.AreEqual(SituacionesReposicionPuntual.SIN_VIAJE, estado.Situacion);
+            Assert.IsTrue(estado.SePuede, "Se puede, pero solo con un compañero");
+            Assert.IsTrue(estado.SoloConCompanero);
+            Assert.IsFalse(estado.ParadaRepartoHoy);
+            Assert.IsFalse(estado.PuedeMarcarRecogida);
+            Assert.AreEqual(motivo, estado.Motivo);
+
+            NestoBusinessException error = await Assert.ThrowsExceptionAsync<NestoBusinessException>(
+                () => ServicioPuntual().CrearPuntual(Peticion(("41980", 1)), Paloma));
+            Assert.AreEqual(HttpStatusCode.Conflict, error.StatusCode);
+            Assert.AreEqual(motivo, error.Message);
+            Assert.AreEqual(0, repositorio.Llamadas.Count);
+
+            ResultadoTerminarReposicionDTO resultado = await ServicioPuntual().CrearPuntual(PeticionConCompanero("Manuel", ("41980", 1)), Paloma);
+            Assert.AreEqual(80951, resultado.NumTraspaso);
+            Assert.IsTrue(repositorio.Llamadas.Contains("COMPAÑERO 1 80951 «Manuel» 09:32 NUEVAVISION\\Paloma"), string.Join(" | ", repositorio.Llamadas));
+        }
+
+        [TestMethod]
+        public async Task SinViaje_SinLaColumnaLaLleva_NiConCompanero()
+        {
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura(laLleva: false);
+
+            EstadoReposicionPuntualDTO estado = await ServicioPuntual().LeerEstadoPuntual("1", "ALC");
+
+            Assert.IsFalse(estado.SePuede);
+            Assert.AreEqual("Hoy no hay viaje de Alcobendas a Algete y el repartidor no tiene hoy ninguna parada en Alcobendas.", estado.Motivo);
+            NestoBusinessException error = await PuntualRechazada(ServicioPuntual());
+            Assert.AreEqual(estado.Motivo, error.Message);
+        }
+
+        [TestMethod]
+        public async Task SinViaje_ElRepartidorYaHizoSuParada_SoloConCompanero()
+        {
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura(reposicionEntregada: AHORA.Date.AddHours(9).AddMinutes(10));
+            repositorio.Stocks["41980"] = 5;
+            repositorio.UltimoTraspaso = 80950;
+
+            EstadoReposicionPuntualDTO estado = await ServicioPuntual().LeerEstadoPuntual("1", "ALC");
+
+            Assert.AreEqual(SituacionesReposicionPuntual.REPARTIDOR_YA_PASO, estado.Situacion);
+            Assert.IsTrue(estado.SePuede);
+            Assert.IsTrue(estado.SoloConCompanero);
+            Assert.AreEqual(AHORA.Date.AddHours(9).AddMinutes(10), estado.RepartidorPasoHoy);
+            Assert.IsNull(estado.FechaRecogida, "No se ha llevado ninguna puntual");
+            const string motivo = "Hoy no hay viaje a Algete en el calendario y el repartidor ya ha pasado por Alcobendas (a las 9:10). " +
+                "Si la lleva un compañero, indique quién.";
+            Assert.AreEqual(motivo, estado.Motivo);
+
+            NestoBusinessException error = await PuntualRechazada(ServicioPuntual());
+            Assert.AreEqual(motivo, error.Message);
+            Assert.AreEqual(0, repositorio.Llamadas.Count);
+
+            ResultadoTerminarReposicionDTO resultado = await ServicioPuntual().CrearPuntual(PeticionConCompanero("Manuel", ("41980", 1)), Paloma);
+            Assert.AreEqual(80951, resultado.NumTraspaso);
+        }
+
+        [TestMethod]
+        public async Task SinViaje_AlgeteCerrado_NoSePuedeAunqueHayaParada()
+        {
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura(reposicionesPendientes: 1);
+
+            EstadoReposicionPuntualDTO estado = await ServicioPuntual(calculadora: FestivoEn("ALG")).LeerEstadoPuntual("1", "ALC");
+
+            Assert.AreEqual(SituacionesReposicionPuntual.SIN_VIAJE, estado.Situacion);
+            Assert.IsFalse(estado.SePuede);
+            Assert.IsFalse(estado.SinViajeCalendario, "Lo de siempre");
+            Assert.AreEqual("Hoy no hay viaje de Alcobendas a Algete.", estado.Motivo);
+            Assert.AreEqual(0, paradas.Lecturas.Count, "Con Algete cerrado ni se mira el reparto");
+            NestoBusinessException error = await PuntualRechazada(ServicioPuntual(calculadora: FestivoEn("ALG")));
+            Assert.AreEqual("Hoy no hay viaje de Alcobendas a Algete.", error.Message);
+        }
+
+        [TestMethod]
+        public async Task SinViaje_ElRepartidorHaceSuParadaMientrasSeEspera_Es409SinEscribir()
+        {
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura(reposicionesPendientes: 1);
+            repositorio.Stocks["41980"] = 5;
+            alBloquear = () => paradas.Lectura = Lectura(reposicionEntregada: AHORA.AddMinutes(-1));
+
+            NestoBusinessException error = await Assert.ThrowsExceptionAsync<NestoBusinessException>(
+                () => ServicioPuntual().CrearPuntual(Peticion(("41980", 1)), Paloma));
+
+            Assert.AreEqual(HttpStatusCode.Conflict, error.StatusCode);
+            StringAssert.Contains(error.Message, "ya ha pasado por Alcobendas (a las 9:31)");
+            CollectionAssert.AreEqual(new[] { "BLOQUEO 1 ALC 06/10/2026", "SOLTAR" }, repositorio.Llamadas);
+        }
+
+        [TestMethod]
+        public async Task SinViaje_ElRepartidorSeLlevaLaPuntual_SeMarcaLaRecogidaDeLasDeHoy_YLuegoSoloConCompanero()
+        {
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura(reposicionesPendientes: 1);
+
+            _ = await ServicioPuntual().MarcarRecogida(Recogida(), Andre);
+
+            CollectionAssert.AreEqual(new[] { "1 ALC→ALG 06/10/2026 09:32 NUEVAVISION\\Andre" }, viajes.Marcas, "El día de hoy: las puntuales de hoy");
+
+            paradas.Lectura = Lectura(reposicionesPendientes: 1, recogidaPuntual: AHORA);
+            EstadoReposicionPuntualDTO estado = await ServicioPuntual().LeerEstadoPuntual("1", "ALC");
+            Assert.AreEqual(SituacionesReposicionPuntual.RECOGIDA, estado.Situacion);
+            Assert.IsTrue(estado.SoloConCompanero);
+            Assert.AreEqual(AHORA, estado.FechaRecogida);
+            NestoBusinessException error = await PuntualRechazada(ServicioPuntual());
+            Assert.AreEqual("El repartidor ya se ha llevado la reposición de hoy (a las 9:32): lo que quede va en la siguiente. " +
+                "Si la lleva un compañero, indique quién.", error.Message);
+        }
+
+        [TestMethod]
+        public async Task SinViaje_EntregaPrimeroYRecogeDespuesEnLaMismaVisita_SeMarcaLaRecogida()
+        {
+            // Ariadna marca la recogida con el último bulto de la puntual aunque la parada de entrega ya esté hecha
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura(reposicionEntregada: AHORA.AddMinutes(-2));
+
+            _ = await ServicioPuntual().MarcarRecogida(Recogida(), Andre);
+
+            Assert.AreEqual(1, viajes.Marcas.Count);
+        }
+
+        [TestMethod]
+        public async Task SinViaje_SinParadaNiNada_NoSeMarcaLaRecogida()
+        {
+            SinViajeHoyDeAlcobendas();
+            paradas.Lectura = Lectura();
+
+            NestoBusinessException error = await Assert.ThrowsExceptionAsync<NestoBusinessException>(
+                () => ServicioPuntual().MarcarRecogida(Recogida(), Andre));
+
+            Assert.AreEqual(HttpStatusCode.Conflict, error.StatusCode);
+            Assert.AreEqual(0, viajes.Marcas.Count);
+        }
+
+        [TestMethod]
+        public async Task ConViajeDelCalendario_NiSeMiraElReparto()
+        {
+            paradas.Lectura = Lectura();
+
+            EstadoReposicionPuntualDTO estado = await ServicioPuntual().LeerEstadoPuntual("1", "ALC");
+
+            Assert.AreEqual(SituacionesReposicionPuntual.ABIERTA, estado.Situacion);
+            Assert.IsFalse(estado.SinViajeCalendario);
+            Assert.IsNull(estado.Aviso);
+            Assert.AreEqual(0, paradas.Lecturas.Count);
+        }
+
+        [TestMethod]
+        public void ReglaParada_LoQueCuentaYLoQueNo()
+        {
+            Assert.IsFalse(ReglaParadaRepartoTienda.Evaluar(null).Pendiente);
+            Assert.IsNull(ReglaParadaRepartoTienda.Evaluar(null).YaPaso);
+
+            ParadaRepartoTienda reposicion = ReglaParadaRepartoTienda.Evaluar(Lectura(reposicionesPendientes: 1));
+            Assert.IsTrue(reposicion.Pendiente);
+            Assert.AreEqual("una reposición de Algete", reposicion.Que);
+
+            Assert.AreEqual("un envío interno", ReglaParadaRepartoTienda.Evaluar(Lectura(internosEntrega: 1)).Que);
+            Assert.AreEqual("la recogida de envíos internos", ReglaParadaRepartoTienda.Evaluar(Lectura(internosRecogida: 2)).Que);
+            Assert.AreEqual("una reposición de Algete, envíos internos y la recogida de un envío interno",
+                ReglaParadaRepartoTienda.Evaluar(Lectura(reposicionesPendientes: 1, internosEntrega: 3, internosRecogida: 1)).Que);
+
+            // Con una parada pendiente manda la pendiente, aunque ya haya hecho otra hoy
+            ParadaRepartoTienda pendienteYHecha = ReglaParadaRepartoTienda.Evaluar(Lectura(reposicionesPendientes: 1, reposicionEntregada: AHORA));
+            Assert.IsTrue(pendienteYHecha.Pendiente);
+            Assert.IsNull(pendienteYHecha.YaPaso);
+
+            // Ya pasó: la última parada hecha hoy
+            LecturaParadasTienda hechas = Lectura(reposicionEntregada: AHORA.AddHours(-1));
+            hechas.InternoEntregado = AHORA.AddMinutes(-30);
+            hechas.InternoRecogido = AHORA.AddMinutes(-45);
+            Assert.AreEqual(AHORA.AddMinutes(-30), ReglaParadaRepartoTienda.Evaluar(hechas).YaPaso);
+
+            // Sin las tablas, lo que digan no cuenta
+            LecturaParadasTienda sinTablas = Lectura(reposicionesPendientes: 1, internosEntrega: 1, reposicionEntregada: AHORA);
+            sinTablas.HayTablaParadas = false;
+            sinTablas.HayTablaEnviosInternos = false;
+            Assert.IsFalse(ReglaParadaRepartoTienda.Evaluar(sinTablas).Pendiente);
+            Assert.IsNull(ReglaParadaRepartoTienda.Evaluar(sinTablas).YaPaso);
+        }
+
+        [TestMethod]
+        public void ReglasSinViaje_ConUnaEnPreparacion_PrimeroEnviala()
+        {
+            EstadoReposicionPuntualDTO estado = ReglasReposicionPuntual.CalcularSinViaje("ALC", "ALG", "Alcobendas", "Algete", false,
+                Lectura(reposicionesPendientes: 1), enPreparacion: true);
+
+            Assert.AreEqual(SituacionesReposicionPuntual.SIN_ENVIAR, estado.Situacion);
+            Assert.IsFalse(estado.SePuede);
+            Assert.AreEqual("Primero envíe la reposición que tiene en preparación.", estado.Motivo);
+        }
+
+        [TestMethod]
+        public void SqlParadasTienda_SoloLectura_ConTablasYColumnasOpcionales()
+        {
+            string sql = LectorParadasTiendaSql.SQL_PARADAS_TIENDA;
+            StringAssert.Contains(sql, "OBJECT_ID('dbo.RepartoParadasReposicion')");
+            StringAssert.Contains(sql, "OBJECT_ID('dbo.RepartoEnviosInternos')");
+            StringAssert.Contains(sql, "COL_LENGTH('dbo.ReposicionesTraspasos', 'LaLleva')");
+            StringAssert.Contains(sql, "m.EnvioId = -(1000000000 + 2 * e.Id)");
+            StringAssert.Contains(sql, "Herramienta = ''Puntual''");
+            foreach (string escritura in new[] { "INSERT ", "UPDATE ", "DELETE ", "MERGE " })
+            {
+                Assert.IsFalse(sql.ToUpperInvariant().Contains(escritura), escritura);
+            }
         }
 
         [TestMethod]
@@ -1936,7 +2233,7 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [DataTestMethod]
-        [DataRow("sinViaje", "Hoy no hay viaje de Alcobendas a Algete.")]
+        [DataRow("sinViaje", "Hoy no hay viaje de Alcobendas a Algete y el repartidor no tiene hoy ninguna parada en Alcobendas.")]
         [DataRow("sinRellenar", "Todavía no se ha rellenado la de hoy (se rellena sola a las 9:00).")]
         [DataRow("sinColumna", "falta lanzar Scripts/Issue581_ReposicionesTraspasos_Recogida.sql")]
         public async Task Recogida_CuandoNoToca_Es409(string caso, string mensaje)

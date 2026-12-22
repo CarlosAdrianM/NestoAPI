@@ -255,6 +255,16 @@ namespace NestoAPI.Infraestructure.Reposiciones
                 .ToList();
         }
 
+        /// <summary>
+        /// Sugerencia 1760: (a) la hora de llegada de lo que se prepara y se lee el mismo día (hora del calendario <paramref name="calendario"/>),
+        /// para la puntual de un día sin viaje del calendario.
+        /// </summary>
+        public TimeSpan MismoDia(string origen, string destino, TimeSpan calendario)
+        {
+            porRuta.TryGetValue(ReglaHoraLlegadaReposicion.Clave(origen, destino), out HoraAprendidaRuta a);
+            return ReglaHoraLlegadaReposicion.EfectivaMismoDia(a?.MismoDia, calendario);
+        }
+
         /// <summary>(b) La hora de llegada de lo terminado antes de hoy que viene en el viaje de hoy (hora del calendario <paramref name="calendario"/>).</summary>
         public TimeSpan DiaPosterior(string origen, string destino, TimeSpan calendario)
         {

@@ -1100,7 +1100,39 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 // Carlos (03/12/26): la hora aprendida (b), la de las cajas que se leen un día posterior al de su preparación
                 return entrada.HorasLlegada?.DiaPosterior(tienda, Constantes.Almacenes.ALGETE, calendario) ?? calendario;
             }
-            return ReglaReposicionDeCamino.SaleEl(entrada.Ahora, reposicion.Terminada, HoraLlegada, entrada.HoraCorte, EsLaborable);
+            return ReglaReposicionDeCamino.SaleEl(entrada.Ahora, reposicion.Terminada, HoraLlegada, entrada.HoraCorte, EsLaborable,
+                reposicion.Puntual ? HoraPuntual(tienda, empresa, entrada) : null);
+        }
+
+        /// <summary>
+        /// Sugerencia 1760: las horas de llegada de la ruta de una puntual para un día sin viaje en el calendario. Ese día no hay fila: la
+        /// hora del calendario es la MÁS TARDÍA de las filas activas de su ruta (tienda → Algete, misma empresa; la prudente: adelantar
+        /// una promesa es lo arriesgado), y sobre ella la aprendida (a) y (b) con sus límites de siempre. Sin filas de esa ruta, null.
+        /// Sin consultas: el calendario y las horas aprendidas ya están en la entrada.
+        /// </summary>
+        internal static ReglaReposicionDeCamino.HoraPuntual HoraPuntual(string tienda, string empresa, EntradaFechaEntregaAgencia entrada)
+        {
+            if (string.IsNullOrEmpty(tienda))
+            {
+                return null;
+            }
+            List<TimeSpan> horas = (entrada.Calendario ?? Enumerable.Empty<ReposicionCalendario>())
+                .Where(f => f != null && f.Activo
+                    && string.Equals(f.AlmacenOrigen?.Trim(), tienda, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(f.AlmacenDestino?.Trim(), Constantes.Almacenes.ALGETE, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(string.IsNullOrWhiteSpace(f.Empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : f.Empresa.Trim(), empresa, StringComparison.OrdinalIgnoreCase))
+                .Select(f => f.HoraLlegadaHabitual)
+                .ToList();
+            if (!horas.Any())
+            {
+                return null;
+            }
+            TimeSpan calendario = horas.Max();
+            return new ReglaReposicionDeCamino.HoraPuntual
+            {
+                MismoDia = entrada.HorasLlegada?.MismoDia(tienda, Constantes.Almacenes.ALGETE, calendario) ?? calendario,
+                DiaPosterior = entrada.HorasLlegada?.DiaPosterior(tienda, Constantes.Almacenes.ALGETE, calendario) ?? calendario
+            };
         }
 
         /// <summary>

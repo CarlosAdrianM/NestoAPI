@@ -192,5 +192,132 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
         {
             Assert.AreEqual(VIERNES_04, Motor(JUEVES_03.AddHours(10), JUEVES_03.AddHours(8)).FechaQueAplica);
         }
+
+        // ------------------------------------------------------------------ sugerencia 1760 (Carlos, 22/12/26): la puntual de un día sin viaje
+
+        private static readonly ReglaReposicionDeCamino.HoraPuntual PUNTUAL_A_LAS_NUEVE =
+            new ReglaReposicionDeCamino.HoraPuntual { MismoDia = NUEVE, DiaPosterior = NUEVE };
+
+        // Viaje de la ruta solo los jueves (el miércoles no hay)
+        private static TimeSpan? SoloJueves(DateTime dia) => dia.DayOfWeek == DayOfWeek.Thursday ? (TimeSpan?)NUEVE : null;
+
+        [TestMethod]
+        public void Puntual_TerminadaHoySinViaje_LlegaHoyAntesDelCorte_SaleHoy()
+        {
+            Assert.AreEqual(MIERCOLES_02, ReglaReposicionDeCamino.SaleEl(MIERCOLES_02.AddHours(8).AddMinutes(30), MIERCOLES_02.AddHours(8), SoloJueves, CORTE,
+                SoloFinDeSemana, PUNTUAL_A_LAS_NUEVE));
+            Assert.AreEqual(JUEVES_03, ReglaReposicionDeCamino.SaleEl(MIERCOLES_02.AddHours(8).AddMinutes(30), MIERCOLES_02.AddHours(8), SoloJueves, CORTE,
+                SoloFinDeSemana), "sin ser puntual, como siempre");
+        }
+
+        [TestMethod]
+        public void Puntual_TerminadaHoySinViaje_LlegaDespuesDelCorte_ComoSiempre()
+        {
+            var tarde = new ReglaReposicionDeCamino.HoraPuntual { MismoDia = new TimeSpan(15, 0, 0), DiaPosterior = NUEVE };
+            Assert.AreEqual(JUEVES_03, ReglaReposicionDeCamino.SaleEl(MIERCOLES_02.AddHours(8), MIERCOLES_02.AddHours(8), SoloJueves, CORTE, SoloFinDeSemana, tarde));
+            Assert.AreEqual(JUEVES_03, ReglaReposicionDeCamino.SaleEl(MIERCOLES_02.AddHours(8), MIERCOLES_02.AddHours(8), SoloJueves, CORTE, SoloFinDeSemana,
+                new ReglaReposicionDeCamino.HoraPuntual()), "sin hora de su ruta, como siempre");
+        }
+
+        [TestMethod]
+        public void Puntual_TerminadaHoyConViajeDelCalendario_ComoSiempre()
+        {
+            Assert.AreEqual(VIERNES_04, ReglaReposicionDeCamino.SaleEl(JUEVES_03.AddHours(8).AddMinutes(30), JUEVES_03.AddHours(8), SoloJueves, CORTE,
+                SoloFinDeSemana, PUNTUAL_A_LAS_NUEVE), "el día con viaje no cambia nada");
+        }
+
+        [TestMethod]
+        public void Puntual_TerminadaAyerSinViajeHoy_LlegaHoyConLaHoraDeSuRuta()
+        {
+            // Martes 01/12 puntual sin viaje, sin leer; miércoles 02/12 tampoco hay viaje: ya salió de la tienda
+            Assert.AreEqual(MIERCOLES_02, ReglaReposicionDeCamino.SaleEl(MIERCOLES_02.AddHours(6), MARTES_01.AddHours(17), SoloJueves, CORTE,
+                SoloFinDeSemana, PUNTUAL_A_LAS_NUEVE));
+            Assert.AreEqual(JUEVES_03, ReglaReposicionDeCamino.SaleEl(MIERCOLES_02.AddHours(6), MARTES_01.AddHours(17), SoloJueves, CORTE, SoloFinDeSemana),
+                "sin ser puntual, como siempre");
+        }
+
+        [TestMethod]
+        public void Puntual_SabadoODomingo_ComoSiempre()
+        {
+            DateTime sabado = new DateTime(2026, 12, 5);
+            Assert.AreEqual(LUNES_07, ReglaReposicionDeCamino.SaleEl(sabado.AddHours(10), sabado.AddHours(9), d => null, CORTE, SoloFinDeSemana, PUNTUAL_A_LAS_NUEVE));
+        }
+
+        private static ResultadoFechaEntregaAgencia MotorPuntual(DateTime ahora, DateTime? terminada, bool puntual,
+            NestoAPI.Infraestructure.Reposiciones.HorasLlegadaReposiciones horas = null)
+        {
+            return new CalculadoraFechaEntregaAgencia((d, a) => !SoloFinDeSemana(d)).Calcular(new EntradaFechaEntregaAgencia
+            {
+                Lineas = new List<LineaFechaEntregaAgencia>
+                {
+                    new LineaFechaEntregaAgencia
+                    {
+                        Producto = "38409", Cantidad = 1, BaseImponible = 15, EnCaminoDeTiendas = 1,
+                        EnCaminoReposiciones = new List<ReposicionEnCaminoAlgete>
+                        {
+                            new ReposicionEnCaminoAlgete { Producto = "38409", Traspaso = 81990, Tienda = "REI", Unidades = 1, Terminada = terminada, Puntual = puntual }
+                        }
+                    }
+                },
+                ModoServicio = Constantes.Pedidos.ModosServicio.TRAS_REPONER_DE_TIENDAS,
+                ModoFacturacion = Constantes.Pedidos.ModosFacturacion.POR_ENTREGAS,
+                Ruta = "FW",
+                Ahora = ahora,
+                HoraCorte = CORTE,
+                // Reina → Algete solo el jueves, a las 9:00
+                Calendario = CalendarioReina().Where(f => f.DiaSemana == 4).ToList(),
+                HorasLlegada = horas
+            });
+        }
+
+        [TestMethod]
+        public void Motor_PuntualDelMiercolesSinViaje_SaleElMiercoles_YLaDeSiempreElJueves()
+        {
+            Assert.AreEqual(MIERCOLES_02, MotorPuntual(MIERCOLES_02.AddHours(8).AddMinutes(30), MIERCOLES_02.AddHours(8), puntual: true).FechaQueAplica);
+            Assert.AreEqual(JUEVES_03, MotorPuntual(MIERCOLES_02.AddHours(8).AddMinutes(30), MIERCOLES_02.AddHours(8), puntual: false).FechaQueAplica);
+        }
+
+        [TestMethod]
+        public void Motor_PuntualConHoraAprendidaDespuesDelCorte_ComoSiempre()
+        {
+            var horas = new NestoAPI.Infraestructure.Reposiciones.HorasLlegadaReposiciones(new[]
+            {
+                new NestoAPI.Infraestructure.Reposiciones.HoraAprendidaRuta { Origen = "REI", Destino = "ALG", MismoDia = new TimeSpan(9, 45, 0) }
+            });
+            // La (a) aprendida, 9:45, con sus límites (nunca más de 1 hora antes del calendario): antes del corte de las 11:00
+            Assert.AreEqual(MIERCOLES_02, MotorPuntual(MIERCOLES_02.AddHours(8), MIERCOLES_02.AddHours(8), true, horas).FechaQueAplica);
+
+            var tarde = new NestoAPI.Infraestructure.Reposiciones.HorasLlegadaReposiciones(new[]
+            {
+                new NestoAPI.Infraestructure.Reposiciones.HoraAprendidaRuta { Origen = "REI", Destino = "ALG", MismoDia = new TimeSpan(15, 0, 0) }
+            });
+            Assert.AreEqual(JUEVES_03, MotorPuntual(MIERCOLES_02.AddHours(8), MIERCOLES_02.AddHours(8), true, tarde).FechaQueAplica);
+        }
+
+        [TestMethod]
+        public void HoraPuntual_LaMasTardiaDelCalendarioDeSuRuta_YSinFilasNull()
+        {
+            var entrada = new EntradaFechaEntregaAgencia { Empresa = "1", Calendario = CalendarioReina() };
+
+            ReglaReposicionDeCamino.HoraPuntual hora = CalculadoraFechaEntregaAgencia.HoraPuntual("REI", "1", entrada);
+
+            Assert.AreEqual(new TimeSpan(13, 30, 0), hora.MismoDia);
+            Assert.AreEqual(new TimeSpan(13, 30, 0), hora.DiaPosterior);
+            Assert.IsNull(CalculadoraFechaEntregaAgencia.HoraPuntual("ALC", "1", entrada));
+            Assert.IsNull(CalculadoraFechaEntregaAgencia.HoraPuntual(null, "1", entrada));
+        }
+
+        [TestMethod]
+        public void LecturaEnCamino_LaPuntualLlegaAlMotor()
+        {
+            var datos = new DatosSombraModoServicio();
+            RepositorioSombraModoServicioSql.AnadirEnCamino(datos, "38409", 81990, "REI", 1, MIERCOLES_02, "ALG", puntual: true);
+            RepositorioSombraModoServicioSql.AnadirEnCamino(datos, "38409", 81991, "REI", 1, MIERCOLES_02, "ALG");
+
+            Assert.IsTrue(datos.EnCaminoAAlgete.Single(r => r.Traspaso == 81990).Puntual);
+            Assert.IsFalse(datos.EnCaminoAAlgete.Single(r => r.Traspaso == 81991).Puntual);
+            StringAssert.Contains(RepositorioSombraModoServicioSql.SQL_EN_CAMINO_A_ALGETE, "t.Herramienta = 'Puntual'");
+            StringAssert.Contains(RepositorioSombraModoServicioSql.SQL_EN_CAMINO_A_ALGETE, "HAVING SUM(CAST(p.Cantidad AS int)) > 0");
+        }
     }
 }
