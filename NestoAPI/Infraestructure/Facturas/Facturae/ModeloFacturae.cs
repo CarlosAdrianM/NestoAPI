@@ -24,6 +24,11 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         /// <summary>El desglose de impuestos de la cabecera (uno por tipo de IVA y recargo), con las cuotas de la factura real.</summary>
         public List<ImpuestoFacturae> Impuestos { get; set; } = new List<ImpuestoFacturae>();
         public List<VencimientoFacturae> Vencimientos { get; set; } = new List<VencimientoFacturae>();
+        /// <summary>
+        /// Suplidos (Carlos 22/12/26, <see cref="ReglaSuplidoFactura"/>): fuera de Items, de la base y de los impuestos; van en
+        /// InvoiceTotals/ReimbursableExpenses y suman en TotalExecutableAmount. Vacía = el fichero de siempre.
+        /// </summary>
+        public List<SuplidoFacturae> Suplidos { get; set; } = new List<SuplidoFacturae>();
 
         /// <summary>BatchIdentifier: NIF del emisor + número + serie (máx. 70).</summary>
         public string IdentificadorLote => Recortar((Emisor?.Nif ?? string.Empty) + (Numero ?? string.Empty) + (Serie ?? string.Empty), 70);
@@ -123,6 +128,32 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         public string Iban { get; set; }
         /// <summary>La forma de pago de Nesto (TRN, RCB…), solo para la comprobación.</summary>
         public string FormaPagoNesto { get; set; }
+    }
+
+    /// <summary>
+    /// Un suplido (ReimbursableExpenses de Facturae 3.2.2): ReimbursableExpensesSellerParty y BuyerParty (TaxIdentification,
+    /// opcionales), IssueDate, InvoiceNumber e InvoiceSeriesCode (opcionales) y ReimbursableExpensesAmount (obligatorio).
+    /// </summary>
+    public class SuplidoFacturae
+    {
+        /// <summary>Nº de orden de la línea de la factura (solo para la comprobación).</summary>
+        public int Linea { get; set; }
+        /// <summary>El texto de la línea (solo para la comprobación: el esquema no tiene descripción del suplido).</summary>
+        public string Descripcion { get; set; }
+        /// <summary>La cuenta puente de la línea (solo para la comprobación).</summary>
+        public string Cuenta { get; set; }
+        /// <summary>ReimbursableExpensesSellerParty, o null para no escribirlo.</summary>
+        public ParteFacturae Vendedor { get; set; }
+        /// <summary>ReimbursableExpensesBuyerParty, o null para no escribirlo.</summary>
+        public ParteFacturae Comprador { get; set; }
+        /// <summary>IssueDate del documento del suplido, o null.</summary>
+        public DateTime? FechaDocumento { get; set; }
+        /// <summary>InvoiceNumber del documento del suplido (TextMax20), o null.</summary>
+        public string NumeroDocumento { get; set; }
+        /// <summary>InvoiceSeriesCode del documento del suplido (TextMax20), o null.</summary>
+        public string SerieDocumento { get; set; }
+        /// <summary>ReimbursableExpensesAmount: la base de la línea en la factura (sin IVA: un suplido no lo lleva).</summary>
+        public decimal Importe { get; set; }
     }
 
     /// <summary>NestoAPI#903: el bloque Corrective de una rectificativa (la factura que rectifica y por qué).</summary>

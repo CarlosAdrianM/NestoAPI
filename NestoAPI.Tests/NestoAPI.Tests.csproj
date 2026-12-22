@@ -1455,6 +1455,7 @@
     <Compile Include="Infrastructure\Proyectos\ServicioProyectosCostesProfesoraTests.cs" />
     <Compile Include="Controllers\FestivosControllerTests.cs" />
     <Compile Include="Infrastructure\Facturas\FacturaeTests.cs" />
+    <Compile Include="Infrastructure\Facturas\FacturaeSuplidosTests.cs" />
     <Compile Include="Infrastructure\AvisoFestivosSinCargarJobsServiceTests.cs" />
     <Compile Include="Infrastructure\UbicacionesHuerfanasJobsServiceTests.cs" />
     <Compile Include="Models\RecursosHumanos\GestorFestivosPrimerLaborableTests.cs" />

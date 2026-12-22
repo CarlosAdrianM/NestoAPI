@@ -1393,6 +1393,7 @@
     <Compile Include="Infraestructure\Facturas\Facturae\ReglasDir3.cs" />
     <Compile Include="Infraestructure\Facturas\Facturae\RepositorioClientesFacturaElectronica.cs" />
     <Compile Include="Infraestructure\Facturas\Facturae\ServicioFacturae.cs" />
+    <Compile Include="Infraestructure\Facturas\ReglaSuplidoFactura.cs" />
     <Compile Include="Infraestructure\Facturas\GestorFacturas.cs" />
     <Compile Include="Infraestructure\Facturas\GeneradorPdfFacturasQuestPdf.cs" />
     <Compile Include="Infraestructure\Facturas\IGeneradorPdfFacturas.cs" />

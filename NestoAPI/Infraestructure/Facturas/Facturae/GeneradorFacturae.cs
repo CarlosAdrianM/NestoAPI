@@ -12,7 +12,12 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
     {
         public decimal TotalBruto { get; set; }
         public decimal TotalImpuestos { get; set; }
+        /// <summary>InvoiceTotal: base + impuestos, SIN los suplidos.</summary>
         public decimal TotalFactura { get; set; }
+        /// <summary>TotalReimbursableExpenses: la suma de los suplidos (0 si no hay).</summary>
+        public decimal TotalSuplidos { get; set; }
+        /// <summary>TotalExecutableAmount: lo que se cobra = <see cref="TotalFactura"/> + <see cref="TotalSuplidos"/>. Sin suplidos, el total.</summary>
+        public decimal TotalAEjecutar => TotalFactura + TotalSuplidos;
     }
 
     /// <summary>
@@ -40,11 +45,13 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         {
             decimal bruto = RoundingHelper.DosDecimalesRound(modelo.Lineas.Sum(l => l.ImporteBruto));
             decimal impuestos = modelo.Impuestos.Sum(i => RoundingHelper.DosDecimalesRound(i.Cuota) + RoundingHelper.DosDecimalesRound(i.CuotaRecargo));
+            decimal suplidos = (modelo.Suplidos ?? new System.Collections.Generic.List<SuplidoFacturae>()).Sum(s => RoundingHelper.DosDecimalesRound(s.Importe));
             return new TotalesFacturae
             {
                 TotalBruto = bruto,
                 TotalImpuestos = impuestos,
-                TotalFactura = bruto + impuestos
+                TotalFactura = bruto + impuestos,
+                TotalSuplidos = suplidos
             };
         }
 
@@ -90,7 +97,7 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
             Texto(x, "InvoicesCount", "1");
             Importe(x, "TotalInvoicesAmount", totales.TotalFactura);
             Importe(x, "TotalOutstandingAmount", totales.TotalFactura);
-            Importe(x, "TotalExecutableAmount", totales.TotalFactura);
+            Importe(x, "TotalExecutableAmount", totales.TotalAEjecutar);
             Texto(x, "InvoiceCurrencyCode", MONEDA);
             x.WriteEndElement(); // Batch
             x.WriteEndElement(); // FileHeader
@@ -172,8 +179,24 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
             Texto(x, "TotalTaxOutputs", Dos(totales.TotalImpuestos));
             Texto(x, "TotalTaxesWithheld", Dos(0));
             Texto(x, "InvoiceTotal", Dos(totales.TotalFactura));
+            // Suplidos (Facturaev3_2_2.xsd, InvoiceTotalsType): ReimbursableExpenses va tras InvoiceTotal (y Subsidies/PaymentsOnAccount,
+            // que no usamos) y antes de TotalOutstandingAmount; TotalReimbursableExpenses, tras TotalExecutableAmount, que los suma.
+            bool haySuplidos = m.Suplidos != null && m.Suplidos.Any();
+            if (haySuplidos)
+            {
+                x.WriteStartElement("ReimbursableExpenses");
+                foreach (SuplidoFacturae suplido in m.Suplidos)
+                {
+                    Suplido(x, suplido);
+                }
+                x.WriteEndElement();
+            }
             Texto(x, "TotalOutstandingAmount", Dos(totales.TotalFactura));
-            Texto(x, "TotalExecutableAmount", Dos(totales.TotalFactura));
+            Texto(x, "TotalExecutableAmount", Dos(totales.TotalAEjecutar));
+            if (haySuplidos)
+            {
+                Texto(x, "TotalReimbursableExpenses", Dos(totales.TotalSuplidos));
+            }
             x.WriteEndElement();
 
             x.WriteStartElement("Items");
@@ -277,6 +300,28 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
             x.WriteEndElement();
         }
 
+        /// <summary>ReimbursableExpensesType: SellerParty?, BuyerParty?, IssueDate?, InvoiceNumber?, InvoiceSeriesCode?, ReimbursableExpensesAmount.</summary>
+        private static void Suplido(XmlWriter x, SuplidoFacturae s)
+        {
+            x.WriteStartElement("ReimbursableExpenses");
+            if (s.Vendedor != null && !string.IsNullOrWhiteSpace(s.Vendedor.Nif))
+            {
+                Identificacion(x, s.Vendedor, "ReimbursableExpensesSellerParty");
+            }
+            if (s.Comprador != null && !string.IsNullOrWhiteSpace(s.Comprador.Nif))
+            {
+                Identificacion(x, s.Comprador, "ReimbursableExpensesBuyerParty");
+            }
+            if (s.FechaDocumento.HasValue)
+            {
+                Texto(x, "IssueDate", Fecha(s.FechaDocumento.Value));
+            }
+            TextoOpcional(x, "InvoiceNumber", ModeloFacturae.Recortar(s.NumeroDocumento?.Trim(), 20));
+            TextoOpcional(x, "InvoiceSeriesCode", ModeloFacturae.Recortar(s.SerieDocumento?.Trim(), 20));
+            Texto(x, "ReimbursableExpensesAmount", Dos(s.Importe));
+            x.WriteEndElement();
+        }
+
         private static void Impuesto(XmlWriter x, decimal tipoIva, decimal baseImponible, decimal cuota, decimal tipoRecargo, decimal cuotaRecargo, Func<decimal, string> formatoBase)
         {
             x.WriteStartElement("Tax");
@@ -294,9 +339,9 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
             x.WriteEndElement();
         }
 
-        private static void Identificacion(XmlWriter x, ParteFacturae parte)
+        private static void Identificacion(XmlWriter x, ParteFacturae parte, string elemento = "TaxIdentification")
         {
-            x.WriteStartElement("TaxIdentification");
+            x.WriteStartElement(elemento);
             Texto(x, "PersonTypeCode", parte.TipoPersona ?? "J");
             Texto(x, "ResidenceTypeCode", "R");
             Texto(x, "TaxIdentificationNumber", parte.Nif);

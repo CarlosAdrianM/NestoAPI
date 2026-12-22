@@ -58,6 +58,11 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         public List<FacturaOriginalFacturae> FacturasOriginales { get; set; } = new List<FacturaOriginalFacturae>();
         public DatosOrganismoFacturae Organismo { get; set; }
         public ReferenciasFacturae Referencias { get; set; }
+        /// <summary>
+        /// La cuenta puente de los suplidos (ParametrosUsuario «(defecto)», <see cref="ReglaSuplidoFactura.CLAVE_CUENTA_SUPLIDOS"/>).
+        /// Null o vacía = no hay suplidos: el fichero de siempre.
+        /// </summary>
+        public string CuentaSuplidos { get; set; }
     }
 
     /// <summary>NestoAPI#903: el modelo listo para escribir, o lo que falta (de usted) y los avisos que no impiden descargarlo.</summary>
@@ -158,7 +163,13 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
 
             // Líneas
             List<LineaFacturae> lineas = new List<LineaFacturae>();
-            List<LinPedidoVta> origen = (datos.Lineas ?? new List<LinPedidoVta>()).OrderBy(l => l.Nº_Orden).ToList();
+            List<LinPedidoVta> todas = (datos.Lineas ?? new List<LinPedidoVta>()).OrderBy(l => l.Nº_Orden).ToList();
+            // Suplidos (Carlos 22/12/26): las líneas de la cuenta puente no van en Items ni en la base ni en los impuestos,
+            // sino en el bloque de suplidos. Sin cuenta configurada no hay ninguno y todo sigue como siempre.
+            string cuentaSuplidos = ReglaSuplidoFactura.Normalizar(datos.CuentaSuplidos);
+            List<LinPedidoVta> lineasSuplido = todas.Where(l => ReglaSuplidoFactura.EsSuplido(l, cuentaSuplidos)).ToList();
+            List<LinPedidoVta> origen = todas.Except(lineasSuplido).ToList();
+            List<SuplidoFacturae> suplidos = Suplidos(lineasSuplido, cuentaSuplidos, emisor, receptor, resultado);
             var porLinea = new Dictionary<LineaFacturae, LinPedidoVta>();
             foreach (LinPedidoVta l in origen)
             {
@@ -202,9 +213,31 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
                 lineas.Add(linea);
                 porLinea[linea] = l;
             }
-            if (!lineas.Any())
+            if (!lineas.Any() && !suplidos.Any())
             {
                 resultado.Faltas.Add("La factura no tiene líneas con importe.");
+            }
+            LineaFacturae lineaInformativa = null;
+            if (!lineas.Any() && suplidos.Any())
+            {
+                // Facturae 3.2.2 exige al menos una InvoiceLine (Items) y un Tax (TaxesOutputs): una factura SOLO de suplidos
+                // lleva una línea informativa de 0,00 € al 0 % que explica el suplido; el importe va en el bloque de suplidos.
+                LinPedidoVta primera = lineasSuplido.First(l => l.Nº_Orden == suplidos[0].Linea);
+                lineaInformativa = new LineaFacturae
+                {
+                    ReferenciaPedido = hayPedidoDelOrganismo ? pedido : NuestroPedido(primera),
+                    Expediente = expediente,
+                    Contrato = contrato,
+                    Descripcion = DescripcionLineaInformativa(suplidos),
+                    Cantidad = 1,
+                    PrecioUnitario = 0,
+                    CosteTotal = 0,
+                    ImporteBruto = 0,
+                    TipoIva = 0,
+                    CuotaIva = 0
+                };
+                lineas.Add(lineaInformativa);
+                resultado.Avisos.Add(AVISO_SOLO_SUPLIDOS);
             }
 
             if (!hayPedidoDelOrganismo)
@@ -226,6 +259,10 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
 
             // Impuestos de la cabecera: la regla del PDF y de Verifactu
             List<ImpuestoFacturae> impuestos = new List<ImpuestoFacturae>();
+            if (lineaInformativa != null)
+            {
+                impuestos.Add(new ImpuestoFacturae { TipoIva = 0, Base = 0, Cuota = 0, TipoRecargo = 0, CuotaRecargo = 0 });
+            }
             foreach (var grupo in origen.GroupBy(l => new { l.PorcentajeIVA, l.PorcentajeRE }))
             {
                 var impuesto = new ImpuestoFacturae
@@ -255,7 +292,8 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
                 Numero = Verifactu.MapeadorFacturaVerifactu.NumeroSinSerie(factura.NumeroFactura, factura.Serie),
                 Fecha = factura.Fecha.Date,
                 Lineas = lineas,
-                Impuestos = impuestos
+                Impuestos = impuestos,
+                Suplidos = suplidos
             };
 
             // Rectificativa
@@ -283,12 +321,12 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
                 }
             }
 
-            // Totales: tienen que ser los de la factura
+            // Totales: tienen que ser los de la factura (con suplidos, el total a pagar: la factura más los suplidos)
             TotalesFacturae totales = GeneradorFacturae.Totales(modelo);
             decimal totalFactura = RoundingHelper.DosDecimalesRound(factura.ImporteTotal);
-            if (totales.TotalFactura != totalFactura)
+            if (totales.TotalAEjecutar != totalFactura)
             {
-                resultado.Faltas.Add($"El total del fichero ({GeneradorFacturae.Dos(totales.TotalFactura)} €) no cuadra con el de la factura ({GeneradorFacturae.Dos(totalFactura)} €). Avise a Informática.");
+                resultado.Faltas.Add($"El total del fichero ({GeneradorFacturae.Dos(totales.TotalAEjecutar)} €) no cuadra con el de la factura ({GeneradorFacturae.Dos(totalFactura)} €). Avise a Informática.");
             }
 
             // Vencimientos
@@ -298,13 +336,63 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
             {
                 resultado.Faltas.Add("La factura no tiene vencimientos.");
             }
-            else if (sumaVencimientos != totales.TotalFactura)
+            else if (sumaVencimientos != totales.TotalAEjecutar)
             {
-                resultado.Faltas.Add($"Los vencimientos suman {GeneradorFacturae.Dos(sumaVencimientos)} € y la factura {GeneradorFacturae.Dos(totales.TotalFactura)} €. Revise los vencimientos de la factura.");
+                resultado.Faltas.Add($"Los vencimientos suman {GeneradorFacturae.Dos(sumaVencimientos)} € y la factura {GeneradorFacturae.Dos(totales.TotalAEjecutar)} €. Revise los vencimientos de la factura.");
             }
 
             resultado.Modelo = modelo;
             return resultado;
+        }
+
+        public const string AVISO_SOLO_SUPLIDOS = "La factura solo lleva suplidos: Facturae exige al menos una línea y un impuesto, así que va una línea informativa de 0,00 € al 0 % y el importe en el bloque de suplidos. Compruebe en B2Brouter que la acepta antes de mandarla.";
+        public const string AVISO_SUPLIDOS_VERIFACTU = "En el PDF y en Verifactu la línea del suplido sigue como una línea más, dentro de la base al 0 %: el fichero de FACe la saca de la base, pero lo declarado a Hacienda no cambia hasta que se decida con el asesor.";
+
+        /// <summary>Las líneas de suplido con importe → <see cref="SuplidoFacturae"/>; las que llevan IVA, falta.</summary>
+        private static List<SuplidoFacturae> Suplidos(List<LinPedidoVta> lineasSuplido, string cuenta, ParteFacturae emisor, ParteFacturae receptor,
+            ResultadoModeloFacturae resultado)
+        {
+            var suplidos = new List<SuplidoFacturae>();
+            foreach (LinPedidoVta l in lineasSuplido)
+            {
+                if (l.Base_Imponible == 0 && l.Bruto == 0)
+                {
+                    continue;
+                }
+                string motivo = ReglaSuplidoFactura.MotivoNoValido(l);
+                if (motivo != null)
+                {
+                    resultado.Faltas.Add(motivo);
+                    continue;
+                }
+                suplidos.Add(new SuplidoFacturae
+                {
+                    Linea = l.Nº_Orden,
+                    Descripcion = l.Texto?.Trim(),
+                    Cuenta = cuenta,
+                    // Carlos 22/12/26: vendedor = la empresa y comprador = el cliente (los dos opcionales en el esquema)
+                    Vendedor = string.IsNullOrEmpty(emisor.Nif) ? null : new ParteFacturae { Nif = emisor.Nif, TipoPersona = emisor.TipoPersona },
+                    Comprador = string.IsNullOrEmpty(receptor.Nif) ? null : new ParteFacturae { Nif = receptor.Nif, TipoPersona = receptor.TipoPersona },
+                    Importe = l.Base_Imponible
+                });
+            }
+            if (suplidos.Any())
+            {
+                decimal total = suplidos.Sum(x => RoundingHelper.DosDecimalesRound(x.Importe));
+                resultado.Avisos.Add(suplidos.Count == 1
+                    ? $"La línea {suplidos[0].Linea} ({suplidos[0].Descripcion}) es un suplido de {GeneradorFacturae.Dos(total)} € (cuenta {cuenta}): va en el bloque de suplidos, fuera de la base imponible y sin impuestos."
+                    : $"Las líneas {string.Join(", ", suplidos.Select(x => x.Linea))} son suplidos por {GeneradorFacturae.Dos(total)} € (cuenta {cuenta}): van en el bloque de suplidos, fuera de la base imponible y sin impuestos.");
+                resultado.Avisos.Add(AVISO_SUPLIDOS_VERIFACTU);
+            }
+            return suplidos;
+        }
+
+        private static string DescripcionLineaInformativa(List<SuplidoFacturae> suplidos)
+        {
+            string textos = string.Join("; ", suplidos.Select(x => x.Descripcion).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct());
+            return string.IsNullOrEmpty(textos)
+                ? "Suplidos pagados en nombre y por cuenta del cliente (importe en el apartado de suplidos)"
+                : $"Suplidos pagados en nombre y por cuenta del cliente: {textos} (importe en el apartado de suplidos)";
         }
 
         private static void AjustarCentimo(List<LineaFacturae> lineas, decimal diferencia, Action<LineaFacturae, decimal> ajustar)

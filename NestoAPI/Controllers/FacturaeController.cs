@@ -60,6 +60,16 @@ namespace NestoAPI.Controllers
         public string Iban { get; set; }
     }
 
+    /// <summary>Un suplido de la comprobación (Carlos 22/12/26): la línea de la cuenta puente que va fuera de la base.</summary>
+    public class SuplidoComprobacionFacturaeDTO
+    {
+        /// <summary>Nº de orden de la línea en la factura.</summary>
+        public int Linea { get; set; }
+        public string Descripcion { get; set; }
+        public string Cuenta { get; set; }
+        public decimal Importe { get; set; }
+    }
+
     /// <summary>NestoAPI#903: un centro DIR3 de la comprobación.</summary>
     public class CentroComprobacionFacturaeDTO
     {
@@ -98,7 +108,14 @@ namespace NestoAPI.Controllers
         public decimal BaseImponible { get; set; }
         public List<ImpuestoComprobacionFacturaeDTO> Impuestos { get; set; } = new List<ImpuestoComprobacionFacturaeDTO>();
         public decimal TotalImpuestos { get; set; }
+        /// <summary>InvoiceTotal: base + impuestos. Con suplidos NO los incluye (ver <see cref="TotalAEjecutar"/>).</summary>
         public decimal Total { get; set; }
+        /// <summary>Suplidos (aditivo, 22/12/26): las líneas de la cuenta puente que van en ReimbursableExpenses, fuera de la base.</summary>
+        public List<SuplidoComprobacionFacturaeDTO> Suplidos { get; set; } = new List<SuplidoComprobacionFacturaeDTO>();
+        /// <summary>TotalReimbursableExpenses (aditivo): la suma de los suplidos; 0 sin suplidos.</summary>
+        public decimal TotalSuplidos { get; set; }
+        /// <summary>TotalExecutableAmount (aditivo): lo que se cobra = Total + TotalSuplidos (= el total de la factura y la suma de vencimientos). Sin suplidos, igual que Total.</summary>
+        public decimal TotalAEjecutar { get; set; }
         public int Lineas { get; set; }
         public List<VencimientoComprobacionFacturaeDTO> Vencimientos { get; set; } = new List<VencimientoComprobacionFacturaeDTO>();
     }
@@ -120,7 +137,8 @@ namespace NestoAPI.Controllers
         {
             var servicioFacturas = new ServicioFacturas();
             repositorio = new RepositorioClientesFacturaElectronica();
-            servicio = new ServicioFacturae(new GestorFacturas(servicioFacturas), servicioFacturas, repositorio, servicioFacturas.CargarFacturasRectificadas);
+            servicio = new ServicioFacturae(new GestorFacturas(servicioFacturas), servicioFacturas, repositorio, servicioFacturas.CargarFacturasRectificadas,
+                ServicioFacturae.LeerCuentaSuplidosParametro);
         }
 
         internal FacturaeController(ServicioFacturae servicio, IRepositorioClientesFacturaElectronica repositorio)
@@ -259,6 +277,15 @@ namespace NestoAPI.Controllers
             }).ToList();
             dto.TotalImpuestos = totales.TotalImpuestos;
             dto.Total = totales.TotalFactura;
+            dto.Suplidos = (modelo.Suplidos ?? new List<SuplidoFacturae>()).Select(s => new SuplidoComprobacionFacturaeDTO
+            {
+                Linea = s.Linea,
+                Descripcion = s.Descripcion,
+                Cuenta = s.Cuenta,
+                Importe = RoundingHelper.DosDecimalesRound(s.Importe)
+            }).ToList();
+            dto.TotalSuplidos = totales.TotalSuplidos;
+            dto.TotalAEjecutar = totales.TotalAEjecutar;
             dto.Lineas = modelo.Lineas.Count;
             dto.Vencimientos = modelo.Vencimientos.Select(v => new VencimientoComprobacionFacturaeDTO
             {
