@@ -148,5 +148,47 @@ namespace NestoAPI.Tests.Infrastructure.PedidosVenta
             Assert.AreEqual(ReglaBorrarPedidoVenta.ERROR_CODE, error.GetErrorCode());
             Assert.AreEqual(PEDIDO, error.Context.Pedido);
         }
+
+        // Incidencia 1748 (María José, 22/12/26): presupuesto 933023 con un enlace cobrado de 225 € que ya estaba contabilizado en el
+        // extracto y liquidado con la factura de otro pedido (933767). No dejaba borrarlo: «tiene un cobro por enlace de pago».
+        [TestMethod]
+        public void EnlaceCobradoYaContabilizadoYLiquidado_NoImpideBorrar()
+        {
+            var enlaces = new List<NestoAPI.Models.Pagos.EnlacePagoPedido>
+            {
+                new NestoAPI.Models.Pagos.EnlacePagoPedido { Id = 1233, Importe = 225M, Estado = NestoAPI.Models.Constantes.EstadosPagoTPV.AUTORIZADO }
+            };
+
+            decimal enMarcha = LectorBorrarPedidoVentaSql.CobradoEnMarcha(enlaces, new HashSet<int> { 1233 });
+
+            Assert.AreEqual(0M, enMarcha);
+            Assert.IsNull(Motivo(new DatosBorrarPedidoVenta { CobradoPorEnlaces = enMarcha, CobradoPorEnlacesYaAplicado = 225M }));
+        }
+
+        [TestMethod]
+        public void EnlaceCobradoSinLiquidar_SigueImpidiendoBorrar_YSoloCuentaElQueNoEstaAplicado()
+        {
+            var enlaces = new List<NestoAPI.Models.Pagos.EnlacePagoPedido>
+            {
+                new NestoAPI.Models.Pagos.EnlacePagoPedido { Id = 1, Importe = 225M, Estado = NestoAPI.Models.Constantes.EstadosPagoTPV.AUTORIZADO },
+                new NestoAPI.Models.Pagos.EnlacePagoPedido { Id = 2, Importe = 40M, Estado = NestoAPI.Models.Constantes.EstadosPagoTPV.AUTORIZADO }
+            };
+
+            Assert.AreEqual(265M, LectorBorrarPedidoVentaSql.CobradoEnMarcha(enlaces, new HashSet<int>()), "Sin contabilizar o a cuenta: todo cuenta");
+            Assert.AreEqual(265M, LectorBorrarPedidoVentaSql.CobradoEnMarcha(enlaces, null), "Si la lectura falla, todo cuenta");
+            decimal enMarcha = LectorBorrarPedidoVentaSql.CobradoEnMarcha(enlaces, new HashSet<int> { 1 });
+            Assert.AreEqual(40M, enMarcha);
+            StringAssert.Contains(Motivo(new DatosBorrarPedidoVenta { CobradoPorEnlaces = enMarcha }), "tiene un cobro por enlace de pago de 40,00 €");
+        }
+
+        [TestMethod]
+        public void SqlDeEnlacesYaAplicados_SoloLee_YExigeApunteSinPendiente()
+        {
+            string sql = LectorBorrarPedidoVentaSql.SQL_ENLACES_YA_APLICADOS;
+            StringAssert.Contains(sql, "TipoApunte = '3'");
+            StringAssert.Contains(sql, "RIGHT(RTRIM(t.NumeroOrden), 10)");
+            StringAssert.Contains(sql, "ImportePdte <> 0");
+            Assert.IsFalse(sql.ToUpperInvariant().Contains("UPDATE") || sql.ToUpperInvariant().Contains("DELETE") || sql.ToUpperInvariant().Contains("INSERT"));
+        }
     }
 }

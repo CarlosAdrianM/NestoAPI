@@ -36,8 +36,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>Filas de Prepagos del pedido y su suma.</summary>
         public int NumeroPrepagos { get; set; }
         public decimal ImportePrepagos { get; set; }
-        /// <summary>Lo cobrado con enlaces de pago del pedido (<see cref="EnlacesPagoPedido.ImporteAutorizado"/>; los pendientes no cuentan).</summary>
+        /// <summary>
+        /// Lo cobrado con enlaces de pago del pedido (<see cref="EnlacesPagoPedido.ImporteAutorizado"/>; los pendientes no cuentan) que
+        /// sigue «en marcha». Desde el 22/12/26 (incidencia 1748) NO cuenta el enlace cuyo cobro ya está contabilizado en el extracto del
+        /// cliente y liquidado del todo (<see cref="CobradoPorEnlacesYaAplicado"/>): ese dinero ya está aplicado y no se pierde al borrar.
+        /// </summary>
         public decimal CobradoPorEnlaces { get; set; }
+        /// <summary>Lo cobrado con enlaces cuyo apunte «Pago TPV» del extracto ya está liquidado: informativo, no impide borrar.</summary>
+        public decimal CobradoPorEnlacesYaAplicado { get; set; }
         /// <summary>
         /// Carlos 14/12/26: enlaces de pago del pedido en estado «Pendiente» (sin caducar: un enlace no caduca y el cliente lo puede pagar
         /// cuando quiera) y su importe. Salen de la MISMA lectura que <see cref="CobradoPorEnlaces"/>.
@@ -247,6 +253,10 @@ WHERE p.Empresa = @empresa AND p.Pedido = @pedido HAVING COUNT(*) > 0";
             // Carlos 14/12/26: cobrados y pendientes, de la MISMA lectura de los enlaces del pedido (la de siempre)
             List<EnlacePagoPedido> enlaces = LectorEnlacesPagoPedido.Leer(db, empresa?.Trim(), pedido);
             List<EnlacePagoPedido> pendientes = enlaces.Where(EnlacesPagoPedido.EstaPendiente).ToList();
+            // Incidencia 1748 (22/12/26): el cobrado que ya está contabilizado y liquidado no es dinero en marcha
+            HashSet<int> aplicados = await LeerEnlacesYaAplicados(enlaces.Where(EnlacesPagoPedido.EstaAutorizado).Select(e => e.Id).ToList()).ConfigureAwait(true);
+            decimal cobrado = EnlacesPagoPedido.ImporteAutorizado(enlaces);
+            decimal enMarcha = CobradoEnMarcha(enlaces, aplicados);
             return new DatosBorrarPedidoVenta
             {
                 Pickings = filas.Where(f => f.Tipo == "P" && f.Numero.HasValue).Select(f => f.Numero.Value).ToList(),
@@ -256,10 +266,52 @@ WHERE p.Empresa = @empresa AND p.Pedido = @pedido HAVING COUNT(*) > 0";
                 Envios = filas.Where(f => f.Tipo == "E" && f.Numero.HasValue).Select(f => new EnvioBorrarPedidoVenta { Numero = f.Numero.Value, Estado = f.Cuantos }).ToList(),
                 NumeroPrepagos = prepagos?.Cuantos ?? 0,
                 ImportePrepagos = prepagos?.Importe ?? 0,
-                CobradoPorEnlaces = EnlacesPagoPedido.ImporteAutorizado(enlaces),
+                CobradoPorEnlaces = enMarcha,
+                CobradoPorEnlacesYaAplicado = cobrado - enMarcha,
                 EnlacesPendientes = pendientes.Count,
                 ImporteEnlacesPendientes = pendientes.Sum(e => e.Importe)
             };
+        }
+
+        /// <summary>
+        /// Incidencia 1748 (María José, pedidos 933023/933767, 22/12/26): el enlace cobrado cuyo cobro ya se contabilizó en el extracto
+        /// del cliente y está liquidado del todo ya no es «dinero en marcha»: está aplicado (a una factura, normalmente de otro pedido) y
+        /// no se pierde al borrar. Mismo criterio que la invariante «pedido-vacio-con-cobro» (Carlos 14/12/26): el apunte «Pago TPV» es
+        /// TipoApunte 3 con Nº Documento = los 10 últimos caracteres de la orden; liquidado = ninguno de esos apuntes con pendiente.
+        /// Sin apunte (sin contabilizar) o con pendiente (a cuenta del cliente), sigue impidiendo borrar.
+        /// </summary>
+        internal const string SQL_ENLACES_YA_APLICADOS = @"
+SELECT t.Id FROM dbo.PagosTPV t WITH (NOLOCK)
+WHERE t.Id IN ({0})
+  AND EXISTS (SELECT 1 FROM dbo.ExtractoCliente e WITH (NOLOCK)
+              WHERE e.Empresa = t.Empresa AND e.[Número] = t.Cliente AND e.TipoApunte = '3' AND e.[Nº Documento] = RIGHT(RTRIM(t.NumeroOrden), 10))
+  AND NOT EXISTS (SELECT 1 FROM dbo.ExtractoCliente e WITH (NOLOCK)
+                  WHERE e.Empresa = t.Empresa AND e.[Número] = t.Cliente AND e.TipoApunte = '3' AND e.[Nº Documento] = RIGHT(RTRIM(t.NumeroOrden), 10)
+                    AND e.ImportePdte <> 0)";
+
+        /// <summary>Lo cobrado por enlaces que sigue en marcha: lo autorizado menos lo ya aplicado (pura).</summary>
+        internal static decimal CobradoEnMarcha(IEnumerable<EnlacePagoPedido> enlaces, ISet<int> yaAplicados)
+            => EnlacesPagoPedido.ImporteAutorizado((enlaces ?? Enumerable.Empty<EnlacePagoPedido>())
+                .Where(e => e != null && (yaAplicados == null || !yaAplicados.Contains(e.Id))));
+
+        /// <summary>Si la lectura falla, ninguno cuenta como aplicado: se sigue impidiendo borrar, que es lo prudente.</summary>
+        private async Task<HashSet<int>> LeerEnlacesYaAplicados(List<int> ids)
+        {
+            if (ids == null || ids.Count == 0)
+            {
+                return new HashSet<int>();
+            }
+            try
+            {
+                string lista = string.Join(",", ids.Distinct().Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                List<int> aplicados = await db.Database.SqlQuery<int>(string.Format(System.Globalization.CultureInfo.InvariantCulture, SQL_ENLACES_YA_APLICADOS, lista))
+                    .ToListAsync().ConfigureAwait(true);
+                return new HashSet<int>(aplicados);
+            }
+            catch (Exception)
+            {
+                return new HashSet<int>();
+            }
         }
     }
 }

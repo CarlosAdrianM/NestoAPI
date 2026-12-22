@@ -402,3 +402,17 @@ un mes). Para cuadrar el banco prefiere el cobro en el extracto del cliente que 
 - Sin comprobar: contra la BD real (FechasPermitidas con una fecha de cobro de un periodo cerrado: lo dirá prdContabilizar y no se hace
   nada), ni con el pedido 930634.
 - Tests: `PrepagoAlExtractoTests` (API) y `PrepagoAlExtractoDetalleTests` (Nesto, PedidoVentaTests).
+
+## Borrar un pedido cuyo enlace cobrado ya está contabilizado y liquidado (incidencia 1748, 22/12/26)
+
+Caso: María José no podía borrar el presupuesto 933023 («tiene un cobro por enlace de pago de 225,00 €»). El enlace (PagosTPV 1233, orden
+044D06C42231) se cobró, se contabilizó el 18/12 en el extracto de la clienta 42231 (apunte «Pago TPV», TipoApunte 3, Nº Documento
+4D06C42231) y quedó liquidado con la factura CV2600884 de OTRO pedido (933767). El dinero ya estaba aplicado; la regla no lo miraba.
+
+- `LectorBorrarPedidoVentaSql.Leer`: de los enlaces «Autorizado» del pedido, los que tienen su apunte «Pago TPV» en el extracto y NINGUNO
+  con pendiente (`SQL_ENLACES_YA_APLICADOS`, el mismo criterio que la invariante `pedido-vacio-con-cobro` del 14/12/26: TipoApunte 3 y
+  Nº Documento = `RIGHT(RTRIM(NumeroOrden), 10)`) dejan de contar en `DatosBorrarPedidoVenta.CobradoPorEnlaces` y pasan a
+  `CobradoPorEnlacesYaAplicado` (informativo). `CobradoEnMarcha` es la parte pura. Una consulta más, solo si hay enlaces cobrados.
+- Sigue impidiendo borrar (y vaciar, y traspasar: es la misma regla): el enlace cobrado SIN contabilizar, el contabilizado con pendiente
+  (dinero a cuenta del cliente) y el «Pendiente». Si la lectura falla, todo cuenta, como antes.
+- La regla `ReglaBorrarPedidoVenta` no cambia. Tests en `ReglaBorrarPedidoVentaTests`. La consulta se probó a mano con el 1233.
