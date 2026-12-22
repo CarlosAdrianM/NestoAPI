@@ -30,8 +30,8 @@ namespace NestoAPI.Infraestructure.Rapports
     {
         /// <summary>
         /// <see cref="ReglaContactoDeTrabajo.NADA"/> (se guarda donde está, sin preguntar), <see cref="ReglaContactoDeTrabajo.PROPONER"/>
-        /// (un solo contacto de trabajo, distinto del actual), <see cref="ReglaContactoDeTrabajo.ELEGIR"/> (varios) o
-        /// <see cref="ReglaContactoDeTrabajo.AVISAR"/> (ninguno).
+        /// (un solo contacto de trabajo, distinto del actual) o <see cref="ReglaContactoDeTrabajo.ELEGIR"/> (varios). Sin ninguno,
+        /// Nada desde la sugerencia 1749 (22/12/26); <see cref="ReglaContactoDeTrabajo.AVISAR"/> ya no se devuelve.
         /// </summary>
         public string Accion { get; set; }
         /// <summary>Los contactos de trabajo (sin anulados), en orden de contacto. Vacía con Nada o Avisar.</summary>
@@ -162,10 +162,10 @@ namespace NestoAPI.Infraestructure.Rapports
                     "empezado, no es ninguno de ellos. ¿En cuál quiere registrar el rapport?";
                 return respuesta;
             }
-            respuesta.Accion = AVISAR;
-            string estadoActual = actual?.Estado.HasValue == true ? $" (estado {actual.Estado.Value})" : string.Empty;
-            respuesta.Mensaje = $"Este cliente no tiene ningún contacto en {estado}." + Environment.NewLine + Environment.NewLine +
-                $"¿Quiere registrar el rapport en el {Texto(actual ?? new ContactoDeTrabajoDTO { Contacto = contactoActual })}{estadoActual}, desde el que ha empezado?";
+            // Sugerencia 1749 (Sancho; decisión de Carlos 22/12/26): sin ningún contacto de trabajo no hay otro donde ponerlo y la pregunta
+            // («Este cliente no tiene ningún contacto en estado 0… ¿Quiere registrar el rapport en el contacto 1?») solo costaba un clic.
+            // Se guarda donde se empezó, sin preguntar. AVISAR ya no se devuelve; la constante se queda porque Nesto la conoce.
+            respuesta.Accion = NADA;
             return respuesta;
         }
     }

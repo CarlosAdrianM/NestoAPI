@@ -588,6 +588,10 @@ llevaba el vendedor era el 0). Decisión de Carlos (04/12/26): al REGISTRAR un r
   registrar en el contacto 0 — NOMBRE, Dirección, Población. ¿Es correcto?»); varios → `Elegir`; ninguno → `Avisar` («Este cliente no
   tiene ningún contacto en estado 0 (visita presencial). ¿Quiere registrar el rapport en el contacto 1 — … (estado 7), desde el que ha
   empezado?»).
+- **Sin ningún contacto de trabajo ya no se pregunta (sugerencia 1749, Sancho; decisión de Carlos 22/12/26)**: no hay otro contacto
+  donde ponerlo y la pregunta solo costaba un clic. `Decidir` devuelve `Nada` (sin mensaje) y el rapport se guarda donde se empezó;
+  `Avisar` ya no se devuelve (la constante se queda: Nesto la conoce). Cambio solo de API. Se pierde la única señal de «cliente
+  trabajado sin contacto de visita»; si se echa de menos, un listado aparte (opción que Carlos no eligió).
 - **API (aditivo, solo lectura)**: `GET api/SeguimientosClientes/ContactoDeTrabajo?empresa=&cliente=&contacto=` (`[Authorize]`) → 200
   `{ Accion: "Nada"|"Proponer"|"Elegir"|"Avisar", Contactos: [{ Contacto, Nombre, Direccion, Estado, Vendedor }], ContactoActual,
   EstadoDeTrabajo, Mensaje }` (`Direccion` = «Dirección, Población»; `Vendedor` el de la ficha de ese contacto, para que Nesto haga bien

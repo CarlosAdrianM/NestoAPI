@@ -118,16 +118,17 @@ namespace NestoAPI.Tests.Infraestructure.Rapports
         }
 
         [TestMethod]
-        public void Ninguno_SeAvisa_YSePreguntaSiSeGuardaEnElActual()
+        public void Ninguno_NoSePregunta_SeGuardaDondeSeEmpezo()
         {
+            // Sugerencia 1749 (Sancho, 22/12/26): rapport en un contacto en estado 5 de un cliente sin ninguno en estado 0. No hay otro
+            // contacto donde ponerlo: antes se avisaba y se preguntaba; ahora, nada.
             var contactos = new List<ContactoDeTrabajoDTO> { C("0", 7), C("1", 5, "NUEVO") };
 
             RespuestaContactoDeTrabajo r = ReglaContactoDeTrabajo.Decidir("DLO", CALLE, "1", contactos);
 
-            Assert.AreEqual(ReglaContactoDeTrabajo.AVISAR, r.Accion);
+            Assert.AreEqual(ReglaContactoDeTrabajo.NADA, r.Accion);
             Assert.AreEqual(0, r.Contactos.Count);
-            StringAssert.Contains(r.Mensaje, "Este cliente no tiene ningún contacto en estado 0 (visita presencial).");
-            StringAssert.Contains(r.Mensaje, "¿Quiere registrar el rapport en el contacto 1 — NUEVO, Calle 1, Madrid (estado 5), desde el que ha empezado?");
+            Assert.IsNull(r.Mensaje);
         }
 
         [TestMethod]
@@ -138,7 +139,7 @@ namespace NestoAPI.Tests.Infraestructure.Rapports
 
             RespuestaContactoDeTrabajo r = ReglaContactoDeTrabajo.Decidir("DLO", CALLE, "1", contactos);
 
-            Assert.AreEqual(ReglaContactoDeTrabajo.AVISAR, r.Accion);
+            Assert.AreEqual(ReglaContactoDeTrabajo.NADA, r.Accion);
             Assert.AreEqual(0, r.Contactos.Count);
         }
 
