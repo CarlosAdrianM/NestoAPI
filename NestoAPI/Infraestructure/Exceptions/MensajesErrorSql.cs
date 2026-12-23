@@ -29,6 +29,8 @@ namespace NestoAPI.Infraestructure.Exceptions
             @"El producto\s+(?<producto>[^\s(]+)\s*(?:\((?<descripcion>.*)\))?\s*se quedar[ií]a en stock negativo",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        private static readonly Regex RegexStockNegativo = new Regex(@"\bstock negativo\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         private static readonly Regex RegexEspacios = new Regex(@"\s+", RegexOptions.CultureInvariant);
 
         /// <summary>¿Es una línea (o un error con su número) que no dice nada al usuario?</summary>
@@ -145,6 +147,9 @@ namespace NestoAPI.Infraestructure.Exceptions
             string limpio = Limpiar(texto);
             return string.IsNullOrEmpty(limpio) ? $"No se ha podido crear el albarán del pedido {pedido}." : limpio;
         }
+
+        /// <summary>¿La causa es que algún producto se quedaría en stock negativo?</summary>
+        public static bool EsStockNegativo(Exception ex) => RegexStockNegativo.IsMatch(TextoDeLaCadena(ex));
 
         internal static string MensajeStockNegativoAlbaran(int pedido, IList<ProductoStockNegativo> productos)
         {

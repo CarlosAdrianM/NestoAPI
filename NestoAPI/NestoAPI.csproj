@@ -952,6 +952,7 @@
     <Compile Include="Controllers\SeguimientosClientesController.cs" />
     <Compile Include="Controllers\SeguimientosClientesController.ContactoDeTrabajo.cs" />
     <Compile Include="Controllers\SolicitudAltaClienteController.cs" />
+    <Compile Include="Infraestructure\AlbaranesVenta\ReglaAlbaranSinStockTienda.cs" />
     <Compile Include="Infraestructure\AlbaranesVenta\ServicioAlbaranesVenta.cs" />
     <Compile Include="Controllers\ValuesController.cs" />
     <Compile Include="Controllers\VendedoresController.cs" />

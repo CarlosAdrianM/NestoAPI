@@ -4,9 +4,12 @@ using NestoAPI.Controllers;
 using NestoAPI.Infraestructure.AlbaranesVenta;
 using NestoAPI.Infraestructure.Contabilidad;
 using NestoAPI.Infraestructure.Exceptions;
+using NestoAPI.Infraestructure.PedidosVenta;
+using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
 using System.Dynamic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Web.Http.Results;
 
@@ -145,7 +148,10 @@ namespace NestoAPI.Tests.Infrastructure
         {
             IGestorAlbaranesVenta gestor = A.Fake<IGestorAlbaranesVenta>();
             A.CallTo(() => gestor.CrearAlbaran("1", 933144, "usuario")).ThrowsAsync(CadenaDel933144());
-            AlbaranesVentaController controller = new AlbaranesVentaController(gestor, A.Fake<IServicioAlbaranesVenta>());
+            AlbaranesVentaController controller = new AlbaranesVentaController(gestor, A.Fake<IServicioAlbaranesVenta>())
+            {
+                LeerPedido = (e, p) => Task.FromResult<PedidoRecogerTienda>(null)
+            };
             dynamic parametros = new ExpandoObject();
             parametros.Empresa = "1";
             parametros.Pedido = 933144;
@@ -158,6 +164,68 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.AreEqual("No se puede crear el albarán del pedido 933144: el producto 45655 (CALENTADOR PISTOLAS DOBLE CON REGULADOR) " +
                 "se quedaría en stock negativo.", error.Exception.Message);
             Assert.IsNull(error.Exception.InnerException, "Nesto pegaría cada InnerException en una línea más");
+        }
+
+        // ------------------------------------------------- Pedido 933820 (23/12/26): sin stock en una tienda con «Todo ahora»
+
+        private static PedidoRecogerTienda PedidoDeTienda(byte? modo = Constantes.Pedidos.ModosFacturacion.TODO_AHORA_Y_LO_PENDIENTE_DESPUES,
+            bool nota = false, params string[] almacenes) => new PedidoRecogerTienda
+        {
+            Empresa = "1", Numero = 933820, ModoFacturacion = modo, NotaEntrega = nota,
+            Lineas = (almacenes.Length == 0 ? new[] { "ALC" } : almacenes).Select((a, i) => new LineaRecogerTienda
+            {
+                NumeroOrden = i + 1, TipoLinea = Constantes.TiposLineaVenta.PRODUCTO, Producto = "45655", Cantidad = 1,
+                Estado = Constantes.EstadosLineaVenta.EN_CURSO, Almacen = a
+            }).ToList()
+        };
+
+        private static async Task<string> MensajeDelController(Func<string, int, Task<PedidoRecogerTienda>> leer, Exception error)
+        {
+            IGestorAlbaranesVenta gestor = A.Fake<IGestorAlbaranesVenta>();
+            A.CallTo(() => gestor.CrearAlbaran("1", 933820, "Paloma")).ThrowsAsync(error);
+            var controller = new AlbaranesVentaController(gestor, A.Fake<IServicioAlbaranesVenta>()) { LeerPedido = leer };
+            dynamic parametros = new ExpandoObject();
+            parametros.Empresa = "1";
+            parametros.Pedido = 933820;
+            parametros.Usuario = "Paloma";
+            object resultado = await controller.CrearAlbaran(parametros);
+            Assert.IsNull(((ExceptionResult)resultado).Exception.InnerException, "Mismo 500 y misma forma del JSON");
+            return ((ExceptionResult)resultado).Exception.Message;
+        }
+
+        [TestMethod]
+        public async Task Pedido933820_TiendaConTodoAhoraSinStock_ElMensajeDiceQueHacer()
+        {
+            string mensaje = await MensajeDelController((e, p) => Task.FromResult(PedidoDeTienda()), CadenaDel933144());
+
+            Assert.AreEqual("No se puede crear el albarán del pedido 933820: el producto 45655 (CALENTADOR PISTOLAS DOBLE CON REGULADOR) se quedaría en " +
+                "stock negativo. En la tienda de Alcobendas, el modo «Todo ahora, lo pendiente se entrega después» no factura lo que no hay. Use «Pagar " +
+                "todo y servir lo que falta» en el pedido y vuelva a crear el albarán: así se cobra y se factura todo, y lo que falta queda en una nota " +
+                "de entrega.", mensaje);
+        }
+
+        [TestMethod]
+        public void GuiaSinStock_SoloTiendaConTodoAhora()
+        {
+            Assert.IsNotNull(ReglaAlbaranSinStockTienda.Guia(PedidoDeTienda(almacenes: "REI ")));
+            Assert.IsNull(ReglaAlbaranSinStockTienda.Guia(PedidoDeTienda(almacenes: "ALG")), "En Algete lo resuelve el picking");
+            Assert.IsNull(ReglaAlbaranSinStockTienda.Guia(PedidoDeTienda(almacenes: new[] { "ALC", "ALG" })), "«Pagar todo…» pide un solo almacén");
+            Assert.IsNull(ReglaAlbaranSinStockTienda.Guia(PedidoDeTienda(Constantes.Pedidos.ModosFacturacion.POR_ENTREGAS)));
+            Assert.IsNull(ReglaAlbaranSinStockTienda.Guia(PedidoDeTienda(null)));
+            Assert.IsNull(ReglaAlbaranSinStockTienda.Guia(PedidoDeTienda(nota: true)), "Una nota de entrega no se factura");
+            Assert.IsNull(ReglaAlbaranSinStockTienda.Guia(null));
+        }
+
+        [TestMethod]
+        public async Task GuiaSinStock_OtroErrorNiSeLee_YSiLaLecturaFallaElMensajeDeSiempre()
+        {
+            bool leido = false;
+            string otro = await MensajeDelController((e, p) => { leido = true; return Task.FromResult(PedidoDeTienda()); }, new Exception("Otra cosa"));
+            Assert.AreEqual("Otra cosa", otro);
+            Assert.IsFalse(leido, "La lectura, solo si es stock negativo");
+
+            string sinLectura = await MensajeDelController((e, p) => throw new Exception("sin conexión"), CadenaDel933144());
+            StringAssert.EndsWith(sinLectura, "se quedaría en stock negativo.");
         }
 
         [TestMethod]

@@ -155,6 +155,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public string Contacto { get; set; }
         public bool NotaEntrega { get; set; }
         public string Ruta { get; set; }
+        public byte? ModoFacturacion { get; set; }
         public List<LineaRecogerTienda> Lineas { get; set; } = new List<LineaRecogerTienda>();
     }
 
@@ -622,7 +623,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 db.Configuration.LazyLoadingEnabled = false;
                 db.Configuration.ProxyCreationEnabled = false;
                 var cabecera = await db.CabPedidoVtas.Where(c => c.Empresa == empresa && c.Número == pedido)
-                    .Select(c => new { c.Nº_Cliente, c.Contacto, c.NotaEntrega, c.Ruta })
+                    .Select(c => new { c.Nº_Cliente, c.Contacto, c.NotaEntrega, c.Ruta, c.ModoFacturacion })
                     .FirstOrDefaultAsync().ConfigureAwait(false);
                 if (cabecera == null)
                 {
@@ -652,6 +653,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                     Contacto = cabecera.Contacto?.Trim(),
                     NotaEntrega = cabecera.NotaEntrega,
                     Ruta = cabecera.Ruta?.Trim(),
+                    ModoFacturacion = cabecera.ModoFacturacion,
                     Lineas = lineas
                 };
             }

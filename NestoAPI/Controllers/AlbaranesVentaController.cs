@@ -2,6 +2,7 @@
 using NestoAPI.Infraestructure.AlbaranesVenta;
 using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Infraestructure.Facturas;
+using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Models.Facturas;
 using System.Collections.Generic;
 using System.Net;
@@ -96,7 +97,26 @@ namespace NestoAPI.Controllers
                 // Novedad 1678 (14/12/26): al usuario, sin el ruido del procedimiento («recuento de transacciones…», «Correo (Id.:
                 // …) en cola», líneas repetidas) y, si es stock negativo, una frase con los productos. Mismo 500 y misma forma del
                 // JSON (ExceptionMessage), sin la cadena de InnerException que Nesto pegaría línea a línea.
-                return InternalServerError(new System.Exception(MensajesErrorSql.MensajeAlbaranVenta(pedido, ex)));
+                string mensaje = MensajesErrorSql.MensajeAlbaranVenta(pedido, ex);
+                string guia = MensajesErrorSql.EsStockNegativo(ex) ? await GuiaSinStockTienda(empresa, pedido).ConfigureAwait(false) : null;
+                return InternalServerError(new System.Exception(guia == null ? mensaje : mensaje + " " + guia));
+            }
+        }
+
+        /// <summary>La lectura de la cabecera y las líneas, solo cuando falla por stock negativo (sustituible en los tests).</summary>
+        internal System.Func<string, int, Task<PedidoRecogerTienda>> LeerPedido { get; set; } = (empresa, pedido) => new RepositorioRecogerTienda().LeerPedido(empresa, pedido);
+
+        /// <summary>Pedido 933820 (23/12/26): qué hacer si es de tienda con «Todo ahora». Si no se puede leer, el mensaje de siempre.</summary>
+        private async Task<string> GuiaSinStockTienda(string empresa, int pedido)
+        {
+            try
+            {
+                return ReglaAlbaranSinStockTienda.Guia(await LeerPedido(empresa, pedido).ConfigureAwait(false));
+            }
+            catch (System.Exception ex)
+            {
+                ElmahHelper.Log(new System.Exception($"No se ha podido leer el pedido {pedido} para decir qué hacer sin stock: {ex.Message}", ex));
+                return null;
             }
         }
     }

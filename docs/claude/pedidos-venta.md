@@ -1234,9 +1234,13 @@ guardar un pedido que se queda sin líneas, avisar y ofrecer borrarlo. Encendido
     trae);
   - cualquier otro error → la cadena de mensajes sin las líneas de ruido ni las repetidas.
   - ELMAH sigue recibiendo la excepción ENTERA, antes de limpiar.
-- **Sin almacén ni pista de «Pagar todo y servir lo que falta»**: el texto del SP no dice el almacén y el servicio no tiene leído si el
-  pedido es de tienda con lo que falta; saberlo pedía una consulta nueva y se decidió no ponerlo (si se quiere, sería leer la cabecera y las
-  líneas con `Recoger` en el catch, solo cuando falla).
+- **En una tienda con «Todo ahora», el mensaje dice qué hacer (Carlos 23/12/26, pedido 933820)**: ese modo solo actúa en el picking de Algete
+  (`GestorFacturarTodoAhora`), así que en ALC o REI crear el albarán sin stock da stock negativo aunque se haya elegido. A la frase de
+  siempre se le añade: «En la tienda de Alcobendas, el modo «Todo ahora, lo pendiente se entrega después» no factura lo que no hay. Use «Pagar
+  todo y servir lo que falta» en el pedido y vuelva a crear el albarán: así se cobra y se factura todo, y lo que falta queda en una nota de
+  entrega.». LA regla (pura) `ReglaAlbaranSinStockTienda.Guia`: modo 3, no es nota de entrega y sus líneas vivas son de UNA tienda (lo que
+  exige `PagarTodoYServirLoQueFalta`). La cabecera y las líneas se leen en el catch, solo si es stock negativo; si no se pueden leer, el
+  mensaje de antes. Mismo 500 y mismo JSON; no cambia qué se puede hacer.
 - **EL núcleo**: `Infraestructure/Exceptions/MensajesErrorSql` (puro): `EsRuido(numero, mensaje)` (266/3902/3903, «recuento de transacciones
   después de EXECUTE» / «Transaction count after EXECUTE» y la línea entera «Correo (Id.: N) en cola» / «Mail (Id: N) queued»),
   `Limpiar`/`LineasUtiles` (sin ruido y sin repetidas, mismas palabras sin mirar espacios ni mayúsculas), `TextoDeLaCadena`,
