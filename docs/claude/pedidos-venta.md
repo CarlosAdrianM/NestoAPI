@@ -1575,3 +1575,19 @@ lo de ahora. El apunte ya hecho del 31517 se liquida a mano en el Extracto de Cl
 **Corrección (21/12/26, al implementarlo):** la causa era otra: el 31517 es la tienda online (`ClientesEspeciales.TIENDA_ONLINE`) y
 `CalcularMovimientoLiqAsync` no le liquida nada por diseño. Hecho: ver agencias-envios.md, «El reembolso de una agencia de fuera liquida la
 factura de SU pedido».
+
+## «Recordar» a mano una solicitud de autorización (sugerencia 1763, 23/12/26)
+- María José (22/12/26): «¿cómo puedo recordar que me autoricen un pedido?». Carlos: sí, «con separación mínima entre envíos y máximo
+  de envíos», para que no sea ruido.
+- `POST api/PedidosVenta/Autorizaciones/{id}/Recordar` (sin cuerpo): quien la pidió se la recuerda por la campana a los que pueden
+  autorizarla (los mismos destinatarios del aviso inicial, `IDestinatariosAutorizacionPedido`). 200 con
+  `RecordatorioAManoAutorizacionDTO { Id, Avisados, Quedan, Mensaje }` (el Mensaje, de usted, se enseña tal cual).
+- `ReglaRecordarAutorizacionAMano` (pura): `SEPARACION` = 1 hora desde que se pidió o desde el último recordatorio a mano; `MAXIMO` = 3
+  por solicitud. Son constantes (elegidas por Claude; si Carlos quiere otros valores, se cambian ahí). Los recordatorios automáticos de
+  Nesto#657 (9:20, más de un día laborable) van aparte y no cuentan.
+- Errores: 403 si no es suya (`ERROR_SIN_PERMISO_RECORDAR`); 409 si ya no está pendiente; 409 `AUTORIZACION_RECORDADA_HACE_POCO`
+  («Podrá recordárselo a las 12:01»); 409 `AUTORIZACION_RECORDATORIOS_AGOTADOS`; 409 si no hay nadie que pueda autorizarla.
+- Rastro en Modificaciones, Tabla `PedidoAutorizacionRecordadaAMano`, Anterior «Solicitud 38 a mano 2026-12-23T12:05:00»: de ahí se
+  cuentan los envíos (`RastrosDesde` desde el día de la solicitud, sin consulta nueva). Se apunta ANTES de avisar.
+- Nesto: botón «Recordar» en la ventana de autorizaciones, junto a «Anular mi solicitud» y con su misma condición
+  (`PuedeRecordarSeleccionada`); no pregunta. NestoApp no tiene pantalla de autorizaciones: nada que hacer allí.

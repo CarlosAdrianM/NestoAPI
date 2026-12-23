@@ -595,6 +595,63 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
 
         internal const string USUARIO_RECORDATORIO = "Sistema (autorizaciones de pedidos)";
 
+        // ----- Sugerencia 1763: «Recordar» a mano -----
+
+        /// <summary>
+        /// Sugerencia 1763 (María José; Carlos 22/12/26): quien pidió la autorización se la recuerda a los que pueden autorizarla (los
+        /// mismos destinatarios del aviso inicial), por la campana. Solo el solicitante (403), solo Pendiente (409) y con
+        /// <see cref="ReglaRecordarAutorizacionAMano"/>: una hora desde que se pidió o desde el último, y tres como mucho (409 con código).
+        /// El rastro va a Modificaciones ANTES de avisar: si no se puede apuntar no se manda, para que el tope se cumpla siempre.
+        /// </summary>
+        public async Task<ResultadoAutorizacionPedido> RecordarAMano(IPrincipal principal, int id)
+        {
+            FilaAutorizacionPedido fila = await repositorio.Leer(id).ConfigureAwait(false);
+            if (fila == null)
+            {
+                return ResultadoAutorizacionPedido.Error(HttpStatusCode.NotFound, TextosAutorizacionPedido.ERROR_NO_ENCONTRADA);
+            }
+            string usuario = usuarioDe(principal, null);
+            if (!ReglasAutorizacionPedido.EsDe(fila.Solicitante, usuario))
+            {
+                return ResultadoAutorizacionPedido.Error(HttpStatusCode.Forbidden, TextosAutorizacionPedido.ERROR_SIN_PERMISO_RECORDAR);
+            }
+            string noPendiente = ReglasAutorizacionPedido.MotivoNoPendiente(fila);
+            if (noPendiente != null)
+            {
+                return ResultadoAutorizacionPedido.Error(HttpStatusCode.Conflict, noPendiente);
+            }
+            DateTime cuando = ahora();
+            List<string> rastros = await repositorio.RastrosDesde(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO_A_MANO, fila.FechaSolicitud.Date)
+                .ConfigureAwait(false) ?? new List<string>();
+            List<DateTime> hechos = ReglaRecordarAutorizacionAMano.Hechos(fila.Id, rastros);
+            (string Codigo, string Mensaje)? motivo = ReglaRecordarAutorizacionAMano.MotivoNoSePuede(fila.FechaSolicitud, cuando, hechos);
+            if (motivo != null)
+            {
+                ResultadoAutorizacionPedido no = ResultadoAutorizacionPedido.Error(HttpStatusCode.Conflict, motivo.Value.Mensaje);
+                no.CodigoApi = motivo.Value.Codigo;
+                return no;
+            }
+            List<string> quienes = await destinatarios.Leer(fila.Empresa, fila.ListaAlmacenes(), fila.PermisoNecesario, fila.Solicitante)
+                .ConfigureAwait(false) ?? new List<string>();
+            if (quienes.Count == 0)
+            {
+                return ResultadoAutorizacionPedido.Error(HttpStatusCode.Conflict, TextosAutorizacionPedido.ERROR_RECORDAR_SIN_NADIE);
+            }
+            await repositorio.Rastro(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO_A_MANO,
+                ReglaRecordarAutorizacionAMano.Clave(fila.Id, cuando),
+                JsonConvert.SerializeObject(new { Solicitud = fila.Id, fila.Cliente, fila.Solicitante, fila.FechaSolicitud, Avisados = quienes }),
+                usuario).ConfigureAwait(false);
+            await avisos.Campana(quienes, TextosAutorizacionPedido.RecordatorioAMano(fila, cuando)).ConfigureAwait(false);
+            int van = hechos.Count + 1;
+            return ResultadoAutorizacionPedido.Bien(new RecordatorioAManoAutorizacionDTO
+            {
+                Id = fila.Id,
+                Avisados = quienes.Select(ReglaOmitirValidacionPedido.SinDominio).Where(n => !string.IsNullOrWhiteSpace(n)).ToList(),
+                Quedan = ReglaRecordarAutorizacionAMano.MAXIMO - van,
+                Mensaje = ReglaRecordarAutorizacionAMano.MensajeHecho(quienes, van, cuando)
+            });
+        }
+
         // ----- piezas -----
 
         /// <summary>LA REGLA del pedido de la solicitud para quien pregunta (con sus parámetros).</summary>

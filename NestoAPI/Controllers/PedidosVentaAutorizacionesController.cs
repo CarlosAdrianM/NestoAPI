@@ -105,6 +105,22 @@ namespace NestoAPI.Controllers
             return Traducir(await Servicio.Denegar(User, id, peticion).ConfigureAwait(true));
         }
 
+        // POST api/PedidosVenta/Autorizaciones/12/Recordar
+        // Sugerencia 1763: quien la pidió se la recuerda a quien puede autorizarla. 403 si no es suya; 409 si ya no está pendiente,
+        // si hace menos de una hora del aviso o del último recordatorio (AUTORIZACION_RECORDADA_HACE_POCO) o si ya lleva tres
+        // (AUTORIZACION_RECORDATORIOS_AGOTADOS).
+        [HttpPost]
+        [Route("api/PedidosVenta/Autorizaciones/{id:int}/Recordar")]
+        [ResponseType(typeof(RecordatorioAManoAutorizacionDTO))]
+        public async Task<IHttpActionResult> PostRecordar(int id)
+        {
+            if (!Servicio.TablaExiste())
+            {
+                return SinTabla();
+            }
+            return Traducir(await Servicio.RecordarAMano(User, id).ConfigureAwait(true));
+        }
+
         // DELETE api/PedidosVenta/Autorizaciones/12
         [HttpDelete]
         [Route("api/PedidosVenta/Autorizaciones/{id:int}")]

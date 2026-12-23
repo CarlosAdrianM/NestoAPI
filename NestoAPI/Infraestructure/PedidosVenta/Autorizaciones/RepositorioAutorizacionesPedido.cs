@@ -95,6 +95,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
 
         /// <summary>Nesto#657: rastro (Modificaciones.Tabla) de cada recordatorio de una solicitud pendiente; Anterior = «Solicitud {id} {día}».</summary>
         public const string TABLA_RASTRO_RECORDATORIO = "PedidoAutorizacionRecordada";
+        /// <summary>Sugerencia 1763: rastro de cada «Recordar» a mano; Anterior = <see cref="ReglaRecordarAutorizacionAMano.Clave"/>.</summary>
+        public const string TABLA_RASTRO_RECORDATORIO_A_MANO = "PedidoAutorizacionRecordadaAMano";
 
         internal const string SQL_RESOLVER = "UPDATE dbo." + TABLA + " SET Estado = @estado, UsuarioResolucion = @usuario, FechaResolucion = @cuando, " +
             "MotivoResolucion = @motivo, PedidoCreado = @pedido WHERE Id = @id AND Estado = 'Pendiente'";

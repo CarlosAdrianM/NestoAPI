@@ -705,6 +705,104 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
                 .MustHaveHappenedOnceExactly();
         }
 
+        // ----- Sugerencia 1763 (María José): «Recordar» a mano -----
+
+        [TestMethod]
+        public void RecordarAMano_Regla_UnaHoraDesdeElAvisoODesdeElUltimo_YTresComoMucho()
+        {
+            DateTime pedida = new DateTime(2026, 12, 22, 11, 1, 0);
+            var ninguno = new List<DateTime>();
+
+            var pronto = ReglaRecordarAutorizacionAMano.MotivoNoSePuede(pedida, pedida.AddMinutes(40), ninguno);
+            Assert.AreEqual(ReglaRecordarAutorizacionAMano.CODIGO_PRONTO, pronto.Value.Codigo);
+            Assert.AreEqual("Quien puede autorizarla ha recibido el aviso hace menos de una hora. Podrá recordárselo a las 12:01.", pronto.Value.Mensaje);
+            Assert.IsNull(ReglaRecordarAutorizacionAMano.MotivoNoSePuede(pedida, pedida.AddHours(1), ninguno));
+
+            List<DateTime> uno = ReglaRecordarAutorizacionAMano.Hechos(38, new[]
+            {
+                ReglaRecordarAutorizacionAMano.Clave(38, pedida.AddHours(2)),
+                ReglaRecordarAutorizacionAMano.Clave(380, pedida.AddHours(3)), // de otra solicitud: no cuenta
+                "Solicitud 38 2026-12-22", // el automático de Nesto#657: va aparte
+                null
+            });
+            Assert.AreEqual(1, uno.Count);
+            var otraVez = ReglaRecordarAutorizacionAMano.MotivoNoSePuede(pedida, pedida.AddHours(2).AddMinutes(30), uno);
+            Assert.AreEqual("Ya se lo ha recordado hace menos de una hora. Podrá volver a recordárselo a las 14:01.", otraVez.Value.Mensaje);
+            Assert.IsNull(ReglaRecordarAutorizacionAMano.MotivoNoSePuede(pedida, pedida.AddHours(3), uno));
+
+            var tres = new List<DateTime> { pedida.AddHours(2), pedida.AddHours(4), pedida.AddHours(6) };
+            var agotados = ReglaRecordarAutorizacionAMano.MotivoNoSePuede(pedida, pedida.AddDays(2), tres);
+            Assert.AreEqual(ReglaRecordarAutorizacionAMano.CODIGO_AGOTADOS, agotados.Value.Codigo);
+            StringAssert.StartsWith(agotados.Value.Mensaje, "Ya ha recordado esta solicitud 3 veces, que es el máximo.");
+
+            Assert.AreEqual("Se lo hemos recordado a Carlos y Alfredo. Puede recordarla 2 veces más, la siguiente a partir de las 13:01.",
+                ReglaRecordarAutorizacionAMano.MensajeHecho(new[] { "NUEVAVISION\\Carlos", "NUEVAVISION\\Alfredo" }, 1, pedida.AddHours(1)));
+            Assert.AreEqual("Se lo hemos recordado a Manuel. Ya no puede recordarla más veces.",
+                ReglaRecordarAutorizacionAMano.MensajeHecho(new[] { "Manuel" }, 3, pedida.AddHours(1)));
+        }
+
+        [TestMethod]
+        public async Task RecordarAMano_ElSolicitante_AvisaALosQuePuedenAutorizarYDejaRastro()
+        {
+            FilaAutorizacionPedido fila = Fila();
+            fila.FechaSolicitud = ahora.AddHours(-2);
+            A.CallTo(() => repositorio.Leer(7)).Returns(fila);
+            A.CallTo(() => repositorio.RastrosDesde(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO_A_MANO, A<DateTime>._)).Returns(new List<string>());
+            A.CallTo(() => destinatarios.Leer(A<string>._, A<IReadOnlyCollection<string>>._, A<string>._, A<string>._))
+                .Returns(new List<string> { "NUEVAVISION\\Carlos", "NUEVAVISION\\Alfredo" });
+
+            ResultadoAutorizacionPedido r = await Servicio().RecordarAMano(Usuario("NUEVAVISION\\ana"), 7);
+
+            Assert.AreEqual(HttpStatusCode.OK, r.Codigo);
+            var cuerpo = (RecordatorioAManoAutorizacionDTO)r.Cuerpo;
+            Assert.AreEqual(2, cuerpo.Quedan);
+            CollectionAssert.AreEqual(new[] { "Carlos", "Alfredo" }, cuerpo.Avisados);
+            StringAssert.StartsWith(cuerpo.Mensaje, "Se lo hemos recordado a Carlos y Alfredo.");
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>.That.Matches(l => l.Count == 2),
+                A<NotificacionPushDTO>.That.Matches(n => n.Cuerpo.StartsWith("Ana le recuerda que sigue pendiente de autorizar") && n.Cuerpo.EndsWith("que pidió hoy a las 08:00.")
+                    && n.Tipo == TextosAutorizacionPedido.TIPO_PEDIDA))).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repositorio.Rastro(RepositorioAutorizacionesPedido.TABLA_RASTRO_RECORDATORIO_A_MANO,
+                ReglaRecordarAutorizacionAMano.Clave(7, ahora), A<string>._, "NUEVAVISION\\ana")).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task RecordarAMano_NoEsSuya_HacePoco_Agotados_YaResuelta_OSinNadie_NoAvisa()
+        {
+            FilaAutorizacionPedido fila = Fila();
+            fila.FechaSolicitud = ahora.AddMinutes(-20);
+            A.CallTo(() => repositorio.Leer(7)).Returns(fila);
+            A.CallTo(() => repositorio.RastrosDesde(A<string>._, A<DateTime>._)).Returns(new List<string>());
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, (await Servicio().RecordarAMano(Usuario("NUEVAVISION\\Carlos", "Dirección"), 7)).Codigo);
+
+            ResultadoAutorizacionPedido pronto = await Servicio().RecordarAMano(Usuario("NUEVAVISION\\ana"), 7);
+            Assert.AreEqual(HttpStatusCode.Conflict, pronto.Codigo);
+            Assert.AreEqual(ReglaRecordarAutorizacionAMano.CODIGO_PRONTO, pronto.CodigoApi);
+
+            fila.FechaSolicitud = ahora.AddDays(-1);
+            A.CallTo(() => repositorio.RastrosDesde(A<string>._, A<DateTime>._)).Returns(new List<string>
+            {
+                ReglaRecordarAutorizacionAMano.Clave(7, ahora.AddHours(-20)),
+                ReglaRecordarAutorizacionAMano.Clave(7, ahora.AddHours(-18)),
+                ReglaRecordarAutorizacionAMano.Clave(7, ahora.AddHours(-3))
+            });
+            Assert.AreEqual(ReglaRecordarAutorizacionAMano.CODIGO_AGOTADOS, (await Servicio().RecordarAMano(Usuario("NUEVAVISION\\ana"), 7)).CodigoApi);
+
+            A.CallTo(() => repositorio.RastrosDesde(A<string>._, A<DateTime>._)).Returns(new List<string>());
+            A.CallTo(() => destinatarios.Leer(A<string>._, A<IReadOnlyCollection<string>>._, A<string>._, A<string>._)).Returns(new List<string>());
+            ResultadoAutorizacionPedido sinNadie = await Servicio().RecordarAMano(Usuario("NUEVAVISION\\ana"), 7);
+            Assert.AreEqual(HttpStatusCode.Conflict, sinNadie.Codigo);
+            Assert.AreEqual(TextosAutorizacionPedido.ERROR_RECORDAR_SIN_NADIE, sinNadie.Mensaje);
+
+            A.CallTo(() => repositorio.Leer(8)).Returns(Fila(8, EstadosAutorizacionPedido.AUTORIZADA));
+            Assert.AreEqual(HttpStatusCode.Conflict, (await Servicio().RecordarAMano(Usuario("NUEVAVISION\\ana"), 8)).Codigo);
+            A.CallTo(() => repositorio.Leer(9)).Returns((FilaAutorizacionPedido)null);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await Servicio().RecordarAMano(Usuario("NUEVAVISION\\ana"), 9)).Codigo);
+
+            A.CallTo(() => avisos.Campana(A<IReadOnlyCollection<string>>._, A<NotificacionPushDTO>._)).MustNotHaveHappened();
+            A.CallTo(() => repositorio.Rastro(A<string>._, A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
         [TestMethod]
         public async Task Recordatorio_YaRecordadaHoy_NoRepite()
         {

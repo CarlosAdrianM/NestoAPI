@@ -475,6 +475,94 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         }
     }
 
+    /// <summary>
+    /// Sugerencia 1763 (María José; Carlos 22/12/26): LA REGLA del «Recordar» a mano de una solicitud pendiente, «con separación mínima
+    /// entre envíos y máximo de envíos» para que no sea ruido. Cuenta como envío el aviso inicial (la fecha de la solicitud) y cada
+    /// recordatorio a mano; los automáticos de Nesto#657 van aparte. Pura.
+    /// </summary>
+    public static class ReglaRecordarAutorizacionAMano
+    {
+        /// <summary>Cuántas veces se puede recordar a mano una misma solicitud.</summary>
+        public const int MAXIMO = 3;
+        /// <summary>Lo que hay que esperar desde que se pidió o desde el último recordatorio a mano.</summary>
+        public static readonly TimeSpan SEPARACION = TimeSpan.FromHours(1);
+        public const string CODIGO_PRONTO = "AUTORIZACION_RECORDADA_HACE_POCO";
+        public const string CODIGO_AGOTADOS = "AUTORIZACION_RECORDATORIOS_AGOTADOS";
+        private const string FORMATO = "yyyy-MM-ddTHH:mm:ss";
+
+        private static string Prefijo(int id) => "Solicitud " + id.ToString(CultureInfo.InvariantCulture) + " a mano ";
+
+        /// <summary>La clave del rastro (Modificaciones.Anterior): «Solicitud 38 a mano 2026-12-23T12:05:00».</summary>
+        public static string Clave(int id, DateTime cuando) => Prefijo(id) + cuando.ToString(FORMATO, CultureInfo.InvariantCulture);
+
+        /// <summary>Cuándo se ha recordado ya a mano ESA solicitud, de los rastros leídos (de cualquier solicitud).</summary>
+        public static List<DateTime> Hechos(int id, IEnumerable<string> rastros)
+        {
+            string prefijo = Prefijo(id);
+            var hechos = new List<DateTime>();
+            foreach (string rastro in rastros ?? Enumerable.Empty<string>())
+            {
+                string r = rastro?.Trim();
+                if (r != null && r.StartsWith(prefijo, StringComparison.OrdinalIgnoreCase)
+                    && DateTime.TryParseExact(r.Substring(prefijo.Length), FORMATO, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime cuando))
+                {
+                    hechos.Add(cuando);
+                }
+            }
+            hechos.Sort();
+            return hechos;
+        }
+
+        /// <summary>Desde cuándo se puede volver a recordar.</summary>
+        public static DateTime Desde(DateTime fechaSolicitud, IReadOnlyCollection<DateTime> hechos)
+            => (hechos != null && hechos.Count > 0 ? hechos.Max() : fechaSolicitud) + SEPARACION;
+
+        /// <summary>Por qué no se puede recordar ahora (código y mensaje de usted); null si se puede.</summary>
+        public static (string Codigo, string Mensaje)? MotivoNoSePuede(DateTime fechaSolicitud, DateTime ahora, IReadOnlyCollection<DateTime> hechos)
+        {
+            int van = hechos?.Count ?? 0;
+            if (van >= MAXIMO)
+            {
+                return (CODIGO_AGOTADOS, $"Ya ha recordado esta solicitud {MAXIMO} veces, que es el máximo. Si le corre prisa, hable directamente con quien la autoriza.");
+            }
+            DateTime desde = Desde(fechaSolicitud, hechos);
+            if (ahora < desde)
+            {
+                string cuando = desde.Date == ahora.Date ? "a las " + desde.ToString("HH:mm", CultureInfo.InvariantCulture)
+                    : "el " + desde.ToString("dd/MM", CultureInfo.InvariantCulture) + " a las " + desde.ToString("HH:mm", CultureInfo.InvariantCulture);
+                return (CODIGO_PRONTO, van == 0
+                    ? $"Quien puede autorizarla ha recibido el aviso hace menos de una hora. Podrá recordárselo {cuando}."
+                    : $"Ya se lo ha recordado hace menos de una hora. Podrá volver a recordárselo {cuando}.");
+            }
+            return null;
+        }
+
+        /// <summary>«Se lo hemos recordado a Manuel y Alberto. Puede recordarlo 2 veces más, la siguiente a partir de las 13:05.»</summary>
+        public static string MensajeHecho(IEnumerable<string> avisados, int vanConEste, DateTime ahora)
+        {
+            List<string> nombres = (avisados ?? Enumerable.Empty<string>()).Select(ReglaOmitirValidacionPedido.SinDominio).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+            string aQuien = nombres.Count == 0 ? "quien puede autorizarla"
+                : nombres.Count == 1 ? nombres[0]
+                : string.Join(", ", nombres.Take(nombres.Count - 1)) + " y " + nombres.Last();
+            int quedan = MAXIMO - vanConEste;
+            string resto = quedan <= 0 ? "Ya no puede recordarla más veces."
+                : $"Puede recordarla {(quedan == 1 ? "una vez" : quedan + " veces")} más, la siguiente a partir de las {(ahora + SEPARACION).ToString("HH:mm", CultureInfo.InvariantCulture)}.";
+            return $"Se lo hemos recordado a {aQuien}. {resto}";
+        }
+    }
+
+    /// <summary>Sugerencia 1763: la respuesta de POST api/PedidosVenta/Autorizaciones/{id}/Recordar.</summary>
+    public class RecordatorioAManoAutorizacionDTO
+    {
+        public int Id { get; set; }
+        /// <summary>A quién se le ha recordado (sin dominio).</summary>
+        public List<string> Avisados { get; set; } = new List<string>();
+        /// <summary>Cuántas veces puede recordarla todavía.</summary>
+        public int Quedan { get; set; }
+        /// <summary>Para enseñar tal cual (de usted).</summary>
+        public string Mensaje { get; set; }
+    }
+
     /// <summary>Una fila propia de ParametrosUsuario (para los destinatarios).</summary>
     public class ParametroDestinatarioAutorizacion
     {
@@ -502,6 +590,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public const string ERROR_SIN_PERMISO_AUTORIZAR = "Usted no puede autorizar este pedido: solo quien puede crear un pedido que no pasa la validación " +
             "(Dirección, Almacén, Tiendas con todas las líneas de su almacén o quien tenga el permiso) y, si la denegación pide un permiso propio, quien lo tenga.";
         public const string ERROR_SIN_PERMISO_ANULAR = "Solo quien pidió la autorización puede anularla.";
+        public const string ERROR_SIN_PERMISO_RECORDAR = "Solo quien pidió la autorización puede recordarla.";
+        public const string ERROR_RECORDAR_SIN_NADIE = "No hay nadie que pueda autorizar esta solicitud: avise a Dirección.";
         public const string ERROR_SIN_MOTIVO = "Escriba por qué deniega el pedido.";
         public const string ERROR_YA_SOLICITADA = "Ya pidió la autorización de este mismo pedido y sigue pendiente.";
         public const string ERROR_SE_ESTA_AUTORIZANDO = "Otra persona está autorizando esta solicitud ahora mismo. Vuelva a mirarla en un momento.";
@@ -630,6 +720,25 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             {
                 Titulo = $"Autorización de pedido sin resolver: {quien}",
                 Cuerpo = $"Lleva pendiente de autorizar desde {Dia(f.FechaSolicitud, ahora)} {QueSePide(f)} ({Importe(f.Importe)}), que pidió {quien}.",
+                Tipo = TIPO_PEDIDA,
+                Datos = datos
+            };
+        }
+
+        /// <summary>
+        /// Sugerencia 1763: el recordatorio que manda A MANO quien la pidió. «DLopez le recuerda que sigue pendiente de autorizar el
+        /// pedido del cliente 32690 (256,28 €), que pidió el viernes 27/11 a las 11:01.» Mismo tipo que el aviso inicial.
+        /// </summary>
+        public static NotificacionPushDTO RecordatorioAMano(FilaAutorizacionPedido f, DateTime ahora)
+        {
+            string quien = ReglaOmitirValidacionPedido.SinDominio(f.Solicitante) ?? "alguien";
+            Dictionary<string, string> datos = Datos(TIPO_PEDIDA, f);
+            datos["recordatorio"] = "1";
+            return new NotificacionPushDTO
+            {
+                Titulo = $"{quien} le recuerda una autorización de pedido",
+                Cuerpo = $"{quien} le recuerda que sigue pendiente de autorizar {QueSePide(f)} ({Importe(f.Importe)}), que pidió " +
+                    $"{(f.FechaSolicitud.Date == ahora.Date ? "hoy" : Dia(f.FechaSolicitud, ahora))} a las {f.FechaSolicitud.ToString("HH:mm", castellano)}.",
                 Tipo = TIPO_PEDIDA,
                 Datos = datos
             };
