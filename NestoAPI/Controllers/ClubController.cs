@@ -441,6 +441,33 @@ namespace NestoAPI.Controllers
             return ResponseMessage(respuesta);
         }
 
+        // GET api/Club/Materiales/Miniatura?ruta=2027-02%20Febrero/Marca/foto.jpg&tamano=mediana
+        /// <summary>
+        /// La miniatura de un material (Carlos 23/12/26; imágenes, vídeos y PDF): la misma ruta y las mismas comprobaciones que Descargar, pero no
+        /// cuenta como descarga ni como beneficio. <paramref name="tamano"/>: «pequena» (por defecto) o «mediana»; otro, 400. 404 si no
+        /// tiene miniatura, no está entre las suyas o SharePoint no contesta (nunca 500 ni 503); 403 como Descargar.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Club/Materiales/Miniatura")]
+        public async Task<IHttpActionResult> GetMiniaturaMaterial(string ruta = null, string tamano = null, string cliente = null,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            IHttpActionResult error = ClienteDeLaApp(cliente, out string pedido);
+            if (error != null)
+            {
+                return error;
+            }
+            ResultadoMiniaturaMaterialClub r = await Materiales().Miniatura(Empresa(empresa), pedido, ruta, tamano).ConfigureAwait(false);
+            if (r.Http != 200)
+            {
+                return Content((HttpStatusCode)r.Http, r.Mensaje);
+            }
+            var respuesta = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(r.Contenido) };
+            respuesta.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(r.Mime);
+            respuesta.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { Private = true, MaxAge = ServicioMaterialesClub.DURACION_CACHE };
+            return ResponseMessage(respuesta);
+        }
+
         // GET api/Club/Materiales/Diagnostico?empresa=1&refrescar=false
         /// <summary>
         /// NestoAPI#918 (22/12/26), Dirección e Informática: estado del permiso de SharePoint, meses encontrados (también los futuros que se

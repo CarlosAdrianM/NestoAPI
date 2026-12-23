@@ -76,6 +76,7 @@ namespace NestoAPI.Infraestructure.Clientes.Demostracion
                 // Materiales de difusión del club (22/12/26): la cuenta de demostración no es socia, así que contestan «no disponible»
                 ["Club.GetMateriales"] = () => Real(),
                 ["Club.GetDescargarMaterial"] = () => Real(),
+                ["Club.GetMiniaturaMaterial"] = () => Real(),
 
                 // Catálogo, precios, ofertas, vídeos y eventos: los de verdad
                 ["Productos.GetProducto"] = () => Real(),

@@ -102,6 +102,15 @@ namespace NestoAPI.Infraestructure.Club
         }
     }
 
+    /// <summary>Los tamaños de las miniaturas (Carlos 23/12/26).</summary>
+    public enum TamanoMiniaturaClub
+    {
+        /// <summary>?tamano=pequena (o sin él): «small» de Graph, 96 píxeles de lado mayor.</summary>
+        Pequena,
+        /// <summary>?tamano=mediana: «medium» de Graph, 176 píxeles de lado mayor.</summary>
+        Mediana
+    }
+
     /// <summary>Solo lectura de SharePoint (hoy, por Graph). Nunca lanza: los fallos van en el estado.</summary>
     public interface ILectorMaterialesClub
     {
@@ -115,6 +124,9 @@ namespace NestoAPI.Infraestructure.Club
         Task<LecturaMaterialesClub> Leer(UbicacionMaterialesClub ubicacion, Func<string, bool> leerMes);
 
         Task<DescargaMaterialClub> Descargar(string driveId, string id);
+
+        /// <summary>La miniatura de un fichero (imagen, vídeo o PDF). NoEncontrado si no tiene.</summary>
+        Task<DescargaMaterialClub> Miniatura(string driveId, string id, TamanoMiniaturaClub tamano);
     }
 
     public class FamiliaMaterialesClub
@@ -287,6 +299,18 @@ namespace NestoAPI.Infraestructure.Club
 
         /// <summary>El primer mes que se enseña: <paramref name="meses"/> meses contando el en curso.</summary>
         public static DateTime PrimerMesVisible(DateTime hoy, int meses) => MesEnCurso(hoy).AddMonths(-(Math.Max(1, meses) - 1));
+
+        /// <summary>«pequena» (o nada) y «mediana», sin mayúsculas ni tildes; null si es otra cosa.</summary>
+        public static TamanoMiniaturaClub? TamanoMiniatura(string tamano)
+        {
+            switch (Normalizar(tamano))
+            {
+                case "":
+                case "PEQUENA": return TamanoMiniaturaClub.Pequena;
+                case "MEDIANA": return TamanoMiniaturaClub.Mediana;
+                default: return null;
+            }
+        }
 
         public static string EstadoMes(DateTime mes, DateTime hoy, int meses) =>
             mes > MesEnCurso(hoy) ? ESTADO_FUTURO : mes < PrimerMesVisible(hoy, meses) ? ESTADO_ANTERIOR : ESTADO_VISIBLE;
@@ -688,6 +712,16 @@ namespace NestoAPI.Infraestructure.Club
         public DescargaMaterialClub Descarga { get; set; }
     }
 
+    /// <summary>GET api/Club/Materiales/Miniatura: con Http 200, la imagen; si no, el mensaje.</summary>
+    public class ResultadoMiniaturaMaterialClub
+    {
+        public int Http { get; set; }
+        public string Mensaje { get; set; }
+        public byte[] Contenido { get; set; }
+        /// <summary>El que da Graph: image/jpeg.</summary>
+        public string Mime { get; set; }
+    }
+
     /// <summary>GET api/Club/Materiales/Diagnostico (Dirección e Informática).</summary>
     public class DiagnosticoMaterialesClubDTO
     {
@@ -775,14 +809,37 @@ namespace NestoAPI.Infraestructure.Club
         /// <summary>22/12/26: las compras por familia de cada clienta (15 minutos; 2 si la lectura ha fallado).</summary>
         internal readonly ConcurrentDictionary<string, (ComprasFamiliasClienta Compras, DateTime CaducaUtc)> Compras =
             new ConcurrentDictionary<string, (ComprasFamiliasClienta, DateTime)>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>23/12/26: las miniaturas (Contenido null = no tiene o ha fallado). Como mucho <see cref="MAXIMO_MINIATURAS"/>.</summary>
+        internal readonly ConcurrentDictionary<string, (byte[] Contenido, string Mime, DateTime CaducaUtc)> Miniaturas =
+            new ConcurrentDictionary<string, (byte[], string, DateTime)>(StringComparer.Ordinal);
+        /// <summary>Los fallos de miniaturas ya apuntados en ELMAH: uno al día por cada fallo distinto (una lista pide muchas a la vez).</summary>
+        internal readonly ConcurrentDictionary<string, bool> ProblemasMiniaturas = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        internal const int MAXIMO_MINIATURAS = 1000;
         internal readonly SemaphoreSlim Cerrojo = new SemaphoreSlim(1, 1);
         internal string UltimoProblemaRegistrado;
+
+        internal void GuardarMiniatura(string clave, byte[] contenido, string mime, DateTime ahoraUtc, TimeSpan dura)
+        {
+            if (Miniaturas.Count >= MAXIMO_MINIATURAS)
+            {
+                foreach (string vieja in Miniaturas.Where(m => m.Value.CaducaUtc <= ahoraUtc).Select(m => m.Key).ToList())
+                {
+                    _ = Miniaturas.TryRemove(vieja, out _);
+                }
+                if (Miniaturas.Count >= MAXIMO_MINIATURAS)
+                {
+                    Miniaturas.Clear();
+                }
+            }
+            Miniaturas[clave] = (contenido, mime, ahoraUtc + dura);
+        }
 
         public void Vaciar()
         {
             Lecturas.Clear();
             Familias.Clear();
             Compras.Clear();
+            Miniaturas.Clear();
         }
     }
 
@@ -814,6 +871,11 @@ namespace NestoAPI.Infraestructure.Club
         public const string MENSAJE_SIN_MARCAS_SUYAS = "Todavía no hay materiales de las marcas que usted compra. Los verá aquí en cuanto los publiquemos.";
         public const string MENSAJE_NO_ENCONTRADO = "Ese material ya no está disponible.";
         public const string MENSAJE_DESCARGA_FALLA = "Ahora mismo no podemos descargar el material. Inténtelo de nuevo más tarde.";
+
+        public const string MENSAJE_SIN_MINIATURA = "Ese material no tiene miniatura.";
+        public const string MENSAJE_TAMANO_MINIATURA = "El tamaño de la miniatura tiene que ser «pequena» o «mediana».";
+        /// <summary>Una miniatura de verdad ocupa unos pocos KB: más que esto no se guarda en memoria ni se manda.</summary>
+        internal const int MAXIMO_BYTES_MINIATURA = 1024 * 1024;
 
         public const string PERMISO_NECESARIO = "Permiso de APLICACIÓN «Sites.Selected» de Microsoft Graph (con consentimiento de administrador) en la " +
             "aplicación de Entra que lee (la del buzón de Compras salvo que se pongan las claves ClubMateriales*), y después la concesión «read» de esa " +
@@ -1049,29 +1111,138 @@ namespace NestoAPI.Infraestructure.Club
             }
         }
 
-        public async Task<ResultadoDescargaMaterialClub> Descargar(string empresa, string cliente, string ruta)
+        /// <summary>Un fichero que la clienta puede ver, o por qué no (Error).</summary>
+        private class FicheroPedido
+        {
+            public ResultadoDescargaMaterialClub Error { get; set; }
+            public FicheroMaterialClub Fichero { get; set; }
+            public List<MesMaterialesClub> Visibles { get; set; }
+            public ClientaMaterialesClub Clienta { get; set; }
+            public string DriveId { get; set; }
+
+            public static FicheroPedido No(int http, string mensaje) =>
+                new FicheroPedido { Error = new ResultadoDescargaMaterialClub { Http = http, Mensaje = mensaje } };
+        }
+
+        /// <summary>LAS comprobaciones de la descarga y de la miniatura: la forma de la ruta, el interruptor, el nivel y que esté entre los suyos.</summary>
+        private async Task<FicheroPedido> Buscar(string empresa, string cliente, string ruta)
         {
             string mal = ReglaMaterialesClub.ValidarRuta(ruta);
             if (mal != null)
             {
-                return new ResultadoDescargaMaterialClub { Http = 400, Mensaje = mal };
+                return FicheroPedido.No(400, mal);
             }
+            var (sin, catalogo, clienta, lectura) = await LoQueVe(empresa, cliente).ConfigureAwait(false);
+            if (sin != null)
+            {
+                return FicheroPedido.No(sin.Estado == ESTADO_NO_DISPONIBLE ? 503 : 403, sin.Motivo);
+            }
+            List<MesMaterialesClub> visibles = Visibles(catalogo, clienta);
+            FicheroMaterialClub fichero = visibles
+                .SelectMany(m => m.Marcas).SelectMany(x => x.Ficheros)
+                .FirstOrDefault(f => string.Equals(f.Ruta, ruta, StringComparison.OrdinalIgnoreCase));
+            return fichero == null || string.IsNullOrEmpty(fichero.Id)
+                ? FicheroPedido.No(404, MENSAJE_NO_ENCONTRADO)
+                : new FicheroPedido { Fichero = fichero, Visibles = visibles, Clienta = clienta, DriveId = lectura.DriveId };
+        }
+
+        /// <summary>
+        /// La miniatura de un material (Carlos 23/12/26), con las mismas comprobaciones que <see cref="Descargar"/> pero SIN apuntar el
+        /// beneficio: verla en la lista no es descargarlo. Si no tiene, SharePoint falla o no contesta, 404 (la app enseña su icono) y el
+        /// fallo, una vez al día en ELMAH. En memoria 15 minutos (2 si ha fallado).
+        /// </summary>
+        public async Task<ResultadoMiniaturaMaterialClub> Miniatura(string empresa, string cliente, string ruta, string tamano)
+        {
+            TamanoMiniaturaClub? cual = ReglaMaterialesClub.TamanoMiniatura(tamano);
+            if (cual == null)
+            {
+                return new ResultadoMiniaturaMaterialClub { Http = 400, Mensaje = MENSAJE_TAMANO_MINIATURA };
+            }
+            var sinMiniatura = new ResultadoMiniaturaMaterialClub { Http = 404, Mensaje = MENSAJE_SIN_MINIATURA };
             try
             {
-                var (sin, catalogo, clienta, lectura) = await LoQueVe(empresa, cliente).ConfigureAwait(false);
-                if (sin != null)
+                FicheroPedido p = await Buscar(empresa, cliente, ruta).ConfigureAwait(false);
+                if (p.Error != null)
                 {
-                    return new ResultadoDescargaMaterialClub { Http = sin.Estado == ESTADO_NO_DISPONIBLE ? 503 : 403, Mensaje = sin.Motivo };
+                    // SharePoint caído (503): también 404, para la app es lo mismo que no tener miniatura
+                    return p.Error.Http == 503 ? sinMiniatura : new ResultadoMiniaturaMaterialClub { Http = p.Error.Http, Mensaje = p.Error.Mensaje };
                 }
-                List<MesMaterialesClub> visibles = Visibles(catalogo, clienta);
-                FicheroMaterialClub fichero = visibles
-                    .SelectMany(m => m.Marcas).SelectMany(x => x.Ficheros)
-                    .FirstOrDefault(f => string.Equals(f.Ruta, ruta, StringComparison.OrdinalIgnoreCase));
-                if (fichero == null || string.IsNullOrEmpty(fichero.Id))
+                string clave = $"{p.DriveId}|{p.Fichero.Id}|{p.Fichero.Modificado?.Ticks}|{cual}";
+                if (!cache.Miniaturas.TryGetValue(clave, out var guardada) || guardada.CaducaUtc <= DateTime.UtcNow)
                 {
-                    return new ResultadoDescargaMaterialClub { Http = 404, Mensaje = MENSAJE_NO_ENCONTRADO };
+                    guardada = await LeerMiniatura(p, cual.Value, clave).ConfigureAwait(false);
                 }
-                DescargaMaterialClub descarga = await lector.Descargar(lectura.DriveId, fichero.Id).ConfigureAwait(false);
+                return guardada.Contenido == null ? sinMiniatura
+                    : new ResultadoMiniaturaMaterialClub { Http = 200, Contenido = guardada.Contenido, Mime = guardada.Mime };
+            }
+            catch (Exception ex)
+            {
+                RegistrarProblemaMiniatura(ex.GetType().Name, ex.Message, ex);
+                return sinMiniatura;
+            }
+        }
+
+        private async Task<(byte[] Contenido, string Mime, DateTime CaducaUtc)> LeerMiniatura(FicheroPedido p, TamanoMiniaturaClub tamano, string clave)
+        {
+            byte[] contenido = null;
+            string mime = null;
+            TimeSpan dura = DURACION_CACHE;
+            try
+            {
+                using (DescargaMaterialClub d = await lector.Miniatura(p.DriveId, p.Fichero.Id, tamano).ConfigureAwait(false))
+                {
+                    if (d?.Estado == EstadoLecturaMaterialesClub.Ok && d.Contenido != null)
+                    {
+                        contenido = await LeerHasta(d.Contenido, MAXIMO_BYTES_MINIATURA).ConfigureAwait(false);
+                        mime = d.Mime != null && d.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ? d.Mime : "image/jpeg";
+                    }
+                    else if (d?.Estado != EstadoLecturaMaterialesClub.NoEncontrado)
+                    {
+                        dura = DURACION_CACHE_FALLO;
+                        RegistrarProblemaMiniatura($"{d?.Estado}|{d?.Http}", $"«{p.Fichero.Ruta}»: {d?.Motivo}", null);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                contenido = null;
+                dura = DURACION_CACHE_FALLO;
+                RegistrarProblemaMiniatura(ex.GetType().Name, $"«{p.Fichero.Ruta}»: {ex.Message}", ex);
+            }
+            cache.GuardarMiniatura(clave, contenido, mime, DateTime.UtcNow, dura);
+            return (contenido, mime, DateTime.MaxValue);
+        }
+
+        /// <summary>El flujo entero, o null si está vacío o pasa del máximo.</summary>
+        private static async Task<byte[]> LeerHasta(Stream origen, int maximo)
+        {
+            using (var destino = new MemoryStream())
+            {
+                var trozo = new byte[16 * 1024];
+                int leidos;
+                while ((leidos = await origen.ReadAsync(trozo, 0, trozo.Length).ConfigureAwait(false)) > 0)
+                {
+                    if (destino.Length + leidos > maximo)
+                    {
+                        return null;
+                    }
+                    destino.Write(trozo, 0, leidos);
+                }
+                return destino.Length == 0 ? null : destino.ToArray();
+            }
+        }
+
+        public async Task<ResultadoDescargaMaterialClub> Descargar(string empresa, string cliente, string ruta)
+        {
+            try
+            {
+                FicheroPedido p = await Buscar(empresa, cliente, ruta).ConfigureAwait(false);
+                if (p.Error != null)
+                {
+                    return p.Error;
+                }
+                FicheroMaterialClub fichero = p.Fichero;
+                DescargaMaterialClub descarga = await lector.Descargar(p.DriveId, fichero.Id).ConfigureAwait(false);
                 if (descarga == null || descarga.Estado != EstadoLecturaMaterialesClub.Ok || descarga.Contenido == null)
                 {
                     descarga?.Dispose();
@@ -1088,7 +1259,7 @@ namespace NestoAPI.Infraestructure.Club
                 descarga.Mime = string.IsNullOrWhiteSpace(descarga.Mime) || descarga.Mime.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase)
                     ? fichero.Mime
                     : descarga.Mime;
-                ApuntarDescarga(clienta, visibles, fichero);
+                ApuntarDescarga(p.Clienta, p.Visibles, fichero);
                 return new ResultadoDescargaMaterialClub { Http = 200, Nombre = fichero.Nombre, Descarga = descarga };
             }
             catch (Exception ex)
@@ -1386,6 +1557,15 @@ namespace NestoAPI.Infraestructure.Club
             catch
             {
                 // nunca romper
+            }
+        }
+
+        /// <summary>A ELMAH una vez al día por cada fallo distinto.</summary>
+        private void RegistrarProblemaMiniatura(string cual, string motivo, Exception ex)
+        {
+            if (cache.ProblemasMiniaturas.TryAdd($"{DateTime.UtcNow:yyyyMMdd}|{cual}", true))
+            {
+                Registrar($"no se ha podido leer una miniatura ({cual}; hoy no se vuelve a apuntar)", ex ?? new Exception(motivo));
             }
         }
 

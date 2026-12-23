@@ -338,6 +338,18 @@ namespace NestoAPI.Tests.Infrastructure.Club
                 return Task.FromResult(l);
             }
 
+            public List<string> MiniaturasPedidas { get; } = new List<string>();
+            public Func<DescargaMaterialClub> Mini { get; set; } = () => new DescargaMaterialClub
+            {
+                Estado = EstadoLecturaMaterialesClub.Ok, Contenido = new MemoryStream(new byte[] { 7, 8 }), Mime = "image/jpeg"
+            };
+
+            public Task<DescargaMaterialClub> Miniatura(string driveId, string id, TamanoMiniaturaClub tamano)
+            {
+                MiniaturasPedidas.Add($"{driveId}|{id}|{tamano}");
+                return Task.FromResult(Mini());
+            }
+
             public Task<DescargaMaterialClub> Descargar(string driveId, string id)
             {
                 Descargados.Add(driveId + "|" + id);
@@ -1022,6 +1034,100 @@ namespace NestoAPI.Tests.Infrastructure.Club
             var prohibido = await apagado.GetDescargarMaterial("2027-02 Febrero/UÑAS MEDICAS/catalogo.pdf") as NegotiatedContentResult<string>;
             Assert.AreEqual(HttpStatusCode.Forbidden, prohibido.StatusCode);
             Assert.AreEqual(ServicioMaterialesClub.MENSAJE_APAGADO, prohibido.Content);
+        }
+
+        // ------------------------------------------------------------------ miniaturas (Carlos 23/12/26)
+
+        private const string RUTA_VIDEO = "2027-02 Febrero/Todas las marcas/san valentin.mp4";
+
+        [TestMethod]
+        public async Task Miniatura_NoCuentaComoDescargaNiComoBeneficio_YSeGuardaEnMemoriaPorTamano()
+        {
+            Montaje m = Montar();
+            var apuntes = new List<ApunteBeneficioClub>();
+            m.Servicio.ApuntarBeneficio = apuntes.Add;
+
+            ResultadoMiniaturaMaterialClub r = await m.Servicio.Miniatura("1", "1000", RUTA_VIDEO, null);
+            _ = await m.Servicio.Miniatura("1", "1000", RUTA_VIDEO, "pequena");
+            Assert.AreEqual(200, r.Http);
+            CollectionAssert.AreEqual(new byte[] { 7, 8 }, r.Contenido);
+            Assert.AreEqual("image/jpeg", r.Mime);
+            Assert.AreEqual(1, m.Lector.MiniaturasPedidas.Count, "la segunda, de memoria");
+            _ = await m.Servicio.Miniatura("1", "1000", RUTA_VIDEO, "Mediana");
+            StringAssert.EndsWith(m.Lector.MiniaturasPedidas.Last(), "|Mediana");
+
+            Assert.AreEqual(0, apuntes.Count);
+            Assert.AreEqual(0, m.Lector.Descargados.Count);
+        }
+
+        [TestMethod]
+        public async Task Miniatura_LasMismasComprobacionesQueDescargar()
+        {
+            Montaje m = Montar();
+            Assert.AreEqual(404, (await m.Servicio.Miniatura("1", "1000", "2027-03 Marzo/Anubis Barcelona/futuro.jpg", null)).Http);
+            Assert.AreEqual(404, (await m.Servicio.Miniatura("1", "1000", "2027-02 Febrero/Germaine/x.jpg", null)).Http);
+            Assert.AreEqual(400, (await m.Servicio.Miniatura("1", "1000", "../../web.config/x", null)).Http);
+            Assert.AreEqual(400, (await m.Servicio.Miniatura("1", "1000", RUTA_VIDEO, "enorme")).Http);
+            Assert.AreEqual(0, m.Lector.MiniaturasPedidas.Count);
+            Assert.AreEqual(403, (await Montar(encendido: false).Servicio.Miniatura("1", "1000", RUTA_VIDEO, null)).Http);
+            Assert.AreEqual(403, (await Montar(nivel: new NivelVigenteClub { Sabido = true }).Servicio.Miniatura("1", "1000", RUTA_VIDEO, null)).Http);
+        }
+
+        [TestMethod]
+        public async Task Miniatura_SinEllaOConGraphCaido_404_YElmahUnaVez()
+        {
+            Montaje sin = Montar();
+            sin.Lector.Mini = () => new DescargaMaterialClub { Estado = EstadoLecturaMaterialesClub.NoEncontrado, Http = 404 };
+            Assert.AreEqual(404, (await sin.Servicio.Miniatura("1", "1000", RUTA_VIDEO, null)).Http);
+            Assert.AreEqual(0, sin.Errores.Count, "no tener miniatura no es un fallo");
+
+            Montaje falla = Montar();
+            falla.Lector.Mini = () => new DescargaMaterialClub { Estado = EstadoLecturaMaterialesClub.Error, Http = 500, Motivo = "x" };
+            Assert.AreEqual(404, (await falla.Servicio.Miniatura("1", "1000", RUTA_VIDEO, null)).Http);
+            Assert.AreEqual(404, (await falla.Servicio.Miniatura("1", "1000", "2027-01 Enero/Todas las marcas/enero.jpg", null)).Http);
+            Assert.AreEqual(2, falla.Lector.MiniaturasPedidas.Count);
+            Assert.AreEqual(1, falla.Errores.Count);
+
+            Montaje lanza = Montar();
+            lanza.Lector.Mini = () => throw new IOException("corte");
+            Assert.AreEqual(404, (await lanza.Servicio.Miniatura("1", "1000", RUTA_VIDEO, null)).Http);
+            Assert.AreEqual(1, lanza.Errores.Count);
+
+            Montaje caido = Montar();
+            caido.Lector.Lectura = () => LecturaMaterialesClub.Fallo(EstadoLecturaMaterialesClub.Error, "500", 500);
+            Assert.AreEqual(404, (await caido.Servicio.Miniatura("1", "1000", RUTA_VIDEO, null)).Http);
+        }
+
+        [TestMethod]
+        public async Task Graph_Miniatura_ElTamanoEnLaUrl_Y404SiNoTiene()
+        {
+            var (lector, handler) = Graph(r =>
+            {
+                if (EsToken(r))
+                {
+                    return Json("{\"access_token\":\"t\",\"expires_in\":3599}");
+                }
+                return r.RequestUri.AbsoluteUri.EndsWith("/drives/b!D/items/F1/thumbnails/0/medium/content")
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 1 }) }
+                    : Json("{}", HttpStatusCode.NotFound);
+            });
+            using (DescargaMaterialClub d = await lector.Miniatura("b!D", "F1", TamanoMiniaturaClub.Mediana))
+            {
+                Assert.AreEqual(EstadoLecturaMaterialesClub.Ok, d.Estado);
+            }
+            Assert.AreEqual(EstadoLecturaMaterialesClub.NoEncontrado, (await lector.Miniatura("b!D", "F1", TamanoMiniaturaClub.Pequena)).Estado);
+            StringAssert.EndsWith(handler.Peticiones.Last().RequestUri.AbsoluteUri, "/thumbnails/0/small/content");
+        }
+
+        [TestMethod]
+        public async Task Controlador_Miniatura_ImagenConCachePrivada_YOtraClientaNo()
+        {
+            var (tienda, _) = Controlador(ClienteTienda("1000"));
+            var r = await tienda.GetMiniaturaMaterial(RUTA_VIDEO, "mediana") as ResponseMessageResult;
+            Assert.AreEqual(HttpStatusCode.OK, r.Response.StatusCode);
+            Assert.AreEqual("image/jpeg", r.Response.Content.Headers.ContentType.MediaType);
+            Assert.IsTrue(r.Response.Headers.CacheControl.Private);
+            Assert.AreEqual(HttpStatusCode.Forbidden, ((NegotiatedContentResult<string>)await tienda.GetMiniaturaMaterial(RUTA_VIDEO, null, "2000")).StatusCode);
         }
 
         [TestMethod]

@@ -108,6 +108,10 @@ namespace NestoAPI.Infraestructure.Club
         internal static string UrlContenido(string driveId, string itemId) =>
             $"{TokenAplicacionGraph.URL_GRAPH}/drives/{driveId}/items/{itemId}/content";
 
+        /// <summary>La miniatura que genera SharePoint (imágenes, vídeos y PDF): el primer juego, en «small» (96) o «medium» (176).</summary>
+        internal static string UrlMiniatura(string driveId, string itemId, TamanoMiniaturaClub tamano) =>
+            $"{TokenAplicacionGraph.URL_GRAPH}/drives/{driveId}/items/{itemId}/thumbnails/0/{(tamano == TamanoMiniaturaClub.Mediana ? "medium" : "small")}/content";
+
         /// <summary>Para no meter en una URL un id que no sea de Graph (los ids de drive e item son «b!…» y alfanuméricos).</summary>
         internal static bool IdValido(string id) =>
             !string.IsNullOrWhiteSpace(id) && id.Length <= 300 && id.All(c => char.IsLetterOrDigit(c) || c == '!' || c == '-' || c == '_' || c == ',' || c == '.');
@@ -306,7 +310,12 @@ namespace NestoAPI.Infraestructure.Club
             return barra < 0 ? limpia : limpia.Substring(barra + 1);
         }
 
-        public async Task<DescargaMaterialClub> Descargar(string driveId, string id)
+        public Task<DescargaMaterialClub> Descargar(string driveId, string id) => Bajar(driveId, id, UrlContenido(driveId, id));
+
+        public Task<DescargaMaterialClub> Miniatura(string driveId, string id, TamanoMiniaturaClub tamano) =>
+            Bajar(driveId, id, UrlMiniatura(driveId, id, tamano));
+
+        private async Task<DescargaMaterialClub> Bajar(string driveId, string id, string url)
         {
             if (!IdValido(driveId) || !IdValido(id))
             {
@@ -316,7 +325,7 @@ namespace NestoAPI.Infraestructure.Club
             try
             {
                 string bearer = await tokens.Obtener().ConfigureAwait(false);
-                using (var peticion = new HttpRequestMessage(HttpMethod.Get, UrlContenido(driveId, id)))
+                using (var peticion = new HttpRequestMessage(HttpMethod.Get, url))
                 {
                     peticion.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
                     // Graph contesta 302 a una dirección de descarga ya firmada; HttpClient la sigue (y no le manda el token).

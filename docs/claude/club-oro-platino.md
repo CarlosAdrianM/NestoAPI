@@ -561,7 +561,7 @@ servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Inf
   descargarlo vacía la caché.
 - **Endpoints** (`ClubController`, `[Authorize]`). La clienta, como en «Mi club»: la del token (claim «cliente»), `?cliente=` distinto = 403;
   sin token de cliente, solo Dirección e Informática y con `?cliente=` (400 sin él); el resto, 403. La cuenta de demostración de Apple los
-  tiene en su lista como reales (`Club.GetMateriales`, `Club.GetDescargarMaterial`): no es socia, así que le sale «no disponible».
+  tiene en su lista como reales (`Club.GetMateriales`, `Club.GetDescargarMaterial`, `Club.GetMiniaturaMaterial`): no es socia, así que le sale «no disponible».
   - `GET api/Club/Materiales?cliente=&empresa=1` → SIEMPRE 200, `MaterialesClubDTO` (CONTRATO con la app, no renombrar): `Estado` (`Ok`,
     `Apagado`, `SinNivel`, `Suspendida`, `NoDisponible`), `Disponible`, `Motivo` (de usted; con Ok y sin nada este mes: «Todavía no hay
     materiales este mes…»), `Nivel` ("" | "Oro" | "Platino"), `Meses` [{`Mes` «yyyy-MM», `Nombre` «Febrero 2027», `Familias` [{`Familia`
@@ -573,6 +573,13 @@ servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Inf
     barras al principio o al final, segmentos vacíos o con espacios alrededor); 404 si no está ENTRE LAS SUYAS (se busca en el catálogo que se
     le enseña: nunca se pide a SharePoint una ruta que no salga de él, así que no hay recorrido de directorios); 403 con el motivo si está
     apagado, sin nivel o en pausa; 503 si SharePoint no contesta.
+  - `GET api/Club/Materiales/Miniatura?ruta=&tamano=pequena|mediana&cliente=&empresa=1` (Carlos 23/12/26: «con miniaturas») → 200 con la imagen
+    (`image/jpeg`, `Cache-Control: private, max-age=900`), la que genera SharePoint para imágenes, vídeos y PDF (`thumbnails` de Graph:
+    pequena = «small», 96 píxeles de lado mayor; mediana = «medium», 176; sin `tamano`, pequena; otro, 400). La MISMA ruta y las mismas
+    comprobaciones que Descargar (`ServicioMaterialesClub.Buscar`: 400, 403 y 404), pero NO apunta beneficio ni cuenta como descarga. 404
+    también si no tiene miniatura o SharePoint falla (nunca 500 ni 503); el fallo, a ELMAH una vez al día por cada fallo distinto. En
+    memoria 15 min (2 si ha fallado), como mucho 1.000. El DTO del listado NO dice si hay miniatura: saberlo pediría más a Graph; la app
+    la pide y, con 404, enseña el icono del tipo.
   - `GET api/Club/Materiales/Diagnostico?empresa=1&refrescar=false` (Dirección e Informática; TNV 403) → `DiagnosticoMaterialesClubDTO`:
     interruptor y club, ubicación, `MesEnCurso`, `Aplicacion` (client id y qué claves; nunca el secreto), `Estado`/`Motivo`/`Http`/`LeidoEl`,
     `PermisoNecesario`, `MesesEncontrados` (cada carpeta del primer nivel con Visible/Futuro/Anterior/NoEsMes), `CarpetasSinFamilia` (mes,
@@ -587,6 +594,8 @@ servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Inf
   (Referencia «Materiales {yyyy-MM} {carpeta de la marca}», idempotente: bajarse veinte ficheros de la misma marca y mes es un
   beneficio), Detalle «Materiales para redes de {mes}: {marca}», Usuario «App», sin importe. Nunca impide la descarga (try/catch;
   el registro ya no lanza). Una descarga que no llega a 200 no apunta nada.
+- **Cuándo se enciende** (Carlos 23/12/26): se puede activar en enero, cuando esté claro cómo se va a hacer; la tarjeta de la app NO se oculta
+  mientras tanto. El interruptor sigue igual (`Club.MaterialesDifusion`, apagado).
 - **No verificado**: nada contra Graph real (no hay permiso todavía): ni la resolución del sitio por ruta con Sites.Selected, ni el nombre
   real de la biblioteca, ni la redirección de la descarga; tampoco la consulta de familias contra la BD (`LectorFamiliasMaterialesClubEf`, una
   lectura de `Familias` por empresa), ni `SQL_COMPRAS_FAMILIA` (ni su tiempo, ni que `LinPedidoVta.Familia` venga relleno en todas las líneas
