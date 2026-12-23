@@ -260,7 +260,9 @@ namespace NestoAPI.Controllers
             }
             byte[] excel = new GeneradorExcelFichasSinContactar().GenerarBytes(listado);
             bool enviado;
-            using (MailMessage correo = CorreoFichasSinContactar.Construir(listado, excel, destinatario))
+            // Carlos 23/12/26: la cobertura con la nota y el color, como en el correo diario de rapports (los mismos umbrales; sin ellos, sin color)
+            UmbralesKpi umbrales = LeerUmbralesCoberturaParaCorreo(RepositorioTableroCobertura, listado.Hasta, ex => ElmahHelper.Log(ex));
+            using (MailMessage correo = CorreoFichasSinContactar.Construir(listado, excel, destinatario, umbrales))
             {
                 enviado = _servicioCorreoElectronico.EnviarCorreoSMTP(correo);
             }

@@ -774,6 +774,10 @@ docs/claude/calidad-kpi.md, «Cobertura de cartera» y «Colores de las notas».
   «Facturado en tienda», sugerencia 648), con el resumen por vendedor en el cuerpo (`CorreoFichasSinContactar`), y devuelve
   `{Correo, Desde, Hasta, Vendedores, Fichas}`. El botón de Nesto llama a ese POST y dice a qué correo ha ido. Cualquier Excel nuevo que
   pida un usuario de Nesto va así: nunca `Process.Start` de un .xlsx en el remoto.
+- En ese correo (Carlos 23/12/26): la cobertura va con la nota y el color de sus umbrales, igual que en el correo diario de rapports
+  (`ReglaCoberturaCartera.Nota/TextoConNota` y `ColoresNotaKpi`; los umbrales, con `LeerUmbralesCoberturaParaCorreo`; sin ellos, el texto
+  solo), y la frase «Son las mismas fichas que faltan en la cobertura… del correo diario de rapports» solo se le pone a quien ve más
+  carteras que la suya (`ListadoSinContactarDTO.VeMasQueSuCartera`, fuera del JSON): un vendedor no recibe ese correo.
 
 ## Código postal nuevo al modificar una ficha: la causa real de la incidencia 1762 (23/12/26)
 - Caso 39292 (Laura Camacho, 22 y 23/12/26): ficha española, dirección en Berlín, CP 13156 que no está en `CódigosPostales`. El PUT daba

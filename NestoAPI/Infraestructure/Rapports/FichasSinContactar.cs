@@ -1,4 +1,5 @@
 using ClosedXML.Excel;
+using NestoAPI.Infraestructure.Calidad.Tablero;
 using NestoAPI.Infraestructure.PedidosVenta.Permisos;
 using NestoAPI.Models;
 using System;
@@ -65,6 +66,12 @@ namespace NestoAPI.Infraestructure.Rapports
         public List<FichaSinContactarDTO> Fichas { get; set; } = new List<FichaSinContactarDTO>();
         /// <summary>Si algo impide enseñar la lista entera (de usted); null si no.</summary>
         public string Aviso { get; set; }
+        /// <summary>
+        /// Carlos 23/12/26: quien pide la lista ve más carteras que la suya (jefe de equipo, Dirección…), es decir, puede ser de los que reciben
+        /// el correo diario de rapports. Solo para el texto del correo; no viaja en el JSON.
+        /// </summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public bool VeMasQueSuCartera { get; set; }
     }
 
     /// <summary>LA REGLA de la lista de fichas sin contactar, pura: a qué vendedores alcanza quien pregunta y el resumen.</summary>
@@ -270,7 +277,8 @@ ORDER BY RTRIM(a.Vendedor), i.Intentos DESC, u.UltimoContacto, RTRIM(f.Nombre)";
                 Desde = ReglaCoberturaCartera.Desde(dia),
                 Hasta = dia,
                 Fichas = fichas,
-                Vendedores = ReglaFichasSinContactar.Resumen(cobertura, fichas, vendedores)
+                Vendedores = ReglaFichasSinContactar.Resumen(cobertura, fichas, vendedores),
+                VeMasQueSuCartera = puedeVerTodos || ReglaAccesoPedido.EquipoCompleto(usuario).Count > 1
             }, null);
         }
     }
@@ -398,7 +406,8 @@ ORDER BY RTRIM(a.Vendedor), i.Intentos DESC, u.UltimoContacto, RTRIM(f.Nombre)";
 
         public static string NombreFichero(ListadoSinContactarDTO listado) => $"FichasSinContactar_{listado.Hasta:yyyyMMdd}.xlsx";
 
-        public static System.Net.Mail.MailMessage Construir(ListadoSinContactarDTO listado, byte[] excel, string destinatario)
+        public static System.Net.Mail.MailMessage Construir(ListadoSinContactarDTO listado, byte[] excel, string destinatario,
+            UmbralesKpi umbrales = null)
         {
             if (listado == null)
             {
@@ -412,7 +421,7 @@ ORDER BY RTRIM(a.Vendedor), i.Intentos DESC, u.UltimoContacto, RTRIM(f.Nombre)";
                 IsBodyHtml = true,
                 BodyEncoding = System.Text.Encoding.UTF8,
                 SubjectEncoding = System.Text.Encoding.UTF8,
-                Body = Cuerpo(listado)
+                Body = Cuerpo(listado, umbrales)
             };
             mail.To.Add(destinatario);
             mail.Attachments.Add(new System.Net.Mail.Attachment(new MemoryStream(excel), NombreFichero(listado),
@@ -420,7 +429,12 @@ ORDER BY RTRIM(a.Vendedor), i.Intentos DESC, u.UltimoContacto, RTRIM(f.Nombre)";
             return mail;
         }
 
-        internal static string Cuerpo(ListadoSinContactarDTO listado)
+        /// <summary>
+        /// Carlos 23/12/26: la cobertura, con la nota y el color de sus umbrales, IGUAL que en el correo diario de rapports (la misma regla y
+        /// los mismos colores: ReglaCoberturaCartera y ColoresNotaKpi); sin umbrales, el texto solo. La frase que nombra el correo diario solo
+        /// se le pone a quien ve más carteras que la suya: un vendedor no lo recibe.
+        /// </summary>
+        internal static string Cuerpo(ListadoSinContactarDTO listado, UmbralesKpi umbrales = null)
         {
             Func<string, string> h = System.Net.WebUtility.HtmlEncode;
             var sb = new System.Text.StringBuilder();
@@ -439,17 +453,31 @@ ORDER BY RTRIM(a.Vendedor), i.Intentos DESC, u.UltimoContacto, RTRIM(f.Nombre)";
                 foreach (ResumenSinContactarDTO v in listado.Vendedores)
                 {
                     sb.AppendLine($"<tr><td {celda}>{h(v.Vendedor)}</td><td {numero}>{v.Cartera}</td><td {numero}>{v.Contactadas}</td>" +
-                        $"<td {numero}>{v.SinContactar}</td><td {numero}>{v.LlamadasSinContactar}</td><td {celda}>{h(v.Cobertura)}</td></tr>");
+                        $"<td {numero}>{v.SinContactar}</td><td {numero}>{v.LlamadasSinContactar}</td>{CeldaCobertura(v, umbrales)}</tr>");
                 }
                 sb.AppendLine("</table>");
             }
-            sb.AppendLine("<p>Son las mismas fichas que faltan en la cobertura de cartera del correo diario de rapports.</p>");
+            if (listado.VeMasQueSuCartera)
+            {
+                sb.AppendLine("<p>Son las mismas fichas que faltan en la cobertura de cartera del correo diario de rapports.</p>");
+            }
             if (!string.IsNullOrWhiteSpace(listado.Aviso))
             {
                 sb.AppendLine($"<p>{h(listado.Aviso)}</p>");
             }
             sb.AppendLine("</body></html>");
             return sb.ToString();
+        }
+
+        private static string CeldaCobertura(ResumenSinContactarDTO v, UmbralesKpi umbrales)
+        {
+            var suya = new CoberturaCarteraVendedor { Vendedor = v.Vendedor, Cartera = v.Cartera, Contactadas = v.Contactadas };
+            NotaKpi? nota = ReglaCoberturaCartera.Nota(suya, umbrales);
+            string texto = System.Net.WebUtility.HtmlEncode(ReglaCoberturaCartera.TextoConNota(suya, umbrales) ?? v.Cobertura ?? "");
+            const string borde = "border: 1px solid #ccc; padding: 4px 8px;";
+            return nota.HasValue
+                ? $"<td bgcolor=\"{ColoresNotaKpi.De(nota).Fondo}\" style='{borde} {ColoresNotaKpi.EstiloSuave(nota)}font-weight:bold;white-space:nowrap;'>{texto}</td>"
+                : $"<td style='{borde}'>{texto}</td>";
         }
     }
 }

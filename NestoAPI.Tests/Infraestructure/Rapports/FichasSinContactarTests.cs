@@ -1,5 +1,6 @@
 using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NestoAPI.Infraestructure.Calidad.Tablero;
 using NestoAPI.Infraestructure.PedidosVenta.Permisos;
 using NestoAPI.Infraestructure.Rapports;
 using NestoAPI.Models;
@@ -161,6 +162,39 @@ namespace NestoAPI.Tests.Infraestructure.Rapports
                 StringAssert.Contains(correo.Body, "138 de 198 (70 %)");
                 StringAssert.Contains(correo.Body, ">60<");
             }
+        }
+
+        // Carlos 23/12/26: «La cobertura no sale del color de los baremos, hay que ponerlo igual que en el otro correo» y la frase del
+        // correo diario de rapports «a un vendedor como Jesús le sobra, porque él no recibe el correo diario de rapports».
+        [TestMethod]
+        public void Correo_LaCoberturaLlevaLaNotaYSuColor_YLaFraseDelCorreoDiarioSoloAQuienVeMasCarteras()
+        {
+            var umbrales = new UmbralesKpi
+            {
+                Kpi = KpiCoberturaCartera.CLAVE, TipoDueno = TipoDuenoKpi.Vendedor,
+                CortePoorFair = 75m, CorteFairGood = 85m, CorteGoodFantastic = 95m, VigenteDesde = new DateTime(2026, 1, 5)
+            };
+            ListadoSinContactarDTO Listado(bool veMas) => new ListadoSinContactarDTO
+            {
+                Desde = new DateTime(2026, 11, 24),
+                Hasta = D,
+                VeMasQueSuCartera = veMas,
+                Vendedores = { new ResumenSinContactarDTO { Vendedor = "JE", Cartera = 198, Contactadas = 138, SinContactar = 60, Cobertura = "138 de 198 (70 %)" } }
+            };
+            var suya = new CoberturaCarteraVendedor { Vendedor = "JE", Cartera = 198, Contactadas = 138 };
+            NotaKpi? nota = ReglaCoberturaCartera.Nota(suya, umbrales);
+            Assert.IsTrue(nota.HasValue);
+
+            string vendedor = CorreoFichasSinContactar.Cuerpo(Listado(false), umbrales);
+            StringAssert.Contains(vendedor, System.Net.WebUtility.HtmlEncode(ReglaCoberturaCartera.TextoConNota(suya, umbrales)));
+            StringAssert.Contains(vendedor, ColoresNotaKpi.De(nota).Fondo);
+            Assert.IsFalse(vendedor.Contains("correo diario de rapports"));
+
+            StringAssert.Contains(CorreoFichasSinContactar.Cuerpo(Listado(true), umbrales), "correo diario de rapports");
+
+            string sinUmbrales = CorreoFichasSinContactar.Cuerpo(Listado(false));
+            StringAssert.Contains(sinUmbrales, "138 de 198 (70 %)");
+            Assert.IsFalse(sinUmbrales.Contains("bgcolor"));
         }
     }
 }
