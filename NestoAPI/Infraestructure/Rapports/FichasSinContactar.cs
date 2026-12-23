@@ -375,4 +375,81 @@ ORDER BY RTRIM(a.Vendedor), i.Intentos DESC, u.UltimoContacto, RTRIM(f.Nombre)";
             }
         }
     }
+
+    /// <summary>Sugerencia 1776: a qué correo se ha mandado el Excel de fichas sin contactar y qué lleva.</summary>
+    public class CorreoSinContactarDTO
+    {
+        public string Correo { get; set; }
+        public DateTime Desde { get; set; }
+        public DateTime Hasta { get; set; }
+        public int Vendedores { get; set; }
+        public int Fichas { get; set; }
+    }
+
+    /// <summary>
+    /// Sugerencia 1776 (Carlos 23/12/26): Nesto corre en el escritorio remoto, donde Excel no tiene licencia, así que el Excel no se
+    /// abre allí: se manda ADJUNTO al correo del usuario, como el de «Facturado en tienda» (sugerencia 648), con el resumen por
+    /// vendedor en el cuerpo. El destinatario lo resuelve la misma regla (CorreoFacturacionTienda.ResolverDestinatario).
+    /// </summary>
+    public static class CorreoFichasSinContactar
+    {
+        public static string Asunto(ListadoSinContactarDTO listado)
+            => $"Fichas sin contactar del {listado.Desde:dd/MM/yyyy} al {listado.Hasta:dd/MM/yyyy}";
+
+        public static string NombreFichero(ListadoSinContactarDTO listado) => $"FichasSinContactar_{listado.Hasta:yyyyMMdd}.xlsx";
+
+        public static System.Net.Mail.MailMessage Construir(ListadoSinContactarDTO listado, byte[] excel, string destinatario)
+        {
+            if (listado == null)
+            {
+                throw new ArgumentNullException(nameof(listado));
+            }
+            var mail = new System.Net.Mail.MailMessage
+            {
+                From = new System.Net.Mail.MailAddress(Infraestructure.Informes.CorreoFacturacionTienda.REMITENTE,
+                    Infraestructure.Informes.CorreoFacturacionTienda.NOMBRE_REMITENTE),
+                Subject = Asunto(listado),
+                IsBodyHtml = true,
+                BodyEncoding = System.Text.Encoding.UTF8,
+                SubjectEncoding = System.Text.Encoding.UTF8,
+                Body = Cuerpo(listado)
+            };
+            mail.To.Add(destinatario);
+            mail.Attachments.Add(new System.Net.Mail.Attachment(new MemoryStream(excel), NombreFichero(listado),
+                GeneradorExcelFichasSinContactar.CONTENT_TYPE));
+            return mail;
+        }
+
+        internal static string Cuerpo(ListadoSinContactarDTO listado)
+        {
+            Func<string, string> h = System.Net.WebUtility.HtmlEncode;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("<!DOCTYPE html>");
+            sb.AppendLine("<html><head><meta charset='utf-8'></head><body style='font-family: Arial, sans-serif; font-size: 14px;'>");
+            sb.AppendLine($"<p>Le mandamos el Excel con las fichas de la cartera con las que no se ha hablado del {listado.Desde:dd/MM/yyyy} al " +
+                $"{listado.Hasta:dd/MM/yyyy}. Las llamadas «no contactado» no cuentan como contacto, pero van en el Excel: cuántas lleva cada " +
+                "ficha y cuándo fue la última.</p>");
+            if (listado.Vendedores.Count > 0)
+            {
+                const string celda = "style='border: 1px solid #ccc; padding: 4px 8px;'";
+                const string numero = "style='border: 1px solid #ccc; padding: 4px 8px; text-align: right;'";
+                sb.AppendLine("<table style='border-collapse: collapse; font-size: 14px;'>");
+                sb.AppendLine($"<tr style='background: #f0f0f0;'><th {celda}>Vendedor</th><th {celda}>Cartera</th><th {celda}>Contactadas</th>" +
+                    $"<th {celda}>Sin contactar</th><th {celda}>De ellas, llamadas sin contactar</th><th {celda}>Cobertura</th></tr>");
+                foreach (ResumenSinContactarDTO v in listado.Vendedores)
+                {
+                    sb.AppendLine($"<tr><td {celda}>{h(v.Vendedor)}</td><td {numero}>{v.Cartera}</td><td {numero}>{v.Contactadas}</td>" +
+                        $"<td {numero}>{v.SinContactar}</td><td {numero}>{v.LlamadasSinContactar}</td><td {celda}>{h(v.Cobertura)}</td></tr>");
+                }
+                sb.AppendLine("</table>");
+            }
+            sb.AppendLine("<p>Son las mismas fichas que faltan en la cobertura de cartera del correo diario de rapports.</p>");
+            if (!string.IsNullOrWhiteSpace(listado.Aviso))
+            {
+                sb.AppendLine($"<p>{h(listado.Aviso)}</p>");
+            }
+            sb.AppendLine("</body></html>");
+            return sb.ToString();
+        }
+    }
 }

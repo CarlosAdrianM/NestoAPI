@@ -140,5 +140,27 @@ namespace NestoAPI.Tests.Infraestructure.Rapports
             Assert.AreEqual(6, GeneradorExcelFichasSinContactar.COLUMNAS_RESUMEN.Length);
             StringAssert.Contains(new GeneradorExcelFichasSinContactar().GenerarExcel(listado).Headers.ContentDisposition.FileName, "FichasSinContactar_20261223");
         }
+
+        [TestMethod]
+        public void Correo_LlevaElExcelAdjunto_ElResumenEnElCuerpo_YVaSoloAlUsuario()
+        {
+            // 23/12/26 (Carlos): en el escritorio remoto Excel no tiene licencia; el Excel se manda al correo del usuario
+            var listado = new ListadoSinContactarDTO
+            {
+                Desde = new DateTime(2026, 11, 24),
+                Hasta = D,
+                Vendedores = { new ResumenSinContactarDTO { Vendedor = "JE", Cartera = 198, Contactadas = 138, SinContactar = 60, LlamadasSinContactar = 7, Cobertura = "138 de 198 (70 %)" } }
+            };
+
+            using (System.Net.Mail.MailMessage correo = CorreoFichasSinContactar.Construir(listado, new byte[] { 1, 2, 3 }, "alguien@nuevavision.es"))
+            {
+                Assert.AreEqual("Fichas sin contactar del 24/11/2026 al 23/12/2026", correo.Subject);
+                Assert.AreEqual("alguien@nuevavision.es", correo.To.Single().Address);
+                Assert.AreEqual(0, correo.CC.Count + correo.Bcc.Count);
+                Assert.AreEqual("FichasSinContactar_20261223.xlsx", correo.Attachments.Single().Name);
+                StringAssert.Contains(correo.Body, "138 de 198 (70 %)");
+                StringAssert.Contains(correo.Body, ">60<");
+            }
+        }
     }
 }

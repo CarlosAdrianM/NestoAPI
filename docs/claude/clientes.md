@@ -767,5 +767,23 @@ docs/claude/calidad-kpi.md, «Cobertura de cartera» y «Colores de las notas».
   rapports de todos (`ReglaRapportsFiltrados.PuedeVerTodos`), todos. Con `vendedor`, solo si es de su equipo o puede ver todos: si no,
   403 de usted. Clientes de la tienda, nunca.
 - UNA consulta (`LectorFichasSinContactarSql`, NOLOCK, vendedores por parámetro; 95 ms con dos vendedores) más la de la cobertura.
-- Nesto: botón «Fichas sin contactar» en la cinta de Rapports (y en el panel lateral, Ventas → Vendedores): descarga y abre el Excel con
-  el alcance del usuario. Sin pantalla propia.
+- Nesto: botón «Fichas sin contactar» en la cinta de Rapports (y en el panel lateral, Ventas → Vendedores). Sin pantalla propia.
+- **El Excel va por correo, no se abre en Nesto (Carlos, 23/12/26, a la hora de publicarlo)**: Nesto corre en el escritorio remoto y allí
+  Excel no tiene licencia. `POST api/SeguimientosClientes/SinContactar/Correo?vendedor=&hasta=` (mismo alcance y 403) lo manda ADJUNTO al
+  `CorreoDefecto` del usuario (solo su fila; sin él, 400 que lo explica: `CorreoFacturacionTienda.ResolverDestinatario`, la regla de
+  «Facturado en tienda», sugerencia 648), con el resumen por vendedor en el cuerpo (`CorreoFichasSinContactar`), y devuelve
+  `{Correo, Desde, Hasta, Vendedores, Fichas}`. El botón de Nesto llama a ese POST y dice a qué correo ha ido. Cualquier Excel nuevo que
+  pida un usuario de Nesto va así: nunca `Process.Start` de un .xlsx en el remoto.
+
+## Código postal nuevo al modificar una ficha: la causa real de la incidencia 1762 (23/12/26)
+- Caso 39292 (Laura Camacho, 22 y 23/12/26): ficha española, dirección en Berlín, CP 13156 que no está en `CódigosPostales`. El PUT daba
+  500 «An error occurred while updating the entries» = `FK_Clientes_CódigosPostales`. El país de la dirección (sección de arriba) hacía
+  falta pero NO era la causa: falló igual después de publicarlo.
+- Causa: `AsegurarCodigoPostal` crea el código postal en el mismo contexto, pero con la empresa del DTO («1»); la ficha leída la trae
+  con su relleno («1  », char(3)). Entity Framework compara las claves carácter a carácter, no relaciona la ficha con su código postal
+  nuevo, no ordena las escrituras y manda antes el UPDATE de la ficha. Pasaba con CUALQUIER código postal nuevo al modificar (español
+  verificado o extranjero); en el alta no, porque ficha y código postal nacen con la misma empresa.
+- Arreglo: al modificar, el código postal nace con la empresa TAL COMO la tiene la ficha leída
+  (`GestorClientes.EmpresaParaCodigoPostalNuevo`). Pruebas contra LocalDB con la clave ajena de producción:
+  `CaminosTodoONadaLocalDbTests.CodigoPostalNuevoAlModificar_…` (una guarda bien; la otra deja escrito por qué fallaba: con «1» la clave
+  ajena lo rechaza). Lección: un 500 de usuario se mira en ELMAH ANTES de arreglar nada; el mensaje de ayer ya decía la clave ajena.

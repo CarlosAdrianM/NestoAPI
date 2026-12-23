@@ -232,6 +232,68 @@ namespace NestoAPI.Controllers
                 : Request.CreateResponse(HttpStatusCode.OK, listado);
         }
 
+        /// <summary>
+        /// Sugerencia 1776 (Carlos 23/12/26): el mismo Excel que <see cref="GetSinContactar"/>, ADJUNTO en un correo al usuario: Nesto
+        /// corre en el escritorio remoto, donde Excel no tiene licencia. Mismo alcance (403 de usted). Va a su CorreoDefecto; sin él, 400
+        /// que lo explica. Devuelve a qué correo se ha mandado.
+        /// POST api/SeguimientosClientes/SinContactar/Correo?vendedor=&amp;hasta=
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/SeguimientosClientes/SinContactar/Correo")]
+        [ResponseType(typeof(CorreoSinContactarDTO))]
+        public async Task<HttpResponseMessage> PostSinContactarCorreo(string vendedor = null, DateTime? hasta = null,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            (ListadoSinContactarDTO listado, string motivo) = await FichasSinContactar.Leer(User, empresa, vendedor, hasta).ConfigureAwait(false);
+            if (motivo != null)
+            {
+                return Request.CreateResponse(HttpStatusCode.Forbidden, new { Message = motivo });
+            }
+            string nombre = User?.Identity?.Name ?? "";
+            string usuario = (nombre.Contains("\\") ? nombre.Substring(nombre.LastIndexOf('\\') + 1) : nombre).Trim();
+            string destinatario = Infraestructure.Informes.CorreoFacturacionTienda.ResolverDestinatario(null,
+                usuario.Length == 0 ? null : CorreoDelUsuario(usuario), out string error);
+            if (destinatario == null)
+            {
+                return Request.CreateResponse(HttpStatusCode.BadRequest, new { Message = error });
+            }
+            byte[] excel = new GeneradorExcelFichasSinContactar().GenerarBytes(listado);
+            bool enviado;
+            using (MailMessage correo = CorreoFichasSinContactar.Construir(listado, excel, destinatario))
+            {
+                enviado = _servicioCorreoElectronico.EnviarCorreoSMTP(correo);
+            }
+            if (!enviado)
+            {
+                ElmahHelper.Log(new Exception($"[Fichas sin contactar 1776] No se ha podido mandar el Excel a {destinatario}."));
+                return Request.CreateResponse(HttpStatusCode.InternalServerError,
+                    new { Message = $"No se ha podido mandar el correo a {destinatario}. Inténtelo de nuevo dentro de un rato." });
+            }
+            return Request.CreateResponse(HttpStatusCode.OK, new CorreoSinContactarDTO
+            {
+                Correo = destinatario,
+                Desde = listado.Desde,
+                Hasta = listado.Hasta,
+                Vendedores = listado.Vendedores.Count,
+                Fichas = listado.Fichas.Count
+            });
+        }
+
+        /// <summary>El CorreoDefecto del usuario (sin dominio), SOLO su fila, como en InformesController. Sustituible en tests.</summary>
+        internal Func<string, string> CorreoDelUsuario { get; set; } = usuario =>
+        {
+            using (NVEntities contexto = new NVEntities())
+            {
+                string valor = contexto.ParametrosUsuario
+                    .Where(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && p.Usuario == usuario
+                        && p.Clave == Parametros.Claves.CorreoDefecto)
+                    .Select(p => p.Valor)
+                    .FirstOrDefault();
+                return string.IsNullOrWhiteSpace(valor) ? null : valor.Trim();
+            }
+        };
+
         /// <summary>Sugerencia 1776: la lista de fichas sin contactar (sustituible en los tests).</summary>
         internal ServicioFichasSinContactar FichasSinContactar
         {

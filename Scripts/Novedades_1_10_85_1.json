@@ -1,0 +1,18 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-23",
+  "Novedades": [
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Rapports: «Fichas sin contactar» llega por correo",
+      "Descripcion": "El botón intentaba abrir el Excel dentro de Nesto y no se podía ver. Ahora se lo manda a su correo, adjunto y con el resumen por vendedor en el mensaje, y Nesto le dice a qué dirección ha ido.",
+      "SugerenciaId": 1776
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Clientes: error al guardar una ficha con un código postal nuevo",
+      "Descripcion": "Al modificar una ficha con un código postal que todavía no estaba en Nesto (por ejemplo, una dirección en el extranjero) salía un error y no se guardaba. Ya se guarda.",
+      "SugerenciaId": 1762
+    }
+  ]
+}
