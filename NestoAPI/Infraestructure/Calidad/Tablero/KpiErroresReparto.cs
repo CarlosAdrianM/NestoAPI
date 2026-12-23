@@ -9,7 +9,7 @@ using System.Linq;
 
 namespace NestoAPI.Infraestructure.Calidad.Tablero
 {
-    // NestoAPI#914 (decisiones de Carlos del 04/12/26, hecho el 23/12/26): los ERRORES del reparto y a quién se imputa cada uno. LA REGLA es
+    // NestoAPI#914 (decisiones de Carlos del 04/12/26 y del 23/12/26): los ERRORES del reparto y a quién se imputa cada uno. LA REGLA es
     // pura (ReglaErroresReparto); lo que no está decidido NO se imputa a nadie: sale como informativo. Definiciones y preguntas abiertas en
     // docs/claude/calidad-kpi.md, «Errores del reparto y a quién se imputan».
 
@@ -76,7 +76,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public string Repartidor { get; set; }
     }
 
-    /// <summary>Una jornada terminada con bultos todavía en la furgoneta (dbo.RepartoJornadas).</summary>
+    /// <summary>Una jornada terminada y los bultos que quedaban en la furgoneta, 0 si ninguno (dbo.RepartoJornadas).</summary>
     public class JornadaConBultosKpi
     {
         public DateTime Fecha { get; set; }
@@ -99,10 +99,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public List<JornadaConBultosKpi> Jornadas { get; set; } = new List<JornadaConBultosKpi>();
     }
 
-    /// <summary>Qué ha pasado. Los dos primeros son los errores; el resto, informativo.</summary>
+    /// <summary>Qué ha pasado. Qué es error y qué informativo lo dice <see cref="ErrorRepartoDTO.EsError"/>.</summary>
     public static class TiposErrorReparto
     {
         public const string BULTO_SIN_DESCARGAR = "BultoSinDescargar";
+        /// <summary>El bulto cambia de furgoneta el mismo día: no es un error (Carlos 23/12/26).</summary>
+        public const string CAMBIO_DE_REPARTO = "CambioDeReparto";
         public const string COBRO_REPETIDO_REGULARIZADO = "CobroRepetidoRegularizado";
         public const string COBRO_REPETIDO = "CobroRepetido";
         public const string COBRO_TODO_A_CUENTA = "CobroTodoACuenta";
@@ -130,7 +132,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         public int? Pedido { get; set; }
         public string Cliente { get; set; }
         public decimal? Importe { get; set; }
-        /// <summary>Solo en BultoSinDescargar: el otro lo tenía desde el mismo día (puede ser un cambio de reparto, sin decidir).</summary>
+        /// <summary>True solo en CambioDeReparto: el otro lo tenía desde el mismo día.</summary>
         public bool MismoDia { get; set; }
         public string Texto { get; set; }
     }
@@ -168,14 +170,16 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
     }
 
     /// <summary>
-    /// LA REGLA (pura) de qué es un error del reparto y a quién se imputa (Carlos 04/12/26):
+    /// LA REGLA (pura) de qué es un error del reparto y a quién se imputa (Carlos 04/12/26 y 23/12/26):
     /// <list type="bullet">
     /// <item>Un bulto que se carga cuando constaba en la furgoneta de otro: «Al que está cargando no se le puede imputar error alguno, es el otro
-    /// el que no descargó».</item>
+    /// el que no descargó». Si cambia de furgoneta el MISMO día es un cambio de reparto, no un error.</item>
     /// <item>Cobrar dos veces la misma deuda: «si luego hay una regularización en su caja o se deshace el asiento, sí es un error»; si no, no.</item>
+    /// <item>Terminar la jornada con bultos encima, no marcar una recogida y dejar una entrega sin cerrar (la cierra la oficina): del repartidor
+    /// que terminó, recogió o llevaba el envío. Si no consta quién era, informativo.</item>
     /// <item>Cobrar de más: no es un error, informativo.</item>
     /// </list>
-    /// Lo demás no está decidido y no se imputa a nadie.
+    /// Lo demás (bultos de menos, «todo a cuenta») no se imputa a nadie.
     /// </summary>
     public static class ReglaErroresReparto
     {
@@ -192,11 +196,19 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             hechos.AddRange(lectura.CargasDeOtro.Select(DeCarga).Where(h => h != null));
             hechos.AddRange(lectura.Senales.Select(s => DeSenal(s, lectura.Cobros, lectura.ApuntesCaja)).Where(h => h != null));
             hechos.AddRange(lectura.BultosDeMenos.Select(DeBultoDeMenos));
-            hechos.AddRange(lectura.Jornadas.Where(j => j.Bultos > 0).Select(DeJornada));
+            hechos.AddRange(UltimasDelDia(lectura.Jornadas).Where(j => j.Bultos > 0).Select(DeJornada));
             return hechos.Where(h => !ReglaClientesFueraDeCalidad.Excluido(h.Cliente)).OrderByDescending(h => h.Fecha).ToList();
         }
 
-        /// <summary>El bulto lo cargó otro sin que quien lo llevaba lo descargara: error de QUIEN LO LLEVABA. Null si es la misma persona.</summary>
+        /// <summary>Quien termina la jornada dos veces el mismo día (descarga y vuelve a terminar) solo responde de cómo quedó la última.</summary>
+        private static IEnumerable<JornadaConBultosKpi> UltimasDelDia(IEnumerable<JornadaConBultosKpi> jornadas) =>
+            jornadas.GroupBy(j => new { Repartidor = ReglaRepartidorReparto.Normalizar(j.Repartidor), j.Fecha.Date })
+                .Select(g => g.OrderByDescending(j => j.Fecha).First());
+
+        /// <summary>
+        /// El bulto lo cargó otro sin que quien lo llevaba lo descargara: error de QUIEN LO LLEVABA si es de un día posterior; el mismo día es un
+        /// cambio de reparto, informativo. Null si es la misma persona.
+        /// </summary>
         public static ErrorRepartoDTO DeCarga(CargaDeOtroKpi c)
         {
             string culpable = ReglaRepartidorReparto.Normalizar(c.LoLlevaba);
@@ -205,16 +217,20 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             {
                 return null;
             }
-            return Error(new ErrorRepartoDTO
+            bool mismoDia = c.LoLlevabaDesde.Date == c.Fecha.Date;
+            var hecho = new ErrorRepartoDTO
             {
                 Fecha = c.Fecha,
-                Tipo = TiposErrorReparto.BULTO_SIN_DESCARGAR,
+                Tipo = mismoDia ? TiposErrorReparto.CAMBIO_DE_REPARTO : TiposErrorReparto.BULTO_SIN_DESCARGAR,
                 Documento = c.Codigo?.Trim(),
                 Pedido = c.Pedido,
                 Cliente = c.Cliente?.Trim(),
-                MismoDia = c.LoLlevabaDesde.Date == c.Fecha.Date,
-                Texto = $"El bulto {c.Codigo?.Trim()} constaba en su furgoneta desde el {c.LoLlevabaDesde:dd/MM HH:mm} y no lo descargó: lo cargó {carga ?? "otro"} el {c.Fecha:dd/MM HH:mm}."
-            }, culpable);
+                MismoDia = mismoDia,
+                Texto = mismoDia
+                    ? $"El bulto {c.Codigo?.Trim()} cambió de furgoneta el mismo día: lo llevaba desde las {c.LoLlevabaDesde:HH:mm} y lo cargó {carga ?? "otro"} a las {c.Fecha:HH:mm}."
+                    : $"El bulto {c.Codigo?.Trim()} constaba en su furgoneta desde el {c.LoLlevabaDesde:dd/MM HH:mm} y no lo descargó: lo cargó {carga ?? "otro"} el {c.Fecha:dd/MM HH:mm}."
+            };
+            return mismoDia ? Informativo(hecho, culpable) : Error(hecho, culpable);
         }
 
         public static ErrorRepartoDTO DeSenal(SenalRepartoKpi s, IEnumerable<CobroRepartoKpi> cobros, IEnumerable<ApunteCajaRepartoKpi> apuntes)
@@ -239,11 +255,13 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
                 case TiposEventoCalidad.RECOGIDA_SIN_MARCAR:
                     hecho.Tipo = TiposErrorReparto.RECOGIDA_SIN_MARCAR;
                     hecho.Texto = "No marcó «Recogido» en la parada: la recogida se cerró al descargar el bulto.";
-                    return Informativo(hecho, s.Imputado);
+                    // Sin lectura «Recogido», la señal lleva a quien descargó el bulto: no consta quién la recogió
+                    return Campo(s.Detalle, "Recogido") == null ? Informativo(hecho, null) : ErrorSiConsta(hecho, s.Imputado);
                 case TiposEventoCalidad.ENTREGA_REPARTO_DESDE_OFICINA:
                     hecho.Tipo = TiposErrorReparto.ENTREGA_DESDE_OFICINA;
                     hecho.Texto = "El envío se entregó sin cerrarlo en la parada: lo dio por entregado la oficina.";
-                    return Informativo(hecho, Campo(s.Detalle, "Repartidor"));
+                    // El último que llevó sus bultos. Si no se llegó a leer ninguno, no consta quién era
+                    return ErrorSiConsta(hecho, Campo(s.Detalle, "Repartidor"));
                 default:
                     return null;
             }
@@ -335,12 +353,19 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             }, b.Repartidor);
         }
 
-        private static ErrorRepartoDTO DeJornada(JornadaConBultosKpi j) => Informativo(new ErrorRepartoDTO
+        private static ErrorRepartoDTO DeJornada(JornadaConBultosKpi j) => ErrorSiConsta(new ErrorRepartoDTO
         {
             Fecha = j.Fecha,
             Tipo = TiposErrorReparto.JORNADA_CON_BULTOS,
             Texto = $"Terminó la jornada con {Plural(j.Bultos, "bulto", "bultos")} en la furgoneta."
         }, j.Repartidor);
+
+        /// <summary>Error de ese repartidor; informativo si no se sabe quién era.</summary>
+        private static ErrorRepartoDTO ErrorSiConsta(ErrorRepartoDTO hecho, string repartidor)
+        {
+            string quien = ReglaRepartidorReparto.Normalizar(repartidor);
+            return quien == null ? Informativo(hecho, null) : Error(hecho, quien);
+        }
 
         private static ErrorRepartoDTO Error(ErrorRepartoDTO hecho, string imputado)
         {
@@ -444,22 +469,22 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             };
         }
 
+        private static readonly (string Tipo, string Uno, string Varios)[] TEXTOS_ERROR =
+        {
+            (TiposErrorReparto.BULTO_SIN_DESCARGAR, "bulto sin descargar que cargó otro", "bultos sin descargar que cargó otro"),
+            (TiposErrorReparto.JORNADA_CON_BULTOS, "jornada terminada con bultos en la furgoneta", "jornadas terminadas con bultos en la furgoneta"),
+            (TiposErrorReparto.RECOGIDA_SIN_MARCAR, "recogida sin marcar", "recogidas sin marcar"),
+            (TiposErrorReparto.ENTREGA_DESDE_OFICINA, "entrega que cerró la oficina", "entregas que cerró la oficina"),
+            (TiposErrorReparto.COBRO_REPETIDO_REGULARIZADO, "cobro repetido que hubo que regularizar", "cobros repetidos que hubo que regularizar")
+        };
+
         private static string DetalleDe(List<ErrorRepartoDTO> hechos)
         {
-            int bultos = hechos.Count(h => h.Tipo == TiposErrorReparto.BULTO_SIN_DESCARGAR);
-            int mismoDia = hechos.Count(h => h.Tipo == TiposErrorReparto.BULTO_SIN_DESCARGAR && h.MismoDia);
-            int cobros = hechos.Count(h => h.Tipo == TiposErrorReparto.COBRO_REPETIDO_REGULARIZADO);
-            var partes = new List<string>();
-            if (bultos > 0)
-            {
-                partes.Add(Plural(bultos, "bulto sin descargar que cargó otro", "bultos sin descargar que cargó otro")
-                    + (mismoDia > 0 ? $" ({mismoDia} del mismo día)" : string.Empty));
-            }
-            if (cobros > 0)
-            {
-                partes.Add(Plural(cobros, "cobro repetido que hubo que regularizar", "cobros repetidos que hubo que regularizar"));
-            }
-            string texto = partes.Count == 0 ? "Sin errores." : string.Join(" y ", partes) + ".";
+            List<string> partes = TEXTOS_ERROR
+                .Select(t => new { t.Uno, t.Varios, Cuantos = hechos.Count(h => h.EsError && h.Tipo == t.Tipo) })
+                .Where(t => t.Cuantos > 0).Select(t => Plural(t.Cuantos, t.Uno, t.Varios)).ToList();
+            string texto = partes.Count == 0 ? "Sin errores."
+                : (partes.Count == 1 ? partes[0] : string.Join(", ", partes.Take(partes.Count - 1)) + " y " + partes.Last()) + ".";
             int informativos = hechos.Count(h => !h.EsError);
             return informativos == 0 ? texto : texto + $" Además, {Plural(informativos, "aviso informativo que no cuenta", "avisos informativos que no cuentan")} como error.";
         }
@@ -475,8 +500,8 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
 
         public string Clave => CLAVE;
         public string Nombre => "Errores del reparto";
-        public string Descripcion => "Errores de cada repartidor en la semana: bultos que constaban en su furgoneta, no descargó y tuvo que cargar " +
-            "otro, y cobros repetidos que después hubo que deshacer o regularizar en su caja.";
+        public string Descripcion => "Errores de cada repartidor en la semana: bultos que constaban en su furgoneta, no descargó y cargó otro " +
+            "otro día, jornadas terminadas con bultos encima, recogidas sin marcar, entregas que tuvo que cerrar la oficina y cobros repetidos que después hubo que deshacer o regularizar en su caja.";
         public IReadOnlyList<TipoDuenoKpi> TiposDueno { get; } = new[] { TipoDuenoKpi.Repartidor, TipoDuenoKpi.Empresa };
         public UnidadKpi Unidad => UnidadKpi.Unidades;
         public SentidoKpi Sentido => SentidoKpi.MenosEsMejor;

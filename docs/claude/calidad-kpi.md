@@ -854,26 +854,30 @@ Lo que quedó pendiente el 04/12/26 del «KPI del reparto por repartidor». Cód
   mejor; **sin umbrales** (los aprueba Carlos); madura 14 días (`DIAS_REGULARIZACION`) y se rehacen las 8 últimas semanas cerradas. Valor =
   suma de los errores imputados. Quien ha repartido en la semana (ha cargado, recogido o entregado algún bulto) sale con 0 si no tiene
   ninguno; sin nada de reparto en la semana, ninguna fila. No cuenta El Edén.
-- **Qué es un error y de quién** (decisiones de Carlos, 04/12/26):
+- **Qué es un error y de quién** (decisiones de Carlos, 04/12/26 y 23/12/26):
 
 | Hecho | A quién | De dónde sale |
 |---|---|---|
-| `BultoSinDescargar`: un bulto se carga cuando constaba en la furgoneta de otro | **Al otro**, el que no lo descargó. Nunca al que carga («Al que está cargando no se le puede imputar error alguno, es el otro el que no descargó») | `RepartoBultosMovimientos`: un «Cargado» cuyo movimiento anterior del mismo código es «Cargado» o «Recogido» de otra persona. Por la fecha en que lo carga el segundo |
+| `BultoSinDescargar`: un bulto se carga cuando constaba en la furgoneta de otro **desde un día anterior** | **Al otro**, el que no lo descargó. Nunca al que carga («Al que está cargando no se le puede imputar error alguno, es el otro el que no descargó») | `RepartoBultosMovimientos`: un «Cargado» cuyo movimiento anterior del mismo código es «Cargado» o «Recogido» de otra persona. Por la fecha en que lo carga el segundo |
 | `CobroRepetidoRegularizado`: se cobra dos veces la misma deuda y luego se deshace el asiento o se regulariza en su caja | Al repartidor que confirmó el segundo cobro | Señal `CobroRepetidoConfirmado` con Motivo `COBRO_REPETIDO`, su caja en `Modificaciones` («CobroReparto») y los apuntes de esa caja en `Contabilidad` (empresas 1 y 3). Deshecho = el asiento ya no tiene apuntes en la caja; regularizado = otro asiento posterior, hasta 14 días, saca de la misma caja EXACTAMENTE lo cobrado y no es el cierre (`TRASP_CAJA`) |
+| `JornadaConBultos` (23/12/26): termina la jornada con bultos encima | Al que la termina | `RepartoJornadas`: una por repartidor y día, la ÚLTIMA (si descarga y vuelve a terminar con 0, no cuenta) |
+| `RecogidaSinMarcar` (23/12/26): no pulsó «Recogido» y se cerró al descargar el NR | Al que la recogió | Señal del mismo nombre, solo si su Detalle trae `Recogido` (la lectura). Sin ella la señal lleva a quien DESCARGÓ: informativo, sin repartidor |
+| `EntregaDesdeOficina` (23/12/26): la oficina tuvo que «Dar por entregado» | Al último que llevó sus bultos | Señal `EntregaRepartoDesdeOficina`, `Repartidor` del Detalle. Si no se leyó ningún bulto (caso 251511), no consta: informativo, sin repartidor |
 
 - **Informativo: no se imputa a nadie ni suma** (sale en el repartidor que hizo la entrega o el cobro, con `Imputado` null): cobro de más
-  (`CobroDeMas`, decidido: no es un error); cobro repetido sin regularizar o que no se puede comprobar (`CobroRepetido`); y, SIN DECIDIR,
-  `CobroTodoACuenta` (aunque se regularice), `BultoDeMenos` (con su situación: lo llevaba otro, volvió al almacén, no se cargó, no se leyó),
-  `JornadaConBultos` (`RepartoJornadas` con bultos encima al terminar), `RecogidaSinMarcar` y `EntregaDesdeOficina`.
+  (`CobroDeMas`, decidido: no es un error); `CambioDeReparto` (el bulto cambia de furgoneta el MISMO día, decidido el 23/12/26: no es un
+  error; `MismoDia` true); cobro repetido sin regularizar o que no se puede comprobar (`CobroRepetido`); `CobroTodoACuenta` (aunque se
+  regularice) y `BultoDeMenos` (con su situación: lo llevaba otro, volvió al almacén, no se cargó, no se leyó).
 - **La sección**: `GET api/Calidad/Reparto/Errores?desde=&hasta=` (incluidos; 28 días por defecto, 92 como mucho): `{Desde, Hasta, Errores,
   Repartidores: [{Repartidor, Errores, Informativos, Hechos: [{Fecha, Tipo, EsError, Imputado, Repartidor, Documento, Pedido, Cliente, Importe,
-  MismoDia, Texto}]}], SinRepartidor}`. Dirección e Informática, los de todos; los demás, solo lo suyo (vacío si no reparten); clientes de la
+  MismoDia, Texto}]}], SinRepartidor}`. Dirección, Informática y, desde el 23/12/26, el grupo Almacén, los de todos (OJO: los repartidores
+  son del grupo Almacén, así que también se ven entre ellos; no hay grupo de reparto); los demás, solo lo suyo (vacío si no reparten); clientes de la
   tienda 403; sin las tablas, 503. El KPI sale solo en `api/Calidad/Tablero` y en el correo semanal, como los demás.
 - **Límites**: que deshacer un asiento quita sus apuntes de `Contabilidad` se supone (es de Nesto viejo, `prdDeshacerAsiento`; sin comprobar en
   la BD). Un cobro repartido entre las empresas 1 y 3 y regularizado en dos asientos no se reconoce, y un gasto del mismo importe exacto en
   esos 14 días contaría como regularización. El job de las 22:00 no guarda a quién avisó: no se puede contar.
-- **Sin decidir (Carlos)**: si el bulto que cambia de furgoneta el MISMO día cuenta como error (hoy sí, y el Detalle dice cuántos son: `MismoDia`)
-  o es un cambio de reparto; a quién se imputa cada caso de bulto de menos; si el «todo a cuenta» regularizado es un error; los 14 días; y qué
+- Un mismo bulto puede dar dos errores: la jornada que termina con él encima y, si otro día lo carga otro, `BultoSinDescargar`.
+- **Sin decidir (Carlos)**: a quién se imputa cada caso de bulto de menos; si el «todo a cuenta» regularizado es un error; los 14 días; y qué
   más medir del reparto (km, paradas, reembolsos) y con qué sentido.
 - Consultas SIN MEDIR: están en la medición nocturna (`MedicionConsultas`, «y2»). Las cajas solo se leen si hay algún cobro repetido en el periodo.
 - Tests: `KpiErroresRepartoTests`.

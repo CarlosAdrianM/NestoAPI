@@ -63,6 +63,10 @@ namespace NestoAPI.Controllers
             usuario != null && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
                 || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
 
+        /// <summary>Los errores del reparto de todos: también Almacén (Carlos 23/12/26). OJO: los repartidores son del grupo Almacén.</summary>
+        internal static bool PuedeVerErroresRepartoDeTodos(IPrincipal usuario) =>
+            PuedeVerTodo(usuario) || (usuario != null && usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.ALMACEN));
+
         private static Task<IdentidadTablero> ResolverIdentidad(IPrincipal usuario) =>
             ResolutorIdentidadTablero.Resolver(usuario,
                 async u =>
@@ -315,8 +319,8 @@ namespace NestoAPI.Controllers
         // GET api/Calidad/Reparto/Errores?desde=2026-12-01&hasta=2026-12-23
         /// <summary>
         /// La sección de errores del reparto (23/12/26): por repartidor, sus errores (a quién se imputa cada uno, <see cref="ReglaErroresReparto"/>)
-        /// y lo informativo, entre <paramref name="desde"/> y <paramref name="hasta"/> (incluidos; sin fechas, los últimos 28 días). Dirección e
-        /// Informática ven los de todos; los demás, solo los suyos. Los mismos datos que el KPI ErroresReparto. Sin sus tablas, 503.
+        /// y lo informativo, entre <paramref name="desde"/> y <paramref name="hasta"/> (incluidos; sin fechas, los últimos 28 días). Dirección,
+        /// Informática y Almacén ven los de todos; los demás, solo los suyos. Los mismos datos que el KPI ErroresReparto. Sin sus tablas, 503.
         /// </summary>
         [HttpGet]
         [Route("api/Calidad/Reparto/Errores")]
@@ -328,7 +332,7 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, "Esta información es solo para el personal de Nueva Visión.");
             }
             string solo = null;
-            if (!PuedeVerTodo(User))
+            if (!PuedeVerErroresRepartoDeTodos(User))
             {
                 solo = Infraestructure.Calidad.PedidoPerfecto.ReglaRepartidorReparto.Normalizar(User?.Identity?.Name);
                 if (solo == null)

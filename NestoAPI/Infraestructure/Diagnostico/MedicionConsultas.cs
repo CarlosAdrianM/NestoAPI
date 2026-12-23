@@ -1069,7 +1069,7 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                     {
                         Filas = hechos.Count,
                         Detalle = $"{lectura.Repartidores.Count} repartidores, {hechos.Count(h => h.EsError)} errores " +
-                            $"({hechos.Count(h => h.MismoDia)} bultos del mismo día), {lectura.Cobros.Count} cobros comprobados con {lectura.ApuntesCaja.Count} apuntes de caja."
+                            $"y {hechos.Count(h => h.MismoDia)} cambios de furgoneta el mismo día, {lectura.Cobros.Count} cobros comprobados con {lectura.ApuntesCaja.Count} apuntes de caja."
                     });
                 }
             });

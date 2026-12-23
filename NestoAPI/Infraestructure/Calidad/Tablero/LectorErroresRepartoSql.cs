@@ -68,10 +68,11 @@ SELECT p.FechaEntrega AS Fecha, RTRIM(p.Codigo) AS Codigo, p.Pedido, RTRIM(p.Cli
 FROM dbo.RepartoBultosPendientes p WITH (NOLOCK)
 WHERE p.FechaEntrega >= @desde AND p.FechaEntrega < @hasta";
 
+        /// <summary>También las que terminaron sin bultos: si se termina dos veces el mismo día, cuenta la última.</summary>
         internal const string SQL_JORNADAS = @"
 SELECT j.FechaFin AS Fecha, RTRIM(j.Usuario) AS Repartidor, j.BultosPendientes AS Bultos
 FROM dbo.RepartoJornadas j WITH (NOLOCK)
-WHERE j.Fecha >= @desde AND j.Fecha < @hasta AND j.BultosPendientes > 0";
+WHERE j.Fecha >= @desde AND j.Fecha < @hasta";
 
         /// <summary>El JSON (AuditoriaCobroDeuda) de los cobros del reparto, con un día de margen por cada lado de las señales.</summary>
         internal const string SQL_COBROS = @"

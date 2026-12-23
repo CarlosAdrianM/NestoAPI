@@ -65,16 +65,32 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         }
 
         [TestMethod]
-        public void BultoQueLlevabaOtro_ElMismoDia_TambienCuenta_PeroSeDice()
+        public void BultoQueCambiaDeFurgonetaElMismoDia_EsUnCambioDeReparto_NoUnError()
         {
             ErrorRepartoDTO h = ReglaErroresReparto.DeCarga(Carga("Miguel", "Andre", 0));
 
-            Assert.IsTrue(h.EsError);
+            Assert.IsFalse(h.EsError);
+            Assert.IsNull(h.Imputado);
+            Assert.AreEqual("MIGUEL", h.Repartidor);
+            Assert.AreEqual(TiposErrorReparto.CAMBIO_DE_REPARTO, h.Tipo);
             Assert.IsTrue(h.MismoDia);
-            Assert.IsFalse(ReglaErroresReparto.DeCarga(Carga("Miguel", "Andre")).MismoDia);
             LecturaErroresReparto l = Lectura();
             l.CargasDeOtro.Add(Carga("Miguel", "Andre", 0));
-            StringAssert.Contains(ReglaErroresReparto.Valores(l).First().Detalle, "(1 del mismo día)");
+            Assert.AreEqual(0m, ReglaErroresReparto.Valores(l).First().Valor);
+        }
+
+        [TestMethod]
+        public void BultoCargadoPorOtroAlDiaSiguiente_AunqueSeaPocasHorasDespues_EsError()
+        {
+            CargaDeOtroKpi c = Carga("Miguel", "Andre");
+            c.LoLlevabaDesde = c.Fecha.Date.AddMinutes(-5);
+            c.Fecha = c.Fecha.Date.AddMinutes(5);
+
+            ErrorRepartoDTO h = ReglaErroresReparto.DeCarga(c);
+
+            Assert.IsTrue(h.EsError);
+            Assert.IsFalse(h.MismoDia);
+            Assert.AreEqual(TiposErrorReparto.BULTO_SIN_DESCARGAR, h.Tipo);
         }
 
         [TestMethod]
@@ -179,29 +195,76 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         // ---------------------------------------------------------------- Informativos
 
         [TestMethod]
-        public void LoNoDecidido_SaleEnSuRepartidor_SinImputarYSinSumar()
+        public void JornadaConBultos_RecogidaSinMarcar_YEntregaDesdeOficina_ErrorDelRepartidor()
+        {
+            LecturaErroresReparto l = Lectura("Miguel", "Andre");
+            l.Jornadas.Add(new JornadaConBultosKpi { Fecha = COBRO, Repartidor = @"NUEVAVISION\Miguel", Bultos = 2 });
+            l.Senales.Add(Recogida("{\"Recogido\":\"2026-12-08T10:00:00\"}"));
+            l.Senales.Add(DesdeOficina("{\"Repartidor\":\"Miguel\"}"));
+
+            ErroresRepartoDTO s = ReglaErroresReparto.Seccion(l, LUNES, LUNES.AddDays(6));
+
+            Assert.AreEqual(3, s.Repartidores.Single(r => r.Repartidor == "MIGUEL").Errores);
+            Assert.AreEqual(0, s.Repartidores.Single(r => r.Repartidor == "ANDRE").Errores);
+            Assert.IsTrue(s.Repartidores[0].Hechos.All(h => h.EsError && h.Imputado == "MIGUEL"));
+            Assert.AreEqual("1 jornada terminada con bultos en la furgoneta, 1 recogida sin marcar y 1 entrega que cerró la oficina.",
+                ReglaErroresReparto.Valores(l).Single(v => v.Dueno == "MIGUEL").Detalle);
+        }
+
+        [TestMethod]
+        public void SinSaberQuienEra_Informativo_SinImputarANadie()
         {
             LecturaErroresReparto l = Lectura("Miguel");
-            l.Senales.Add(new SenalRepartoKpi { Fecha = COBRO, Tipo = TiposEventoCalidad.COBRO_DE_MAS_CONFIRMADO, Usuario = "Miguel", Importe = 5m, Documento = "Envio 1" });
-            l.Senales.Add(new SenalRepartoKpi { Fecha = COBRO, Tipo = TiposEventoCalidad.RECOGIDA_SIN_MARCAR, Usuario = "Almacenero", Imputado = "Miguel" });
-            l.Senales.Add(new SenalRepartoKpi { Fecha = COBRO, Tipo = TiposEventoCalidad.ENTREGA_REPARTO_DESDE_OFICINA, Usuario = "Oficina", Detalle = "{\"Repartidor\":\"Miguel\"}" });
-            l.Senales.Add(new SenalRepartoKpi { Fecha = COBRO, Tipo = TiposEventoCalidad.ENTREGA_REPARTO_DESDE_OFICINA, Usuario = "Oficina", Detalle = "no es json" });
-            foreach (string situacion in new[] { nameof(SituacionBultoEntrega.LoLlevaOtro), nameof(SituacionBultoEntrega.VolvioAlAlmacen), nameof(SituacionBultoEntrega.NoSeCargo), nameof(SituacionBultoEntrega.NoLeidoSeQueda) })
-            {
-                l.BultosDeMenos.Add(new BultoDeMenosKpi { Fecha = COBRO, Codigo = "RP1-1", Situacion = situacion, Repartidor = "Miguel" });
-            }
-            l.Jornadas.Add(new JornadaConBultosKpi { Fecha = COBRO, Repartidor = "Miguel", Bultos = 2 });
+            // Sin lectura «Recogido», el Imputado de la señal es quien descargó
+            l.Senales.Add(Recogida("{\"Recogido\":null,\"RecogidoPor\":\"Miguel\"}"));
+            l.Senales.Add(DesdeOficina("{\"Repartidor\":null}"));
+            l.Senales.Add(DesdeOficina("no es json"));
 
             ErroresRepartoDTO s = ReglaErroresReparto.Seccion(l, LUNES, LUNES.AddDays(6));
 
             Assert.AreEqual(0, s.Errores);
-            Assert.AreEqual(8, s.Repartidores.Single().Informativos);
+            Assert.AreEqual(3, s.SinRepartidor.Count);
+            Assert.IsTrue(s.SinRepartidor.All(h => !h.EsError && h.Imputado == null));
+        }
+
+        [TestMethod]
+        public void JornadaTerminadaDosVecesElMismoDia_CuentaComoQuedoLaUltima()
+        {
+            LecturaErroresReparto l = Lectura("Miguel");
+            l.Jornadas.Add(new JornadaConBultosKpi { Fecha = COBRO, Repartidor = "Miguel", Bultos = 2 });
+            l.Jornadas.Add(new JornadaConBultosKpi { Fecha = COBRO.AddMinutes(20), Repartidor = "Miguel", Bultos = 0 });
+            Assert.AreEqual(0, ReglaErroresReparto.Hechos(l).Count, "Descargó y volvió a terminar");
+
+            l.Jornadas.Add(new JornadaConBultosKpi { Fecha = COBRO.AddDays(1), Repartidor = "Miguel", Bultos = 1 });
+            l.Jornadas.Add(new JornadaConBultosKpi { Fecha = COBRO.AddDays(1).AddMinutes(5), Repartidor = "Miguel", Bultos = 1 });
+            Assert.AreEqual(1, ReglaErroresReparto.Hechos(l).Count, "Una por día");
+        }
+
+        private static SenalRepartoKpi Recogida(string detalle) =>
+            new SenalRepartoKpi { Fecha = COBRO, Tipo = TiposEventoCalidad.RECOGIDA_SIN_MARCAR, Usuario = "Almacenero", Imputado = "Miguel", Detalle = detalle };
+
+        private static SenalRepartoKpi DesdeOficina(string detalle) =>
+            new SenalRepartoKpi { Fecha = COBRO, Tipo = TiposEventoCalidad.ENTREGA_REPARTO_DESDE_OFICINA, Usuario = "Oficina", Detalle = detalle };
+
+        [TestMethod]
+        public void LoInformativo_SaleEnSuRepartidor_SinImputarYSinSumar()
+        {
+            LecturaErroresReparto l = Lectura("Miguel");
+            l.Senales.Add(new SenalRepartoKpi { Fecha = COBRO, Tipo = TiposEventoCalidad.COBRO_DE_MAS_CONFIRMADO, Usuario = "Miguel", Importe = 5m, Documento = "Envio 1" });
+            foreach (string situacion in new[] { nameof(SituacionBultoEntrega.LoLlevaOtro), nameof(SituacionBultoEntrega.VolvioAlAlmacen), nameof(SituacionBultoEntrega.NoSeCargo), nameof(SituacionBultoEntrega.NoLeidoSeQueda) })
+            {
+                l.BultosDeMenos.Add(new BultoDeMenosKpi { Fecha = COBRO, Codigo = "RP1-1", Situacion = situacion, Repartidor = "Miguel" });
+            }
+
+            ErroresRepartoDTO s = ReglaErroresReparto.Seccion(l, LUNES, LUNES.AddDays(6));
+
+            Assert.AreEqual(0, s.Errores);
+            Assert.AreEqual(5, s.Repartidores.Single().Informativos);
             Assert.IsTrue(s.Repartidores.Single().Hechos.All(h => h.Imputado == null));
-            Assert.AreEqual(1, s.SinRepartidor.Count, "El JSON ilegible no se atribuye a nadie");
             Assert.AreEqual(4, s.Repartidores.Single().Hechos.Where(h => h.Tipo == TiposErrorReparto.BULTO_DE_MENOS).Select(h => h.Texto).Distinct().Count());
             ValorKpi v = ReglaErroresReparto.Valores(l).First();
             Assert.AreEqual(0m, v.Valor);
-            StringAssert.Contains(v.Detalle, "8 avisos informativos que no cuentan");
+            StringAssert.Contains(v.Detalle, "5 avisos informativos que no cuentan");
         }
 
         // ---------------------------------------------------------------- KPI, lector y SQL
@@ -270,17 +333,19 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
         private static IPrincipal Usuario(string nombre, params string[] roles) => new GenericPrincipal(new GenericIdentity(nombre, "Bearer"), roles);
 
         [TestMethod]
-        public void Endpoint_DireccionLosVeTodos_ElRepartidorSoloLosSuyos()
+        public void Endpoint_DireccionYAlmacenLosVenTodos_LosDemasSoloLosSuyos()
         {
             LecturaErroresReparto l = Lectura("Andre", "Miguel");
             l.CargasDeOtro.Add(Carga("Miguel", "Andre"));
 
             var todos = (OkNegotiatedContentResult<ErroresRepartoDTO>)Controlador(l, Usuario("Jefe", Constantes.GruposSeguridad.DIRECCION)).GetErroresReparto();
-            var andre = (OkNegotiatedContentResult<ErroresRepartoDTO>)Controlador(l, Usuario(@"NUEVAVISION\Andre", Constantes.GruposSeguridad.ALMACEN)).GetErroresReparto();
+            var andre = (OkNegotiatedContentResult<ErroresRepartoDTO>)Controlador(l, Usuario(@"NUEVAVISION\Andre")).GetErroresReparto();
+            var almacen = (OkNegotiatedContentResult<ErroresRepartoDTO>)Controlador(l, Usuario("Alfredo", Constantes.GruposSeguridad.ALMACEN)).GetErroresReparto();
             var otro = (OkNegotiatedContentResult<ErroresRepartoDTO>)Controlador(l, Usuario("Vendedor")).GetErroresReparto();
 
             Assert.AreEqual(2, todos.Content.Repartidores.Count);
             Assert.AreEqual(1, todos.Content.Errores);
+            Assert.AreEqual(2, almacen.Content.Repartidores.Count, "Almacén también (Carlos 23/12/26)");
             Assert.AreEqual(new DateTime(2026, 11, 26), todos.Content.Desde, "28 días, hoy incluido");
             Assert.AreEqual("ANDRE", andre.Content.Repartidores.Single().Repartidor);
             Assert.AreEqual(0, andre.Content.Errores);

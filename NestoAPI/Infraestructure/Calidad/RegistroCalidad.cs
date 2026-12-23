@@ -68,13 +68,13 @@ namespace NestoAPI.Infraestructure.Calidad
         /// <summary>
         /// Sugerencia 1560 (02/12/26): la oficina dio por entregado un envío del reparto propio que se entregó sin cerrarlo en la parada
         /// (POST api/RepartoPropio/Envios/{id}/DarPorEntregado). Usuario = quien lo da por entregado; Documento «Envio N»; Detalle {Envio,
-        /// Recogida, Motivo, FechaEntrega, Lecturas, Repartidor}; Imputado vacío. INFORMATIVO.
+        /// Recogida, Motivo, FechaEntrega, Lecturas, Repartidor}; Imputado vacío. Desde el 23/12/26, error del Repartidor en el KPI ErroresReparto.
         /// </summary>
         public const string ENTREGA_REPARTO_DESDE_OFICINA = "EntregaRepartoDesdeOficina";
         /// <summary>
         /// Sugerencia 1560 (02/12/26): la recogida se cerró al descargar su bulto NR en Algete porque el repartidor no pulsó «Recogido» en la
         /// parada. Usuario = quien descarga; Imputado = quien la recogió (primera lectura «Recogido»); Documento «Envio N»; Detalle {Envio,
-        /// Bulto, Recogido, RecogidoPor}. INFORMATIVO.
+        /// Bulto, Recogido, RecogidoPor}. Desde el 23/12/26, error suyo en el KPI ErroresReparto si consta la lectura (Recogido).
         /// </summary>
         public const string RECOGIDA_SIN_MARCAR = "RecogidaSinMarcar";
 
