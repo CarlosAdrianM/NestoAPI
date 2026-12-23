@@ -161,8 +161,9 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
             List<LinPedidoVta> todas = (datos.Lineas ?? new List<LinPedidoVta>()).OrderBy(l => l.Nº_Orden).ToList();
             // Suplidos (Carlos 22/12/26): las líneas con tipo de IVA «SUP» no van en Items ni en la base ni en los impuestos,
             // sino en el bloque de suplidos. Sin ninguna, todo sigue como siempre.
-            List<LinPedidoVta> lineasSuplido = todas.Where(ReglaSuplidoFactura.EsSuplido).ToList();
-            List<LinPedidoVta> origen = todas.Except(lineasSuplido).ToList();
+            LineasSeparadasSuplidos separadas = ReglaSuplidoFactura.Separar(todas);
+            List<LinPedidoVta> lineasSuplido = separadas.Suplidos;
+            List<LinPedidoVta> origen = separadas.Normales;
             List<SuplidoFacturae> suplidos = Suplidos(lineasSuplido, emisor, receptor, resultado);
             var porLinea = new Dictionary<LineaFacturae, LinPedidoVta>();
             foreach (LinPedidoVta l in origen)
@@ -232,6 +233,7 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
                 };
                 lineas.Add(lineaInformativa);
                 resultado.Avisos.Add(AVISO_SOLO_SUPLIDOS);
+                resultado.Avisos.Add(AVISO_SOLO_SUPLIDOS_VERIFACTU);
             }
 
             if (!hayPedidoDelOrganismo)
@@ -340,7 +342,10 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
         }
 
         public const string AVISO_SOLO_SUPLIDOS = "La factura solo lleva suplidos: Facturae exige al menos una línea y un impuesto, así que va una línea informativa de 0,00 € al 0 % y el importe en el bloque de suplidos. Compruebe en B2Brouter que la acepta antes de mandarla.";
-        public const string AVISO_SUPLIDOS_VERIFACTU = "En el PDF y en Verifactu la línea del suplido sigue como una línea más, dentro de la base al 0 %: el fichero de FACe la saca de la base, pero lo declarado a Hacienda no cambia hasta que se decida con el asesor.";
+        /// <summary>Suplidos (23/12/26): lo que hacen el PDF y Verifactu con los suplidos, y lo que queda por confirmar con el asesor.</summary>
+        public const string AVISO_SUPLIDOS_VERIFACTU = "En el PDF y en Verifactu el suplido también va fuera de la base: en el PDF, en su bloque aparte; en Verifactu, fuera del desglose, aunque el importe total del registro sí lo incluye (pendiente de confirmar con el asesor).";
+        /// <summary>Suplidos (23/12/26): la factura solo de suplidos no se manda a Verifactu hasta que decida el asesor.</summary>
+        public const string AVISO_SOLO_SUPLIDOS_VERIFACTU = "Al ser solo de suplidos, esta factura no se ha registrado en Verifactu: queda pendiente de decidir con el asesor cómo se registra. El fichero de FACe no depende de eso.";
 
         /// <summary>Las líneas de suplido con importe → <see cref="SuplidoFacturae"/>; las que llevan IVA, falta.</summary>
         private static List<SuplidoFacturae> Suplidos(List<LinPedidoVta> lineasSuplido, ParteFacturae emisor, ParteFacturae receptor,

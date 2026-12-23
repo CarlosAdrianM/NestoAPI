@@ -1,0 +1,38 @@
+using NestoAPI.Infraestructure.Facturas;
+using NestoAPI.Models;
+using System.Collections.Generic;
+
+namespace NestoAPI.Infraestructure.Verifactu
+{
+    /// <summary>
+    /// Suplidos en el registro de Verifactu (Carlos 22/12/26: «mañana terminas Verifactu y PDF»). Las líneas que
+    /// <see cref="ReglaSuplidoFactura.Separar"/> deja en <see cref="LineasSeparadasSuplidos.SuplidosValidos"/> NO van en el desglose
+    /// por tipo de IVA (no son base imponible: art. 78.Tres.3º LIVA). Quedan dos preguntas fiscales SIN DECIDIR, que debe contestar
+    /// el asesor fiscal; mientras tanto, aquí está el valor más conservador de cada una (docs/claude/facturacion-contabilidad.md,
+    /// «Suplidos en la factura y en el Facturae»). Pura.
+    /// </summary>
+    public static class ReglaSuplidosVerifactu
+    {
+        /// <summary>
+        /// Pregunta (a), PENDIENTE DEL ASESOR: ¿el <c>importe_total</c> del registro incluye los suplidos? Por defecto SÍ: el total del
+        /// registro es el total de la factura que ve el cliente (y el que lleva el QR), y el desglose no los lleva. Si el asesor dice que
+        /// no, basta con poner false aquí.
+        /// </summary>
+        public const bool IMPORTE_TOTAL_INCLUYE_SUPLIDOS = true;
+
+        /// <summary>
+        /// Pregunta (b), PENDIENTE DEL ASESOR: una factura SOLO de suplidos se queda sin desglose, y la AEAT exige al menos una línea.
+        /// No se inventa ninguna: esa factura no se manda a Verifactu, se queda sin declarar con este motivo (visible en la ventana de
+        /// facturas pendientes y, una vez, en el correo del job) y se manda sola en cuanto la regla cambie.
+        /// </summary>
+        public const string MOTIVO_SOLO_SUPLIDOS = "Factura solo de suplidos: pendiente de decidir con el asesor cómo se registra en Verifactu. No se ha enviado; no hay que hacer nada hasta que Informática lo diga.";
+
+        /// <summary>El <c>importe_total</c> del registro: lo del desglose más, según la pregunta (a), los suplidos.</summary>
+        public static decimal ImporteTotal(decimal totalDesglose, decimal totalSuplidos)
+            => IMPORTE_TOTAL_INCLUYE_SUPLIDOS ? totalDesglose + totalSuplidos : totalDesglose;
+
+        /// <summary>Por qué la factura no puede mandarse a Verifactu por sus suplidos (null si puede).</summary>
+        public static string MotivoNoSeEnvia(IEnumerable<LinPedidoVta> lineas)
+            => ReglaSuplidoFactura.Separar(lineas).SoloSuplidos ? MOTIVO_SOLO_SUPLIDOS : null;
+    }
+}

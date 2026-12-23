@@ -1922,6 +1922,26 @@ namespace NestoAPI.Infraestructure.Facturas
                     }
                 }
 
+                // Suplidos (23/12/26): una factura SOLO de suplidos no tiene desglose de impuestos y la AEAT exige al menos uno. No se
+                // inventa: se queda sin declarar con el motivo en la factura (ventana de pendientes y, una vez, el correo del job) hasta
+                // que el asesor decida (ReglaSuplidosVerifactu). No impide facturar: aquí la factura ya está hecha.
+                string motivoSuplidos = Verifactu.ReglaSuplidosVerifactu.MotivoNoSeEnvia(factura.LinPedidoVtas);
+                if (motivoSuplidos != null)
+                {
+                    if (factura.VerifactuUltimoError?.Trim() != motivoSuplidos)
+                    {
+                        factura.VerifactuUltimoError = Truncar(motivoSuplidos, 500);
+                        factura.VerifactuUltimoIntento = DateTime.Now;
+                        _ = await db.SaveChangesAsync();
+                    }
+                    string mensajeSuplidos = $"Verifactu: la factura {numeroFactura?.Trim()} no se envía. {motivoSuplidos}";
+                    if (Verifactu.DeduplicadorErroresVerifactu.EsNovedadEnElmah($"solosuplidos|{numeroFactura?.Trim()}", mensajeSuplidos))
+                    {
+                        logService.LogError(mensajeSuplidos);
+                    }
+                    return null;
+                }
+
                 // NestoAPI#347: si ParámetrosIVA tiene país para el código de IVA de la factura,
                 // ese dato MANDA sobre la heurística (B21 Bélgica y G21 España comparten el 21%:
                 // solo el país persistido los distingue con certeza). Sin país (NULL, pendiente de

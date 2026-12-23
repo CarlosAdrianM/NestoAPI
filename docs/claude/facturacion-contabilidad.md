@@ -571,6 +571,11 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
   (ELMAH una vez), endpoints 503. Tras lanzarlo hay que entrenar una vez (domingo o POST Entrenar) para que la sombra empiece a apuntar.
 
 ## Impagados: cómo se avisó al cliente antes de girar (Nesto#666, Carlos 18/12/26)
+- **También en la tarea de Planner (Carlos 23/12/26):** `GET api/Remesas/…TareasImpagado` devuelve en cada `TareaImpagadoDTO` el `Id`
+  (Nº de orden) y el mismo `Aviso` (ADITIVOS; `RemesasService.AnadirAvisos` para tareas, misma lectura y misma regla; si la lectura
+  falla, null y la tarea sale como siempre). Nesto lo escribe al final de la descripción de la tarea
+  (`TareaImpagadoModel.TextoAvisoTarea` / `DescripcionConAviso`: recibo, aviso y una línea por gestión con su nota); si la tarea del
+  cliente ya existía, se añade a su descripción sin repetirlo. El correo lo manda Planner: no se ha comprobado que incluya la descripción.
 - Qué pidió: en Remesas › Impagados, en cada recibo devuelto, si se le llamó, si se le avisó por WhatsApp o si solo tuvo el correo estándar, y la
   nota de esa gestión. Regla de Carlos: «el correo estándar se supone que se manda a todos, así que si no hay nada registrado, damos por hecho
   que se mandó el correo» (no se busca rastro del correo).
@@ -1664,12 +1669,41 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
   xmldsig-core-schema.xsd del W3C) el 22/12/26: sin suplidos, productos + suplido, productos al 21 % + suplido y solo suplido, todos válidos
   (y un control negativo con el orden cambiado, inválido). El XSD no está en el repo; la validación se hizo aparte, no es un test.
 - Sin líneas «SUP», el fichero es el de siempre: el generador solo escribe algo nuevo si hay suplidos, y los tests de siempre siguen sin tocar.
-- NO cambia (decisión de Carlos y su asesor): el PDF (`GestorFacturas.LeerFactura`) pinta la línea como una más y la suma en la base del 0 %;
-  Verifactu (`MapeadorFacturaVerifactu`) agrupa por porcentaje, así que la mete en el desglose del 0 % como sujeta y no exenta (S1, tipo 0)
-  y en `ImporteTotal`. Con el tipo «SUP» el cambio, cuando se decida, es más limpio: los dos ya agrupan las líneas y basta con apartar las
-  `ReglaSuplidoFactura.EsSuplido` antes de agrupar (en el PDF, un bloque «Suplidos» aparte de las bases; en Verifactu, fuera del desglose y
-  decidir con el asesor si entran en `ImporteTotal`; una factura solo de suplidos se quedaría sin desglose, y la AEAT exige al menos uno).
-  Mientras tanto, `AVISO_SUPLIDOS_VERIFACTU` lo recuerda en cada fichero con suplidos.
+- PDF y Verifactu (23/12/26, encargo de Carlos del 22/12/26: «mañana terminas Verifactu y PDF»). UN punto separa las líneas para los
+  tres (PDF, Verifactu y Facturae): `ReglaSuplidoFactura.Separar` → `LineasSeparadasSuplidos` (`Normales`, `Suplidos`, `ConImpuestos`,
+  `SuplidosValidos`, `TotalSuplidos`, `SoloSuplidos`). `ConImpuestos` = lo que va en bases e impuestos: las normales y, por prudencia, la
+  «SUP» CON IVA o recargo (mal configurada), que sigue como hoy con su cuota para no declarar ni cobrar menos impuesto del facturado. Sin
+  ningún suplido con importe, `ConImpuestos` son TODAS las líneas en el mismo orden (también una «SUP» a cero): la factura de siempre.
+  `SoloSuplidos` = hay suplidos con importe y ninguna otra línea tiene base, IVA ni recargo (las de texto no cuentan).
+  - PDF (`GestorFacturas.LeerFactura` + `GeneradorPdfFacturasQuestPdf.ComponerTotales`): las bases se agrupan sobre `ConImpuestos`; los
+    suplidos van en `Factura.Suplidos` (concepto = texto de la línea, importe = su base) y `Factura.TotalSuplidos`, aditivos (null y 0 sin
+    suplidos), y el PDF pinta bajo las bases una fila de título («Suplidos (pagados en nombre y por cuenta del cliente; no forman parte de
+    la base imponible ni llevan IVA)») y una fila por suplido. `ImporteTotal` = bases + cuotas + suplidos, redondeado al final como antes:
+    el total, los vencimientos y su cuadre no cambian. La línea se sigue viendo en el detalle. El tipo de documento mira bases + suplidos
+    (una factura solo de suplidos es FACTURA). El pronto pago (#243) suma los suplidos a la base para salir igual que antes. Solo de
+    suplidos: sin filas de base, el bloque y TOTAL = los suplidos. El ticket (formato simplificado) no tiene desglose: no cambia. Pedido,
+    albarán y proforma (`LeerPedido` y el del albarán) NO se han tocado: siguen sumando la línea en la base al 0 %.
+  - Verifactu (`MapeadorFacturaVerifactu`): el desglose se agrupa sobre `ConImpuestos`, así que el suplido sale del desglose. Las dos
+    preguntas fiscales sin decidir están en UNA regla pura, `ReglaSuplidosVerifactu` (`Infraestructure/Verifactu/`), con el valor más
+    conservador:
+    (a) ¿`importe_total` incluye los suplidos? `IMPORTE_TOTAL_INCLUYE_SUPLIDOS = true`: SÍ, el total del registro es el de la factura
+    que ve el cliente (el mismo número que antes y el del QR), y el desglose no los lleva. Si el asesor dice que no, se pone a false.
+    (b) Factura SOLO de suplidos: sin desglose, y la AEAT exige al menos una línea. NO se inventa ninguna: `MotivoNoSeEnvia` da
+    `MOTIVO_SOLO_SUPLIDOS` y `ServicioFacturas.EnviarAVerifactuSerializado` no la manda (justo antes de mandarla, tras lo de las
+    rectificativas): guarda el motivo en `VerifactuUltimoError` (solo si cambia, con `VerifactuUltimoIntento`), ELMAH una vez por
+    factura (`DeduplicadorErroresVerifactu`, clave `solosuplidos|…`) y devuelve null, como una rectificativa sin vinculaciones. No
+    impide facturar (ahí la factura ya está hecha). El job la sigue mirando cada hora (cuando cambie la regla, se manda sola), el
+    correo del job lo dice una vez (el motivo es `VerifactuUltimoError`) y la ventana de pendientes la enseña con su situación
+    «Solo suplidos: pendiente del asesor» (`SITUACION_SOLO_SUPLIDOS`, con su «qué hacer»). Ojo: sin registro en Verifactu, si se
+    enciende `Verifactu:JustificanteProvisionalDesde` (#522) su PDF saldría como justificante provisional; el Facturae no depende de
+    Verifactu.
+  - Facturae: el mismo `Separar` (`Normales` y `Suplidos`); el fichero no cambia. `AVISO_SUPLIDOS_VERIFACTU` dice ahora lo que hacen el
+    PDF y Verifactu (fuera de la base; el total del registro los incluye, pendiente del asesor) y, solo de suplidos,
+    `AVISO_SOLO_SUPLIDOS_VERIFACTU` avisa de que no se registra en Verifactu.
+  - QUÉ PREGUNTAR AL ASESOR FISCAL: 1) en el registro de Verifactu de una factura con suplidos, ¿el importe total lleva los suplidos
+    (hoy sí) o solo base + cuotas? 2) una factura que solo repercute suplidos, ¿se registra en Verifactu y con qué desglose (¿una línea
+    de base 0, exenta o no sujeta, por el art. 78.Tres.3º LIVA?), o no hace falta registrarla? Mientras tanto se queda sin enviar.
+    3) ¿los suplidos cuentan en la prorrata? (punto siguiente).
 - Prorrata y consultas de IVA: no hay ningún objeto en la BD con la prorrata (se hace a mano); por revisar con Carlos este trimestre. En
   principio las líneas «SUP» no deberían contar en la prorrata (no son entregas ni servicios de Nueva Visión): confirmarlo con el asesor.
 - Cómo se usa: 1) lanzar el script (a, b con el número de la cuenta y c con `@Aplicar = 1` tras el ensayo); 2) contabilizar el pago del IGIC
@@ -1677,6 +1711,9 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
   DUA); 4) facturar como siempre; 5) `GET api/Facturas/Facturae?…&comprobar=true` y descargar el fichero para B2Brouter.
 - Tests: `FacturaeSuplidosTests` (regla por el tipo de IVA, sin «SUP» el mismo fichero, la misma línea con «EX» como hoy, productos +
   suplido, 21 % + suplido, solo suplido, falta con IVA, vencimientos y total, comprobación y servicio).
+- Tests de PDF y Verifactu: `SuplidosPdfVerifactuTests` (la separación; Verifactu con productos + suplido, exento + suplido, solo
+  suplidos, la «SUP» con IVA y una factura sin suplidos igual campo a campo; la situación de la ventana; el modelo de `LeerFactura` en
+  los mismos casos; el PDF con suplidos, solo suplidos y pronto pago).
 
 ### El cuadre de la cuenta de suplidos (Carlos 22/12/26)
 

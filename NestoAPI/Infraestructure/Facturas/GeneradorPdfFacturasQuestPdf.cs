@@ -705,8 +705,11 @@ namespace NestoAPI.Infraestructure.Facturas
         private void ComponerDescuentoProntoPago(IContainer container, Factura factura)
         {
             decimal subtotal = factura.Lineas?.Sum(l => ImporteAntesProntoPago(l.Importe, l.DescuentoPP)) ?? 0m;
-            decimal baseImponible = factura.Totales?.Sum(t => t.BaseImponible)
-                ?? (factura.Lineas?.Sum(l => l.Importe) ?? 0m);
+            // Suplidos (23/12/26): las líneas del suplido siguen en el subtotal, así que se suman a la base para que el pronto pago
+            // salga el mismo que antes, cuando iban dentro de la base al 0 %.
+            decimal baseImponible = factura.Totales != null
+                ? factura.Totales.Sum(t => t.BaseImponible) + factura.TotalSuplidos
+                : (factura.Lineas?.Sum(l => l.Importe) ?? 0m);
             decimal importeProntoPago = subtotal - baseImponible;
 
             container.AlignRight().Width(260).Column(col =>
@@ -724,6 +727,9 @@ namespace NestoAPI.Infraestructure.Facturas
                 });
             });
         }
+
+        /// <summary>Suplidos (23/12/26): título del bloque de suplidos bajo las bases imponibles.</summary>
+        internal const string TITULO_SUPLIDOS = "Suplidos (pagados en nombre y por cuenta del cliente; no forman parte de la base imponible ni llevan IVA)";
 
         private void ComponerTotales(IContainer container, Factura factura)
         {
@@ -772,6 +778,20 @@ namespace NestoAPI.Infraestructure.Facturas
                         table.Cell().Border(0.5f).BorderColor(Colors.Grey.Lighten2).Padding(3)
                             .AlignRight().Text(total.ImporteRecargoEquivalencia != 0
                                 ? total.ImporteRecargoEquivalencia.ToString("N2") : "").FontSize(8);
+                    }
+                }
+
+                // Suplidos (23/12/26): aparte de las bases, concepto e importe, sin IVA. Solo si la factura los tiene.
+                if (factura.Suplidos != null && factura.Suplidos.Any())
+                {
+                    table.Cell().ColumnSpan(5).Border(0.5f).BorderColor(Colors.Grey.Lighten2).Background(Colors.Grey.Lighten3).Padding(3)
+                        .Text(TITULO_SUPLIDOS).Bold().FontSize(8);
+                    foreach (SuplidoFactura suplido in factura.Suplidos)
+                    {
+                        table.Cell().ColumnSpan(4).Border(0.5f).BorderColor(Colors.Grey.Lighten2).Padding(3)
+                            .Text(suplido.Descripcion ?? string.Empty).FontSize(8);
+                        table.Cell().Border(0.5f).BorderColor(Colors.Grey.Lighten2).Padding(3)
+                            .AlignRight().Text(suplido.Importe.ToString("N2")).FontSize(8);
                     }
                 }
 

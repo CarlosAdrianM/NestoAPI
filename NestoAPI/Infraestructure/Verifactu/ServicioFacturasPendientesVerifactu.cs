@@ -53,6 +53,8 @@ namespace NestoAPI.Infraestructure.Verifactu
         internal const string SITUACION_SIN_DATOS_FISCALES = "Sin datos fiscales";
         internal const string SITUACION_INCORRECTA_AEAT = "Incorrecta en la AEAT";
         internal const string SITUACION_NO_DECLARADA = "No declarada (apartada)";
+        /// <summary>Suplidos (23/12/26): factura solo de suplidos, sin desglose que declarar hasta que decida el asesor (ReglaSuplidosVerifactu).</summary>
+        internal const string SITUACION_SOLO_SUPLIDOS = "Solo suplidos: pendiente del asesor";
 
         /// <summary>
         /// Entrada en vigor de Verifactu para las sociedades (RDL 15/2025). Antes, una factura que no se puede declarar se puede
@@ -266,6 +268,10 @@ namespace NestoAPI.Infraestructure.Verifactu
                 // Verifacti solo admite el create con incidencia hasta el día siguiente a la fecha (28/09/26)
                 return factura.Fecha.Date < hoy.Date.AddDays(-1) ? SITUACION_INCIDENCIA_ANTIGUA : SITUACION_INCIDENCIA;
             }
+            if (factura.VerifactuUltimoError?.Trim() == ReglaSuplidosVerifactu.MOTIVO_SOLO_SUPLIDOS)
+            {
+                return SITUACION_SOLO_SUPLIDOS;
+            }
             return string.IsNullOrWhiteSpace(factura.VerifactuUltimoError) ? SITUACION_PENDIENTE : SITUACION_RECHAZADA_VERIFACTI;
         }
 
@@ -283,6 +289,8 @@ namespace NestoAPI.Infraestructure.Verifactu
                     return "Verifactu no respondía y ya ha pasado más de un día: Verifacti no admite reenviarla. Avisad a Carlos para revisarla a mano.";
                 case SITUACION_NO_DECLARADA:
                     return "Apartada con «No declarar»: ni se reintenta ni avisa. Si se corrige el dato, pulsad Reintentar y se volverá a declarar.";
+                case SITUACION_SOLO_SUPLIDOS:
+                    return "Es una factura solo de suplidos y está pendiente de decidir con el asesor cómo se registra en Verifactu. No tiene que hacer nada: Informática le avisará.";
                 case SITUACION_SIN_DATOS_FISCALES:
                     return "Se creó fuera de Nesto/API sin datos fiscales y no se puede declarar. Avisad a Carlos para revisarla a mano.";
                 default:

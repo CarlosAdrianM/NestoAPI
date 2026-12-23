@@ -1,3 +1,4 @@
+using NestoAPI.Infraestructure.Facturas;
 using NestoAPI.Models;
 using NestoAPI.Models.Facturas;
 using System;
@@ -78,7 +79,11 @@ namespace NestoAPI.Infraestructure.Verifactu
             // solo NO basta: Bélgica, Países Bajos o Chequia también tienen el 21%. El tipo
             // extranjero (22, 23...) queda como último respaldo por si el código no se reconoce.
             bool facturaConCodigoOss = esOssPorPais ?? EsCodigoIvaExtranjero(factura.IVA);
-            var gruposIva = factura.LinPedidoVtas
+            // Suplidos (23/12/26): las líneas «SUP» sin IVA no van en el desglose (no son base imponible); si el importe total los
+            // lleva o no, y qué hacer con una factura solo de suplidos, lo dice ReglaSuplidosVerifactu. Sin suplidos, todas las
+            // líneas, como siempre.
+            LineasSeparadasSuplidos separadas = ReglaSuplidoFactura.Separar(factura.LinPedidoVtas);
+            var gruposIva = separadas.ConImpuestos
                 .GroupBy(l => new { l.PorcentajeIVA, l.PorcentajeRE })
                 .OrderByDescending(g => g.Key.PorcentajeIVA);
             foreach (var grupo in gruposIva)
@@ -114,6 +119,7 @@ namespace NestoAPI.Infraestructure.Verifactu
                 request.DesgloseIva.Add(desglose);
                 importeTotal += desglose.BaseImponible + desglose.CuotaIva + desglose.CuotaRecargoEquivalencia;
             }
+            importeTotal = ReglaSuplidosVerifactu.ImporteTotal(importeTotal, separadas.TotalSuplidos);
             request.ImporteTotal = Math.Round(importeTotal, 2, MidpointRounding.AwayFromZero);
 
             return request;

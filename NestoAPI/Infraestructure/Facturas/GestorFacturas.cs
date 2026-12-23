@@ -332,11 +332,14 @@ namespace NestoAPI.Infraestructure.Facturas
 
             decimal importeTotal = 0;
 
+            // Suplidos (23/12/26): las líneas «SUP» sin IVA no van en las bases: van en su bloque y suman en el total, que no cambia.
+            // Sin suplidos, ConImpuestos son todas las líneas, en el mismo orden: los totales de siempre.
+            LineasSeparadasSuplidos separadas = ReglaSuplidoFactura.Separar(cabFactura.LinPedidoVtas);
             List<TotalFactura> totales = new List<TotalFactura>();
-            var gruposTotal = cabFactura.LinPedidoVtas.GroupBy(l => new { l.PorcentajeIVA, l.PorcentajeRE });
+            var gruposTotal = separadas.ConImpuestos.GroupBy(l => new { l.PorcentajeIVA, l.PorcentajeRE });
             foreach (var grupoTotal in gruposTotal)
             {
-                IEnumerable<LinPedidoVta> lineasGrupo = cabFactura.LinPedidoVtas.Where(l => l.PorcentajeIVA == grupoTotal.Key.PorcentajeIVA && l.PorcentajeRE == grupoTotal.Key.PorcentajeRE);
+                IEnumerable<LinPedidoVta> lineasGrupo = separadas.ConImpuestos.Where(l => l.PorcentajeIVA == grupoTotal.Key.PorcentajeIVA && l.PorcentajeRE == grupoTotal.Key.PorcentajeRE);
                 TotalFactura total = new TotalFactura
                 {
                     BaseImponible = lineasGrupo.Sum(l => l.Base_Imponible),
@@ -348,7 +351,9 @@ namespace NestoAPI.Infraestructure.Facturas
                 totales.Add(total);
                 importeTotal += total.BaseImponible + total.ImporteIVA + total.ImporteRecargoEquivalencia;
             }
-            importeTotal = Math.Round(importeTotal, 2, MidpointRounding.AwayFromZero);
+            List<SuplidoFactura> suplidos = SuplidosFactura(separadas);
+            decimal totalSuplidos = suplidos != null ? separadas.TotalSuplidos : 0M;
+            importeTotal = Math.Round(importeTotal + totalSuplidos, 2, MidpointRounding.AwayFromZero);
 
 
             List<VendedorFactura> vendedores = servicio.CargarVendedoresFactura(empresa, numeroFactura);
@@ -452,7 +457,7 @@ namespace NestoAPI.Infraestructure.Facturas
 
             string tipoDocumento = string.Empty;
 
-            tipoDocumento = totales.Sum(t => t.BaseImponible) >= 0
+            tipoDocumento = totales.Sum(t => t.BaseImponible) + totalSuplidos >= 0
                 ? Constantes.Facturas.TiposDocumento.FACTURA
                 : Constantes.Facturas.TiposDocumento.FACTURA_RECTIFICATIVA;
 
@@ -516,6 +521,8 @@ namespace NestoAPI.Infraestructure.Facturas
                 // de no contemplar PP mixto en GeneradorPdfFacturasQuestPdf.ComponerDescuentoProntoPago.
                 DescuentoPP = lineas.Select(l => l.DescuentoPP).DefaultIfEmpty(0m).Max(),
                 Totales = totales,
+                Suplidos = suplidos,
+                TotalSuplidos = totalSuplidos,
                 UrlLogo = serieFactura.UrlLogo,
                 UsaFormatoTicket = serieFactura.UsaFormatoTicket,
                 // Verifactu #35: el QR persistido solo se imprime si está activado explícitamente
@@ -529,6 +536,27 @@ namespace NestoAPI.Infraestructure.Facturas
             };
 
             return factura;
+        }
+
+        /// <summary>
+        /// Suplidos (23/12/26): el bloque del PDF, una fila por línea «SUP» sin IVA con importe (concepto e importe). Null si no hay
+        /// ninguno, para que la factura de siempre no lleve nada nuevo.
+        /// </summary>
+        internal static List<SuplidoFactura> SuplidosFactura(LineasSeparadasSuplidos separadas)
+        {
+            if (separadas == null || !separadas.HaySuplidos)
+            {
+                return null;
+            }
+            return separadas.SuplidosValidos
+                .Where(l => l.Base_Imponible != 0)
+                .OrderBy(l => l.Nº_Orden)
+                .Select(l => new SuplidoFactura
+                {
+                    Descripcion = string.IsNullOrWhiteSpace(l.Texto) ? l.Producto?.Trim() : l.Texto.Trim(),
+                    Importe = l.Base_Imponible
+                })
+                .ToList();
         }
 
         public Factura LeerPedido(string empresa, int pedido) => LeerPedido(empresa, pedido, false);

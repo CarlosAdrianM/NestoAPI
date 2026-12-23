@@ -42,6 +42,13 @@ namespace NestoAPI.Models.Facturas
         public List<LineaFactura> Lineas { get; set; }
         public List<NotaFactura> NotasAlPie { get; set; }
         public List<TotalFactura> Totales { get; set; }
+        /// <summary>
+        /// Suplidos (23/12/26): las líneas con tipo de IVA «SUP» sin IVA, que el PDF pinta en un bloque aparte de las bases. No van
+        /// en <see cref="Totales"/>; sí en <see cref="ImporteTotal"/>. Null si la factura no tiene ninguno (el PDF sale como siempre).
+        /// </summary>
+        public List<SuplidoFactura> Suplidos { get; set; }
+        /// <summary>Lo que suman <see cref="Suplidos"/> (0 sin suplidos).</summary>
+        public decimal TotalSuplidos { get; set; }
         public List<VencimientoFactura> Vencimientos { get; set; }
         public List<VendedorFactura> Vendedores { get; set; }
         /// <summary>
@@ -50,6 +57,13 @@ namespace NestoAPI.Models.Facturas
         /// </summary>
         public DatosNotaEntregaFactura NotaEntrega { get; set; }
 
+    }
+
+    /// <summary>Suplidos (23/12/26): un importe pagado en nombre y por cuenta del cliente, fuera de la base imponible y sin IVA.</summary>
+    public class SuplidoFactura
+    {
+        public string Descripcion { get; set; }
+        public decimal Importe { get; set; }
     }
 
     /// <summary>NestoAPI#758: lo que la nota de entrega añade al documento del pedido.</summary>
