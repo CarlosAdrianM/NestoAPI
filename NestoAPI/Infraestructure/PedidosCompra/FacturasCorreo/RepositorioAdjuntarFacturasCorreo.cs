@@ -19,6 +19,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         /// decide cuál es cuál. La fila de la sombra NO guarda si se adjuntó: se sabe por aquí, que es la única verdad.
         /// </summary>
         List<DocumentoYaGuardado> LeerGuardados(IReadOnlyCollection<FilaFacturaCorreoSombra> filas);
+        /// <summary>Los pedidos de las líneas de una factura de compra registrada, sin repetir (como mucho dos: basta para saber si es uno solo).</summary>
+        List<int> LeerPedidosDeFactura(string empresa, string proveedor, string factura);
         /// <summary>
         /// En una transacción y con sp_getapplock por la huella: si el mismo PDF (huella, o correo + nombre; también quitado) ya está, no graba
         /// nada y devuelve el que hay; si no, lo graba.
@@ -42,6 +44,10 @@ WHERE {0}";
 
         internal const string SQL_EL_MISMO = "SELECT TOP 1 " + RepositorioAdjuntosPedidosCompraSql.COLUMNAS_NUEVAS + " FROM dbo.PedidosCompraAdjuntos " +
             "WHERE Huella = @huella OR (CorreoMensajeId = @correo AND Nombre = @nombre) ORDER BY Borrado, Id";
+
+        /// <summary>El mismo acceso que las facturas anteriores del proveedor (LectorFacturasAnteriores): Empresa, NºProveedor y NºFactura.</summary>
+        internal const string SQL_PEDIDOS_DE_FACTURA = "SELECT DISTINCT TOP (2) l.[Número] FROM dbo.LinPedidoCmp l WITH (NOLOCK) " +
+            "WHERE l.Empresa = @empresa AND l.[NºProveedor] = @proveedor AND l.[NºFactura] = @factura";
 
         public EstadoTablaDocumentos Estado() => new RepositorioAdjuntosPedidosCompraSql().Estado();
 
@@ -67,6 +73,17 @@ WHERE {0}";
                 Buscar(db, "Proveedor", SqlDbType.VarChar, 10, filas.Select(f => f.Proveedor), encontrados);
             }
             return encontrados.Values.ToList();
+        }
+
+        public List<int> LeerPedidosDeFactura(string empresa, string proveedor, string factura)
+        {
+            using (var db = new NVEntities())
+            {
+                return db.Database.SqlQuery<int>(SQL_PEDIDOS_DE_FACTURA,
+                    new SqlParameter("@empresa", SqlDbType.Char, 3) { Value = empresa.Trim() },
+                    new SqlParameter("@proveedor", SqlDbType.Char, 10) { Value = proveedor.Trim() },
+                    new SqlParameter("@factura", SqlDbType.Char, 10) { Value = factura.Trim() }).ToList();
+            }
         }
 
         private static void Buscar(NVEntities db, string columna, SqlDbType tipo, int longitud, IEnumerable<string> valores, Dictionary<int, DocumentoYaGuardado> encontrados)

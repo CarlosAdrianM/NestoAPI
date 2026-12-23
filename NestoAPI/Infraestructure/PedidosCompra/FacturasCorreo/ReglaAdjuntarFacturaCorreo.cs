@@ -192,6 +192,16 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             CorreoMensajeId = fila.MensajeId?.Trim()
         };
 
+        /// <summary>¿Hay que buscar el pedido en las líneas de la factura? Solo si ya está registrada y la sombra no lo trae (Carlos 23/12/26).</summary>
+        public static bool FaltaElPedido(FilaFacturaCorreoSombra fila) => !fila.PedidoCompra.HasValue && !string.IsNullOrWhiteSpace(fila.FacturaRegistrada);
+
+        /// <summary>El pedido de la factura si es UNO solo; con varios o ninguno, null: el documento se queda sin pedido.</summary>
+        public static int? PedidoUnico(IEnumerable<int> pedidos)
+        {
+            List<int> distintos = (pedidos ?? Enumerable.Empty<int>()).Where(p => p > 0).Distinct().Take(2).ToList();
+            return distintos.Count == 1 ? distintos[0] : (int?)null;
+        }
+
         private static string Destino(FilaFacturaCorreoSombra f) =>
             !string.IsNullOrWhiteSpace(f.FacturaRegistrada) ? $", registrada como {f.FacturaRegistrada.Trim()}"
             : f.PedidoCompra.HasValue ? $", pedido {f.PedidoCompra}"

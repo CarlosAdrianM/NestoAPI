@@ -839,7 +839,11 @@ facturas, no toca el pedido y no contesta a nadie.
 - **El PDF se vuelve a bajar del correo** (la sombra no lo guarda): por la hora de recepción y el Message-ID, y se elige por la HUELLA, no
   por el nombre. Si el correo ya no está en la bandeja de entrada (Compras lo ha movido), CORREO_NO_ENCONTRADO; si ningún PDF tiene esa
   huella, PDF_DISTINTO. En los dos casos hay que subirlo desde los adjuntos del pedido.
-- **La fila**: Empresa + Proveedor + NumeroDocumentoProv, Pedido y FacturaCmp si la regla los dio, Tipo Factura o Rectificativa, ámbito
+- **El pedido de una factura ya registrada (Carlos 23/12/26)**: si la fila trae FacturaCmp y no trae pedido, al guardar se busca en las líneas
+  de esa factura (`LeerPedidosDeFactura`, `LinPedidoCmp` por Empresa, NºProveedor y NºFactura; una lectura corta, no en ensayo) y se
+  rellena SI es uno solo; con varios o ninguno, sin pedido (`ReglaAdjuntarFacturaCorreo.PedidoUnico`). Si la lectura falla, se guarda sin
+  pedido y queda en ELMAH. Así el adjunto sale en Nesto, que lista por pedido. Consulta sin medir.
+- **La fila**: Empresa + Proveedor + NumeroDocumentoProv, Pedido y FacturaCmp si la regla los dio (o el de la factura), Tipo Factura o Rectificativa, ámbito
   «Compras», Origen **«CorreoCompras»**, CorreoMensajeId y Usuario «Sistema (correo de Compras)» (o quien la adjunta a mano).
 - **La regla** (`ReglaAdjuntarFacturaCorreo`, pura), por este orden:
   1. El mismo PDF (huella, o correo + nombre) ya está → YA_ADJUNTADA. Si alguien lo QUITÓ → YA_QUITADA: no vuelve, ni solo ni por aquí.
@@ -863,11 +867,12 @@ lo que diga `Compras.Documentos.Ambito.Compras`; los demás, 403):
   Filas[] }`; cada fila con `Adjuntada`, `DocumentoId` (y su origen, usuario y fecha), `SeAdjuntariaSola`, `PuedeAdjuntarseAMano`, `Codigo` y
   `Mensaje`. 1-60 días; `todas=true` añade lo que no es factura. Estado «SinTabla» o «SinDocumentos» sin las tablas.
 - `POST api/FacturasProveedor/Correo/Sombra/{id}/Adjuntar?ensayo=true` → UNA fila, a mano; ensayo por defecto. **No depende del
-  interruptor** (es lo mismo que subir el PDF a mano). Siempre el mismo cuerpo `{ Ensayo, Adjuntada, Codigo, Mensaje, Avisos, Factura,
+  interruptor** (es lo mismo que subir el PDF a mano) y admite también las «Dudosa» que tengan proveedor y número: las dos cosas,
+  confirmadas por Carlos el 23/12/26. Siempre el mismo cuerpo `{ Ensayo, Adjuntada, Codigo, Mensaje, Avisos, Factura,
   Documento }`: 200 en ensayo (aunque no se pueda: lo dice `Codigo`), 201 guardada, 409 si ya está o no se puede, 404, 403 y 503.
 
-**Lo que hay que saber**: la sección «Adjuntos» de Nesto lista por PEDIDO, y una factura ya registrada suele venir solo con FacturaCmp, sin
-pedido: esas se guardan pero hoy solo salen en `GET api/Proveedores/{empresa}/{proveedor}/Documentos`. Sin medición nocturna todavía.
+**Lo que hay que saber**: la sección «Adjuntos» de Nesto lista por PEDIDO: una factura registrada con líneas de varios pedidos (o de ninguno)
+se guarda sin pedido y solo sale en `GET api/Proveedores/{empresa}/{proveedor}/Documentos`. Sin medición nocturna todavía.
 
 Tests: `FacturasCorreoAdjuntarTests`.
 

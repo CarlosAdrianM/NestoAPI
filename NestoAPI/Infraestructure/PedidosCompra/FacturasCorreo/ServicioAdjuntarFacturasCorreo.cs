@@ -439,15 +439,38 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             {
                 return (codigo, mensaje, null, false);
             }
+            AdjuntoPedidoCompraNuevo nuevo = ReglaAdjuntarFacturaCorreo.Documento(f, pdf, usuario);
+            nuevo.Pedido = nuevo.Pedido ?? PedidoDeLaFactura(f);
             bool creada = false;
             DocumentoGuardado guardado = await NucleoGuardarDocumento.Guardar(repositorio.Estado(), almacen, ahora(),
-                ReglaAdjuntarFacturaCorreo.Documento(f, pdf, usuario), documento =>
+                nuevo, documento =>
                 {
                     (FilaDocumentoProveedor fila, bool nueva) = repositorio.CrearSiNoEsta(documento);
                     creada = nueva;
                     return fila;
                 }).ConfigureAwait(false);
             return (guardado.Codigo, guardado.Mensaje, guardado.Fila, creada);
+        }
+
+        /// <summary>
+        /// Una factura ya registrada suele venir sin pedido y Nesto lista los adjuntos por pedido: se saca de las líneas de la factura, si es uno
+        /// solo. Si no se puede leer, el documento se guarda igual, sin pedido.
+        /// </summary>
+        private int? PedidoDeLaFactura(FilaFacturaCorreoSombra f)
+        {
+            if (!ReglaAdjuntarFacturaCorreo.FaltaElPedido(f))
+            {
+                return null;
+            }
+            try
+            {
+                return ReglaAdjuntarFacturaCorreo.PedidoUnico(repositorio.LeerPedidosDeFactura(f.Empresa, f.Proveedor, f.FacturaRegistrada));
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception($"{ETIQUETA} No se ha podido leer el pedido de la factura {f.FacturaRegistrada?.Trim()} (fila {f.Id}): se guarda sin pedido. {ex.Message}", ex));
+                return null;
+            }
         }
 
         /// <summary>

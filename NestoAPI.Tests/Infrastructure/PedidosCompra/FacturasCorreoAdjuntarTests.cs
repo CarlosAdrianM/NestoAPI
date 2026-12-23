@@ -190,6 +190,14 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             public FilaFacturaCorreoSombra LeerFila(int id) => Filas.FirstOrDefault(f => f.Id == id);
             public List<DocumentoYaGuardado> LeerGuardados(IReadOnlyCollection<FilaFacturaCorreoSombra> filas) => Documentos.ToList();
 
+            public Func<List<int>> PedidosDeFactura { get; set; } = () => new List<int>();
+            public List<string> FacturasBuscadas { get; } = new List<string>();
+            public List<int> LeerPedidosDeFactura(string empresa, string proveedor, string factura)
+            {
+                FacturasBuscadas.Add($"{empresa}|{proveedor}|{factura}");
+                return PedidosDeFactura();
+            }
+
             public (FilaDocumentoProveedor Fila, bool Creada) CrearSiNoEsta(AdjuntoPedidoCompraNuevo d)
             {
                 if (FallaAlGrabar(d))
@@ -340,6 +348,44 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             // El buzón de mentira no trae correos con adjuntos: no hay nada nuevo, pero la Segura pendiente se adjunta
             var encendida = new ServicioFacturasCorreoSombra(e.Lector, null, e.Sombra, () => "1", null, () => AHORA);
             Assert.AreEqual(1, (await FacturasCorreoSombraJobsService.LeerYAdjuntar(encendida, e.Servicio())).Adjuntadas);
+        }
+
+        // ------------------------------------------------------------------ el pedido de una factura ya registrada (Carlos 23/12/26)
+
+        private static async Task<Entorno> AdjuntarSinPedido(Func<List<int>> pedidos, string factura = "FC1")
+        {
+            FilaFacturaCorreoSombra f = Fila();
+            f.PedidoCompra = null;
+            f.FacturaRegistrada = factura;
+            var e = new Entorno(f) { Interruptor = "Encendido", PedidosDeFactura = pedidos };
+            Assert.AreEqual(1, (await e.Servicio().AdjuntarSeguras(4, true)).Adjuntadas);
+            return e;
+        }
+
+        [TestMethod]
+        public async Task Pedido_DeLasLineasDeLaFactura_SoloSiEsUno()
+        {
+            Entorno uno = await AdjuntarSinPedido(() => new List<int> { 900005 });
+            Assert.AreEqual(900005, uno.Creados.Single().Pedido);
+            Assert.AreEqual("FC1", uno.Creados.Single().FacturaCmp);
+            Assert.AreEqual("1|900|FC1", uno.FacturasBuscadas.Single());
+
+            Assert.IsNull((await AdjuntarSinPedido(() => new List<int> { 900005, 900006 })).Creados.Single().Pedido, "Varios: sin pedido");
+            Assert.IsNull((await AdjuntarSinPedido(() => new List<int>())).Creados.Single().Pedido, "Ninguno: sin pedido");
+        }
+
+        [TestMethod]
+        public async Task Pedido_SoloSeBuscaCuandoHaceFalta_YSiFallaSeGuardaSinEl()
+        {
+            var conPedido = new Entorno(Fila()) { Interruptor = "Encendido" };
+            _ = await conPedido.Servicio().AdjuntarSeguras(4, true);
+            Assert.AreEqual(900001, conPedido.Creados.Single().Pedido);
+            Assert.AreEqual(0, conPedido.FacturasBuscadas.Count, "La sombra ya lo trae");
+            Assert.AreEqual(0, (await AdjuntarSinPedido(() => new List<int> { 1 }, null)).FacturasBuscadas.Count, "Sin factura registrada");
+
+            Entorno falla = await AdjuntarSinPedido(() => throw new Exception("sin conexión"));
+            Assert.IsNull(falla.Creados.Single().Pedido);
+            Assert.IsTrue(falla.Registradas.Any(x => x.Message.Contains("se guarda sin pedido")));
         }
 
         // ------------------------------------------------------------------ el controlador
