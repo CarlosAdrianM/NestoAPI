@@ -196,7 +196,7 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.Forbidden, MENSAJE_CLIENTE_TIENDA);
             }
             return Ok(ReglaPermisosClub.Permiso(Usuario, ReglaPermisosClub.EsDireccion(User), ReglaPermisosClub.EsGestor(User),
-                servicio.Parametros(Empresa(empresa))));
+                servicio.Parametros(Empresa(empresa)), ahoraMadrid()));
         }
 
         // GET api/Club/Clientes/1/12345/Compras

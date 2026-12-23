@@ -66,6 +66,26 @@ namespace NestoAPI.Tests.Infrastructure.Club
         }
 
         [TestMethod]
+        public void PuedeVerPantalla_AntesDeEntrarEnVigorSoloQuienApruebaYDireccionEInformatica_DespuesTodos()
+        {
+            // Sugerencia 1765 (Sancho): «todo el mundo tiene acceso a la pestaña platino y oro y no saben qué es»
+            var p = new ParametrosClub { Activo = true, FechaVigor = new DateTime(2027, 1, 1) };
+            p.AprobadoresCalle.Add("Alberto");
+            DateTime antes = new DateTime(2026, 12, 23);
+            DateTime elDia = new DateTime(2027, 1, 1);
+
+            Assert.IsFalse(ReglaPermisosClub.Permiso("Javier", false, false, p, antes).PuedeVerPantalla, "un vendedor, todavía no");
+            Assert.IsTrue(ReglaPermisosClub.Permiso("Alberto", false, false, p, antes).PuedeVerPantalla, "quien aprueba");
+            Assert.IsTrue(ReglaPermisosClub.Permiso("Ana", false, true, p, antes).PuedeVerPantalla, "Informática, aunque no apruebe");
+            Assert.IsTrue(ReglaPermisosClub.Permiso("Carlos", true, true, p, antes).PuedeVerPantalla, "Dirección");
+
+            Assert.IsTrue(ReglaPermisosClub.Permiso("Javier", false, false, p, elDia).PuedeVerPantalla, "el día que entra en vigor, todos");
+
+            p.Activo = false;
+            Assert.IsFalse(ReglaPermisosClub.Permiso("Javier", false, false, p, elDia).PuedeVerPantalla, "con el club apagado, tampoco después");
+        }
+
+        [TestMethod]
         public void PuedeAprobar_EsLaMismaReglaQueAprobar_InformaticaFueraDeLaLista403()
         {
             var repo = new RepoFalso

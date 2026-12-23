@@ -597,3 +597,15 @@ servicio, DTO) y `MaterialesClubGraph.cs` (lector); tests en `NestoAPI.Tests/Inf
 ## Pendiente (otros cortes)
 2 portes: encender `Club.CondonacionPortes` cuando se cierren sus dudas (hecho el 11/12/26, apagado), 3 Nesto (ficha y pantalla de aprobación), 5
 eventos, 6 cursos, 7 TNV, 8 indicadores, 9 febrero. Todos deben preguntar SOLO a `IServicioClub.NivelVigente`.
+
+## A quién se le enseña la pantalla del club en Nesto (sugerencia 1765, 23/12/26)
+- Sancho: «todo el mundo tiene acceso a la pestaña platino y oro y no saben qué es». Carlos (22/12/26): hasta el 01/01/27 solo quienes
+  aprueban y Dirección e Informática; el resto, desde ese día. Estaba para todos porque el botón de la cinta no tenía condición
+  (corte 3: «para todos; quién ve qué lo decide la API»).
+- API, ADITIVO: `PuedeVerPantalla` en `GET api/Club/PuedeAprobar` = `ReglaPermisosClub.PuedeVerPantalla` (pura): quien aprueba, o
+  Dirección/Informática, o el club en vigor (`ReglaVigenciaClub.Vigente`: Club.Activo y hoy ≥ Club.FechaVigor). Con el club apagado,
+  el resto tampoco la ve después de la fecha. Sin consultas nuevas.
+- Nesto: el grupo «Club» de la cinta de Clientes (y con él el panel lateral y Ctrl+K, que copian su visibilidad) se enseña con
+  `CrearClienteViewModel.PuedeVerClub`, que lee `ClienteMenuBar` UNA vez al montarse. Mientras no se sabe o si la lectura falla, oculto.
+  Con una API anterior (sin el campo): solo quien aprueba y Dirección e Informática.
+- Solo es lo que se ENSEÑA: los avisos de la campana siguen abriendo la pantalla y los permisos de cada listado no cambian.

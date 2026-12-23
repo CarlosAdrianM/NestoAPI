@@ -295,6 +295,11 @@ namespace NestoAPI.Infraestructure.Club
         public bool EsDireccionOInformatica { get; set; }
         /// <summary>Por qué no puede (de usted); null si puede.</summary>
         public string Motivo { get; set; }
+        /// <summary>
+        /// Sugerencia 1765 (Carlos 22/12/26), ADITIVO: si a este usuario se le enseña la pantalla del club en el menú. Hasta que el club
+        /// está en vigor, solo a quien aprueba y a Dirección e Informática; desde ese día, a todos (<see cref="ReglaPermisosClub.PuedeVerPantalla"/>).
+        /// </summary>
+        public bool PuedeVerPantalla { get; set; }
     }
 
     /// <summary>POST api/Club/Propuestas/Aprobar y …/Rechazar (14/12/26): varias propuestas en una llamada.</summary>

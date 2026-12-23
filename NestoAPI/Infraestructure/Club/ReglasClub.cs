@@ -50,6 +50,22 @@ namespace NestoAPI.Infraestructure.Club
         public static readonly IReadOnlyList<string> GRUPOS = new[] { AprobadoresClub.CALLE, AprobadoresClub.TELEFONO };
 
         /// <summary>GET api/Club/PuedeAprobar (14/12/26): qué grupos puede aprobar el usuario con <see cref="PuedeAprobar"/> y, si ninguno, por qué.</summary>
+        /// <summary>
+        /// Sugerencia 1765 (Sancho; Carlos 22/12/26). PURA: a quién se le enseña la pantalla del club. Antes de que entre en vigor
+        /// (<see cref="ReglaVigenciaClub.Vigente"/>: apagado o antes de Club.FechaVigor) solo a quien da el visto bueno y a Dirección e
+        /// Informática: el resto «no sabe qué es». Desde ese día, a todos. Solo es lo que se ENSEÑA en el menú: qué ve cada uno dentro
+        /// lo siguen decidiendo los permisos de cada listado.
+        /// </summary>
+        public static bool PuedeVerPantalla(bool puedeAprobar, bool esGestor, ParametrosClub p, DateTime hoy)
+            => puedeAprobar || esGestor || ReglaVigenciaClub.Vigente(p, hoy);
+
+        public static PermisoAprobarClubDTO Permiso(string usuario, bool esDireccion, bool esGestor, ParametrosClub p, DateTime hoy)
+        {
+            PermisoAprobarClubDTO dto = Permiso(usuario, esDireccion, esGestor, p);
+            dto.PuedeVerPantalla = PuedeVerPantalla(dto.PuedeAprobar, esGestor, p, hoy);
+            return dto;
+        }
+
         public static PermisoAprobarClubDTO Permiso(string usuario, bool esDireccion, bool esGestor, ParametrosClub p)
         {
             List<string> equipos = GRUPOS.Where(g => PuedeAprobar(usuario, esDireccion, g, p)).ToList();
