@@ -1179,7 +1179,8 @@ namespace NestoAPI
 
             // Documentos de proveedor, corte 2 (10/12/26), EN SOMBRA: reconoce las facturas que llegan como adjunto al buzón de Compras (el
             // mismo lector de Graph que los correos de seguimiento, por fechas, sin tocar su delta) y lo apunta en dbo.ComprasFacturasCorreoSombra.
-            // Apagado salvo ParametrosUsuario «(defecto)» Compras.FacturasCorreoSombra = «1». Nunca adjunta ni escribe nada de negocio.
+            // Apagado salvo ParametrosUsuario «(defecto)» Compras.FacturasCorreoSombra = «1». Corte 3 (23/12/26): después de
+            // clasificar, adjunta las Seguras como documentos de proveedor solo si Compras.FacturasCorreoAdjuntar = «Encendido» (sin fila, no).
             RecurringJob.AddOrUpdate(
                 Infraestructure.PedidosCompra.FacturasCorreo.FacturasCorreoSombraJobsService.JOB_ID,
                 () => Infraestructure.PedidosCompra.FacturasCorreo.FacturasCorreoSombraJobsService.Pasada(),

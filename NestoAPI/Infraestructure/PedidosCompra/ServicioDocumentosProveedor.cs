@@ -295,13 +295,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             var creados = new List<AdjuntoPedidoCompraDTO>();
             foreach (FicheroDocumento f in ficheros ?? new List<FicheroDocumento>())
             {
-                ContenidoDocumentoPreparado preparado = await PreparadorContenidoDocumento.Preparar(estado, almacen, empresa, momento, f.Contenido, f.Tipo, f.Nombre)
-                    .ConfigureAwait(false);
-                if (!preparado.Correcto)
-                {
-                    return ResultadoDocumentos<List<AdjuntoPedidoCompraDTO>>.Error(503, preparado.Codigo, preparado.Mensaje);
-                }
-                FilaDocumentoProveedor fila = repositorio.Crear(new AdjuntoPedidoCompraNuevo
+                // El núcleo común con las facturas del correo (corte 3): el blob antes y la fila después
+                DocumentoGuardado guardado = await NucleoGuardarDocumento.Guardar(estado, almacen, momento, new AdjuntoPedidoCompraNuevo
                 {
                     Empresa = empresa,
                     Pedido = pedido,
@@ -312,10 +307,13 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                     Usuario = usuarioAuditoria,
                     Ambito = elegido,
                     NumeroDocumentoProv = string.IsNullOrWhiteSpace(numeroDocumento) ? null : numeroDocumento.Trim(),
-                    Tipo = tipoDocumento,
-                    Contenedor = preparado.EnColumna ? null : preparado.Contenedor,
-                    RutaBlob = preparado.EnColumna ? null : preparado.RutaBlob
-                });
+                    Tipo = tipoDocumento
+                }, repositorio.Crear).ConfigureAwait(false);
+                if (!guardado.Correcto)
+                {
+                    return ResultadoDocumentos<List<AdjuntoPedidoCompraDTO>>.Error(503, guardado.Codigo, guardado.Mensaje);
+                }
+                FilaDocumentoProveedor fila = guardado.Fila;
                 AdjuntoPedidoCompraDTO dto = AdjuntoPedidoCompraDTO.De(fila);
                 if (dto != null)
                 {

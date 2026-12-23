@@ -53,7 +53,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
     /// <summary>
     /// Documentos de proveedor, corte 2 (Carlos 10/12/26): lee el buzón de Compras (el MISMO lector de Graph y las mismas claves que los
     /// correos de seguimiento #857, por fechas y sin tocar su delta), reconoce cada adjunto con <see cref="ReglaFacturaCorreo"/> y lo apunta
-    /// en dbo.ComprasFacturasCorreoSombra. No adjunta, no sube al blob, no toca PedidosCompraAdjuntos ni nada de negocio. Nunca lanza.
+    /// en dbo.ComprasFacturasCorreoSombra. Esta clase no adjunta (eso es <see cref="ServicioAdjuntarFacturasCorreo"/>, corte 3), no sube al blob, no toca PedidosCompraAdjuntos ni nada de negocio. Nunca lanza.
     /// </summary>
     public class ServicioFacturasCorreoSombra
     {
@@ -388,10 +388,15 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
 
         public static ServicioFacturasCorreoSombra Crear()
         {
-            ConfiguracionBuzonCompras configuracion = ConfiguracionBuzonCompras.Leer(clave => ConfigurationManager.AppSettings[clave]);
-            ILectorBuzonCompras lector = configuracion == null ? null : new LectorBuzonComprasGraph(configuracion);
-            return new ServicioFacturasCorreoSombra(lector, new LectorTextoPdfPig(), new RepositorioFacturasCorreoSombraSql(), LeerInterruptor,
+            return new ServicioFacturasCorreoSombra(CrearLector(), new LectorTextoPdfPig(), new RepositorioFacturasCorreoSombraSql(), LeerInterruptor,
                 ex => ElmahHelper.Log(ex, USUARIO_ELMAH));
+        }
+
+        /// <summary>El lector del buzón, o null sin las claves ComprasBuzon* (el mismo para adjuntar, corte 3).</summary>
+        internal static ILectorBuzonCompras CrearLector()
+        {
+            ConfiguracionBuzonCompras configuracion = ConfiguracionBuzonCompras.Leer(clave => ConfigurationManager.AppSettings[clave]);
+            return configuracion == null ? null : new LectorBuzonComprasGraph(configuracion);
         }
 
         internal static string LeerInterruptor() => new LectorParametrosUsuario().LeerParametroSinDefecto(
@@ -403,7 +408,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
         {
             try
             {
-                _ = await Crear().Leer(DIAS_JOB, aMano: false).ConfigureAwait(false);
+                _ = await LeerYAdjuntar(Crear(), ServicioAdjuntarFacturasCorreo.Crear()).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -411,7 +416,18 @@ namespace NestoAPI.Infraestructure.PedidosCompra.FacturasCorreo
             }
         }
 
-        /// <summary>La lectura pedida con POST api/FacturasProveedor/Correo/Sombra/Leer (aunque el interruptor esté apagado).</summary>
+        /// <summary>
+        /// Clasifica y, solo si la lectura ha ido bien, adjunta las Seguras según Compras.FacturasCorreoAdjuntar (corte 3, 23/12/26; sin fila,
+        /// apagado). Null si no se ha llegado a adjuntar.
+        /// </summary>
+        internal static async Task<ResultadoPasadaAdjuntar> LeerYAdjuntar(ServicioFacturasCorreoSombra sombra, ServicioAdjuntarFacturasCorreo adjuntar)
+        {
+            ResultadoLecturaFacturasCorreo lectura = await sombra.Leer(DIAS_JOB, aMano: false).ConfigureAwait(false);
+            return lectura.Estado != EstadosLecturaFacturasCorreo.LEIDO ? null
+                : await adjuntar.AdjuntarSeguras(DIAS_JOB, lectura.NuevosPorCerteza.ContainsKey(nameof(CertezaFacturaCorreo.Segura))).ConfigureAwait(false);
+        }
+
+        /// <summary>La lectura pedida con POST api/FacturasProveedor/Correo/Sombra/Leer (aunque el interruptor esté apagado). Solo clasifica: nunca adjunta.</summary>
         [Hangfire.AutomaticRetry(Attempts = 0)]
         [Hangfire.DisableConcurrentExecution(15 * 60)]
         public static async Task LeerAMano(int dias, string usuario)

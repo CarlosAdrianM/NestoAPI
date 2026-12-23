@@ -194,6 +194,49 @@ namespace NestoAPI.Controllers
             });
         }
 
+        // ------------------------------------------------------------------ adjuntar las facturas del correo (corte 3, 23/12/26)
+
+        /// <summary>Sustituible en los tests.</summary>
+        internal Func<ServicioAdjuntarFacturasCorreo> CrearServicioAdjuntar { get; set; } = ServicioAdjuntarFacturasCorreo.Crear;
+
+        /// <summary>
+        /// GET api/FacturasProveedor/Correo/Adjuntar?dias=7&amp;todas=false — cada factura reconocida en el buzón de Compras (1-60 días) con el
+        /// documento de proveedor en que se guardó, o lo que se haría con ella (sola, a mano o nada, y por qué). «todas» añade lo que no son
+        /// facturas. Solo lectura. Quien ve los documentos del ámbito «Compras».
+        /// </summary>
+        [HttpGet]
+        [Route("api/FacturasProveedor/Correo/Adjuntar")]
+        [ResponseType(typeof(RespuestaAdjuntarFacturasCorreoDTO))]
+        public IHttpActionResult GetCorreoAdjuntar(int dias = DIAS_SOMBRA_DEFECTO, bool todas = false)
+        {
+            ServicioAdjuntarFacturasCorreo servicio = CrearServicioAdjuntar();
+            if (!servicio.PuedeAdjuntar(UsuarioDocumentos.Desde(User)))
+            {
+                return Content(HttpStatusCode.Forbidden, new HttpError("Usted no puede ver los documentos de Compras."));
+            }
+            if (dias < 1 || dias > DIAS_SOMBRA_MAXIMO)
+            {
+                return BadRequest($"Los días van de 1 a {DIAS_SOMBRA_MAXIMO}.");
+            }
+            return Ok(servicio.Consultar(dias, todas));
+        }
+
+        /// <summary>
+        /// POST api/FacturasProveedor/Correo/Sombra/{id}/Adjuntar?ensayo=true — guarda A MANO, como documento de proveedor del ámbito
+        /// «Compras», una factura reconocida que usted ha comprobado (las Probable, que nunca van solas). Ensayo por defecto. No depende del
+        /// interruptor del job. 200 en ensayo; 201 guardada; 409 si ya está o no se puede; 404, 403 y 503. Siempre con el mismo cuerpo.
+        /// </summary>
+        [HttpPost]
+        [Route("api/FacturasProveedor/Correo/Sombra/{id:int}/Adjuntar")]
+        [ResponseType(typeof(ResultadoAdjuntarFacturaCorreoDTO))]
+        public async Task<IHttpActionResult> PostCorreoAdjuntar(int id, bool? ensayo = null)
+        {
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, UsuarioAuditoriaHelper.DESCONOCIDO);
+            ResultadoDocumentos<ResultadoAdjuntarFacturaCorreoDTO> r = await CrearServicioAdjuntar()
+                .AdjuntarAMano(UsuarioDocumentos.Desde(User), usuario, id, ensayo ?? true).ConfigureAwait(false);
+            return Content((HttpStatusCode)r.Http, r.Datos);
+        }
+
         /// <summary>Ensayo salvo que digan «false» (en la consulta o en el formulario); sin valor o null, ensayo.</summary>
         internal static bool EsEnsayo(bool? consulta, string formulario)
         {

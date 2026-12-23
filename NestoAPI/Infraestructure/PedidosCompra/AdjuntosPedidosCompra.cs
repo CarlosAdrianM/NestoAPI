@@ -35,7 +35,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public int Tamano { get; set; }
         /// <summary>SHA-256 del contenido en hexadecimal (64 caracteres, minúsculas).</summary>
         public string Huella { get; set; }
-        /// <summary>«Manual» (subido a mano) o «FacturaMeta».</summary>
+        /// <summary>«Manual» (subido a mano), «FacturaMeta» o «CorreoCompras» (llegó al buzón de Compras).</summary>
         public string Origen { get; set; }
         public string NumeroFacturaProveedor { get; set; }
         public string Usuario { get; set; }
@@ -134,6 +134,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
     {
         public const string MANUAL = "Manual";
         public const string FACTURA_META = "FacturaMeta";
+        /// <summary>Corte 3 (23/12/26): una factura que llegó como adjunto al buzón de Compras (sola o confirmada a mano).</summary>
+        public const string CORREO_COMPRAS = "CorreoCompras";
     }
 
     public static class TiposDocumentoProveedor
