@@ -88,6 +88,11 @@ namespace NestoAPI.Models.Clientes
         /// Para país ≠ ES el NIF puede ser un NIF-IVA intracomunitario (varchar(20), #356).</summary>
         [StringLength(2, ErrorMessage = "El país no puede superar {1} caracteres (código ISO de dos letras).")]
         public string Pais { get; set; }
+        /// <summary>
+        /// Incidencia 1762 (ADITIVO): país de la DIRECCIÓN (ISO de 2 letras) cuando no es el fiscal. Al modificar la ficha decide cómo se
+        /// trata el código postal; null o vacío = el país de la ficha, como siempre. No cambia el país fiscal.
+        /// </summary>
+        public string PaisDireccion { get; set; }
         [StringLength(50, ErrorMessage = "El nombre fiscal no puede superar {1} caracteres.")]
         public string Nombre { get; set; }
         public bool Peluqueria { get; set; }

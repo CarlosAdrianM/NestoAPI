@@ -1529,9 +1529,13 @@ namespace NestoAPI.Infraestructure
             // España -> «08850»). Si el usuario no lo ha tocado se deja como está: lo que ya hay en la
             // BD lo limpia el script del paso 4, no una edición de otro campo (hay CPs de 4 cifras de
             // Bélgica o Suiza en fichas con país ES que no deben convertirse en uno español).
+            // Incidencia 1762 (Carlos 22/12/26): el código postal es del país de la DIRECCIÓN (el que se elige junto a ella), que puede
+            // no ser el país fiscal de la ficha (39292: ficha ES, dirección en Berlín, CP 13156). Sin él, el de la ficha, como siempre.
+            // El país fiscal (clienteDB.Pais) no se toca aquí.
+            string paisDireccion = ReglaPaisDireccion.Decidir(clienteModificar.PaisDireccion, clienteDB.Pais);
             if (clienteDB.CodPostal?.Trim() != clienteModificar.CodigoPostal?.Trim())
             {
-                clienteModificar.CodigoPostal = await CodigoPostalParaGuardar(clienteModificar.Empresa, clienteModificar.CodigoPostal, clienteDB.Pais).ConfigureAwait(false);
+                clienteModificar.CodigoPostal = await CodigoPostalParaGuardar(clienteModificar.Empresa, clienteModificar.CodigoPostal, paisDireccion).ConfigureAwait(false);
             }
             // Aquí hay que modificar la población y la provincia si el código postal ha cambiado
             if (clienteDB.CodPostal?.Trim() != clienteModificar.CodigoPostal)
@@ -1541,14 +1545,14 @@ namespace NestoAPI.Infraestructure
                 {
                     // NestoAPI#376 (extranjero) y NestoAPI#821 (español con la dirección de Google): se crea;
                     // español sin verificar → ArgumentException «No existe el código postal X. Elija...».
-                    cp = (await AsegurarCodigoPostal(db, clienteModificar.Empresa, clienteModificar.CodigoPostal, clienteModificar.Poblacion, clienteModificar.Provincia, clienteDB.Pais?.Trim(), clienteModificar.DireccionVerificada, clienteModificar.Direccion).ConfigureAwait(false)).CodigoPostal;
+                    cp = (await AsegurarCodigoPostal(db, clienteModificar.Empresa, clienteModificar.CodigoPostal, clienteModificar.Poblacion, clienteModificar.Provincia, paisDireccion, clienteModificar.DireccionVerificada, clienteModificar.Direccion).ConfigureAwait(false)).CodigoPostal;
                     // Incidencia 1540: si el CP de Google no existía y CartoCiudad dio otro que sí, la ficha lleva ese.
                     clienteModificar.CodigoPostal = cp.Número?.Trim() ?? clienteModificar.CodigoPostal;
                 }
                 // #409: en un CP extranjero la tabla puede no tener población/provincia (se crean
                 // en blanco a propósito); si el DTO las trae, mandan las del DTO. Antes el cliente
                 // heredaba el placeholder del CP recién creado y perdía las que había tecleado.
-                bool preferirLasDelDto = EsPaisExtranjero(clienteDB.Pais);
+                bool preferirLasDelDto = EsPaisExtranjero(paisDireccion);
                 clienteDB.Población = preferirLasDelDto && !string.IsNullOrWhiteSpace(clienteModificar.Poblacion)
                     ? Truncar(clienteModificar.Poblacion.ToUpper().Trim(), 30)
                     : Truncar(cp.Descripción, 30);
@@ -1803,7 +1807,10 @@ namespace NestoAPI.Infraestructure
             {
                 throw new ValidationException(motivoNifPais);
             }
-            clienteCrear.CodigoPostal = await CodigoPostalParaGuardar(Constantes.Empresas.EMPRESA_POR_DEFECTO, clienteCrear.CodigoPostal, paisCliente).ConfigureAwait(false);
+            // Incidencia 1762 (Carlos 23/12/26): también en el alta el código postal es del país de la DIRECCIÓN si viene (ficha
+            // española con la dirección en el extranjero); sin él, el fiscal, como siempre. El país de la ficha sigue siendo el fiscal.
+            string paisDireccionAlta = Clientes.ReglaPaisDireccion.Decidir(clienteCrear.PaisDireccion, paisCliente);
+            clienteCrear.CodigoPostal = await CodigoPostalParaGuardar(Constantes.Empresas.EMPRESA_POR_DEFECTO, clienteCrear.CodigoPostal, paisDireccionAlta).ConfigureAwait(false);
 
             Cliente cliente = new Cliente
             {
@@ -1856,9 +1863,9 @@ namespace NestoAPI.Infraestructure
                 // occurred" y el usuario veía un error en un alta que SÍ se había hecho (caso real:
                 // cliente 41864 de Enrique, 24/08/26).
                 (CodigoPostal codigoPostal, bool esNuevo) = await AsegurarCodigoPostal(
-                    db, cliente.Empresa, cliente.CodPostal, cliente.Población, cliente.Provincia, cliente.Pais, clienteCrear.DireccionVerificada, clienteCrear.Direccion).ConfigureAwait(false);
+                    db, cliente.Empresa, cliente.CodPostal, cliente.Población, cliente.Provincia, paisDireccionAlta, clienteCrear.DireccionVerificada, clienteCrear.Direccion).ConfigureAwait(false);
                 // Incidencia 1540: si el CP de Google no existía y CartoCiudad dio otro que sí, la ficha lleva ese.
-                if (!esNuevo && !string.IsNullOrWhiteSpace(codigoPostal?.Número) && !EsPaisExtranjero(cliente.Pais))
+                if (!esNuevo && !string.IsNullOrWhiteSpace(codigoPostal?.Número) && !EsPaisExtranjero(paisDireccionAlta))
                 {
                     cliente.CodPostal = codigoPostal.Número.Trim();
                 }
