@@ -1,0 +1,67 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-23",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Rapports: «Fichas sin contactar», en Excel",
+      "Descripcion": "Botón nuevo en la cinta de Rapports (y en el menú lateral, Ventas › Vendedores). Saca un Excel con las fichas de la cartera con las que cada vendedor no ha hablado en el último mes: las llamadas «no contactado» no cuentan como contacto, pero se ven (cuántas lleva y cuándo fue la última), junto al último contacto de verdad. Son exactamente las fichas que faltan en la cobertura de cartera del correo diario de rapports, con una hoja de resumen por vendedor. Cada uno ve su equipo; quien puede ver los rapports de todos, a todos.",
+      "Perfiles": ["Vendedores"],
+      "SugerenciaId": 1776
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Autorizaciones de pedidos: botón «Recordar»",
+      "Descripcion": "Quien ha pedido una autorización y sigue esperando puede volver a avisar a quienes tienen que resolverla, con el botón «Recordar» de la ventana de autorizaciones. Para no saturar, como mucho una vez cada hora y tres veces por solicitud.",
+      "Perfiles": ["Vendedores", "Tiendas"],
+      "SugerenciaId": 1763
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Clientes: dirección en un país distinto del fiscal",
+      "Descripcion": "Al dar de alta o modificar una ficha cuya dirección está en otro país (por ejemplo, un cliente con NIF español y dirección en Berlín), el código postal se comprueba con el país de la dirección y ya se puede guardar. El país fiscal de la ficha no cambia.",
+      "SugerenciaId": 1762
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Club Oro y Platino: la pantalla no se enseña hasta que entre en vigor",
+      "Descripcion": "Hasta el 1 de enero la pantalla del club solo la ven quienes aprueban las propuestas, Dirección e Informática. Desde ese día, todos.",
+      "SugerenciaId": 1765
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Impagados: la tarea de Planner dice cómo se avisó al cliente",
+      "Descripcion": "Al crear la tarea de un impagado, el texto incluye si antes de girar el recibo se le llamó, se le mandó un WhatsApp o solo recibió el correo estándar, con las notas que se apuntaron.",
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Compras: la fecha de recepción se actualiza a cualquier hora",
+      "Descripcion": "Los correos de seguimiento de las agencias y los proveedores se leen ahora cada media hora también de noche y en fin de semana, así que la fecha de recepción de los pedidos de compra está al día a primera hora. Los avisos de la campana siguen llegando solo en horario de trabajo.",
+      "Perfiles": ["Compras", "Almacén"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Facturas con suplidos: bloque propio en el PDF",
+      "Descripcion": "Los suplidos (importes pagados por cuenta del cliente, como el IGIC de una importación) salen en el PDF de la factura en un bloque «Suplidos» debajo de las bases, fuera del IVA, y sumados al total.",
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ctrl+K: una palabra que es una pantalla la abre directamente",
+      "Descripcion": "Si en el buscador de Ctrl+K escribe, por ejemplo, «ban» y pulsa Intro, se abre la pantalla de Bancos en vez de tomarlo como una pregunta para el asesor."
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Bancos: al cambiar de banco se cargan sus movimientos",
+      "Descripcion": "Al elegir otro banco en el desplegable no se actualizaban los movimientos y había que cerrar la ventana y volver a entrar.",
+      "Perfiles": ["Administración"]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Proyectos: error al seleccionar un gasto",
+      "Descripcion": "Al cambiar de línea en los gastos de un proyecto saltaba un error en pantalla cada vez.",
+      "Perfiles": ["Administración"]
+    }
+  ]
+}
