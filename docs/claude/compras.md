@@ -725,7 +725,7 @@ SOLO apunta en una tabla de sombra: no adjunta, no sube nada al blob, no toca `d
     AUNQUE el job esté apagado (es una petición explícita y solo apunta en la sombra).
 - Medición nocturna «x2» (la sombra de 60 días) y «x3» (los datos para reconocer un adjunto, con valores que no existen).
 
-**Qué NO hace (corte 3)**: adjuntar de verdad. Tras mirar una o dos semanas de sombra con Compras (GET con `certeza=Segura,Probable` y
+**Qué NO hace**: adjuntar de verdad (desde el 23/12/26 lo hace el corte 3, en su sección). Tras mirar una o dos semanas de sombra con Compras (GET con `certeza=Segura,Probable` y
 las `Dudosa` para ver qué falla), el corte 3 subirá el PDF al blob y lo apuntará en `dbo.PedidosCompraAdjuntos` (ámbito «Compras», tipo
 Factura, Proveedor + NumeroDocumentoProv, pedido o FacturaCmp) por `PreparadorContenidoDocumento`, solo las Seguras y con el interruptor
 `Compras.FacturasCorreoAdjuntar`. Tampoco lee XML (Facturae) ni PDF escaneados (sin OCR).
@@ -821,6 +821,55 @@ simuladas desde el resultado de la prueba de Carlos): de 3 Seguras, 14 Probables
 NoEsFactura (avisos de pago y pedidos). Ninguna de las 7 de antes empeora. Las Seguras del mes sin texto guardado (Weelko, Maystar…)
 no se han podido repasar.
 
+
+## Documentos de proveedor, corte 3: adjuntar las facturas del buzón de Compras (Carlos 23/12/26, «Corte 3. Adelante»)
+
+**Qué hace.** Las facturas que la sombra (corte 2) reconoce como **«Segura»** se guardan solas como documentos de proveedor: el PDF al blob
+y su fila en `dbo.PedidosCompraAdjuntos`. Las `Probable` y `Dudosa`, NUNCA solas: las confirma Compras a mano. No registra ni contabiliza
+facturas, no toca el pedido y no contesta a nadie.
+
+- **Interruptor** `Compras.FacturasCorreoAdjuntar` (ParametrosUsuario empresa 1 «(defecto)»;
+  `Scripts/OneShot_20261223_FacturasCorreoAdjuntar_Interruptor.sql`, SIN LANZAR, deja «Ensayo»). Gobierna SOLO el job:
+  - sin fila, vacío o cualquier otro valor (también «1»): **Apagado**;
+  - **Ensayo**: a ELMAH qué adjuntaría, sin escribir ni bajar nada (solo si la lectura trae alguna Segura nueva, para no repetirse);
+  - **Encendido**: las adjunta. ELMAH «[Facturas de compras del correo] N factura(s) guardada(s)…» si guarda alguna o falla alguna.
+- **Dónde corre**: dentro del job `compras-facturas-correo-sombra`, tras clasificar y solo si la lectura ha ido bien
+  (`FacturasCorreoSombraJobsService.LeerYAdjuntar`). Mira las Segura de los últimos 4 días que falten: lo que falló se reintenta solo en la
+  siguiente pasada, y al encender NO se adjunta lo más antiguo (eso, a mano). `POST …/Sombra/Leer` sigue sin adjuntar nada.
+- **El PDF se vuelve a bajar del correo** (la sombra no lo guarda): por la hora de recepción y el Message-ID, y se elige por la HUELLA, no
+  por el nombre. Si el correo ya no está en la bandeja de entrada (Compras lo ha movido), CORREO_NO_ENCONTRADO; si ningún PDF tiene esa
+  huella, PDF_DISTINTO. En los dos casos hay que subirlo desde los adjuntos del pedido.
+- **La fila**: Empresa + Proveedor + NumeroDocumentoProv, Pedido y FacturaCmp si la regla los dio, Tipo Factura o Rectificativa, ámbito
+  «Compras», Origen **«CorreoCompras»**, CorreoMensajeId y Usuario «Sistema (correo de Compras)» (o quien la adjunta a mano).
+- **La regla** (`ReglaAdjuntarFacturaCorreo`, pura), por este orden:
+  1. El mismo PDF (huella, o correo + nombre) ya está → YA_ADJUNTADA. Si alguien lo QUITÓ → YA_QUITADA: no vuelve, ni solo ni por aquí.
+  2. NO_ES_FACTURA; sola y no Segura → NO_SEGURA; sin proveedor o número → FALTAN_DATOS; sin huella o sin ser PDF → SIN_PDF.
+  3. De Meta (proveedor 1252 o FBADS-…) sin registrar → FACTURA_META: `POST api/FacturasProveedor/Meta` busca en estos documentos y, si ya
+     estuviera su PDF, la daría por registrada sin estarlo.
+  4. Ya hay OTRO documento de la misma factura (mismo proveedor y número, no quitado ni albarán) → sola no
+     (OTRO_DOCUMENTO_DE_LA_FACTURA); a mano, sí, con aviso.
+- **Sin repetir**: además, al grabar, `RepositorioAdjuntarFacturasCorreoSql.CrearSiNoEsta` va por `UnidadDeTrabajo.TodoONada` con
+  `sp_getapplock` por la huella y vuelve a mirar si está. El job y una persona a la vez dan un solo documento.
+- **Nada a medias**: primero el blob y después la fila. Si la fila falla, no queda fila; el blob se queda suelto y no estorba (ruta por
+  contenido: al repetir va al mismo sitio). Una que falla no para a las demás ni al job.
+- **Rastro, sin columna nueva**: la tabla de la sombra NO cambia (sigue con solo SELECT e INSERT). Si una fila se adjuntó y con qué Id se
+  saca de `PedidosCompraAdjuntos` (huella o correo + nombre), que es la única verdad: también cuenta lo que alguien subió a mano.
+- **Núcleo común** `NucleoGuardarDocumento.Guardar`: lo usan la subida a mano (`ServicioDocumentosProveedor.Subir`) y el correo. Meta sigue
+  con `PreparadorContenidoDocumento` directamente (su fila va dentro de la transacción de la factura).
+
+**Endpoints** (`FacturasProveedorController`; quien ve los documentos del ámbito «Compras»: Compras, Administración, Dirección, Informática y
+lo que diga `Compras.Documentos.Ambito.Compras`; los demás, 403):
+- `GET api/FacturasProveedor/Correo/Adjuntar?dias=7&todas=false` → `{ Estado, Mensaje, Modo, Dias, Adjuntadas, SeAdjuntarian, SoloAMano,
+  Filas[] }`; cada fila con `Adjuntada`, `DocumentoId` (y su origen, usuario y fecha), `SeAdjuntariaSola`, `PuedeAdjuntarseAMano`, `Codigo` y
+  `Mensaje`. 1-60 días; `todas=true` añade lo que no es factura. Estado «SinTabla» o «SinDocumentos» sin las tablas.
+- `POST api/FacturasProveedor/Correo/Sombra/{id}/Adjuntar?ensayo=true` → UNA fila, a mano; ensayo por defecto. **No depende del
+  interruptor** (es lo mismo que subir el PDF a mano). Siempre el mismo cuerpo `{ Ensayo, Adjuntada, Codigo, Mensaje, Avisos, Factura,
+  Documento }`: 200 en ensayo (aunque no se pueda: lo dice `Codigo`), 201 guardada, 409 si ya está o no se puede, 404, 403 y 503.
+
+**Lo que hay que saber**: la sección «Adjuntos» de Nesto lista por PEDIDO, y una factura ya registrada suele venir solo con FacturaCmp, sin
+pedido: esas se guardan pero hoy solo salen en `GET api/Proveedores/{empresa}/{proveedor}/Documentos`. Sin medición nocturna todavía.
+
+Tests: `FacturasCorreoAdjuntarTests`.
 
 ## Crear solo el albarán de un pedido de compra que ya existe (Carlos 11/12/26; pedido 221022 de Santiago)
 
@@ -1034,3 +1083,35 @@ guarda por el POST de siempre (`api/PedidosCompra`, `CrearPedido`) cuando tiene 
 - NO cambia: la fecha puesta A MANO (`PUT …/FechaRecepcion`) sigue aceptando un día no laborable con su aviso `SiguienteLaborable`
   (la persona sabe lo que pone), y `ReglaFechaRecepcionPorCorreo.Calcular(fila…)` de una sola fila.
 - Tests: `LlegadaPrevistaEnDiaCerrado_PasaAlSiguienteLaborableDeAlgete`.
+
+## Plazo de pago a proveedores: el indicador (#923, 23/12/26)
+Épica NestoAPI#919 (Ley 3/2004 y art. 13.3 bis de la Ley General de Subvenciones: 60 días en el 90 % de las facturas). Aquí solo está el
+indicador, de SOLO LECTURA: la ventana de remesas, la regla que fuerza el plazo y el KPI con su correo NO están empezados. El repo es
+público: ni cifras reales ni nombres de proveedores en código, tests ni documentación.
+- **`GET api/Proveedores/PlazoPago?empresa=&desde=&hasta=&detalle=&criterio=`** (`ProveedoresPlazoPagoController`): Dirección, Administración
+  e Informática (403 de usted a los demás). Sin fechas, lo que va del año; sin empresa, la 1; como mucho 36 meses (400 de usted).
+- **Factura** = `ExtractoProveedor` TipoApunte 1 con importe positivo. **Efectos** = TipoApunte 2 del mismo proveedor y NºDocumento.
+  **Pago** = el TipoApunte 3 con el que `LiquidacionesProveedores` liquida cada efecto (tabla fuera del EDMX). Es el script de control de Carlos.
+- **El periodo es el del PAGO** (decisión de Carlos del 10/12/26), no el de la factura como en el script: los dos números no coinciden.
+- **Pagada** solo si lo está ENTERA, y cuenta el ÚLTIMO pago: mientras un efecto siga pendiente la factura es «Pendiente» (el script la daba
+  ya por pagada). Un resto de hasta 5 céntimos es redondeo. Pagada después del periodo = pendiente a la fecha de corte.
+- **Pendientes**: no entran en el porcentaje; se cuentan aparte las que ya han superado los 60 días a la fecha de corte (`hasta`, u hoy si
+  el periodo no ha terminado), sean de cuando sean.
+- **Días** naturales, sin horas: el 60 está en plazo y el 61 fuera. Tramos de las tardías: 61-65, 66-75, 76-90, 91-120 y >120.
+- **Cuatro criterios**, cada uno igual para todas las facturas: `FacturaTodos`, `FacturaSinExtranjeros`, `AlbaranTodos` y
+  `AlbaranSinExtranjeros`. Mejor = mayor porcentaje por NÚMERO sin redondear; a igualdad, el primero de esa lista (el que menos excluye).
+  - Fecha de factura = `FechaProveedor`; si no la hay, la contable. Fecha de albarán = la del ÚLTIMO albarán de `LinPedidoCmp` con ese
+    `NºFactura`; una factura sin albarán (gastos, servicios) se cuenta desde la factura y sale en `SinAlbaran`.
+  - Extranjero = IVA «IN» o «EX» en la ficha del proveedor.
+- **Exclusiones**, siempre con su motivo, su número y su importe: abono, proveedor no comercial (grupos IRE, IRI, IRP e IRC), sin efectos en el
+  extracto, liquidada sin un pago (abono, regularización o traspaso) y, en los criterios sin extranjeros, proveedor extranjero.
+- `CumpleObjetivo` y `FaltanParaObjetivo` se calculan sin redondear (un 89,996 % se lee «90,00» y no cumple).
+- Con `detalle=true`: `Facturas` (la lista entera con el criterio elegido, también las excluidas) y `Proveedores` (tardías, media de días y
+  `EurosPorDiaDeMas` = Σ importe × días por encima de 60; entre 365 es la tesorería media anual que costaría).
+- **Avisos**: documentos repetidos del mismo proveedor (sus pagos no se pueden separar) y desde qué fecha se han leído las facturas (36 meses
+  antes del periodo).
+- Código en `Infraestructure/PedidosCompra/PlazoLegalPago`: `ReglaPlazoPagoProveedores` (pura), `LectorPlazoPagoProveedoresSql` (una consulta,
+  NOLOCK) y `ServicioPlazoPagoProveedores`. Tests en `PlazoPagoProveedoresTests`, con la consulta contra LocalDB.
+- **SIN MEDIR** contra la base real, y sin añadir aún al catálogo de la medición nocturna.
+- **Abierto**: si con confirming cuenta el día en que se contabiliza la remesa o el del cobro del proveedor, si cuenta el último albarán o el
+  primero y si se pueden excluir los extranjeros. Falta la simulación «si las de menos de X € fueran a 60 días» que pide la issue.

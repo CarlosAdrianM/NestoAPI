@@ -281,6 +281,7 @@
     <Compile Include="Infrastructure\Calidad\KpisCodigosBarrasTests.cs" />
     <Compile Include="Infrastructure\Calidad\KpisTableroTests.cs" />
     <Compile Include="Infrastructure\Calidad\KpisEnviosRepuestosTests.cs" />
+    <Compile Include="Infrastructure\Calidad\KpiErroresRepartoTests.cs" />
     <Compile Include="Infrastructure\Calidad\LectorCalidadAlmacenSqlTests.cs" />
     <Compile Include="Infrastructure\Calidad\RegistroCalidadTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaCalidadAlmacenTests.cs" />
@@ -313,6 +314,7 @@
     <Compile Include="Infrastructure\PedidosCompra\FacturasCorreoSombraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturasCorreoSombraFacturasRealesTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturasCorreoSombraSegundaPasadaTests.cs" />
+    <Compile Include="Infrastructure\PedidosCompra\FacturasCorreoAdjuntarTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\DocumentosProveedorTests.cs" />
     <Compile Include="Infrastructure\Calidad\ServicioEncuestasTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaMedianaRestoTests.cs" />
@@ -1234,6 +1236,7 @@
     <Compile Include="Infrastructure\PedidosCompra\FacturaPedidoCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\GuardarPedidoCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturasAnterioresProveedorTests.cs" />
+    <Compile Include="Infrastructure\PedidosCompra\PlazoPagoProveedoresTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\PedidoCompraNuevoTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\HistoricoCorreosComprasTests.cs" />
     <Compile Include="Infrastructure\PedidosVenta\FotosFechaEntregaTests.cs" />
