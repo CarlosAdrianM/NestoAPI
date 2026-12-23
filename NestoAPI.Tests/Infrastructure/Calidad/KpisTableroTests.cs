@@ -65,6 +65,15 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
             Llamadas.Add($"agencias {desde:dd/MM}-{hasta:dd/MM}");
             return EnviosDeAgencias;
         }
+
+        /// <summary>Errores del reparto (23/12/26): lo que devolvería el lector.</summary>
+        public LecturaErroresReparto Errores { get; set; } = new LecturaErroresReparto();
+
+        public LecturaErroresReparto ErroresReparto(DateTime desde, DateTime hasta)
+        {
+            Llamadas.Add($"errores {desde:dd/MM}-{hasta:dd/MM}");
+            return Errores;
+        }
     }
 
     /// <summary>NestoAPI#914, tablero: cada KPI con sus fuentes simuladas y LA REGLA de quién pierde en las reposiciones.</summary>

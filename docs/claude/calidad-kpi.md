@@ -653,6 +653,10 @@ Carlos quiere comparar en el gráfico de evolución de Nesto la línea de cada p
 - Permisos sin cambios (el controlador ya decide de quién se puede ver la evolución). `Mios` y el tablero de Dirección no la llevan.
 
 #### Cobertura de cartera (Carlos 16/12/26)
+- **Desde el 23/12/26 la cartera son las fichas en estado 0, 9 y 6** (Carlos: «hay que tener en cuenta las fichas de estado 0, 9 y 6»;
+  6 = Distribuidor): `ReglaCoberturaCartera.ESTADO_CLIENTE_DISTRIBUIDOR` y `@estadoDistribuidor` en `SQL_CARTERA`, UN sitio para el KPI,
+  el correo de rapports y «Fichas sin contactar». Donde abajo dice «estado 0 o 9», léase «0, 9 o 6». Las semanas ya guardadas del KPI no
+  se rehacen (solo las 2 últimas). Los vendedores de baja siguen sin salir aunque tengan fichas vivas (AGR, 887): se deja como está.
 Para los jefes de ventas: ver si una zona está sobredimensionada (cuántos clientes distintos de su cartera ha contactado cada vendedor en el
 último mes). Sale en dos sitios con LA MISMA regla y EL MISMO lector: el correo diario de rapports (`api/SeguimientosClientes/Resumen`) y el KPI
 `CoberturaCartera` del tablero. Código: `Infraestructure/Rapports/CoberturaCartera.cs` (`ReglaCoberturaCartera` pura, `LectorCoberturaCarteraSql`
@@ -842,3 +846,34 @@ Código: `Infraestructure/Calidad/Tablero/KpisEnviosRepuestos.cs` (`ReglaEnviosR
   Repuestos, PorcentajeRepuestos, Coste (null salvo VeCoste), Recuperados}], la misma fuente que los KPI. Clientes de la tienda 403; sin
   Scripts/EnviosAgenciaPerdidos.sql, 503.
 - Tests: `KpisEnviosRepuestosTests`.
+
+## Errores del reparto y a quién se imputan (#914, 23/12/26)
+Lo que quedó pendiente el 04/12/26 del «KPI del reparto por repartidor». Código: `Infraestructure/Calidad/Tablero/KpiErroresReparto.cs`
+(`ReglaErroresReparto`, pura, y el KPI) y `LectorErroresRepartoSql.cs`; la fuente es `IFuentesKpi.ErroresReparto`. Sin tablas ni scripts nuevos.
+- **KPI `ErroresReparto`** («Errores del reparto»): repartidor (normalizado con `ReglaRepartidorReparto`) y empresa («1»); unidades, menos es
+  mejor; **sin umbrales** (los aprueba Carlos); madura 14 días (`DIAS_REGULARIZACION`) y se rehacen las 8 últimas semanas cerradas. Valor =
+  suma de los errores imputados. Quien ha repartido en la semana (ha cargado, recogido o entregado algún bulto) sale con 0 si no tiene
+  ninguno; sin nada de reparto en la semana, ninguna fila. No cuenta El Edén.
+- **Qué es un error y de quién** (decisiones de Carlos, 04/12/26):
+
+| Hecho | A quién | De dónde sale |
+|---|---|---|
+| `BultoSinDescargar`: un bulto se carga cuando constaba en la furgoneta de otro | **Al otro**, el que no lo descargó. Nunca al que carga («Al que está cargando no se le puede imputar error alguno, es el otro el que no descargó») | `RepartoBultosMovimientos`: un «Cargado» cuyo movimiento anterior del mismo código es «Cargado» o «Recogido» de otra persona. Por la fecha en que lo carga el segundo |
+| `CobroRepetidoRegularizado`: se cobra dos veces la misma deuda y luego se deshace el asiento o se regulariza en su caja | Al repartidor que confirmó el segundo cobro | Señal `CobroRepetidoConfirmado` con Motivo `COBRO_REPETIDO`, su caja en `Modificaciones` («CobroReparto») y los apuntes de esa caja en `Contabilidad` (empresas 1 y 3). Deshecho = el asiento ya no tiene apuntes en la caja; regularizado = otro asiento posterior, hasta 14 días, saca de la misma caja EXACTAMENTE lo cobrado y no es el cierre (`TRASP_CAJA`) |
+
+- **Informativo: no se imputa a nadie ni suma** (sale en el repartidor que hizo la entrega o el cobro, con `Imputado` null): cobro de más
+  (`CobroDeMas`, decidido: no es un error); cobro repetido sin regularizar o que no se puede comprobar (`CobroRepetido`); y, SIN DECIDIR,
+  `CobroTodoACuenta` (aunque se regularice), `BultoDeMenos` (con su situación: lo llevaba otro, volvió al almacén, no se cargó, no se leyó),
+  `JornadaConBultos` (`RepartoJornadas` con bultos encima al terminar), `RecogidaSinMarcar` y `EntregaDesdeOficina`.
+- **La sección**: `GET api/Calidad/Reparto/Errores?desde=&hasta=` (incluidos; 28 días por defecto, 92 como mucho): `{Desde, Hasta, Errores,
+  Repartidores: [{Repartidor, Errores, Informativos, Hechos: [{Fecha, Tipo, EsError, Imputado, Repartidor, Documento, Pedido, Cliente, Importe,
+  MismoDia, Texto}]}], SinRepartidor}`. Dirección e Informática, los de todos; los demás, solo lo suyo (vacío si no reparten); clientes de la
+  tienda 403; sin las tablas, 503. El KPI sale solo en `api/Calidad/Tablero` y en el correo semanal, como los demás.
+- **Límites**: que deshacer un asiento quita sus apuntes de `Contabilidad` se supone (es de Nesto viejo, `prdDeshacerAsiento`; sin comprobar en
+  la BD). Un cobro repartido entre las empresas 1 y 3 y regularizado en dos asientos no se reconoce, y un gasto del mismo importe exacto en
+  esos 14 días contaría como regularización. El job de las 22:00 no guarda a quién avisó: no se puede contar.
+- **Sin decidir (Carlos)**: si el bulto que cambia de furgoneta el MISMO día cuenta como error (hoy sí, y el Detalle dice cuántos son: `MismoDia`)
+  o es un cambio de reparto; a quién se imputa cada caso de bulto de menos; si el «todo a cuenta» regularizado es un error; los 14 días; y qué
+  más medir del reparto (km, paradas, reembolsos) y con qué sentido.
+- Consultas SIN MEDIR: están en la medición nocturna (`MedicionConsultas`, «y2»). Las cajas solo se leen si hay algún cobro repetido en el periodo.
+- Tests: `KpiErroresRepartoTests`.

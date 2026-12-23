@@ -312,6 +312,54 @@ namespace NestoAPI.Controllers
             });
         }
 
+        // GET api/Calidad/Reparto/Errores?desde=2026-12-01&hasta=2026-12-23
+        /// <summary>
+        /// La sección de errores del reparto (23/12/26): por repartidor, sus errores (a quién se imputa cada uno, <see cref="ReglaErroresReparto"/>)
+        /// y lo informativo, entre <paramref name="desde"/> y <paramref name="hasta"/> (incluidos; sin fechas, los últimos 28 días). Dirección e
+        /// Informática ven los de todos; los demás, solo los suyos. Los mismos datos que el KPI ErroresReparto. Sin sus tablas, 503.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Calidad/Reparto/Errores")]
+        [ResponseType(typeof(ErroresRepartoDTO))]
+        public IHttpActionResult GetErroresReparto(DateTime? desde = null, DateTime? hasta = null)
+        {
+            if (Infraestructure.Seguridad.ValidadorAccesoCliente.EsClienteTienda(User))
+            {
+                return Content(HttpStatusCode.Forbidden, "Esta información es solo para el personal de Nueva Visión.");
+            }
+            string solo = null;
+            if (!PuedeVerTodo(User))
+            {
+                solo = Infraestructure.Calidad.PedidoPerfecto.ReglaRepartidorReparto.Normalizar(User?.Identity?.Name);
+                if (solo == null)
+                {
+                    return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_OTRO);
+                }
+            }
+            DateTime fin = (hasta ?? ahoraMadrid()).Date;
+            DateTime inicio = (desde ?? fin.AddDays(1 - DIAS_ERRORES_REPARTO_POR_DEFECTO)).Date;
+            if (inicio > fin)
+            {
+                return BadRequest("«desde» no puede ser posterior a «hasta».");
+            }
+            if ((fin - inicio).TotalDays >= DIAS_ERRORES_REPARTO_MAXIMOS)
+            {
+                return BadRequest($"Pida como mucho {DIAS_ERRORES_REPARTO_MAXIMOS} días de una vez.");
+            }
+            return Leer(() =>
+            {
+                LecturaErroresReparto lectura = fuentes().ErroresReparto(inicio, fin.AddDays(1));
+                return lectura == null || !lectura.Disponible
+                    ? Content(HttpStatusCode.ServiceUnavailable, MENSAJE_SIN_ERRORES_REPARTO)
+                    : (IHttpActionResult)Ok(ReglaErroresReparto.Seccion(lectura, inicio, fin, solo));
+            });
+        }
+
+        public const int DIAS_ERRORES_REPARTO_POR_DEFECTO = 28;
+        public const int DIAS_ERRORES_REPARTO_MAXIMOS = 92;
+        public const string MENSAJE_SIN_ERRORES_REPARTO = "Todavía no se pueden ver los errores del reparto: faltan las tablas de la furgoneta y de las " +
+            "señales de calidad (Scripts/Issue772_FurgonetaBultos.sql y Scripts/Issue914_CalidadEventos.sql). Avise a Informática.";
+
         public const int DIAS_AGENCIAS_POR_DEFECTO = 90;
         public const int DIAS_AGENCIAS_MAXIMOS = 731;
 

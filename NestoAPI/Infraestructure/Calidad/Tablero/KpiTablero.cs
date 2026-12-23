@@ -182,6 +182,7 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             new KpiDiferenciasInventario(),
             new KpiEntregasIncompletas(),
             new KpiBultosDeMenosReparto(),
+            new KpiErroresReparto(),
             new KpiPedidoPerfecto(),
             new KpiReenviadoSinCoste(),
             new KpiCodigosBarrasFabricante(),

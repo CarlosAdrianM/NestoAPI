@@ -1056,6 +1056,24 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            // y2. Errores del reparto (NestoAPI#914, 23/12/26): las consultas del KPI ErroresReparto y de su sección, las últimas 4 semanas. Solo lectura.
+            lista.Add(new ConsultaAMedir
+            {
+                Nombre = "y2. Errores del reparto por repartidor (4 semanas)",
+                Camino = "FuentesKpiSql.ErroresReparto (LectorErroresRepartoSql: KPI ErroresReparto y GET api/Calidad/Reparto/Errores)",
+                Ejecutar = () =>
+                {
+                    Calidad.Tablero.LecturaErroresReparto lectura = Calidad.Tablero.FuentesKpiSql.DesdeConfiguracion().ErroresReparto(hoy.AddDays(-28), hoy);
+                    List<Calidad.Tablero.ErrorRepartoDTO> hechos = Calidad.Tablero.ReglaErroresReparto.Hechos(lectura);
+                    return Task.FromResult(new MedidaConsulta
+                    {
+                        Filas = hechos.Count,
+                        Detalle = $"{lectura.Repartidores.Count} repartidores, {hechos.Count(h => h.EsError)} errores " +
+                            $"({hechos.Count(h => h.MismoDia)} bultos del mismo día), {lectura.Cobros.Count} cobros comprobados con {lectura.ApuntesCaja.Count} apuntes de caja."
+                    });
+                }
+            });
+
             // z. Incidencia 1629 (Carlos 10/12/26): las escrituras a medias apuntadas en ELMAH (Application + TimeUtc + Type). Solo lectura.
             lista.Add(new ConsultaAMedir
             {

@@ -77,6 +77,12 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
         /// cuántos de ellos están dados por perdidos, con su coste. Una consulta.
         /// </summary>
         LecturaEnviosAgenciasKpi EnviosAgencias(DateTime desde, DateTime hasta);
+
+        /// <summary>
+        /// Los hechos del reparto en [desde, hasta) de los que <see cref="ReglaErroresReparto"/> saca los errores y a quién se imputan
+        /// (23/12/26). <see cref="LectorErroresRepartoSql"/>.
+        /// </summary>
+        LecturaErroresReparto ErroresReparto(DateTime desde, DateTime hasta);
     }
 
     /// <summary>
@@ -305,6 +311,9 @@ END";
                     }
                 }
             });
+
+        public LecturaErroresReparto ErroresReparto(DateTime desde, DateTime hasta) =>
+            Recordar($"errores-reparto|{desde:yyyyMMdd}|{hasta:yyyyMMdd}", () => new LectorErroresRepartoSql(cadenaConexion, TIMEOUT_SEGUNDOS).Leer(desde, hasta));
 
         internal static LecturaEnviosAgenciasKpi LeerEnviosAgencias(IDataReader r)
         {
