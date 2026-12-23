@@ -116,6 +116,13 @@ namespace NestoAPI.Models.Remesas
         public string Direccion { get; set; }
         public string Ruta { get; set; }
         public string NombreEmpresa { get; set; }
+        /// <summary>Carlos 23/12/26 (ADITIVO): Nº de orden del apunte, para casarlo con sus gestiones.</summary>
+        public int Id { get; set; }
+        /// <summary>
+        /// Carlos 23/12/26 (ADITIVO): cómo se avisó al cliente antes de girar el recibo (el mismo <see cref="AvisoImpagadoDTO"/> de la
+        /// pestaña Impagados, Nesto#666), para escribirlo en la tarea de Planner. Null si no se han podido leer las gestiones.
+        /// </summary>
+        public AvisoImpagadoDTO Aviso { get; set; }
     }
 
     public class EfectoCandidatoDTO

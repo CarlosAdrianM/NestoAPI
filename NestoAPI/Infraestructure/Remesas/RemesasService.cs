@@ -120,18 +120,44 @@ namespace NestoAPI.Infraestructure.Remesas
             {
                 return;
             }
-            Dictionary<int, List<ModeloImpagados.GestionImpagoDTO>> gestiones;
+            ModeloImpagados.ReglaAvisoImpagado.Aplicar(movimientos, LeerGestiones(empresa, asiento, lector));
+        }
+
+        /// <summary>
+        /// Carlos 23/12/26: lo mismo para las tareas de Planner del asiento (la persona a la que se asigna la tarea ve en ella si se
+        /// llamó, se mandó un WhatsApp o solo el correo estándar, y las notas). Misma lectura y misma regla que la pestaña Impagados.
+        /// </summary>
+        internal static void AnadirAvisos(string empresa, int asiento, List<TareaImpagadoDTO> tareas,
+            Func<ModeloImpagados.ILectorAvisosImpagado> lector)
+        {
+            if (tareas == null || tareas.Count == 0)
+            {
+                return;
+            }
+            Dictionary<int, List<ModeloImpagados.GestionImpagoDTO>> gestiones = LeerGestiones(empresa, asiento, lector);
+            foreach (TareaImpagadoDTO tarea in tareas.Where(t => t != null))
+            {
+                tarea.Aviso = gestiones == null || ModeloImpagados.ReglaAvisoImpagado.EsApunteDeGastos(tarea.Concepto)
+                    ? null
+                    : ModeloImpagados.ReglaAvisoImpagado.Decidir(
+                        gestiones.TryGetValue(tarea.Id, out List<ModeloImpagados.GestionImpagoDTO> suyas) ? suyas : null);
+            }
+        }
+
+        /// <summary>Las gestiones de cada impagado del asiento; null si la lectura falla (a ELMAH, nunca un 500 por esto).</summary>
+        private static Dictionary<int, List<ModeloImpagados.GestionImpagoDTO>> LeerGestiones(string empresa, int asiento,
+            Func<ModeloImpagados.ILectorAvisosImpagado> lector)
+        {
             try
             {
-                gestiones = lector().Leer(empresa, asiento);
+                return lector().Leer(empresa, asiento);
             }
             catch (System.Exception ex)
             {
                 ElmahHelper.Log(new System.Exception(
                     $"[Aviso de impagados] No se han podido leer las gestiones del asiento {asiento} (empresa {empresa}): {ex.Message}", ex));
-                gestiones = null;
+                return null;
             }
-            ModeloImpagados.ReglaAvisoImpagado.Aplicar(movimientos, gestiones);
         }
 
         // NestoAPI#332: el selector núcleo+estrategias vive en SelectorEfectosCobrables
@@ -320,7 +346,7 @@ namespace NestoAPI.Infraestructure.Remesas
                     .Join(db.Clientes,
                         e => new { e.Empresa, Cliente = e.Número, e.Contacto },
                         c => new { c.Empresa, Cliente = c.Nº_Cliente, c.Contacto },
-                        (e, c) => new { e.Número, e.Contacto, e.Fecha, e.Importe, e.Concepto, c.Vendedor, c.Nombre, c.Dirección, c.Ruta })
+                        (e, c) => new { e.Nº_Orden, e.Número, e.Contacto, e.Fecha, e.Importe, e.Concepto, c.Vendedor, c.Nombre, c.Dirección, c.Ruta })
                     .ToListAsync()
                     .ConfigureAwait(false);
 
@@ -330,8 +356,9 @@ namespace NestoAPI.Infraestructure.Remesas
                     .FirstOrDefaultAsync()
                     .ConfigureAwait(false);
 
-                return filas.Select(f => new TareaImpagadoDTO
+                List<TareaImpagadoDTO> tareas = filas.Select(f => new TareaImpagadoDTO
                 {
+                    Id = f.Nº_Orden,
                     Cliente = f.Número?.Trim(),
                     Contacto = f.Contacto?.Trim(),
                     Fecha = f.Fecha,
@@ -343,6 +370,9 @@ namespace NestoAPI.Infraestructure.Remesas
                     Ruta = f.Ruta?.Trim(),
                     NombreEmpresa = nombreEmpresa?.Trim()
                 }).ToList();
+                // Carlos 23/12/26: cómo se avisó de cada recibo, para el texto de la tarea (una lectura para todo el asiento).
+                AnadirAvisos(empresa, asiento, tareas, lectorAvisos);
+                return tareas;
             }
         }
 

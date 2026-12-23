@@ -241,6 +241,43 @@ namespace NestoAPI.Tests.Infrastructure.Remesas
         }
 
         [TestMethod]
+        public void AnadirAvisos_Tareas_CadaTareaLlevaElAvisoDeSuRecibo_ConUnaSolaLectura()
+        {
+            // Carlos 23/12/26: el aviso también en los datos de las tareas de Planner
+            ILectorAvisosImpagado lector = A.Fake<ILectorAvisosImpagado>();
+            _ = A.CallTo(() => lector.Leer("1", 1195101)).Returns(new Dictionary<int, List<GestionImpagoDTO>>
+            {
+                [7] = new List<GestionImpagoDTO> { Gestion(1, "WhatsApp", DIA), Gestion(2, "Llamada", DIA.AddHours(1), "Paga el viernes") }
+            });
+            var tareas = new List<TareaImpagadoDTO>
+            {
+                new TareaImpagadoDTO { Id = 7, Cliente = "15191" },
+                new TareaImpagadoDTO { Id = 8, Cliente = "26985" }
+            };
+
+            RemesasService.AnadirAvisos("1", 1195101, tareas, () => lector);
+
+            _ = A.CallTo(() => lector.Leer(A<string>.Ignored, A<int>.Ignored)).MustHaveHappenedOnceExactly();
+            Assert.AreEqual("Llamada", tareas[0].Aviso.Tipo);
+            Assert.AreEqual("Paga el viernes", tareas[0].Aviso.Nota);
+            Assert.AreEqual(2, tareas[0].Aviso.Gestiones.Count);
+            Assert.AreEqual("CorreoEstandar", tareas[1].Aviso.Tipo);
+        }
+
+        [TestMethod]
+        public void AnadirAvisos_Tareas_SiLaLecturaFalla_LasTareasSalenIgualSinAviso()
+        {
+            ILectorAvisosImpagado lector = A.Fake<ILectorAvisosImpagado>();
+            _ = A.CallTo(() => lector.Leer(A<string>.Ignored, A<int>.Ignored)).Throws(new TimeoutException("tarda"));
+            var tareas = new List<TareaImpagadoDTO> { new TareaImpagadoDTO { Id = 7, Cliente = "15191" } };
+
+            RemesasService.AnadirAvisos("1", 1, tareas, () => lector);
+
+            Assert.AreEqual("15191", tareas[0].Cliente);
+            Assert.IsNull(tareas[0].Aviso);
+        }
+
+        [TestMethod]
         public void SqlGestionesAsiento_UnaConsultaConNolockGuardaDeTablaYCasaPorClienteDocumentoYEfecto()
         {
             string sql = LectorAvisosImpagado.SQL_GESTIONES_ASIENTO;
