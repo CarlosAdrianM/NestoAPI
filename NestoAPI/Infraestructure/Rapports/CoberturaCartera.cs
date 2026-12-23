@@ -64,6 +64,8 @@ namespace NestoAPI.Infraestructure.Rapports
     {
         public const short ESTADO_CLIENTE_CALLE = 0;
         public const short ESTADO_CLIENTE_TELEFONO = 9;
+        /// <summary>Carlos 23/12/26: los distribuidores (estado 6) también son cartera: «hay que tener en cuenta las fichas de estado 0, 9 y 6».</summary>
+        public const short ESTADO_CLIENTE_DISTRIBUIDOR = 6;
         /// <summary>Solo cuentan los rapports en los que se habló con la clienta (el 1, «no contactado», no).</summary>
         public const short ESTADO_RAPPORT_VIGENTE = ResumenRapportsDia.ESTADO_VIGENTE;
 
@@ -140,12 +142,12 @@ namespace NestoAPI.Infraestructure.Rapports
         /// </summary>
         internal const string SQL_CARTERA = @"SELECT c.[Nº Cliente] AS Cliente, c.Contacto, c.Vendedor
       FROM Clientes c WITH (NOLOCK)
-      WHERE c.Empresa = @empresa AND c.Estado IN (@estadoCalle, @estadoTelefono)
+      WHERE c.Empresa = @empresa AND c.Estado IN (@estadoCalle, @estadoTelefono, @estadoDistribuidor)
       UNION
       SELECT g.Cliente, g.Contacto, g.Vendedor
       FROM VendedoresClienteGrupoProducto g WITH (NOLOCK)
       INNER JOIN Clientes f WITH (NOLOCK) ON f.Empresa = g.Empresa AND f.[Nº Cliente] = g.Cliente AND f.Contacto = g.Contacto
-      WHERE g.Empresa = @empresa AND g.Estado IN (@estadoCalle, @estadoTelefono) AND f.Estado >= 0";
+      WHERE g.Empresa = @empresa AND g.Estado IN (@estadoCalle, @estadoTelefono, @estadoDistribuidor) AND f.Estado >= 0";
 
         public const string SQL_COBERTURA_CARTERA = @"
 SELECT RTRIM(a.Vendedor) AS Vendedor, COUNT(*) AS Cartera, COUNT(s.Numero) AS Contactadas
@@ -204,6 +206,7 @@ ORDER BY RTRIM(a.Vendedor)";
             _ = comando.Parameters.Add(new SqlParameter("@estadoVigente", SqlDbType.SmallInt) { Value = ReglaCoberturaCartera.ESTADO_RAPPORT_VIGENTE });
             _ = comando.Parameters.Add(new SqlParameter("@estadoCalle", SqlDbType.SmallInt) { Value = ReglaCoberturaCartera.ESTADO_CLIENTE_CALLE });
             _ = comando.Parameters.Add(new SqlParameter("@estadoTelefono", SqlDbType.SmallInt) { Value = ReglaCoberturaCartera.ESTADO_CLIENTE_TELEFONO });
+            _ = comando.Parameters.Add(new SqlParameter("@estadoDistribuidor", SqlDbType.SmallInt) { Value = ReglaCoberturaCartera.ESTADO_CLIENTE_DISTRIBUIDOR });
             _ = comando.Parameters.Add(new SqlParameter("@general", SqlDbType.Char, 3) { Value = Constantes.Vendedores.VENDEDOR_GENERAL });
         }
 
