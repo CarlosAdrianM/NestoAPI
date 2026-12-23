@@ -291,6 +291,13 @@ namespace NestoAPI.Infraestructure
             => direccion?.Trim().ToUpper();
 
         /// <summary>Nesto#436: ¿la dirección está fuera de España? (pais = ISO-2; vacío = España).</summary>
+        /// <summary>
+        /// Incidencia 1762 (23/12/26, caso 39292): la empresa con la que nace un código postal que se crea al MODIFICAR una ficha. Tiene
+        /// que ser exactamente la de la ficha leída («1  », char(3) con su relleno): Entity Framework compara las claves carácter a
+        /// carácter y, con «1», no relaciona la ficha con su código postal nuevo, no ordena las escrituras y la base rechaza la ficha.
+        /// </summary>
+        internal static string EmpresaParaCodigoPostalNuevo(Cliente fichaLeida) => fichaLeida?.Empresa ?? Constantes.Empresas.EMPRESA_POR_DEFECTO;
+
         internal static bool EsPaisExtranjero(string pais)
             => !string.IsNullOrWhiteSpace(pais) && !string.Equals(pais.Trim(), "ES", StringComparison.OrdinalIgnoreCase);
 
@@ -1545,7 +1552,9 @@ namespace NestoAPI.Infraestructure
                 {
                     // NestoAPI#376 (extranjero) y NestoAPI#821 (español con la dirección de Google): se crea;
                     // español sin verificar → ArgumentException «No existe el código postal X. Elija...».
-                    cp = (await AsegurarCodigoPostal(db, clienteModificar.Empresa, clienteModificar.CodigoPostal, clienteModificar.Poblacion, clienteModificar.Provincia, paisDireccion, clienteModificar.DireccionVerificada, clienteModificar.Direccion).ConfigureAwait(false)).CodigoPostal;
+                    // Incidencia 1762 (23/12/26): con la empresa TAL COMO la tiene la ficha leída (con su relleno), no la del DTO: si no,
+                    // Entity Framework no ve que la ficha depende del código postal nuevo y escribe antes la ficha (FK_Clientes_CódigosPostales).
+                    cp = (await AsegurarCodigoPostal(db, EmpresaParaCodigoPostalNuevo(clienteDB), clienteModificar.CodigoPostal, clienteModificar.Poblacion, clienteModificar.Provincia, paisDireccion, clienteModificar.DireccionVerificada, clienteModificar.Direccion).ConfigureAwait(false)).CodigoPostal;
                     // Incidencia 1540: si el CP de Google no existía y CartoCiudad dio otro que sí, la ficha lleva ese.
                     clienteModificar.CodigoPostal = cp.Número?.Trim() ?? clienteModificar.CodigoPostal;
                 }

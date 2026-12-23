@@ -1,3 +1,4 @@
+using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Clientes;
@@ -41,7 +42,7 @@ namespace NestoAPI.Tests.Infraestructure
         /// <summary>Las tablas del EDMX que tocan los caminos migrados (nombre del EntitySet del SSDL).</summary>
         internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
             "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria",
-            "Productos", "ExtractoProducto" };
+            "Productos", "ExtractoProducto", "CódigosPostales" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -111,6 +112,9 @@ namespace NestoAPI.Tests.Infraestructure
         {
             yield return "CREATE TABLE dbo.Almacenes (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, ControlUbicaciones bit NOT NULL)";
             yield return "CREATE TABLE dbo.FallosProvocados (Que nvarchar(100) NOT NULL)";
+            // Incidencia 1762 (23/12/26): la clave ajena de producción, que es la que rechaza la ficha si se escribe antes que su código postal
+            yield return "IF NOT EXISTS (SELECT 1 FROM sys.key_constraints WHERE parent_object_id = OBJECT_ID('dbo.CódigosPostales')) ALTER TABLE dbo.CódigosPostales ADD CONSTRAINT PK_CodigosPostales_Prueba PRIMARY KEY (Empresa, [Número])";
+            yield return "ALTER TABLE dbo.Clientes ADD CONSTRAINT FK_Clientes_CódigosPostales FOREIGN KEY (Empresa, CodPostal) REFERENCES dbo.CódigosPostales (Empresa, [Número])";
             // Envíos perdidos (17/12/26): la tabla de Scripts/EnviosAgenciaPerdidos.sql (las columnas que escribe la API) y un apunte de prueba del asiento
             yield return @"CREATE TABLE dbo.EnviosAgenciaPerdidos (Envio int NOT NULL PRIMARY KEY, Empresa char(3) NOT NULL, Pedido int NOT NULL,
     Cliente varchar(10) NOT NULL, Contacto varchar(3) NOT NULL, Agencia int NOT NULL, Solucion varchar(10) NOT NULL, Estado varchar(12) NOT NULL,
@@ -197,6 +201,13 @@ RETURN 1";
 
         [TestMethod]
         public void DireccionFacturacion_OtraPrincipalALaVez_LaPostcondicionDeshace() => Escenario(nameof(DireccionFacturacion_OtraPrincipalALaVez_LaPostcondicionDeshace));
+
+        // Incidencia 1762 (23/12/26): modificar una ficha con un código postal que no existe (GestorClientes.AsegurarCodigoPostal)
+        [TestMethod]
+        public void CodigoPostalNuevoAlModificar_ConLaEmpresaDeLaFicha_SeGuardaAntesQueLaFicha() => Escenario(nameof(CodigoPostalNuevoAlModificar_ConLaEmpresaDeLaFicha_SeGuardaAntesQueLaFicha));
+
+        [TestMethod]
+        public void CodigoPostalNuevoAlModificar_ConLaEmpresaSinRelleno_ElMotivoDelFallo() => Escenario(nameof(CodigoPostalNuevoAlModificar_ConLaEmpresaSinRelleno_ElMotivoDelFallo));
 
         [TestMethod]
         public void PropagarNif_Bien_CopiaElNifYElRastro() => Escenario(nameof(PropagarNif_Bien_CopiaElNifYElRastro));
@@ -728,6 +739,51 @@ RETURN 1";
             StringAssert.Contains(ex.Message, "se quedaría con los contactos 1, 2 como dirección de facturación en vez de solo el 1");
             CollectionAssert.AreEqual(new[] { "0", "2" }, Principales(), "Como estaba");
             Assert.AreEqual(0, Rastros(ReglaDireccionFacturacion.TABLA_MODIFICACIONES));
+        }
+
+        /// <summary>Lo que hace ModificarCliente con un código postal que no existe: lo crea, lo pone en la ficha y guarda todo junto.</summary>
+        private async Task GuardarFichaConCodigoPostalNuevo(Func<Cliente, string> empresaDelCodigoPostal)
+        {
+            Ficha("0", principal: true);
+            IServicioGestorClientes servicio = A.Fake<IServicioGestorClientes>();
+            A.CallTo(() => servicio.BuscarCodigoPostal(A<string>._, A<string>._)).Returns(Task.FromResult<CodigoPostal>(null));
+            using (NVEntities db = Contexto())
+            {
+                Cliente cliente = await db.Clientes.SingleAsync(c => c.Empresa == EMPRESA && c.Nº_Cliente == CLIENTE && c.Contacto == "0").ConfigureAwait(false);
+                (CodigoPostal cp, bool esNuevo) = await new GestorClientes(servicio, null, null)
+                    .AsegurarCodigoPostal(db, empresaDelCodigoPostal(cliente), "13156", "BERLIN", "BERLIN", "DE", false, null).ConfigureAwait(false);
+                Assert.IsTrue(esNuevo);
+                cliente.CodPostal = cp.Número.Trim();
+                db.Entry(cliente).State = EntityState.Modified;
+                _ = await db.SaveChangesAsync().ConfigureAwait(false);
+            }
+        }
+
+        private async Task CodigoPostalNuevoAlModificar_ConLaEmpresaDeLaFicha_SeGuardaAntesQueLaFicha()
+        {
+            // Caso 39292 (Laura Camacho, 22 y 23/12/26): ficha española con dirección en Berlín, CP 13156 que no está en la tabla
+            await GuardarFichaConCodigoPostalNuevo(GestorClientes.EmpresaParaCodigoPostalNuevo).ConfigureAwait(false);
+
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.CódigosPostales WHERE Empresa = @p0 AND [Número] = '13156' AND Pais = 'DE'", EMPRESA));
+            Assert.AreEqual("13156", ((string)Valor("SELECT CodPostal FROM dbo.Clientes WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND Contacto = '0'", EMPRESA, CLIENTE)).Trim());
+        }
+
+        private async Task CodigoPostalNuevoAlModificar_ConLaEmpresaSinRelleno_ElMotivoDelFallo()
+        {
+            // Por qué fallaba: la ficha leída trae la empresa con su relleno («1  ») y el código postal nuevo nacía con la del DTO («1»).
+            // Para Entity Framework no son la misma clave, no ve que la ficha depende del código postal y escribe antes la ficha.
+            Exception ex = null;
+            try
+            {
+                await GuardarFichaConCodigoPostalNuevo(_ => "1").ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                ex = e;
+            }
+            Assert.IsNotNull(ex, "Sin el relleno de la ficha, la clave ajena lo rechaza (si esto deja de fallar, la causa era otra)");
+            StringAssert.Contains(ex.GetBaseException().Message, "FK_Clientes_CódigosPostales");
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.CódigosPostales WHERE [Número] = '13156'"));
         }
 
         private async Task PropagarNif_Bien_CopiaElNifYElRastro()
