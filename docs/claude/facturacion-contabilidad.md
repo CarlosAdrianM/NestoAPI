@@ -1668,6 +1668,18 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
 - Validado contra el XSD oficial de Facturae 3.2.2 (copia de OCA/l10n-spain, idéntica a la de B2Brouter salvo sus extensiones, con
   xmldsig-core-schema.xsd del W3C) el 22/12/26: sin suplidos, productos + suplido, productos al 21 % + suplido y solo suplido, todos válidos
   (y un control negativo con el orden cambiado, inválido). El XSD no está en el repo; la validación se hizo aparte, no es un test.
+- PRIMER CASO REAL (23/12/26): IGIC de importación de la NV2619157 (cliente 40736), 1.027,54 €. Receta: (1) pagar a la agencia de
+  aduanas su factura y pedirle la carta de pago del modelo 032 a nombre del organismo; (2) pedido al cliente por la API (POST
+  api/PedidosVenta copiando la cabecera del pedido original: serie NV, TRN, CONTADO, `AnadirPortes` false) con UNA línea `tipoLinea` 2,
+  `Producto` 44000004, cantidad 1, precio = el suplido, `iva` «SUP», sin grupo, y en comentarios la factura original, el DUA y el
+  justificante; ojo: la línea nace con fecha de entrega del siguiente reparto y `CrearAlbaran` da 409 «no hay nada que albaranear»: PUT
+  con la fecha de hoy; (3) `CrearAlbaran` y `CrearFactura` (pedido 934027, albarán 736283, factura NV2620677; asiento: 430 al Debe,
+  44000004 al Haber); (4) `GET api/Facturas/Facturae?…&comprobar=true` (Listo, TotalSuplidos y TotalAEjecutar = el suplido, InvoiceTotal 0)
+  y el XML a B2Brouter (Importar, sin casillas): borrador VALIDADA con total 1.027,54 € y transporte PeFAC; Carlos pulsa «Emitir y
+  enviar» y a los segundos queda ENVIADA y REGISTRADA: **PeFAC admite la factura solo de suplidos** con la línea informativa a 0. El DUA
+  y la carta de pago no van adjuntos (el borrador importado no ofrece adjuntar sin editarlo): se mandan por correo al organismo. La
+  factura queda sin registrar en Verifactu (`MOTIVO_SOLO_SUPLIDOS`). Falta contabilizar la factura de la agencia (el IGIC al Debe de la
+  44000004, sus honorarios a gasto).
 - Sin líneas «SUP», el fichero es el de siempre: el generador solo escribe algo nuevo si hay suplidos, y los tests de siempre siguen sin tocar.
 - PDF y Verifactu (23/12/26, encargo de Carlos del 22/12/26: «mañana terminas Verifactu y PDF»). UN punto separa las líneas para los
   tres (PDF, Verifactu y Facturae): `ReglaSuplidoFactura.Separar` → `LineasSeparadasSuplidos` (`Normales`, `Suplidos`, `ConImpuestos`,
@@ -1686,8 +1698,12 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
   - Verifactu (`MapeadorFacturaVerifactu`): el desglose se agrupa sobre `ConImpuestos`, así que el suplido sale del desglose. Las dos
     preguntas fiscales sin decidir están en UNA regla pura, `ReglaSuplidosVerifactu` (`Infraestructure/Verifactu/`), con el valor más
     conservador:
-    (a) ¿`importe_total` incluye los suplidos? `IMPORTE_TOTAL_INCLUYE_SUPLIDOS = true`: SÍ, el total del registro es el de la factura
-    que ve el cliente (el mismo número que antes y el del QR), y el desglose no los lleva. Si el asesor dice que no, se pone a false.
+    (a) ¿`importe_total` incluye los suplidos? `IMPORTE_TOTAL_INCLUYE_SUPLIDOS = false` desde el 23/12/26 (antes true, publicado unas
+    horas sin ninguna factura con venta y suplido): NO. Criterio de la AEAT (preguntas frecuentes de los sistemas de facturación, a
+    27/11/2026): los suplidos «no son importes propios del registro de facturación»; incluirlos en el importe total es voluntario y
+    entonces hay que consignarlos también en el desglose como no sujetos o al 0 %. Como van fuera del desglose, el total del registro
+    es el del desglose y cuadra consigo mismo (el QR sale de ese importe); el PDF y el cobro, con el total de la factura. Pendiente de
+    confirmar con Verifacti (pregunta de Carlos); SIN PUBLICAR hasta entonces.
     (b) Factura SOLO de suplidos: sin desglose, y la AEAT exige al menos una línea. NO se inventa ninguna: `MotivoNoSeEnvia` da
     `MOTIVO_SOLO_SUPLIDOS` y `ServicioFacturas.EnviarAVerifactuSerializado` no la manda (justo antes de mandarla, tras lo de las
     rectificativas): guarda el motivo en `VerifactuUltimoError` (solo si cambia, con `VerifactuUltimoIntento`), ELMAH una vez por

@@ -127,7 +127,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         };
 
         [TestMethod]
-        public void Verifactu_ProductosYSuplido_ElSuplidoFueraDelDesgloseYDentroDelImporteTotal()
+        public void Verifactu_ProductosYSuplido_ElSuplidoFueraDelDesgloseYFueraDelImporteTotal()
         {
             VerifactuFacturaRequest request = MapeadorFacturaVerifactu.Mapear(Factura(Producto(1, 100M, 21, "G21"), Suplido(2, IGIC)));
 
@@ -135,8 +135,10 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             Assert.AreEqual(100M, request.DesgloseIva[0].BaseImponible);
             Assert.AreEqual(21M, request.DesgloseIva[0].TipoIva);
             Assert.AreEqual(21M, request.DesgloseIva[0].CuotaIva);
-            Assert.IsTrue(ReglaSuplidosVerifactu.IMPORTE_TOTAL_INCLUYE_SUPLIDOS, "Pregunta (a): por defecto, el total del registro es el de la factura");
-            Assert.AreEqual(121M + IGIC, request.ImporteTotal);
+            // 23/12/26, criterio de la AEAT: el suplido no es un importe propio del registro; el total del registro cuadra con su desglose
+            Assert.IsFalse(ReglaSuplidosVerifactu.IMPORTE_TOTAL_INCLUYE_SUPLIDOS, "Pregunta (a): el total del registro es el del desglose, sin suplidos");
+            Assert.AreEqual(121M, request.ImporteTotal);
+            Assert.AreEqual(request.DesgloseIva.Sum(d => d.BaseImponible + d.CuotaIva), request.ImporteTotal, "El total cuadra con el desglose");
             Assert.IsNull(ReglaSuplidosVerifactu.MotivoNoSeEnvia(Factura(Producto(1, 100M, 21, "G21"), Suplido(2, IGIC)).LinPedidoVtas));
         }
 
@@ -147,7 +149,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
 
             Assert.AreEqual(1, request.DesgloseIva.Count);
             Assert.AreEqual(1000M, request.DesgloseIva[0].BaseImponible, "Antes era 2.027,54: el suplido dentro de la base al 0 %");
-            Assert.AreEqual(1000M + IGIC, request.ImporteTotal, "El total, el mismo que antes");
+            Assert.AreEqual(1000M, request.ImporteTotal, "El total del registro, sin el suplido");
         }
 
         [TestMethod]
@@ -158,7 +160,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             VerifactuFacturaRequest request = MapeadorFacturaVerifactu.Mapear(factura);
 
             Assert.AreEqual(0, request.DesgloseIva.Count, "No se inventa ningún desglose");
-            Assert.AreEqual(IGIC, request.ImporteTotal);
+            Assert.AreEqual(0M, request.ImporteTotal, "Sin desglose, el registro no tendría importe: por eso no se envía");
             Assert.AreEqual(ReglaSuplidosVerifactu.MOTIVO_SOLO_SUPLIDOS, ReglaSuplidosVerifactu.MotivoNoSeEnvia(factura.LinPedidoVtas));
             // Con una línea de texto el desglose llevaría un grupo a cero (como hoy con cualquier texto), que no es desglose de verdad:
             // tampoco se manda.

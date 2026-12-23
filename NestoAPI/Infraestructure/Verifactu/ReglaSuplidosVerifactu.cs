@@ -14,11 +14,14 @@ namespace NestoAPI.Infraestructure.Verifactu
     public static class ReglaSuplidosVerifactu
     {
         /// <summary>
-        /// Pregunta (a), PENDIENTE DEL ASESOR: ¿el <c>importe_total</c> del registro incluye los suplidos? Por defecto SÍ: el total del
-        /// registro es el total de la factura que ve el cliente (y el que lleva el QR), y el desglose no los lleva. Si el asesor dice que
-        /// no, basta con poner false aquí.
+        /// Pregunta (a): ¿el <c>importe_total</c> del registro incluye los suplidos? NO (23/12/26). Criterio de la AEAT (preguntas
+        /// frecuentes de los sistemas de facturación, actualizadas a 27/11/2026): los suplidos «no son importes propios del registro de
+        /// facturación»; incluirlos en «Importe total factura» es voluntario y, si se incluyen, hay que consignarlos además en el
+        /// desglose como no sujetos o a tipo 0 %. Como aquí van FUERA del desglose, el total del registro es el del desglose (base +
+        /// cuotas), sin suplidos: así cuadra consigo mismo. El QR sale de ese mismo importe. El PDF y el cobro siguen con el total de la
+        /// factura, suplidos incluidos. Pendiente de que Verifacti o el asesor lo confirmen; si dicen lo contrario, true aquí.
         /// </summary>
-        public const bool IMPORTE_TOTAL_INCLUYE_SUPLIDOS = true;
+        public const bool IMPORTE_TOTAL_INCLUYE_SUPLIDOS = false;
 
         /// <summary>
         /// Pregunta (b), PENDIENTE DEL ASESOR: una factura SOLO de suplidos se queda sin desglose, y la AEAT exige al menos una línea.

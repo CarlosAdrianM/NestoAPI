@@ -343,7 +343,7 @@ namespace NestoAPI.Infraestructure.Facturas.Facturae
 
         public const string AVISO_SOLO_SUPLIDOS = "La factura solo lleva suplidos: Facturae exige al menos una línea y un impuesto, así que va una línea informativa de 0,00 € al 0 % y el importe en el bloque de suplidos. Compruebe en B2Brouter que la acepta antes de mandarla.";
         /// <summary>Suplidos (23/12/26): lo que hacen el PDF y Verifactu con los suplidos, y lo que queda por confirmar con el asesor.</summary>
-        public const string AVISO_SUPLIDOS_VERIFACTU = "En el PDF y en Verifactu el suplido también va fuera de la base: en el PDF, en su bloque aparte; en Verifactu, fuera del desglose, aunque el importe total del registro sí lo incluye (pendiente de confirmar con el asesor).";
+        public const string AVISO_SUPLIDOS_VERIFACTU = "En el PDF y en Verifactu el suplido también va fuera de la base: en el PDF, en su bloque aparte; en Verifactu, fuera del desglose y fuera del importe total del registro (criterio de la AEAT; pendiente de confirmar con el asesor).";
         /// <summary>Suplidos (23/12/26): la factura solo de suplidos no se manda a Verifactu hasta que decida el asesor.</summary>
         public const string AVISO_SOLO_SUPLIDOS_VERIFACTU = "Al ser solo de suplidos, esta factura no se ha registrado en Verifactu: queda pendiente de decidir con el asesor cómo se registra. El fichero de FACe no depende de eso.";
 
