@@ -410,6 +410,18 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         }
 
         [TestMethod]
+        public void Job_LeeElBuzonATodasHoras_YLaCampanaSoloEnHorario()
+        {
+            // Carlos 23/12/26: un aviso de la agencia de las 21:21 no movía la fecha hasta las 8:00 del día siguiente
+            Assert.AreEqual("*/30 * * * *", CorreosSeguimientoComprasJobsService.CRON);
+            Assert.IsTrue(CorreosSeguimientoComprasJobsService.EnHorarioDeAvisos(new DateTime(2026, 12, 22, 8, 0, 0)));
+            Assert.IsTrue(CorreosSeguimientoComprasJobsService.EnHorarioDeAvisos(new DateTime(2026, 12, 22, 18, 30, 0)));
+            Assert.IsFalse(CorreosSeguimientoComprasJobsService.EnHorarioDeAvisos(new DateTime(2026, 12, 22, 21, 30, 0)), "De noche, sin campana");
+            Assert.IsFalse(CorreosSeguimientoComprasJobsService.EnHorarioDeAvisos(new DateTime(2026, 12, 22, 7, 30, 0)));
+            Assert.IsFalse(CorreosSeguimientoComprasJobsService.EnHorarioDeAvisos(new DateTime(2026, 12, 26, 11, 0, 0)), "Sábado");
+        }
+
+        [TestMethod]
         public void EsperaAvisoSuelto_SoloSiTocaAntesDeLaSiguientePasada()
         {
             DateTime ahora = new DateTime(2026, 11, 25, 14, 30, 0);

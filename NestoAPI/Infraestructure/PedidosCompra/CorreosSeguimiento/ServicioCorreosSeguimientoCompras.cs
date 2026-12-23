@@ -1143,13 +1143,27 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
     }
 
     /// <summary>
-    /// NestoAPI#857: el job de Hangfire «compras-correos-seguimiento», cada 30 minutos de lunes a viernes de 8:00 a 18:30 (hora de
-    /// Madrid). Sin las claves de secretos.config no hace nada; sin las tablas, lo apunta una vez. Nunca lanza.
+    /// NestoAPI#857: el job de Hangfire «compras-correos-seguimiento», cada 30 minutos, TODOS los días y a cualquier hora (Carlos
+    /// 23/12/26: antes solo de lunes a viernes de 8:00 a 18:30, y un aviso de la agencia de las 21:21 no movía la fecha de recepción hasta
+    /// las 8:00 del día siguiente, mientras los vendedores seguían metiendo pedidos con la fecha vieja; la pasada es ligera: una lectura
+    /// delta del buzón y poco más). La campana de «por asignar» a Compras, solo en horario (<see cref="EnHorarioDeAvisos"/>): lo que
+    /// llegue de noche o en fin de semana se avisa en la primera pasada del siguiente día de trabajo.
+    /// Sin las claves de secretos.config no hace nada; sin las tablas, lo apunta una vez. Nunca lanza.
     /// </summary>
     public static class CorreosSeguimientoComprasJobsService
     {
         public const string JOB_ID = "compras-correos-seguimiento";
-        public const string CRON = "*/30 8-18 * * 1-5";
+        public const string CRON = "*/30 * * * *";
+        public const int HORA_INICIO_AVISOS = 8;
+        public const int HORA_FIN_AVISOS = 19;
+
+        /// <summary>De lunes a viernes de 8:00 a 19:00 (hora de Madrid): cuándo se le puede mandar a Compras la campana de «por asignar». PURA.</summary>
+        internal static bool EnHorarioDeAvisos(DateTime madrid)
+            => madrid.DayOfWeek != DayOfWeek.Saturday && madrid.DayOfWeek != DayOfWeek.Sunday
+               && madrid.Hour >= HORA_INICIO_AVISOS && madrid.Hour < HORA_FIN_AVISOS;
+
+        private static DateTime AhoraMadrid()
+            => TimeZoneInfo.ConvertTime(DateTime.UtcNow, Clientes.Embudo.EmbudoBloqueDiarioJobsService.ZonaMadrid());
         private const string USUARIO_ELMAH = "Sistema (correos de seguimiento de compras)";
 
         public static async Task Pasada()
@@ -1160,7 +1174,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra.CorreosSeguimiento
                 ILectorBuzonCompras lector = configuracion == null ? null : new LectorBuzonComprasGraph(configuracion);
                 var repositorio = new RepositorioCorreosSeguimiento();
                 Action<Exception> registrar = ex => ElmahHelper.Log(ex, USUARIO_ELMAH);
-                var aplicacion = new ServicioAplicacionCorreosCompras(repositorio, avisador: new AvisadorCorreosPorAsignar(), registrar: registrar);
+                // Fuera de horario la fecha se pone igual, pero sin campana: sin avisador, lo pendiente se queda para la primera pasada en horario
+                IAvisadorCorreosPorAsignar avisador = EnHorarioDeAvisos(AhoraMadrid()) ? new AvisadorCorreosPorAsignar() : null;
+                var aplicacion = new ServicioAplicacionCorreosCompras(repositorio, avisador: avisador, registrar: registrar);
                 var reenviador = new ReenviadorCorreosSeguimiento(new ServicioCorreoElectronico(), registrar: registrar);
                 var servicio = new ServicioCorreosSeguimientoCompras(lector, repositorio, registrar, aplicacion: aplicacion, reenviador: reenviador,
                     lectorPdf: new LectorTextoPdfPig(), sinReconocer: new RepositorioCorreosSinReconocer());

@@ -4,7 +4,11 @@ Documentación de NestoAPI para Claude, por temas (el índice está en `CLAUDE.m
 Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE.md` solo se toca su línea del índice.
 
 ### Correos de seguimiento de compras: fase 1 en sombra y fase 3 (NestoAPI#857, 12/11/26)
-- Job `compras-correos-seguimiento` (cada 30 min, L-V 8:00-18:30 Madrid, `Infraestructure/PedidosCompra/CorreosSeguimiento/`): lee por
+- **Horario (Carlos 23/12/26):** el job corre cada 30 min TODOS los días y a cualquier hora (antes L-V 8:00-18:30: un aviso de la agencia
+  de las 21:21 no movía la fecha hasta las 8:00 siguientes). No había motivo de coste: es una lectura delta de Graph. La campana de «por
+  asignar» a Compras, solo L-V 8:00-19:00 (`EnHorarioDeAvisos`; fuera de horario el job va sin avisador y lo pendiente se avisa en la
+  primera pasada en horario). El reenvío temporal a compras@ sale a cualquier hora.
+- Job `compras-correos-seguimiento` (cada 30 min, `Infraestructure/PedidosCompra/CorreosSeguimiento/`): lee por
   Microsoft Graph (HttpClient, client credentials, SOLO lectura: nunca marca ni mueve) la bandeja de entrada del buzón de Compras con delta
   (`ComprasCorreosSeguimientoEstado`; sin enlace, los últimos 7 días; 410 = empezar de nuevo). Claves en secretos.config `ComprasBuzonTenant`,
   `ComprasBuzonClientId`, `ComprasBuzonSecreto`, `ComprasBuzon`: sin ellas no hace nada ni avisa. Sin `Scripts/Issue857_ComprasCorreosSeguimiento.sql`,

@@ -1156,7 +1156,7 @@ namespace NestoAPI
             RecurringJob.AddOrUpdate(
                 Infraestructure.PedidosCompra.CorreosSeguimiento.CorreosSeguimientoComprasJobsService.JOB_ID,
                 () => Infraestructure.PedidosCompra.CorreosSeguimiento.CorreosSeguimientoComprasJobsService.Pasada(),
-                Infraestructure.PedidosCompra.CorreosSeguimiento.CorreosSeguimientoComprasJobsService.CRON, // Cron: cada 30 min, L-V de 8:00 a 18:30
+                Infraestructure.PedidosCompra.CorreosSeguimiento.CorreosSeguimientoComprasJobsService.CRON, // Cron: cada 30 min, todos los días (Carlos 23/12/26)
                 new RecurringJobOptions
                 {
                     TimeZone = Infraestructure.Clientes.Embudo.EmbudoBloqueDiarioJobsService.ZonaMadrid()
