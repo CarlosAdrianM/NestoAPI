@@ -138,6 +138,47 @@ INSERT dbo.SeguimientoCliente (Empresa, [Número], Contacto, Fecha, Tipo, Vended
             return lector.Leer("1", D);
         }
 
+        // ----- Sugerencia 1776: la lista de fichas sin contactar CUADRA con la cobertura (Carlos 23/12/26) -----
+
+        [TestMethod]
+        public void FichasSinContactar_SonLaCarteraMenosLasContactadasDeCadaVendedor_ConSusIntentos()
+        {
+            LecturaCoberturaCartera cobertura = Leer();
+            var lector = new LectorFichasSinContactarSql(SERVIDOR + ";Initial Catalog=" + baseDatos);
+
+            var todas = lector.Leer("1", D, null);
+
+            foreach (CoberturaCarteraVendedor v in cobertura.Vendedores)
+            {
+                Assert.AreEqual(v.Cartera - v.Contactadas, todas.Count(f => f.Vendedor == v.Vendedor), "No cuadra con la cobertura de " + v.Vendedor);
+            }
+            Assert.AreEqual(cobertura.Vendedores.Sum(v => v.Cartera - v.Contactadas), todas.Count, "ni el general, ni los de baja, ni otra empresa");
+
+            // JE: solo la 103 (sus contactos caen justo fuera de la ventana). Dos llamadas «no contactado» en la ventana no la sacan de la
+            // lista (ni cambian la cobertura): se cuentan como intentos.
+            Ejecutar(baseDatos, @"INSERT dbo.SeguimientoCliente (Empresa, [Número], Contacto, Fecha, Tipo, Vendedor, Estado, Usuario) VALUES
+ ('1', '103', '0', '2026-12-10T10:00:00', 'T', 'JE', 1, 'prueba1776'),
+ ('1', '103', '0', '2026-12-11T10:00:00', 'T', 'JE', 1, 'prueba1776'),
+ ('1', '103', '0', '2026-12-12T10:00:00', 'T', 'OT', 1, 'prueba1776')");
+            try
+            {
+                var deJesus = lector.Leer("1", D, new System.Collections.Generic.List<string> { "je" });
+                var ficha = deJesus.Single();
+                Assert.AreEqual("103", ficha.Cliente);
+                Assert.AreEqual("D FUERA DE VENTANA", ficha.Nombre);
+                Assert.AreEqual(2, ficha.IntentosSinContactar, "solo los de ese vendedor en la ventana");
+                Assert.AreEqual(new DateTime(2026, 12, 12, 10, 0, 0), ficha.UltimoIntento, "el último intento, de cualquiera");
+                Assert.AreEqual(new DateTime(2026, 12, 16), ficha.UltimoContacto);
+                Assert.AreEqual(1, Leer().De("JE").Cartera - Leer().De("JE").Contactadas, "la cobertura no cambia con las llamadas sin contactar");
+            }
+            finally
+            {
+                Ejecutar(baseDatos, "DELETE dbo.SeguimientoCliente WHERE Usuario = 'prueba1776'");
+            }
+
+            Assert.AreEqual(0, lector.Leer("1", D, new System.Collections.Generic.List<string>()).Count, "sin vendedores, nada (no «todos»)");
+        }
+
         [TestMethod]
         public void Consulta_UnaFilaPorVendedorConCartera_SinElGeneralNiLosDeBajaNiLosSinFicha()
         {

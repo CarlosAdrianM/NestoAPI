@@ -207,6 +207,42 @@ namespace NestoAPI.Controllers
             return Ok(await RapportsFiltrados.PuedeVerTodos(User).ConfigureAwait(false));
         }
 
+        /// <summary>
+        /// Sugerencia 1776 (Sancho; Carlos 23/12/26): las fichas de la cartera de cada vendedor con las que NO ha hablado en el mes que
+        /// acaba en <paramref name="hasta"/> (por defecto hoy), con el último contacto y las llamadas sin contactar. Cuadra con la
+        /// cobertura de cartera del correo diario de rapports: misma cartera, misma ventana y misma definición (las fichas de cada
+        /// vendedor son su Cartera − Contactadas). Alcance con el TOKEN: sin <paramref name="vendedor"/>, su equipo (o todos si puede ver
+        /// los rapports de todos); con él, solo si es de su equipo o puede ver todos (403 de usted). <paramref name="excel"/> = el .xlsx.
+        /// GET api/SeguimientosClientes/SinContactar?vendedor=JE&amp;hasta=2026-12-23&amp;excel=false
+        /// </summary>
+        [HttpGet]
+        [Authorize]
+        [Route("api/SeguimientosClientes/SinContactar")]
+        [ResponseType(typeof(ListadoSinContactarDTO))]
+        public async Task<HttpResponseMessage> GetSinContactar(string vendedor = null, DateTime? hasta = null, bool excel = false,
+            string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
+        {
+            (ListadoSinContactarDTO listado, string motivo) = await FichasSinContactar.Leer(User, empresa, vendedor, hasta).ConfigureAwait(false);
+            if (motivo != null)
+            {
+                return Request.CreateResponse(HttpStatusCode.Forbidden, new { Message = motivo });
+            }
+            return excel
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new GeneradorExcelFichasSinContactar().GenerarExcel(listado) }
+                : Request.CreateResponse(HttpStatusCode.OK, listado);
+        }
+
+        /// <summary>Sugerencia 1776: la lista de fichas sin contactar (sustituible en los tests).</summary>
+        internal ServicioFichasSinContactar FichasSinContactar
+        {
+            get => fichasSinContactar ?? (fichasSinContactar = new ServicioFichasSinContactar(
+                new Infraestructure.PedidosVenta.Permisos.ServicioPermisosPedido(db, new ServicioVendedores()).Usuario,
+                (usuario, clave) => new LectorParametrosUsuario().LeerParametro(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuario, clave),
+                () => LectorFichasSinContactarSql.DesdeConfiguracion(), LectorCoberturaCartera));
+            set => fichasSinContactar = value;
+        }
+        private ServicioFichasSinContactar fichasSinContactar;
+
         /// <summary>Sugerencia 1628: la búsqueda con alcance (sustituible en los tests).</summary>
         internal ServicioRapportsFiltrados RapportsFiltrados
         {

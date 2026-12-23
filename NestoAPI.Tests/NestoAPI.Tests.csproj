@@ -599,6 +599,7 @@
     <Compile Include="Controllers\SeguimientosClientesControllerTests.cs" />
     <Compile Include="Infraestructure\Rapports\CoberturaCarteraLocalDbTests.cs" />
     <Compile Include="Infraestructure\Rapports\CoberturaCarteraTests.cs" />
+    <Compile Include="Infraestructure\Rapports\FichasSinContactarTests.cs" />
     <Compile Include="Infraestructure\Rapports\ContactoDeTrabajoTests.cs" />
     <Compile Include="Infraestructure\Rapports\RapportsFiltradosTests.cs" />
     <Compile Include="Controllers\VendedoresControllerTests.cs" />
@@ -1000,6 +1001,7 @@
     <Compile Include="Infrastructure\RegaloPrimerPedidoTests.cs" />
     <Compile Include="Infrastructure\CorreoBienvenidaClienteTests.cs" />
     <Compile Include="Infrastructure\Clientes\AccesoAppTests.cs" />
+    <Compile Include="Infrastructure\Clientes\ReglaPaisDireccionTests.cs" />
     <Compile Include="Infrastructure\Clientes\CuentaDemostracionTests.cs" />
     <Compile Include="Infrastructure\GestorStocksColorStockTests.cs" />
     <Compile Include="Infrastructure\GestorSugerenciasOfertasTests.cs" />
@@ -1456,6 +1458,7 @@
     <Compile Include="Controllers\FestivosControllerTests.cs" />
     <Compile Include="Infrastructure\Facturas\FacturaeTests.cs" />
     <Compile Include="Infrastructure\Facturas\FacturaeSuplidosTests.cs" />
+    <Compile Include="Infrastructure\Facturas\SuplidosPdfVerifactuTests.cs" />
     <Compile Include="Infrastructure\AvisoFestivosSinCargarJobsServiceTests.cs" />
     <Compile Include="Infrastructure\UbicacionesHuerfanasJobsServiceTests.cs" />
     <Compile Include="Models\RecursosHumanos\GestorFestivosPrimerLaborableTests.cs" />

@@ -738,3 +738,34 @@ La columna «Cobertura de cartera» y lo de «Sin ningún rapport» llevan, cuan
 escrita y su color («158 de 196 (81 %) · Regular»), y debajo de la tabla una línea con los cortes. Previstos 75 / 85 / 95, se aprueban por
 `PUT api/Calidad/Tablero/Umbrales` tras publicar; hasta entonces el correo sale como antes. Detalle (regla, lectura y fallos) en
 docs/claude/calidad-kpi.md, «Cobertura de cartera» y «Colores de las notas».
+
+## País de la dirección distinto del fiscal al guardar la ficha (incidencia 1762, 23/12/26)
+- Caso: cliente 39292, ficha con país ES y dirección nueva en Berlín (CP 13156). Nesto solo mandaba el país fiscal (`Pais`) y la API
+  trataba el código postal como español: «No existe el código postal…».
+- `ClienteCrear.PaisDireccion` (ADITIVO, ISO de 2 letras): Nesto manda el país que se elige junto a la dirección
+  (`CrearClienteViewModel.ClientePaisDireccion`). `ReglaPaisDireccion.Decidir(paisDireccion, paisFicha)` (pura): manda el de la dirección
+  si viene; si no, el de la ficha, como siempre.
+- Se usa SOLO para el código postal (canónico, alta en la tabla si es extranjero, población y provincia del DTO), al MODIFICAR
+  (`GestorClientes`, modificación) y en el ALTA (`paisDireccionAlta`). El país fiscal de la ficha (`Clientes.Pais`) no cambia: decisión
+  de Carlos (22/12/26). La validación del NIF sigue con el país fiscal.
+- NestoApp y la tienda no mandan `PaisDireccion`: para ellas no cambia nada.
+
+## Fichas sin contactar por vendedor (sugerencia 1776, 23/12/26)
+- Sancho: «¿cómo puedo sacar el listado de las no contactadas por cada vendedor de calle? … existen muchas fichas llamadas y NO
+  contactadas». Carlos: sí, y «que cuadre con la cobertura de la zona que ponemos en el correo diario de rapports».
+- `GET api/SeguimientosClientes/SinContactar?vendedor=&hasta=&excel=false` (`[Authorize]`, solo lectura): las fichas de la cartera de
+  cada vendedor SIN ningún rapport vigente (Estado 0) de ese vendedor en el mes que acaba en `hasta` (por defecto hoy), con nombre,
+  dirección, teléfono, `UltimoContacto` (de cualquiera), `UltimoIntento` y `IntentosSinContactar` (llamadas «no contactado» de ese
+  vendedor en la ventana), primero las que tienen intentos. `Vendedores` = el resumen con los MISMOS números del correo
+  (`Cartera`, `Contactadas`, `SinContactar`, `Cobertura` «138 de 198 (70 %)») y `LlamadasSinContactar`. `excel=true` = .xlsx con las
+  hojas «Sin contactar» y «Resumen» (`GeneradorExcelFichasSinContactar`).
+- Cuadra por construcción: misma cartera (`LectorCoberturaCarteraSql.SQL_CARTERA`, extraída de `SQL_COBERTURA_CARTERA` para compartirla),
+  misma ventana (`ReglaCoberturaCartera.Desde/Hasta`) y mismos parámetros (`AnadirParametros`). Las fichas de un vendedor son su
+  Cartera − Contactadas; lo comprueba `CoberturaCarteraLocalDbTests.FichasSinContactar_…` contra LocalDB. Contrastado con producción el
+  23/12/26 (ventana 24/11-23/12): JE 198 − 138 = 60 fichas; MRM 145 − 128 = 17. Por eso NO se puede elegir otro periodo (dejaría de cuadrar).
+- Alcance con el TOKEN (`ReglaFichasSinContactar.Alcance`): sin `vendedor`, su equipo (él y, si es jefe, los suyos); quien puede ver los
+  rapports de todos (`ReglaRapportsFiltrados.PuedeVerTodos`), todos. Con `vendedor`, solo si es de su equipo o puede ver todos: si no,
+  403 de usted. Clientes de la tienda, nunca.
+- UNA consulta (`LectorFichasSinContactarSql`, NOLOCK, vendedores por parámetro; 95 ms con dos vendedores) más la de la cobertura.
+- Nesto: botón «Fichas sin contactar» en la cinta de Rapports (y en el panel lateral, Ventas → Vendedores): descarga y abre el Excel con
+  el alcance del usuario. Sin pantalla propia.

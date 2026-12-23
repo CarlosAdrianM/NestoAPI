@@ -134,16 +134,22 @@ namespace NestoAPI.Infraestructure.Rapports
         /// Contactadas = de ESA cartera, las fichas con algún SeguimientoCliente vigente (Estado 0) de V en [@desde, @hasta). Los rapports a
         /// fichas de otro vendedor o en otro estado no cuentan. Solo vendedores con ficha en Vendedores y Estado ≥ 0, sin el general.
         /// </summary>
-        public const string SQL_COBERTURA_CARTERA = @"
-SELECT RTRIM(a.Vendedor) AS Vendedor, COUNT(*) AS Cartera, COUNT(s.Numero) AS Contactadas
-FROM (SELECT c.[Nº Cliente] AS Cliente, c.Contacto, c.Vendedor
+        /// <summary>
+        /// LA cartera (una fila por ficha y vendedor), compartida con la lista de fichas sin contactar (sugerencia 1776,
+        /// <see cref="LectorFichasSinContactarSql"/>) para que las dos cuadren siempre.
+        /// </summary>
+        internal const string SQL_CARTERA = @"SELECT c.[Nº Cliente] AS Cliente, c.Contacto, c.Vendedor
       FROM Clientes c WITH (NOLOCK)
       WHERE c.Empresa = @empresa AND c.Estado IN (@estadoCalle, @estadoTelefono)
       UNION
       SELECT g.Cliente, g.Contacto, g.Vendedor
       FROM VendedoresClienteGrupoProducto g WITH (NOLOCK)
       INNER JOIN Clientes f WITH (NOLOCK) ON f.Empresa = g.Empresa AND f.[Nº Cliente] = g.Cliente AND f.Contacto = g.Contacto
-      WHERE g.Empresa = @empresa AND g.Estado IN (@estadoCalle, @estadoTelefono) AND f.Estado >= 0) a
+      WHERE g.Empresa = @empresa AND g.Estado IN (@estadoCalle, @estadoTelefono) AND f.Estado >= 0";
+
+        public const string SQL_COBERTURA_CARTERA = @"
+SELECT RTRIM(a.Vendedor) AS Vendedor, COUNT(*) AS Cartera, COUNT(s.Numero) AS Contactadas
+FROM (" + SQL_CARTERA + @") a
 INNER JOIN Vendedores v WITH (NOLOCK) ON v.Empresa = @empresa AND v.[Número] = a.Vendedor
 LEFT JOIN (SELECT DISTINCT sc.[Número] AS Numero, sc.Contacto, sc.Vendedor
            FROM SeguimientoCliente sc WITH (NOLOCK)

@@ -1267,6 +1267,7 @@
     <Compile Include="Infraestructure\Clientes\AltaClienteEspecial.cs" />
     <Compile Include="Infraestructure\Clientes\ReglaPublicoFinal.cs" />
     <Compile Include="Infraestructure\Clientes\ReglaNombreFichaPrincipal.cs" />
+    <Compile Include="Infraestructure\Clientes\ReglaPaisDireccion.cs" />
     <Compile Include="Infraestructure\PedidosVenta\RutaQueVale.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ReglaIvaContacto.cs" />
     <Compile Include="Infraestructure\PedidosVenta\IvaLineasPedido.cs" />
@@ -1721,6 +1722,7 @@
     <Compile Include="Infraestructure\IndicadoresStock\RepositorioIndicadoresStock.cs" />
     <Compile Include="Infraestructure\Rapports\GestorRapports.cs" />
     <Compile Include="Infraestructure\Rapports\CoberturaCartera.cs" />
+    <Compile Include="Infraestructure\Rapports\FichasSinContactar.cs" />
     <Compile Include="Infraestructure\Rapports\ContactoDeTrabajo.cs" />
     <Compile Include="Infraestructure\Rapports\RapportsFiltrados.cs" />
     <Compile Include="Infraestructure\Rapports\ResumenRapportsCliente.cs" />
@@ -1760,6 +1762,7 @@
     <Compile Include="Infraestructure\Verifactu\DatosQrLocalVerifactu.cs" />
     <Compile Include="Infraestructure\Verifactu\GeneradorQrVerifactu.cs" />
     <Compile Include="Infraestructure\Verifactu\MapeadorFacturaVerifactu.cs" />
+    <Compile Include="Infraestructure\Verifactu\ReglaSuplidosVerifactu.cs" />
     <Compile Include="Infraestructure\Verifactu\VerifactuFacturaRequest.cs" />
     <Compile Include="Infraestructure\Verifactu\VerifactuResponse.cs" />
     <Compile Include="Infraestructure\Verifactu\Verifacti\ServicioVerifacti.cs" />
