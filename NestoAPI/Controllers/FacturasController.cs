@@ -262,6 +262,50 @@ namespace NestoAPI.Controllers
             return Ok(respuesta.ToList());
         }
 
+        // POST api/Facturas/EnviarFacturasDia/Reenviar?dia=2026-12-23&ensayo=true
+        /// <summary>
+        /// 28/12/26: el envío diario solo manda las facturas de hoy; si un día falla entero (el 23/12/26, por un correo
+        /// con un salto de línea en la ficha del 14040), esto lo repite para ese día. Solo Dirección e Informática.
+        /// Con ensayo (por defecto) no manda nada: dice qué facturas saldrían y a qué correos. NO sabe si el envío de
+        /// ese día ya salió: repetir un día que salió bien manda las facturas dos veces.
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/Facturas/EnviarFacturasDia/Reenviar")]
+        public async Task<IHttpActionResult> ReenviarFacturasDia(DateTime dia, bool ensayo = true)
+        {
+            if (User == null || !(User.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
+                || User.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA)))
+            {
+                return Content(HttpStatusCode.Forbidden, "Solo Dirección e Informática pueden repetir el envío de las facturas de un día.");
+            }
+            string motivo = MotivoNoReenviarFacturasDia(dia, DateTime.Today);
+            if (motivo != null)
+            {
+                return BadRequest(motivo);
+            }
+            if (!ensayo)
+            {
+                IEnumerable<FacturaCorreo> enviadas = await new GestorFacturas(servicio).EnviarFacturasPorCorreo(dia.Date);
+                return Ok(new { Dia = dia.Date, Ensayo = false, Facturas = enviadas.ToList() });
+            }
+            List<FacturaCorreo> saldrian = servicio.LeerFacturasDia(dia.Date)
+                .Where(f => !ReglaDocumentoNoDescargable.EsEmpresaEspejo(f.Empresa)).ToList();
+            return Ok(new { Dia = dia.Date, Ensayo = true, Facturas = saldrian });
+        }
+
+        /// <summary>Solo un día ya pasado y de los últimos 15: null si se puede repetir, o el motivo (de usted).</summary>
+        internal static string MotivoNoReenviarFacturasDia(DateTime dia, DateTime hoy)
+        {
+            if (dia.Date >= hoy.Date)
+            {
+                return "Solo se puede repetir el envío de un día ya pasado: las facturas de hoy salen con el envío de esta noche.";
+            }
+            return dia.Date < hoy.Date.AddDays(-15)
+                ? "Solo se puede repetir el envío de los últimos 15 días."
+                : null;
+        }
+
         // POST api/Facturas/EnviarPorCorreo   { "Empresa": "1", "Facturas": ["NV2616199"], "Correos": ["cliente@correo.es"] }
         /// <summary>
         /// Nesto#259 (Manuel, 05/10/26): las facturas marcadas en la ficha comercial del cliente, en un solo correo, a

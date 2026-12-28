@@ -1559,6 +1559,24 @@ namespace NestoAPI.Infraestructure.Facturas
         }
 
         /// <summary>
+        /// Los correos de un cliente en una línea: un salto de línea o un tabulador dentro del campo (dos direcciones
+        /// pegadas en la ficha) cuenta como separador, sin trozos vacíos ni repetidos. Lo demás no se toca.
+        /// </summary>
+        internal static string CorreosSinSaltos(string correos)
+        {
+            if (string.IsNullOrEmpty(correos) || correos.IndexOfAny(new[] { '\r', '\n', '\t' }) < 0)
+            {
+                return correos;
+            }
+            IEnumerable<string> trozos = correos
+                .Split(new[] { '\r', '\n', '\t', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(t => t.Trim())
+                .Where(t => t.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+            return string.Join(", ", trozos);
+        }
+
+        /// <summary>
         /// Issue #261: construcción de los correos del envío diario (agrupar facturas por correo
         /// y adjuntar los PDFs), separada del envío SMTP para poder testear la resiliencia:
         /// una factura que falla al generarse se loguea y NO impide el envío del resto.
@@ -1615,16 +1633,18 @@ namespace NestoAPI.Infraestructure.Facturas
 
                     try
                     {
-                        mail = new MailMessage(serieFactura.CorreoDesdeFactura.Address, fra.Correo)
+                        mail = new MailMessage(serieFactura.CorreoDesdeFactura.Address, CorreosSinSaltos(fra.Correo))
                         {
                             Subject = "Facturación nº "
                         };
                     }
                     catch
                     {
-                        mail.From = new MailAddress(serieFactura.CorreoDesdeFactura.Address);
+                        // 28/12/26 (cliente 14040, facturas del 23/12): mail nuevo, no el del cliente anterior, y el
+                        // correo malo sin saltos de línea: un asunto con un salto lanzaba y tumbaba el envío de TODOS.
+                        mail = new MailMessage { From = new MailAddress(serieFactura.CorreoDesdeFactura.Address) };
                         mail.To.Add(new MailAddress(Constantes.Correos.CORREO_ADMON));
-                        mail.Subject = string.Format("[ERROR: {0}] Facturación nº ", fra.Correo);
+                        mail.Subject = string.Format("[ERROR: {0}] Facturación nº ", CorreosSinSaltos(fra.Correo));
                     }
 
                     mail.Bcc.Add(new MailAddress("carlosadrian@nuevavision.es"));

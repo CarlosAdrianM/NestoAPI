@@ -298,5 +298,45 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual(HttpStatusCode.Forbidden, resultado.StatusCode);
             A.CallTo(() => servicio.LeerCorreoFacturas(A<string>._, A<string>._)).MustNotHaveHappened();
         }
+
+        // 28/12/26: repetir el envío de las facturas de un día (el del 23/12/26 falló entero)
+        [TestMethod]
+        public async Task ReenviarFacturasDia_QuienNoEsDireccionNiInformatica_403SinLeerNada()
+        {
+            IHttpActionResult respuesta = await Controlador().ReenviarFacturasDia(DateTime.Today.AddDays(-1), ensayo: false);
+
+            var resultado = (NegotiatedContentResult<string>)respuesta;
+            Assert.AreEqual(HttpStatusCode.Forbidden, resultado.StatusCode);
+            A.CallTo(() => servicio.LeerFacturasDia(A<DateTime>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task ReenviarFacturasDia_Ensayo_DiceLasFacturasSinLaEspejoYNoMandaNada()
+        {
+            DateTime ayer = DateTime.Today.AddDays(-1);
+            A.CallTo(() => servicio.LeerFacturasDia(ayer)).Returns(new List<FacturaCorreo>
+            {
+                new FacturaCorreo { Empresa = "1", Factura = "NV1", Correo = "a@correo.es" },
+                new FacturaCorreo { Empresa = Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO, Factura = "GB1", Correo = "b@correo.es" }
+            });
+            FacturasController controlador = Controlador(new Claim(ClaimTypes.Role, Constantes.GruposSeguridad.DIRECCION));
+
+            IHttpActionResult respuesta = await controlador.ReenviarFacturasDia(ayer);
+
+            dynamic contenido = respuesta.GetType().GetProperty("Content").GetValue(respuesta);
+            var facturas = (List<FacturaCorreo>)contenido.GetType().GetProperty("Facturas").GetValue(contenido);
+            Assert.AreEqual(1, facturas.Count);
+            Assert.AreEqual("NV1", facturas[0].Factura);
+            A.CallTo(() => servicio.EnviarCorreoSMTP(A<System.Net.Mail.MailMessage>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public void MotivoNoReenviarFacturasDia_SoloUnDiaPasadoDeLosUltimos15()
+        {
+            var hoy = new DateTime(2026, 12, 28);
+            Assert.IsNull(FacturasController.MotivoNoReenviarFacturasDia(new DateTime(2026, 12, 23), hoy));
+            Assert.IsNotNull(FacturasController.MotivoNoReenviarFacturasDia(hoy, hoy));
+            Assert.IsNotNull(FacturasController.MotivoNoReenviarFacturasDia(new DateTime(2026, 12, 12), hoy));
+        }
     }
 }

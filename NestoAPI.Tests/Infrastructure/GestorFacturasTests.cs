@@ -2049,6 +2049,57 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsFalse(correos[0].Subject.Contains("NV22222"), "La factura que falló no debe figurar en el asunto");
         }
 
+        // 28/12/26: el 23/12 no salió ninguna factura porque la ficha del 14040 tenía dos correos separados por un
+        // salto de línea: el constructor lanzaba y el asunto de reserva, con el salto dentro, volvía a lanzar.
+        [TestMethod]
+        public async Task ConstruirCorreosFacturasDia_CorreoConSaltoDeLinea_SeMandaAlClienteYNoTumbaALosDemas()
+        {
+            IServicioFacturas servicio = A.Fake<IServicioFacturas>();
+            var gestor = new GestorFacturasPdfControlado(servicio);
+            var facturas = new List<FacturaCorreo>
+            {
+                new FacturaCorreo { Empresa = "1", Factura = "NV11111", Correo = "antes@correo.es" },
+                new FacturaCorreo { Empresa = "1", Factura = "NV22222", Correo = "repetido@correo.es\r\nrepetido@correo.es" },
+                new FacturaCorreo { Empresa = "1", Factura = "NV33333", Correo = "despues@correo.es" }
+            };
+
+            List<MailMessage> correos = await gestor.ConstruirCorreosFacturasDia(facturas);
+
+            Assert.AreEqual(3, correos.Count);
+            Assert.AreEqual("repetido@correo.es", correos[1].To.Single().Address);
+            Assert.AreEqual("Facturación nº NV22222", correos[1].Subject);
+        }
+
+        [TestMethod]
+        public async Task ConstruirCorreosFacturasDia_CorreoQueNoVale_VaAAdministracionSinSaltosEnElAsuntoYSoloConSuFactura()
+        {
+            IServicioFacturas servicio = A.Fake<IServicioFacturas>();
+            var gestor = new GestorFacturasPdfControlado(servicio);
+            var facturas = new List<FacturaCorreo>
+            {
+                new FacturaCorreo { Empresa = "1", Factura = "NV11111", Correo = "antes@correo.es" },
+                new FacturaCorreo { Empresa = "1", Factura = "NV22222", Correo = "esto no es\r\nun correo" },
+                new FacturaCorreo { Empresa = "1", Factura = "NV33333", Correo = "despues@correo.es" }
+            };
+
+            List<MailMessage> correos = await gestor.ConstruirCorreosFacturasDia(facturas);
+
+            Assert.AreEqual(3, correos.Count);
+            MailMessage malo = correos[1];
+            Assert.AreEqual(Constantes.Correos.CORREO_ADMON, malo.To.Single().Address, "No hereda el destinatario del cliente anterior");
+            Assert.AreEqual(1, malo.Attachments.Count);
+            StringAssert.StartsWith(malo.Subject, "[ERROR: esto no es, un correo]");
+            Assert.AreEqual("antes@correo.es", correos[0].To.Single().Address);
+            Assert.AreEqual(1, correos[0].Attachments.Count);
+        }
+
+        [TestMethod]
+        public void CorreosSinSaltos_SinSaltos_NoTocaNada()
+        {
+            Assert.AreEqual("a@b.es, c@d.es", GestorFacturas.CorreosSinSaltos("a@b.es, c@d.es"));
+            Assert.IsNull(GestorFacturas.CorreosSinSaltos(null));
+        }
+
         [TestMethod]
         public async Task ConstruirCorreosFacturasDia_UnicaFacturaDelClienteFalla_NoSeMandaCorreoVacio()
         {

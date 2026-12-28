@@ -1742,3 +1742,17 @@ Lo vigila la invariante `suplidos-saldo-descuadrado` (área Contabilidad, `Catal
 con alguna cuenta de IVA «SUP» en el plan, saldo de esas cuentas menos la suma de la base de las líneas «SUP» sin facturar; una fila si no
 es cero, con la diferencia en la referencia (si cambia, vuelve a avisar). La cuenta no va escrita en el código: es la que tenga IVA «SUP».
 Sin cuenta creada no devuelve nada. Medida el 22/12/26 con «EX» de sustituto (69 cuentas): 85 ms.
+
+## Envío diario de facturas: un correo mal escrito no tumba el día, y repetir un día (28/12/26)
+- **Caso**: el 23/12/26 no salió por correo NINGUNA factura (70). La ficha del 14040 tenía dos correos del cargo 22 separados por un
+  salto de línea: `new MailMessage(de, para)` lanzaba y el asunto de reserva «[ERROR: {correo}] Facturación nº» llevaba el salto dentro,
+  así que el `catch` volvía a lanzar (`ArgumentException`, «no tiene la forma necesaria para un asunto») y `GET api/Facturas/EnviarFacturasDia`
+  acababa en 500 antes de mandar nada. En ELMAH también como «[Escritura a medias]» (los pases de la app ya creados).
+- **Ahora** (`GestorFacturas.ConstruirCorreosFacturasDia`): `CorreosSinSaltos` trata el salto de línea y el tabulador como separador (sin
+  trozos vacíos ni repetidos; lo demás no se toca) antes de crear el correo; si aun así la dirección no vale, el correo de reserva es uno
+  NUEVO a Administración (antes heredaba destinatarios y adjuntos del cliente anterior) con el asunto en una línea. Los demás clientes salen.
+- **Repetir un día**: `POST api/Facturas/EnviarFacturasDia/Reenviar?dia=2026-12-23&ensayo=true` (Dirección e Informática, 403 a los demás).
+  Ensayo por defecto: devuelve las facturas y los correos sin mandar nada. Solo un día ya pasado y de los últimos 15 (400 de usted).
+  NO sabe si ese día ya salió: repetir un día bueno manda las facturas dos veces. El envío de cada noche sigue siendo el GET sin token.
+- Hay 53 filas de `PersonasContactoCliente` con saltos de línea en el correo (consulta del 28/12/26); con el arreglo ya no rompen nada.
+- Tests: `GestorFacturasTests` (`ConstruirCorreosFacturasDia_CorreoConSaltoDeLinea…`, `…CorreoQueNoVale…`) y `FacturasControllerEnvioCorreoTests` (`ReenviarFacturasDia_…`).
