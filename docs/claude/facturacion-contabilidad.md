@@ -1678,8 +1678,10 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
   y el XML a B2Brouter (Importar, sin casillas): borrador VALIDADA con total 1.027,54 € y transporte PeFAC; Carlos pulsa «Emitir y
   enviar» y a los segundos queda ENVIADA y REGISTRADA: **PeFAC admite la factura solo de suplidos** con la línea informativa a 0. El DUA
   y la carta de pago no van adjuntos (el borrador importado no ofrece adjuntar sin editarlo): se mandan por correo al organismo. La
-  factura queda sin registrar en Verifactu (`MOTIVO_SOLO_SUPLIDOS`). Falta contabilizar la factura de la agencia (el IGIC al Debe de la
-  44000004, sus honorarios a gasto).
+  factura queda sin registrar en Verifactu (`MOTIVO_SOLO_SUPLIDOS`). (5) La factura de la agencia de aduanas (28/12/26), por
+  `POST api/PedidosCompra/CrearAlbaranYFactura` con ensayo antes: dos líneas `TipoLinea` 2 con IVA «EX», sus honorarios con su IGIC (no
+  deducible) a la 62400000 y el IGIC de importación a la 44000004, que queda a cero; `Pedido.Usuario` tiene que ir relleno (sin él la
+  fecha de compras sale «cerrada») y el PDF se adjunta al pedido con `…/Adjuntos`.
 - Sin líneas «SUP», el fichero es el de siempre: el generador solo escribe algo nuevo si hay suplidos, y los tests de siempre siguen sin tocar.
 - PDF y Verifactu (23/12/26, encargo de Carlos del 22/12/26: «mañana terminas Verifactu y PDF»). UN punto separa las líneas para los
   tres (PDF, Verifactu y Facturae): `ReglaSuplidoFactura.Separar` → `LineasSeparadasSuplidos` (`Normales`, `Suplidos`, `ConImpuestos`,
