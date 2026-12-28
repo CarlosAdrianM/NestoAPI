@@ -1,0 +1,49 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-28",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Clientes: anular una ficha cuando deje de tener deuda",
+      "Descripcion": "Si intenta anular una ficha que todavía tiene deuda o pedidos sin servir, Nesto le pregunta si quiere que se anule sola cuando deje de tenerla. Ya no hace falta apuntarlo y revisarlo a mano: cada noche se comprueba y, cuando nada lo impide, la ficha se anula y se le avisa en la campana. Mientras espera, la ficha lo dice («Se anulará cuando deje de tener deuda») y se puede cancelar. También se pregunta al quitar un cliente del listado desde Rapports."
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Eventos: cambiar la forma de pago de una inscripción sin pagar",
+      "Descripcion": "Una inscripción que todavía no está pagada se puede pasar de tarjeta a transferencia o efectivo (y al revés) sin anularla y volver a inscribir. Si tenía un enlace de pago pendiente, se anula solo.",
+      "SugerenciaId": 1777
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Autorizaciones: se pueden autorizar cambios aunque el pedido haya cambiado después",
+      "Descripcion": "Si entre que se pide la autorización y se concede alguien toca otra cosa del pedido (un comentario, la fecha…), ya no hay que volver a pedirla: los cambios se juntan y Nesto le dice cuáles eran de otros. Solo se rechaza si los dos cambios chocan o si han cambiado las líneas.",
+      "SugerenciaId": 1775
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Agencias: aviso al tramitar por Reparto propio un pedido de otra ruta",
+      "Descripcion": "Al tramitar o imprimir la etiqueta por Reparto propio de un pedido cuya ruta no es la nuestra, Nesto avisa y pregunta antes de seguir, para que no salga por error en la furgoneta.",
+      "SugerenciaId": 1773,
+      "Perfiles": ["Almacén", "Tiendas", "Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Reposiciones: un solo aviso por reposición de lo que llega sin etiqueta",
+      "Descripcion": "Los avisos de «llega sin etiqueta» o «el código no se lee» ya no llegan uno por producto: llega uno solo al terminar de recibir la reposición, con la lista dentro. Además, quien no necesite los avisos de reposiciones puede pedir que se los quitemos.",
+      "SugerenciaId": 1797,
+      "Perfiles": ["Almacén", "Tiendas", "Compras"]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Cajas: no se puede cobrar a una ficha anulada",
+      "Descripcion": "Por un número mal tecleado se podía apuntar un cobro en la ficha de un cliente anulado. Ahora Cajas no deja elegir un cliente anulado y, si de verdad hay que cobrarle, hay que recuperar antes la ficha.",
+      "Perfiles": ["Tiendas", "Administración"]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Facturas: el envío diario por correo ya no se para por una dirección mal escrita",
+      "Descripcion": "Un correo con un salto de línea en la ficha de un cliente hacía que ese día no saliera ninguna factura por correo. Ahora ese cliente no detiene a los demás.",
+      "Perfiles": ["Administración"]
+    }
+  ]
+}

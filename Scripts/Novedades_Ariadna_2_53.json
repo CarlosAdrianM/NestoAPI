@@ -1,0 +1,13 @@
+{
+  "Ambito": "Ariadna",
+  "Fecha": "2026-12-28",
+  "Novedades": [
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Reparto: leer en la lista un bulto que sale de una tienda lo recoge",
+      "Descripcion": "Si en la tienda lee, en la lista de paradas, la etiqueta de un bulto de una reposición que va a Algete, Ariadna lo recoge sola y le dice «recogido (1 de 3 bultos)», igual que con «Recoger». Antes decía que la etiqueta no valía y el bulto viajaba sin constar en la furgoneta. Lea todos los bultos y fíjese en la cuenta.",
+      "SugerenciaId": 1793,
+      "Perfiles": ["Almacén"]
+    }
+  ]
+}
