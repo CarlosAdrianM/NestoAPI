@@ -488,6 +488,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
 
             Assert.AreEqual(TipoResultadoReparto.NoEncontrado, bulto.Tipo);
             StringAssert.Contains(bulto.Mensaje, "«Recoger»");
+            Assert.AreEqual("BULTO_SE_RECOGE", bulto.Codigo, "Con él, Ariadna lo recoge ella misma");
             Assert.AreEqual(TipoResultadoReparto.Conflicto, cargar.Tipo);
             StringAssert.Contains(cargar.Mensaje, "«Recoger»");
         }

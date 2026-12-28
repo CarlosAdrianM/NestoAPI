@@ -316,6 +316,21 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             return dto;
         }
 
+        /// <summary>Incidencia 1793: el 404 de GET Bulto de un bulto que no se entrega, se recoge (reposición de una tienda a Algete).</summary>
+        public const string CODIGO_BULTO_SE_RECOGE = "BULTO_SE_RECOGE";
+
+        /// <summary>¿Lo último que consta de ese bulto es que salió de la furgoneta? Sin la furgoneta (script), no.</summary>
+        private async Task<bool> YaDescargado(string codigo)
+        {
+            if (!FurgonetaDisponible())
+            {
+                return false;
+            }
+            List<MovimientoBultoReparto> historia = await paradas.Furgoneta.LeerHistoria(new ConsultaMovimientosBulto { Codigos = new[] { codigo } })
+                .ConfigureAwait(false) ?? new List<MovimientoBultoReparto>();
+            return NucleoFurgoneta.Ultimo(historia, codigo)?.Tipo == TiposMovimientoBulto.DESCARGADO;
+        }
+
         /// <summary>GET Bulto/R81010-2: la parada de reposición en la que está cargado ese bulto.</summary>
         private async Task<ResultadoReparto<EnvioRepartoBultoDTO>> BultoReposicion(int traspaso, int bulto)
         {
@@ -335,8 +350,17 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                     : await paradas.BultosReposicion.LeerOrigenDestino(Constantes.Empresas.EMPRESA_POR_DEFECTO, traspaso).ConfigureAwait(false);
                 if (od?.Destino?.Trim().ToUpperInvariant() == Constantes.Almacenes.ALGETE)
                 {
-                    return ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.NoEncontrado,
+                    if (await YaDescargado(codigo).ConfigureAwait(false))
+                    {
+                        // Ya ha salido de la furgoneta: sin el código, para que releerlo en Algete no lo vuelva a meter en ella.
+                        return ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.Conflicto,
+                            $"El bulto {codigo} ya se ha descargado de la furgoneta. Si se lo vuelve a llevar, léalo con «Recoger».");
+                    }
+                    // Con el código, Ariadna lo recoge ella misma con POST Recoger. Aquí no se escribe nada (es un GET).
+                    ResultadoReparto<EnvioRepartoBultoDTO> seRecoge = ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.NoEncontrado,
                         $"El bulto {codigo} es de una reposición que va a Algete: no es una entrega. Para llevárselo, léalo con «Recoger».");
+                    seRecoge.Codigo = CODIGO_BULTO_SE_RECOGE;
+                    return seRecoge;
                 }
                 return ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.NoEncontrado,
                     $"El bulto {codigo} no está cargado en ninguna parada: cárguelo antes en la furgoneta.");

@@ -169,6 +169,56 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
             return resultado.Contenido.Bultos;
         }
 
+        // ================================================================ GET Bulto de lo que se recoge (incidencia 1793)
+
+        private async Task<(HttpStatusCode Estado, string Cuerpo)> GetBulto(string codigo)
+        {
+            var controlador = new RepartoPropioController(null, servicio)
+            {
+                Request = new HttpRequestMessage(),
+                Configuration = new HttpConfiguration(),
+                User = Almacen()
+            };
+            HttpResponseMessage respuesta = await (await controlador.GetBulto(codigo)).ExecuteAsync(CancellationToken.None);
+            return (respuesta.StatusCode, await respuesta.Content.ReadAsStringAsync());
+        }
+
+        [TestMethod]
+        public async Task GetBulto_DeUnaReposicionAAlgete_404ConElCodigo_YNoEscribeNada()
+        {
+            var (estado, cuerpo) = await GetBulto($"R{TRASPASO_TIENDA}-1");
+
+            Assert.AreEqual(HttpStatusCode.NotFound, estado);
+            StringAssert.Contains(cuerpo, "\"Codigo\":\"BULTO_SE_RECOGE\"");
+            StringAssert.Contains(cuerpo, "«Recoger»");
+            Assert.AreEqual(0, furgoneta.Filas.Count, "Un GET no recoge");
+        }
+
+        [TestMethod]
+        public async Task GetBulto_SinCargarHaciaUnaTienda_404ComoSiempreSinCodigo()
+        {
+            var (estado, cuerpo) = await GetBulto($"R{TRASPASO_A_TIENDA}-1");
+
+            Assert.AreEqual(HttpStatusCode.NotFound, estado);
+            Assert.AreEqual($"{{\"Message\":\"El bulto R{TRASPASO_A_TIENDA}-1 no está cargado en ninguna parada: cárguelo antes en la furgoneta.\"}}", cuerpo);
+        }
+
+        [TestMethod]
+        public async Task GetBulto_YaDescargadoEnAlgete_SinElCodigo_ParaQueReleerloNoLoVuelvaARecoger()
+        {
+            string codigo = $"R{TRASPASO_TIENDA}-1";
+            _ = await servicio.Recoger(Lectura(codigo), ANDRE);
+            StringAssert.Contains((await GetBulto(codigo)).Cuerpo, "BULTO_SE_RECOGE", "En su furgoneta: Recoger dirá que ya lo lleva");
+            ahora = AHORA.AddHours(6);
+            Assert.AreEqual(TipoResultadoReparto.Ok, (await servicio.Descargar(Lectura(codigo), ANDRE)).Tipo);
+
+            var (estado, cuerpo) = await GetBulto(codigo);
+
+            Assert.AreEqual(HttpStatusCode.Conflict, estado);
+            Assert.IsFalse(cuerpo.Contains("BULTO_SE_RECOGE"), cuerpo);
+            StringAssert.Contains(cuerpo, "ya se ha descargado");
+        }
+
         // ================================================================ sin script
 
         [TestMethod]

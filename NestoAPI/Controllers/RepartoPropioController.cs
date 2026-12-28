@@ -369,6 +369,7 @@ namespace NestoAPI.Controllers
         }
 
         // GET api/RepartoPropio/Bulto/RP123456-2
+        // Incidencia 1793: 404 con Codigo BULTO_SE_RECOGE si es de una reposición que va a Algete (Ariadna llama entonces a POST Recoger)
         [HttpGet]
         [Route("Bulto/{codigo}")]
         [ResponseType(typeof(EnvioRepartoBultoDTO))]
@@ -721,7 +722,10 @@ namespace NestoAPI.Controllers
                 case TipoResultadoReparto.SinContenido:
                     return StatusCode(HttpStatusCode.NoContent);
                 case TipoResultadoReparto.NoEncontrado:
-                    return Content(HttpStatusCode.NotFound, new { Message = resultado.Mensaje });
+                    // Incidencia 1793: con código (BULTO_SE_RECOGE), también Codigo; sin él, el cuerpo de siempre
+                    return resultado.Codigo == null
+                        ? Content(HttpStatusCode.NotFound, new { Message = resultado.Mensaje })
+                        : (IHttpActionResult)Content(HttpStatusCode.NotFound, new { Message = resultado.Mensaje, resultado.Codigo });
                 case TipoResultadoReparto.Conflicto:
                     if (resultado.Codigo == CandadoFurgonetaEnvio.CODIGO_EN_FURGONETA && resultado.Detalles is BultosEnFurgoneta furgoneta)
                     {
