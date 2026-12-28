@@ -1529,8 +1529,8 @@ namespace NestoAPI.Controllers
 
         /// <summary>
         /// Sugerencia 1773 (envío 252439, pedido 933064): EL sitio donde se mira si un envío del reparto propio, aún sin tramitar, es de un
-        /// pedido de otra ruta (<see cref="Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena"/>). Lo usan Tramitar e
-        /// ImprimirEtiqueta y, a través de ellos, la etiqueta del packing de Ariadna. Con <paramref name="avisa"/> y sin confirmar, el 409;
+        /// pedido de otra ruta (<see cref="Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena"/>). Lo usan Tramitar,
+        /// ConfirmarTramitacion e ImprimirEtiqueta y, a través de ellos, la etiqueta del packing de Ariadna. Con <paramref name="avisa"/> y sin confirmar, el 409;
         /// confirmado, la ruta ajena, para el rastro. Sin ninguno de los dos no se lee nada. Un tramitado ya se decidió: reimprimirlo no
         /// pregunta. Si no se puede leer la ruta, ELMAH y adelante.
         /// </summary>
@@ -2769,11 +2769,12 @@ namespace NestoAPI.Controllers
         /// Sustituye a <c>AgenciaService.TramitarEnvio</c> del cliente, que escribía por Entity
         /// Framework y llamaba a <c>prdContabilizar</c> por su cuenta. El usuario del asiento sale
         /// del JWT, no del cliente (ver reference_prdcontabilizar_usuario_api).
+        /// Sugerencia 1773: ?avisaRutaAjena=true y ?confirmarRutaAjena=true, como en Tramitar (<see cref="GuardaRutaAjena"/>).
         /// </summary>
         [HttpPost]
         [Route("api/EnviosAgencias/{id:int}/ConfirmarTramitacion")]
         [ResponseType(typeof(ResultadoTramitacionEnvio))]
-        public async Task<IHttpActionResult> ConfirmarTramitacion(int id, bool yaEstaAqui = false)
+        public async Task<IHttpActionResult> ConfirmarTramitacion(int id, bool yaEstaAqui = false, bool avisaRutaAjena = false, bool confirmarRutaAjena = false)
         {
             // NestoAPI#870: un reenvío no se da por tramitado hasta que la caja del original ha vuelto (o «Ya está aquí»). La guarda
             // solo actúa con el reenvío por debajo de tramitado.
@@ -2782,9 +2783,23 @@ namespace NestoAPI.Controllers
             {
                 return sinCaja;
             }
+            // Sugerencia 1773: el botón «Tramitar» de un envío del reparto propio de un pedido de otra ruta también pregunta. El envío solo
+            // se lee si el cliente manda alguno de los dos avisos.
+            EnviosAgencia envio = avisaRutaAjena || confirmarRutaAjena ? await LeerEnvioParaCandado(id) : null;
+            string rutaAjenaConfirmada = null;
+            if (envio != null)
+            {
+                IHttpActionResult preguntaRuta;
+                (preguntaRuta, rutaAjenaConfirmada) = await GuardaRutaAjena(envio, avisaRutaAjena, confirmarRutaAjena);
+                if (preguntaRuta != null)
+                {
+                    return preguntaRuta;
+                }
+            }
             string usuario = UsuarioAuditoriaHelper.Resolver(User, "NestoAPI");
             ITramitacionEnviosService servicio = tramitacionEnviosService ?? new TramitacionEnviosService(db);
             ResultadoTramitacionEnvio resultado = await servicio.TramitarAsync(id, usuario);
+            await DejarRastroRutaAjena(envio, rutaAjenaConfirmada);
             return Ok(resultado);
         }
 

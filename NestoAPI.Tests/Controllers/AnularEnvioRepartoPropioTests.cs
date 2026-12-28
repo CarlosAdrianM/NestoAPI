@@ -640,6 +640,47 @@ namespace NestoAPI.Tests.Controllers
         }
 
         [TestMethod]
+        public async Task Sugerencia1773_ConfirmarTramitacion_RutaAjena_PreguntaYConfirmadaTramitaYDejaRastro()
+        {
+            EnviosAgencia envio = ConRuta("00", "RP252439");
+
+            var pregunta = await controller.ConfirmarTramitacion(252439, avisaRutaAjena: true) as NegotiatedContentResult<Conflicto409ConCodigoDTO>;
+
+            Assert.AreEqual(HttpStatusCode.Conflict, pregunta?.StatusCode);
+            Assert.AreEqual("REPARTO_PROPIO_RUTA_AJENA", pregunta.Content.Codigo);
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_EN_CURSO, envio.Estado);
+            Assert.AreEqual(0, rastrosRutaAjena.Count);
+
+            IHttpActionResult confirmado = await controller.ConfirmarTramitacion(252439, avisaRutaAjena: true, confirmarRutaAjena: true);
+
+            Assert.IsInstanceOfType(confirmado, typeof(OkNegotiatedContentResult<ResultadoTramitacionEnvio>));
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_TRAMITADO, envio.Estado);
+            Assert.AreEqual("{\"Pedido\":930294,\"Ruta\":\"00\"}", rastrosRutaAjena.Single().Json);
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_ConfirmarTramitacion_ClienteViejo_OtraAgencia_RutaPropiaOYaTramitado_NoPregunta()
+        {
+            _ = ConRuta("00", "RP252439");
+            Assert.IsInstanceOfType(await controller.ConfirmarTramitacion(252439), typeof(OkNegotiatedContentResult<ResultadoTramitacionEnvio>));
+            Assert.AreEqual(0, lecturasRuta);
+
+            // Ya tramitado (lo acaba de dejar así la llamada anterior)
+            Assert.IsInstanceOfType(await controller.ConfirmarTramitacion(252439, avisaRutaAjena: true), typeof(OkNegotiatedContentResult<ResultadoTramitacionEnvio>));
+            Assert.AreEqual(0, lecturasRuta);
+
+            envios.Clear();
+            ConRuta("00", "123").Agencia = Constantes.Agencias.AGENCIA_GLS;
+            Assert.IsInstanceOfType(await controller.ConfirmarTramitacion(252439, avisaRutaAjena: true), typeof(OkNegotiatedContentResult<ResultadoTramitacionEnvio>));
+            Assert.AreEqual(0, lecturasRuta);
+
+            envios.Clear();
+            _ = ConRuta("AT", "RP252439");
+            Assert.IsInstanceOfType(await controller.ConfirmarTramitacion(252439, avisaRutaAjena: true, confirmarRutaAjena: true), typeof(OkNegotiatedContentResult<ResultadoTramitacionEnvio>));
+            Assert.AreEqual(0, rastrosRutaAjena.Count);
+        }
+
+        [TestMethod]
         public async Task Sugerencia1773_LaRutaDelPedido_LaDeLaEmpresaDelEnvioYSiNoLaDeLaUno()
         {
             var cabeceras = new List<CabPedidoVta>
