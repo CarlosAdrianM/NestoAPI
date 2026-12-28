@@ -350,6 +350,8 @@ namespace NestoAPI.Infraestructure.Eventos
         /// </summary>
         Task<InscripcionEventoDTO> Anular(int id, IPrincipal usuario, bool anularEnlace);
         Task<InscripcionEventoDTO> MarcarPagada(int id, MarcarPagoInscripcionDTO peticion, IPrincipal usuario);
+        /// <summary>Sugerencia 1777: cambia cómo va a pagar una inscripción sin pagar, anulando su enlace de pago si lo tiene. Solo la casa.</summary>
+        Task<InscripcionEventoDTO> CambiarFormaPago(int id, CambiarFormaPagoInscripcionDTO peticion, IPrincipal usuario);
         Task<List<InscripcionEventoDTO>> PasarLista(int eventoId, AsistenciaEventoDTO peticion, IPrincipal usuario);
         /// <summary>NestoAPI#612: relanzar a mano la facturación del curso desde donde se quedó.</summary>
         Task<InscripcionEventoDTO> FacturarCurso(int id, IPrincipal usuario);
@@ -612,6 +614,9 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             // 16/12/26: anular la inscripción con su enlace (AnulacionInscripcionConEnlace.cs)
             AnularEnlacesPago = (empresa, ids) => AnulacionEnlacesPago.Anular(this.db, empresa, ids);
             EnTransaccion = (operacion, trabajo) => UnidadDeTrabajo.TodoONadaAsync(this.db, operacion, u => trabajo());
+            // Sugerencia 1777: cambiar la forma de pago (CambioFormaPagoInscripcion.cs)
+            LeerEstadoBloqueando = LeerEstadoBloqueandoSql;
+            ApuntarModificacion = ApuntarModificacionSql;
         }
 
         // ---------------- Inscribir ----------------
@@ -892,17 +897,7 @@ GROUP BY RTRIM(c.[Nº Cliente])";
                 RespuestaIniciarPago enlace;
                 try
                 {
-                    enlace = await pagos().IniciarPago(new SolicitudPagoTPV
-                    {
-                        Empresa = empresa,
-                        Cliente = cliente,
-                        Contacto = contacto,
-                        Importe = importe,
-                        Descripcion = ConceptoPago(evento),
-                        Correo = Limpiar(peticion.Correo),
-                        Documento = DocumentoPago(inscripcion.Id),
-                        Vendedor = Limpiar(ficha.Vendedor)
-                    }, UsuarioAuditoriaHelper.Resolver(usuario, usuarioAuditoria)).ConfigureAwait(false);
+                    enlace = await IniciarEnlacePago(inscripcion, evento, ficha, importe, peticion.Correo, usuario).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -952,6 +947,21 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             EncolarAvisos(inscripcion);
             return dto;
         }
+
+        /// <summary>El enlace de pago de UNA inscripción por <paramref name="importe"/> (inscribir y cambiar la forma de pago, sugerencia 1777).</summary>
+        private Task<RespuestaIniciarPago> IniciarEnlacePago(EventoInscripcion inscripcion, Evento evento, Cliente ficha, decimal importe, string correo,
+            IPrincipal usuario) =>
+            pagos().IniciarPago(new SolicitudPagoTPV
+            {
+                Empresa = EmpresaOPorDefecto(inscripcion.Empresa),
+                Cliente = Limpiar(inscripcion.Cliente),
+                Contacto = Limpiar(inscripcion.Contacto),
+                Importe = importe,
+                Descripcion = ConceptoPago(evento),
+                Correo = Limpiar(correo),
+                Documento = DocumentoPago(inscripcion.Id),
+                Vendedor = Limpiar(ficha.Vendedor)
+            }, UsuarioAuditoriaHelper.Resolver(usuario, UsuarioDe(usuario)));
 
         /// <summary>
         /// Sugerencia 776: si a la ficha le falta el teléfono o el correo (<see cref="AvisosFichaInscripcion"/>). Nunca
@@ -2460,13 +2470,15 @@ GROUP BY RTRIM(c.[Nº Cliente])";
                 DateTime liberacion = (limite.Value < hoy ? hoy : limite.Value).AddDays(1);
                 avisos.Add(new AvisoPagoInscripcion { Evento = r.Key, Inscripcion = r.Value, FechaLimite = limite.Value, FechaLiberacion = liberacion });
             }
-            List<int> pagos = avisos.Where(a => a.Inscripcion.PagoTPVId.HasValue).Select(a => a.Inscripcion.PagoTPVId.Value).Distinct().ToList();
+            // Sugerencia 1777: sin el enlace anulado al cambiar la forma de pago (la de transferencia lleva los datos de la cuenta)
+            List<int> pagos = avisos.Where(a => ReglaCambiarFormaPagoInscripcion.PagaConEnlace(a.Inscripcion)).Select(a => a.Inscripcion.PagoTPVId.Value).Distinct().ToList();
             if (pagos.Any())
             {
                 Dictionary<int, Guid> tokens = (await db.PagosTPV.Where(p => pagos.Contains(p.Id))
-                    .Select(p => new { p.Id, p.TokenAcceso }).ToListAsync().ConfigureAwait(false))
+                    .Select(p => new { p.Id, p.TokenAcceso, p.Estado }).ToListAsync().ConfigureAwait(false))
+                    .Where(p => EnlaceSePuedePagar(p.Estado))
                     .ToDictionary(p => p.Id, p => p.TokenAcceso);
-                foreach (AvisoPagoInscripcion aviso in avisos.Where(a => a.Inscripcion.PagoTPVId.HasValue))
+                foreach (AvisoPagoInscripcion aviso in avisos.Where(a => ReglaCambiarFormaPagoInscripcion.PagaConEnlace(a.Inscripcion)))
                 {
                     if (tokens.TryGetValue(aviso.Inscripcion.PagoTPVId.Value, out Guid token))
                     {
@@ -2857,7 +2869,8 @@ GROUP BY RTRIM(c.[Nº Cliente])";
             Dictionary<int, string> formas = await RepositorioFormaAsistenciaEventos.LeerSinFallar(FormasAsistencia, deMixtos).ConfigureAwait(false);
 
             var porPagar = new HashSet<int>(inscripciones
-                .Where(i => i.PagoTPVId.HasValue && (EstadoDe(i) == EstadoInscripcionEvento.Reservada || EstadoDe(i) == EstadoInscripcionEvento.Caducada))
+                .Where(i => ReglaCambiarFormaPagoInscripcion.PagaConEnlace(i)
+                    && (EstadoDe(i) == EstadoInscripcionEvento.Reservada || EstadoDe(i) == EstadoInscripcionEvento.Caducada))
                 .Select(i => i.Id));
             List<int> pagosPendientes = inscripciones.Where(i => porPagar.Contains(i.Id))
                 .Select(i => i.PagoTPVId.Value).Distinct().ToList();

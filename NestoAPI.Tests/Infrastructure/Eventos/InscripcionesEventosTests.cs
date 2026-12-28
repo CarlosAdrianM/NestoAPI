@@ -973,10 +973,12 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
         private ServicioInscripcionesEventos ServicioAnularConEnlace(Action antesDeAnular = null)
         {
             modificaciones = new List<Modificacion>();
-            DbSet<Modificacion> fakeModificaciones = Crear(modificaciones);
-            A.CallTo(() => fakeModificaciones.Add(A<Modificacion>._)).ReturnsLazily((Modificacion m) => { modificaciones.Add(m); return m; });
-            A.CallTo(() => db.Modificaciones).Returns(fakeModificaciones);
             ServicioInscripcionesEventos servicio = Servicio();
+            servicio.ApuntarModificacion = (tabla, anterior, nuevo, usuario) =>
+            {
+                modificaciones.Add(new Modificacion { Tabla = tabla, Anterior = anterior, Nuevo = nuevo, Usuario = usuario });
+                return Task.CompletedTask;
+            };
             servicio.EnTransaccion = (operacion, trabajo) => trabajo();
             servicio.AnularEnlacesPago = (empresa, ids) =>
             {
@@ -1182,6 +1184,236 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
             StringAssert.Contains(dto.Avisos.Single(), "240,00 €");
             Assert.IsFalse(dto.Avisos.Single().Contains("Administración"));
+        }
+
+        // ---------------- Sugerencia 1777: cambiar la forma de pago de una inscripción sin pagar ----------------
+
+        private ServicioInscripcionesEventos ServicioCambiarForma(Action antesDeAnular = null, Func<string> estadoAlBloquear = null)
+        {
+            ServicioInscripcionesEventos servicio = ServicioAnularConEnlace(antesDeAnular);
+            servicio.LeerEstadoBloqueando = id => Task.FromResult(estadoAlBloquear?.Invoke() ?? inscripciones.Single(i => i.Id == id).Estado);
+            return servicio;
+        }
+
+        private EventoInscripcion ReservadaConForma(string forma, int? pago = null, int id = 1, int evento = EVENTO_REINA)
+        {
+            EventoInscripcion i = Inscripcion(id, evento, "15191", EstadoInscripcionEvento.Reservada, HOY.AddDays(3), pago);
+            i.FormaPago = forma;
+            i.Modalidad = "Reembolsable";
+            return i;
+        }
+
+        private static CambiarFormaPagoInscripcionDTO A_(string forma, bool generar = false, bool ensayo = false, string correo = null) =>
+            new CambiarFormaPagoInscripcionDTO { FormaPago = forma, GenerarEnlacePago = generar, Ensayo = ensayo, Correo = correo };
+
+        [TestMethod]
+        public async Task Sugerencia1777_TarjetaConEnlacePendienteATransferencia_AnulaElEnlaceYDejaLosDosRastros()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            EventoInscripcion i = ReservadaConForma("Tarjeta", 700);
+
+            InscripcionEventoDTO dto = await ServicioCambiarForma().CambiarFormaPago(1, A_("Transferencia"), VENDEDOR);
+
+            Assert.AreEqual("Transferencia", i.FormaPago);
+            Assert.AreEqual("Reservada", i.Estado);
+            Assert.AreEqual(HOY.AddDays(3), i.FechaLimitePago, "El último día para pagar no cambia");
+            Assert.AreEqual(Constantes.EstadosPagoTPV.CANCELADO, pagosTPV.Single().Estado);
+            Assert.AreEqual(ResultadoEnlaceAlAnularInscripcion.Anulado, dto.ResultadoEnlacePago);
+            Assert.AreEqual("Transferencia", dto.FormaPago);
+            Assert.IsNull(dto.UrlPago);
+            Assert.AreEqual("La inscripción ha pasado a transferencia y se ha anulado su enlace de pago de 120,00 €: el cliente ya no puede pagarlo.", dto.Avisos.Single());
+            Modificacion delEnlace = modificaciones.Single(m => m.Tabla == "PagosTPV");
+            StringAssert.Contains(delEnlace.Nuevo, "Cambiada la forma de pago de la inscripción 1 del evento 1");
+            Modificacion delCambio = modificaciones.Single(m => m.Tabla == "InscripcionFormaPago");
+            Assert.AreEqual("1: Tarjeta", delCambio.Anterior);
+            Assert.AreEqual("Transferencia", delCambio.Nuevo);
+            Assert.AreEqual("NUEVAVISION\\Jesus", delCambio.Usuario);
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_Ensayo_NoCambiaNadaYDiceLoQuePasaria()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            EventoInscripcion i = ReservadaConForma("Tarjeta", 700);
+
+            InscripcionEventoDTO dto = await ServicioCambiarForma().CambiarFormaPago(1, A_("Transferencia", ensayo: true), VENDEDOR);
+
+            Assert.AreEqual("Tarjeta", i.FormaPago);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
+            Assert.AreEqual("La inscripción pasará a transferencia y se anulará su enlace de pago de 120,00 €: el cliente ya no podrá pagarlo.", dto.Avisos.Single());
+            Assert.IsFalse(modificaciones.Any());
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_EnsayoATarjetaConEnlace_NoGeneraNada()
+        {
+            _ = ReservadaConForma("Efectivo");
+
+            InscripcionEventoDTO dto = await ServicioCambiarForma().CambiarFormaPago(1, A_("Tarjeta", generar: true, ensayo: true), VENDEDOR);
+
+            StringAssert.Contains(dto.Avisos.Last(), "Se generará un enlace de pago nuevo de 50,00 €");
+            A.CallTo(() => pagos.IniciarPago(A<SolicitudPagoTPV>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_ATarjetaGenerandoEnlace_ElMismoEnlaceQueInscribir()
+        {
+            EventoInscripcion i = ReservadaConForma("Transferencia");
+
+            InscripcionEventoDTO dto = await ServicioCambiarForma().CambiarFormaPago(1, A_("Tarjeta", generar: true, correo: " luna@example.com "), VENDEDOR);
+
+            Assert.AreEqual("Tarjeta", i.FormaPago);
+            Assert.AreEqual(555, i.PagoTPVId);
+            StringAssert.StartsWith(dto.UrlPago, "https://api.nuevavision.es/pago/");
+            Assert.AreEqual(50m, dto.ImporteEnlacePago);
+            Assert.AreEqual(ResultadoEnlaceAlAnularInscripcion.SinEnlace, dto.ResultadoEnlacePago);
+            A.CallTo(() => pagos.IniciarPago(A<SolicitudPagoTPV>.That.Matches(s => s.Empresa == "1" && s.Cliente == "15191" && s.Contacto == "0"
+                && s.Importe == 50 && s.Documento == "INS1" && s.Descripcion == "Señal Masterclass Cloasma" && s.Correo == "luna@example.com" && s.Vendedor == "JE"),
+                A<string>._)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_FallaElEnlaceNuevo_ElCambioQuedaHechoYSeDice()
+        {
+            EventoInscripcion i = ReservadaConForma("Transferencia");
+            A.CallTo(() => pagos.IniciarPago(A<SolicitudPagoTPV>._, A<string>._)).Throws(new Exception("Redsys no contesta"));
+
+            InscripcionEventoDTO dto = await ServicioCambiarForma().CambiarFormaPago(1, A_("Tarjeta", generar: true), VENDEDOR);
+
+            Assert.AreEqual("Tarjeta", i.FormaPago);
+            Assert.IsNull(i.PagoTPVId);
+            Assert.IsNull(dto.UrlPago);
+            StringAssert.Contains(dto.Avisos.Last(), "No se ha podido generar el enlace de pago, pero la forma de pago sí ha cambiado");
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_LaMisma_SinCambios()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            _ = ReservadaConForma("Tarjeta", 700);
+
+            InscripcionEventoDTO dto = await ServicioCambiarForma().CambiarFormaPago(1, A_("Tarjeta", generar: true), VENDEDOR);
+
+            Assert.AreEqual("Ya tenía esa forma de pago.", dto.Avisos.Single());
+            Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
+            A.CallTo(() => pagos.IniciarPago(A<SolicitudPagoTPV>._, A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_TarjetaSinEnlaceQueSePuedaPagar_GeneraElEnlace()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.CANCELADO);
+            EventoInscripcion i = ReservadaConForma("Tarjeta", 700);
+
+            InscripcionEventoDTO dto = await ServicioCambiarForma().CambiarFormaPago(1, A_("Tarjeta", generar: true), VENDEDOR);
+
+            Assert.AreEqual(555, i.PagoTPVId);
+            Assert.IsNotNull(dto.UrlPago);
+            Assert.IsFalse(modificaciones.Any(), "La forma de pago no ha cambiado");
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_EnlacePagadoAlLeerOEntreMedias_409YNadaCambia()
+        {
+            PagoTPV enlace = Enlace(700, Constantes.EstadosPagoTPV.AUTORIZADO);
+            EventoInscripcion i = ReservadaConForma("Tarjeta", 700);
+
+            var alLeer = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => ServicioCambiarForma().CambiarFormaPago(1, A_("Efectivo"), VENDEDOR));
+            enlace.Estado = Constantes.EstadosPagoTPV.PENDIENTE;
+            var entreMedias = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() =>
+                ServicioCambiarForma(() => enlace.Estado = Constantes.EstadosPagoTPV.AUTORIZADO).CambiarFormaPago(1, A_("Efectivo"), VENDEDOR));
+
+            foreach (NestoBusinessException ex in new[] { alLeer, entreMedias })
+            {
+                Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
+                Assert.AreEqual("ENLACE_PAGO_PAGADO", ex.Context.ErrorCode);
+            }
+            Assert.AreEqual("Tarjeta", i.FormaPago);
+            Assert.IsFalse(modificaciones.Any());
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_CobradaEnCajasEntreMedias_409YNadaCambia()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE);
+            EventoInscripcion i = ReservadaConForma("Tarjeta", 700);
+
+            var ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() =>
+                ServicioCambiarForma(estadoAlBloquear: () => "Pagada").CambiarFormaPago(1, A_("Efectivo"), VENDEDOR));
+
+            Assert.AreEqual("INSCRIPCION_YA_PAGADA", ex.Context.ErrorCode);
+            Assert.AreEqual("Tarjeta", i.FormaPago);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_EnlaceCompartido_409YNadaCambia()
+        {
+            Enlace(700, Constantes.EstadosPagoTPV.PENDIENTE, 240);
+            EventoInscripcion i = ReservadaConForma("Tarjeta", 700);
+            _ = ReservadaConForma("Tarjeta", 700, 2, EVENTO_ALCOBENDAS);
+
+            var ex = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => ServicioCambiarForma().CambiarFormaPago(1, A_("Transferencia"), VENDEDOR));
+
+            Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
+            Assert.AreEqual("ENLACE_PAGO_COMPARTIDO", ex.Context.ErrorCode);
+            Assert.AreEqual("Esta inscripción se paga con un enlace compartido con la inscripción 2: no se puede cambiar su forma de pago por separado.", ex.Message);
+            Assert.AreEqual("Tarjeta", i.FormaPago);
+            Assert.AreEqual(Constantes.EstadosPagoTPV.PENDIENTE, pagosTPV.Single().Estado);
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_ClienteDeLaTienda403_NoExiste404_FormaDesconocida400()
+        {
+            _ = ReservadaConForma("Tarjeta");
+
+            var tienda = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => ServicioCambiarForma().CambiarFormaPago(1, A_("Efectivo"), ClienteTienda("15191")));
+            var noExiste = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => ServicioCambiarForma().CambiarFormaPago(99, A_("Efectivo"), VENDEDOR));
+            var desconocida = await Assert.ThrowsExceptionAsync<NestoBusinessException>(() => ServicioCambiarForma().CambiarFormaPago(1, A_("Bizum"), VENDEDOR));
+
+            Assert.AreEqual(HttpStatusCode.Forbidden, tienda.StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, noExiste.StatusCode);
+            Assert.AreEqual(HttpStatusCode.BadRequest, desconocida.StatusCode);
+        }
+
+        [TestMethod]
+        public void ReglaCambiarFormaPago_SoloReservadaDePago()
+        {
+            foreach (EstadoInscripcionEvento pagada in new[] { EstadoInscripcionEvento.Pagada, EstadoInscripcionEvento.Facturada, EstadoInscripcionEvento.Asistio, EstadoInscripcionEvento.NoAsistio })
+            {
+                NestoBusinessException ex = ReglaCambiarFormaPagoInscripcion.ErrorPorEstado(pagada, false);
+                Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
+                Assert.AreEqual("INSCRIPCION_YA_PAGADA", ex.Context.ErrorCode);
+            }
+            StringAssert.Contains(ReglaCambiarFormaPagoInscripcion.ErrorPorEstado(EstadoInscripcionEvento.Anulada, false).Message, "anulada");
+            StringAssert.Contains(ReglaCambiarFormaPagoInscripcion.ErrorPorEstado(EstadoInscripcionEvento.Caducada, false).Message, "caducada");
+            Assert.AreEqual(HttpStatusCode.BadRequest, ReglaCambiarFormaPagoInscripcion.ErrorPorEstado(EstadoInscripcionEvento.Inscrita, false).StatusCode);
+            StringAssert.Contains(ReglaCambiarFormaPagoInscripcion.ErrorPorEstado(EstadoInscripcionEvento.Reservada, true).Message, "gratuita");
+            Assert.IsNull(ReglaCambiarFormaPagoInscripcion.ErrorPorEstado(EstadoInscripcionEvento.Reservada, false));
+        }
+
+        [TestMethod]
+        public async Task CambiarFormaPago_ElAvisoDePagoYLaListaYaNoLlevanElEnlaceAnulado()
+        {
+            // Denegado con el reintento pendiente: el original sigue «Denegado» tras anular la cadena
+            Enlace(700, Constantes.EstadosPagoTPV.DENEGADO);
+            Enlace(701, Constantes.EstadosPagoTPV.PENDIENTE, original: 700);
+            Enlace(710, Constantes.EstadosPagoTPV.PENDIENTE);
+            ReservadaConForma("Tarjeta", 700).FechaLimitePago = HOY.AddDays(1);
+            ReservadaConForma("Tarjeta", 710, 2).FechaLimitePago = HOY.AddDays(1);
+            ServicioInscripcionesEventos servicio = ServicioCambiarForma();
+
+            _ = await servicio.CambiarFormaPago(1, A_("Transferencia"), VENDEDOR);
+            List<AvisoPagoInscripcion> avisos = await servicio.PendientesDeAvisoPago();
+            List<InscripcionEventoDTO> lista = await servicio.LeerInscripcionesEvento(EVENTO_REINA, VENDEDOR);
+
+            Assert.IsNull(avisos.Single(a => a.Inscripcion.Id == 1).UrlPago);
+            Assert.IsNotNull(avisos.Single(a => a.Inscripcion.Id == 2).UrlPago);
+            Assert.IsNull(lista.Single(i => i.Id == 1).UrlPago);
+            Assert.IsNotNull(lista.Single(i => i.Id == 2).UrlPago);
         }
 
         [TestMethod]

@@ -159,15 +159,17 @@ namespace NestoAPI.Infraestructure.Eventos
         /// <summary>La página del enlace de pago de cada aviso que lo tiene (mientras se puede pagar).</summary>
         private async Task PonerUrlsPago(List<AvisoPlazasLlenasInscripcion> avisos)
         {
-            List<int> pagos = avisos.Where(a => a.Inscripcion.PagoTPVId.HasValue).Select(a => a.Inscripcion.PagoTPVId.Value).Distinct().ToList();
+            // Sugerencia 1777: sin el enlace anulado al cambiar la forma de pago
+            List<int> pagos = avisos.Where(a => ReglaCambiarFormaPagoInscripcion.PagaConEnlace(a.Inscripcion)).Select(a => a.Inscripcion.PagoTPVId.Value).Distinct().ToList();
             if (!pagos.Any())
             {
                 return;
             }
             Dictionary<int, Guid> tokens = (await db.PagosTPV.Where(p => pagos.Contains(p.Id))
-                .Select(p => new { p.Id, p.TokenAcceso }).ToListAsync().ConfigureAwait(false))
+                .Select(p => new { p.Id, p.TokenAcceso, p.Estado }).ToListAsync().ConfigureAwait(false))
+                .Where(p => EnlaceSePuedePagar(p.Estado))
                 .GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First().TokenAcceso);
-            foreach (AvisoPlazasLlenasInscripcion aviso in avisos.Where(a => a.Inscripcion.PagoTPVId.HasValue))
+            foreach (AvisoPlazasLlenasInscripcion aviso in avisos.Where(a => ReglaCambiarFormaPagoInscripcion.PagaConEnlace(a.Inscripcion)))
             {
                 if (tokens.TryGetValue(aviso.Inscripcion.PagoTPVId.Value, out Guid token))
                 {

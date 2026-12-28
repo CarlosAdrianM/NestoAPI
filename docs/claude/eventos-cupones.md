@@ -49,6 +49,29 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
   anulado (`TextosAnularInscripcion`). Con una API anterior el parámetro se ignora y Nesto dice que el enlace NO se ha anulado.
 - Pendiente fuera de aquí: NestoApp y la tienda (TNV) siguen llamando sin el parámetro (el enlace se queda pendiente como antes).
 
+### Cambiar la forma de pago de una inscripción sin pagar (sugerencia 1777, 28/12/26)
+- Caso: Lidia quería pasar una inscripción de tarjeta (enlace pendiente) a transferencia y había que anularla y volver a inscribir. Decisión de
+  Carlos (23/12/26): se puede cambiar MIENTRAS NO ESTÉ PAGADA, anulando su enlace de pago si lo tiene.
+- `PUT api/Eventos/Inscripciones/{id}/FormaPago` { FormaPago, GenerarEnlacePago?, Correo?, Ensayo? } (`CambioFormaPagoInscripcion.cs`, regla pura
+  `ReglaCambiarFormaPagoInscripcion.Decidir`). Cualquiera de la casa, como anular; el cliente de la tienda online, 403. Ensayo = true no cambia
+  nada y contesta lo que pasaría (con los mismos 400 y 409).
+- Solo Reservada y de pago. Pagada (o facturada, o con la asistencia pasada) → 409 `INSCRIPCION_YA_PAGADA`; anulada, caducada o gratuita → 400.
+  Enlace cobrado (al leer, o el UPDATE ya no lo encuentra pendiente) → 409 `ENLACE_PAGO_PAGADO`; compartido con otra sin anular → 409
+  `ENLACE_PAGO_COMPARTIDO`. Con un 409 no cambia nada. La misma forma: 200 «Ya tenía esa forma de pago.», salvo tarjeta con `GenerarEnlacePago` y
+  sin ningún enlace pendiente en su cadena, que genera uno.
+- UNA transacción (`EnTransaccion` → `UnidadDeTrabajo.TodoONadaAsync`): relee el estado con UPDLOCK (`RepositorioCobroSenalCaja.SQL_ESTADO`, por si
+  se está cobrando en Cajas), anula la cadena del enlace con el MISMO núcleo que anular la inscripción (`LeerEnlaceDeLaInscripcion`,
+  `AnularEnlacesConRastro`), cambia la forma y deja el rastro (Modificaciones, Tabla `InscripcionFormaPago`, «{id}: Tarjeta» → «Transferencia»).
+  El último día para pagar NO cambia.
+- El enlace nuevo, con el mismo método que inscribir (`IniciarEnlacePago`, la señal de su modalidad), DESPUÉS de confirmar: si falla, el cambio
+  queda hecho, va a ELMAH y se dice en `Avisos`.
+- `PagoTPVId` se CONSERVA al pasar a transferencia o efectivo (si la clienta ya tenía Redsys abierto y paga, la inscripción se reconoce). Por eso
+  las listas y los avisos de pago solo dan el enlace si `PagaConEnlace` (forma Tarjeta o sin indicar) y se puede pagar: antes los avisos no
+  miraban el estado del enlace. Al generar uno nuevo se sobrescribe: un pago tardío del viejo quedaría solo en el extracto.
+- El rastro va por SQL (`ApuntarModificacion`), no por EF: `Modificaciones.Usuario` es Computed en el EDMX y EF dejaba la cuenta del servidor.
+  Corregido también en «anular la inscripción con su enlace», que hasta el 28/12/26 no guardaba el usuario real.
+- Nesto: «Cambiar forma de pago…» en los inscritos (botón y menú), con diálogo para elegir la forma y Sí/No que dice lo que va a pasar.
+
 ### Lista de asistencia: eventos online y lista sin nadie marcado (NestoAPI#908, Masterclass Rosácea 24/11/26)
 - LA REGLA (pura) `ReglasListaAsistencia` (`Infraestructure/Eventos/ListaAsistenciaEvento.cs`). Evento ONLINE (`FormatosEvento.EsOnline`; el Mixto
   sí pasa lista): `POST api/Eventos/{id}/Asistencia` → 400 `LISTA_EVENTO_ONLINE` sin tocar nada; al día siguiente el job de siempre

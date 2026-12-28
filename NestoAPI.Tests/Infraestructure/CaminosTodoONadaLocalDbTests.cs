@@ -42,7 +42,7 @@ namespace NestoAPI.Tests.Infraestructure
         /// <summary>Las tablas del EDMX que tocan los caminos migrados (nombre del EntitySet del SSDL).</summary>
         internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
             "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria",
-            "Productos", "ExtractoProducto", "CódigosPostales" };
+            "Productos", "ExtractoProducto", "CódigosPostales", "Eventos", "EventosInscripciones" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -299,6 +299,19 @@ RETURN 1";
 
         [TestMethod]
         public void EnvioPerdidoHaVuelto_YaAparecido_409SinTocarNada() => Escenario(nameof(EnvioPerdidoHaVuelto_YaAparecido_409SinTocarNada));
+
+        // Sugerencia 1777 (28/12/26): cambiar la forma de pago y anular el enlace pendiente es todo o nada
+        [TestMethod]
+        public void Sugerencia1777_FormaPago_Bien_CambiaAnulaElEnlaceYDejaRastro() => Escenario(nameof(Sugerencia1777_FormaPago_Bien_CambiaAnulaElEnlaceYDejaRastro));
+
+        [TestMethod]
+        public void Sugerencia1777_FormaPago_FallaElRastro_ElEnlaceSiguePendiente() => Escenario(nameof(Sugerencia1777_FormaPago_FallaElRastro_ElEnlaceSiguePendiente));
+
+        [TestMethod]
+        public void Sugerencia1777_FormaPago_PagadoEntreMedias_409YNadaCambia() => Escenario(nameof(Sugerencia1777_FormaPago_PagadoEntreMedias_409YNadaCambia));
+
+        [TestMethod]
+        public void Sugerencia1777_FormaPago_CobradaEnCajasEntreMedias_409YNadaCambia() => Escenario(nameof(Sugerencia1777_FormaPago_CobradaEnCajasEntreMedias_409YNadaCambia));
 
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
@@ -635,6 +648,120 @@ RETURN 1";
         {
             Assert.AreEqual(1, registradas.Count, "Una entrada en ELMAH: " + string.Join(" | ", registradas.Select(e => e.Message)));
             StringAssert.StartsWith(registradas[0].Message, inicio);
+        }
+
+        // ---- Sugerencia 1777: forma de pago de una inscripción ----
+
+        /// <summary>Una inscripción reservada con tarjeta y su enlace pendiente. Devuelve el Id de la inscripción.</summary>
+        private int InscripcionConEnlace()
+        {
+            Sql("INSERT INTO dbo.Eventos (Empresa, Titulo, Fecha, ImporteSenal, ImporteSenalNoReembolsable, Activo, Usuario, FechaModificacion) " +
+                "VALUES ('1', 'Masterclass', DATEADD(day, 20, GETDATE()), 120, 0, 1, 'prueba', GETDATE())");
+            Sql("INSERT INTO dbo.PagosTPV (NumeroOrden, Tipo, Empresa, Cliente, Importe, Estado, FechaCreacion, Usuario, TokenAcceso) " +
+                "VALUES ('A1B2C3D4E5F6', 'TPVVirtual', '1', @p0, 120, 'Pendiente', GETDATE(), 'prueba', NEWID())", CLIENTE);
+            Sql("INSERT INTO dbo.EventosInscripciones (EventoId, Empresa, Cliente, Contacto, Origen, Estado, PagoTPVId, FormaPago, Modalidad, UsuarioCreacion, " +
+                "FechaCreacion, Usuario, FechaModificacion) SELECT (SELECT MAX(Id) FROM dbo.Eventos), '1', @p0, '0', 'Nesto', 'Reservada', " +
+                "(SELECT MAX(Id) FROM dbo.PagosTPV), 'Tarjeta', 'Reembolsable', 'prueba', GETDATE(), 'prueba', GETDATE()", CLIENTE);
+            return Contar("SELECT MAX(Id) FROM dbo.EventosInscripciones");
+        }
+
+        private static readonly System.Security.Principal.IPrincipal VENDEDOR_PRUEBA =
+            new System.Security.Principal.GenericPrincipal(new System.Security.Principal.GenericIdentity("NUEVAVISION\\Lidia"), new string[0]);
+
+        /// <summary>El servicio con la transacción, el UPDATE de los enlaces y el bloqueo de verdad.</summary>
+        private async Task<NestoAPI.Infraestructure.Eventos.InscripcionEventoDTO> PasarATransferencia(int id,
+            Action<NestoAPI.Infraestructure.Eventos.ServicioInscripcionesEventos> preparar = null)
+        {
+            using (NVEntities db = Contexto())
+            {
+                var servicio = new NestoAPI.Infraestructure.Eventos.ServicioInscripcionesEventos(db, () => DateTime.Now, null);
+                preparar?.Invoke(servicio);
+                return await servicio.CambiarFormaPago(id, new NestoAPI.Infraestructure.Eventos.CambiarFormaPagoInscripcionDTO { FormaPago = "Transferencia" },
+                    VENDEDOR_PRUEBA).ConfigureAwait(false);
+            }
+        }
+
+        private void NadaHaCambiado(string estadoEnlace)
+        {
+            Assert.AreEqual("Tarjeta", Valor("SELECT FormaPago FROM dbo.EventosInscripciones"));
+            Assert.AreEqual(estadoEnlace, Valor("SELECT Estado FROM dbo.PagosTPV"));
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.Modificaciones"));
+        }
+
+        private async Task Sugerencia1777_FormaPago_Bien_CambiaAnulaElEnlaceYDejaRastro()
+        {
+            int id = InscripcionConEnlace();
+            _ = await PasarATransferencia(id).ConfigureAwait(false);
+            Assert.AreEqual("Transferencia", Valor("SELECT FormaPago FROM dbo.EventosInscripciones"));
+            Assert.AreEqual("Cancelado", Valor("SELECT Estado FROM dbo.PagosTPV"));
+            Assert.AreEqual("NUEVAVISION\\Lidia", Valor("SELECT Usuario FROM dbo.Modificaciones WHERE Tabla = 'PagosTPV'"), "el usuario real, no la cuenta del servidor");
+            Assert.AreEqual(id + ": Tarjeta", Valor("SELECT Anterior FROM dbo.Modificaciones WHERE Tabla = 'InscripcionFormaPago'"));
+            Assert.AreEqual("NUEVAVISION\\Lidia", Valor("SELECT Usuario FROM dbo.Modificaciones WHERE Tabla = 'InscripcionFormaPago'"));
+        }
+
+        private async Task Sugerencia1777_FormaPago_FallaElRastro_ElEnlaceSiguePendiente()
+        {
+            int id = InscripcionConEnlace();
+            Fallar("Modificaciones");
+            bool fallo = false;
+            try
+            {
+                _ = await PasarATransferencia(id).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                fallo = true;
+            }
+            Assert.IsTrue(fallo);
+            NadaHaCambiado("Pendiente");
+        }
+
+        private async Task Sugerencia1777_FormaPago_PagadoEntreMedias_409YNadaCambia()
+        {
+            int id = InscripcionConEnlace();
+            NestoAPI.Infraestructure.Exceptions.NestoBusinessException error = null;
+            try
+            {
+                _ = await PasarATransferencia(id, servicio =>
+                {
+                    Func<string, List<int>, Task<List<int>>> deVerdad = servicio.AnularEnlacesPago;
+                    servicio.AnularEnlacesPago = (empresa, ids) =>
+                    {
+                        Sql("UPDATE dbo.PagosTPV SET Estado = 'Autorizado'"); // Redsys, por otra conexión
+                        return deVerdad(empresa, ids);
+                    };
+                }).ConfigureAwait(false);
+            }
+            catch (NestoAPI.Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                error = ex;
+            }
+            Assert.AreEqual("ENLACE_PAGO_PAGADO", error?.Context?.ErrorCode);
+            NadaHaCambiado("Autorizado");
+        }
+
+        private async Task Sugerencia1777_FormaPago_CobradaEnCajasEntreMedias_409YNadaCambia()
+        {
+            int id = InscripcionConEnlace();
+            NestoAPI.Infraestructure.Exceptions.NestoBusinessException error = null;
+            try
+            {
+                _ = await PasarATransferencia(id, servicio =>
+                {
+                    Func<int, Task<string>> deVerdad = servicio.LeerEstadoBloqueando;
+                    servicio.LeerEstadoBloqueando = i =>
+                    {
+                        Sql("UPDATE dbo.EventosInscripciones SET Estado = 'Pagada'");
+                        return deVerdad(i);
+                    };
+                }).ConfigureAwait(false);
+            }
+            catch (NestoAPI.Infraestructure.Exceptions.NestoBusinessException ex)
+            {
+                error = ex;
+            }
+            Assert.AreEqual("INSCRIPCION_YA_PAGADA", error?.Context?.ErrorCode);
+            NadaHaCambiado("Pendiente");
         }
 
         // ---- Entrega por defecto ----

@@ -530,6 +530,21 @@ namespace NestoAPI.Controllers
             return Ok(await inscripciones.Anular(id, User, anularEnlace).ConfigureAwait(false));
         }
 
+        // PUT api/Eventos/Inscripciones/7/FormaPago   { FormaPago, GenerarEnlacePago?, Correo?, Ensayo? }
+        /// <summary>
+        /// Sugerencia 1777: cambia cómo va a pagar una inscripción SIN PAGAR (Reservada, de pago). Si tenía un enlace de pago pendiente, se
+        /// anula en la misma transacción; con Tarjeta y GenerarEnlacePago se genera uno nuevo (UrlPago). Ensayo = true no cambia nada y
+        /// dice en Avisos lo que pasaría. 409 INSCRIPCION_YA_PAGADA, ENLACE_PAGO_PAGADO o ENLACE_PAGO_COMPARTIDO (nada cambia). Cualquiera de
+        /// la casa, como anularla; el cliente de la tienda online, 403.
+        /// </summary>
+        [HttpPut]
+        [Route("Inscripciones/{id:int}/FormaPago")]
+        [ResponseType(typeof(InscripcionEventoDTO))]
+        public async Task<IHttpActionResult> PutFormaPagoInscripcion(int id, [FromBody] CambiarFormaPagoInscripcionDTO peticion)
+        {
+            return Ok(await inscripciones.CambiarFormaPago(id, peticion, User).ConfigureAwait(false));
+        }
+
         // POST api/Eventos/Inscripciones/7/Pago   { FormaPago, Importe?, Fecha? }
         /// <summary>
         /// Marca la inscripción como pagada a mano (transferencia, tarjeta o efectivo). Pasa por el mismo enganche del corte 2 que

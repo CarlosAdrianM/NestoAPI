@@ -3,7 +3,9 @@ using NestoAPI.Infraestructure.Pagos;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Entity;
+using System.Data.SqlClient;
 using System.Globalization;
 using System.Linq;
 using System.Net;
@@ -135,6 +137,20 @@ namespace NestoAPI.Infraestructure.Eventos
         /// </summary>
         internal Func<string, List<int>, Task<List<int>>> AnularEnlacesPago { get; set; }
 
+        /// <summary>
+        /// (tabla, anterior, nuevo, usuario) → el rastro en Modificaciones, en la transacción del contexto. Por SQL y no con EF: en el EDMX
+        /// Usuario es Computed, así que EF no lo manda y se quedaría en suser_sname(), la cuenta del servidor (visto el 28/12/26, sugerencia
+        /// 1777; hasta entonces también al anular la inscripción con su enlace). Los tests lo sustituyen.
+        /// </summary>
+        internal Func<string, string, string, string, Task> ApuntarModificacion { get; set; }
+
+        private Task ApuntarModificacionSql(string tabla, string anterior, string nuevo, string usuario) =>
+            db.Database.ExecuteSqlCommandAsync("INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@tabla, @anterior, @nuevo, @usuario)",
+                new SqlParameter("@tabla", SqlDbType.NVarChar, 50) { Value = tabla },
+                new SqlParameter("@anterior", SqlDbType.NVarChar, -1) { Value = (object)anterior ?? DBNull.Value },
+                new SqlParameter("@nuevo", SqlDbType.NVarChar, -1) { Value = (object)nuevo ?? DBNull.Value },
+                new SqlParameter("@usuario", SqlDbType.NVarChar, 50) { Value = usuario });
+
         /// <summary>16/12/26: (operación, trabajo) → todo o nada. Por defecto <see cref="UnidadDeTrabajo.TodoONadaAsync(DbContext, string, Func{IUnidadDeTrabajo, Task}, Func{Task{string}})"/>; los tests, directo.</summary>
         internal Func<string, Func<Task>, Task> EnTransaccion { get; set; }
 
@@ -149,63 +165,16 @@ namespace NestoAPI.Infraestructure.Eventos
         /// </summary>
         private async Task<InscripcionEventoDTO> AnularConEnlace(EventoInscripcion inscripcion, Evento evento, string usuario, bool esLaClienta)
         {
-            DecisionEnlaceAlAnularInscripcion decision;
-            var datosEnlaces = new Dictionary<int, EnlaceAAnular>();
-            if (inscripcion.PagoTPVId.HasValue)
+            (DecisionEnlaceAlAnularInscripcion decision, Dictionary<int, EnlaceAAnular> datosEnlaces) = await LeerEnlaceDeLaInscripcion(inscripcion).ConfigureAwait(false);
+            if (decision.Cobrado)
             {
-                int raiz = inscripcion.PagoTPVId.Value;
-                var leidos = await db.PagosTPV
-                    .Where(p => p.Id == raiz || p.PagoOriginalId == raiz)
-                    .Select(p => new { p.Id, p.Empresa, p.Tipo, p.Estado, p.Cliente, p.Importe, p.Descripcion, p.NumeroOrden })
-                    .ToListAsync().ConfigureAwait(false);
-                foreach (var p in leidos)
-                {
-                    datosEnlaces[p.Id] = new EnlaceAAnular
-                    {
-                        Id = p.Id, Empresa = p.Empresa, Tipo = p.Tipo, Estado = p.Estado, Cliente = p.Cliente, Importe = p.Importe,
-                        Descripcion = p.Descripcion, NumeroOrden = p.NumeroOrden
-                    };
-                }
-                int id = inscripcion.Id;
-                var otras = (await db.EventosInscripciones
-                    .Where(i => i.PagoTPVId == raiz && i.Id != id)
-                    .Select(i => new { i.Id, i.Estado })
-                    .ToListAsync().ConfigureAwait(false))
-                    .Select(o => new KeyValuePair<int, string>(o.Id, o.Estado));
-                decision = ReglaAnularEnlaceInscripcion.Decidir(raiz, leidos.Select(p => new EnlacePagoInscripcionLeido
-                {
-                    Id = p.Id, Raiz = raiz, Empresa = p.Empresa, Tipo = p.Tipo, Estado = p.Estado, Importe = p.Importe
-                }), otras);
-                if (decision.Cobrado)
-                {
-                    throw ReglaAnularEnlaceInscripcion.EnlacePagado(raiz);
-                }
-            }
-            else
-            {
-                decision = ReglaAnularEnlaceInscripcion.Decidir(null, null, null);
+                throw ReglaAnularEnlaceInscripcion.EnlacePagado(inscripcion.PagoTPVId ?? 0);
             }
 
-            var anulados = new List<int>();
             await EnTransaccion($"Anular la inscripción {inscripcion.Id} y su enlace de pago", async () =>
             {
-                foreach (IGrouping<string, EnlacePagoInscripcionLeido> grupo in decision.AAnular.GroupBy(e => e.Empresa?.Trim()))
-                {
-                    List<int> ids = grupo.Select(e => e.Id).ToList();
-                    List<int> hechos = await AnularEnlacesPago(grupo.Key, ids).ConfigureAwait(false) ?? new List<int>();
-                    if (ids.Except(hechos).Any())
-                    {
-                        // Entre leerlo y anularlo lo han pagado (o anulado): se deshace todo.
-                        throw ReglaAnularEnlaceInscripcion.EnlacePagado(inscripcion.PagoTPVId ?? ids.First());
-                    }
-                    anulados.AddRange(hechos);
-                }
-                string motivo = ReglaAnularEnlaceInscripcion.Motivo(inscripcion, evento);
-                foreach (int anulado in anulados)
-                {
-                    (string anterior, string nuevo) = AnulacionEnlacesPago.TextosModificacion(datosEnlaces[anulado], motivo);
-                    _ = db.Modificaciones.Add(new Modificacion { Tabla = "PagosTPV", Anterior = anterior, Nuevo = nuevo, Usuario = usuario });
-                }
+                await AnularEnlacesConRastro(decision, datosEnlaces, ReglaAnularEnlaceInscripcion.Motivo(inscripcion, evento), usuario,
+                    () => ReglaAnularEnlaceInscripcion.EnlacePagado(inscripcion.PagoTPVId ?? 0)).ConfigureAwait(false);
                 Cambiar(inscripcion, EstadoInscripcionEvento.Anulada, usuario);
                 _ = await db.SaveChangesAsync().ConfigureAwait(false);
             }).ConfigureAwait(false);
@@ -218,6 +187,69 @@ namespace NestoAPI.Infraestructure.Eventos
                 dto.EnlacePagoCompartidoCon = decision.CompartidoCon.ToList();
             }
             return dto;
+        }
+
+        /// <summary>
+        /// El enlace de pago de la inscripción (la cadena entera y con quién lo comparte) y lo que se haría con él. Lo usan anular la
+        /// inscripción y cambiar su forma de pago (sugerencia 1777). Solo lee.
+        /// </summary>
+        private async Task<(DecisionEnlaceAlAnularInscripcion, Dictionary<int, EnlaceAAnular>)> LeerEnlaceDeLaInscripcion(EventoInscripcion inscripcion)
+        {
+            var datosEnlaces = new Dictionary<int, EnlaceAAnular>();
+            if (!inscripcion.PagoTPVId.HasValue)
+            {
+                return (ReglaAnularEnlaceInscripcion.Decidir(null, null, null), datosEnlaces);
+            }
+            int raiz = inscripcion.PagoTPVId.Value;
+            var leidos = await db.PagosTPV
+                .Where(p => p.Id == raiz || p.PagoOriginalId == raiz)
+                .Select(p => new { p.Id, p.Empresa, p.Tipo, p.Estado, p.Cliente, p.Importe, p.Descripcion, p.NumeroOrden })
+                .ToListAsync().ConfigureAwait(false);
+            foreach (var p in leidos)
+            {
+                datosEnlaces[p.Id] = new EnlaceAAnular
+                {
+                    Id = p.Id, Empresa = p.Empresa, Tipo = p.Tipo, Estado = p.Estado, Cliente = p.Cliente, Importe = p.Importe,
+                    Descripcion = p.Descripcion, NumeroOrden = p.NumeroOrden
+                };
+            }
+            int id = inscripcion.Id;
+            var otras = (await db.EventosInscripciones
+                .Where(i => i.PagoTPVId == raiz && i.Id != id)
+                .Select(i => new { i.Id, i.Estado })
+                .ToListAsync().ConfigureAwait(false))
+                .Select(o => new KeyValuePair<int, string>(o.Id, o.Estado));
+            DecisionEnlaceAlAnularInscripcion decision = ReglaAnularEnlaceInscripcion.Decidir(raiz, leidos.Select(p => new EnlacePagoInscripcionLeido
+            {
+                Id = p.Id, Raiz = raiz, Empresa = p.Empresa, Tipo = p.Tipo, Estado = p.Estado, Importe = p.Importe
+            }), otras);
+            return (decision, datosEnlaces);
+        }
+
+        /// <summary>
+        /// DENTRO de la transacción: anula con EL UPDATE de <see cref="AnulacionEnlacesPago"/> los enlaces de la decisión y apunta el rastro de
+        /// cada uno (Modificaciones, Tabla PagosTPV). Si alguno ya no estaba pendiente (lo han pagado entre medias), lanza
+        /// <paramref name="siYaNoEstaPendiente"/> y se deshace todo.
+        /// </summary>
+        private async Task AnularEnlacesConRastro(DecisionEnlaceAlAnularInscripcion decision, Dictionary<int, EnlaceAAnular> datosEnlaces, string motivo,
+            string usuario, Func<NestoBusinessException> siYaNoEstaPendiente)
+        {
+            var anulados = new List<int>();
+            foreach (IGrouping<string, EnlacePagoInscripcionLeido> grupo in decision.AAnular.GroupBy(e => e.Empresa?.Trim()))
+            {
+                List<int> ids = grupo.Select(e => e.Id).ToList();
+                List<int> hechos = await AnularEnlacesPago(grupo.Key, ids).ConfigureAwait(false) ?? new List<int>();
+                if (ids.Except(hechos).Any())
+                {
+                    throw siYaNoEstaPendiente();
+                }
+                anulados.AddRange(hechos);
+            }
+            foreach (int anulado in anulados)
+            {
+                (string anterior, string nuevo) = AnulacionEnlacesPago.TextosModificacion(datosEnlaces[anulado], motivo);
+                await ApuntarModificacion("PagosTPV", anterior, nuevo, usuario).ConfigureAwait(false);
+            }
         }
     }
 }
