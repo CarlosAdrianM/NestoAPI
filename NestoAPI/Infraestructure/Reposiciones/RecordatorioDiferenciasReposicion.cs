@@ -409,7 +409,9 @@ namespace NestoAPI.Infraestructure.Reposiciones
                         {
                             ["tipo"] = ReglaRecordatorioDiferenciasReposicion.TIPO_NOTIFICACION,
                             ["vista"] = PreparacionAlmacen.AvisadorReposiciones.VISTA_DIFERENCIAS
-                        }
+                        },
+                        // Novedad 1797: si alguna la preparó él, lo recibe aunque no quiera los del grupo
+                        PorSuNombre = resultado.Diferencias.Select(d => d.Preparador).ToList()
                     };
                     await notificaciones.GuardarEnBuzonDeUsuario(aviso.Usuario, Constantes.Aplicaciones.NESTO, notificacion).ConfigureAwait(false);
                     await notificaciones.GuardarEnBuzonDeUsuario(aviso.Usuario.Substring(aviso.Usuario.LastIndexOf('\\') + 1),

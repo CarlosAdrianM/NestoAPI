@@ -760,6 +760,8 @@
     <Compile Include="Infraestructure\PreparacionAlmacen\LecturasDeMas.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\ReglaLecturaFueraDeReposicion.cs" />
     <Compile Include="Infraestructure\PreparacionAlmacen\SinEtiquetaRecepcion.cs" />
+    <Compile Include="Infraestructure\PreparacionAlmacen\SinEtiquetaAgrupado.cs" />
+    <Compile Include="Infraestructure\Notificaciones\ReglaAvisosSilenciados.cs" />
     <Compile Include="Models\PreparacionAlmacen\EtiquetasProductoDTO.cs" />
     <Compile Include="Models\PreparacionAlmacen\MuestrasContenedorDTO.cs" />
     <Compile Include="Controllers\EtiquetasProductoController.cs" />

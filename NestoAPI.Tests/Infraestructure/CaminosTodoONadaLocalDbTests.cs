@@ -348,6 +348,9 @@ RETURN 1";
         public void AnulacionPendiente_Listar_ConLaDeudaDeLaUnaYLaTres() => Escenario(nameof(AnulacionPendiente_Listar_ConLaDeudaDeLaUnaYLaTres));
 
         [TestMethod]
+        public void SinEtiquetaPorAvisar_SeLeeAlTerminar_SinLoDescartado() => Escenario(nameof(SinEtiquetaPorAvisar_SeLeeAlTerminar_SinLoDescartado));
+
+        [TestMethod]
         public void AnulacionPendiente_Avisadas_ElRastroDeLaEspera() => Escenario(nameof(AnulacionPendiente_Avisadas_ElRastroDeLaEspera));
 
         [TestMethod]
@@ -909,6 +912,33 @@ RETURN 1";
             Assert.AreEqual(1, a.PedidosSinServir);
             Assert.AreEqual(1, (await RepositorioAnulacion().Listar(EMPRESA, CLIENTE, "0").ConfigureAwait(false)).Count);
             Assert.AreEqual(0, (await RepositorioAnulacion().Listar(EMPRESA, CLIENTE, "1").ConfigureAwait(false)).Count);
+        }
+
+        private async Task SinEtiquetaPorAvisar_SeLeeAlTerminar_SinLoDescartado()
+        {
+            var repositorio = new NestoAPI.Infraestructure.PreparacionAlmacen.RepositorioSinEtiquetaPorAvisarSql { CrearContexto = Contexto };
+            Guid descartada = Guid.NewGuid(), buena = Guid.NewGuid();
+            async Task Apuntar(string almacen, int traspaso, string producto, Guid? id) => await repositorio.Apuntar("1  ", almacen, traspaso,
+                new NestoAPI.Infraestructure.PreparacionAlmacen.ApunteSinEtiqueta { Producto = producto, Unidades = 2, IdRecepcion = id }).ConfigureAwait(false);
+            async Task<string> Leer() => string.Join(",", (await repositorio.Leer("1", "REI", 100).ConfigureAwait(false)).Select(a => a.Producto).OrderBy(p => p));
+            await Apuntar("rei", 100, "A", buena).ConfigureAwait(false);
+            await Apuntar("REI", 100, "B", descartada).ConfigureAwait(false);
+            await Apuntar("REI", 100, "C", null).ConfigureAwait(false);
+            await Apuntar("REI", 101, "D", buena).ConfigureAwait(false);
+            await Apuntar("ALC", 100, "E", buena).ConfigureAwait(false);
+
+            Assert.AreEqual("A,B,C", await Leer().ConfigureAwait(false), "sin la tabla de lo leído en curso, todos los de la reposición");
+
+            Sql("CREATE TABLE dbo.RecepcionesLecturasEnCurso (Empresa char(3), TipoOrigen char(4), Documento varchar(20), Almacen char(3), IdRecepcion uniqueidentifier, Estado varchar(12))");
+            try
+            {
+                Sql($"INSERT INTO dbo.RecepcionesLecturasEnCurso VALUES ('1', 'REPO', '100', 'REI', '{descartada}', 'Descartada'), ('1', 'REPO', '100', 'REI', '{buena}', 'Terminada')");
+                Assert.AreEqual("A,C", await Leer().ConfigureAwait(false));
+            }
+            finally
+            {
+                Sql("DROP TABLE dbo.RecepcionesLecturasEnCurso");
+            }
         }
 
         private async Task AnulacionPendiente_Avisadas_ElRastroDeLaEspera()

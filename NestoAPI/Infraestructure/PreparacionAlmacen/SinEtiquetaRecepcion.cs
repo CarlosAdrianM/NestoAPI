@@ -38,7 +38,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
     {
         /// <summary>Para enseñarlo tal cual («Apuntada 1 unidad sin etiqueta del 17404: se ha avisado a Algete y a Compras.»).</summary>
         public string Mensaje { get; set; }
-        /// <summary>A quién se ha avisado, para enseñarlo («Algete», «Compras»).</summary>
+        /// <summary>A quién se ha avisado (o se avisará al terminar la recepción, novedad 1797), para enseñarlo («Algete», «Compras»).</summary>
         public List<string> Avisados { get; set; } = new List<string>();
     }
 
@@ -51,8 +51,10 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
 
     /// <summary>
     /// NestoAPI#762 (sugerencia 909, Carlos 30/10/26): una reposición se recibe SOLO escaneando; lo que llega sin etiqueta se
-    /// cuenta unidad a unidad en la app con su motivo y cada caso avisa al ORIGEN (que es quien tenía que etiquetarlo) y a
+    /// cuenta unidad a unidad en la app con su motivo y se avisa al ORIGEN (que es quien tenía que etiquetarlo) y a
     /// Compras. Aquí solo se avisa: la unidad la cuenta la app con sus lecturas (llega al terminar como cualquier otra).
+    /// Novedad 1797: aquí se apunta y el aviso, uno por reposición, sale al terminar (<see cref="AvisosSinEtiquetaAlTerminar"/>); con
+    /// el interruptor apagado, o si no se puede apuntar, sale al momento y por producto, como antes.
     /// </summary>
     public class ServicioSinEtiquetaRecepcion : IServicioSinEtiquetaRecepcion
     {
@@ -71,15 +73,18 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         private readonly IRepositorioIdempotenciaSinEtiqueta idempotencia;
         private readonly Productos.IRepositorioCodigosBarras codigos;
         private readonly IRepositorioLecturasRecepcion lecturas;
+        private readonly IRepositorioSinEtiquetaPorAvisar porAvisar;
 
         /// <param name="idempotencia">Dónde se apuntan las claves ya procesadas. Sin él, la clave se ignora (se avisa siempre).</param>
         /// <param name="codigos">Ariadna#92: los códigos activos del producto (ProductosCodigosBarras). Sin él, solo el de la ficha.</param>
         /// <param name="lecturas">NestoAPI#839: lo leído en curso (RecepcionesLecturasEnCurso), para el tope de unidades. Sin él (o
         /// sin la tabla), lo que falta es todo lo enviado.</param>
+        /// <param name="porAvisar">Novedad 1797: dónde se apunta hasta terminar. Sin él, se avisa al momento.</param>
         public ServicioSinEtiquetaRecepcion(IServicioRecepcionReposiciones reposiciones, IAvisadorSinEtiqueta avisador,
             IRepositorioIdempotenciaSinEtiqueta idempotencia = null, Productos.IRepositorioCodigosBarras codigos = null,
-            IRepositorioLecturasRecepcion lecturas = null)
+            IRepositorioLecturasRecepcion lecturas = null, IRepositorioSinEtiquetaPorAvisar porAvisar = null)
         {
+            this.porAvisar = porAvisar;
             this.reposiciones = reposiciones ?? throw new ArgumentNullException(nameof(reposiciones));
             this.avisador = avisador ?? throw new ArgumentNullException(nameof(avisador));
             this.idempotencia = idempotencia;
@@ -92,6 +97,59 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         /// unidad de más que ya se admitía).
         /// </summary>
         public static int TopeUnidades(int enviado, int leido) => Math.Max(enviado - leido, 1);
+
+        private static ClaveRecepcionEnCurso ClaveEnCurso(string empresa, string almacen, int traspaso) => new ClaveRecepcionEnCurso
+        {
+            Empresa = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim(),
+            Tipo = OrigenRecepcionReposiciones.TIPO.Trim().ToUpperInvariant(),
+            Documento = traspaso.ToString(CultureInfo.InvariantCulture),
+            Almacen = string.IsNullOrWhiteSpace(almacen) ? Constantes.Almacenes.ALGETE : almacen.Trim().ToUpperInvariant()
+        };
+
+        /// <summary>
+        /// Novedad 1797: lo deja apuntado para el aviso único de cuando se termine. False (y ELMAH si ha fallado): se avisa al momento.
+        /// </summary>
+        private async Task<bool> ApuntarParaElFinal(string empresa, string almacen, int traspaso, ApunteSinEtiqueta apunte)
+        {
+            if (porAvisar == null)
+            {
+                return false;
+            }
+            try
+            {
+                if (!porAvisar.Agrupado())
+                {
+                    return false;
+                }
+                apunte.IdRecepcion = await LeerIdRecepcion(empresa, almacen, traspaso).ConfigureAwait(false);
+                await porAvisar.Apuntar(empresa, almacen, traspaso, apunte).ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Sin etiqueta 1797] No se ha podido apuntar para el final el {apunte.Producto} de la reposición {traspaso}, se avisa al momento: {ex.Message}", ex));
+                return false;
+            }
+        }
+
+        /// <summary>El IdRecepcion en curso, sin abrir nada, o null si no se sabe (entonces cuenta siempre).</summary>
+        private async Task<Guid?> LeerIdRecepcion(string empresa, string almacen, int traspaso)
+        {
+            try
+            {
+                if (lecturas == null || !lecturas.TablaExiste())
+                {
+                    return null;
+                }
+                List<FilaLecturaRecepcionEnCurso> filas = await lecturas.LeerSinAbrir(ClaveEnCurso(empresa, almacen, traspaso)).ConfigureAwait(false);
+                return filas?.FirstOrDefault()?.IdRecepcion;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Sin etiqueta 1797] No se ha podido leer la recepción en curso de la reposición {traspaso}: {ex.Message}", ex));
+                return null;
+            }
+        }
 
         /// <summary>Lo leído en curso del producto (la app lo anota al contar), o 0 si no se sabe.</summary>
         private async Task<int> LeerLeido(string empresa, string almacen, int traspaso, string producto, string usuario)
@@ -106,14 +164,7 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 {
                     return 0;
                 }
-                var clave = new ClaveRecepcionEnCurso
-                {
-                    Empresa = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim(),
-                    Tipo = OrigenRecepcionReposiciones.TIPO.Trim().ToUpperInvariant(),
-                    Documento = traspaso.ToString(CultureInfo.InvariantCulture),
-                    Almacen = string.IsNullOrWhiteSpace(almacen) ? Constantes.Almacenes.ALGETE : almacen.Trim().ToUpperInvariant()
-                };
-                List<FilaLecturaRecepcionEnCurso> filas = await lecturas.Abrir(clave, usuario, null).ConfigureAwait(false)
+                List<FilaLecturaRecepcionEnCurso> filas = await lecturas.Abrir(ClaveEnCurso(empresa, almacen, traspaso), usuario, null).ConfigureAwait(false)
                     ?? new List<FilaLecturaRecepcionEnCurso>();
                 return filas
                     .Where(f => string.Equals(f.Producto?.Trim(), producto, StringComparison.OrdinalIgnoreCase))
@@ -282,6 +333,28 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             string nombreOrigen = string.IsNullOrWhiteSpace(pendiente?.NombreOrigen) ? origen : pendiente.NombreOrigen.Trim();
             string quien = string.IsNullOrWhiteSpace(usuario) ? "Alguien" : usuario.Trim().Substring(usuario.Trim().LastIndexOf('\\') + 1);
             string nombreProducto = string.IsNullOrWhiteSpace(linea.Descripcion) ? producto : $"{producto} {linea.Descripcion.Trim()}";
+            var apunte = new ApunteSinEtiqueta
+            {
+                Producto = producto,
+                Descripcion = linea.Descripcion?.Trim(),
+                Unidades = unidades,
+                Motivo = motivo,
+                Comentario = comentario,
+                CodigoEnvase = codigoEnvase,
+                Origen = origen,
+                NombreOrigen = nombreOrigen,
+                Preparador = pendiente?.Usuario?.Trim(),
+                Usuario = usuario?.Trim()
+            };
+            if (await ApuntarParaElFinal(empresa, almacen, traspaso, apunte).ConfigureAwait(false))
+            {
+                List<string> seAvisara = codigoEnvase != null ? new List<string> { "Compras" } : new List<string> { nombreOrigen ?? "el origen", "Compras" };
+                return new ResultadoSinEtiquetaRecepcionDTO
+                {
+                    Mensaje = $"{Apuntadas(unidades)} {ud} sin etiqueta del {producto}: se avisará a {Juntar(seAvisara)} al terminar la recepción.",
+                    Avisados = seAvisara
+                };
+            }
             if (codigoEnvase != null)
             {
                 return await AvisarACompras(traspaso, origen, almacen, producto, nombreProducto, codigoEnvase, quien, unidades, motivo, comentario,
@@ -350,13 +423,16 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 avisados = new List<string>();
             }
             string aQuien = avisados.Count == 0 ? "no se ha podido avisar a nadie"
-                : "se ha avisado a " + (avisados.Count == 1 ? avisados[0] : string.Join(", ", avisados.Take(avisados.Count - 1)) + " y a " + avisados.Last());
+                : "se ha avisado a " + Juntar(avisados);
             return new ResultadoSinEtiquetaRecepcionDTO
             {
                 Mensaje = $"{Apuntadas(unidades)} {Unidades(unidades)} sin etiqueta del {producto}: {aQuien}.",
                 Avisados = avisados
             };
         }
+
+        private static string Juntar(List<string> quienes)
+            => quienes.Count == 1 ? quienes[0] : string.Join(", ", quienes.Take(quienes.Count - 1)) + " y a " + quienes.Last();
 
         private static string Unidades(int unidades) => unidades == 1 ? "1 unidad" : $"{unidades} unidades";
 
@@ -445,6 +521,12 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         /// <summary>Ariadna#92: solo al grupo Compras (el producto tiene código y el del envase no se lee o no coincide).</summary>
         /// <returns>«Compras», o vacía si no hay nadie en el grupo.</returns>
         Task<List<string>> AvisarACompras(string titulo, IEnumerable<string> lineas);
+
+        /// <summary>
+        /// Novedad 1797: el aviso único de una reposición terminada. <paramref name="paraOrigen"/> (null: nada para él) a quien la preparó y al
+        /// origen; <paramref name="paraCompras"/> al grupo Compras. A cada persona, uno: a quien es de los dos, el de Compras, que lo lleva todo.
+        /// </summary>
+        Task AvisarAlTerminar(string empresa, string origen, string creador, AvisoSinEtiqueta paraOrigen, AvisoSinEtiqueta paraCompras);
     }
 
     /// <summary>
@@ -484,18 +566,8 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         public async Task<List<string>> Avisar(string empresa, string origen, string nombreOrigen, string creador, string titulo, IEnumerable<string> lineas)
         {
             var avisados = new List<string>();
-            var candidatos = new List<string>();
-            // La de las reposiciones automáticas no la prepara nadie: «ReposicionAutomatica» no tiene buzón
-            string sinDominio = creador?.Trim().Substring(creador.Trim().LastIndexOf('\\') + 1);
-            if (!string.IsNullOrWhiteSpace(sinDominio) && !string.Equals(sinDominio, Reposiciones.ServicioReposicionAutomatica.USUARIO_AUTOMATICO, StringComparison.OrdinalIgnoreCase))
-            {
-                candidatos.Add(creador.Trim());
-            }
             string almacenOrigen = origen?.Trim().ToUpperInvariant();
-            List<string> delOrigen = string.IsNullOrEmpty(almacenOrigen) || almacenOrigen == Constantes.Almacenes.ALGETE
-                ? miembrosDelGrupo(Constantes.GruposSeguridad.ALMACEN) ?? new List<string>()
-                : await usuariosDeLaTienda(empresa?.Trim(), almacenOrigen).ConfigureAwait(false) ?? new List<string>();
-            candidatos.AddRange(delOrigen);
+            List<string> candidatos = await DelOrigen(empresa, almacenOrigen, creador).ConfigureAwait(false);
             if (candidatos.Any(c => !string.IsNullOrWhiteSpace(c)))
             {
                 avisados.Add(string.IsNullOrWhiteSpace(nombreOrigen) ? (almacenOrigen ?? "el origen") : nombreOrigen.Trim());
@@ -507,7 +579,41 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             }
             candidatos.AddRange(compras);
 
-            return await Enviar(candidatos, titulo, lineas).ConfigureAwait(false) ? avisados : new List<string>();
+            return await Enviar(candidatos, titulo, lineas, creador).ConfigureAwait(false) ? avisados : new List<string>();
+        }
+
+        /// <summary>Quien la preparó y la gente del origen (el grupo Almacén si es Algete o no se sabe).</summary>
+        private async Task<List<string>> DelOrigen(string empresa, string almacenOrigen, string creador)
+        {
+            var candidatos = new List<string>();
+            // La de las reposiciones automáticas no la prepara nadie: «ReposicionAutomatica» no tiene buzón
+            string sinDominio = creador?.Trim().Substring(creador.Trim().LastIndexOf('\\') + 1);
+            if (!string.IsNullOrWhiteSpace(sinDominio) && !string.Equals(sinDominio, Reposiciones.ServicioReposicionAutomatica.USUARIO_AUTOMATICO, StringComparison.OrdinalIgnoreCase))
+            {
+                candidatos.Add(creador.Trim());
+            }
+            candidatos.AddRange(string.IsNullOrEmpty(almacenOrigen) || almacenOrigen == Constantes.Almacenes.ALGETE
+                ? miembrosDelGrupo(Constantes.GruposSeguridad.ALMACEN) ?? new List<string>()
+                : await usuariosDeLaTienda(empresa?.Trim(), almacenOrigen).ConfigureAwait(false) ?? new List<string>());
+            return candidatos;
+        }
+
+        public async Task AvisarAlTerminar(string empresa, string origen, string creador, AvisoSinEtiqueta paraOrigen, AvisoSinEtiqueta paraCompras)
+        {
+            List<string> compras = Usuarios(miembrosDelGrupo(Constantes.GruposSeguridad.COMPRAS) ?? new List<string>());
+            if (paraOrigen != null)
+            {
+                List<string> delOrigen = Usuarios(await DelOrigen(empresa, origen?.Trim().ToUpperInvariant(), creador).ConfigureAwait(false));
+                List<string> soloOrigen = delOrigen.Except(compras, StringComparer.OrdinalIgnoreCase).ToList();
+                if (soloOrigen.Count > 0 || delOrigen.Count == 0)
+                {
+                    _ = await Enviar(soloOrigen, paraOrigen.Titulo, paraOrigen.Lineas, creador).ConfigureAwait(false);
+                }
+            }
+            if (paraCompras != null)
+            {
+                _ = await Enviar(compras, paraCompras.Titulo, paraCompras.Lineas, paraOrigen == null ? null : creador).ConfigureAwait(false);
+            }
         }
 
         public async Task<List<string>> AvisarACompras(string titulo, IEnumerable<string> lineas)
@@ -516,15 +622,19 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
             return await Enviar(compras, titulo, lineas).ConfigureAwait(false) ? new List<string> { "Compras" } : new List<string>();
         }
 
-        /// <returns>false si no había a quién.</returns>
-        private async Task<bool> Enviar(IEnumerable<string> candidatos, string titulo, IEnumerable<string> lineas)
-        {
-            List<string> usuarios = candidatos
+        private static List<string> Usuarios(IEnumerable<string> candidatos)
+            => candidatos
                 .Select(u => u?.Trim())
                 .Where(u => !string.IsNullOrWhiteSpace(u) && !u.StartsWith("(", StringComparison.Ordinal))
                 .Select(u => u.Contains("\\") ? u : DOMINIO + u)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+
+        /// <param name="porSuNombre">Quien la preparó, si el aviso es suyo por eso: lo recibe aunque no quiera los del grupo.</param>
+        /// <returns>false si no había a quién.</returns>
+        private async Task<bool> Enviar(IEnumerable<string> candidatos, string titulo, IEnumerable<string> lineas, string porSuNombre = null)
+        {
+            List<string> usuarios = Usuarios(candidatos);
             if (!usuarios.Any())
             {
                 ElmahHelper.Log(new Exception($"[Sin etiqueta 762] No hay a quién avisar: {titulo}"));
@@ -535,7 +645,8 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 Titulo = titulo,
                 Cuerpo = string.Join(Environment.NewLine, (lineas ?? Enumerable.Empty<string>()).Where(l => !string.IsNullOrWhiteSpace(l))),
                 Tipo = TIPO_NOTIFICACION,
-                Datos = new Dictionary<string, string> { ["tipo"] = TIPO_NOTIFICACION }
+                Datos = new Dictionary<string, string> { ["tipo"] = TIPO_NOTIFICACION },
+                PorSuNombre = new List<string> { porSuNombre }
             };
             foreach (string usuario in usuarios)
             {

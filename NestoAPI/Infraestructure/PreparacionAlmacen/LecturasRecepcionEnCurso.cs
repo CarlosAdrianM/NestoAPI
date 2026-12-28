@@ -214,6 +214,17 @@ ELSE
             return db.Database.ExecuteSqlCommandAsync(SQL_DESCARTAR, parametros.Cast<object>().ToArray());
         }
 
+        /// <summary>Novedad 1797: los IdRecepcion de esa recepción que se descartaron. Sin la tabla, ninguno.</summary>
+        internal const string SQL_DESCARTADAS = @"
+SET NOCOUNT ON;
+IF OBJECT_ID('" + TABLA + @"', 'U') IS NOT NULL
+    SELECT DISTINCT IdRecepcion FROM " + TABLA + @" WHERE " + CLAVE + @" AND Estado = '" + DESCARTADA + @"';
+ELSE
+    SELECT CAST(NULL AS uniqueidentifier) AS IdRecepcion WHERE 1 = 0;";
+
+        internal static Task<List<Guid>> LeerDescartadas(NVEntities db, ClaveRecepcionEnCurso clave)
+            => db.Database.SqlQuery<Guid>(SQL_DESCARTADAS, Parametros(clave).Cast<object>().ToArray()).ToListAsync();
+
         private static bool EsDuplicado(Exception ex)
         {
             SqlException sql = ex as SqlException ?? ex.InnerException as SqlException;

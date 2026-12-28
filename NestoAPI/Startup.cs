@@ -275,7 +275,11 @@ namespace NestoAPI
                 // NestoAPI#772: lo leído al recibir que siga en una furgoneta cuenta como descargado (o entregado en la tienda)
                 BultosLeidosAlRecibir = Infraestructure.Agencias.RepartoPropio.RedSeguridadFurgoneta.LeidosConContextoPropio,
                 // NestoAPI#645 (02/12/26): el GET dice si se quedó sin caja física (todo llegó en la caja de otra reposición)
-                LectorSinCajaFisica = Infraestructure.PreparacionAlmacen.SinCajaFisicaSql.LeerConContextoPropio
+                LectorSinCajaFisica = Infraestructure.PreparacionAlmacen.SinCajaFisicaSql.LeerConContextoPropio,
+                // Novedad 1797: un solo aviso con lo que llegó sin etiqueta
+                AvisarSinEtiqueta = new Infraestructure.PreparacionAlmacen.AvisosSinEtiquetaAlTerminar(
+                    sp.GetRequiredService<Infraestructure.PreparacionAlmacen.IRepositorioSinEtiquetaPorAvisar>(),
+                    sp.GetRequiredService<Infraestructure.PreparacionAlmacen.IAvisadorSinEtiqueta>()).Avisar
             });
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IServicioRecepciones, Infraestructure.PreparacionAlmacen.ServicioRecepciones>();
             // Ariadna#51 (corte 2): lo leído de una recepción en curso, en el servidor (Nesto y Ariadna ven lo mismo)
@@ -287,6 +291,8 @@ namespace NestoAPI
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IAvisadorSinEtiqueta, Infraestructure.PreparacionAlmacen.AvisadorSinEtiqueta>();
             // Revisión 30/10: «Sin etiqueta» idempotente con ClaveIdempotencia (en Modificaciones, sin script de BD)
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IRepositorioIdempotenciaSinEtiqueta, Infraestructure.PreparacionAlmacen.RepositorioIdempotenciaSinEtiqueta>();
+            // Novedad 1797: lo apuntado hasta terminar la recepción (en Modificaciones, sin script de BD)
+            _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IRepositorioSinEtiquetaPorAvisar, Infraestructure.PreparacionAlmacen.RepositorioSinEtiquetaPorAvisarSql>();
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IServicioSinEtiquetaRecepcion, Infraestructure.PreparacionAlmacen.ServicioSinEtiquetaRecepcion>();
             // Lo que ve el mozo de cada producto además del nombre: familia, subgrupo, tamaño y unidad (un solo sitio)
             _ = services.AddScoped<Infraestructure.PreparacionAlmacen.IRepositorioFichasProducto>(_ => Infraestructure.PreparacionAlmacen.RepositorioFichasProducto.ConContextoPropio());

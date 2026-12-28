@@ -396,3 +396,17 @@ las lecturas y escrituras que funcionaron llegaban identificadas. Las usa Nesto,
 las llamadas con `cs-username` = «-», quitando las `OPTIONS` (el preflight de NestoApp nunca lleva token y no pasa por `[Authorize]`).
 
 Test: `SeguridadEndpointsSinAuthorizeTests.ComprasYContabilidad_TodoElControlador_PideToken`.
+
+## Dejar de recibir un tipo de aviso (novedad 1797, 28/12/26)
+
+- Un empleado puede no querer un aviso que va a todo su grupo. Parámetro de usuario `Avisos.NoRecibir` (empresa 1), con los tipos separados por coma o punto
+  y coma, sin distinguir mayúsculas; sin fila o vacío = los recibe todos. No se cambian ni el grupo ni las listas de correo: esto es solo la campana (Nesto,
+  Ariadna y NestoApp comparten buzón) y la push de esos avisos, no los correos.
+- Lista cerrada (`ReglaAvisosSilenciados.TIPOS_SILENCIABLES`): `SinEtiquetaReposicion`, `RecepcionReposicion` y `RecordatorioDiferenciasReposicion`. Cualquier otro
+  tipo se ignora aunque esté en el parámetro. Para añadir uno: que sea informativo y vaya a un grupo; los tres caben en los 162 caracteres del valor.
+- Nunca se quita el que le llega por su nombre: quien avisa lo dice en `NotificacionPushDTO.PorSuNombre` (hoy, quien preparó la reposición).
+- Se mira en `ServicioNotificacionesPush.GuardarEnBuzon`, el único sitio que graba el buzón; la push va solo a los que quedan. Una lectura por persona y
+  envío, y solo con los tipos de la lista. Si no se puede leer, lo recibe.
+- Se pone con `PUT api/ParametrosUsuario` (cada uno el suyo; Dirección e Informática, el de cualquiera). El PUT necesita la fila «(defecto)», vacía:
+  `Scripts/Novedad1797_AvisosNoRecibir.sql`, sin lanzar. Sin pantalla.
+- Tests: `AvisosSilenciadosTests`.

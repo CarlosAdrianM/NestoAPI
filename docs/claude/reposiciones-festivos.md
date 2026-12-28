@@ -338,3 +338,19 @@ ELMAH. Decisión de Carlos, como ya decía el comentario del controlador («Leer
 - `CalendarioFestivos.DelAnio` de un año anterior a 2000 o de más de 5 por delante del actual (`EsAnioDisparatado`: las centinela 31/12/2099,
   2100…) → sin festivos, sin ELMAH y sin leer la tabla (los fines de semana siguen contando). El aviso del año que viene sin cargar no cambia.
   Las fotos de `fechas-entrega-fotos-sombra` guardan esas fechas como «sin fecha» (`ReglasFotosFechaEntrega.SinFecha`).
+
+### Un aviso por reposición de lo que llega sin etiqueta (novedad 1797, 28/12/26)
+- Antes, cada «Sin etiqueta» avisaba al momento, producto a producto. Ahora se apunta y sale UN aviso al terminar de recibir la reposición, en el
+  mismo punto que «lo recibido no coincide con lo enviado» (`OrigenRecepcionReposiciones.Terminar`, después de confirmar): «Reposición N (ALG → REI): 3
+  productos llegaron sin etiqueta o con un código que no se lee», una línea por producto y caso (hasta 25 y «… y K más»). Ni en una recepción en parte (sale
+  todo al terminar la entera), ni en un ensayo, ni si ya estaba terminada. Si no se termina nunca desde la API, no hay aviso.
+- Dónde se apunta: Modificaciones, Tabla `SinEtiquetaPorAvisar`, Anterior = `empresa|ALMACÉN|REPO|traspaso`, Nuevo = el apunte en JSON
+  (`RepositorioSinEtiquetaPorAvisarSql`; se leen los de 90 días). Sin tabla nueva. Los de una lectura descartada («Descartar lo leído») no cuentan, por su
+  IdRecepcion. Si no se puede apuntar, se avisa al momento, como antes.
+- A quién, igual que antes: al origen y a quien la preparó, solo lo que no tiene código; al grupo Compras, todo. A cada persona, un aviso: quien es de los
+  dos recibe el de Compras (`IAvisadorSinEtiqueta.AvisarAlTerminar`). Las muestras (MMP) siguen sin avisar a nadie.
+- La respuesta del POST dice «se avisará a Algete y a Compras al terminar la recepción»; `Avisados` son los que se avisarán.
+- Interruptor ParametrosUsuario «(defecto)» `Reposiciones.AvisoSinEtiquetaAgrupado`: sin fila = encendido; `0` = al momento y por producto. Lo ya apuntado
+  se avisa al terminar aunque se apague después.
+- Para no recibir estos avisos sin salir del grupo: `Avisos.NoRecibir` (`plataforma-avisos.md`).
+- Tests: `SinEtiquetaAgrupadoTests`, `OrigenesRecepcionTests` y `CaminosTodoONadaLocalDbTests.SinEtiquetaPorAvisar_…`.

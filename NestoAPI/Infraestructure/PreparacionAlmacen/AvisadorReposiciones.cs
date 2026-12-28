@@ -93,7 +93,8 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 Titulo = titulo,
                 Cuerpo = string.Join(Environment.NewLine, lista),
                 Tipo = TIPO_NOTIFICACION,
-                Datos = new Dictionary<string, string> { ["tipo"] = TIPO_NOTIFICACION, ["vista"] = VISTA_DIFERENCIAS }
+                Datos = new Dictionary<string, string> { ["tipo"] = TIPO_NOTIFICACION, ["vista"] = VISTA_DIFERENCIAS },
+                PorSuNombre = new List<string> { destinatario }
             };
             foreach (string usuario in usuarios)
             {

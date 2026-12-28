@@ -201,6 +201,32 @@ namespace NestoAPI.Tests.Infrastructure.PreparacionAlmacen
             A.CallTo(() => avisador.Avisar(A<string>.Ignored, A<string>.Ignored, A<IEnumerable<string>>.Ignored, A<string>.Ignored, A<string>.Ignored)).MustNotHaveHappened();
         }
 
+        // Novedad 1797: el aviso único de lo que llegó sin etiqueta, coincida o no lo leído, y solo al terminarla de verdad
+        [TestMethod]
+        public async Task Reposiciones_Terminar_AvisaDeLoSinEtiqueta_UnaVez_NiEnParteNiEnUnEnsayoNiRepetida()
+        {
+            async Task<string> Avisos(SolicitudTerminarRecepcion solicitud, bool yaRegistrada = false)
+            {
+                var (cierre, transaccion) = CierreFalso(80862);
+                A.CallTo(() => transaccion.YaRegistrada(A<string>.Ignored, A<IEnumerable<Guid>>.Ignored)).Returns(yaRegistrada);
+                var pasos = new List<string>();
+                OrigenRecepcionReposiciones origen = Reposiciones(cierre);
+                origen.AvisarSinEtiqueta = (empresa, almacen, traspaso) => { pasos.Add($"{empresa}/{almacen}/{traspaso}"); return Task.CompletedTask; };
+                _ = await origen.Terminar(solicitud);
+                return string.Join(",", pasos);
+            }
+
+            Assert.AreEqual("1/REI/80862", await Avisos(SolicitudReposicion()));
+            Assert.AreEqual("1/REI/80862", await Avisos(SolicitudReposicionLeyendo(("A", 1))));
+            Assert.AreEqual("", await Avisos(SolicitudReposicion(), yaRegistrada: true));
+            SolicitudTerminarRecepcion enParte = SolicitudReposicionLeyendo(("A", 1));
+            enParte.Parcial = true;
+            Assert.AreEqual("", await Avisos(enParte));
+            SolicitudTerminarRecepcion ensayo = SolicitudReposicion();
+            ensayo.Ensayo = new RegistroEnsayoRecepcion();
+            Assert.AreEqual("", await Avisos(ensayo));
+        }
+
         [TestMethod]
         public async Task Reposiciones_Terminar_ConDiferencias_SeAvisaAQuienCreoElTraspasoConEnviadoLeidoYDiferencia()
         {

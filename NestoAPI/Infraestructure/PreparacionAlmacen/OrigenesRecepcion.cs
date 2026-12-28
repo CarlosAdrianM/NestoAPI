@@ -440,6 +440,12 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
         internal Func<IReadOnlyCollection<string>, string, bool, Task> BultosLeidosAlRecibir { get; set; }
 
         /// <summary>
+        /// Novedad 1797: el aviso único de lo que llegó sin etiqueta (empresa, almacén que recibe, traspaso), al terminarla entera: ni en parte
+        /// ni en un ensayo. Null: nada (los tests). Nunca debe lanzar (<see cref="AvisosSinEtiquetaAlTerminar"/>).
+        /// </summary>
+        internal Func<string, string, int, Task> AvisarSinEtiqueta { get; set; }
+
+        /// <summary>
         /// NestoAPI#645 (02/12/26): lo en curso de la recepción (y sus posibles lecturas originales) para decir en el GET si se quedó sin
         /// caja física. Null: no se mira (los tests; en producción, <see cref="SinCajaFisicaSql.LeerConContextoPropio"/>).
         /// </summary>
@@ -874,6 +880,11 @@ namespace NestoAPI.Infraestructure.PreparacionAlmacen
                 {
                     ElmahHelper.Log(new Exception($"[Furgoneta #772] La reposición {traspaso} está recibida, pero no se pudo apuntar en la furgoneta: {ex.Message}", ex));
                 }
+            }
+
+            if (!resultado.YaEstabaTerminada && !parcial && solicitud.Ensayo == null && AvisarSinEtiqueta != null)
+            {
+                await AvisarSinEtiqueta(solicitud.Empresa, solicitud.Almacen, traspaso).ConfigureAwait(false);
             }
 
             if (resultado.YaEstabaTerminada || !diferencias.Any())

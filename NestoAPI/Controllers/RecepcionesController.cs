@@ -289,7 +289,8 @@ namespace NestoAPI.Controllers
         // ClaveIdempotencia (opcional, revisión 30/10): si ya se procesó, 200 con la respuesta de la primera vez y sin volver a avisar.
         /// <summary>
         /// NestoAPI#762: ha llegado una unidad sin etiqueta (se recibe solo escaneando, RecepcionDTO.SoloEscaneando). Avisa al
-        /// origen y a Compras con el motivo (NoLleva, NoSeLee u Otro con Comentario). NO cuenta la unidad: la cuenta la app con
+        /// origen y a Compras con el motivo (NoLleva, NoSeLee u Otro con Comentario), en un solo aviso por reposición al terminar de
+        /// recibirla (novedad 1797; con Reposiciones.AvisoSinEtiquetaAgrupado = 0, al momento). NO cuenta la unidad: la cuenta la app con
         /// sus lecturas tras el 200. 400 con el motivo para el usuario (no es REPO, motivo no válido, el producto no viene…);
         /// 404 si la reposición no está pendiente en ese almacén.
         /// </summary>

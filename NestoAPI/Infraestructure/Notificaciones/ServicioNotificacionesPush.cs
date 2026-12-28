@@ -350,10 +350,14 @@ namespace NestoAPI.Infraestructure.Notificaciones
                 return;
             }
             // Un destinatario "virtual" para reutilizar el guardado de siempre (una fila por usuario)
-            await GuardarEnBuzon(new List<DispositivoNotificacion>
+            List<DispositivoNotificacion> loReciben = await GuardarEnBuzon(new List<DispositivoNotificacion>
             {
                 new DispositivoNotificacion { Usuario = usuario.Trim(), Aplicacion = aplicacion }
             }, notificacion, aplicacion).ConfigureAwait(false);
+            if (loReciben.Count == 0)
+            {
+                return; // novedad 1797: no quiere los de este tipo (tampoco en la PDA)
+            }
 
             // NestoAPI#575: a Ariadna, además, una push de DATOS que despierta la PDA. El buzón sigue siendo la verdad.
             if (TokenCompartidoPorVariosUsuarios(aplicacion))
@@ -621,19 +625,22 @@ namespace NestoAPI.Infraestructure.Notificaciones
         /// </summary>
         private async Task<int> EnviarYGuardar(List<DispositivoNotificacion> dispositivos, NotificacionPushDTO notificacion, string aplicacion)
         {
-            await GuardarEnBuzon(dispositivos, notificacion, aplicacion).ConfigureAwait(false);
-            return await EnviarADispositivos(dispositivos, notificacion, aplicacion).ConfigureAwait(false);
+            List<DispositivoNotificacion> loReciben = await GuardarEnBuzon(dispositivos, notificacion, aplicacion).ConfigureAwait(false);
+            return await EnviarADispositivos(loReciben, notificacion, aplicacion).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Una fila por destinatario (no por dispositivo): si alguien tiene el móvil y la tablet,
         /// la notificación es una sola y su estado de leída también.
+        /// Es el único sitio que graba el buzón, y por eso aquí se quitan los que no quieren avisos de este tipo (novedad 1797,
+        /// <see cref="ReglaAvisosSilenciados"/>). Devuelve los que sí lo reciben, para que la push vaya solo a ellos.
         /// </summary>
-        private async Task GuardarEnBuzon(List<DispositivoNotificacion> dispositivos, NotificacionPushDTO notificacion, string aplicacion)
+        private async Task<List<DispositivoNotificacion>> GuardarEnBuzon(List<DispositivoNotificacion> dispositivos, NotificacionPushDTO notificacion, string aplicacion)
         {
+            dispositivos = QuitarLosQueNoLoQuieren(dispositivos, notificacion, aplicacion);
             if (dispositivos == null || !dispositivos.Any() || notificacion == null)
             {
-                return;
+                return dispositivos ?? new List<DispositivoNotificacion>();
             }
 
             try
@@ -702,6 +709,51 @@ namespace NestoAPI.Infraestructure.Notificaciones
                 // El buzón es un extra: si falla, la push tiene que salir igualmente.
                 LogearEnElmah(new Exception($"[Buzón] No se pudo guardar la notificación '{notificacion.Titulo}': {ex.Message}", ex));
             }
+            return dispositivos;
+        }
+
+        /// <summary>
+        /// Novedad 1797: lee el parámetro <see cref="ReglaAvisosSilenciados.PARAMETRO"/> de una persona (solo su fila). Sustituible en tests.
+        /// </summary>
+        internal Func<string, string> LectorAvisosQueNoQuiere { get; set; } = usuario => new LectorParametrosUsuario()
+            .LeerParametroSinDefecto(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuario, ReglaAvisosSilenciados.PARAMETRO);
+
+        /// <summary>
+        /// Lo leído de cada persona: el mismo aviso se graba para Nesto y para Ariadna seguidos, y se lee una vez. Caduca con el margen de los
+        /// avisos repetidos, por si el servicio vive más que un envío.
+        /// </summary>
+        private readonly Dictionary<string, (string Valor, DateTime Leido)> noQuiere = new Dictionary<string, (string Valor, DateTime Leido)>(StringComparer.OrdinalIgnoreCase);
+
+        private List<DispositivoNotificacion> QuitarLosQueNoLoQuieren(List<DispositivoNotificacion> dispositivos, NotificacionPushDTO notificacion, string aplicacion)
+            => dispositivos == null || !EsAplicacionDeEmpleados(aplicacion) || !ReglaAvisosSilenciados.EsSilenciable(notificacion?.Tipo)
+                ? dispositivos
+                : dispositivos.Where(d => string.IsNullOrWhiteSpace(d.Usuario) || ReglaAvisosSilenciados.VaPorSuNombre(d.Usuario, notificacion)
+                    || !ReglaAvisosSilenciados.NoLoQuiere(LeerNoQuiere(ReglaAvisosSilenciados.Nombre(d.Usuario)), notificacion.Tipo)).ToList();
+
+        /// <summary>Si no se puede leer, null: lo recibe, como siempre.</summary>
+        private string LeerNoQuiere(string usuario)
+        {
+            lock (noQuiere)
+            {
+                if (noQuiere.TryGetValue(usuario, out (string Valor, DateTime Leido) previo) && DateTime.Now - previo.Leido <= MARGEN_AVISO_REPETIDO)
+                {
+                    return previo.Valor;
+                }
+            }
+            string valor = null;
+            try
+            {
+                valor = LectorAvisosQueNoQuiere(usuario);
+            }
+            catch (Exception ex)
+            {
+                LogearEnElmah(new Exception($"[Buzón] No se ha podido leer {ReglaAvisosSilenciados.PARAMETRO} de {usuario}: {ex.Message}", ex));
+            }
+            lock (noQuiere)
+            {
+                noQuiere[usuario] = (valor, DateTime.Now);
+            }
+            return valor;
         }
 
         public async Task<List<NotificacionBuzonDTO>> ObtenerBuzon(string usuario, string aplicacion, bool soloNoLeidas, int pagina, int tamanoPagina)
