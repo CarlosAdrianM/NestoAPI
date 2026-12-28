@@ -1107,7 +1107,9 @@ público: ni cifras reales ni nombres de proveedores en código, tests ni docume
   `AlbaranSinExtranjeros`. Mejor = mayor porcentaje por NÚMERO sin redondear; a igualdad, el primero de esa lista (el que menos excluye).
   - Fecha de factura = `FechaProveedor`; si no la hay, la contable. Fecha de albarán = la del ÚLTIMO albarán de `LinPedidoCmp` con ese
     `NºFactura`; una factura sin albarán (gastos, servicios) se cuenta desde la factura y sale en `SinAlbaran`.
-  - Extranjero = IVA «IN» o «EX» en la ficha del proveedor.
+  - Extranjero = IVA «IN» o «EX» en la ficha del proveedor, SALVO el «EX» de Canarias, Ceuta o Melilla (Carlos 28/12/26: la ley se les
+    aplica igual). La ficha no tiene país: código postal 35, 38, 51 o 52 de cinco cifras y NIF de forma española (`EsExtranjero`,
+    `EsTerritorioEspanolSinIva`, `TieneNifEspanol`); ante la duda, extranjero. El 28/12/26 había 28 proveedores «EX» y uno canario.
 - **Exclusiones**, siempre con su motivo, su número y su importe: abono, proveedor no comercial (grupos IRE, IRI, IRP e IRC), sin efectos en el
   extracto, liquidada sin un pago (abono, regularización o traspaso) y, en los criterios sin extranjeros, proveedor extranjero.
 - `CumpleObjetivo` y `FaltanParaObjetivo` se calculan sin redondear (un 89,996 % se lee «90,00» y no cumple).
@@ -1118,5 +1120,5 @@ público: ni cifras reales ni nombres de proveedores en código, tests ni docume
 - Código en `Infraestructure/PedidosCompra/PlazoLegalPago`: `ReglaPlazoPagoProveedores` (pura), `LectorPlazoPagoProveedoresSql` (una consulta,
   NOLOCK) y `ServicioPlazoPagoProveedores`. Tests en `PlazoPagoProveedoresTests`, con la consulta contra LocalDB.
 - **SIN MEDIR** contra la base real, y sin añadir aún al catálogo de la medición nocturna.
-- **Abierto**: si con confirming cuenta el día en que se contabiliza la remesa o el del cobro del proveedor, si cuenta el último albarán o el
-  primero y si se pueden excluir los extranjeros. Falta la simulación «si las de menos de X € fueran a 60 días» que pide la issue.
+- **Abierto**: si con confirming cuenta el día en que se contabiliza la remesa o el del cobro del proveedor, y si se pueden excluir los
+  extranjeros. Con varios albaranes cuenta el ÚLTIMO (decidido por Carlos el 28/12/26). Falta la simulación «si las de menos de X € fueran a 60 días» que pide la issue.

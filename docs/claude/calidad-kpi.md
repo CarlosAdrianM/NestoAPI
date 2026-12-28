@@ -881,3 +881,10 @@ Lo que quedó pendiente el 04/12/26 del «KPI del reparto por repartidor». Cód
   más medir del reparto (km, paradas, reembolsos) y con qué sentido.
 - Consultas SIN MEDIR: están en la medición nocturna (`MedicionConsultas`, «y2»). Las cajas solo se leen si hay algún cobro repetido en el periodo.
 - Tests: `KpiErroresRepartoTests`.
+
+## Errores del reparto: quien reparte ve solo los suyos aunque sea de Almacén (Carlos 28/12/26)
+- Andrey está en Almacén y en reparto; Miguel, en reparto y servicio técnico. En `GET api/Calidad/Reparto/Errores`, Dirección e Informática
+  ven a todos; Almacén también, salvo quien ha repartido en el periodo pedido (`ReglaErroresReparto.HaRepartido`: sale entre los
+  repartidores de la lectura), que ve solo los suyos y sin la lista «sin repartidor». Sin grupo ni parámetro nuevo.
+- Límite conocido: quien es de Almacén y pide un periodo en el que no repartió ve a todos.
+- Test: `KpiErroresRepartoTests.Endpoint_DeAlmacenQueAdemasReparte_SoloVeLosSuyos`.
