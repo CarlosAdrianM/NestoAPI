@@ -21,6 +21,7 @@ namespace NestoAPI.Infraestructure.Contabilidad
         }
         public async Task<int> CrearLineasDiario(List<PreContabilidad> lineas)
         {
+            await ValidarCobrosClienteAnulado(lineas).ConfigureAwait(false);
             return await _servicio.CrearLineas(lineas);
         }
 
@@ -29,8 +30,29 @@ namespace NestoAPI.Infraestructure.Contabilidad
             // test: si hay varios diarios en lineas hay que dar error
             // lo mismo si hay varias empresas
 
+            await ValidarCobrosClienteAnulado(lineas).ConfigureAwait(false);
             await ValidarFormasPagoLineasCliente(lineas).ConfigureAwait(false);
             return await _servicio.CrearLineasYContabilizarDiario(lineas);
+        }
+
+        /// <summary>
+        /// Carlos 28/12/26: ningún cobro en una ficha anulada (<see cref="ReglaCobroClienteAnulado"/>). Se rechaza el lote
+        /// entero antes de escribir (400 en el controller); una consulta, y solo si hay algún cobro de cliente.
+        /// </summary>
+        internal async Task ValidarCobrosClienteAnulado(List<PreContabilidad> lineas)
+        {
+            List<PreContabilidad> candidatas = ReglaCobroClienteAnulado.Candidatas(lineas);
+            if (!candidatas.Any())
+            {
+                return;
+            }
+            List<string> clientes = candidatas.Select(l => l.Nº_Cuenta.Trim()).Distinct().ToList();
+            List<FichaClienteEstado> fichas = await _servicio.LeerEstadoFichasCliente(clientes).ConfigureAwait(false);
+            string motivo = ReglaCobroClienteAnulado.Motivo(candidatas, fichas);
+            if (motivo != null)
+            {
+                throw new ArgumentException(motivo);
+            }
         }
 
         // Issue #284: prdContabilizar inserta el apunte de pago de las líneas de CLIENTE en

@@ -120,6 +120,7 @@ namespace NestoAPI.Controllers
             {
                 // Issue #284: error de validación (p. ej. FormaPago inexistente en línea de
                 // cliente) → 400 con mensaje claro, en vez del 500 de SQL desde dentro del SP.
+                // También el cobro en una ficha anulada (Carlos 28/12/26).
                 return BadRequest(ex.Message);
             }
             catch (Exception ex)

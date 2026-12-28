@@ -1237,6 +1237,7 @@
     <Compile Include="Infraestructure\Contabilidad\RepositorioTerminalesTPV.cs" />
     <Compile Include="Infraestructure\Contabilidad\FicheroTarjetasRepetido.cs" />
     <Compile Include="Infraestructure\Contabilidad\GestorContabilidad.cs" />
+    <Compile Include="Infraestructure\Contabilidad\ReglaCobroClienteAnulado.cs" />
     <Compile Include="Infraestructure\Contabilidad\GestorCuaderno43.cs" />
     <Compile Include="Infraestructure\Contabilidad\IContabilidadService.cs" />
     <Compile Include="Infraestructure\Contabilidad\EmbargoNominaPendiente.cs" />

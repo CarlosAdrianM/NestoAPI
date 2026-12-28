@@ -47,6 +47,26 @@ namespace NestoAPI.Infraestructure.Contabilidad
             }
         }
 
+        // Carlos 28/12/26: una sola consulta; la regla (ReglaCobroClienteAnulado) elige empresa y contacto en memoria.
+        public async Task<List<FichaClienteEstado>> LeerEstadoFichasCliente(List<string> clientes)
+        {
+            using (NVEntities db = new NVEntities())
+            {
+                return await db.Clientes
+                    .Where(c => clientes.Contains(c.Nº_Cliente))
+                    .Select(c => new FichaClienteEstado
+                    {
+                        Empresa = c.Empresa,
+                        Cliente = c.Nº_Cliente,
+                        Contacto = c.Contacto,
+                        Nombre = c.Nombre,
+                        Estado = c.Estado
+                    })
+                    .ToListAsync()
+                    .ConfigureAwait(false);
+            }
+        }
+
         public async Task<int> ContabilizarDiario(NVEntities db, string empresa, string diario, string usuario)
         {
             // #296: prdContabilizar llama a prdLiquidar cuando la línea trae Liquidado; sus

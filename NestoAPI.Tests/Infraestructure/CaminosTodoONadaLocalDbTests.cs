@@ -1307,6 +1307,7 @@ RETURN 1";
             public Task<int> CrearLineas(NVEntities db, List<PreContabilidad> lineas) => throw new NotSupportedException();
             public Task<int> CrearLineasYContabilizarDiario(List<PreContabilidad> lineas) => throw new NotSupportedException();
             public Task<HashSet<string>> LeerFormasPago(string empresa) => throw new NotSupportedException();
+            public Task<List<NestoAPI.Infraestructure.Contabilidad.FichaClienteEstado>> LeerEstadoFichasCliente(List<string> clientes) => throw new NotSupportedException();
             public Task<string> LeerProveedorPorNif(string nifProveedor) => throw new NotSupportedException();
             public Task<string> LeerProveedorPorNombre(string nombreProveedor) => throw new NotSupportedException();
             public Task<NestoAPI.Models.Bancos.ExtractoProveedorDTO> PagoPendienteUnico(string proveedor, decimal importe) => throw new NotSupportedException();

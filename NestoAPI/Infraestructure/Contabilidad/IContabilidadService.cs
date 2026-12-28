@@ -20,6 +20,8 @@ namespace NestoAPI.Infraestructure.Contabilidad
         // prdContabilizar (una FormaPago inválida en una línea de cliente revienta la FK de
         // ExtractoCliente dentro del SP y deja el trancount descuadrado).
         Task<HashSet<string>> LeerFormasPago(string empresa);
+        // Carlos 28/12/26: las fichas (todas las empresas y contactos) de esos clientes, para no apuntar cobros en una anulada.
+        Task<List<FichaClienteEstado>> LeerEstadoFichasCliente(List<string> clientes);
         Task<string> LeerProveedorPorNif(string nifProveedor);
         Task<string> LeerProveedorPorNombre(string nombreProveedor);
         Task<ExtractoProveedorDTO> PagoPendienteUnico(string proveedor, decimal importe);

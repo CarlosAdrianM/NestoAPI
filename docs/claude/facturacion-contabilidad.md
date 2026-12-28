@@ -1343,6 +1343,21 @@ el total puede diferir varios céntimos, más cuantas más unidades (tienda de p
   Amazon/enlace/mezcla/Origen nulo no, los dos sentidos, fallo de la lectura) y `RegularizacionCentimosLocalDbTests` (la consulta contra
   LocalDB con tablas del SSDL: regalos a 0, cuentas contables, texto, otra empresa y abonos en valor absoluto).
 
+## Ningún cobro en una ficha de cliente anulada (Carlos 28/12/26)
+- **Caso**: en Cajas se tecleó mal el número y un cobro con tarjeta a cuenta quedó como saldo a favor de una ficha anulada y sin nombre.
+- **Decisión de Carlos**: a un anulado no se le apunta NINGÚN cobro, liquide o no una deuda. Un cliente con deuda no se puede anular
+  (`GuardiaAnulacionCliente`); si está anulado y debe algo, primero se recupera la ficha, se cobra y se vuelve a anular.
+- **`POST api/PreContabilidades`** (contabilice o no): `ReglaCobroClienteAnulado` en `GestorContabilidad`, antes de escribir. Línea de cobro =
+  `TipoCuenta` cliente, `TipoApunte` de pago y `Haber > Debe`. Si la ficha de ESE cliente y contacto tiene `Estado < 0` → 400 «El cliente N,
+  contacto C (NOMBRE), está anulado: no se le puede apuntar un cobro…» y se rechaza el lote entero. Las devoluciones (al debe), facturas,
+  proveedores y cuentas no se miran. Manda la ficha de la empresa 1 (la de la espejo es una copia); si no está, la de la línea; sin ficha,
+  como antes. Una consulta (`LeerEstadoFichasCliente`), y solo si hay algún cobro de cliente.
+- Va por contacto: una deuda que está en un contacto anulado de un cliente vivo también pide recuperar ese contacto.
+- NO pasan por aquí los demás caminos que apuntan cobros con `CrearLineas…` (reparto propio, reembolsos, enlaces de pago, señal de un evento,
+  efecto ya liquidado, prepago al extracto, remesas): sin cambiar hasta que Carlos decida.
+- Nesto: `SelectorCliente.PermitirClientesNulos="False"` en Cobros de Cajas y la misma guarda en `CajasViewModel`.
+- Tests: `CobroClienteAnuladoTests`.
+
 ## La deuda del cliente: solo empresas 1 y 3, y la 3 cuenta como la 1 (Carlos 11/12/26)
 
 Regla: la deuda de un cliente (lo que debe, lo vencido, los impagados, lo que tiene a favor) se mira SOLO en las empresas 1 y 3 (la espejo),
