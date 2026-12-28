@@ -329,6 +329,15 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                 : (await paradas.Reposiciones.LeerParadas(new[] { cargada.ParadaId }).ConfigureAwait(false))?.FirstOrDefault();
             if (parada == null)
             {
+                // Incidencia 1793 (28/12/26): el bulto de una reposición que SALE de una tienda no es una entrega: se lee con «Recoger».
+                // El repartidor lo leía en la lista de paradas y el mensaje le mandaba cargarlo, que tampoco puede.
+                OrigenDestinoReposicion od = paradas.BultosReposicion == null ? null
+                    : await paradas.BultosReposicion.LeerOrigenDestino(Constantes.Empresas.EMPRESA_POR_DEFECTO, traspaso).ConfigureAwait(false);
+                if (od?.Destino?.Trim().ToUpperInvariant() == Constantes.Almacenes.ALGETE)
+                {
+                    return ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.NoEncontrado,
+                        $"El bulto {codigo} es de una reposición que va a Algete: no es una entrega. Para llevárselo, léalo con «Recoger».");
+                }
                 return ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.NoEncontrado,
                     $"El bulto {codigo} no está cargado en ninguna parada: cárguelo antes en la furgoneta.");
             }
@@ -375,7 +384,8 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             if (destino == null || !TIENDAS.Contains(destino))
             {
                 return MalCarga(TipoResultadoReparto.Conflicto,
-                    $"La reposición {traspaso} no va a una tienda{(destino == null ? string.Empty : $" (va a {NombreTienda(destino)})")}: no es una parada del reparto.");
+                    $"La reposición {traspaso} no va a una tienda{(destino == null ? string.Empty : $" (va a {NombreTienda(destino)})")}: no es una parada del reparto."
+                    + (destino == Constantes.Almacenes.ALGETE ? " Para llevársela de la tienda, lea sus bultos con «Recoger»." : string.Empty));
             }
 
             DateTime momento = ahora();

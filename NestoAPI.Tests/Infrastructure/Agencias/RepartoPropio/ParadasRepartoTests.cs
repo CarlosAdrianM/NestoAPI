@@ -476,6 +476,22 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
                 (await servicio.Incidencia(envioId, new IncidenciaRepartoDTO { ClaveIdempotencia = Guid.NewGuid(), Motivo = "Ausente" }, ANDRE)).Tipo);
         }
 
+        // Incidencia 1793 (28/12/26): el repartidor leía en la lista los bultos de una reposición que sale de la tienda y se le
+        // decía que los cargase antes. No es una entrega: se le dice que los lea con «Recoger».
+        [TestMethod]
+        public async Task Reposicion_BultoQueVaAAlgete_SinCargar_DiceQueSeLeeConRecoger()
+        {
+            Reposicion(81020, "ALG", 3);
+
+            var bulto = await servicio.Bulto("R81020-1");
+            var cargar = await servicio.Cargar(Carga("R81020-1"), ANDRE);
+
+            Assert.AreEqual(TipoResultadoReparto.NoEncontrado, bulto.Tipo);
+            StringAssert.Contains(bulto.Mensaje, "«Recoger»");
+            Assert.AreEqual(TipoResultadoReparto.Conflicto, cargar.Tipo);
+            StringAssert.Contains(cargar.Mensaje, "«Recoger»");
+        }
+
         [TestMethod]
         public async Task Reposicion_BultoCargado_DaSuParada_YSinCargar404()
         {
