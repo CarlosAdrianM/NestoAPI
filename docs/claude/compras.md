@@ -839,6 +839,8 @@ facturas, no toca el pedido y no contesta a nadie.
 - **El PDF se vuelve a bajar del correo** (la sombra no lo guarda): por la hora de recepción y el Message-ID, y se elige por la HUELLA, no
   por el nombre. Si el correo ya no está en la bandeja de entrada (Compras lo ha movido), CORREO_NO_ENCONTRADO; si ningún PDF tiene esa
   huella, PDF_DISTINTO. En los dos casos hay que subirlo desde los adjuntos del pedido.
+- Carlos 28/12/26: Compras NO mueve los correos a carpetas, se quedan en la bandeja de entrada. CORREO_NO_ENCONTRADO será raro (un correo
+  borrado) y no hace falta leer otras carpetas.
 - **El pedido de una factura ya registrada (Carlos 23/12/26)**: si la fila trae FacturaCmp y no trae pedido, al guardar se busca en las líneas
   de esa factura (`LeerPedidosDeFactura`, `LinPedidoCmp` por Empresa, NºProveedor y NºFactura; una lectura corta, no en ensayo) y se
   rellena SI es uno solo; con varios o ninguno, sin pedido (`ReglaAdjuntarFacturaCorreo.PedidoUnico`). Si la lectura falla, se guarda sin
