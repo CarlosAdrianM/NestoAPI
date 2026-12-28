@@ -184,11 +184,11 @@ namespace NestoAPI.Tests.Infrastructure.Agencias.RepartoPropio
         }
 
         [TestMethod]
-        public async Task GetBulto_DeUnaReposicionAAlgete_404ConElCodigo_YNoEscribeNada()
+        public async Task GetBulto_DeUnaReposicionAAlgete_409ConElCodigo_YNoEscribeNada()
         {
             var (estado, cuerpo) = await GetBulto($"R{TRASPASO_TIENDA}-1");
 
-            Assert.AreEqual(HttpStatusCode.NotFound, estado);
+            Assert.AreEqual(HttpStatusCode.Conflict, estado, "409: las Ariadna ya instaladas solo enseñan el mensaje de la API en un 409");
             StringAssert.Contains(cuerpo, "\"Codigo\":\"BULTO_SE_RECOGE\"");
             StringAssert.Contains(cuerpo, "«Recoger»");
             Assert.AreEqual(0, furgoneta.Filas.Count, "Un GET no recoge");

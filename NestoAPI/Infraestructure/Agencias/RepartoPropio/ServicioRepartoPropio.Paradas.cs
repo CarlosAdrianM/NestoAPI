@@ -316,7 +316,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             return dto;
         }
 
-        /// <summary>Incidencia 1793: el 404 de GET Bulto de un bulto que no se entrega, se recoge (reposición de una tienda a Algete).</summary>
+        /// <summary>Incidencia 1793: el código del 409 de GET Bulto de un bulto que no se entrega, se recoge (reposición de una tienda a Algete).</summary>
         public const string CODIGO_BULTO_SE_RECOGE = "BULTO_SE_RECOGE";
 
         /// <summary>¿Lo último que consta de ese bulto es que salió de la furgoneta? Sin la furgoneta (script), no.</summary>
@@ -356,8 +356,9 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                         return ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.Conflicto,
                             $"El bulto {codigo} ya se ha descargado de la furgoneta. Si se lo vuelve a llevar, léalo con «Recoger».");
                     }
-                    // Con el código, Ariadna lo recoge ella misma con POST Recoger. Aquí no se escribe nada (es un GET).
-                    ResultadoReparto<EnvioRepartoBultoDTO> seRecoge = ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.NoEncontrado,
+                    // Con el código, Ariadna lo recoge ella misma con POST Recoger. Aquí no se escribe nada (es un GET). Es un 409 y no un 404
+                    // porque las Ariadna ya instaladas solo enseñan el mensaje de la API en un 409 (en un 404, «Esa etiqueta no vale»).
+                    ResultadoReparto<EnvioRepartoBultoDTO> seRecoge = ResultadoReparto<EnvioRepartoBultoDTO>.Mal(TipoResultadoReparto.Conflicto,
                         $"El bulto {codigo} es de una reposición que va a Algete: no es una entrega. Para llevárselo, léalo con «Recoger».");
                     seRecoge.Codigo = CODIGO_BULTO_SE_RECOGE;
                     return seRecoge;
