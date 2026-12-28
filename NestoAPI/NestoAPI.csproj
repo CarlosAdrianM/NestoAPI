@@ -609,6 +609,7 @@
     <Compile Include="Controllers\ExcepcionesRutaInternaController.cs" />
     <Compile Include="Controllers\ClientesController.ClienteAnterior.cs" />
     <Compile Include="Controllers\ClientesController.Condiciones.cs" />
+    <Compile Include="Controllers\ClientesController.AnulacionPendiente.cs" />
     <Compile Include="Controllers\ClientesController.DireccionFacturacion.cs" />
     <Compile Include="Controllers\ClientesController.DejarDeVisitar.cs" />
     <Compile Include="Controllers\ClientesController.Equivalentes.cs" />
@@ -1316,7 +1317,11 @@
     <Compile Include="Models\Agencias\EnlaceSeguimientoRepartoPropio.cs" />
     <Compile Include="Infraestructure\Clientes\NombreFiscalPlaceholder.cs" />
     <Compile Include="Infraestructure\Clientes\CodigoPostalNoExisteException.cs" />
+    <Compile Include="Infraestructure\Clientes\AnulacionPendienteCliente.cs" />
+    <Compile Include="Infraestructure\Clientes\CambioClienteComercial.cs" />
     <Compile Include="Infraestructure\Clientes\GuardiaAnulacionCliente.cs" />
+    <Compile Include="Infraestructure\Clientes\RepositorioAnulacionPendiente.cs" />
+    <Compile Include="Infraestructure\Clientes\ServicioAnulacionPendiente.cs" />
     <Compile Include="Infraestructure\Clientes\ReglaOtrosContactosDejarDeVisitar.cs" />
     <Compile Include="Infraestructure\Clientes\ReglaVendedorContactoAnulado.cs" />
     <Compile Include="Infraestructure\Clientes\ReglaPersonasContactoModificar.cs" />

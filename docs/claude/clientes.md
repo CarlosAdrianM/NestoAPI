@@ -791,3 +791,35 @@ docs/claude/calidad-kpi.md, «Cobertura de cartera» y «Colores de las notas».
   (`GestorClientes.EmpresaParaCodigoPostalNuevo`). Pruebas contra LocalDB con la clave ajena de producción:
   `CaminosTodoONadaLocalDbTests.CodigoPostalNuevoAlModificar_…` (una guarda bien; la otra deja escrito por qué fallaba: con «1» la clave
   ajena lo rechaza). Lección: un 500 de usuario se mira en ELMAH ANTES de arreglar nada; el mensaje de ayer ya decía la clave ajena.
+
+## Anular una ficha cuando deje de tener deuda (28/12/26)
+- Carlos: un cliente con deuda no se puede anular, y los casos de «ahora es otro cliente y se factura ahí, quiero anular esta ficha» se
+  apuntaban en un papel para revisarlos. Como el estado 4 de los productos (los anula un proceso nocturno al quedarse sin stock), ahora se
+  pide y la ficha se anula sola.
+- **Tabla aparte, no un estado nuevo**: `dbo.ClientesAnulacionPendiente` (fuera del EDMX, `Scripts/ClientesAnulacionPendiente.sql`, sin
+  lanzar). Un estado nuevo lo tendrían que entender Nesto viejo, las carteras, los informes y Odoo. Mientras está `Pendiente` la ficha es
+  una ficha activa cualquiera: se le vende, se le factura y se le cobra. La petición es de UN contacto, porque anular es por contacto; lo
+  que lo impide se mira en toda la cuenta (`GuardiaAnulacionCliente`: deuda en la 1 y la 3 y líneas sin servir).
+- Sin la tabla: los endpoints nuevos, 503 `ANULACION_PENDIENTE_SIN_TABLA`; el error al anular, el de siempre; el job no hace nada.
+  Interruptor `Clientes.AnulacionPendiente` en ParametrosUsuario «(defecto)» (sin fila = encendido; `0` = no se ofrece, no se admiten
+  nuevas y el job no anula; las apuntadas se quedan esperando).
+- **Se ofrece** en el 400 de la guardia (PUT de ClienteComercial y «Dejar de visitar» con «pasar a nulo»), aditivo: `{ Message, Codigo:
+  "CLIENTE_NO_ANULABLE", details: { puedeAnularCuandoNoDeba: true } }`. `Message` no cambia.
+- `POST api/Clientes/{empresa}/{cliente}/AnulacionPendiente` `{ Contacto, Motivo, Comentario }` → `{ Id, Usuario, FechaPeticion, YaEstaba,
+  Mensaje }`. Idempotente (una sola fila viva por ficha: INSERT con UPDLOCK, HOLDLOCK). Mismo permiso que anular a mano
+  (`ValidadorCambioClienteComercial`). 400 ya anulada o motivo fuera del catálogo, 403, 404, 409 `CLIENTE_SE_PUEDE_ANULAR_YA` o
+  `ANULACION_PENDIENTE_APAGADA`.
+- `DELETE …/AnulacionPendiente/{id}`: la cancela quien la pidió o quien podría anular la ficha; repetirlo no es un error; 409
+  `ANULACION_PENDIENTE_YA_RESUELTA` si ya se ha anulado.
+- `GET api/Clientes/AnulacionesPendientes?empresa=&cliente=&contacto=` (filtros opcionales): las vivas con nombre, `Deuda`,
+  `ApuntesPendientes`, `PedidosSinServir` y `QueLoImpide`, en UNA consulta. Es para enseñarlo: la que decide es la guardia.
+- **EL camino de anular** es `CambioClienteComercial.AplicarYGuardarAsync` (extraído del PUT de ClienteComercial, que ahora lo usa): estado,
+  vendedor a NV, filas de peluquería, guardar y motivo del cambio de estado. El job no tiene otro.
+- **Job** `clientes-anulacion-pendiente`, todos los días a las 0:30 (`AnulacionPendienteJobsService`), ficha a ficha: con motivos sigue
+  esperando; ya anulada a mano → `Anulado` con ese detalle; ficha inexistente → `Cancelada`; si no, cerrar la petición, volver a mirar la
+  guardia, anular y rastro en Modificaciones (Tabla `ClienteAnulacionPendiente`, con el usuario que la pidió), todo o nada. Si una falla,
+  ELMAH «[Anulación pendiente]», sigue con las demás y mañana se reintenta. Al confirmar, aviso en la campana a quien la pidió.
+- Al anular a mano se cierra su petición: si la ficha se recupera ese mismo día, por la noche no se vuelve a anular.
+- Nesto: la ficha comercial pregunta y enseña «Se anulará cuando deje de tener deuda…» con «Cancelar». «Dejar de visitar» (Rapports) aún
+  no pregunta. Sin pantalla de lista: para eso está el GET.
+- Tests: `AnulacionPendienteTests` y `CaminosTodoONadaLocalDbTests.AnulacionPendiente_…` (LocalDB, con la tabla creada por el propio script).

@@ -2256,6 +2256,20 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'invariantes-vigilante' configurado (diario a las 0:50 de Madrid; solo lectura, en sombra)");
 
+            // Carlos 28/12/26: anula las fichas de cliente que se pidió anular cuando dejaran de tener deuda (como el estado 4 de los
+            // productos). Por el mismo camino que a mano y con aviso en la campana a quien lo pidió. Sin Scripts/ClientesAnulacionPendiente.sql
+            // no hace nada. Interruptor ParametrosUsuario «(defecto)» Clientes.AnulacionPendiente (sin fila = encendido).
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Clientes.AnulacionPendienteJobsService.JOB_ID,
+                () => Infraestructure.Clientes.AnulacionPendienteJobsService.Ejecutar(),
+                Infraestructure.Clientes.AnulacionPendienteJobsService.CRON, // Cron: todos los días a las 0:30
+                new RecurringJobOptions
+                {
+                    TimeZone = ZonaHorariaPeninsular()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'clientes-anulacion-pendiente' configurado (diario a las 0:30 de Madrid)");
+
             // Vídeos de YouTube (antes, NVIA lanzado a mano): crea los nuevos con su protocolo y sus productos y da de baja los privados.
             // Se salta los festivos de Madrid. Interruptor ParametrosUsuario «(defecto)» Videos.ProcesarYouTube: solo «1» lo enciende.
             RecurringJob.AddOrUpdate(

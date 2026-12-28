@@ -72,7 +72,7 @@ namespace NestoAPI.Infraestructure.Clientes
             List<string> motivos = await MotivosParaNoAnular(db, empresa, cliente).ConfigureAwait(false);
             if (motivos.Any())
             {
-                throw new ValidationException(string.Join(" ", motivos));
+                throw new ClienteNoAnulableException(string.Join(" ", motivos));
             }
         }
     }

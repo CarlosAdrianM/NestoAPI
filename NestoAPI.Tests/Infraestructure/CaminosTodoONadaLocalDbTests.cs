@@ -42,7 +42,8 @@ namespace NestoAPI.Tests.Infraestructure
         /// <summary>Las tablas del EDMX que tocan los caminos migrados (nombre del EntitySet del SSDL).</summary>
         internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
             "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria",
-            "Productos", "ExtractoProducto", "CódigosPostales", "Eventos", "EventosInscripciones" };
+            "Productos", "ExtractoProducto", "CódigosPostales", "Eventos", "EventosInscripciones",
+            "ExtractoCliente", "VendedoresClienteGrupoProducto" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -70,6 +71,12 @@ namespace NestoAPI.Tests.Infraestructure
                 foreach (string tabla in TABLAS)
                 {
                     Ejecutar(baseDatos, EsquemaDesdeSsdl.CrearTabla(ssdl, tabla));
+                }
+                // La tabla de las anulaciones pendientes, con el CREATE del propio script (que así también se prueba)
+                foreach (string lote in LotesDelScript("ClientesAnulacionPendiente.sql"))
+                {
+                    Ejecutar(baseDatos, lote);
+                    Ejecutar(baseDatos, lote); // idempotente
                 }
                 foreach (string sql in ObjetosDePrueba())
                 {
@@ -154,6 +161,14 @@ IF NOT EXISTS (SELECT 1 FROM dbo.FallosProvocados WHERE Que = 'prdExtrProducto s
     DELETE FROM dbo.PreExtrProducto WHERE Empresa = @Empresa AND Diario = @Diario AND Estado >= 0
 COMMIT TRANSACTION
 RETURN 1";
+        }
+
+        /// <summary>Los lotes de un script del repositorio, sin el USE NV ni los GRANT (la cuenta de la API no existe aquí).</summary>
+        private static IEnumerable<string> LotesDelScript(string nombre)
+        {
+            string ruta = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "Scripts", nombre));
+            return System.Text.RegularExpressions.Regex.Split(File.ReadAllText(ruta), @"^\s*GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline)
+                .Where(l => l.Contains("CREATE TABLE")).ToList();
         }
 
         private static void Ejecutar(string catalogo, string sql)
@@ -312,6 +327,28 @@ RETURN 1";
 
         [TestMethod]
         public void Sugerencia1777_FormaPago_CobradaEnCajasEntreMedias_409YNadaCambia() => Escenario(nameof(Sugerencia1777_FormaPago_CobradaEnCajasEntreMedias_409YNadaCambia));
+
+        // Carlos 28/12/26: anular una ficha cuando deje de tener deuda (RepositorioAnulacionPendienteSql, por CambioClienteComercial)
+        [TestMethod]
+        public void AnulacionPendiente_Bien_AnulaCierraYDejaRastro() => Escenario(nameof(AnulacionPendiente_Bien_AnulaCierraYDejaRastro));
+
+        [TestMethod]
+        public void AnulacionPendiente_VuelveADeber_NoQuedaNada() => Escenario(nameof(AnulacionPendiente_VuelveADeber_NoQuedaNada));
+
+        [TestMethod]
+        public void AnulacionPendiente_FallaElRastro_NoQuedaNada() => Escenario(nameof(AnulacionPendiente_FallaElRastro_NoQuedaNada));
+
+        [TestMethod]
+        public void AnulacionPendiente_CanceladaEntreMedias_NoSeAnula() => Escenario(nameof(AnulacionPendiente_CanceladaEntreMedias_NoSeAnula));
+
+        [TestMethod]
+        public void AnulacionPendiente_PedirDosVeces_UnaSolaFila() => Escenario(nameof(AnulacionPendiente_PedirDosVeces_UnaSolaFila));
+
+        [TestMethod]
+        public void AnulacionPendiente_Listar_ConLaDeudaDeLaUnaYLaTres() => Escenario(nameof(AnulacionPendiente_Listar_ConLaDeudaDeLaUnaYLaTres));
+
+        [TestMethod]
+        public void AnulacionPendiente_AnuladaAMano_SeCierraSuPeticion() => Escenario(nameof(AnulacionPendiente_AnuladaAMano_SeCierraSuPeticion));
 
         [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
@@ -608,7 +645,7 @@ RETURN 1";
 
         private void Limpiar()
         {
-            foreach (string tabla in CaminosTodoONadaLocalDbTests.TABLAS.Concat(new[] { "Almacenes", "FallosProvocados", "EnviosAgenciaPerdidos", "AsientosPrueba" }))
+            foreach (string tabla in CaminosTodoONadaLocalDbTests.TABLAS.Concat(new[] { "Almacenes", "FallosProvocados", "EnviosAgenciaPerdidos", "AsientosPrueba", "ClientesAnulacionPendiente" }))
             {
                 Sql($"DELETE FROM dbo.[{tabla}]");
             }
@@ -762,6 +799,126 @@ RETURN 1";
             }
             Assert.AreEqual("INSCRIPCION_YA_PAGADA", error?.Context?.ErrorCode);
             NadaHaCambiado("Pendiente");
+        }
+
+        // ---- Anular una ficha cuando deje de tener deuda ----
+
+        private RepositorioAnulacionPendienteSql RepositorioAnulacion() => new RepositorioAnulacionPendienteSql { CrearContexto = Contexto };
+
+        private async Task<AnulacionPendienteFila> FichaPedida()
+        {
+            Ficha("0", principal: true);
+            Sql("UPDATE dbo.Clientes SET Vendedor = 'JE'");
+            Sql("INSERT INTO dbo.VendedoresClienteGrupoProducto (Empresa, Cliente, Contacto, GrupoProducto, Vendedor, Estado) VALUES (@p0, @p1, '0', 'PEL', 'JE', 0)", EMPRESA, CLIENTE);
+            Assert.IsTrue(await RepositorioAnulacion().Crear(new AnulacionPendienteFila
+            {
+                Empresa = EMPRESA, Cliente = CLIENTE, Contacto = "0", Usuario = "NUEVAVISION\\Laura", Comentario = "ahora es otra ficha"
+            }).ConfigureAwait(false));
+            return (await RepositorioAnulacion().LeerPendientes().ConfigureAwait(false)).Single();
+        }
+
+        private void Apunte(string empresa, decimal pendiente) =>
+            Sql("INSERT INTO dbo.ExtractoCliente (Empresa, [Número], Contacto, ImportePdte) VALUES (@p0, @p1, '0', @p2)", empresa, CLIENTE, pendiente);
+
+        private void SigueActivaYPendiente()
+        {
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Clientes WHERE Estado = 0 AND Vendedor = 'JE'"));
+            Assert.AreEqual("Pendiente", Valor("SELECT Estado FROM dbo.ClientesAnulacionPendiente"));
+            Assert.AreEqual(0, Rastros(ReglaAnulacionPendiente.TABLA_RASTRO));
+        }
+
+        private async Task AnulacionPendiente_Bien_AnulaCierraYDejaRastro()
+        {
+            AnulacionPendienteFila fila = await FichaPedida().ConfigureAwait(false);
+            Apunte("4", 14m); // la 4 no es deuda
+            string estadoAlAvisar = null;
+
+            Assert.IsTrue(await RepositorioAnulacion().Anular(fila, () =>
+            {
+                estadoAlAvisar = (string)Valor("SELECT Estado FROM dbo.ClientesAnulacionPendiente"); // otra conexión: ya confirmado
+                return Task.CompletedTask;
+            }).ConfigureAwait(false));
+
+            Assert.AreEqual("Anulado", estadoAlAvisar);
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Clientes WHERE Estado = -1 AND Vendedor = 'NV' AND Usuario = 'NUEVAVISION\\Laura'"), "el usuario que la pidió");
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.VendedoresClienteGrupoProducto WHERE Vendedor = 'NV'"));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Modificaciones WHERE Tabla = 'ClienteAnulacionPendiente' AND Usuario = 'NUEVAVISION\\Laura' AND Anterior LIKE '%estado 0, vendedor JE' AND Nuevo LIKE 'estado -1, vendedor NV%'"));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.ClientesAnulacionPendiente WHERE UsuarioResolucion = @p0 AND FechaResolucion IS NOT NULL", ReglaAnulacionPendiente.USUARIO_SISTEMA));
+            Assert.AreEqual(0, registradas.Count);
+        }
+
+        private async Task AnulacionPendiente_VuelveADeber_NoQuedaNada()
+        {
+            AnulacionPendienteFila fila = await FichaPedida().ConfigureAwait(false);
+            Apunte("3", 25m);
+            _ = await Assert.ThrowsExceptionAsync<ClienteNoAnulableException>(() => RepositorioAnulacion().Anular(fila, null)).ConfigureAwait(false);
+            SigueActivaYPendiente();
+        }
+
+        private async Task AnulacionPendiente_FallaElRastro_NoQuedaNada()
+        {
+            AnulacionPendienteFila fila = await FichaPedida().ConfigureAwait(false);
+            Fallar("Modificaciones");
+            bool avisado = false;
+            _ = await Assert.ThrowsExceptionAsync<SqlException>(() => RepositorioAnulacion().Anular(fila, () => { avisado = true; return Task.CompletedTask; })).ConfigureAwait(false);
+            Assert.IsFalse(avisado);
+            SigueActivaYPendiente();
+        }
+
+        private async Task AnulacionPendiente_CanceladaEntreMedias_NoSeAnula()
+        {
+            AnulacionPendienteFila fila = await FichaPedida().ConfigureAwait(false);
+            Assert.IsTrue(await RepositorioAnulacion().Cerrar(fila.Id, "Cancelada", "NUEVAVISION\\Laura", null).ConfigureAwait(false));
+            Assert.IsFalse(await RepositorioAnulacion().Cerrar(fila.Id, "Cancelada", "NUEVAVISION\\Laura", null).ConfigureAwait(false));
+            Assert.IsFalse(await RepositorioAnulacion().Anular(fila, null).ConfigureAwait(false));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Clientes WHERE Estado = 0 AND Vendedor = 'JE'"));
+            Assert.AreEqual("Cancelada", Valor("SELECT Estado FROM dbo.ClientesAnulacionPendiente"));
+        }
+
+        private async Task AnulacionPendiente_PedirDosVeces_UnaSolaFila()
+        {
+            AnulacionPendienteFila fila = await FichaPedida().ConfigureAwait(false);
+            Assert.AreEqual(CLIENTE, fila.Cliente, "sin el relleno del char");
+            Assert.IsFalse(await RepositorioAnulacion().Crear(fila).ConfigureAwait(false));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.ClientesAnulacionPendiente"));
+            Assert.AreEqual(fila.Id, (await RepositorioAnulacion().LeerPendiente(EMPRESA, CLIENTE, "0").ConfigureAwait(false)).Id);
+            // cancelada, se puede volver a pedir
+            _ = await RepositorioAnulacion().Cerrar(fila.Id, "Cancelada", "x", null).ConfigureAwait(false);
+            Assert.IsTrue(await RepositorioAnulacion().Crear(fila).ConfigureAwait(false));
+        }
+
+        private async Task AnulacionPendiente_Listar_ConLaDeudaDeLaUnaYLaTres()
+        {
+            _ = await FichaPedida().ConfigureAwait(false);
+            Apunte("1", 10m);
+            Apunte("3", 25.5m);
+            Apunte("4", 99m);
+            Apunte("1", 0m);
+            Sql("INSERT INTO dbo.LinPedidoVta (Empresa, [Número], [Nº Cliente], Estado) VALUES (@p0, 900001, @p1, -1), (@p0, 900001, @p1, 1), (@p0, 900002, @p1, 2)", EMPRESA, CLIENTE);
+
+            AnulacionPendienteDTO a = (await RepositorioAnulacion().Listar(null, null, null).ConfigureAwait(false)).Single();
+            Assert.AreEqual("PELUQUERIA", a.Nombre);
+            Assert.AreEqual((short?)0, a.EstadoCliente);
+            Assert.AreEqual(35.5m, a.Deuda);
+            Assert.AreEqual(2, a.ApuntesPendientes);
+            Assert.AreEqual(1, a.PedidosSinServir);
+            Assert.AreEqual(1, (await RepositorioAnulacion().Listar(EMPRESA, CLIENTE, "0").ConfigureAwait(false)).Count);
+            Assert.AreEqual(0, (await RepositorioAnulacion().Listar(EMPRESA, CLIENTE, "1").ConfigureAwait(false)).Count);
+        }
+
+        private async Task AnulacionPendiente_AnuladaAMano_SeCierraSuPeticion()
+        {
+            _ = await FichaPedida().ConfigureAwait(false);
+            using (NVEntities db = Contexto())
+            {
+                Cliente ficha = db.Clientes.Single();
+                RepositorioAnulacionPendienteSql.CerrarPorAnulacionAMano(db, ficha, "NUEVAVISION\\Otra");
+                Assert.AreEqual("Pendiente", Valor("SELECT Estado FROM dbo.ClientesAnulacionPendiente"), "la ficha está activa: no se cierra");
+                ficha.Estado = -1;
+                RepositorioAnulacionPendienteSql.CerrarPorAnulacionAMano(db, ficha, "NUEVAVISION\\Otra");
+            }
+            Assert.AreEqual("Anulado", Valor("SELECT Estado FROM dbo.ClientesAnulacionPendiente"));
+            Assert.AreEqual("NUEVAVISION\\Otra", Valor("SELECT UsuarioResolucion FROM dbo.ClientesAnulacionPendiente"));
         }
 
         // ---- Entrega por defecto ----

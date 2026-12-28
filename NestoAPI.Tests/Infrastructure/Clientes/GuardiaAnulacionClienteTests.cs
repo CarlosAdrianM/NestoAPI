@@ -7,7 +7,6 @@ using NestoAPI.Infraestructure.Vendedores;
 using NestoAPI.Models;
 using NestoAPI.Tests.Helpers;
 using System.Collections.Generic;
-using System.ComponentModel.DataAnnotations;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Linq;
@@ -161,7 +160,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             List<string> motivos = await GuardiaAnulacionCliente.MotivosParaNoAnular(db, EMPRESA, CLIENTE);
 
             Assert.AreEqual(2, motivos.Count, "el usuario quiere saber las dos cosas de una vez");
-            await Assert.ThrowsExceptionAsync<ValidationException>(() => GuardiaAnulacionCliente.ExigirAnulable(db, EMPRESA, CLIENTE));
+            await Assert.ThrowsExceptionAsync<ClienteNoAnulableException>(() => GuardiaAnulacionCliente.ExigirAnulable(db, EMPRESA, CLIENTE));
         }
 
         [TestMethod]
