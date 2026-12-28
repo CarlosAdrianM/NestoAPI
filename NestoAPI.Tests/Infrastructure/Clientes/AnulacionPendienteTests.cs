@@ -4,6 +4,7 @@ using NestoAPI.Controllers;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Clientes;
 using NestoAPI.Infraestructure.Notificaciones;
+using NestoAPI.Infraestructure.PedidosVenta.Permisos;
 using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Infraestructure.Vendedores;
 using NestoAPI.Models;
@@ -46,6 +47,17 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
 
             public bool ExisteTabla() => Tabla;
             public string LeerInterruptor() => Interruptor;
+            public string DiasAviso;
+            public string LeerDiasAviso() => DiasAviso;
+            /// <summary>El rastro: (Id de la petición, día).</summary>
+            public readonly List<(int Id, DateTime Dia)> Avisadas = new List<(int Id, DateTime Dia)>();
+            public DateTime Hoy = new DateTime(2026, 12, 28);
+            public Task<HashSet<int>> AvisadasDesde(DateTime desde) => Task.FromResult(new HashSet<int>(Avisadas.Where(a => a.Dia >= desde).Select(a => a.Id)));
+            public Task MarcarAvisadas(IEnumerable<AnulacionPendienteFila> filas)
+            {
+                Avisadas.AddRange(filas.Select(f => (f.Id, Hoy)));
+                return Task.CompletedTask;
+            }
             public Task<FichaAnulacionPendiente> LeerFicha(string empresa, string cliente, string contacto)
                 => Task.FromResult(Fichas.TryGetValue($"{empresa}/{cliente}/{contacto}", out FichaAnulacionPendiente f) ? f : null);
             public Task<List<string>> MotivosParaNoAnular(string empresa, string cliente)
@@ -234,7 +246,7 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
         private readonly List<Exception> registradas = new List<Exception>();
 
         private AnulacionPendienteJobsService Job(Repositorio r, IServicioNotificacionesPush avisos = null)
-            => new AnulacionPendienteJobsService(r, () => avisos ?? A.Fake<IServicioNotificacionesPush>(), registradas.Add);
+            => new AnulacionPendienteJobsService(r, () => avisos ?? A.Fake<IServicioNotificacionesPush>(), registradas.Add, () => r.Hoy.AddMinutes(30));
 
         [TestMethod]
         public async Task Job_SinTablaOApagado_NoHaceNadaNiFalla()
@@ -317,6 +329,102 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             Assert.AreEqual(1, registradas.Count);
         }
 
+        // ---------- las que llevan mucho esperando ----------
+
+        private static List<(string Usuario, NotificacionPushDTO Aviso)> Capturar(IServicioNotificacionesPush avisos)
+        {
+            var enviados = new List<(string, NotificacionPushDTO)>();
+            A.CallTo(() => avisos.GuardarEnBuzonDeUsuario(A<string>._, Constantes.Aplicaciones.NESTO, A<NotificacionPushDTO>._))
+                .Invokes((string u, string _, NotificacionPushDTO n) => enviados.Add((u, n)));
+            return enviados;
+        }
+
+        [TestMethod]
+        public async Task Job_LasQueLlevan30Dias_UnAvisoPorPersonaConTodasLasSuyas()
+        {
+            Repositorio r = ConFicha();
+            Anadir(r, "10002", 0, debe: true);
+            Anadir(r, "10003", 0, debe: true);
+            Anadir(r, "10004", 0, debe: true);
+            r.Filas.AddRange(new[] { Fila(1, "10001"), Fila(2, "10002"), Fila(3, "10003"), Fila(4, "10004") });
+            r.Filas[1].Usuario = "laura"; // la misma persona, sin dominio
+            r.Filas[2].Usuario = "NUEVAVISION\\Otra";
+            r.Filas[3].FechaPeticion = new DateTime(2026, 12, 29); // 29 días: aún no
+            r.Hoy = new DateTime(2027, 1, 27);
+            var avisos = A.Fake<IServicioNotificacionesPush>();
+            var enviados = Capturar(avisos);
+
+            ResultadoAnulacionesPendientes resultado = await Job(r, avisos).EjecutarAsync();
+
+            Assert.AreEqual(4, resultado.Esperando);
+            Assert.AreEqual(3, resultado.Recordadas);
+            Assert.AreEqual(2, enviados.Count);
+            var deLaura = enviados.Single(e => e.Usuario.EndsWith("Laura", StringComparison.OrdinalIgnoreCase)).Aviso;
+            Assert.AreEqual("2 clientes siguen sin poderse anular", deLaura.Titulo);
+            StringAssert.Contains(deLaura.Cuerpo, "• Cliente 10001 (CENTRO DE PRUEBA), contacto 0, pedido el 28/12/26. tiene deuda");
+            StringAssert.Contains(deLaura.Cuerpo, "Cliente 10002");
+            Assert.IsFalse(deLaura.Cuerpo.Contains("10003"));
+            Assert.AreEqual("El cliente 10003 sigue sin poderse anular", enviados.Single(e => e.Usuario.EndsWith("Otra")).Aviso.Titulo);
+            CollectionAssert.AreEquivalent(new[] { 1, 2, 3 }, r.Avisadas.Select(a => a.Id).ToList());
+        }
+
+        [TestMethod]
+        public async Task Job_LaMismaPeticion_NoSeRepiteHastaPasadosOtrosNDias()
+        {
+            Repositorio r = ConFicha();
+            r.DiasAviso = "10";
+            r.Filas.Add(Fila(1, "10001"));
+            var avisos = A.Fake<IServicioNotificacionesPush>();
+            var enviados = Capturar(avisos);
+            var dias = new List<int>();
+            for (int d = 0; d <= 31; d++)
+            {
+                r.Hoy = new DateTime(2026, 12, 28).AddDays(d);
+                int antes = enviados.Count;
+                _ = await Job(r, avisos).EjecutarAsync();
+                if (enviados.Count > antes)
+                {
+                    dias.Add(d);
+                }
+            }
+            CollectionAssert.AreEqual(new[] { 10, 20, 30 }, dias);
+        }
+
+        [TestMethod]
+        public async Task Job_ConDiasACero_NoSeRecuerda_YSiFallaElAvisoNoSeApunta()
+        {
+            Repositorio r = ConFicha();
+            r.Filas.Add(Fila(1, "10001"));
+            r.Hoy = new DateTime(2027, 6, 1);
+            r.DiasAviso = "0";
+            var avisos = A.Fake<IServicioNotificacionesPush>();
+            _ = await Job(r, avisos).EjecutarAsync();
+            A.CallTo(avisos).MustNotHaveHappened();
+
+            r.DiasAviso = null;
+            A.CallTo(avisos).Where(c => c.Method.Name == "GuardarEnBuzonDeUsuario").Throws(new Exception("sin buzón"));
+            ResultadoAnulacionesPendientes resultado = await Job(r, avisos).EjecutarAsync();
+            Assert.AreEqual(0, resultado.Recordadas);
+            Assert.AreEqual(1, resultado.Esperando);
+            Assert.AreEqual(0, r.Avisadas.Count, "mañana se reintenta");
+            Assert.AreEqual(1, registradas.Count);
+        }
+
+        [TestMethod]
+        public void DiasAviso_SinFilaONoValido30_YElAvisoTieneTope()
+        {
+            Assert.AreEqual(30, ReglaAnulacionPendiente.DiasAviso(null));
+            Assert.AreEqual(30, ReglaAnulacionPendiente.DiasAviso("un mes"));
+            Assert.AreEqual(30, ReglaAnulacionPendiente.DiasAviso("-1"));
+            Assert.AreEqual(0, ReglaAnulacionPendiente.DiasAviso("0 "));
+            Assert.AreEqual(45, ReglaAnulacionPendiente.DiasAviso(" 45"));
+
+            NotificacionPushDTO aviso = ReglaAnulacionPendiente.AvisoEspera(Enumerable.Range(1, 23)
+                .Select(i => new AnulacionEsperando { Fila = Fila(i, $"{10000 + i}"), Motivos = new List<string> { "tiene deuda" } }).ToList());
+            StringAssert.Contains(aviso.Cuerpo, "… y 3 más");
+            Assert.IsFalse(aviso.Cuerpo.Contains("10021"));
+        }
+
         // ---------- los endpoints ----------
 
         private static DbSet<T> Tabla<T>(params T[] filas) where T : class
@@ -353,6 +461,12 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             return new ClientesController(gestor ?? A.Fake<IGestorClientes>(), vendedores, A.Fake<IGestorSincronizacion>(), null, db)
             {
                 RepositorioAnulacionPendiente = r,
+                UsuarioParaAnulaciones = _ => Task.FromResult(new UsuarioAccesoPedido
+                {
+                    Usuario = "laura", Vendedor = vendedor, Grupos = grupos.ToList(),
+                    // JF es la jefa de JE
+                    Equipo = vendedor == "JF" ? new List<string> { "JF", "JE" } : vendedor == null ? new List<string>() : new List<string> { vendedor }
+                }),
                 User = new ClaimsPrincipal(identidad)
             };
         }
@@ -391,10 +505,11 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
         {
             var peticion = new ClienteCrear { Empresa = "1", Cliente = "10001", Contacto = "0" };
             var gestor = A.Fake<IGestorClientes>();
-            A.CallTo(() => gestor.DejarDeVisitar(A<NVEntities>._, A<ClienteCrear>._)).Throws(new ClienteNoAnulableException("tiene deuda"));
+            A.CallTo(() => gestor.DejarDeVisitar(A<NVEntities>._, A<ClienteCrear>._)).Throws(new ClienteNoAnulableException("tiene deuda", "2  "));
             var (codigo, cuerpo) = Leer(await Controlador(ConFicha(), gestor).DejarDeVisitar(peticion));
             Assert.AreEqual(HttpStatusCode.BadRequest, codigo);
             Assert.AreEqual("tiene deuda", (string)cuerpo["Message"]);
+            Assert.AreEqual("2", (string)cuerpo["details"]["contacto"], "el contacto que se iba a anular");
             Assert.IsTrue((bool)cuerpo["details"]["puedeAnularCuandoNoDeba"]);
 
             A.CallTo(() => gestor.DejarDeVisitar(A<NVEntities>._, A<ClienteCrear>._)).Throws(new ValidationException("otra cosa"));
@@ -436,9 +551,53 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             Repositorio r = ConFicha();
             r.Lista.Add(new AnulacionPendienteDTO { Id = 1, EstadoCliente = 0, Deuda = 50m, ApuntesPendientes = 1 });
 
-            var lista = (OkNegotiatedContentResult<List<AnulacionPendienteDTO>>)await Controlador(r).GetAnulacionesPendientes();
+            var lista = (OkNegotiatedContentResult<List<AnulacionPendienteDTO>>)await Controlador(r, null, null, "Administración").GetAnulacionesPendientes();
 
             Assert.AreEqual("Debe 50,00 € (1 apunte sin liquidar).", lista.Content.Single().QueLoImpide);
+        }
+
+        private static async Task<string> Ve(string vendedor, params string[] grupos)
+        {
+            Repositorio r = ConFicha();
+            r.Lista.Add(new AnulacionPendienteDTO { Id = 1, Vendedor = "JE" });
+            r.Lista.Add(new AnulacionPendienteDTO { Id = 2, Vendedor = "OT", VendedorPeluqueria = "PQ" });
+            r.Lista.Add(new AnulacionPendienteDTO { Id = 3, Vendedor = "NV" });
+            IHttpActionResult resultado = await Controlador(r, null, vendedor, grupos).GetAnulacionesPendientes();
+            if (resultado is OkNegotiatedContentResult<List<AnulacionPendienteDTO>> ok)
+            {
+                return string.Join(",", ok.Content.Select(a => a.Id));
+            }
+            var (codigo, cuerpo) = Leer(resultado);
+            Assert.AreEqual("ANULACIONES_PENDIENTES_SIN_PERMISO", (string)cuerpo["Codigo"]);
+            return ((int)codigo).ToString();
+        }
+
+        [TestMethod]
+        public async Task Get_QuienVeCadaUna()
+        {
+            Assert.AreEqual("1", await Ve("JE"), "el vendedor, las de sus fichas");
+            Assert.AreEqual("1", await Ve("JF"), "la jefa de ventas, las de su equipo");
+            Assert.AreEqual("2", await Ve("PQ"), "el vendedor de peluquería del contacto");
+            Assert.AreEqual("", await Ve("ZZ"), "un vendedor sin ninguna, lista vacía");
+            Assert.AreEqual("1,2,3", await Ve(null, "Dirección"));
+            Assert.AreEqual("1,2,3", await Ve(null, "Administración"));
+            Assert.AreEqual("1,2,3", await Ve("JE", "Informática"));
+            Assert.AreEqual("403", await Ve(null, "Almacén"));
+            Assert.AreEqual("403", await Ve(null, "Tiendas"));
+            Assert.AreEqual("403", await Ve(null));
+        }
+
+        [TestMethod]
+        public async Task Get_DeUnaFicha_LaVeCualquierEmpleado()
+        {
+            Repositorio r = ConFicha();
+            r.Lista.Add(new AnulacionPendienteDTO { Id = 1, Vendedor = "JE" });
+            ClientesController c = Controlador(r, null, null, "Almacén");
+            c.UsuarioParaAnulaciones = _ => throw new InvalidOperationException("con cliente no hace falta saber quién es");
+
+            var lista = (OkNegotiatedContentResult<List<AnulacionPendienteDTO>>)await c.GetAnulacionesPendientes("1", "10001", "0");
+
+            Assert.AreEqual(1, lista.Content.Single().Id);
         }
 
         [TestMethod]

@@ -348,6 +348,9 @@ RETURN 1";
         public void AnulacionPendiente_Listar_ConLaDeudaDeLaUnaYLaTres() => Escenario(nameof(AnulacionPendiente_Listar_ConLaDeudaDeLaUnaYLaTres));
 
         [TestMethod]
+        public void AnulacionPendiente_Avisadas_ElRastroDeLaEspera() => Escenario(nameof(AnulacionPendiente_Avisadas_ElRastroDeLaEspera));
+
+        [TestMethod]
         public void AnulacionPendiente_AnuladaAMano_SeCierraSuPeticion() => Escenario(nameof(AnulacionPendiente_AnuladaAMano_SeCierraSuPeticion));
 
         [TestMethod]
@@ -899,11 +902,22 @@ RETURN 1";
             AnulacionPendienteDTO a = (await RepositorioAnulacion().Listar(null, null, null).ConfigureAwait(false)).Single();
             Assert.AreEqual("PELUQUERIA", a.Nombre);
             Assert.AreEqual((short?)0, a.EstadoCliente);
+            Assert.AreEqual("JE", a.Vendedor);
+            Assert.AreEqual("JE", a.VendedorPeluqueria);
             Assert.AreEqual(35.5m, a.Deuda);
             Assert.AreEqual(2, a.ApuntesPendientes);
             Assert.AreEqual(1, a.PedidosSinServir);
             Assert.AreEqual(1, (await RepositorioAnulacion().Listar(EMPRESA, CLIENTE, "0").ConfigureAwait(false)).Count);
             Assert.AreEqual(0, (await RepositorioAnulacion().Listar(EMPRESA, CLIENTE, "1").ConfigureAwait(false)).Count);
+        }
+
+        private async Task AnulacionPendiente_Avisadas_ElRastroDeLaEspera()
+        {
+            AnulacionPendienteFila fila = await FichaPedida().ConfigureAwait(false);
+            Assert.AreEqual(0, (await RepositorioAnulacion().AvisadasDesde(DateTime.Today).ConfigureAwait(false)).Count);
+            await RepositorioAnulacion().MarcarAvisadas(new[] { fila }).ConfigureAwait(false);
+            Assert.AreEqual(fila.Id, (await RepositorioAnulacion().AvisadasDesde(DateTime.Today).ConfigureAwait(false)).Single());
+            Assert.AreEqual(0, (await RepositorioAnulacion().AvisadasDesde(DateTime.Today.AddDays(1)).ConfigureAwait(false)).Count);
         }
 
         private async Task AnulacionPendiente_AnuladaAMano_SeCierraSuPeticion()

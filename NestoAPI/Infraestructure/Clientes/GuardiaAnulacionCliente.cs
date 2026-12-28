@@ -65,14 +65,14 @@ namespace NestoAPI.Infraestructure.Clientes
 
         /// <summary>
         /// Lanza <see cref="ValidationException"/> (que los controllers ya convierten en 400) con
-        /// todos los motivos si el cliente no se puede anular.
+        /// todos los motivos si el cliente no se puede anular. <paramref name="contacto"/>, solo para decir cuál se iba a anular.
         /// </summary>
-        public static async Task ExigirAnulable(NVEntities db, string empresa, string cliente)
+        public static async Task ExigirAnulable(NVEntities db, string empresa, string cliente, string contacto = null)
         {
             List<string> motivos = await MotivosParaNoAnular(db, empresa, cliente).ConfigureAwait(false);
             if (motivos.Any())
             {
-                throw new ClienteNoAnulableException(string.Join(" ", motivos));
+                throw new ClienteNoAnulableException(string.Join(" ", motivos), contacto);
             }
         }
     }

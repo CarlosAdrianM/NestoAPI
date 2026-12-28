@@ -1309,7 +1309,7 @@ namespace NestoAPI.Controllers
                 List<string> motivos = await GuardiaAnulacionCliente.MotivosParaNoAnular(db, clienteDB.Empresa, clienteDB.Nº_Cliente);
                 if (motivos.Any())
                 {
-                    return ClienteNoAnulable(string.Join(" ", motivos));
+                    return ClienteNoAnulable(string.Join(" ", motivos), clienteDB.Contacto);
                 }
             }
 
@@ -1421,7 +1421,7 @@ namespace NestoAPI.Controllers
             }
             catch (ClienteNoAnulableException ex)
             {
-                return ClienteNoAnulable(ex.Message);
+                return ClienteNoAnulable(ex.Message, ex.Contacto);
             }
             // NestoAPI#476: DejarDeVisitar puede acabar en NULO; si el cliente tiene pendientes o
             // deuda, la guardia lo corta y el motivo llega a la pantalla.

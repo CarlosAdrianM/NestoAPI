@@ -1344,7 +1344,7 @@ namespace NestoAPI.Infraestructure
                     else if (pasarANulo)
                     {
                         // NestoAPI#476: con pendientes o deuda no se anula; ValidationException -> 400.
-                        await GuardiaAnulacionCliente.ExigirAnulable(db, clienteDB.Empresa, clienteDB.Nº_Cliente).ConfigureAwait(false);
+                        await GuardiaAnulacionCliente.ExigirAnulable(db, clienteDB.Empresa, clienteDB.Nº_Cliente, clienteDB.Contacto).ConfigureAwait(false);
                         nuevoEstado = Constantes.Clientes.Estados.NULO;
                     }
                     else

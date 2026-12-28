@@ -1,5 +1,6 @@
 ﻿using NestoAPI.Infraestructure.Agencias.RepartoPropio;
 using NestoAPI.Infraestructure.Notificaciones;
+using NestoAPI.Infraestructure.PedidosVenta.Permisos;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -150,13 +151,29 @@ namespace NestoAPI.Infraestructure.Clientes
                 $"Ya no se puede cancelar: el cliente {fila.Cliente} ya se ha anulado. Recargue la ficha.", ReglaAnulacionPendiente.CODIGO_YA_RESUELTA);
         }
 
-        public async Task<ResultadoCondicionesCliente<List<AnulacionPendienteDTO>>> Listar(string empresa, string cliente, string contacto)
+        /// <summary>
+        /// Las vivas que puede ver quien pregunta (<see cref="ReglaVerAnulacionesPendientes"/>). Con <paramref name="cliente"/> no se mira quién
+        /// es: es la marca de la ficha que ya tiene abierta. <paramref name="leerUsuario"/> solo se llama si hace falta.
+        /// </summary>
+        public async Task<ResultadoCondicionesCliente<List<AnulacionPendienteDTO>>> Listar(string empresa, string cliente, string contacto,
+            Func<Task<UsuarioAccesoPedido>> leerUsuario)
         {
             if (!repositorio.ExisteTabla())
             {
                 return ResultadoCondicionesCliente<List<AnulacionPendienteDTO>>.Error(503, ReglaAnulacionPendiente.MENSAJE_SIN_TABLA, ReglaAnulacionPendiente.CODIGO_SIN_TABLA);
             }
-            List<AnulacionPendienteDTO> lista = await repositorio.Listar(empresa, cliente, contacto).ConfigureAwait(false) ?? new List<AnulacionPendienteDTO>();
+            List<string> vendedores = null;
+            if (string.IsNullOrWhiteSpace(cliente))
+            {
+                string motivo;
+                (vendedores, motivo) = ReglaVerAnulacionesPendientes.Alcance(await leerUsuario().ConfigureAwait(false));
+                if (motivo != null)
+                {
+                    return ResultadoCondicionesCliente<List<AnulacionPendienteDTO>>.Error(403, motivo, ReglaVerAnulacionesPendientes.CODIGO_SIN_PERMISO);
+                }
+            }
+            List<AnulacionPendienteDTO> lista = (await repositorio.Listar(empresa, cliente, contacto).ConfigureAwait(false) ?? new List<AnulacionPendienteDTO>())
+                .Where(a => ReglaVerAnulacionesPendientes.LaVe(a, vendedores)).ToList();
             foreach (AnulacionPendienteDTO a in lista)
             {
                 a.QueLoImpide = ReglaAnulacionPendiente.QueLoImpide(a);
@@ -174,11 +191,15 @@ namespace NestoAPI.Infraestructure.Clientes
         public int Cerradas { get; set; }
         public int Esperando { get; set; }
         public int Fallidas { get; set; }
+        /// <summary>Las que llevan demasiado esperando y se han recordado hoy a quien las pidió.</summary>
+        public int Recordadas { get; set; }
     }
 
     /// <summary>
     /// Job <see cref="JOB_ID"/>, todas las noches a las 0:30: anula las fichas pedidas que ya no tienen deuda ni productos sin servir, por el
     /// mismo camino que a mano, y avisa en la campana a quien lo pidió. Ficha a ficha: si una falla, a ELMAH y sigue; mañana se reintenta.
+    /// Al final recuerda a cada persona, en UN aviso, las suyas que llevan <see cref="ReglaAnulacionPendiente.PARAMETRO_DIAS_AVISO"/> días
+    /// esperando (un saldo a favor o unos apuntes que suman cero no se resuelven solos).
     /// </summary>
     public class AnulacionPendienteJobsService
     {
@@ -188,13 +209,15 @@ namespace NestoAPI.Infraestructure.Clientes
         private readonly IRepositorioAnulacionPendiente repositorio;
         private readonly Func<IServicioNotificacionesPush> notificaciones;
         private readonly Action<Exception> registrar;
+        private readonly Func<DateTime> ahora;
 
         internal AnulacionPendienteJobsService(IRepositorioAnulacionPendiente repositorio, Func<IServicioNotificacionesPush> notificaciones,
-            Action<Exception> registrar = null)
+            Action<Exception> registrar = null, Func<DateTime> ahora = null)
         {
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.notificaciones = notificaciones ?? throw new ArgumentNullException(nameof(notificaciones));
             this.registrar = registrar ?? (ex => ElmahHelper.Log(ex));
+            this.ahora = ahora ?? (() => DateTime.Now);
         }
 
         /// <summary>Punto de entrada de Hangfire. Sin reintentos: lo que falle se vuelve a mirar mañana.</summary>
@@ -231,11 +254,12 @@ namespace NestoAPI.Infraestructure.Clientes
                 return resultado;
             }
 
+            var esperando = new List<AnulacionEsperando>();
             foreach (AnulacionPendienteFila fila in pendientes)
             {
                 try
                 {
-                    await Resolver(fila, resultado).ConfigureAwait(false);
+                    await Resolver(fila, resultado, esperando).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -243,10 +267,49 @@ namespace NestoAPI.Infraestructure.Clientes
                     registrar(new Exception($"[Anulación pendiente] No se ha podido anular el cliente {fila.Empresa}/{fila.Cliente}/{fila.Contacto} (petición {fila.Id}); mañana se vuelve a intentar: {ex.Message}", ex));
                 }
             }
+            await RecordarLasQueEsperan(esperando, resultado).ConfigureAwait(false);
             return resultado;
         }
 
-        private async Task Resolver(AnulacionPendienteFila fila, ResultadoAnulacionesPendientes resultado)
+        /// <summary>
+        /// Un aviso por persona con todas las suyas que tocan; cada petición, una vez cada N días (rastro en Modificaciones). Si no se sabe de
+        /// cuáles se avisó ya, hoy no se avisa; si falla el aviso de alguien, las suyas no se apuntan y mañana se reintenta. Nunca lanza.
+        /// </summary>
+        private async Task RecordarLasQueEsperan(List<AnulacionEsperando> esperando, ResultadoAnulacionesPendientes resultado)
+        {
+            try
+            {
+                DateTime hoy = ahora().Date;
+                int dias = esperando.Count == 0 ? 0 : ReglaAnulacionPendiente.DiasAviso(repositorio.LeerDiasAviso());
+                List<AnulacionEsperando> viejas = esperando.Where(e => ReglaAnulacionPendiente.TocaAvisar(e.Fila, hoy, dias, null)).ToList();
+                if (viejas.Count == 0)
+                {
+                    return;
+                }
+                HashSet<int> avisadas = await repositorio.AvisadasDesde(ReglaAnulacionPendiente.AvisadasDesde(hoy, dias)).ConfigureAwait(false);
+                foreach (IGrouping<string, AnulacionEsperando> suyas in viejas.Where(e => ReglaAnulacionPendiente.TocaAvisar(e.Fila, hoy, dias, avisadas))
+                    .GroupBy(e => AvisosFurgonetaSinDescargar.ConDominio(e.Fila.Usuario), StringComparer.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        await notificaciones().GuardarEnBuzonDeUsuario(suyas.Key, Constantes.Aplicaciones.NESTO,
+                            ReglaAnulacionPendiente.AvisoEspera(suyas.ToList())).ConfigureAwait(false);
+                        await repositorio.MarcarAvisadas(suyas.Select(e => e.Fila)).ConfigureAwait(false);
+                        resultado.Recordadas += suyas.Count();
+                    }
+                    catch (Exception ex)
+                    {
+                        registrar(new Exception($"[Anulación pendiente] No se ha podido recordar a {suyas.Key} las peticiones que siguen esperando: {ex.Message}", ex));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                registrar(new Exception($"[Anulación pendiente] No se han podido recordar las peticiones que siguen esperando: {ex.Message}", ex));
+            }
+        }
+
+        private async Task Resolver(AnulacionPendienteFila fila, ResultadoAnulacionesPendientes resultado, List<AnulacionEsperando> esperando)
         {
             FichaAnulacionPendiente ficha = await repositorio.LeerFicha(fila.Empresa, fila.Cliente, fila.Contacto).ConfigureAwait(false);
             if (ficha == null)
@@ -265,6 +328,7 @@ namespace NestoAPI.Infraestructure.Clientes
             if (motivos != null && motivos.Any())
             {
                 resultado.Esperando++;
+                esperando.Add(new AnulacionEsperando { Fila = fila, Nombre = ficha.Nombre, Motivos = motivos });
                 return;
             }
             if (await repositorio.Anular(fila, () => Avisar(fila, ficha.Nombre)).ConfigureAwait(false))

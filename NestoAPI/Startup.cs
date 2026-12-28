@@ -2257,7 +2257,8 @@ namespace NestoAPI
             Console.WriteLine("✅ Job recurrente 'invariantes-vigilante' configurado (diario a las 0:50 de Madrid; solo lectura, en sombra)");
 
             // Carlos 28/12/26: anula las fichas de cliente que se pidió anular cuando dejaran de tener deuda (como el estado 4 de los
-            // productos). Por el mismo camino que a mano y con aviso en la campana a quien lo pidió. Sin Scripts/ClientesAnulacionPendiente.sql
+            // productos). Por el mismo camino que a mano y con aviso en la campana a quien lo pidió, al que también
+            // recuerda las suyas que llevan demasiado esperando. Sin Scripts/ClientesAnulacionPendiente.sql
             // no hace nada. Interruptor ParametrosUsuario «(defecto)» Clientes.AnulacionPendiente (sin fila = encendido).
             RecurringJob.AddOrUpdate(
                 Infraestructure.Clientes.AnulacionPendienteJobsService.JOB_ID,

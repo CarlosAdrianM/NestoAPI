@@ -1,11 +1,14 @@
 ﻿using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Clientes;
+using NestoAPI.Infraestructure.PedidosVenta.Permisos;
 using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Models;
+using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
 using System.Net;
+using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Web.Http;
 using System.Web.Http.Description;
@@ -22,8 +25,21 @@ namespace NestoAPI.Controllers
         /// <summary>Sustituible en los tests.</summary>
         internal IRepositorioAnulacionPendiente RepositorioAnulacionPendiente { get; set; } = new RepositorioAnulacionPendienteSql();
 
+        /// <summary>Quién pregunta (del token, con su vendedor y su equipo). Sustituible en los tests.</summary>
+        internal Func<IPrincipal, Task<UsuarioAccesoPedido>> UsuarioParaAnulaciones
+        {
+            get => usuarioParaAnulaciones ?? (usuarioParaAnulaciones = new ServicioPermisosPedido(db, servicioVendedores).Usuario);
+            set => usuarioParaAnulaciones = value;
+        }
+        private Func<IPrincipal, Task<UsuarioAccesoPedido>> usuarioParaAnulaciones;
+
         // GET api/Clientes/AnulacionesPendientes[?empresa=1&cliente=12345&contacto=0]
-        /// <summary>Las peticiones vivas, con el nombre, la deuda de hoy y lo que hoy impide anular. Los filtros son opcionales.</summary>
+        /// <summary>
+        /// Las peticiones vivas, con el nombre, la deuda de hoy y lo que hoy impide anular. Los filtros son opcionales. Sin cliente, cada uno ve
+        /// las de las fichas de su equipo (el vendedor, las suyas) y Administración, Dirección e Informática, todas; quien no tiene vendedor ni
+        /// es de esos grupos, 403 ANULACIONES_PENDIENTES_SIN_PERMISO (<see cref="ReglaVerAnulacionesPendientes"/>). Con cliente, cualquier
+        /// empleado: es la marca de la ficha que tiene abierta.
+        /// </summary>
         [HttpGet]
         [Authorize]
         [CerradoAClientesTienda]
@@ -31,7 +47,8 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(List<AnulacionPendienteDTO>))]
         public async Task<IHttpActionResult> GetAnulacionesPendientes(string empresa = null, string cliente = null, string contacto = null)
         {
-            return TraducirAnulacionPendiente(await new ServicioAnulacionPendiente(RepositorioAnulacionPendiente).Listar(empresa, cliente, contacto).ConfigureAwait(true));
+            return TraducirAnulacionPendiente(await new ServicioAnulacionPendiente(RepositorioAnulacionPendiente)
+                .Listar(empresa, cliente, contacto, () => UsuarioParaAnulaciones(User)).ConfigureAwait(true));
         }
 
         // POST api/Clientes/1/12345/AnulacionPendiente   { "Contacto": "0", "Motivo": "Duplicado", "Comentario": "ahora es el cliente X" }
@@ -80,9 +97,9 @@ namespace NestoAPI.Controllers
 
         /// <summary>
         /// El 400 de la guardia. Lo que la impide (deuda, productos sin servir) se resuelve con el tiempo, así que se dice además —aditivo— que
-        /// se puede pedir para cuando no deba. Sin la tabla o apagado, exactamente el 400 de siempre.
+        /// se puede pedir para cuando no deba y, si se sabe, para qué contacto. Sin la tabla o apagado, exactamente el 400 de siempre.
         /// </summary>
-        private IHttpActionResult ClienteNoAnulable(string mensaje)
+        private IHttpActionResult ClienteNoAnulable(string mensaje, string contacto)
         {
             if (!new ServicioAnulacionPendiente(RepositorioAnulacionPendiente).SeOfrece())
             {
@@ -92,7 +109,7 @@ namespace NestoAPI.Controllers
             {
                 Message = mensaje,
                 Codigo = ReglaAnulacionPendiente.CODIGO_NO_ANULABLE,
-                details = new { puedeAnularCuandoNoDeba = true }
+                details = new { puedeAnularCuandoNoDeba = true, contacto = contacto?.Trim() }
             });
         }
 

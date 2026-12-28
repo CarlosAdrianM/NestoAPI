@@ -1,5 +1,7 @@
 ﻿using NestoAPI.Infraestructure.Agencias.RepartoPropio;
 using NestoAPI.Infraestructure.ExtractosCliente;
+using NestoAPI.Infraestructure.PedidosVenta.Permisos;
+using NestoAPI.Infraestructure.Rapports;
 using NestoAPI.Models;
 using System;
 using System.Collections.Generic;
@@ -12,7 +14,16 @@ namespace NestoAPI.Infraestructure.Clientes
     /// <summary>La guardia no deja anular (deuda o productos sin servir). Es una ValidationException: quien no la distinga da el 400 de siempre.</summary>
     public class ClienteNoAnulableException : ValidationException
     {
-        public ClienteNoAnulableException(string mensaje) : base(mensaje) { }
+        public ClienteNoAnulableException(string mensaje, string contacto = null) : base(mensaje)
+        {
+            Contacto = contacto?.Trim();
+        }
+
+        /// <summary>
+        /// El contacto que se iba a anular, o null si quien la lanza no lo dice. En «Dejar de visitar» con otros contactos puede no ser el del
+        /// rapport, y la anulación pendiente es de UN contacto.
+        /// </summary>
+        public string Contacto { get; }
     }
 
     /// <summary>Lo que manda Nesto al pedir que una ficha se anule cuando deje de tener deuda.</summary>
@@ -50,6 +61,10 @@ namespace NestoAPI.Infraestructure.Clientes
         public string Cliente { get; set; }
         public string Contacto { get; set; }
         public string Nombre { get; set; }
+        /// <summary>El vendedor del contacto HOY: con él se decide quién la ve en la lista.</summary>
+        public string Vendedor { get; set; }
+        /// <summary>El vendedor de peluquería del contacto, si tiene.</summary>
+        public string VendedorPeluqueria { get; set; }
         /// <summary>El estado de la ficha HOY (no el de la petición); null si la ficha ya no existe.</summary>
         public short? EstadoCliente { get; set; }
         public string Motivo { get; set; }
@@ -63,6 +78,37 @@ namespace NestoAPI.Infraestructure.Clientes
         public int PedidosSinServir { get; set; }
         /// <summary>De usted, lo que hoy impide anularla; si ya nada lo impide, que se anulará esta noche.</summary>
         public string QueLoImpide { get; set; }
+    }
+
+    /// <summary>Una petición que esta noche sigue esperando, con lo que dice la guardia.</summary>
+    public class AnulacionEsperando
+    {
+        public AnulacionPendienteFila Fila { get; set; }
+        public string Nombre { get; set; }
+        public List<string> Motivos { get; set; } = new List<string>();
+    }
+
+    /// <summary>
+    /// Quién ve la lista de anulaciones pendientes (Carlos 28/12/26): «solo su vendedor, el jefe de ventas, Dirección o Administración» (e
+    /// Informática, como Dirección). El alcance es el de Rapports (<see cref="ReglaFichasSinContactar.Alcance"/>), pero todo solo por el
+    /// GRUPO: aquí los parámetros de «ver clientes de todos los vendedores» no cuentan. Con un cliente concreto la ve cualquier empleado: es
+    /// la marca «Se anulará cuando…» de la ficha que tiene abierta.
+    /// </summary>
+    public static class ReglaVerAnulacionesPendientes
+    {
+        public const string CODIGO_SIN_PERMISO = "ANULACIONES_PENDIENTES_SIN_PERMISO";
+        public const string MOTIVO_SIN_PERMISO = "Solo pueden ver las anulaciones pendientes el vendedor de cada ficha, su jefe de ventas, Administración y Dirección.";
+
+        /// <summary>Los vendedores cuyas fichas ve (null = todos) o el motivo del 403.</summary>
+        public static (List<string> Vendedores, string Motivo) Alcance(UsuarioAccesoPedido usuario)
+        {
+            (List<string> vendedores, string motivo) = ReglaFichasSinContactar.Alcance(usuario, ReglaRapportsFiltrados.PuedeVerTodos(usuario, null), null);
+            return (vendedores, motivo == null ? null : MOTIVO_SIN_PERMISO);
+        }
+
+        public static bool LaVe(AnulacionPendienteDTO a, List<string> vendedores)
+            => vendedores == null || new[] { a.Vendedor, a.VendedorPeluqueria }
+                .Any(v => !string.IsNullOrWhiteSpace(v) && vendedores.Contains(v.Trim(), StringComparer.OrdinalIgnoreCase));
     }
 
     /// <summary>La respuesta de pedirla.</summary>
@@ -85,6 +131,13 @@ namespace NestoAPI.Infraestructure.Clientes
         public const string TABLA = "ClientesAnulacionPendiente";
         public const string TABLA_RASTRO = "ClienteAnulacionPendiente";
         public const string PARAMETRO = "Clientes.AnulacionPendiente";
+        /// <summary>Cada cuántos días se recuerda a quien la pidió una petición que sigue esperando. Sin fila (o no válido) = 30; «0» = no se avisa.</summary>
+        public const string PARAMETRO_DIAS_AVISO = "Clientes.AnulacionPendiente.DiasAviso";
+        public const int DIAS_AVISO = 30;
+        /// <summary>Modificaciones: Anterior = el Id de la petición avisada.</summary>
+        public const string TABLA_RASTRO_ESPERA = "ClienteAnulacionEspera";
+        public const string TIPO_AVISO_ESPERA = "cliente_anulacion_esperando";
+        public const int MAXIMO_EN_EL_AVISO = 20;
         public const string USUARIO_SISTEMA = "Sistema (anulación pendiente)";
         public const string TIPO_AVISO = "cliente_anulado_sin_deuda";
 
@@ -162,6 +215,48 @@ namespace NestoAPI.Infraestructure.Clientes
                     { "empresa", fila.Empresa },
                     { "cliente", fila.Cliente },
                     { "contacto", fila.Contacto }
+                }
+            };
+        }
+
+        /// <summary>«0» = no se avisa; sin fila, vacío o no válido, <see cref="DIAS_AVISO"/>.</summary>
+        public static int DiasAviso(string valor)
+            => int.TryParse(valor?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int dias) ? dias : DIAS_AVISO;
+
+        /// <summary>
+        /// Si toca recordarla hoy: lleva <paramref name="dias"/> días esperando y no se ha avisado de ella en los últimos <paramref name="dias"/>.
+        /// </summary>
+        public static bool TocaAvisar(AnulacionPendienteFila fila, DateTime hoy, int dias, ISet<int> avisadas)
+            => dias > 0 && (hoy.Date - fila.FechaPeticion.Date).TotalDays >= dias && (avisadas == null || !avisadas.Contains(fila.Id));
+
+        /// <summary>El primer día cuyos avisos todavía cuentan: con uno de hace <paramref name="dias"/> días o más, ya se puede repetir.</summary>
+        public static DateTime AvisadasDesde(DateTime hoy, int dias) => hoy.Date.AddDays(1 - dias);
+
+        /// <summary>UN aviso por persona con todas las suyas, de la más antigua a la más nueva.</summary>
+        public static NotificacionPushDTO AvisoEspera(IReadOnlyList<AnulacionEsperando> esperando)
+        {
+            bool una = esperando.Count == 1;
+            var lineas = new List<string>
+            {
+                una ? "Usted pidió que se anulara cuando dejara de tener deuda y sigue activa:" : "Usted pidió que se anularan cuando dejaran de tener deuda y siguen activas:"
+            };
+            lineas.AddRange(esperando.OrderBy(e => e.Fila.FechaPeticion).ThenBy(e => e.Fila.Id).Take(MAXIMO_EN_EL_AVISO).Select(e =>
+                $"• Cliente {e.Fila.Cliente}{(string.IsNullOrWhiteSpace(e.Nombre) ? "" : $" ({e.Nombre.Trim()})")}, contacto {e.Fila.Contacto}, " +
+                $"pedido el {Dia(e.Fila.FechaPeticion)}. {string.Join(" ", e.Motivos)}"));
+            if (esperando.Count > MAXIMO_EN_EL_AVISO)
+            {
+                lineas.Add($"… y {esperando.Count - MAXIMO_EN_EL_AVISO} más");
+            }
+            lineas.Add("Un saldo a favor o unos apuntes que suman cero no se resuelven solos: hay que liquidarlos. Si ya no quiere anular la ficha, cancele la petición en la ficha del cliente.");
+            return new NotificacionPushDTO
+            {
+                Titulo = una ? $"El cliente {esperando[0].Fila.Cliente} sigue sin poderse anular" : $"{esperando.Count} clientes siguen sin poderse anular",
+                Cuerpo = string.Join(Environment.NewLine, lineas),
+                Tipo = TIPO_AVISO_ESPERA,
+                Datos = new Dictionary<string, string>
+                {
+                    { "tipo", TIPO_AVISO_ESPERA },
+                    { "clientes", string.Join(",", esperando.Take(MAXIMO_EN_EL_AVISO).Select(e => e.Fila.Cliente)) }
                 }
             };
         }

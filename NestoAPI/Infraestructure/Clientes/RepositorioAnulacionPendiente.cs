@@ -22,6 +22,11 @@ namespace NestoAPI.Infraestructure.Clientes
     {
         bool ExisteTabla();
         string LeerInterruptor();
+        /// <summary>El valor de <see cref="ReglaAnulacionPendiente.PARAMETRO_DIAS_AVISO"/>, o null.</summary>
+        string LeerDiasAviso();
+        /// <summary>Los Id de las peticiones de las que se ha avisado desde ese día (Modificaciones).</summary>
+        Task<HashSet<int>> AvisadasDesde(DateTime desde);
+        Task MarcarAvisadas(IEnumerable<AnulacionPendienteFila> filas);
         /// <summary>Null si la ficha no existe.</summary>
         Task<FichaAnulacionPendiente> LeerFicha(string empresa, string cliente, string contacto);
         /// <summary>Lo que dice <see cref="GuardiaAnulacionCliente"/>.</summary>
@@ -78,10 +83,12 @@ WHERE Empresa = @empresa AND Cliente = @cliente AND Contacto = @contacto AND Est
         // una sola consulta. Es para enseñarlo: la que decide es la guardia.
         internal static readonly string SQL_LISTAR = @"
 SELECT p.Id, RTRIM(p.Empresa) AS Empresa, RTRIM(p.Cliente) AS Cliente, RTRIM(p.Contacto) AS Contacto, RTRIM(c.Nombre) AS Nombre,
-    c.Estado AS EstadoCliente, p.Motivo, p.Comentario, p.Usuario, p.FechaPeticion,
+    RTRIM(c.Vendedor) AS Vendedor, RTRIM(g.Vendedor) AS VendedorPeluqueria, c.Estado AS EstadoCliente, p.Motivo, p.Comentario, p.Usuario, p.FechaPeticion,
     CAST(ISNULL(d.Deuda, 0) AS decimal(18, 2)) AS Deuda, ISNULL(d.Apuntes, 0) AS ApuntesPendientes, ISNULL(l.Pedidos, 0) AS PedidosSinServir
 FROM dbo.ClientesAnulacionPendiente p
 LEFT JOIN dbo.Clientes c ON c.Empresa = p.Empresa AND c.[Nº Cliente] = p.Cliente AND c.Contacto = p.Contacto
+OUTER APPLY (SELECT TOP 1 x.Vendedor FROM dbo.VendedoresClienteGrupoProducto x
+    WHERE x.Empresa = p.Empresa AND x.Cliente = p.Cliente AND x.Contacto = p.Contacto AND x.GrupoProducto = @peluqueria) g
 OUTER APPLY (SELECT SUM(e.ImportePdte) AS Deuda, COUNT(*) AS Apuntes FROM dbo.ExtractoCliente e
     WHERE e.[Número] = p.Cliente AND e.ImportePdte <> 0
         AND ((p.Empresa IN (" + EmpresasDeLaDeuda.SQL_LISTA + ") AND e.Empresa IN (" + EmpresasDeLaDeuda.SQL_LISTA + @")) OR e.Empresa = p.Empresa)) d
@@ -99,9 +106,38 @@ ORDER BY p.FechaPeticion, p.Id";
             }
         }
 
-        public string LeerInterruptor()
+        public string LeerInterruptor() => LeerParametro(ReglaAnulacionPendiente.PARAMETRO);
+
+        public string LeerDiasAviso() => LeerParametro(ReglaAnulacionPendiente.PARAMETRO_DIAS_AVISO);
+
+        private static string LeerParametro(string clave)
             => new LectorParametrosUsuario().LeerParametroSinDefecto(Constantes.Empresas.EMPRESA_POR_DEFECTO,
-                Constantes.ParametrosUsuario.USUARIO_POR_DEFECTO, ReglaAnulacionPendiente.PARAMETRO);
+                Constantes.ParametrosUsuario.USUARIO_POR_DEFECTO, clave);
+
+        public async Task<HashSet<int>> AvisadasDesde(DateTime desde)
+        {
+            using (NVEntities db = CrearContexto())
+            {
+                List<string> ids = await db.Database.SqlQuery<string>(
+                    "SELECT Anterior FROM dbo.Modificaciones WITH (NOLOCK) WHERE Fecha >= @desde AND Tabla = @tabla",
+                    new SqlParameter("@desde", desde), new SqlParameter("@tabla", ReglaAnulacionPendiente.TABLA_RASTRO_ESPERA)).ToListAsync().ConfigureAwait(false);
+                return new HashSet<int>(ids.Select(i => int.TryParse(i, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? id : 0).Where(i => i > 0));
+            }
+        }
+
+        public async Task MarcarAvisadas(IEnumerable<AnulacionPendienteFila> filas)
+        {
+            using (NVEntities db = CrearContexto())
+            {
+                foreach (AnulacionPendienteFila fila in filas)
+                {
+                    _ = await db.Database.ExecuteSqlCommandAsync("INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo) VALUES (@tabla, @id, @texto)",
+                        new SqlParameter("@tabla", ReglaAnulacionPendiente.TABLA_RASTRO_ESPERA),
+                        new SqlParameter("@id", fila.Id.ToString(CultureInfo.InvariantCulture)),
+                        new SqlParameter("@texto", $"{fila.Empresa}/{fila.Cliente}/{fila.Contacto}: se ha recordado a {fila.Usuario} que sigue esperando")).ConfigureAwait(false);
+                }
+            }
+        }
 
         public async Task<FichaAnulacionPendiente> LeerFicha(string empresa, string cliente, string contacto)
         {
@@ -183,6 +219,7 @@ ORDER BY p.FechaPeticion, p.Id";
                 return await db.Database.SqlQuery<AnulacionPendienteDTO>(SQL_LISTAR,
                     Ficha(empresa, cliente, contacto).Concat(new object[]
                     {
+                        Clave("@peluqueria", Constantes.Productos.GRUPO_PELUQUERIA, 3),
                         new SqlParameter("@pendiente", (int)Constantes.EstadosLineaVenta.PENDIENTE),
                         new SqlParameter("@enCurso", (int)Constantes.EstadosLineaVenta.EN_CURSO)
                     }).ToArray()).ToListAsync().ConfigureAwait(false);
