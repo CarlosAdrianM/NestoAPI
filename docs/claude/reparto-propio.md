@@ -495,3 +495,27 @@ Lo nuevo de este tema se apunta aquí, en su sección o en una nueva; en `CLAUDE
 - Tests: `GeocodificacionCartoCiudadTests` (regla: Valdavia con Madrid/Collado Villalba/Alcobendas, homónimos de otra provincia, Algete
   28110/28119, Las Rozas y Villalba, sin número, centro comercial, homónimos parciales; lectura de CartoCiudad y de Nominatim; orden de
   buscadores; cortes; revisión con tope y sin bucle) y `OrdenSugeridoRepartoTests` (lo de siempre sin CartoCiudad).
+
+### Tramitar por Reparto propio un pedido de otra ruta: se avisa y se deja seguir (sugerencia 1773, 28/12/26)
+- Caso (Alfredo): el 16/12/26 se imprimió la etiqueta de la 14 del pedido 933064, de una ruta que no es nuestra. En la 14 imprimir ya tramita; el
+  pedido salió al día siguiente por otra agencia y el envío 252439 se quedó tramitado sin cargarse, en «Retrasados».
+- **Decisión de Carlos (23/12/26)**: avisar y dejar seguir si el usuario confirma. No se bloquea.
+- LA REGLA, pura: `ReglaRepartoPropioRutaAjena` (agencia, ruta, avisa, confirmar → Seguir/Preguntar, y el mensaje). «Ruta nuestra» =
+  `RutasRepartoPropio.EsRutaPropia` (parámetro RutasRepartoPropio). Sin pedido o sin ruta legible, no se avisa.
+- EL sitio que lo mira: `EnviosAgenciasController.GuardaRutaAjena`, tras la caja del reenvío (#870) y los retenidos (#698) y antes de tocar nada. Lee
+  la ruta (`FechaRepartoPropio.RutaDelPedidoAsync`, una lectura) solo con la 14, un envío SIN tramitar y alguno de los dos avisos. Reimprimir un
+  tramitado no pregunta: ya se decidió.
+- Contrato (aditivo; sin los campos, todo como antes):
+  - `POST api/EnviosAgencias/{id}/Tramitar?avisaRutaAjena=true[&confirmarRutaAjena=true]` (en la query, como `yaEstaAqui`: no lleva cuerpo).
+  - `POST api/EnviosAgencias/{id}/ImprimirEtiqueta` {Impresora, AvisaRutaAjena, ConfirmarRutaAjena}.
+  - `POST api/Almacen/Pedidos/{pedido}/Etiqueta` (Ariadna) {…, AvisaRutaAjena, ConfirmarRutaAjena}: pasa los dos a Tramitar e ImprimirEtiqueta. Con el
+    409 el envío queda grabado En curso, sin tramitar; repetir sigue desde él.
+  - 409 `REPARTO_PROPIO_RUTA_AJENA` con el sobre de PACKING_INCOMPLETO (`Conflicto409ConCodigoDTO`): `error {code, message, details}`, `Message`,
+    `Codigo`, `Mensaje`, `Detalles`; detalles = {Envio, Pedido, Ruta, puedeConfirmar: true}.
+- Confirmado: fila en `dbo.Modificaciones` (Tabla «RepartoPropioRutaAjena», Anterior = el envío, Nuevo = {"Pedido":…,"Ruta":"…"}, Usuario), justo
+  DESPUÉS de tramitar: si falla, ELMAH y el envío sigue tramitado.
+- Nesto: `AgenciaRepartoPropio` manda siempre avisaRutaAjena y `AgenciasViewModel.RegistrarPreguntando` enseña la pregunta (Sí/No, por defecto No).
+  Con No, el envío se queda En curso sin tramitar. Ariadna: con su próxima versión.
+- No lo miran `ConfirmarTramitacion` (el botón «Tramitar» de Nesto), el PUT a tramitado ni la etiqueta del reenvío al volver su caja (HaVuelto).
+- Tests: `ReglaRepartoPropioRutaAjenaTests`, `AnularEnvioRepartoPropioTests` (Sugerencia1773_…), `ServicioEtiquetaPackingTests` y
+  `PasosEtiquetaPackingApiTests`; en Nesto, `AgenciasViewModelRutaAjenaTests`.

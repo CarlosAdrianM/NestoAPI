@@ -100,6 +100,27 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
             return fechas.Count == 0 ? (DateTime?)null : fechas.Min();
         }
 
+        /// <summary>El pedido es de la empresa del envío o, en la espejo, de la 1: se busca en las dos, primero en la suya.</summary>
+        private static List<string> EmpresasDelPedido(EnviosAgencia envio)
+            => new List<string> { envio.Empresa?.Trim(), Constantes.Empresas.EMPRESA_POR_DEFECTO }
+                .Where(e => !string.IsNullOrWhiteSpace(e)).Distinct().ToList();
+
+        /// <summary>Sugerencia 1773: la ruta del pedido del envío (CabPedidoVta.Ruta), en una sola lectura. Null sin pedido o si no se encuentra.</summary>
+        public static async Task<string> RutaDelPedidoAsync(NVEntities db, EnviosAgencia envio)
+        {
+            if (envio?.Pedido == null || envio.Pedido.Value <= 0)
+            {
+                return null;
+            }
+            int pedido = envio.Pedido.Value;
+            List<string> empresas = EmpresasDelPedido(envio);
+            var cabeceras = await db.CabPedidoVtas.AsNoTracking()
+                .Where(c => empresas.Contains(c.Empresa) && c.Número == pedido)
+                .Select(c => new { c.Empresa, c.Ruta })
+                .ToListAsync().ConfigureAwait(false);
+            return cabeceras.OrderBy(c => empresas.IndexOf(c.Empresa?.Trim())).Select(c => c.Ruta?.Trim()).FirstOrDefault();
+        }
+
         /// <summary>
         /// LA REGLA para el envío <paramref name="envio"/> (agencia 14) con lo que hay en la BD: el picking de su pedido y la ruta,
         /// cliente y contacto de la cabecera, con el código postal del envío. Sin pedido, hoy.
@@ -111,10 +132,7 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
                 return hoy.Date;
             }
             int pedido = envio.Pedido.Value;
-            // El pedido es de la empresa del envío o, en la espejo, de la 1: se busca en las dos, primero en la suya.
-            var empresas = new List<string> { envio.Empresa?.Trim(), Constantes.Empresas.EMPRESA_POR_DEFECTO }
-                .Where(e => !string.IsNullOrWhiteSpace(e)).Distinct().ToList();
-            foreach (string empresa in empresas)
+            foreach (string empresa in EmpresasDelPedido(envio))
             {
                 var cabecera = (await db.CabPedidoVtas.AsNoTracking()
                     .Where(c => c.Empresa == empresa && c.Número == pedido)

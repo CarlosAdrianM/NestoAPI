@@ -49,7 +49,9 @@ namespace NestoAPI.Infraestructure.Agencias
         /// <summary>502: el envío está grabado, pero la agencia o la impresora han fallado.</summary>
         FalloAgencia,
         /// <summary>409 PACKING_INCOMPLETO (NestoAPI#914): quedan productos sin leer en la mesa y la app pide aviso sin haber confirmado.</summary>
-        PackingIncompleto
+        PackingIncompleto,
+        /// <summary>409 REPARTO_PROPIO_RUTA_AJENA (sugerencia 1773): el envío está grabado sin tramitar y espera a que el mozo confirme.</summary>
+        RutaAjena
     }
 
     public class ResultadoEtiquetaPacking
@@ -58,11 +60,14 @@ namespace NestoAPI.Infraestructure.Agencias
         public EtiquetaPackingDTO Etiqueta { get; private set; }
         public ConflictoEnvioDesdePedidoDTO Conflicto { get; private set; }
         public ErrorEnvioDesdePedidoDTO Error { get; private set; }
-        /// <summary>El cuerpo del 409 PACKING_INCOMPLETO.</summary>
+        /// <summary>El cuerpo del 409 PACKING_INCOMPLETO o REPARTO_PROPIO_RUTA_AJENA.</summary>
         public Conflicto409ConCodigoDTO ConflictoConCodigo { get; private set; }
 
         public static ResultadoEtiquetaPacking ConPackingIncompleto(Conflicto409ConCodigoDTO conflicto)
             => new ResultadoEtiquetaPacking { Tipo = TipoResultadoEtiquetaPacking.PackingIncompleto, ConflictoConCodigo = conflicto };
+
+        public static ResultadoEtiquetaPacking ConRutaAjena(Conflicto409ConCodigoDTO conflicto)
+            => new ResultadoEtiquetaPacking { Tipo = TipoResultadoEtiquetaPacking.RutaAjena, ConflictoConCodigo = conflicto };
 
         public static ResultadoEtiquetaPacking Hecha(EtiquetaPackingDTO etiqueta)
             => new ResultadoEtiquetaPacking { Tipo = TipoResultadoEtiquetaPacking.Hecha, Etiqueta = etiqueta };
@@ -178,6 +183,8 @@ namespace NestoAPI.Infraestructure.Agencias
         public string CodigoBarras { get; set; }
         public int? Bultos { get; set; }
         public string Impresora { get; set; }
+        /// <summary>Sugerencia 1773: no es un fallo, es una pregunta para el mozo (409 REPARTO_PROPIO_RUTA_AJENA). Null si no.</summary>
+        public Conflicto409ConCodigoDTO ConflictoConCodigo { get; set; }
 
         public static PasoEtiquetaAgencia Bien(string codigoBarras = null, int? bultos = null, string impresora = null)
             => new PasoEtiquetaAgencia { Exito = true, Estado = HttpStatusCode.OK, CodigoBarras = codigoBarras, Bultos = bultos, Impresora = impresora };
@@ -201,6 +208,9 @@ namespace NestoAPI.Infraestructure.Agencias
         /// <summary>Las cajas de la entrega en el packing; null si el pedido no tiene packing ni bultos.</summary>
         Task<EntregaParaEtiqueta> LeerEntrega(string empresa, int pedido);
         Task<ResultadoEnvioDesdePedido> CrearDesdePedido(CrearEnvioDesdePedidoDTO peticion, string usuario);
+        /// <summary>Sugerencia 1773: lo que ha dicho la petición sobre la ruta ajena del reparto propio, para Tramitar e Imprimir.</summary>
+        bool AvisaRutaAjena { get; set; }
+        bool ConfirmarRutaAjena { get; set; }
         /// <summary>POST api/EnviosAgencias/{id}/Tramitar.</summary>
         Task<PasoEtiquetaAgencia> Tramitar(int envio);
         /// <summary>POST api/EnviosAgencias/{id}/ImprimirEtiqueta (impresora null = la del usuario).</summary>
@@ -282,6 +292,8 @@ namespace NestoAPI.Infraestructure.Agencias
 
             using (IPasosEtiquetaPacking pasos = crearPasos(usuario))
             {
+                pasos.AvisaRutaAjena = peticion.AvisaRutaAjena;
+                pasos.ConfirmarRutaAjena = peticion.ConfirmarRutaAjena;
                 var etiqueta = new EtiquetaPackingDTO { Pedido = pedido };
 
                 // 1. El envío: el de un intento anterior o uno nuevo con las cajas de la entrega.
@@ -387,6 +399,10 @@ namespace NestoAPI.Infraestructure.Agencias
                 // 3 y 4: el núcleo común con la etiqueta del reenvío al leer su caja (circuito de devoluciones, 02/12/26).
                 PasosEtiquetaHechos hechos = await TramitarEImprimirAsync(pasos, envio,
                     string.IsNullOrWhiteSpace(peticion.Impresora) ? null : peticion.Impresora.Trim(), glsPorApi, etiqueta);
+                if (hechos.Fallo?.ConflictoConCodigo != null)
+                {
+                    return ResultadoEtiquetaPacking.ConRutaAjena(hechos.Fallo.ConflictoConCodigo);
+                }
                 switch (hechos.Resultado)
                 {
                     case ResultadoPasosEtiqueta.EnNesto:

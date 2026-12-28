@@ -105,6 +105,29 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         }
 
         [TestMethod]
+        public async Task Sugerencia1773_RepartoPropioDeOtraRuta_409YAlConfirmarSigue()
+        {
+            CreaElEnvio(Constantes.Agencias.AGENCIA_REPARTO_PROPIO);
+            Conflicto409ConCodigoDTO conflicto = NestoAPI.Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena.Conflicto(5001, PEDIDO, "00");
+            A.CallTo(() => pasos.Tramitar(5001)).ReturnsLazily(() => Task.FromResult(pasos.AvisaRutaAjena && !pasos.ConfirmarRutaAjena
+                ? new PasoEtiquetaAgencia { Estado = HttpStatusCode.Conflict, Mensaje = conflicto.Message, ConflictoConCodigo = conflicto }
+                : PasoEtiquetaAgencia.Bien("RP5001", 2)));
+            PeticionEtiquetaPackingDTO peticion = Peticion(2m, null);
+            peticion.AvisaRutaAjena = true;
+
+            ResultadoEtiquetaPacking pregunta = await servicio.Imprimir(PEDIDO, peticion, usuario);
+
+            Assert.AreEqual(TipoResultadoEtiquetaPacking.RutaAjena, pregunta.Tipo);
+            Assert.AreEqual("REPARTO_PROPIO_RUTA_AJENA", pregunta.ConflictoConCodigo.Codigo);
+            A.CallTo(() => pasos.Imprimir(A<int>._, A<string>._)).MustNotHaveHappened();
+
+            peticion.ConfirmarRutaAjena = true;
+            ResultadoEtiquetaPacking confirmado = await servicio.Imprimir(PEDIDO, peticion, usuario);
+
+            Assert.AreEqual(TipoResultadoEtiquetaPacking.Hecha, confirmado.Tipo);
+        }
+
+        [TestMethod]
         public async Task RepartoPropio_Nuevo_GrabaRegistraConAlbaranRPEImprimeEnLaImpresoraPedida()
         {
             // NestoAPI#803 (pedido 929779, ruta AT): el envío de la 14 sale del packing con sus etiquetas RP{envío}-{N}.

@@ -32,6 +32,8 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
         private IServicioPreparacionAlmacen preparacion;
         private PasosEtiquetaPackingApi pasos;
 
+        private EnviosAgenciasController controladorEnvios;
+
         [TestInitialize]
         public void Preparar()
         {
@@ -60,6 +62,7 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             };
             preparacion = A.Fake<IServicioPreparacionAlmacen>();
             var usuario = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "Andre") }, "Bearer"));
+            controladorEnvios = envios;
             pasos = new PasosEtiquetaPackingApi(usuario, preparacion, envios);
         }
 
@@ -124,6 +127,20 @@ namespace NestoAPI.Tests.Infrastructure.Agencias
             Assert.AreEqual(HttpStatusCode.BadGateway, paso.Estado);
             Assert.IsFalse(string.IsNullOrWhiteSpace(paso.Mensaje));
             Assert.IsFalse(paso.Mensaje.TrimStart().StartsWith("{"), "Se enseña el Message, no el JSON");
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_Tramitar_RutaAjena_ElPasoLlevaElConflictoConCodigo()
+        {
+            ConEnvio(Constantes.Agencias.AGENCIA_REPARTO_PROPIO, "");
+            controladorEnvios.RutaDelPedidoDelEnvio = e => Task.FromResult("00");
+            pasos.AvisaRutaAjena = true;
+
+            PasoEtiquetaAgencia paso = await pasos.Tramitar(5001);
+
+            Assert.IsFalse(paso.Exito);
+            Assert.AreEqual(HttpStatusCode.Conflict, paso.Estado);
+            Assert.AreEqual("REPARTO_PROPIO_RUTA_AJENA", paso.ConflictoConCodigo.Codigo);
         }
 
         [TestMethod]

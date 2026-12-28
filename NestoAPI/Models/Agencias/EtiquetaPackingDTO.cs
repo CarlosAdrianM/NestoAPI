@@ -40,6 +40,13 @@ namespace NestoAPI.Models.Agencias
         public bool AvisarPackingIncompleto { get; set; }
         /// <summary>El mozo ha visto el aviso PACKING_INCOMPLETO y quiere imprimir igualmente.</summary>
         public bool ConfirmarPackingIncompleto { get; set; }
+        /// <summary>
+        /// Sugerencia 1773: la app sabe preguntar. Si el envío es del reparto propio y su pedido va por otra ruta, 409
+        /// REPARTO_PROPIO_RUTA_AJENA (el envío queda grabado sin tramitar; repetir sigue desde él). Sin él, como siempre.
+        /// </summary>
+        public bool AvisaRutaAjena { get; set; }
+        /// <summary>El mozo ha visto el aviso REPARTO_PROPIO_RUTA_AJENA y quiere seguir.</summary>
+        public bool ConfirmarRutaAjena { get; set; }
     }
 
     /// <summary>NestoAPI#595 (slice 5): la respuesta 200 (y la 502, con <see cref="Impresa"/> a false) de la etiqueta del packing.</summary>

@@ -67,6 +67,13 @@ namespace NestoAPI.Controllers
     public class ImprimirEtiquetaEnvioDTO
     {
         public string Impresora { get; set; }
+        /// <summary>
+        /// Sugerencia 1773: el cliente sabe preguntar. Con un envío del reparto propio aún sin tramitar cuyo pedido va por otra ruta, 409
+        /// REPARTO_PROPIO_RUTA_AJENA sin imprimir nada. Sin él, como siempre.
+        /// </summary>
+        public bool AvisaRutaAjena { get; set; }
+        /// <summary>El usuario ha visto el aviso REPARTO_PROPIO_RUTA_AJENA y quiere seguir.</summary>
+        public bool ConfirmarRutaAjena { get; set; }
     }
 
     /// <summary>NestoAPI#595 (slice 4): resultado de imprimir la etiqueta de un envío en el servidor.</summary>
@@ -1341,11 +1348,12 @@ namespace NestoAPI.Controllers
         // bultos y devuelve la etiqueta ZPL para la Zebra. Solo agencias con gestión remota (hoy
         // Innovatrans); el resto devuelve BadRequest. Idempotente: si el envío ya tiene albarán, NO
         // reinserta (evita envío fantasma + cobro doble), solo reimprime la etiqueta. Crea envío REAL.
+        // Sugerencia 1773: ?avisaRutaAjena=true y ?confirmarRutaAjena=true (ver GuardaRutaAjena); sin ellos, como siempre.
         [HttpPost]
         [Authorize]
         [Route("api/EnviosAgencias/{id:int}/Tramitar")]
         [ResponseType(typeof(TramitarEnvioResultadoDTO))]
-        public async Task<IHttpActionResult> TramitarEnvio(int id, bool yaEstaAqui = false)
+        public async Task<IHttpActionResult> TramitarEnvio(int id, bool yaEstaAqui = false, bool avisaRutaAjena = false, bool confirmarRutaAjena = false)
         {
             EnviosAgencia envio = await db.EnviosAgencias.FindAsync(id);
             if (envio == null)
@@ -1367,6 +1375,12 @@ namespace NestoAPI.Controllers
             if (retenido != null)
             {
                 return Content(HttpStatusCode.Conflict, retenido);
+            }
+            // Sugerencia 1773: por el reparto propio, un pedido de otra ruta se pregunta antes de tocar nada.
+            (IHttpActionResult preguntaRuta, string rutaAjenaConfirmada) = await GuardaRutaAjena(envio, avisaRutaAjena, confirmarRutaAjena);
+            if (preguntaRuta != null)
+            {
+                return preguntaRuta;
             }
             // Incidencia 1689 (envío 252192): un envío del reparto propio con el código de otra agencia se registra como si no lo tuviera.
             QuitarCodigoAjenoRepartoPropio(envio);
@@ -1422,6 +1436,7 @@ namespace NestoAPI.Controllers
                 {
                     return sinCerrar;
                 }
+                await DejarRastroRutaAjena(envio, rutaAjenaConfirmada);
                 return Ok(ConIncidentadosAnteriores(AResultado(envio, envio.CodigoBarras.Trim(), envio.Bultos, reimpresion, reimpresion: true)));
             }
 
@@ -1501,9 +1516,79 @@ namespace NestoAPI.Controllers
             {
                 return noCerrado;
             }
+            await DejarRastroRutaAjena(envio, rutaAjenaConfirmada);
 
             return Ok(ConIncidentadosAnteriores(AResultado(envio, resultado.Albaran, (short)resultado.Bultos, resultado.Etiqueta, reimpresion: false)));
         }
+
+        /// <summary>Sugerencia 1773: la ruta del pedido de un envío. Sustituible en los tests.</summary>
+        internal Func<EnviosAgencia, Task<string>> RutaDelPedidoDelEnvio { get; set; }
+
+        /// <summary>Sugerencia 1773: la fila de Modificaciones (envío, JSON, usuario) al confirmar. Sustituible en los tests.</summary>
+        internal Func<int, string, string, Task> ApuntarRutaAjena { get; set; }
+
+        /// <summary>
+        /// Sugerencia 1773 (envío 252439, pedido 933064): EL sitio donde se mira si un envío del reparto propio, aún sin tramitar, es de un
+        /// pedido de otra ruta (<see cref="Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena"/>). Lo usan Tramitar e
+        /// ImprimirEtiqueta y, a través de ellos, la etiqueta del packing de Ariadna. Con <paramref name="avisa"/> y sin confirmar, el 409;
+        /// confirmado, la ruta ajena, para el rastro. Sin ninguno de los dos no se lee nada. Un tramitado ya se decidió: reimprimirlo no
+        /// pregunta. Si no se puede leer la ruta, ELMAH y adelante.
+        /// </summary>
+        private async Task<(IHttpActionResult Respuesta, string RutaConfirmada)> GuardaRutaAjena(EnviosAgencia envio, bool avisa, bool confirmar)
+        {
+            if ((!avisa && !confirmar) || !EsEtiquetaRepartoPropio(envio) || envio.Estado >= Constantes.Agencias.ESTADO_TRAMITADO
+                || !envio.Pedido.HasValue || envio.Pedido.Value <= 0)
+            {
+                return (null, null);
+            }
+            string ruta;
+            try
+            {
+                ruta = RutaDelPedidoDelEnvio != null
+                    ? await RutaDelPedidoDelEnvio(envio)
+                    : await Infraestructure.Agencias.RepartoPropio.FechaRepartoPropio.RutaDelPedidoAsync(db, envio);
+            }
+            catch (Exception ex)
+            {
+                RegistrarEnElmah?.Invoke(new Exception($"[Reparto propio, sugerencia 1773] No se ha podido leer la ruta del pedido {envio.Pedido} del envío {envio.Numero}: {ex.Message}", ex));
+                return (null, null);
+            }
+            if (Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena.Decidir(envio.Agencia, ruta, avisa, confirmar)
+                == Infraestructure.Agencias.RepartoPropio.DecisionRutaAjena.Preguntar)
+            {
+                return (Content(HttpStatusCode.Conflict,
+                    Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena.Conflicto(envio.Numero, envio.Pedido.Value, ruta)), null);
+            }
+            return (null, Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena.EsRutaAjena(envio.Agencia, ruta) ? ruta : null);
+        }
+
+        /// <summary>
+        /// Sugerencia 1773: quién siguió adelante con una ruta ajena, en dbo.Modificaciones. Justo después de tramitar y no en su mismo
+        /// guardado: el envío ya está hecho y un fallo del rastro no lo puede impedir (ELMAH).
+        /// </summary>
+        private async Task DejarRastroRutaAjena(EnviosAgencia envio, string rutaConfirmada)
+        {
+            if (rutaConfirmada == null)
+            {
+                return;
+            }
+            try
+            {
+                string usuario = RastroBorradoEnvio.Recortar(UsuarioAuditoriaHelper.Resolver(User, "NestoAPI"), 50);
+                string json = Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena.RastroJson(envio.Pedido.Value, rutaConfirmada);
+                await (ApuntarRutaAjena ?? ApuntarRutaAjenaEnLaBD)(envio.Numero, json, usuario);
+            }
+            catch (Exception ex)
+            {
+                RegistrarEnElmah?.Invoke(new Exception($"[Reparto propio, sugerencia 1773] Envío {envio.Numero} tramitado con la ruta ajena {rutaConfirmada} confirmada, pero no se ha podido dejar el rastro: {ex.Message}", ex));
+            }
+        }
+
+        private Task ApuntarRutaAjenaEnLaBD(int envio, string json, string usuario)
+            => db.Database.ExecuteSqlCommandAsync(
+                "INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@p0, @p1, @p2, @p3)",
+                Infraestructure.Agencias.RepartoPropio.ReglaRepartoPropioRutaAjena.TABLA_RASTRO,
+                envio.ToString(System.Globalization.CultureInfo.InvariantCulture), json, usuario);
 
         /// <summary>
         /// Incidencia 1689: si el envío es del reparto propio, sin tramitar y con un código que no es el suyo
@@ -2176,13 +2261,16 @@ namespace NestoAPI.Controllers
 
             // Incidencia 1689 (envío 252192): con el código de otra agencia, el reparto propio lo registra antes (como Tramitar, con su
             // día de reparto y su cierre) y luego imprime la etiqueta RP como siempre.
+            bool avisaRutaAjena = peticion?.AvisaRutaAjena == true;
+            bool confirmarRutaAjena = peticion?.ConfirmarRutaAjena == true;
             if (ReglaCodigoBarrasCambioAgencia.EsCodigoAjenoRepartoPropio(envio))
             {
-                IHttpActionResult registro = await TramitarEnvio(id, yaEstaAqui);
+                IHttpActionResult registro = await TramitarEnvio(id, yaEstaAqui, avisaRutaAjena, confirmarRutaAjena);
                 if (!(registro is System.Web.Http.Results.OkNegotiatedContentResult<TramitarEnvioResultadoDTO>))
                 {
                     return registro;
                 }
+                avisaRutaAjena = confirmarRutaAjena = false; // Sugerencia 1773: ya lo ha mirado (y apuntado) Tramitar
             }
             if (string.IsNullOrWhiteSpace(envio.CodigoBarras))
             {
@@ -2192,6 +2280,12 @@ namespace NestoAPI.Controllers
             if (sinEtiquetaRp != null)
             {
                 return Content(HttpStatusCode.Conflict, sinEtiquetaRp);
+            }
+            // Sugerencia 1773: con su RP pero sin tramitar todavía (el cierre falló), también se pregunta.
+            (IHttpActionResult preguntaRuta, string rutaAjenaConfirmada) = await GuardaRutaAjena(envio, avisaRutaAjena, confirmarRutaAjena);
+            if (preguntaRuta != null)
+            {
+                return preguntaRuta;
             }
 
             string impresora = peticion?.Impresora?.Trim();
@@ -2239,6 +2333,7 @@ namespace NestoAPI.Controllers
             }
 
             await AuditarOperacion(envio, agencia, true, null, OPERACION_IMPRIMIR_ETIQUETA);
+            await DejarRastroRutaAjena(envio, rutaAjenaConfirmada);
             return Ok(new ImprimirEtiquetaEnvioResultadoDTO
             {
                 Envio = envio.Numero,

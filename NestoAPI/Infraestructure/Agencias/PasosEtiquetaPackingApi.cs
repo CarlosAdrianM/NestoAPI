@@ -106,9 +106,24 @@ namespace NestoAPI.Infraestructure.Agencias
         public Task<ResultadoEnvioDesdePedido> CrearDesdePedido(CrearEnvioDesdePedidoDTO peticion, string usuarioAuditoria)
             => envios.EnvioDesdePedido.Crear(peticion, usuarioAuditoria);
 
+        public bool AvisaRutaAjena { get; set; }
+        public bool ConfirmarRutaAjena { get; set; }
+
+        /// <summary>Sugerencia 1773: el 409 con código que se le pregunta al mozo, o null.</summary>
+        private static PasoEtiquetaAgencia Pregunta(IHttpActionResult resultado)
+            => resultado is NegotiatedContentResult<Conflicto409ConCodigoDTO> conflicto && conflicto.StatusCode == HttpStatusCode.Conflict
+                ? new PasoEtiquetaAgencia { Exito = false, Estado = HttpStatusCode.Conflict, Mensaje = conflicto.Content.Message, ConflictoConCodigo = conflicto.Content }
+                : null;
+
         public async Task<PasoEtiquetaAgencia> Tramitar(int envio)
         {
-            HttpResponseMessage respuesta = await Ejecutar(await envios.TramitarEnvio(envio));
+            IHttpActionResult tramitado = await envios.TramitarEnvio(envio, avisaRutaAjena: AvisaRutaAjena, confirmarRutaAjena: ConfirmarRutaAjena);
+            PasoEtiquetaAgencia pregunta = Pregunta(tramitado);
+            if (pregunta != null)
+            {
+                return pregunta;
+            }
+            HttpResponseMessage respuesta = await Ejecutar(tramitado);
             string cuerpo = await Cuerpo(respuesta);
             if (!respuesta.IsSuccessStatusCode)
             {
@@ -120,7 +135,18 @@ namespace NestoAPI.Infraestructure.Agencias
 
         public async Task<PasoEtiquetaAgencia> Imprimir(int envio, string impresora)
         {
-            HttpResponseMessage respuesta = await Ejecutar(await envios.ImprimirEtiqueta(envio, new ImprimirEtiquetaEnvioDTO { Impresora = impresora }));
+            IHttpActionResult impreso = await envios.ImprimirEtiqueta(envio, new ImprimirEtiquetaEnvioDTO
+            {
+                Impresora = impresora,
+                AvisaRutaAjena = AvisaRutaAjena,
+                ConfirmarRutaAjena = ConfirmarRutaAjena
+            });
+            PasoEtiquetaAgencia pregunta = Pregunta(impreso);
+            if (pregunta != null)
+            {
+                return pregunta;
+            }
+            HttpResponseMessage respuesta = await Ejecutar(impreso);
             string cuerpo = await Cuerpo(respuesta);
             if (!respuesta.IsSuccessStatusCode)
             {

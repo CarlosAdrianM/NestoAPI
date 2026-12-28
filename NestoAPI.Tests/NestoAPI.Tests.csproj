@@ -479,6 +479,7 @@
     <Compile Include="Infrastructure\Clientes\EmbudoBloqueDiarioTests.cs" />
     <Compile Include="Infrastructure\Clientes\EmbudoAjusteRitmoTests.cs" />
     <Compile Include="Infrastructure\Agencias\RepartoPropio\AnulacionEnvioRepartoPropioTests.cs" />
+    <Compile Include="Infrastructure\Agencias\RepartoPropio\ReglaRepartoPropioRutaAjenaTests.cs" />
     <Compile Include="Controllers\PropuestaEnvioControllerTests.cs" />
     <Compile Include="Controllers\EnvioDesdePedidoControllerTests.cs" />
     <Compile Include="Controllers\SombraPlazaYCodigoBarrasTests.cs" />

@@ -512,6 +512,153 @@ namespace NestoAPI.Tests.Controllers
             A.CallTo(() => impresora.Imprimir("ZEBRA", A<string>.That.Contains("RP252192"), A<string>._)).MustHaveHappenedOnceExactly();
         }
 
+        private readonly List<(int Envio, string Json, string Usuario)> rastrosRutaAjena = new List<(int, string, string)>();
+        private int lecturasRuta;
+
+        private EnviosAgencia ConRuta(string ruta, string codigoBarras = "", short estado = Constantes.Agencias.ESTADO_EN_CURSO)
+        {
+            EnviosAgencia envio = Con(Envio(252439, estado, reembolso: 0m, codigoBarras: codigoBarras));
+            envio.CodigoBarras = codigoBarras; // Envio() pone el RP si va vacío
+            PrepararRegistroRepartoPropio(HOY);
+            rastrosRutaAjena.Clear();
+            lecturasRuta = 0;
+            controller.RutaDelPedidoDelEnvio = e => { lecturasRuta++; return Task.FromResult(ruta); };
+            controller.ApuntarRutaAjena = (envioId, json, usuario) => { rastrosRutaAjena.Add((envioId, json, usuario)); return Task.CompletedTask; };
+            controller.ImpresoraEtiquetas = A.Fake<NestoAPI.Infraestructure.PreparacionAlmacen.IImpresoraEtiquetas>();
+            return envio;
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_Tramitar_RutaAjenaConAvisa_409SinTocarNada()
+        {
+            EnviosAgencia envio = ConRuta("00");
+
+            var resultado = await controller.TramitarEnvio(252439, avisaRutaAjena: true) as NegotiatedContentResult<Conflicto409ConCodigoDTO>;
+
+            Assert.IsNotNull(resultado);
+            Assert.AreEqual(HttpStatusCode.Conflict, resultado.StatusCode);
+            Assert.AreEqual("REPARTO_PROPIO_RUTA_AJENA", resultado.Content.Codigo);
+            Assert.AreEqual(string.Empty, envio.CodigoBarras);
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_EN_CURSO, envio.Estado);
+            Assert.AreEqual(0, rastrosRutaAjena.Count);
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_Tramitar_RutaAjenaConfirmada_TramitaYDejaRastro()
+        {
+            EnviosAgencia envio = ConRuta("00");
+
+            IHttpActionResult resultado = await controller.TramitarEnvio(252439, avisaRutaAjena: true, confirmarRutaAjena: true);
+
+            Assert.IsInstanceOfType(resultado, typeof(OkNegotiatedContentResult<TramitarEnvioResultadoDTO>));
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_TRAMITADO, envio.Estado);
+            var rastro = rastrosRutaAjena.Single();
+            Assert.AreEqual(252439, rastro.Envio);
+            Assert.AreEqual("{\"Pedido\":930294,\"Ruta\":\"00\"}", rastro.Json);
+            StringAssert.Contains(rastro.Usuario, "Alfredo");
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_Tramitar_FallaElRastro_SeTramitaIgual()
+        {
+            EnviosAgencia envio = ConRuta("00");
+            Exception enElmah = null;
+            controller.RegistrarEnElmah = ex => enElmah = ex;
+            controller.ApuntarRutaAjena = (e, json, usuario) => throw new InvalidOperationException("sin BD");
+
+            IHttpActionResult resultado = await controller.TramitarEnvio(252439, avisaRutaAjena: true, confirmarRutaAjena: true);
+
+            Assert.IsInstanceOfType(resultado, typeof(OkNegotiatedContentResult<TramitarEnvioResultadoDTO>));
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_TRAMITADO, envio.Estado);
+            StringAssert.Contains(enElmah.Message, "252439");
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_Tramitar_ClienteViejo_ComoSiempreYSinLeerLaRuta()
+        {
+            EnviosAgencia envio = ConRuta("00");
+
+            IHttpActionResult resultado = await controller.TramitarEnvio(252439);
+
+            Assert.IsInstanceOfType(resultado, typeof(OkNegotiatedContentResult<TramitarEnvioResultadoDTO>));
+            Assert.AreEqual((short)Constantes.Agencias.ESTADO_TRAMITADO, envio.Estado);
+            Assert.AreEqual(0, lecturasRuta);
+            Assert.AreEqual(0, rastrosRutaAjena.Count);
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_Tramitar_RutaPropiaOSinRutaOIlegible_NoPregunta()
+        {
+            foreach (string ruta in new[] { "AT", null })
+            {
+                envios.Clear();
+                _ = ConRuta(ruta);
+                Assert.IsInstanceOfType(await controller.TramitarEnvio(252439, avisaRutaAjena: true), typeof(OkNegotiatedContentResult<TramitarEnvioResultadoDTO>));
+                Assert.AreEqual(0, rastrosRutaAjena.Count);
+            }
+            envios.Clear();
+            _ = ConRuta("00");
+            controller.RegistrarEnElmah = _ => { };
+            controller.RutaDelPedidoDelEnvio = e => throw new InvalidOperationException("sin BD");
+            Assert.IsInstanceOfType(await controller.TramitarEnvio(252439, avisaRutaAjena: true), typeof(OkNegotiatedContentResult<TramitarEnvioResultadoDTO>));
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_ReimprimirUnTramitado_NoPregunta()
+        {
+            _ = ConRuta("00", "RP252439", Constantes.Agencias.ESTADO_TRAMITADO);
+
+            IHttpActionResult tramitar = await controller.TramitarEnvio(252439, avisaRutaAjena: true);
+            IHttpActionResult imprimir = await controller.ImprimirEtiqueta(252439, new ImprimirEtiquetaEnvioDTO { Impresora = "ZEBRA", AvisaRutaAjena = true });
+
+            Assert.IsInstanceOfType(tramitar, typeof(OkNegotiatedContentResult<TramitarEnvioResultadoDTO>));
+            Assert.IsInstanceOfType(imprimir, typeof(OkNegotiatedContentResult<ImprimirEtiquetaEnvioResultadoDTO>));
+            Assert.AreEqual(0, lecturasRuta);
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_ImprimirEtiqueta_RutaAjena_PreguntaYConfirmadaImprimeConUnSoloRastro()
+        {
+            foreach (string codigo in new[] { "RP252439", CODIGO_GLS }) // el suyo (el cierre falló) y el de otra agencia (se registra antes)
+            {
+                envios.Clear();
+                _ = ConRuta("00", codigo);
+
+                var pregunta = await controller.ImprimirEtiqueta(252439, new ImprimirEtiquetaEnvioDTO { Impresora = "ZEBRA", AvisaRutaAjena = true })
+                    as NegotiatedContentResult<Conflicto409ConCodigoDTO>;
+
+                Assert.AreEqual("REPARTO_PROPIO_RUTA_AJENA", pregunta?.Content.Codigo, codigo);
+                A.CallTo(() => controller.ImpresoraEtiquetas.Imprimir(A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+
+                IHttpActionResult confirmado = await controller.ImprimirEtiqueta(252439,
+                    new ImprimirEtiquetaEnvioDTO { Impresora = "ZEBRA", AvisaRutaAjena = true, ConfirmarRutaAjena = true });
+
+                Assert.IsInstanceOfType(confirmado, typeof(OkNegotiatedContentResult<ImprimirEtiquetaEnvioResultadoDTO>), codigo);
+                Assert.AreEqual(1, rastrosRutaAjena.Count, codigo);
+            }
+        }
+
+        [TestMethod]
+        public async Task Sugerencia1773_LaRutaDelPedido_LaDeLaEmpresaDelEnvioYSiNoLaDeLaUno()
+        {
+            var cabeceras = new List<CabPedidoVta>
+            {
+                new CabPedidoVta { Empresa = "1", Número = PEDIDO, Ruta = "00 " },
+                new CabPedidoVta { Empresa = "3", Número = PEDIDO, Ruta = "AT " },
+                new CabPedidoVta { Empresa = "1", Número = PEDIDO + 1, Ruta = "FW " }
+            };
+            DbSet<CabPedidoVta> fakeCabeceras = FakeDbSet(cabeceras);
+            A.CallTo(() => fakeCabeceras.AsNoTracking()).Returns(fakeCabeceras);
+            A.CallTo(() => db.CabPedidoVtas).Returns(fakeCabeceras);
+
+            Assert.AreEqual("AT", await FechaRepartoPropio.RutaDelPedidoAsync(db, new EnviosAgencia { Empresa = "3  ", Pedido = PEDIDO }));
+            Assert.AreEqual("00", await FechaRepartoPropio.RutaDelPedidoAsync(db, new EnviosAgencia { Empresa = "1  ", Pedido = PEDIDO }));
+            Assert.AreEqual("FW", await FechaRepartoPropio.RutaDelPedidoAsync(db, new EnviosAgencia { Empresa = "3  ", Pedido = PEDIDO + 1 }));
+            Assert.IsNull(await FechaRepartoPropio.RutaDelPedidoAsync(db, new EnviosAgencia { Empresa = "1  ", Pedido = 5 }));
+            Assert.IsNull(await FechaRepartoPropio.RutaDelPedidoAsync(db, new EnviosAgencia { Empresa = "1  " }));
+        }
+
         [TestMethod]
         public async Task Incidencia1689_Anular_ElNuevoDeUnReenvio_VuelveAPendiente()
         {
