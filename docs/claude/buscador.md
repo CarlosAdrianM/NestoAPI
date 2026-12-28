@@ -339,3 +339,13 @@ como autora y sumó el tercer «Sí». Desde hoy las cuentas de `Buscador.Asesor
 como autoras ni como votantes: `ParametrosVotacionAsesor.CuentasDePrueba`, `ReglaVotacionCriterio.AutoresQueCuentan` y el filtro en `Decidir`
 (los dos sitios que deciden: `DecisionPropuestaAsesor` y la supervisión de `ServicioGestionAsesor`). Lo ya aceptado no se toca. El orden de
 las candidatas de la carta (`Faltan` con el recuento de SQL) sigue contando a todas: solo ordena.
+
+## Desactivar un criterio de cualquier origen: los que nombran un producto anulado (Carlos 28/12/26)
+- Carlos: «no se puede recomendar un producto que no vamos a poder vender». El 28/12/26, 152 de los 2.118 criterios activos con
+  referencia tenían TODAS sus referencias anuladas (`Productos.Estado < 0`), todos de Origen «Protocolo».
+- `POST api/Buscador/Asesor/Criterios/{clave}/Activo` {Activo, Motivo} ya no exige que el criterio sea del juego: activa o desactiva el de
+  cualquier origen (Dirección e Informática, motivo obligatorio al desactivar, rastro en Modificaciones «BuscadorAsesorCriterio»).
+  `PUT …/Criterios/{clave}` (corregir el texto) sigue siendo solo para los del juego (`SQL_CAMBIAR_CRITERIO`: «Origen = 'Juego' OR @datos IS NULL»).
+- La revisión es de la rutina de cada sesión (cuaderno `Documents\Buscador\AL_DIA.md`): criterios activos cuya referencia (todas, si son
+  varias) es de un producto anulado → desactivarlos con el motivo «Producto anulado: {referencia}». Sin job.
+- Test: `GestionAsesorTests.ActivoCriterio_DeOtroOrigen_SeDesactivaPeroNoSeCorrige`.

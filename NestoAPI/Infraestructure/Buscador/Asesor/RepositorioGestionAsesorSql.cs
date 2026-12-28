@@ -977,11 +977,12 @@ ORDER BY k.Fecha DESC;";
                 ? new CriterioLeidoAsesor { Clave = Cad(l, 0), Origen = Cad(l, 1), Datos = Cad(l, 2), Activo = l.GetBoolean(3) }
                 : null);
 
+        // 28/12/26: activar o desactivar (sin @datos) vale para un criterio de cualquier origen; cambiar sus Datos, solo los del juego
         internal const string SQL_CAMBIAR_CRITERIO = @"
 SET XACT_ABORT ON;
 BEGIN TRAN;
 UPDATE dbo.BuscadorAsesorCriterios SET Activo = ISNULL(@activo, Activo), Datos = ISNULL(@datos, Datos), Usuario = @usuario, Fecha = GETDATE()
-WHERE Clave = @clave AND Origen = 'Juego';
+WHERE Clave = @clave AND (Origen = 'Juego' OR @datos IS NULL);
 INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@tabla, @anterior, @nuevo, @usuario);
 COMMIT;";
 

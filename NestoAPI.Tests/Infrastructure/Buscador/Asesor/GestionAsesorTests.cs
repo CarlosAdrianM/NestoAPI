@@ -373,6 +373,23 @@ namespace NestoAPI.Tests.Infrastructure.Buscador.Asesor
 
         private static async Task<HttpResponseMessage> Ejecutar(Task<IHttpActionResult> r) => await (await r).ExecuteAsync(CancellationToken.None);
 
+        // Carlos 28/12/26: los criterios que nombran un producto anulado se desactivan, sean del origen que sean
+        [TestMethod]
+        public async Task ActivoCriterio_DeOtroOrigen_SeDesactivaPeroNoSeCorrige()
+        {
+            IRepositorioGestionAsesor repo = A.Fake<IRepositorioGestionAsesor>();
+            A.CallTo(() => repo.LeerCriterioAsync("V-L01-3")).Returns(new CriterioLeidoAsesor { Clave = "V-L01-3", Origen = "Protocolo", Datos = "{}", Activo = true });
+            ServicioGestionAsesor s = Servicio(repo);
+
+            ResultadoCriterioAsesorDTO r = await s.ActivoCriterioAsync("V-L01-3", "Carlos", new PeticionActivoCriterioAsesorDTO { Activo = false, Motivo = "Producto anulado" });
+
+            Assert.IsFalse(r.Activo);
+            A.CallTo(() => repo.CambiarCriterioAsync("V-L01-3", false, null, A<string>._, A<string>._, A<string>._)).MustHaveHappenedOnceExactly();
+            await Assert.ThrowsExceptionAsync<AsesorPeticionInvalidaException>(() =>
+                s.CorregirCriterioAsync("V-L01-3", "Carlos", new PeticionCorregirCriterioAsesorDTO { Motivo = "x", Texto = "y" }));
+            Assert.IsTrue(RepositorioGestionAsesorSql.SQL_CAMBIAR_CRITERIO.Contains("Origen = 'Juego' OR @datos IS NULL"));
+        }
+
         [TestMethod]
         public async Task Endpoints_Supervision_SoloDireccionEInformatica_403()
         {

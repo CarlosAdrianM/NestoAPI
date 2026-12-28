@@ -769,7 +769,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             {
                 throw new AsesorPeticionInvalidaException(MENSAJE_MOTIVO);
             }
-            CriterioLeidoAsesor c = await CriterioDelJuego(clave).ConfigureAwait(false);
+            // Carlos 28/12/26: desactivar (o volver a activar) vale para un criterio de cualquier origen, p. ej. los que nombran un
+            // producto anulado: no se puede recomendar lo que no se va a poder vender. Corregir el texto sigue siendo solo del juego.
+            CriterioLeidoAsesor c = await gestion.LeerCriterioAsync(clave).ConfigureAwait(false) ?? throw new AsesorNoEncontradoException(MENSAJE_CRITERIO_NO_ENCONTRADO);
             ResultadoCriterioAsesorDTO r = new ResultadoCriterioAsesorDTO { Clave = c.Clave, Activo = peticion.Activo };
             if (c.Activo == peticion.Activo)
             {
