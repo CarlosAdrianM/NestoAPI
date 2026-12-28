@@ -320,7 +320,7 @@ namespace NestoAPI.Controllers
         /// <summary>
         /// La sección de errores del reparto (23/12/26): por repartidor, sus errores (a quién se imputa cada uno, <see cref="ReglaErroresReparto"/>)
         /// y lo informativo, entre <paramref name="desde"/> y <paramref name="hasta"/> (incluidos; sin fechas, los últimos 28 días). Dirección,
-        /// Informática y Almacén ven los de todos; los demás, solo los suyos. Los mismos datos que el KPI ErroresReparto. Sin sus tablas, 503.
+        /// Informática y Almacén ven los de todos; los demás, solo los suyos, y también quien es de Almacén pero ha repartido en el periodo (28/12/26). Los mismos datos que el KPI ErroresReparto. Sin sus tablas, 503.
         /// </summary>
         [HttpGet]
         [Route("api/Calidad/Reparto/Errores")]
@@ -331,15 +331,18 @@ namespace NestoAPI.Controllers
             {
                 return Content(HttpStatusCode.Forbidden, "Esta información es solo para el personal de Nueva Visión.");
             }
+            string yo = Infraestructure.Calidad.PedidoPerfecto.ReglaRepartidorReparto.Normalizar(User?.Identity?.Name);
             string solo = null;
             if (!PuedeVerErroresRepartoDeTodos(User))
             {
-                solo = Infraestructure.Calidad.PedidoPerfecto.ReglaRepartidorReparto.Normalizar(User?.Identity?.Name);
+                solo = yo;
                 if (solo == null)
                 {
                     return Content(HttpStatusCode.Forbidden, MENSAJE_SIN_PERMISO_OTRO);
                 }
             }
+            // Carlos 28/12/26: quien es de Almacén y además reparte (Andrey) ve solo los suyos, como los demás repartidores
+            bool soloPorAlmacen = solo == null && !PuedeVerTodo(User);
             DateTime fin = (hasta ?? ahoraMadrid()).Date;
             DateTime inicio = (desde ?? fin.AddDays(1 - DIAS_ERRORES_REPARTO_POR_DEFECTO)).Date;
             if (inicio > fin)
@@ -353,9 +356,12 @@ namespace NestoAPI.Controllers
             return Leer(() =>
             {
                 LecturaErroresReparto lectura = fuentes().ErroresReparto(inicio, fin.AddDays(1));
-                return lectura == null || !lectura.Disponible
-                    ? Content(HttpStatusCode.ServiceUnavailable, MENSAJE_SIN_ERRORES_REPARTO)
-                    : (IHttpActionResult)Ok(ReglaErroresReparto.Seccion(lectura, inicio, fin, solo));
+                if (lectura == null || !lectura.Disponible)
+                {
+                    return Content(HttpStatusCode.ServiceUnavailable, MENSAJE_SIN_ERRORES_REPARTO);
+                }
+                string soloSuyos = solo ?? (soloPorAlmacen && ReglaErroresReparto.HaRepartido(lectura, yo) ? yo : null);
+                return (IHttpActionResult)Ok(ReglaErroresReparto.Seccion(lectura, inicio, fin, soloSuyos));
             });
         }
 

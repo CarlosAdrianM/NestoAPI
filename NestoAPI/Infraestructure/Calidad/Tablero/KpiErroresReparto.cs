@@ -427,6 +427,15 @@ namespace NestoAPI.Infraestructure.Calidad.Tablero
             };
         }
 
+        /// <summary>
+        /// ¿Ha repartido en el periodo leído (o tiene algo apuntado como repartidor)? Quien reparte ve solo lo suyo aunque sea de
+        /// Almacén (Carlos 28/12/26). <paramref name="usuario"/> ya normalizado.
+        /// </summary>
+        public static bool HaRepartido(LecturaErroresReparto lectura, string usuario)
+        {
+            return usuario != null && lectura != null && PorRepartidor(lectura, Hechos(lectura)).Any(r => r.Repartidor == usuario);
+        }
+
         private static List<ErroresRepartidorDTO> PorRepartidor(LecturaErroresReparto lectura, List<ErrorRepartoDTO> hechos)
         {
             ILookup<string, ErrorRepartoDTO> suyos = hechos.Where(h => h.Repartidor != null).ToLookup(h => h.Repartidor);

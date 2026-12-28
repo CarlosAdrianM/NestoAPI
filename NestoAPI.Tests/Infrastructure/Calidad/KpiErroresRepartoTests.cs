@@ -332,6 +332,23 @@ namespace NestoAPI.Tests.Infrastructure.Calidad
 
         private static IPrincipal Usuario(string nombre, params string[] roles) => new GenericPrincipal(new GenericIdentity(nombre, "Bearer"), roles);
 
+        // Carlos 28/12/26: Andrey está en Almacén y en reparto; quien reparte ve solo los suyos
+        [TestMethod]
+        public void Endpoint_DeAlmacenQueAdemasReparte_SoloVeLosSuyos()
+        {
+            LecturaErroresReparto l = Lectura("Andre", "Miguel");
+            l.CargasDeOtro.Add(Carga("Miguel", "Andre"));
+
+            var andre = (OkNegotiatedContentResult<ErroresRepartoDTO>)Controlador(l, Usuario(@"NUEVAVISION\Andre", Constantes.GruposSeguridad.ALMACEN)).GetErroresReparto();
+            var alfredo = (OkNegotiatedContentResult<ErroresRepartoDTO>)Controlador(l, Usuario(@"NUEVAVISION\Alfredo", Constantes.GruposSeguridad.ALMACEN)).GetErroresReparto();
+            var direccion = (OkNegotiatedContentResult<ErroresRepartoDTO>)Controlador(l, Usuario(@"NUEVAVISION\Andre", Constantes.GruposSeguridad.DIRECCION)).GetErroresReparto();
+
+            Assert.AreEqual("ANDRE", andre.Content.Repartidores.Single().Repartidor);
+            Assert.AreEqual(0, andre.Content.SinRepartidor.Count);
+            Assert.AreEqual(2, alfredo.Content.Repartidores.Count, "Quien es de Almacén y no reparte sigue viendo a todos");
+            Assert.AreEqual(2, direccion.Content.Repartidores.Count, "Dirección lo ve todo aunque reparta");
+        }
+
         [TestMethod]
         public void Endpoint_DireccionYAlmacenLosVenTodos_LosDemasSoloLosSuyos()
         {

@@ -16,6 +16,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazoLegalPago
         public string Nif { get; set; }
         /// <summary>El código de IVA de la ficha del proveedor: de él sale si es extranjero.</summary>
         public string IvaProveedor { get; set; }
+        /// <summary>Código postal de la ficha del proveedor: con IVA «EX», Canarias, Ceuta y Melilla no son extranjero (28/12/26).</summary>
+        public string CodPostalProveedor { get; set; }
         /// <summary>El grupo de la ficha del proveedor (los de IRPF no son proveedores comerciales).</summary>
         public string GrupoProveedor { get; set; }
         /// <summary>Nuestro número de factura (NºDocumento).</summary>
@@ -218,7 +220,43 @@ namespace NestoAPI.Infraestructure.PedidosCompra.PlazoLegalPago
 
         public static string ClavesDeCriterio => string.Join(", ", criterios.Select(c => c.Clave));
 
-        public static bool EsExtranjero(FacturaProveedorPlazo f) => ivasExtranjeros.Contains(f?.IvaProveedor?.Trim() ?? string.Empty);
+        /// <summary>
+        /// Extranjero = IVA «IN» o «EX» en la ficha, salvo el «EX» de Canarias, Ceuta o Melilla (Carlos 28/12/26: la ley de plazos
+        /// se les aplica igual). La ficha del proveedor no tiene país: se reconoce por el código postal español (35, 38, 51 o 52 y
+        /// cinco cifras) junto con un NIF de forma española; ante la duda, extranjero como antes.
+        /// </summary>
+        public static bool EsExtranjero(FacturaProveedorPlazo f)
+        {
+            string iva = f?.IvaProveedor?.Trim() ?? string.Empty;
+            if (!ivasExtranjeros.Contains(iva))
+            {
+                return false;
+            }
+            return !(string.Equals(iva, "EX", StringComparison.OrdinalIgnoreCase) && EsTerritorioEspanolSinIva(f.CodPostalProveedor) && TieneNifEspanol(f.Nif));
+        }
+
+        internal static bool EsTerritorioEspanolSinIva(string codigoPostal)
+        {
+            string cp = codigoPostal?.Trim() ?? string.Empty;
+            return cp.Length == 5 && cp.All(char.IsDigit)
+                && (cp.StartsWith("35") || cp.StartsWith("38") || cp.StartsWith("51") || cp.StartsWith("52"));
+        }
+
+        /// <summary>Forma de NIF español (con o sin «ES» delante): letra + 7 cifras + letra o cifra, o 8 cifras + letra.</summary>
+        internal static bool TieneNifEspanol(string nif)
+        {
+            string limpio = new string((nif ?? string.Empty).Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+            if (limpio.StartsWith("ES") && limpio.Length == 11)
+            {
+                limpio = limpio.Substring(2);
+            }
+            if (limpio.Length != 9)
+            {
+                return false;
+            }
+            bool medio = limpio.Substring(1, 7).All(char.IsDigit);
+            return medio && ((char.IsLetter(limpio[0]) && char.IsLetterOrDigit(limpio[8])) || (char.IsDigit(limpio[0]) && char.IsLetter(limpio[8])));
+        }
 
         public static string DescripcionMotivo(string motivo)
         {

@@ -48,7 +48,7 @@ WITH Efectos AS (
     WHERE l.Empresa = @empresa AND l.[NºFactura] IS NOT NULL AND l.[FechaAlbarán] IS NOT NULL
     GROUP BY l.[NºProveedor], l.[NºFactura]
 )
-SELECT RTRIM(f.[Número]) AS Proveedor, RTRIM(pr.Nombre) AS Nombre, RTRIM(ISNULL(pr.[CIF/NIF], f.[CIF/NIF])) AS Nif, RTRIM(pr.IVA) AS IvaProveedor,
+SELECT RTRIM(f.[Número]) AS Proveedor, RTRIM(pr.Nombre) AS Nombre, RTRIM(ISNULL(pr.[CIF/NIF], f.[CIF/NIF])) AS Nif, RTRIM(pr.IVA) AS IvaProveedor, RTRIM(pr.CodPostal) AS CodPostalProveedor,
        RTRIM(pr.Grupo) AS GrupoProveedor, RTRIM(f.[NºDocumento]) AS Documento, RTRIM(f.[NºDocumentoProv]) AS DocumentoProveedor,
        f.Fecha AS FechaContable, ISNULL(f.FechaProveedor, f.Fecha) AS FechaFactura, a.FechaAlbaran, f.Importe,
        ISNULL(e.Efectos, 0) AS Efectos, ISNULL(e.EfectosPendientes, 0) AS EfectosPendientes, ISNULL(e.EfectosPagados, 0) AS EfectosPagados, e.UltimoPago
@@ -100,6 +100,7 @@ WHERE f.Empresa = @empresa AND f.TipoApunte = @factura AND f.Fecha >= @desde AND
                             Nombre = Texto(r["Nombre"]),
                             Nif = Texto(r["Nif"]),
                             IvaProveedor = Texto(r["IvaProveedor"]),
+                            CodPostalProveedor = Texto(r["CodPostalProveedor"]),
                             GrupoProveedor = Texto(r["GrupoProveedor"]),
                             Documento = Texto(r["Documento"]),
                             DocumentoProveedor = Texto(r["DocumentoProveedor"]),

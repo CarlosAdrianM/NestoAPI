@@ -139,6 +139,24 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.AreEqual(4, r.Facturas.Count(f => f.Situacion == ReglaPlazoPagoProveedores.EXCLUIDA && f.MotivoExclusion != null && f.EnPlazo == null));
         }
 
+        // Carlos 28/12/26: un proveedor de Canarias (IVA «EX») no es extranjero: la ley de plazos se le aplica igual
+        [TestMethod]
+        public void Extranjeros_CanariasCeutaYMelillaConNifEspanolCuentanComoEspanoles()
+        {
+            FacturaProveedorPlazo canario = Con(Factura(90), f => { f.IvaProveedor = "EX"; f.CodPostalProveedor = "35001 "; f.Nif = "B12345678"; });
+            FacturaProveedorPlazo melilla = Con(Factura(90), f => { f.IvaProveedor = "EX"; f.CodPostalProveedor = "52001"; f.Nif = "ES12345678Z"; });
+            FacturaProveedorPlazo cpQueParece = Con(Factura(90), f => { f.IvaProveedor = "EX"; f.CodPostalProveedor = "35001"; f.Nif = "CHE123456789"; });
+            FacturaProveedorPlazo intracomunitario = Con(Factura(90), f => { f.IvaProveedor = "IN"; f.CodPostalProveedor = "38001"; f.Nif = "B12345678"; });
+            FacturaProveedorPlazo deFuera = Con(Factura(90), f => { f.IvaProveedor = "EX"; f.CodPostalProveedor = "10115"; f.Nif = "B12345678"; });
+
+            Assert.IsFalse(ReglaPlazoPagoProveedores.EsExtranjero(canario));
+            Assert.IsFalse(ReglaPlazoPagoProveedores.EsExtranjero(melilla));
+            Assert.IsTrue(ReglaPlazoPagoProveedores.EsExtranjero(cpQueParece), "Sin NIF de forma española, extranjero como antes");
+            Assert.IsTrue(ReglaPlazoPagoProveedores.EsExtranjero(intracomunitario), "«IN» es de otro país de la Unión, diga lo que diga el código postal");
+            Assert.IsTrue(ReglaPlazoPagoProveedores.EsExtranjero(deFuera));
+            Assert.IsFalse(ReglaPlazoPagoProveedores.EsExtranjero(Factura(10)));
+        }
+
         [TestMethod]
         public void Extranjeros_SoloSeQuitanSiMejoran_YAIgualdadSeQuedan()
         {
