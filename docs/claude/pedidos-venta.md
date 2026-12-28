@@ -119,6 +119,36 @@ Antes solo se podía pedir al CREAR; al modificar (detalle, «Modificar con plan
   recordatorios y el aviso a los demás hablan de «cambios en el pedido N»; `EraModificacion` en la respuesta de autorizar.
 - Tests: `AutorizacionesModificacionPedidoTests`.
 
+### Autorizar cambios en un pedido que ha cambiado desde que se pidió: fusión (sugerencia 1775, 28/12/26)
+- Caso: a la vendedora le liberaron el pedido 933632 (un cambio de cabecera que no toca líneas) 40 minutos después de pedir la autorización, y al
+  autorizar salía siempre «ha cambiado desde que se pidió». **Decisión de Carlos (23/12/26)**: fundir los dos cambios guardando el pedido «de antes».
+- **Guardar el «antes»**: columna `PedidoAntes nvarchar(max) NULL` en `dbo.PedidosAutorizacionesSolicitadas`, fuera del EDMX
+  (`Scripts/PedidosAutorizacionesSolicitadas_PedidoAntes.sql`, **SIN LANZAR**, idempotente, después de `…_Modificar.sql`). Al pedir cambios se guarda el pedido
+  leído en ese momento (el mismo que ya se lee, antes de componer una ampliación). **Sin la columna** (`ColumnaPedidoAntesExiste`, cada 5 min) o en
+  solicitudes de antes (NULL), todo como hasta ahora: 409. Solo se lee al abrir o resolver una; en los listados, null.
+- **LA REGLA**, pura: `ReglaFusionModificacionPedido.Fusionar(antes, solicitado, ahora, versionAhora)`. Parte de lo solicitado y solo pone lo de ahora donde
+  OTROS han cambiado algo; el fusionado lleva la Version de ahora. Los textos se comparan sin relleno y vacío = null.
+  - **No se puede** si otros han cambiado empresa, cliente, contacto o si es nota de entrega; han añadido o quitado líneas (también unos portes); o han
+    cambiado el contenido COMERCIAL de alguna, aunque la solicitud no la toque: tipo de línea, producto, cantidad, precio, los tres descuentos, aplicar
+    descuento, oferta, IVA, almacén y estado (presupuesto / viva / servida; de pendiente a en curso no cuenta).
+  - Lo no comercial de la línea (fecha de entrega, texto) y la cabecera, campo a campo: solo otro → lo de ahora; solo la solicitud → lo suyo; los dos al
+    mismo valor → ese; a valores distintos → no se puede. Lo que lleva el servidor en la línea (visto bueno, recoger, picking, delegación, forma de venta…),
+    lo de ahora. Una línea que la solicitud quita, quitada.
+  - De dos en dos: modo de servicio y servir junto; modo de facturación y mantener junto; ruta y «Recoge en tienda» (al tomar la ruta de ahora va a null: un
+    «no» leído antes la desharía en el PUT). El null de un cliente en los modos es «no lo toco», como en el PUT.
+  - Prepagos, efectos y vendedor por grupo, cada colección entera: si la han tocado otros y la solicitud, no se puede.
+  - Una solicitud SIN Version (NestoApp) no quita prepagos al no traerlos; como el fusionado sí la lleva, la regla le añade los que faltan.
+  - Cada propiedad de `PedidoVentaDTO` y `LineaPedidoVentaDTO` está en una lista de la regla: `Fusion_CadaPropiedadDeLosDTOEstaDecidida` falla si se añade
+    una sin decidirla.
+- **Dónde engancha**: `ServicioAutorizacionesPedido.SePuedeAplicar`, al autorizar (bloqueo cogido) y en el detalle. Solo con
+  `ReglaModificacionAutorizable.Causa` = `HaCambiado`: no existe, servido, en preparación o versión ilegible siguen igual. Si se puede, EL PUT de siempre con
+  el fusionado (que valida lo suyo); si no, 409 `AUTORIZACION_PEDIDO_CAMBIADO` diciendo qué ha cambiado y sigue Pendiente.
+- Aditivo: `Fusionada` y `CambiosDeOtros` («Cabecera: …», «Línea N: …») al autorizar; en el detalle de una pendiente, `TextoFusion` («El pedido ha cambiado
+  desde que se pidió (…), pero no afecta a lo solicitado: se puede autorizar.») con `TextoNoAplicable` null. Rastro en `dbo.Modificaciones` (Tabla
+  «PedidoAutorizacionFusionada»), después de guardar y sin que un fallo lo impida.
+- Nesto lo enseña en el detalle y al autorizar. NestoApp no cambia: el mismo POST ya funde.
+- Tests: `FusionModificacionPedidoTests`.
+
 ### Recoge en tienda (NestoAPI#571, cortes 1 y 2, 11/11/26)
 - Sin columna: la ruta es la verdad. `TiendasRecogida.EsRutaDeRecogida` (AM, ALC, REI). `PedidoVentaDTO.RecogeEnTienda` (bool?): al leer,
   siempre calculado de la ruta; al escribir, null = no tocar (Nesto y apps viejas), y el POST/PUT lo traducen a ruta con las reglas puras

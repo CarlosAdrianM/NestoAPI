@@ -16,7 +16,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
     /// <summary>
     /// Carlos 17/12/26: «Pedir autorización» también al MODIFICAR un pedido que ya existe. Lo que se pide es el pedido tal como quedaría
     /// (el cuerpo del PUT o, al ampliar desde la plantilla, el original con lo añadido) con la Version (#873) de entonces; al autorizar, el
-    /// PUT de siempre y solo si el pedido no ha cambiado. Mientras está pendiente, el pedido sigue como estaba y se puede modificar.
+    /// PUT de siempre y solo si el pedido no ha cambiado (o lo que han cambiado otros no choca, sugerencia 1775). Mientras está pendiente, el pedido sigue como estaba y se puede modificar.
     /// </summary>
     public partial class ServicioAutorizacionesPedido
     {
@@ -30,6 +30,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             public int Numero { get; set; }
             public string Version { get; set; }
             public PedidoVentaDTO Pedido { get; set; }
+            /// <summary>Sugerencia 1775: el pedido GUARDADO en ese momento (JSON); null sin la columna.</summary>
+            public string PedidoAntes { get; set; }
             public RespuestaValidacion Validacion { get; set; }
             public ResultadoAutorizacionPedido Error { get; set; }
 
@@ -83,6 +85,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             // PermisosModificar sigue mandando para quien lo pide (lanza el 403 de siempre si está encendido)
             await comprobarPermisoModificar(principal, estado).ConfigureAwait(true);
 
+            // Sugerencia 1775: el pedido como está ahora, para poder fundir los cambios si otro lo toca antes de autorizarla. ANTES de componer
+            // la ampliación, que completa ese mismo objeto. Sin la columna, como antes.
+            string pedidoAntes = repositorio.ColumnaPedidoAntesExiste() ? SerializarPedido(estado.Pedido) : null;
+
             DateTime? fechaPedido = estado.Pedido.fecha;
             PedidoVentaDTO aGuardar = pedido;
             if (esAmpliacion)
@@ -106,6 +112,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 Numero = numero,
                 Version = estado.Version,
                 Pedido = aGuardar,
+                PedidoAntes = pedidoAntes,
                 Validacion = validarModificacion(aGuardar, fechaPedido, principal)
             };
         }
@@ -181,7 +188,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             try
             {
                 EstadoPedidoExistente estado = await lectorPedido.Leer(fila.Empresa, fila.PedidoExistente.Value).ConfigureAwait(true);
-                detalle.TextoNoAplicable = ReglaModificacionAutorizable.MotivoNoAplicable(fila.PedidoExistente.Value, estado, fila.VersionPedido, alPedir: false);
+                (string motivo, ResultadoFusionPedido fusion) = SePuedeAplicar(fila, estado, PedidoParaModificar(fila));
+                detalle.TextoNoAplicable = motivo;
+                detalle.TextoFusion = fusion == null ? null : ReglaFusionModificacionPedido.TextoFusion(fusion.CambiosDeOtros);
                 if (estado?.Pedido != null && detalle.Pedido != null)
                 {
                     detalle.Cambios = ReglaCambiosModificacionPedido.Calcular(estado.Pedido, detalle.Pedido);
@@ -195,8 +204,43 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         }
 
         /// <summary>
-        /// Con el bloqueo de la solicitud cogido: el pedido tiene que ser el mismo que al pedirla (Version), no estar en preparación, servido
-        /// ni borrado; si no, 409 de usted y la solicitud sigue Pendiente. Si lo es, el PUT de siempre con el principal de quien autoriza,
+        /// Si se pueden aplicar los cambios al pedido de ahora: <see cref="ReglaModificacionAutorizable"/> y, si lo ÚNICO que lo impide es que
+        /// ha cambiado y se guardó cómo estaba (sugerencia 1775), <see cref="ReglaFusionModificacionPedido"/>. Motivo null = se puede; con
+        /// Fusion, por el pedido fusionado. Sin PedidoAntes (sin la columna, o solicitudes de antes), como siempre.
+        /// </summary>
+        private static (string Motivo, ResultadoFusionPedido Fusion) SePuedeAplicar(FilaAutorizacionPedido fila, EstadoPedidoExistente estado, PedidoVentaDTO solicitado)
+        {
+            int numero = fila.PedidoExistente.Value;
+            string motivo = ReglaModificacionAutorizable.MotivoNoAplicable(numero, estado, fila.VersionPedido, alPedir: false);
+            if (motivo == null || ReglaModificacionAutorizable.Causa(estado, fila.VersionPedido, alPedir: false) != CausaNoAplicable.HaCambiado)
+            {
+                return (motivo, null);
+            }
+            PedidoVentaDTO antes = LeerJson(fila.PedidoAntes);
+            if (antes == null || solicitado == null)
+            {
+                return (motivo, null);
+            }
+            ResultadoFusionPedido fusion = ReglaFusionModificacionPedido.Fusionar(antes, solicitado, estado.Pedido, estado.Version);
+            return (fusion.MotivoNoSePuede, fusion.SePuede ? fusion : null);
+        }
+
+        /// <summary>Null si no hay JSON o no se lee.</summary>
+        private static PedidoVentaDTO LeerJson(string json)
+        {
+            try
+            {
+                return string.IsNullOrWhiteSpace(json) ? null : JsonConvert.DeserializeObject<PedidoVentaDTO>(json);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Con el bloqueo de la solicitud cogido: el pedido tiene que ser el mismo que al pedirla (Version) o poderse fundir con lo que han
+        /// cambiado otros (sugerencia 1775), no estar en preparación, servido ni borrado; si no, 409 de usted y sigue Pendiente. Si lo es, el PUT de siempre con el principal de quien autoriza,
         /// Usuario = solicitante y CreadoSinPasarValidacion. Lo que diga el PUT si no lo guarda, tal cual (y sigue Pendiente).
         /// </summary>
         private async Task<ResultadoAutorizacionPedido> AutorizarModificacion(FilaAutorizacionPedido fila, string autorizador, AutorizarPedidoRequest peticion,
@@ -208,7 +252,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             }
             int numero = fila.PedidoExistente.Value;
             EstadoPedidoExistente estado = await lectorPedido.Leer(fila.Empresa, numero).ConfigureAwait(true);
-            string motivo = ReglaModificacionAutorizable.MotivoNoAplicable(numero, estado, fila.VersionPedido, alPedir: false);
+            PedidoVentaDTO pedido = PedidoParaModificar(fila);
+            (string motivo, ResultadoFusionPedido fusion) = SePuedeAplicar(fila, estado, pedido);
             if (motivo != null)
             {
                 return new ResultadoAutorizacionPedido
@@ -218,11 +263,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                     CodigoApi = TextosModificacionAutorizacion.CODIGO_PEDIDO_CAMBIADO
                 };
             }
-            PedidoVentaDTO pedido = PedidoParaModificar(fila);
             if (pedido == null)
             {
                 return ResultadoAutorizacionPedido.Error(HttpStatusCode.BadRequest, TextosAutorizacionPedido.ERROR_PEDIDO_ILEGIBLE);
             }
+            pedido = fusion?.PedidoFusionado ?? pedido;
             pedido.AutorizadoPor = ReglaOmitirValidacionPedido.SinDominio(autorizador);
             IHttpActionResult guardado = await modificarPedido(pedido, autorizador).ConfigureAwait(true);
             if (GestorPedidosVenta.MensajeDeErrorDelGuardado(guardado) != null)
@@ -230,7 +275,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 // Lo que diga el PUT de siempre; la solicitud sigue pendiente
                 return new ResultadoAutorizacionPedido { Codigo = HttpStatusCode.BadRequest, RespuestaAlta = guardado };
             }
-            return await MarcarAutorizada(fila, autorizador, peticion, numero).ConfigureAwait(true);
+            return await MarcarAutorizada(fila, autorizador, peticion, numero, fusion).ConfigureAwait(true);
         }
 
         /// <summary>El pedido de la solicitud listo para el PUT: su número, a nombre del solicitante y «de todos modos». Null si no se lee.</summary>
@@ -240,15 +285,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             {
                 return null;
             }
-            PedidoVentaDTO pedido;
-            try
-            {
-                pedido = string.IsNullOrWhiteSpace(fila.PedidoJson) ? null : JsonConvert.DeserializeObject<PedidoVentaDTO>(fila.PedidoJson);
-            }
-            catch (JsonException)
-            {
-                return null;
-            }
+            PedidoVentaDTO pedido = LeerJson(fila.PedidoJson);
             if (pedido == null)
             {
                 return null;

@@ -158,7 +158,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 Vendedor = pedido.vendedor?.Trim(),
                 Almacenes = ReglasAutorizacionPedido.Almacenes(pedido),
                 PedidoExistente = modificacion?.Numero,
-                VersionPedido = modificacion?.Version
+                VersionPedido = modificacion?.Version,
+                PedidoAntes = modificacion?.PedidoAntes
             };
             fila.Id = await repositorio.Insertar(fila).ConfigureAwait(true);
             // 17/12/26: la nueva petición de cambios en el mismo pedido sustituye a la suya que siga pendiente
@@ -387,7 +388,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         /// Tras crear el pedido (o aplicar los cambios, 17/12/26): la solicitud Autorizada con su número, el rastro y los avisos. Lo que falle
         /// aquí va a ELMAH: el pedido ya está.
         /// </summary>
-        private async Task<ResultadoAutorizacionPedido> MarcarAutorizada(FilaAutorizacionPedido fila, string autorizador, AutorizarPedidoRequest peticion, int numero)
+        /// <param name="fusion">Sugerencia 1775: los cambios se han aplicado sobre un pedido que había cambiado; null si no.</param>
+        private async Task<ResultadoAutorizacionPedido> MarcarAutorizada(FilaAutorizacionPedido fila, string autorizador, AutorizarPedidoRequest peticion, int numero,
+            ResultadoFusionPedido fusion = null)
         {
             int id = fila.Id;
             string comentario = string.IsNullOrWhiteSpace(peticion?.Comentario) ? null : peticion.Comentario.Trim();
@@ -409,6 +412,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 JsonConvert.SerializeObject(new { Solicitud = id, fila.Empresa, fila.Cliente, fila.Contacto, fila.Solicitante, Motivos = MotivosAutorizacionPedido.DeJson(fila.Motivos).Motivos }),
                 JsonConvert.SerializeObject(new { Pedido = numero, Autorizo = autorizador, Comentario = comentario, EraModificacion = fila.PedidoExistente.HasValue }),
                 autorizador).ConfigureAwait(true);
+            if (fusion != null)
+            {
+                // Rastro nunca lanza (lo que falle, a ELMAH): el pedido ya está guardado
+                await repositorio.Rastro(RepositorioAutorizacionesPedido.TABLA_RASTRO_FUSION,
+                    JsonConvert.SerializeObject(new { Solicitud = id, Pedido = numero }),
+                    JsonConvert.SerializeObject(new { CambiosDeOtros = fusion.CambiosDeOtros }), autorizador).ConfigureAwait(true);
+            }
 
             fila.Estado = EstadosAutorizacionPedido.AUTORIZADA;
             fila.UsuarioResolucion = autorizador;
@@ -421,7 +431,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 Id = id,
                 Estado = EstadosAutorizacionPedido.AUTORIZADA,
                 Pedido = numero,
-                EraModificacion = fila.PedidoExistente.HasValue ? true : (bool?)null
+                EraModificacion = fila.PedidoExistente.HasValue ? true : (bool?)null,
+                Fusionada = fusion != null,
+                CambiosDeOtros = fusion?.CambiosDeOtros
             });
         }
 

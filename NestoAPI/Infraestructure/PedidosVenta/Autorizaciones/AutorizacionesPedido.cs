@@ -143,6 +143,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         /// </summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string TextoNoAplicable { get; set; }
+        /// <summary>
+        /// Sugerencia 1775 (28/12/26): solo en GET …/{id} de una Pendiente de cambios cuyo pedido HA cambiado desde que se pidió pero se puede
+        /// autorizar igualmente (los cambios de otros no chocan con lo solicitado): qué han cambiado los demás. Null si no ha cambiado.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string TextoFusion { get; set; }
         /// <summary>Solo en GET …/{id}: el pedido guardado.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public PedidoVentaDTO Pedido { get; set; }
@@ -167,6 +173,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         /// <summary>17/12/26 (aditivo): al autorizar unos cambios en un pedido que ya existía (no se ha creado ninguno).</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public bool? EraModificacion { get; set; }
+        /// <summary>
+        /// Sugerencia 1775 (aditivo): el pedido había cambiado desde que se pidió y los cambios solicitados se han aplicado sobre el de ahora.
+        /// </summary>
+        public bool Fusionada { get; set; }
+        /// <summary>Sugerencia 1775: con <see cref="Fusionada"/>, lo que habían cambiado otros («Cabecera: …», «Línea N: …»; puede ir vacía).</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<string> CambiosDeOtros { get; set; }
     }
 
     /// <summary>Una fila de la tabla (lo que se lee y escribe por SQL).</summary>
@@ -204,6 +217,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public int? PedidoExistente { get; set; }
         /// <summary>17/12/26: la Version del pedido (#873) con la que se pidió; al autorizar tiene que ser la misma.</summary>
         public string VersionPedido { get; set; }
+        /// <summary>
+        /// Sugerencia 1775: el pedido guardado tal como estaba al pedirla (JSON; Scripts/PedidosAutorizacionesSolicitadas_PedidoAntes.sql).
+        /// Null sin la columna, en las de antes, en las de pedidos nuevos y en el listado (no se lee).
+        /// </summary>
+        public string PedidoAntes { get; set; }
 
         public List<string> ListaAlmacenes() => (Almacenes ?? string.Empty).Split(',')
             .Select(a => a.Trim()).Where(a => a.Length > 0).ToList();

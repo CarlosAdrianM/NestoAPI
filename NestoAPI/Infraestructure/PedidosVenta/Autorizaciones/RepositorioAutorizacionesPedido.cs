@@ -19,6 +19,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         /// PedidoExistente null (todo como antes) y pedir cambios en un pedido que ya existe da 503.
         /// </summary>
         bool ColumnasModificacionExisten();
+        /// <summary>
+        /// Sugerencia 1775: la columna PedidoAntes (Scripts/PedidosAutorizacionesSolicitadas_PedidoAntes.sql). Sin ella no se guarda ni se lee
+        /// y, si el pedido ha cambiado, al autorizar sale el 409 de siempre.
+        /// </summary>
+        bool ColumnaPedidoAntesExiste();
         Task<int> Insertar(FilaAutorizacionPedido fila);
         /// <summary>La Pendiente del mismo solicitante con la misma huella desde <paramref name="desde"/>, o null.</summary>
         Task<int?> PendienteIdentica(string solicitante, string huella, DateTime desde);
@@ -98,6 +103,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         /// <summary>Sugerencia 1763: rastro de cada «Recordar» a mano; Anterior = <see cref="ReglaRecordarAutorizacionAMano.Clave"/>.</summary>
         public const string TABLA_RASTRO_RECORDATORIO_A_MANO = "PedidoAutorizacionRecordadaAMano";
 
+        /// <summary>Sugerencia 1775: rastro de cada autorización aplicada sobre un pedido que había cambiado (qué habían cambiado otros).</summary>
+        public const string TABLA_RASTRO_FUSION = "PedidoAutorizacionFusionada";
+
         internal const string SQL_RESOLVER = "UPDATE dbo." + TABLA + " SET Estado = @estado, UsuarioResolucion = @usuario, FechaResolucion = @cuando, " +
             "MotivoResolucion = @motivo, PedidoCreado = @pedido WHERE Id = @id AND Estado = 'Pendiente'";
 
@@ -118,16 +126,27 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             "@contacto, @solicitante, @fecha, @json, @motivos, @comentario, 'Pendiente', @huella, @permiso, @importe, @lineas, @vendedor, @almacenes, @pedidoExistente, " +
             "@versionPedido); SELECT CAST(SCOPE_IDENTITY() AS int)";
 
+        /// <summary>Sugerencia 1775: 1 si existe la columna PedidoAntes.</summary>
+        internal const string SQL_COLUMNA_PEDIDO_ANTES = "SELECT CASE WHEN COL_LENGTH(N'dbo." + TABLA + "', N'PedidoAntes') IS NULL THEN 0 ELSE 1 END";
+        internal const string COLUMNA_PEDIDO_ANTES = ", a.PedidoAntes";
+        internal const string COLUMNA_PEDIDO_ANTES_NULL = ", CAST(NULL AS nvarchar(max)) AS PedidoAntes";
+        internal static readonly string SQL_INSERTAR_MODIFICACION_CON_ANTES = SQL_INSERTAR_MODIFICACION
+            .Replace("VersionPedido) VALUES", "VersionPedido, PedidoAntes) VALUES").Replace("@versionPedido);", "@versionPedido, @pedidoAntes);");
+
         /// <summary>
         /// 17/12/26: la consulta con las columnas de los cambios en un pedido (las de verdad o, sin el script, null): se añaden tras
-        /// <see cref="COLUMNAS"/>. Así ninguna consulta falla por no haber lanzado el script.
+        /// <see cref="COLUMNAS"/>. Así ninguna consulta falla por no haber lanzado el script. Sugerencia 1775: PedidoAntes (un JSON entero)
+        /// solo se lee de verdad con <paramref name="conPedidoAntes"/> (una solicitud suelta); en los listados, null.
         /// </summary>
-        internal static string ConColumnasModificacion(string sql, bool existen)
-            => sql.Replace(COLUMNAS, COLUMNAS + (existen ? COLUMNAS_MODIFICACION : COLUMNAS_MODIFICACION_SIN_SCRIPT));
+        internal static string ConColumnasModificacion(string sql, bool existen, bool conPedidoAntes = false)
+            => sql.Replace(COLUMNAS, COLUMNAS + (existen ? COLUMNAS_MODIFICACION : COLUMNAS_MODIFICACION_SIN_SCRIPT)
+                + (conPedidoAntes ? COLUMNA_PEDIDO_ANTES : COLUMNA_PEDIDO_ANTES_NULL));
 
         private static readonly object candadoColumnas = new object();
         private static bool columnasExisten;
         private static DateTime ultimaComprobacionColumnas = DateTime.MinValue;
+        private static bool columnaAntesExiste;
+        private static DateTime ultimaComprobacionColumnaAntes = DateTime.MinValue;
 
         private static readonly object candado = new object();
         private static bool existe;
@@ -188,22 +207,27 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             return ahora;
         }
 
-        public bool ColumnasModificacionExisten()
+        public bool ColumnasModificacionExisten() => ColumnaExiste(SQL_COLUMNAS_MODIFICACION, ref columnasExisten, ref ultimaComprobacionColumnas);
+
+        public bool ColumnaPedidoAntesExiste() => ColumnaExiste(SQL_COLUMNA_PEDIDO_ANTES, ref columnaAntesExiste, ref ultimaComprobacionColumnaAntes);
+
+        /// <summary>Con la respuesta en memoria: si existe, para siempre; si no, se vuelve a mirar a los 5 minutos (sin reiniciar la API).</summary>
+        private bool ColumnaExiste(string consulta, ref bool existeColumna, ref DateTime ultima)
         {
             lock (candadoColumnas)
             {
-                if (columnasExisten || DateTime.Now - ultimaComprobacionColumnas < cadaCuanto)
+                if (existeColumna || DateTime.Now - ultima < cadaCuanto)
                 {
-                    return columnasExisten;
+                    return existeColumna;
                 }
-                ultimaComprobacionColumnas = DateTime.Now;
+                ultima = DateTime.Now;
             }
             bool ahora;
             try
             {
                 using (NVEntities db = crearContexto())
                 {
-                    ahora = db.Database.SqlQuery<int>(SQL_COLUMNAS_MODIFICACION).FirstOrDefault() == 1;
+                    ahora = db.Database.SqlQuery<int>(consulta).FirstOrDefault() == 1;
                 }
             }
             catch
@@ -212,7 +236,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             }
             lock (candadoColumnas)
             {
-                columnasExisten = ahora;
+                existeColumna = ahora;
             }
             return ahora;
         }
@@ -227,9 +251,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                 {
                     throw new InvalidOperationException(TextosModificacionAutorizacion.ERROR_SIN_COLUMNAS);
                 }
+                bool conAntes = f.PedidoAntes != null && ColumnaPedidoAntesExiste();
                 using (NVEntities db = crearContexto())
                 {
-                    return await db.Database.SqlQuery<int>(SQL_INSERTAR_MODIFICACION,
+                    var parametros = new List<object>
+                    {
                         Char("@empresa", f.Empresa ?? Constantes.Empresas.EMPRESA_POR_DEFECTO, 3),
                         Texto("@cliente", f.Cliente, 10, SqlDbType.VarChar),
                         Texto("@contacto", f.Contacto, 3, SqlDbType.VarChar),
@@ -245,7 +271,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
                         Texto("@vendedor", f.Vendedor, 3, SqlDbType.VarChar),
                         Texto("@almacenes", f.Almacenes, 100, SqlDbType.VarChar),
                         new SqlParameter("@pedidoExistente", SqlDbType.Int) { Value = f.PedidoExistente.Value },
-                        Texto("@versionPedido", f.VersionPedido, 32, SqlDbType.VarChar))
+                        Texto("@versionPedido", f.VersionPedido, 32, SqlDbType.VarChar)
+                    };
+                    if (conAntes)
+                    {
+                        parametros.Add(new SqlParameter("@pedidoAntes", SqlDbType.NVarChar, -1) { Value = f.PedidoAntes });
+                    }
+                    return await db.Database.SqlQuery<int>(conAntes ? SQL_INSERTAR_MODIFICACION_CON_ANTES : SQL_INSERTAR_MODIFICACION, parametros.ToArray())
                         .FirstOrDefaultAsync().ConfigureAwait(false);
                 }
             }
@@ -287,7 +319,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         {
             using (NVEntities db = crearContexto())
             {
-                return await db.Database.SqlQuery<FilaAutorizacionPedido>(Sql(SQL_LEER), new SqlParameter("@id", SqlDbType.Int) { Value = id })
+                return await db.Database.SqlQuery<FilaAutorizacionPedido>(ConColumnasModificacion(SQL_LEER, ColumnasModificacionExisten(), ColumnaPedidoAntesExiste()),
+                    new SqlParameter("@id", SqlDbType.Int) { Value = id })
                     .FirstOrDefaultAsync().ConfigureAwait(false);
             }
         }

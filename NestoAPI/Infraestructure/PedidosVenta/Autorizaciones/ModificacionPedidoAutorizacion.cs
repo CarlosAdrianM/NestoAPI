@@ -12,6 +12,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
     // Carlos 17/12/26: «Pedir autorización» también al MODIFICAR un pedido que ya existe (detalle del pedido, «Modificar con plantilla» y
     // ampliar desde la plantilla). Al pedirla se guardan el número y la Version (#873) del pedido; al autorizarla, el cambio va por el
     // MISMO PUT de siempre y SOLO si el pedido no ha cambiado desde entonces (ni está en preparación, servido o borrado). Nunca a medias.
+    // Sugerencia 1775 (28/12/26): si ha cambiado pero los cambios de otros no chocan con lo solicitado, se funden (ReglaFusionModificacionPedido).
 
     /// <summary>Los textos y códigos de las solicitudes de cambios en un pedido que ya existe.</summary>
     public static class TextosModificacionAutorizacion
@@ -80,6 +81,20 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         }
     }
 
+    /// <summary>Por qué no se pueden pedir o aplicar unos cambios (sugerencia 1775: para no decidir comparando textos).</summary>
+    public enum CausaNoAplicable
+    {
+        Ninguna,
+        NoExiste,
+        Servido,
+        EnPreparacion,
+        VersionIlegible,
+        /// <summary>Lo ÚNICO que lo impide es que la Version no es la de cuando se pidió: puede fundirse (<see cref="ReglaFusionModificacionPedido"/>).</summary>
+        HaCambiado,
+        /// <summary>Al autorizar, una solicitud sin Version guardada: no se sabe si ha cambiado.</summary>
+        SinVersionGuardada
+    }
+
     /// <summary>
     /// LA REGLA (pura) de si unos cambios en un pedido que ya existe se pueden pedir o aplicar: el pedido existe, le queda algo vivo
     /// (pendiente, en curso o presupuesto), nada vivo está en preparación (picking) y su Version es la misma que cuando se pidió.
@@ -97,37 +112,56 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
         public static string MotivoNoAplicable(int numero, EstadoPedidoExistente estado, string versionGuardada, bool alPedir)
         {
             string otraVez = alPedir ? "" : " Puede denegar la solicitud.";
+            switch (Causa(estado, versionGuardada, alPedir))
+            {
+                case CausaNoAplicable.Ninguna:
+                    return null;
+                case CausaNoAplicable.NoExiste:
+                    return $"El pedido {numero} ya no existe: no se le pueden aplicar cambios.{otraVez}";
+                case CausaNoAplicable.Servido:
+                    return $"El pedido {numero} ya está servido o facturado: no se le pueden aplicar cambios.{otraVez}";
+                case CausaNoAplicable.EnPreparacion:
+                    return alPedir
+                        ? $"El pedido {numero} está en preparación (tiene picking): no se puede pedir autorización de cambios en él ahora."
+                        : $"El pedido {numero} está en preparación (tiene picking): no se le pueden aplicar los cambios ahora. Pida que lo vuelva a solicitar cuando no lo esté, o deniéguela.";
+                case CausaNoAplicable.VersionIlegible:
+                    return alPedir
+                        ? $"No se ha podido comprobar el pedido {numero}. Vuelva a intentarlo en un momento."
+                        : $"No se ha podido comprobar si el pedido {numero} ha cambiado. Vuelva a intentarlo en un momento.";
+                default:
+                    return alPedir
+                        ? $"El pedido {numero} ha cambiado desde que lo abrió: vuelva a cargarlo antes de pedir la autorización."
+                        : $"El pedido {numero} ha cambiado desde que se pidió: pida que lo vuelva a solicitar.";
+            }
+        }
+
+        /// <summary>Lo mismo que <see cref="MotivoNoAplicable"/>, sin el texto.</summary>
+        public static CausaNoAplicable Causa(EstadoPedidoExistente estado, string versionGuardada, bool alPedir)
+        {
             if (estado == null || !estado.Existe)
             {
-                return $"El pedido {numero} ya no existe: no se le pueden aplicar cambios.{otraVez}";
+                return CausaNoAplicable.NoExiste;
             }
             List<LineaPedidoVentaDTO> lineas = (estado.Pedido.Lineas ?? new List<LineaPedidoVentaDTO>()).ToList();
             List<LineaPedidoVentaDTO> vivas = lineas.Where(EsViva).ToList();
             if (lineas.Count > 0 && vivas.Count == 0)
             {
-                return $"El pedido {numero} ya está servido o facturado: no se le pueden aplicar cambios.{otraVez}";
+                return CausaNoAplicable.Servido;
             }
             if (vivas.Any(l => l.picking != 0))
             {
-                return alPedir
-                    ? $"El pedido {numero} está en preparación (tiene picking): no se puede pedir autorización de cambios en él ahora."
-                    : $"El pedido {numero} está en preparación (tiene picking): no se le pueden aplicar los cambios ahora. Pida que lo vuelva a solicitar cuando no lo esté, o deniéguela.";
+                return CausaNoAplicable.EnPreparacion;
             }
             if (string.IsNullOrWhiteSpace(estado.Version))
             {
                 // Sin poder leer la versión no se puede asegurar que es el mismo pedido: no se aplica nada
-                return alPedir
-                    ? $"No se ha podido comprobar el pedido {numero}. Vuelva a intentarlo en un momento."
-                    : $"No se ha podido comprobar si el pedido {numero} ha cambiado. Vuelva a intentarlo en un momento.";
+                return CausaNoAplicable.VersionIlegible;
             }
-            if (VersionPedidoVenta.HayConflicto(versionGuardada, estado.Version)
-                || (!alPedir && string.IsNullOrWhiteSpace(versionGuardada)))
+            if (VersionPedidoVenta.HayConflicto(versionGuardada, estado.Version))
             {
-                return alPedir
-                    ? $"El pedido {numero} ha cambiado desde que lo abrió: vuelva a cargarlo antes de pedir la autorización."
-                    : $"El pedido {numero} ha cambiado desde que se pidió: pida que lo vuelva a solicitar.";
+                return CausaNoAplicable.HaCambiado;
             }
-            return null;
+            return !alPedir && string.IsNullOrWhiteSpace(versionGuardada) ? CausaNoAplicable.SinVersionGuardada : CausaNoAplicable.Ninguna;
         }
     }
 
