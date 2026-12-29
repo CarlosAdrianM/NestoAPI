@@ -1131,6 +1131,11 @@ namespace NestoAPI.Models
             /// balance»: Alfredo). Solo la fila del propio usuario («1»). Scripts/Informes_VerContabilidad_Permiso.sql.
             /// </summary>
             public const string INFORMES_VER_CONTABILIDAD = "Informes.VerContabilidad";
+            /// <summary>
+            /// Nesto#669 (Carlos 29/12/26): usar la ventana «Diario» (asientos manuales). Solo la fila del propio usuario («1»): de momento,
+            /// ni Dirección ni Informática la tienen por el grupo. Scripts/Nesto669_DiarioContable_Permiso.sql.
+            /// </summary>
+            public const string CONTABILIDAD_USAR_DIARIO = "Contabilidad.UsarDiario";
         }
         public static class PlazosPago
         {

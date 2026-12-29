@@ -1249,6 +1249,9 @@
     <Compile Include="Infrastructure\PedidosCompra\FacturaPedidoCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\PagoFacturaCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\PagoFacturaCompraLocalDbTests.cs" />
+    <Compile Include="Infrastructure\Contabilidad\ReglasDiarioContableTests.cs" />
+    <Compile Include="Infrastructure\Contabilidad\DiarioContableLocalDbTests.cs" />
+    <Compile Include="Controllers\DiarioContableControllerTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\GuardarPedidoCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturasAnterioresProveedorTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\PlazoPagoProveedoresTests.cs" />
@@ -1511,6 +1514,8 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Infrastructure\Contabilidad\prdContabilizar_produccion.sql" />
+    <EmbeddedResource Include="Infrastructure\Contabilidad\trgPreContUpd_produccion.sql" />
     <EmbeddedResource Include="Infrastructure\PreciosMedios\Fixtures\16137.json" />
     <EmbeddedResource Include="Infrastructure\PreciosMedios\Fixtures\17877.json" />
     <EmbeddedResource Include="Infrastructure\PreciosMedios\Fixtures\22007.json" />

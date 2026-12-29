@@ -284,27 +284,9 @@ namespace NestoAPI.Infraestructure.Contabilidad
                 // "1" y ejecutaba prdCopiarCliente copiando el cliente de la empresa 1 SOBRE SÍ
                 // MISMO (SQL sí compara char con padding) → PK duplicada en dbo.CCC y remesa
                 // abortada. Comparar SIEMPRE con Trim.
-                if (EsEmpresaDistintaDeLaPorDefecto(linea.Empresa) &&
-                    linea.TipoCuenta == Constantes.Contabilidad.TiposCuenta.CLIENTE)
+                if (linea.TipoCuenta == Constantes.Contabilidad.TiposCuenta.CLIENTE)
                 {
-                    SqlParameter empresaOrigenParam = new SqlParameter("@EmpresaOrigen", SqlDbType.Char, 3)
-                    {
-                        Value = Constantes.Empresas.EMPRESA_POR_DEFECTO
-                    };
-
-                    SqlParameter empresaDestinoParam = new SqlParameter("@EmpresaDestino", SqlDbType.Char, 3)
-                    {
-                        Value = linea.Empresa
-                    };
-
-                    SqlParameter numClienteParam = new SqlParameter("@NumCliente", SqlDbType.Char, 10)
-                    {
-                        Value = linea.Nº_Cuenta
-                    };
-
-                    _ = await db.Database.ExecuteSqlCommandAsync(
-                        "EXEC prdCopiarCliente @EmpresaOrigen, @EmpresaDestino, @NumCliente",
-                        empresaOrigenParam, empresaDestinoParam, numClienteParam);
+                    await CopiarClienteSiEsDeOtraEmpresa(db, linea.Empresa, linea.Nº_Cuenta);
                 }
             }
             try
@@ -318,6 +300,20 @@ namespace NestoAPI.Infraestructure.Contabilidad
                 throw new Exception("No se ha podido contabilizar el " + DescribirLineas(lineas), ex);
             }
 
+        }
+
+        /// <summary>EL sitio de prdCopiarCliente al contabilizar: en la empresa por defecto no hace nada (también lo usa el diario, Nesto#669).</summary>
+        internal static async Task CopiarClienteSiEsDeOtraEmpresa(NVEntities db, string empresa, string cliente)
+        {
+            if (!EsEmpresaDistintaDeLaPorDefecto(empresa))
+            {
+                return;
+            }
+            _ = await db.Database.ExecuteSqlCommandAsync(
+                "EXEC prdCopiarCliente @EmpresaOrigen, @EmpresaDestino, @NumCliente",
+                new SqlParameter("@EmpresaOrigen", SqlDbType.Char, 3) { Value = Constantes.Empresas.EMPRESA_POR_DEFECTO },
+                new SqlParameter("@EmpresaDestino", SqlDbType.Char, 3) { Value = empresa },
+                new SqlParameter("@NumCliente", SqlDbType.Char, 10) { Value = cliente });
         }
 
         /// <summary>

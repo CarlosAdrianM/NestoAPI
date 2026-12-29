@@ -1786,3 +1786,31 @@ salto de línea, el destinatario no valía, el `catch` metía ese mismo texto en
 - `POST api/ExtractosCliente/EnviarCorreoDomiciliacionDia/Reenviar?dia=&ensayo=` (Dirección e Informática, ensayo por defecto, solo un día
   pasado de los últimos 15): repite el aviso de las remesas de ese día. No sabe si ya salió: repetir un día bueno avisa dos veces.
 - La causa en la ficha: al guardar personas de contacto (`GestorClientes`, alta y modificación) el correo se guarda ya sin saltos de línea.
+
+## Diario: asientos manuales (Nesto#669, 29/12/26)
+
+La ventana «Diario» de Nesto (sustituye a «Diario Contable» de Nesto viejo) trabaja sobre `PreContabilidad` con `api/DiarioContable`
+(`DiarioContableController`, `Infraestructure/Contabilidad/Diario/`). `api/PreContabilidades` no cambia.
+
+- **Quién**: de momento SOLO Carlos. La fila PROPIA de `Contabilidad.UsarDiario` = «1» en ParametrosUsuario (`PermisoDiarioContable`); ni
+  Dirección ni Informática por el grupo. `Scripts/Nesto669_DiarioContable_Permiso.sql`, sin lanzar. Sin permiso, 403; `GET …/PuedeUsar`, true o false.
+- `GET …/Diarios?empresa=` (sin anulados, con Predefinido, Caja y Sistema), `GET …/Lineas?empresa=&diario=`, `POST …/Lineas`,
+  `PUT …/Lineas/{numeroOrden}`, `DELETE …/Lineas/{numeroOrden}?empresa=` y `POST …/Cuentas` (nombre y estado de varias cuentas, clientes o proveedores).
+- **De una en una**: `trgPreContUpd` está escrito para UNA fila (calcula ImporteIVA e ImporteApunte). Cada petición escribe una línea y devuelve lo
+  que ha calculado. Nunca guardar varias en una instrucción.
+- **Version**: huella del contenido de la línea. El PUT con una vieja, 409 `LINEA_DIARIO_CAMBIADA`; sin Version, pisa.
+- **Sin fecha**: `Fecha` null = 01/01/1753 en la tabla, que es como `prdContabilizar` deja las de un diario predefinido. Se puede guardar así, pero no contabilizar.
+- **Contrapartida vacía a NULL**: con blancos, `prdContabilizar` dice «cuenta de mayor». Las que dejó en blanco Nesto viejo se arreglan al contabilizar.
+- `POST …/Contabilizar` { Empresa, Diario, Ensayo (true por defecto), Lineas: [{ NumeroOrden, Version }] }: las líneas son las que el usuario tiene en
+  pantalla. Si hay otras, faltan o han cambiado, `DIARIO_CAMBIADO` y no se contabiliza, **no se puede confirmar**. El ensayo es siempre 200 con Errores y
+  Avisos por línea; de verdad, 409 con el mismo cuerpo (`DIARIO_CAMBIADO`, `DIARIO_CON_ERRORES`, `DIARIO_SIN_LINEAS`).
+- **Qué se valida** (`ReglasDiarioContable.Validar`): el asiento cuadra por ImporteApunte (con IVA) sin contar las líneas con contrapartida, una sola fecha
+  por asiento, cuentas que existen, no anuladas y no de mayor, contacto, tipo de apunte, forma de pago de los clientes, delegación y forma de venta de los
+  proveedores, el concepto que no puede ser el nombre de la ficha y los gastos sin centro de coste. Una línea SIN IMPORTE es un error: el procedimiento no la
+  contabiliza pero borra el diario entero, así que se perdería (en un predefinido, solo aviso si es de cuenta). En un diario de caja solo cuentan las de CajaLiquidada.
+  Lo que NO se adelanta y sigue diciendo el procedimiento: las fechas permitidas del usuario, el centro de coste anulado y `prdCuentaEsVálida`.
+- Se contabiliza por `ContabilidadService.ContabilizarDiario` (el único sitio de `prdContabilizar`) en una «todo o nada», con `sp_getapplock` por diario
+  (exclusivo; el que escribe una línea lo pide compartido), las líneas releídas con UPDLOCK y postcondición. Nesto viejo no pide ese bloqueo: contra él
+  protegen el UPDLOCK de las líneas existentes y la comparación, pero una línea que inserte justo mientras se contabiliza entraría.
+- En las empresas que no son la 1, `CopiarClienteSiEsDeOtraEmpresa` (extraído de `CrearLineas`) antes de contabilizar.
+- `DiarioContableLocalDbTests` prueba todo esto con `prdContabilizar` y el disparador de producción copiados tal cual (29/12/26). Las consultas, SIN MEDIR.

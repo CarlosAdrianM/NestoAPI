@@ -936,6 +936,7 @@
     <Compile Include="Controllers\ProductosVariantesController.cs" />
     <Compile Include="Controllers\PlazosPagoController.cs" />
     <Compile Include="Controllers\PreContabilidadesController.cs" />
+    <Compile Include="Controllers\DiarioContableController.cs" />
     <Compile Include="Controllers\ProductosController.cs" />
     <Compile Include="Controllers\PreciosMediosController.cs" />
     <Compile Include="Controllers\ProveedoresController.cs" />
@@ -1249,6 +1250,10 @@
     <Compile Include="Infraestructure\Contabilidad\FicheroTarjetasRepetido.cs" />
     <Compile Include="Infraestructure\Contabilidad\GestorContabilidad.cs" />
     <Compile Include="Infraestructure\Contabilidad\ReglaCobroClienteAnulado.cs" />
+    <Compile Include="Infraestructure\Contabilidad\Diario\DiarioContableModels.cs" />
+    <Compile Include="Infraestructure\Contabilidad\Diario\PermisoDiarioContable.cs" />
+    <Compile Include="Infraestructure\Contabilidad\Diario\ReglasDiarioContable.cs" />
+    <Compile Include="Infraestructure\Contabilidad\Diario\ServicioDiarioContable.cs" />
     <Compile Include="Infraestructure\Contabilidad\GestorCuaderno43.cs" />
     <Compile Include="Infraestructure\Contabilidad\IContabilidadService.cs" />
     <Compile Include="Infraestructure\Contabilidad\EmbargoNominaPendiente.cs" />
