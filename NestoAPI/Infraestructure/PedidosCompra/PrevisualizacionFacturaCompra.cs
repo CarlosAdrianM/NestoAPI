@@ -91,6 +91,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public List<AvisoFacturaCompraDTO> Avisos { get; set; } = new List<AvisoFacturaCompraDTO>();
         /// <summary>La primera fecha de compras permitida, si la de la factura está cerrada.</summary>
         public DateTime? FechaPropuesta { get; set; }
+        /// <summary>NestoAPI#939: el pago por banco o la liquidación previstos (null si no se piden).</summary>
+        public PagoFacturaCompraDTO Pago { get; set; }
         /// <summary>Sin avisos que bloqueen.</summary>
         public bool PuedeContabilizarse { get; set; }
     }

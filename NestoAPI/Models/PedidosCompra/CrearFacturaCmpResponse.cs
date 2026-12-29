@@ -16,5 +16,7 @@
         public bool Ensayo { get; set; }
         /// <summary>NestoAPI#930/#929: solo en el ensayo, cómo quedaría la factura (líneas, IVA por tipo, total, vencimientos, asiento y avisos).</summary>
         public NestoAPI.Infraestructure.PedidosCompra.PrevisualizacionFacturaCompraDTO Previsualizacion { get; set; }
+        /// <summary>NestoAPI#939: lo pagado por banco o liquidado (null si no se pidió; en el ensayo, en <c>Previsualizacion.Pago</c>).</summary>
+        public NestoAPI.Infraestructure.PedidosCompra.PagoFacturaCompraDTO Pago { get; set; }
     }
 }

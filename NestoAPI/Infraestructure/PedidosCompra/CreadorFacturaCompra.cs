@@ -1,7 +1,9 @@
+using NestoAPI.Infraestructure.Exceptions;
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosCompra;
 using System;
 using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 
 namespace NestoAPI.Infraestructure.PedidosCompra
@@ -43,6 +45,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             this.comprobadorFechas = comprobadorFechas;
         }
 
+        /// <summary>El contexto de cada intento (sustituible en los tests).</summary>
+        internal Func<NVEntities> CrearContexto { get; set; } = () => new NVEntities();
+
         /// <summary>
         /// NestoAPI#929: la factura de un pedido de compra que YA tiene albarán, dentro de la transacción de quien llama
         /// (ServicioFacturaPedidoCompra, con su «todo o nada»): prdCrearFacturaCmp por el mismo camino que <see cref="CrearUnaVez"/>. Lanza si el
@@ -64,7 +69,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         /// </summary>
         public async Task<CrearFacturaCmpResponse> Ensayar(CrearFacturaCmpRequest request, FechasFacturaCompra fechas)
         {
-            using (var db = new NVEntities())
+            OpcionesPagoFacturaCompra pago = OpcionesPagoFacturaCompra.De(request);
+            using (var db = CrearContexto())
             {
                 PedidoCompraDTO pedido = request.Pedido ?? new PedidoCompraDTO();
                 CrearFacturaCmpResponse existente = await servicio.BuscarFacturaExistente(pedido.Proveedor, pedido.FacturaProveedor, db).ConfigureAwait(false);
@@ -78,6 +84,11 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                 entrada.ComprobacionFecha = comprobacion;
                 PrevisualizacionFacturaCompraDTO previsualizacion = await PrevisualizadorFacturaCompra
                     .Previsualizar(lector, entrada, pedido.CodigoIvaProveedor).ConfigureAwait(false);
+                if (pago != null)
+                {
+                    await new ServicioPagoFacturaCompra(new RepositorioPagoFacturaCompraSql(db))
+                        .Prever(Constantes.Empresas.EMPRESA_POR_DEFECTO, pago, previsualizacion).ConfigureAwait(false);
+                }
                 return new CrearFacturaCmpResponse
                 {
                     Ensayo = true,
@@ -144,7 +155,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public async Task<CrearFacturaCmpResponse> CrearUnaVez(CrearFacturaCmpRequest request, FechasFacturaCompra fechas,
             Func<NVEntities, Task> alEmpezar = null, Func<NVEntities, CabPedidoCmp, CrearFacturaCmpResponse, Task> antesDeConfirmar = null)
         {
-            using (var db = new NVEntities())
+            // NestoAPI#939: null = no se pide pago ni liquidación y todo va como siempre
+            OpcionesPagoFacturaCompra pago = OpcionesPagoFacturaCompra.De(request);
+            using (var db = CrearContexto())
             {
                 // NestoAPI#384: guarda de idempotencia — si la factura del proveedor ya está
                 // contabilizada (el reintento del usuario tras un error a mitad de lote), se
@@ -154,6 +167,13 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                     request.Pedido?.Proveedor, request.Pedido?.FacturaProveedor, db);
                 if (existente != null)
                 {
+                    if (pago != null)
+                    {
+                        // Devolverla con Exito = true haría creer que se ha pagado
+                        throw new NestoBusinessException($"La factura {request.Pedido?.FacturaProveedor?.Trim()} ya está registrada (factura {existente.Factura}): " +
+                            "no se ha contabilizado ningún pago ni se ha liquidado nada. Compruebe en el extracto del proveedor si ya está pagada.",
+                            new ErrorContext { ErrorCode = ReglaPrevisualizacionFacturaCompra.FACTURA_YA_REGISTRADA }) { StatusCode = HttpStatusCode.Conflict };
+                    }
                     return existente;
                 }
 
@@ -169,6 +189,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                         throw new FechaCompraNoPermitidaException(fechas.FechaFactura, comprobacion.FechaPropuesta.Value);
                     }
                     fechas.AplicarAlPedido(request.Pedido);
+                }
+
+                ServicioPagoFacturaCompra servicioPago = pago == null ? null : new ServicioPagoFacturaCompra(new RepositorioPagoFacturaCompraSql(db));
+                if (pago != null)
+                {
+                    await servicioPago.ComprobarAntes(Constantes.Empresas.EMPRESA_POR_DEFECTO, request.Pedido?.Proveedor, pago).ConfigureAwait(false);
                 }
 
                 using (var transaction = db.Database.BeginTransaction())
@@ -190,6 +216,14 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                             {
                                 respuesta.Exito = true;
                             };
+                        }
+
+                        if (respuesta.Exito && pago != null)
+                        {
+                            // En la misma transacción: si falla el pago o la liquidación, lanza y tampoco quedan el pedido, el albarán ni la factura
+                            respuesta.Pago = await servicioPago.Aplicar(Constantes.Empresas.EMPRESA_POR_DEFECTO, request.Pedido.Proveedor, respuesta, pago,
+                                request.Pedido.Usuario).ConfigureAwait(false);
+                            respuesta.AsientoPago = respuesta.Pago.AsientoPago ?? 0;
                         }
 
                         if (respuesta.Exito && antesDeConfirmar != null)
@@ -217,6 +251,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                     }
                     catch (FacturaCompraRechazadaException)
                     {
+                        transaction.RollbackSeguro();
+                        throw;
+                    }
+                    catch (NestoBusinessException) when (pago != null)
+                    {
+                        // NestoAPI#939: el 409 del pago (movimiento que ya no vale…) viaja tal cual
                         transaction.RollbackSeguro();
                         throw;
                     }

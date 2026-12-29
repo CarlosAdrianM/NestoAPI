@@ -226,6 +226,8 @@ namespace NestoAPI.Models
         public static class DiariosContables
         {
             public const string COMISIONES_BANCO = "_ComisBanc";
+            /// <summary>El de los pagos a proveedor del cuadre de banco de Nesto y de NestoAPI#939 (ReglaApuntePagoProveedor).</summary>
+            public const string CONCILIACION_BANCO = "_ConcBanco";
         }
 
         public static class DiariosProducto

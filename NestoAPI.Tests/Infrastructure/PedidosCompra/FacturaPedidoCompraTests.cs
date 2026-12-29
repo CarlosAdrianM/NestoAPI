@@ -66,6 +66,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             public List<Action> TrasConfirmar = new List<Action>();
 
             public ILectorDatosFacturaCompra Lector { get; } = new Lector();
+            public IRepositorioPagoFacturaCompra Pago { get; set; }
+            public string UsuarioContable(string usuario) => usuario;
 
             public Task<CabeceraPedidoCompraFactura> LeerPedido(string empresa, int pedido) => Task.FromResult(pedido == PEDIDO ? Cabecera : null);
 

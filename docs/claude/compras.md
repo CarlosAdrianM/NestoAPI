@@ -1136,3 +1136,38 @@ solo cambiara un comentario, dejaba las líneas sin albarán en ALG/VAR, sin dep
   vacía sí lo quita. Así un cliente que no los conoce (Nesto 1.10.86) deja de borrarlos en cuanto se publica la API.
 - Daño real: sin demostrar. No hay rastro del valor anterior; en las líneas modificadas desde el 18/12 no se ve ninguna claramente vaciada.
 - Tests: `GuardarPedidoCompraTests` (`Regresion_ImputacionQueNoViene_NoSeBorraAlGuardar`, `ImputacionQueVieneVacia_SiSeQuita_YLaQueVieneSeGuarda`).
+
+## Factura de proveedor pagada por banco o liquidada con un pago ya contabilizado (NestoAPI#939, 29/12/26)
+
+Al crear la factura se puede dejar además **pagada por banco** o **liquidada** con un movimiento que ya está en el extracto del proveedor, en el
+mismo paso, todo o nada y con ensayo. Campos opcionales; sin ellos todo va igual que antes.
+
+- **Dónde**: `POST api/PedidosCompra/CrearAlbaranYFactura` (`CreadorFacturaCompra`) y `POST api/PedidosCompra/{empresa}/{pedido}/Factura`
+  (`ServicioFacturaPedidoCompra`). En las facturas de Meta NO se exponen: quedan pendientes a propósito y las paga el cuadre de banco.
+- **Petición**: `Banco` (Bancos.Número) + `FechaApunte`, o `LiquidarConOrden` (nº de orden de ExtractoProveedor). Las dos a la vez, una a medias
+  o junto con `CrearPago` = 400 `PAGO_FACTURA_COMPRA_INVALIDO`.
+- **Ensayo**: `Previsualizacion.Pago` (`PagoFacturaCompraDTO`: asiento del pago, o lo que se liquida y lo que queda pendiente en cada lado) y sus
+  avisos. De verdad: `Pago` en la respuesta, con `AsientoPago` si es por banco.
+- **Bloquea** (en el ensayo, aviso con `Bloquea`; de verdad, 409 `PAGO_FACTURA_COMPRA_NO_POSIBLE`, o `FACTURA_COMPRA_NO_CONTABILIZABLE` si se ve
+  antes de facturar por `…/Factura`): banco que no existe, sin cuenta contable o con la cuenta anulada o fuera del plan; movimiento que no existe
+  en la empresa de la factura, de otro proveedor, sin pendiente, del mismo signo, con un estado que bloquea la liquidación o de tipo distinto de
+  2 y 3; factura sin importe.
+- **Pago que no coincide** (decidido aquí): se liquida hasta donde llegue y se dice, sin bloquear. Menor (`PAGO_MENOR_QUE_FACTURA`): la factura
+  conserva la diferencia; mayor (`PAGO_MAYOR_QUE_FACTURA`): la conserva el movimiento. Con varios vencimientos, por fecha.
+- **Por banco con varios vencimientos**: un solo apunte por el total (así cuadra con el del banco), que liquida el primero con `Liquidado`; lo
+  demás, con `prdLiquidarProv`.
+- **Ya registrada**: si se pide pago y la factura ya existe, 409 `FACTURA_YA_REGISTRADA` en vez de `YaExistia`: devolver éxito haría creer que se
+  ha pagado.
+- **Todo o nada**: pedido, albarán, factura, pago y liquidación van en la misma transacción. `ServicioPagoFacturaCompra.Aplicar` vuelve a leer el
+  movimiento con UPDLOCK y comprueba dentro que los pendientes han quedado como se esperaba; si no, lanza y no queda nada.
+- **`prdLiquidarProv`**: único sitio, `ProcedimientoLiquidarProveedor`. Devuelve 0 si va bien y −1 si no, y varios rechazos (mismo signo, estado
+  bloqueado) van con severidad 1 y no llegan como excepción: se comprueban antes, se mira el valor devuelto y se comprueba el pendiente después.
+  Con tipos 0 y 1 contabiliza un asiento `_LIQ` sin usuario: por eso no se admiten.
+- **`ReglaApuntePagoProveedor`** (Infraestructure/Contabilidad, pura): EL apunte de un pago a proveedor, igual campo a campo que
+  `ReglaPagoProveedor.CrearLineaPago` de Nesto (diario `_ConcBanco`, transferencia, «N/Pago S/Fra.…»), con test de paridad contra una
+  transcripción. El cuadre de banco pasará a usarla en otra issue. `PedidosCompraService.CrearPagoFactura` (`CrearPago`) sigue aparte.
+- **No se sabe en el ensayo** si la fecha del apunte está abierta para `prdContabilizar`; si no lo está, no se crea nada. `prdContabilizar`
+  contabiliza todo lo que haya en `_ConcBanco`, igual que en el cuadre.
+- **SIN MEDIR**: `RepositorioPagoFacturaCompraSql.SQL_BANCO`, `SQL_MOVIMIENTO` y `SQL_DE_LA_FACTURA`.
+- **Tests**: `PagoFacturaCompraTests` y `PagoFacturaCompraLocalDbTests` (LocalDB con el `prdLiquidarProv` de producción; crear albarán, crear
+  factura y contabilizar son dobles, así que lo que hagan los de verdad por dentro no está probado).

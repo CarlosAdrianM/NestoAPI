@@ -84,7 +84,8 @@ namespace NestoAPI.Controllers
         /// Factura de las líneas con albarán del pedido. Con <c>Ensayo</c> (por defecto) devuelve la previsión (líneas con su cuenta, IVA por tipo,
         /// total, vencimientos, asiento y avisos) sin escribir nada. 400 sin número de factura; 404 si el pedido no existe; 409
         /// PEDIDO_SIN_LINEAS_ALBARANADAS, FACTURA_YA_REGISTRADA, FECHA_COMPRAS_CERRADA (con details.fechaPropuesta), TOTAL_NO_COINCIDE o
-        /// FACTURA_COMPRA_NO_CONTABILIZABLE (cuentas). Todo o nada.
+        /// FACTURA_COMPRA_NO_CONTABILIZABLE (cuentas). Todo o nada. NestoAPI#939: con <c>Banco</c> y <c>FechaApunte</c>, además pagada por ese banco;
+        /// con <c>LiquidarConOrden</c>, liquidada con ese movimiento del extracto del proveedor (excluyentes: 400).
         /// </summary>
         [HttpPost]
         [Route("api/PedidosCompra/{empresa}/{pedido:int}/Factura")]

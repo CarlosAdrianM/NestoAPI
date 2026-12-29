@@ -1247,6 +1247,8 @@
     <Compile Include="Infrastructure\PedidosCompra\AlbaranPedidoCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\PrevisualizacionFacturaCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturaPedidoCompraTests.cs" />
+    <Compile Include="Infrastructure\PedidosCompra\PagoFacturaCompraTests.cs" />
+    <Compile Include="Infrastructure\PedidosCompra\PagoFacturaCompraLocalDbTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\GuardarPedidoCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturasAnterioresProveedorTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\PlazoPagoProveedoresTests.cs" />

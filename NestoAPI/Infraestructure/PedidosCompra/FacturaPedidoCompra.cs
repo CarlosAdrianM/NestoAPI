@@ -27,6 +27,18 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public DateTime? Fecha { get; set; }
         /// <summary>Opcional: el total que espera quien llama (el del PDF). En el ensayo avisa; en la real, 409 TOTAL_NO_COINCIDE si no coincide.</summary>
         public decimal? TotalEsperado { get; set; }
+        /// <summary>
+        /// NestoAPI#939, opcional: el banco (Bancos.Número) por el que se paga la factura en este mismo paso, con <see cref="FechaApunte"/>. Sin él
+        /// ni <see cref="LiquidarConOrden"/>, la factura queda como siempre. Excluyente con <see cref="LiquidarConOrden"/>.
+        /// </summary>
+        public string Banco { get; set; }
+        /// <summary>NestoAPI#939: la fecha del apunte del banco (obligatoria con <see cref="Banco"/>); puede no ser la de la factura.</summary>
+        public DateTime? FechaApunte { get; set; }
+        /// <summary>
+        /// NestoAPI#939, opcional: nº de orden de un movimiento del extracto del proveedor con importe pendiente. No se contabiliza otro pago: se
+        /// liquida la factura con él, hasta donde llegue.
+        /// </summary>
+        public int? LiquidarConOrden { get; set; }
     }
 
     public class ResultadoFacturaCompraDTO
@@ -42,6 +54,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         public int? Asiento { get; set; }
         public decimal ImporteFactura { get; set; }
         public PrevisualizacionFacturaCompraDTO Previsualizacion { get; set; }
+        /// <summary>NestoAPI#939: lo pagado por banco o liquidado de verdad (null si no se pidió; en el ensayo, en <c>Previsualizacion.Pago</c>).</summary>
+        public PagoFacturaCompraDTO Pago { get; set; }
         /// <summary>Líneas del pedido que aún no tienen albarán: no entran en la factura (informativo).</summary>
         public int LineasSinAlbaran { get; set; }
         public bool PuedeCrearse { get; set; }
@@ -169,11 +183,15 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         Task<CrearFacturaCmpResponse> BuscarFacturaExistente(string empresa, string proveedor, string numero);
         Task<ComprobacionFechaCompra> ComprobarFecha(string empresa, DateTime fecha, string usuario);
         ILectorDatosFacturaCompra Lector { get; }
+        /// <summary>NestoAPI#939: el pago por banco o la liquidación, en el mismo contexto (y transacción) que la factura.</summary>
+        IRepositorioPagoFacturaCompra Pago { get; }
         /// <summary>«Todo o nada» (UnidadDeTrabajo.TodoONadaAsync) con su postcondición y lo que se hace solo tras confirmar.</summary>
         Task<T> TodoONada<T>(string operacion, Func<Action<Action>, Task<T>> cuerpo, Func<Task<string>> postcondicion);
         Task FijarNumeroDocumentoProv(string empresa, int pedido, string numero);
         /// <summary>prdCrearFacturaCmp por su único camino (CreadorFacturaCompra.FacturarPedidoExistente).</summary>
         Task<CrearFacturaCmpResponse> CrearFactura(string empresa, int pedido, DateTime fecha, string usuario);
+        /// <summary>El usuario como lo reciben los procedimientos de contabilizar.</summary>
+        string UsuarioContable(string usuario);
         /// <summary>El motivo si las líneas que entraban no han quedado en esa factura (null si bien).</summary>
         Task<string> Comprobar(string empresa, int pedido, int factura, IReadOnlyCollection<int> entran);
         /// <summary>Tras confirmar: el recálculo del precio medio (NestoAPI#547). Nunca lanza.</summary>
@@ -200,6 +218,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             {
                 throw ReglaFacturaPedidoCompra.Error(HttpStatusCode.BadRequest, ReglaFacturaPedidoCompra.CODIGO_PETICION, error, empresa, pedido);
             }
+            OpcionesPagoFacturaCompra pago = OpcionesPagoFacturaCompra.De(peticion.Banco, peticion.FechaApunte, peticion.LiquidarConOrden);
             CabeceraPedidoCompraFactura cabecera = await repositorio.LeerPedido(empresa, pedido).ConfigureAwait(false);
             if (cabecera == null)
             {
@@ -210,12 +229,13 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             DateTime fecha = (peticion.Fecha ?? hoy()).Date;
 
             // Primero sin bloquear: el ensayo es esto y la real no abre transacción para un rechazo que ya se ve
-            ResultadoFacturaCompraDTO resultado = await Calcular(empresa, cabecera, numero, fecha, peticion.TotalEsperado, usuario, bloqueando: false).ConfigureAwait(false);
+            ResultadoFacturaCompraDTO resultado = await Calcular(empresa, cabecera, numero, fecha, peticion.TotalEsperado, usuario, pago, bloqueando: false).ConfigureAwait(false);
             resultado.Ensayo = peticion.Ensayo;
             if (peticion.Ensayo)
             {
                 resultado.Mensaje = resultado.PuedeCrearse
                     ? $"Se crearía la factura {numero} del pedido de compra {pedido} por {ReglaPrevisualizacionFacturaCompra.Euros(resultado.ImporteFactura)}."
+                        + (pago == null ? string.Empty : " " + resultado.Previsualizacion.Pago.Mensaje)
                     : "No se podría crear la factura: " + string.Join(" ", resultado.Previsualizacion.Avisos.Where(a => a.Bloquea).Select(a => a.Mensaje));
                 return resultado;
             }
@@ -225,7 +245,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             int facturaCreada = 0;
             return await repositorio.TodoONada($"Factura del pedido de compra {pedido}", async alConfirmar =>
             {
-                ResultadoFacturaCompraDTO dentro = await Calcular(empresa, cabecera, numero, fecha, peticion.TotalEsperado, usuario, bloqueando: true).ConfigureAwait(false);
+                ResultadoFacturaCompraDTO dentro = await Calcular(empresa, cabecera, numero, fecha, peticion.TotalEsperado, usuario, pago, bloqueando: true).ConfigureAwait(false);
                 LanzarSiNoPuede(empresa, pedido, dentro, peticion.TotalEsperado);
                 entran = dentro.Previsualizacion.Lineas.Select(l => l.Id).ToList();
                 if (!string.Equals(ReglaPrevisualizacionFacturaCompra.Limpia(cabecera.NumeroDocumentoProv), numero, StringComparison.Ordinal))
@@ -238,19 +258,26 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                     throw new InvalidOperationException($"El procedimiento no ha creado la factura del pedido de compra {pedido} (resultado {factura?.Factura}).");
                 }
                 facturaCreada = factura.Factura;
+                if (pago != null)
+                {
+                    // En la misma transacción: si falla, tampoco queda la factura
+                    dentro.Pago = await new ServicioPagoFacturaCompra(repositorio.Pago)
+                        .Aplicar(empresa, cabecera.Proveedor, factura, pago, repositorio.UsuarioContable(usuario)).ConfigureAwait(false);
+                }
                 alConfirmar(() => repositorio.TrasFacturar(empresa, pedido));
                 dentro.Ensayo = false;
                 dentro.Factura = factura.Factura;
                 dentro.Asiento = factura.AsientoFactura;
                 dentro.ImporteFactura = factura.ImporteFactura;
                 dentro.Mensaje = $"Creada la factura {factura.Factura} (asiento {factura.AsientoFactura}) del pedido de compra {pedido}, " +
-                    $"factura del proveedor {numero}, por {ReglaPrevisualizacionFacturaCompra.Euros(factura.ImporteFactura)}.";
+                    $"factura del proveedor {numero}, por {ReglaPrevisualizacionFacturaCompra.Euros(factura.ImporteFactura)}."
+                    + (dentro.Pago == null ? string.Empty : $" {dentro.Pago.Mensaje}" + (dentro.Pago.AsientoPago.HasValue ? $" Asiento {dentro.Pago.AsientoPago}." : string.Empty));
                 return dentro;
             }, () => repositorio.Comprobar(empresa, pedido, facturaCreada, entran)).ConfigureAwait(false);
         }
 
         private async Task<ResultadoFacturaCompraDTO> Calcular(string empresa, CabeceraPedidoCompraFactura cabecera, string numero, DateTime fecha,
-            decimal? totalEsperado, string usuario, bool bloqueando)
+            decimal? totalEsperado, string usuario, OpcionesPagoFacturaCompra pago, bool bloqueando)
         {
             int pedido = cabecera.Pedido;
             List<LineaPedidoCompraFactura> lineas = await repositorio.LeerLineas(empresa, pedido, bloqueando).ConfigureAwait(false);
@@ -264,6 +291,10 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             entrada.YaRegistrada = await repositorio.BuscarFacturaExistente(empresa, cabecera.Proveedor, numero).ConfigureAwait(false);
             entrada.ComprobacionFecha = await repositorio.ComprobarFecha(empresa, fecha, usuario).ConfigureAwait(false);
             PrevisualizacionFacturaCompraDTO previsualizacion = await PrevisualizadorFacturaCompra.Previsualizar(repositorio.Lector, entrada, cabecera.Iva).ConfigureAwait(false);
+            if (pago != null)
+            {
+                await new ServicioPagoFacturaCompra(repositorio.Pago).Prever(empresa, pago, previsualizacion).ConfigureAwait(false);
+            }
             return new ResultadoFacturaCompraDTO
             {
                 Empresa = empresa,
@@ -325,9 +356,14 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             this.pedidosCompra = pedidosCompra ?? throw new ArgumentNullException(nameof(pedidosCompra));
             this.comprobadorFechas = comprobadorFechas ?? throw new ArgumentNullException(nameof(comprobadorFechas));
             Lector = new LectorDatosFacturaCompraSql(db);
+            Pago = new RepositorioPagoFacturaCompraSql(db);
         }
 
         public ILectorDatosFacturaCompra Lector { get; }
+
+        public IRepositorioPagoFacturaCompra Pago { get; }
+
+        public string UsuarioContable(string usuario) => UsuarioAuditoriaHelper.ParaAuditoria(usuario);
 
         internal const string SQL_PEDIDO = @"
 SELECT c.[Número] AS Pedido, RTRIM(c.[NºProveedor]) AS Proveedor, RTRIM(c.IVA) AS Iva, RTRIM(c.FormaPago) AS FormaPago, RTRIM(c.PlazosPago) AS PlazosPago,

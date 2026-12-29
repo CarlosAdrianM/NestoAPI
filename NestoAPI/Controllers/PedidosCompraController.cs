@@ -671,6 +671,13 @@ namespace NestoAPI.Controllers
                 return null;
             }
 
+            // NestoAPI#939: 400 de usted si se piden a la vez pago por banco y liquidación. prdContabilizar necesita el usuario: si el pedido
+            // no lo trae, el del token (solo cuando se pide pago; sin él, todo como siempre).
+            if (OpcionesPagoFacturaCompra.De(request) != null && request.Pedido != null && string.IsNullOrWhiteSpace(request.Pedido.Usuario))
+            {
+                request.Pedido.Usuario = UsuarioAuditoriaHelper.Resolver(User, UsuarioAuditoriaHelper.DESCONOCIDO);
+            }
+
             // NestoAPI#668: las fechas se fijan UNA vez, antes de los reintentos (AplicarAlPedido cambia
             // la fecha del pedido y el pago tiene que seguir con la del movimiento).
             FechasFacturaCompra fechas = FechasFacturaCompra.Calcular(request.Pedido?.Fecha ?? DateTime.Today, request.FechaFactura);
