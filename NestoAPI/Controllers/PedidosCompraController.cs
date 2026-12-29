@@ -127,6 +127,11 @@ namespace NestoAPI.Controllers
                     DescuentoProveedor = l.DescuentoProveedor,
                     DescuentoPP = l.DescuentoPP, // NestoAPI#510
                     PorcentajeIrpf = l.C__IRPF, // NestoAPI#933
+                    // 29/12/26: sin estos cuatro, quien guardaba con lo que le dio este GET los borraba (PUT …/Cambios los compara y los escribe)
+                    Delegacion = l.Delegación != null ? l.Delegación.Trim() : null,
+                    FormaVenta = l.FormaVenta != null ? l.FormaVenta.Trim() : null,
+                    Departamento = l.Departamento != null ? l.Departamento.Trim() : null,
+                    CentroCoste = l.CentroCoste != null ? l.CentroCoste.Trim() : null,
                     CodigoIvaProducto = l.IVA,
                     PorcentajeIva = parametros.Where(p => p.CodigoIvaProducto == l.IVA).FirstOrDefault() != null ? parametros.Where(p => p.CodigoIvaProducto == l.IVA).FirstOrDefault().PorcentajeIvaProducto : 0,
                     PrecioTarifa = (decimal)(l.PrecioTarifa == null ? 0 : l.PrecioTarifa),

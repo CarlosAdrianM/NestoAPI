@@ -60,6 +60,48 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         }
 
         // NestoAPI#933: el [% IRPF] de una línea guardada no se pierde aunque el DTO no lo traiga (Nesto anterior), y el total lo resta
+        // 29/12/26: el GET no daba delegación, forma de venta, departamento ni centro de coste, y guardar con lo que daba los borraba
+        [TestMethod]
+        public void Regresion_ImputacionQueNoViene_NoSeBorraAlGuardar()
+        {
+            LinPedidoCmp guardada = Guardada(1, "62900000", 100M);
+            guardada.Delegación = "REI";
+            guardada.FormaVenta = "DIR";
+            CabPedidoCmp c = Cabecera(guardada);
+            LineaPedidoCompraDTO sinImputacion = Dto(1, "62900000", 100M);
+            sinImputacion.Delegacion = null;
+            sinImputacion.FormaVenta = null;
+            sinImputacion.Departamento = null;
+            sinImputacion.CentroCoste = null;
+
+            PlanGuardarPedidoCompra plan = ReglaGuardarPedidoCompra.Aplicar(c, Pedido(sinImputacion), "Carlos", AHORA);
+            Assert.AreEqual(0, plan.Cambiadas.Count, "solo con lo que no viene, la línea no cambia");
+
+            sinImputacion.Texto = "Otro texto";
+            plan = ReglaGuardarPedidoCompra.Aplicar(c, Pedido(sinImputacion), "Carlos", AHORA);
+            Assert.AreEqual(1, plan.Cambiadas.Count);
+            Assert.AreEqual("REI", guardada.Delegación);
+            Assert.AreEqual("DIR", guardada.FormaVenta);
+            Assert.AreEqual("ADM", guardada.Departamento);
+            Assert.AreEqual("CA", guardada.CentroCoste);
+        }
+
+        [TestMethod]
+        public void ImputacionQueVieneVacia_SiSeQuita_YLaQueVieneSeGuarda()
+        {
+            LinPedidoCmp guardada = Guardada(1, "62900000", 100M);
+            CabPedidoCmp c = Cabecera(guardada);
+            LineaPedidoCompraDTO dto = Dto(1, "62900000", 100M);
+            dto.Departamento = "ALM";
+            dto.CentroCoste = "";
+
+            PlanGuardarPedidoCompra plan = ReglaGuardarPedidoCompra.Aplicar(c, Pedido(dto), "Carlos", AHORA);
+
+            Assert.AreEqual(1, plan.Cambiadas.Count);
+            Assert.AreEqual("ALM", guardada.Departamento?.Trim());
+            Assert.IsTrue(string.IsNullOrWhiteSpace(guardada.CentroCoste));
+        }
+
         [TestMethod]
         public void Aplicar_LineaConIrpfQueCambia_ConservaElIrpfYElTotalLoResta()
         {

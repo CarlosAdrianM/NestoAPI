@@ -168,6 +168,7 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                     continue;
                 }
                 LinPedidoCmp deseada = convertidas.FirstOrDefault();
+                ConservarImputacionQueNoViene(l, deseada, actual);
                 bool borrar = deseada == null; // producto a 0 unidades
                 bool cambia = borrar || Cambia(actual, deseada);
                 if (!cambia)
@@ -248,6 +249,23 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         }
 
         /// <summary>¿Cambia algo de lo que se edita? (no se comparan los importes: los recalcula la BD)</summary>
+        /// <summary>
+        /// 29/12/26 (encontrado con Nesto#663): delegación, forma de venta, departamento y centro de coste que NO vienen (null) no se tocan: se
+        /// quedan los guardados. Un cliente que no los conoce (el GET no los daba, y Nesto 1.10.86 no los manda) guardaba un comentario y dejaba
+        /// la línea en ALG/VAR, sin departamento ni centro de coste. Cadena vacía sí es «quitarlo».
+        /// </summary>
+        internal static void ConservarImputacionQueNoViene(LineaPedidoCompraDTO dto, LinPedidoCmp deseada, LinPedidoCmp actual)
+        {
+            if (dto == null || deseada == null || actual == null)
+            {
+                return;
+            }
+            if (dto.Delegacion == null) { deseada.Delegación = actual.Delegación; }
+            if (dto.FormaVenta == null) { deseada.FormaVenta = actual.FormaVenta; }
+            if (dto.Departamento == null) { deseada.Departamento = actual.Departamento; }
+            if (dto.CentroCoste == null) { deseada.CentroCoste = actual.CentroCoste; }
+        }
+
         public static bool Cambia(LinPedidoCmp actual, LinPedidoCmp deseada)
             => Vacio(actual.TipoLínea) != Vacio(deseada.TipoLínea)
             || Vacio(actual.Producto) != Vacio(deseada.Producto)

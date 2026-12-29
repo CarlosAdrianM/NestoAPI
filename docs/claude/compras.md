@@ -1124,3 +1124,15 @@ público: ni cifras reales ni nombres de proveedores en código, tests ni docume
 - **SIN MEDIR** contra la base real, y sin añadir aún al catálogo de la medición nocturna.
 - **Abierto**: si con confirming cuenta el día en que se contabiliza la remesa o el del cobro del proveedor, y si se pueden excluir los
   extranjeros. Con varios albaranes cuenta el ÚLTIMO (decidido por Carlos el 28/12/26). Falta la simulación «si las de menos de X € fueran a 60 días» que pide la issue.
+
+## Guardar un pedido de compra ya no borra la imputación de las líneas (29/12/26)
+
+Encontrado al hacer Nesto#663. `GET api/PedidosCompra?empresa=&pedido=` no devolvía `Delegacion`, `FormaVenta`, `Departamento` ni `CentroCoste`
+de las líneas, y `PUT …/Cambios` (#932) sí los compara y los escribe: quien guardaba con lo que le dio el GET (Nesto desde el 18/12/26), aunque
+solo cambiara un comentario, dejaba las líneas sin albarán en ALG/VAR, sin departamento ni centro de coste.
+
+- El GET devuelve los cuatro (con Trim).
+- `ReglaGuardarPedidoCompra.ConservarImputacionQueNoViene`: en una línea que ya existe, el dato que NO viene (null) se queda como está; cadena
+  vacía sí lo quita. Así un cliente que no los conoce (Nesto 1.10.86) deja de borrarlos en cuanto se publica la API.
+- Daño real: sin demostrar. No hay rastro del valor anterior; en las líneas modificadas desde el 18/12 no se ve ninguna claramente vaciada.
+- Tests: `GuardarPedidoCompraTests` (`Regresion_ImputacionQueNoViene_NoSeBorraAlGuardar`, `ImputacionQueVieneVacia_SiSeQuita_YLaQueVieneSeGuarda`).
