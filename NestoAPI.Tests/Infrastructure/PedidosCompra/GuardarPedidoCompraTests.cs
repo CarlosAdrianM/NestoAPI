@@ -99,7 +99,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
 
             Assert.AreEqual(1, plan.Cambiadas.Count);
             Assert.AreEqual("ALM", guardada.Departamento?.Trim());
-            Assert.IsTrue(string.IsNullOrWhiteSpace(guardada.CentroCoste));
+            Assert.IsNull(guardada.CentroCoste, "A null, no a cadena vacía");
         }
 
         [TestMethod]

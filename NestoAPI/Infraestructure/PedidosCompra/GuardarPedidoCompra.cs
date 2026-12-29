@@ -252,7 +252,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         /// <summary>
         /// 29/12/26 (encontrado con Nesto#663): delegación, forma de venta, departamento y centro de coste que NO vienen (null) no se tocan: se
         /// quedan los guardados. Un cliente que no los conoce (el GET no los daba, y Nesto 1.10.86 no los manda) guardaba un comentario y dejaba
-        /// la línea en ALG/VAR, sin departamento ni centro de coste. Cadena vacía sí es «quitarlo».
+        /// la línea en ALG/VAR, sin departamento ni centro de coste. Cadena vacía sí es «quitarlo» en departamento y centro de coste (se guardan
+        /// a null, no a espacios); delegación y forma de venta no pueden ir vacías, así que también se conservan.
         /// </summary>
         internal static void ConservarImputacionQueNoViene(LineaPedidoCompraDTO dto, LinPedidoCmp deseada, LinPedidoCmp actual)
         {
@@ -260,10 +261,12 @@ namespace NestoAPI.Infraestructure.PedidosCompra
             {
                 return;
             }
-            if (dto.Delegacion == null) { deseada.Delegación = actual.Delegación; }
-            if (dto.FormaVenta == null) { deseada.FormaVenta = actual.FormaVenta; }
+            if (string.IsNullOrWhiteSpace(dto.Delegacion)) { deseada.Delegación = actual.Delegación; }
+            if (string.IsNullOrWhiteSpace(dto.FormaVenta)) { deseada.FormaVenta = actual.FormaVenta; }
             if (dto.Departamento == null) { deseada.Departamento = actual.Departamento; }
+            else if (string.IsNullOrWhiteSpace(dto.Departamento)) { deseada.Departamento = null; }
             if (dto.CentroCoste == null) { deseada.CentroCoste = actual.CentroCoste; }
+            else if (string.IsNullOrWhiteSpace(dto.CentroCoste)) { deseada.CentroCoste = null; }
         }
 
         public static bool Cambia(LinPedidoCmp actual, LinPedidoCmp deseada)

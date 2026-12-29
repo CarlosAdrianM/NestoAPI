@@ -1133,7 +1133,7 @@ solo cambiara un comentario, dejaba las líneas sin albarán en ALG/VAR, sin dep
 
 - El GET devuelve los cuatro (con Trim).
 - `ReglaGuardarPedidoCompra.ConservarImputacionQueNoViene`: en una línea que ya existe, el dato que NO viene (null) se queda como está; cadena
-  vacía sí lo quita. Así un cliente que no los conoce (Nesto 1.10.86) deja de borrarlos en cuanto se publica la API.
+  vacía quita el departamento o el centro de coste (se guardan a null); delegación y forma de venta vacías se conservan. Así un cliente que no los conoce (Nesto 1.10.86) deja de borrarlos en cuanto se publica la API.
 - Daño real: sin demostrar. No hay rastro del valor anterior; en las líneas modificadas desde el 18/12 no se ve ninguna claramente vaciada.
 - Tests: `GuardarPedidoCompraTests` (`Regresion_ImputacionQueNoViene_NoSeBorraAlGuardar`, `ImputacionQueVieneVacia_SiSeQuita_YLaQueVieneSeGuarda`).
 
