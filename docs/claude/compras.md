@@ -1222,3 +1222,8 @@ Hace falta `Scripts/DocumentosProveedor_Blob.sql` (sin él: 503 en los tres y na
 `GET api/FacturasProveedor/PuedeUsar` → bool: solo quien tenga su fila PROPIA de `Compras.UsarFacturaProveedor` = «1» (de momento, Carlos;
 `Scripts/Nesto660_FacturaProveedor_Permiso.sql`, sin lanzar). Mismo núcleo que el Diario: `Infraestructure/Seguridad/PermisoPorFilaPropia`. Solo decide
 quién VE la ventana: `CrearAlbaranYFactura`, `…/Nuevo`, `FacturasAnteriores`, `FacturasProveedor/Leer` y los documentos siguen con sus permisos.
+
+## Pedido en blanco con el vencimiento contado desde la fecha de la factura (Nesto#660, 29/12/26)
+
+`GET api/PedidosCompra/{empresa}/Nuevo?proveedor=&contacto=&fecha=2026-12-01`: `fecha` es opcional y aditiva. La ventana «Factura de proveedor»
+manda la de la factura: sin ella el primer vencimiento se cuenta desde hoy, y una factura de hace un mes vencería un mes tarde. Sin `fecha`, como siempre.

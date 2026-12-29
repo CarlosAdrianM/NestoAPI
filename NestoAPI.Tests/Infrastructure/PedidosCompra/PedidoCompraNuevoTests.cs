@@ -169,6 +169,21 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.AreEqual("30D", resultado.Content.PlazosPago);
         }
 
+        /// <summary>Nesto#660: el vencimiento de una factura se cuenta desde la fecha de la factura, no desde hoy.</summary>
+        [TestMethod]
+        public async Task GetNuevo_ConFecha_ElVencimientoSeCuentaDesdeElla_YSinElla_DesdeHoy()
+        {
+            var lector = new Lector();
+            var controller = new PedidosCompraNuevoController { CrearServicio = () => new ServicioPedidoCompraNuevo(lector), Hoy = () => HOY };
+
+            var conFecha = await controller.GetNuevo("1", "1252", null, new DateTime(2026, 11, 3, 10, 0, 0)) as OkNegotiatedContentResult<PedidoCompraDTO>;
+            _ = await controller.GetNuevo("1", "1252");
+
+            Assert.AreEqual(new DateTime(2026, 11, 3), conFecha.Content.Fecha);
+            CollectionAssert.Contains(lector.Llamadas, "vencimiento 03/11/26 30D");
+            CollectionAssert.Contains(lector.Llamadas, $"vencimiento {HOY:dd/MM/yy} 30D");
+        }
+
         [TestMethod]
         public void SqlCondiciones_FiltraPorEmpresaProveedorYContacto()
         {

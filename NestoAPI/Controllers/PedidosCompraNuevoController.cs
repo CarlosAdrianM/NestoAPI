@@ -29,21 +29,22 @@ namespace NestoAPI.Controllers
         /// El pedido en blanco (Id 0, sin líneas) del proveedor. <c>contacto</c> opcional: sin él, el principal. 400 sin proveedor; 404
         /// PROVEEDOR_NO_EXISTE; 409 PROVEEDOR_SIN_CONDICIONES_PAGO (no tiene fila en CondPagoProveedores con importe mínimo 0: no se inventan
         /// plazos) y PRIMER_VENCIMIENTO_NO_CALCULADO, por el filtro global { error: { code, message, details } }.
+        /// <c>fecha</c> opcional (Nesto#660): la de la factura del proveedor, para que el primer vencimiento se cuente desde ella; sin ella, hoy.
         /// </summary>
         [HttpGet]
         [Route("api/PedidosCompra/{empresa}/Nuevo")]
         [ResponseType(typeof(PedidoCompraDTO))]
-        public async Task<IHttpActionResult> GetNuevo(string empresa, string proveedor = null, string contacto = null)
+        public async Task<IHttpActionResult> GetNuevo(string empresa, string proveedor = null, string contacto = null, DateTime? fecha = null)
         {
-            DateTime fecha = (Hoy ?? (() => DateTime.Today))();
+            DateTime fechaPedido = fecha?.Date ?? (Hoy ?? (() => DateTime.Today))();
             if (CrearServicio != null)
             {
-                return Ok(await CrearServicio().Preparar(empresa, proveedor, contacto, fecha).ConfigureAwait(false));
+                return Ok(await CrearServicio().Preparar(empresa, proveedor, contacto, fechaPedido).ConfigureAwait(false));
             }
             using (var db = new NVEntities())
             {
                 var servicio = new ServicioPedidoCompraNuevo(new LectorPedidoCompraNuevoSql(db));
-                return Ok(await servicio.Preparar(empresa, proveedor, contacto, fecha).ConfigureAwait(false));
+                return Ok(await servicio.Preparar(empresa, proveedor, contacto, fechaPedido).ConfigureAwait(false));
             }
         }
     }
