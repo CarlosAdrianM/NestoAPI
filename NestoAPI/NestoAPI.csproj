@@ -600,6 +600,7 @@
     <Compile Include="Controllers\BaseApiController.cs" />
     <Compile Include="Controllers\BuscadorAsesorController.cs" />
     <Compile Include="Controllers\BuscadorAsesorController.Gestion.cs" />
+    <Compile Include="Controllers\BuscadorAsesorController.Dudas.cs" />
     <Compile Include="Controllers\BuscadorController.cs" />
     <Compile Include="Controllers\CabRemesasPagoController.cs" />
     <Compile Include="Controllers\ChequesRegaloController.cs" />
@@ -1202,6 +1203,9 @@
     <Compile Include="Infraestructure\Buscador\Asesor\RepositorioJuegoAsesorSql.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\ServicioJuegoAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\TarjetasAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\DudaTecnicaAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\RepositorioDudasAsesorSql.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\ServicioDudasAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\BuscadorJobsService.cs" />
     <Compile Include="Infraestructure\Buscador\RankingClientes.cs" />
     <Compile Include="Infraestructure\Buscador\BuscadorClientes.cs" />

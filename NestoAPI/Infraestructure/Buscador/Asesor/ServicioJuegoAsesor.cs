@@ -16,6 +16,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     public class ServicioJuegoAsesor
     {
         public const int TAMANO_PAGINA_MAXIMO = 100;
+        public const int MAXIMO_APUNTES = 50;
         public const string MENSAJE_PRODUCTOS_NO_VALIDOS = "Estas referencias no existen o están anuladas: {0}.";
 
         private readonly IRepositorioAsesor repositorio;
@@ -207,8 +208,26 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             DateTime hoy = ahora().Date;
             List<FilaPuntosUsuarioAsesor> filas = await juego.LeerPuntosUsuariosAsync(ReglaMarcadorAsesor.Lunes(hoy), hoy).ConfigureAwait(false);
             HashSet<string> fuera = ReglaMarcadorAsesor.InterpretarFuera(parametros?.FueraDelMarcador());
-            return ReglaMarcadorAsesor.Montar(filas, usuario, fuera, hoy);
+            MarcadorAsesorDTO m = ReglaMarcadorAsesor.Montar(filas, usuario, fuera, hoy);
+            m.Conceptos.AddRange(ReglaPuntosAsesor.ConceptosDudas(parametros?.Dudas(), usuario));
+            return m;
         }
+
+        /// <summary>
+        /// Los últimos apuntes de esa persona, del más reciente al más antiguo (29/12/26). El motivo solo sale en los de las dudas técnicas,
+        /// que se escriben para ella; el de los apuntes a mano es de Dirección.
+        /// </summary>
+        public async Task<List<ApuntePuntosAsesorDTO>> ApuntesAsync(string usuario) =>
+            (await juego.LeerApuntesAsync(ReglaPuntosAsesor.UsuarioLibro(usuario), MAXIMO_APUNTES).ConfigureAwait(false))
+                .OrderByDescending(a => a.Fecha)
+                .Select(a => new ApuntePuntosAsesorDTO
+                {
+                    Fecha = a.Fecha,
+                    Concepto = a.Concepto,
+                    Texto = ReglaPuntosAsesor.Texto(a.Concepto),
+                    Puntos = a.Puntos,
+                    Motivo = a.Concepto == ConceptosPuntosAsesor.DUDA || a.Concepto == ConceptosPuntosAsesor.DUDA_CORRECCION ? a.Motivo : null
+                }).ToList();
 
         public Task<List<CharlaResumenAsesorDTO>> CharlasAsync(string usuario, int pagina, int tamano) =>
             juego.LeerCharlasAsync(usuario, Math.Max(1, pagina), Math.Max(1, Math.Min(TAMANO_PAGINA_MAXIMO, tamano)));

@@ -349,3 +349,44 @@ las candidatas de la carta (`Faltan` con el recuento de SQL) sigue contando a to
 - La revisión es de la rutina de cada sesión (cuaderno `Documents\Buscador\AL_DIA.md`): criterios activos cuya referencia (todas, si son
   varias) es de un producto anulado → desactivarlos con el motivo «Producto anulado: {referencia}». Sin job.
 - Test: `GestionAsesorTests.ActivoCriterio_DeOtroOrigen_SeDesactivaPeroNoSeCorrige`.
+
+## Dudas técnicas para formadoras (29/12/26)
+
+Cuando dos criterios se contradicen (o no se sabe si uno vale), la supervisión crea una **duda** dirigida solo a las formadoras, y lo que
+contesten decide. Es una carta aparte de «Validar», distinta a propósito: su respuesta puede anular un criterio.
+
+- **Quién**: `Buscador.Asesor.Dudas.Formadoras` (usuarios sin dominio, con comas; vacía o sin fila = apagado para todos) y
+  `Buscador.Asesor.Dudas.Decide` (la decisión final). La directora técnica (`Buscador.Asesor.Juego.DirectoraTecnica`) también contesta y
+  también decide. Con `Buscador.Asesor` = «Usuarios», las formadoras tienen que estar además en `Buscador.Asesor.Usuarios`.
+- **Tablas**: `Scripts/BuscadorAsesorDudas.sql`, **sin lanzar** (`dbo.BuscadorAsesorDudas` y `dbo.BuscadorAsesorDudasRespuestas`; los
+  parámetros van comentados al final). Sin él, 503 `BUSCADOR_ASESOR_DUDAS_SIN_TABLAS` y lo demás igual.
+- **Respuestas**: `ValeA`, `ValeB`, `NingunaDeLasDos`, `NoEsContradiccion`. Las dos últimas exigen explicación (400). No hay «no lo sé»: en
+  Nesto, «Ahora no» la deja pendiente. Con un solo criterio, `ValeB` da 400 y Nesto rotula «Es correcta / No es correcta / Depende del caso».
+- **Quién decide** (`ReglaDudaTecnica`, pura): la primera que contesta decide y se aplica. Si es quien decide, es la definitiva (`EsFinal`).
+  Si no, la duda sigue saliéndoles a las demás: igual = solo se registra; distinta = `EnDesacuerdo`, no se cambia nada y campana a quien
+  decide (sin nadie en `Decide`, a la directora técnica; sin ella, a quien creó la duda). Lo que conteste quien decide manda y deshace lo
+  anterior si es otra cosa. Tras la definitiva, una respuesta distinta solo se registra y se le avisa a quien la dio. Contestar dos veces,
+  409 `DUDA_YA_CONTESTADA`, salvo quien decide con la duda en desacuerdo.
+- **Efecto**, todo en una transacción con bloqueo (`RepositorioDudasAsesorSql.ContestarAsync`, como `DecidirAsync`; no
+  `TodoONadaAsync`, que pide un `DbContext` y esto es ADO.NET): el que pierde se desactiva con el mismo rastro en `Modificaciones` que
+  `POST …/Criterios/{clave}/Activo` («Duda N: lo decide X»). Al deshacer solo se reactiva lo que desactivó ESA duda (`DesactivadoA/B`) y que
+  ninguna otra dé por malo.
+- **«No es una contradicción»** crea el criterio `D{duda}`, Origen «Persona», con la explicación **tal cual** en `que` (no se llama a ningún
+  modelo) y las dos versiones en `condiciones`. Lleva `origen_duda: true`, y por eso una importación no lo pisa ni lo desactiva.
+- **Puntos**, en el libro de siempre: `D{duda}|Duda` = +20 a quien decide (`…Dudas.PuntosResolver`) y `D{duda}|DudaCorreccion|{criterio}` =
+  −2 a cada autor del criterio que pierde (`…Dudas.PuntosCorreccion`), con un motivo que dice qué decía su criterio, qué ha contestado la
+  formadora y cuánto se resta. Solo criterios del juego, o de persona si `quien` es un usuario que ya está en el libro; nunca a la propia
+  formadora, a una cuenta de prueba, ni por un vídeo o un curso. Una decisión deshecha deja sus apuntes a 0. Si quien decide confirma lo
+  aplicado tras un desacuerdo, gana sus puntos y la primera conserva los suyos.
+- **Negativos**: el marcador quitaba los totales ≤ 0 (`ReglaMarcadorAsesor`); ahora solo los que son 0. `GET …/Puntos/Mios` da los últimos 50
+  apuntes, los negativos siempre, con el motivo solo en los de las dudas (el de un ajuste a mano es de Dirección).
+- **Avisos**: campana de Nesto por Hangfire (`DudasAsesorJobsService`), una por persona y después de confirmar; si falla, la respuesta vale.
+- **Endpoints** (`api/Buscador/Asesor/…`): `POST Dudas` {CriterioA, CriterioB?, Pregunta} y `GET Dudas?estado=` solo Dirección e Informática
+  (409 `DUDA_YA_EXISTE` si esa pareja tiene una sin decidir; 400 si un criterio ya está desactivado; 404 si no existe); `GET Dudas/Pendientes`
+  y `POST Dudas/{id}/Respuesta` {Respuesta, Explicacion} solo formadoras (403); `GET Dudas/SoyFormadora` a cualquiera que use el asesor.
+- **Nesto**: la carta sale antes que el reto y «Validar» en la pantalla principal y al pulsar «Validar»; los apuntes, en «Clasificación».
+
+**Sin construir**: detectar solas las contradicciones (las crea la supervisión, y de momento por la API: no hay pantalla para crearlas) y el
+encargo de corregir el dosier o el vídeo de donde salió el criterio equivocado, que se hará cuando haya algo que mandar y llevará Laura
+Villacieros. Ojo: si se vuelve a importar un fichero que trae un criterio desactivado, la importación lo reactiva (ya pasaba con los de
+productos anulados): hay que quitarlo también del fichero.

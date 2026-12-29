@@ -144,6 +144,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         string FueraDelMarcador();
         /// <summary>Juego: quién decide las propuestas de criterio y con cuántos votos se aceptan solas (18/12/26).</summary>
         ParametrosVotacionAsesor Votacion();
+        /// <summary>Dudas técnicas: las formadoras, quién decide y los puntos (29/12/26). Sin formadoras, apagado.</summary>
+        ParametrosDudasAsesor Dudas();
     }
 
     /// <summary>Se leen de ParametrosUsuario empresa 1, «(defecto)», y se recuerdan un minuto. Nunca lanza: si no se puede leer, lo de por defecto.</summary>
@@ -186,6 +188,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public string FueraDelMarcador() => Leer(ReglaMarcadorAsesor.CLAVE_FUERA_DEL_MARCADOR);
 
         public ParametrosVotacionAsesor Votacion() => ReglaParametrosVotacionAsesor.Interpretar(Leer);
+
+        public ParametrosDudasAsesor Dudas() => ParametrosDudasAsesor.Interpretar(Leer);
 
         /// <summary>Olvida lo recordado de esa clave (tras cambiarla desde la API, para que este servidor lo note al momento).</summary>
         internal static void Olvidar(string clave)

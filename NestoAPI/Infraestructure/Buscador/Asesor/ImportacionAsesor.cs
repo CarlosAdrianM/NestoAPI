@@ -247,6 +247,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             }
         }
 
+        private static bool NacidoEnLaApi(CriterioExistenteAsesor e) =>
+            string.Equals(e.Origen?.Trim(), ReglaCriterioJuego.ORIGEN, StringComparison.OrdinalIgnoreCase) || ReglaTextoCriterioDuda.NacidoDeUnaDuda(e.Datos);
+
         public static PlanImportacionAsesor Comparar(PeticionImportacionAsesor p, ExistentesImportacionAsesor existentes)
         {
             PlanImportacionAsesor plan = new PlanImportacionAsesor();
@@ -292,9 +295,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     {
                         plan.CriteriosNuevos.Add(c);
                     }
-                    else if (string.Equals(e.Origen?.Trim(), ReglaCriterioJuego.ORIGEN, StringComparison.OrdinalIgnoreCase))
+                    else if (NacidoEnLaApi(e))
                     {
-                        // Un criterio nacido del juego no lo pisa una importación (se corrige desde la supervisión)
+                        // Un criterio nacido del juego o de una duda técnica no lo pisa una importación
                         plan.Resultado.Criterios.Iguales++;
                     }
                     else if (e.Activo && e.Origen?.Trim() == c.Origen && JsonIgual(e.Datos, c.Datos))
@@ -308,9 +311,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 }
                 if (p.DesactivarLasQueNoVengan)
                 {
-                    // Los del juego no vienen en la importación (nacen de los votos): no se desactivan por no venir
+                    // Los del juego y los de las dudas técnicas no vienen en la importación (nacen aquí): no se desactivan por no venir
                     plan.CriteriosDesactivar = existentes.Criterios
-                        .Where(e => e.Activo && !vienen.Contains(e.Clave.Trim()) && !string.Equals(e.Origen?.Trim(), ReglaCriterioJuego.ORIGEN, StringComparison.OrdinalIgnoreCase))
+                        .Where(e => e.Activo && !vienen.Contains(e.Clave.Trim()) && !NacidoEnLaApi(e))
                         .Select(e => e.Clave.Trim()).ToList();
                 }
             }

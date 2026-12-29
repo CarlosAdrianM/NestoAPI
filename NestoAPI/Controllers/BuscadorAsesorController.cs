@@ -74,6 +74,8 @@ namespace NestoAPI.Controllers
                 RepositorioGestionAsesorSql.DesdeConfiguracion(), catalogo, new ClienteIaAsesorOpenAI(), parametros,
                 new TarjetasAsesor(() => LectorDisponiblesProductosSql.DesdeConfiguracion(), new FotosProductoAlmacen(), ex => ElmahHelper.Log(ex, "Sistema (asesor)")),
                 new NestoAPI.Infraestructure.Clientes.Embudo.ParametrosEmbudoDiarioEF(), servicio, vectores, ProgramadorGestion);
+            Dudas = () => new ServicioDudasAsesor(RepositorioDudasAsesorSql.DesdeConfiguracion(), RepositorioGestionAsesorSql.DesdeConfiguracion(), parametros,
+                new ProgramadorDudasAsesorHangfire(), () => Gestion().TrasCambioCriterio());
         }
 
         /// <param name="juego">Sin él (pruebas de antes del juego), la valoración va por el camino de siempre y sin puntos.</param>
@@ -180,6 +182,10 @@ namespace NestoAPI.Controllers
             catch (AsesorGestionSinTablasException ex)
             {
                 return Error(HttpStatusCode.ServiceUnavailable, AsesorGestionSinTablasException.CODIGO, ex.Message);
+            }
+            catch (AsesorDudasSinTablasException ex)
+            {
+                return Error(HttpStatusCode.ServiceUnavailable, AsesorDudasSinTablasException.CODIGO, ex.Message);
             }
             catch (AsesorConflictoException ex)
             {

@@ -450,7 +450,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             return await TrasCambioCriterio().ConfigureAwait(false);
         }
 
-        private async Task<bool> TrasCambioCriterio()
+        /// <summary>Tras activar, desactivar o crear un criterio (también desde una duda técnica): vectores y recarga del catálogo. Nunca lanza.</summary>
+        internal async Task<bool> TrasCambioCriterio()
         {
             bool calculado = false;
             try

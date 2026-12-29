@@ -45,6 +45,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const string VALIDAR = "Validar";
         /// <summary>Haber votado lo mismo que salió al decidirse la propuesta (18/12/26).</summary>
         public const string ACIERTO = "Acierto";
+        /// <summary>Una formadora resuelve una duda técnica (29/12/26).</summary>
+        public const string DUDA = "Duda";
+        /// <summary>Negativo: una formadora ha decidido que un criterio suyo no vale (29/12/26).</summary>
+        public const string DUDA_CORRECCION = "DudaCorreccion";
     }
 
     /// <summary>
@@ -108,7 +112,29 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public static readonly IReadOnlyList<string> CONCEPTOS_SIN_APORTAR = new[] { ConceptosPuntosAsesor.PREGUNTAR, ConceptosPuntosAsesor.AJUSTE };
 
         public static string Texto(string concepto) =>
-            CONCEPTOS.FirstOrDefault(c => c.Concepto == concepto)?.Texto ?? (concepto == ConceptosPuntosAsesor.AJUSTE ? "Ajuste de Dirección" : concepto);
+            CONCEPTOS.FirstOrDefault(c => c.Concepto == concepto)?.Texto ?? (concepto == ConceptosPuntosAsesor.AJUSTE ? "Ajuste de Dirección"
+                : concepto == ConceptosPuntosAsesor.DUDA ? TEXTO_DUDA
+                : concepto == ConceptosPuntosAsesor.DUDA_CORRECCION ? TEXTO_DUDA_CORRECCION : concepto);
+
+        public const string TEXTO_DUDA = "Resolver una duda técnica del asesor";
+        public const string TEXTO_DUDA_CORRECCION = "Una formadora decide que un criterio que usted aportó no es correcto";
+
+        /// <summary>Los de las dudas técnicas, para «Qué da puntos»: solo con formadoras; el de resolver, solo a ellas.</summary>
+        public static IEnumerable<ConceptoPuntosAsesorDTO> ConceptosDudas(ParametrosDudasAsesor p, string usuario)
+        {
+            if (p == null || !p.Encendido)
+            {
+                yield break;
+            }
+            if (p.EsFormadora(usuario) && p.PuntosResolver > 0)
+            {
+                yield return new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.DUDA, Puntos = p.PuntosResolver, Texto = TEXTO_DUDA };
+            }
+            if (p.PuntosCorreccion > 0)
+            {
+                yield return new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.DUDA_CORRECCION, Puntos = -p.PuntosCorreccion, Texto = TEXTO_DUDA_CORRECCION };
+            }
+        }
 
         /// <summary>El usuario del juego: SIN dominio (la misma persona desde Nesto y desde NestoApp), recortado a 50.</summary>
         public static string UsuarioLibro(string usuario)
@@ -717,7 +743,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         internal static List<FilaMarcadorAsesorDTO> Clasificar(IEnumerable<KeyValuePair<string, int>> puntos, string yo)
         {
             List<KeyValuePair<string, int>> lista = puntos
-                .Where(p => p.Value > 0)
+                .Where(p => p.Value != 0) // 29/12/26: con apuntes negativos (dudas técnicas) un total puede bajar de 0, y también sale
                 .OrderByDescending(p => p.Value)
                 .ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
                 .ToList();

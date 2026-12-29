@@ -40,6 +40,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         Task GuardarRetoForzadoAsync(int mensaje, bool? apto, string usuario);
         Task<List<FilaPuntosUsuarioAsesor>> LeerPuntosUsuariosAsync(DateTime lunes, DateTime hoy);
         Task<int> TotalAsync(string usuarioLibro);
+        /// <summary>Los últimos apuntes con puntos de ese usuario; los negativos, siempre entre ellos (29/12/26).</summary>
+        Task<List<ApuntePuntosAsesorDTO>> LeerApuntesAsync(string usuarioLibro, int maximo);
         /// <summary>Un apunte a mano (Criterio o Ajuste): inserta o cambia la línea de esa clave. Devuelve el total después. Juego.</summary>
         Task<int> GuardarPuntosAManoAsync(LineaLibroAsesor linea, string motivo, string usuarioAlta);
         /// <summary>Las conversaciones de un empleado, de la más reciente (tablas del asesor).</summary>
@@ -533,6 +535,29 @@ GROUP BY RTRIM(Usuario);";
             "SELECT ISNULL(SUM(Puntos), 0) FROM dbo.BuscadorAsesorPuntos WHERE Usuario = @libro",
             c => c.Parameters.Add("@libro", SqlDbType.VarChar, 50).Value = usuarioLibro,
             async l => await l.ReadAsync().ConfigureAwait(false) ? l.GetInt32(0) : 0,
+            true);
+
+        internal const string SQL_APUNTES = @"
+SELECT TOP (@maximo) Fecha, Concepto, Puntos, Motivo FROM dbo.BuscadorAsesorPuntos
+WHERE Usuario = @libro AND Puntos <> 0
+ORDER BY CASE WHEN Puntos < 0 THEN 0 ELSE 1 END, Fecha DESC, Id DESC;";
+
+        public Task<List<ApuntePuntosAsesorDTO>> LeerApuntesAsync(string usuarioLibro, int maximo) => Ejecutar(
+            SQL_APUNTES,
+            c =>
+            {
+                c.Parameters.Add("@libro", SqlDbType.VarChar, 50).Value = usuarioLibro ?? string.Empty;
+                c.Parameters.Add("@maximo", SqlDbType.Int).Value = maximo;
+            },
+            async l =>
+            {
+                List<ApuntePuntosAsesorDTO> lista = new List<ApuntePuntosAsesorDTO>();
+                while (await l.ReadAsync().ConfigureAwait(false))
+                {
+                    lista.Add(new ApuntePuntosAsesorDTO { Fecha = l.GetDateTime(0), Concepto = Cad(l, 1), Puntos = l.GetInt32(2), Motivo = Cad(l, 3) });
+                }
+                return lista;
+            },
             true);
 
         internal const string SQL_A_MANO = @"
