@@ -1196,3 +1196,23 @@ liquida una factura.
 - `FacturaRegistrada`/`EmpresaFacturaRegistrada`; `PedidoCompra` con `PedidoCuadra` (pendiente de facturar y el total cuadra) o `PedidosCandidatos`; `YaGuardado` = ese PDF ya está entre los documentos (en el buzón eso sería «YaEsta»; aquí se propone igual, porque puede estar guardado y sin contabilizar).
 - Aditivo en `ReglaFacturaCorreo` (no cambia lo que decide el buzón): `FacturaCorreoLeida.ImportesPorTipo` y `OrigenFecha`, `PropuestaFacturaCorreo.PedidoCuadra` y `Leida`, `RazonNumeroNoFiable`.
 - Límites: sin remitente, un proveedor que no pone su NIF (o cuyo NIF no está en su ficha) no se reconoce; las facturas escaneadas no se leen (no hay OCR).
+
+## El PDF de la factura, unido a la factura de compra y a su asiento (NestoAPI#934, épica Nesto#660, 29/12/26)
+
+`Infraestructure/PedidosCompra/DocumentosFacturaCompra.cs`. Siempre DESPUÉS de confirmar la factura: **la factura no se deshace nunca por el
+documento**. No hay cola de pendientes: se dice que falta y se vuelve a intentar.
+
+1. **Lo que ya estaba guardado** (el buzón de Compras, alguien a mano): al crear la factura (`CrearAlbaranYFactura`, `…/{pedido}/Factura` y las de
+   Meta) se rellenan `FacturaCmp`, `Asiento` y `Pedido` de los documentos vivos con ese proveedor y número y sin factura
+   (`RepositorioDocumentosFacturaCompraSql.EnlazarTrasFacturar`). Los albaranes no. Nunca lanza: a ELMAH «[Documentos de proveedor]». 10 s como mucho.
+2. **El PDF que se tiene delante**: `POST api/PedidosCompra/{empresa}/Facturas/{factura}/Documentos`, multipart con UN PDF en «fichero». `factura` =
+   `CrearFacturaCmpResponse.Factura`. El proveedor, su número, el asiento y el pedido (si es uno) los pone la API de la factura, no quien llama.
+   201 guardado; 200 si el mismo PDF ya estaba (por la huella) sin factura o con esta: se enlaza y queda rastro en Modificaciones, no se repite.
+   400 sin PDF, 403 quien no puede subir documentos, 404 si no existe la factura, 503 `{ Codigo, Mensaje }` sin tabla, script o blob. Repetirlo es inocuo.
+3. **Encontrarlo**: `GET api/PedidosCompra/{empresa}/Facturas/{factura}/Documentos` y `GET api/PedidosCompra/{empresa}/Asientos/{asiento}/Documentos`:
+   los que ve cada uno por su ámbito. Se descargan por `api/Proveedores/{empresa}/{proveedor}/Documentos/{id}`, como siempre.
+
+El ámbito del documento nuevo es el de quien lo sube (`ReglaAmbitoDocumento.PorDefecto`). Mismo `sp_getapplock` por huella que el job del buzón.
+Hace falta `Scripts/DocumentosProveedor_Blob.sql` (sin él: 503 en los tres y nada en el 1). SQL probado en LocalDB; **SIN MEDIR** contra la base real:
+`SQL_FACTURA`, `SQL_POR_FACTURA`, `SQL_POR_ASIENTO` (estas dos sin índice por FacturaCmp ni Asiento: recorren los documentos de la empresa),
+`SQL_POR_HUELLA`, `SQL_ENLAZAR` y `SQL_PONER_ENLACE`.

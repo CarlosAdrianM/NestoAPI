@@ -129,6 +129,8 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
                 => Task.FromResult(Lineas.Any(l => entran.Contains(l.Id) && l.Factura != factura.ToString()) ? "no han quedado en la factura" : null);
 
             public void TrasFacturar(string empresa, int pedido) => Llamadas.Add("PrecioMedio");
+            public FacturaCompraDocumento Enlazada;
+            public void EnlazarDocumentos(FacturaCompraDocumento factura) => Enlazada = factura;
         }
 
         private ServicioFacturaPedidoCompra Servicio() => new ServicioFacturaPedidoCompra(repo, () => HOY);
@@ -279,6 +281,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
             Assert.AreEqual("F-77", repo.Documento);
             Assert.AreEqual(new DateTime(2026, 12, 10), repo.FechaProcedimiento);
             CollectionAssert.AreEqual(new[] { "Documento", "Procedimiento", "PrecioMedio" }, repo.Llamadas);
+            Assert.AreEqual("F-77|900|77|" + PEDIDO, $"{repo.Enlazada.NumeroDocumentoProv}|{repo.Enlazada.Factura}|{repo.Enlazada.Asiento}|{repo.Enlazada.Pedido}", "NestoAPI#934");
             Assert.IsTrue(repo.Confirmado);
             Assert.IsTrue(repo.Lecturas.Last(), "Dentro de la transacción se lee bloqueando");
             StringAssert.Contains(r.Mensaje, "900");
@@ -304,6 +307,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
 
             Assert.IsTrue(repo.Deshecho);
             Assert.IsFalse(repo.Llamadas.Contains("PrecioMedio"), "Lo de después de confirmar no se hace");
+            Assert.IsNull(repo.Enlazada);
         }
 
         #region Controlador y permisos

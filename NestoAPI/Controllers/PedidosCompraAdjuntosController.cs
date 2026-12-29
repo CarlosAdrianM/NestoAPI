@@ -136,6 +136,42 @@ namespace NestoAPI.Controllers
             return Responder(await servicio.Subir(quien, usuario, empresa, pedido, validos, ambito, numero, tipo).ConfigureAwait(false));
         }
 
+        // ---- NestoAPI#934 (29/12/26): los documentos de una factura de compra y de su asiento
+
+        /// <summary>Sustituible en los tests.</summary>
+        internal IRepositorioDocumentosFacturaCompra RepositorioFactura { get; set; } = new RepositorioDocumentosFacturaCompraSql();
+
+        private ServicioDocumentosFacturaCompra ServicioFactura() => new ServicioDocumentosFacturaCompra(RepositorioFactura, Almacen, Ambitos, Ahora);
+
+        // GET api/PedidosCompra/1/Facturas/88130/Documentos → los que ve (para descargarlos, api/Proveedores/{empresa}/{proveedor}/Documentos/{id})
+        [HttpGet]
+        [Route("api/PedidosCompra/{empresa}/Facturas/{factura}/Documentos")]
+        [ResponseType(typeof(List<AdjuntoPedidoCompraDTO>))]
+        public IHttpActionResult GetDocumentosFactura(string empresa, string factura) => Responder(ServicioFactura().DeFactura(Quien(), empresa, factura));
+
+        // GET api/PedidosCompra/1/Asientos/123456/Documentos
+        [HttpGet]
+        [Route("api/PedidosCompra/{empresa}/Asientos/{asiento:int}/Documentos")]
+        [ResponseType(typeof(List<AdjuntoPedidoCompraDTO>))]
+        public IHttpActionResult GetDocumentosAsiento(string empresa, int asiento) => Responder(ServicioFactura().DeAsiento(Quien(), empresa, asiento));
+
+        // POST api/PedidosCompra/1/Facturas/88130/Documentos  multipart/form-data con UN PDF en «fichero» → 201 (guardado) o 200 (ya estaba: solo se
+        // enlaza). El proveedor, su número, el asiento y el pedido los pone la API de la factura. 503 { Codigo, Mensaje } si no se puede guardar.
+        [HttpPost]
+        [Route("api/PedidosCompra/{empresa}/Facturas/{factura}/Documentos")]
+        [ResponseType(typeof(AdjuntoPedidoCompraDTO))]
+        public async Task<IHttpActionResult> PostDocumentoFactura(string empresa, string factura)
+        {
+            (string error, AdjuntoNovedadAGrabar pdf) = await Infraestructure.PedidosCompra.FacturasCorreo.LectorPdfPeticion.LeerUno(Request).ConfigureAwait(false);
+            if (error != null)
+            {
+                return Error(400, ServicioDocumentosProveedor.CODIGO_DATOS, error);
+            }
+            string usuario = UsuarioAuditoriaHelper.Resolver(User, UsuarioAuditoriaHelper.DESCONOCIDO);
+            return Responder(await ServicioFactura().Adjuntar(Quien(), usuario, empresa, factura,
+                new FicheroDocumento { Nombre = pdf.Nombre, Tipo = pdf.Tipo, Contenido = pdf.Contenido }).ConfigureAwait(false));
+        }
+
         // DELETE api/PedidosCompra/1/221012/Adjuntos/7?motivo=… → 204. Borrado LÓGICO (el documento y su fichero se conservan) con rastro en
         // Modificaciones, Tabla «PedidoCompraAdjunto».
         [HttpDelete]

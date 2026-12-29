@@ -48,6 +48,9 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         /// <summary>El contexto de cada intento (sustituible en los tests).</summary>
         internal Func<NVEntities> CrearContexto { get; set; } = () => new NVEntities();
 
+        /// <summary>NestoAPI#934: con la factura confirmada, enlaza sus documentos ya guardados. Nunca lanza.</summary>
+        internal Action<NVEntities, FacturaCompraDocumento> EnlazarDocumentos { get; set; } = RepositorioDocumentosFacturaCompraSql.EnlazarTrasFacturar;
+
         /// <summary>
         /// NestoAPI#929: la factura de un pedido de compra que YA tiene albarán, dentro de la transacción de quien llama
         /// (ServicioFacturaPedidoCompra, con su «todo o nada»): prdCrearFacturaCmp por el mismo camino que <see cref="CrearUnaVez"/>. Lanza si el
@@ -239,6 +242,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                             // PreciosMedios:EscribirIncremental apagado, y nunca lanza.
                             PreciosMedios.PreciosMediosIncrementalJobsService.EncolarTrasFacturarCompra(
                                 pedido.Empresa, pedido.Número);
+                            EnlazarDocumentos(db, RepositorioDocumentosFacturaCompraSql.De(Constantes.Empresas.EMPRESA_POR_DEFECTO,
+                                request.Pedido?.Proveedor, request.Pedido?.FacturaProveedor, respuesta.Factura, respuesta.AsientoFactura, pedido.Número));
                         }
                         else
                         {

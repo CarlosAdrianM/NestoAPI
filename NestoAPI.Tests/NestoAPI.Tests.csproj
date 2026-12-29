@@ -319,6 +319,7 @@
     <Compile Include="Infrastructure\PedidosCompra\FacturasCorreoSombraSegundaPasadaTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\FacturasCorreoAdjuntarTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\LecturaFacturaPdfTests.cs" />
+    <Compile Include="Infrastructure\PedidosCompra\DocumentosFacturaCompraTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\DocumentosProveedorTests.cs" />
     <Compile Include="Infrastructure\Calidad\ServicioEncuestasTests.cs" />
     <Compile Include="Infrastructure\Calidad\ReglaMedianaRestoTests.cs" />

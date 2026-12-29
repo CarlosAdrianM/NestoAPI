@@ -36,7 +36,7 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         internal static readonly string[] TABLAS = { "ExtractoProveedor", "PreContabilidad", "Bancos", "PlanCuentas", "Proveedores", "CabPedidoCmp",
             "LinPedidoCmp", "CabFacturaCmp", "ContadoresGlobales", "PlazosPago", "GruposProducto", "Empresas", "ParámetrosIVA" };
 
-        internal static readonly string[] OTRAS = { "LiquidacionesProveedores", "GruposProveedor", "EstadosExtracto", "FallosProvocados", "AsientosPrueba" };
+        internal static readonly string[] OTRAS = { "LiquidacionesProveedores", "GruposProveedor", "EstadosExtracto", "FallosProvocados", "AsientosPrueba", "PedidosCompraAdjuntos", "Modificaciones" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -46,6 +46,13 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
         private static IEnumerable<string> Objetos()
         {
             yield return "CREATE TABLE dbo.FallosProvocados (Que nvarchar(100) NOT NULL)";
+            // Como la dejan Scripts/PedidosCompraAdjuntos_FacturasMeta.sql y DocumentosProveedor_Blob.sql
+            yield return "CREATE TABLE dbo.PedidosCompraAdjuntos (Id int IDENTITY(1,1) NOT NULL PRIMARY KEY, Empresa char(3) NOT NULL, Pedido int NULL, Nombre nvarchar(200) NOT NULL, TipoContenido varchar(100) NOT NULL, " +
+                "Tamano int NOT NULL, Huella char(64) NOT NULL, Contenido varbinary(max) NULL, Origen varchar(20) NOT NULL DEFAULT ('Manual'), NumeroFacturaProveedor nvarchar(50) NULL, Usuario nvarchar(50) NOT NULL, " +
+                "Fecha datetime NOT NULL DEFAULT (GETDATE()), Contenedor varchar(63) NULL, RutaBlob varchar(400) NULL, Proveedor varchar(10) NULL, NumeroDocumentoProv nvarchar(50) NULL, FacturaCmp varchar(10) NULL, " +
+                "Asiento int NULL, Tipo varchar(20) NULL, Ambito varchar(30) NOT NULL DEFAULT ('Administracion'), CorreoMensajeId nvarchar(400) NULL, Borrado bit NOT NULL DEFAULT (0), BorradoPor nvarchar(50) NULL, " +
+                "FechaBorrado datetime NULL, MotivoBorrado nvarchar(300) NULL)";
+            yield return "CREATE TABLE dbo.Modificaciones (Id int IDENTITY(1,1) NOT NULL, Tabla nvarchar(50) NOT NULL, Anterior nvarchar(max) NULL, Nuevo nvarchar(max) NULL, Usuario nvarchar(50) NULL)";
             yield return "CREATE TABLE dbo.LiquidacionesProveedores (Empresa char(3) NOT NULL, [Nº Orden] int NOT NULL, [Nº Orden Liq] int NOT NULL, Fecha datetime NOT NULL, Importe money NOT NULL, Asiento int NULL)";
             yield return "CREATE TABLE dbo.GruposProveedor (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, CtaCompras char(10) NULL, CtaCartera char(10) NULL)";
             yield return "CREATE TABLE dbo.EstadosExtracto (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL, [BloquearLiquidación] bit NOT NULL)";
@@ -503,6 +510,15 @@ else
 
         [TestMethod]
         public void PedidoConAlbaran_Ensayo_NoEscribe() => Escenario(nameof(PedidoConAlbaran_Ensayo_NoEscribe));
+
+        [TestMethod]
+        public void Documentos_AlFacturarSeEnlazanLosYaGuardados() => Escenario(nameof(Documentos_AlFacturarSeEnlazanLosYaGuardados));
+
+        [TestMethod]
+        public void Documentos_UnirElPdfALaFactura_SinRepetirlo() => Escenario(nameof(Documentos_UnirElPdfALaFactura_SinRepetirlo));
+
+        [TestMethod]
+        public void Documentos_SiFallaElEnlace_LaFacturaSeQueda() => Escenario(nameof(Documentos_SiFallaElEnlace_LaFacturaSeQueda));
     }
 
     /// <summary>Lo que corre dentro del AppDomain aparte: el NVEntities de verdad contra la base de prueba.</summary>
@@ -908,6 +924,79 @@ else
             StringAssert.Contains(r.Mensaje, "es mayor que la factura");
             Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.CabFacturaCmp"));
             Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.ExtractoProveedor"));
+        }
+
+        // ---- NestoAPI#934: los documentos
+
+        private void Documento(string nombre, string numero, string tipo, bool borrado = false, string factura = null) => Sql(
+            "INSERT INTO dbo.PedidosCompraAdjuntos (Empresa, Nombre, TipoContenido, Tamano, Huella, Contenido, Usuario, Proveedor, NumeroDocumentoProv, Tipo, Borrado, FacturaCmp) " +
+            "VALUES ('1', @p0, 'application/pdf', 3, 'x', 0x01, 'Aida', '433', @p1, @p2, @p3, @p4)", nombre, numero, tipo, borrado, factura);
+
+        private string Enlace(string nombre) => Convert.ToString(Valor("SELECT ISNULL(FacturaCmp, '-') + '|' + ISNULL(CONVERT(varchar, Asiento), '-') + '|' + " +
+            "CASE WHEN Pedido IS NULL THEN '-' ELSE 'pedido' END FROM dbo.PedidosCompraAdjuntos WHERE Nombre = @p0", nombre));
+
+        private async Task Documentos_AlFacturarSeEnlazanLosYaGuardados()
+        {
+            Documento("buena", "F-77", "Factura");
+            Documento("sin tipo", "F-77", null);
+            Documento("albaran", "F-77", "Albaran");
+            Documento("otra", "F-78", "Factura");
+            Documento("quitada", "F-77", "Factura", borrado: true);
+            Documento("de otra factura", "F-77", "Factura", factura: "70000");
+
+            _ = await Crear(null);
+
+            Assert.AreEqual("88130|77|pedido", Enlace("buena"));
+            Assert.AreEqual("88130|77|pedido", Enlace("sin tipo"));
+            Assert.AreEqual("-|-|-", Enlace("albaran"));
+            Assert.AreEqual("-|-|-", Enlace("otra"));
+            Assert.AreEqual("-|-|-", Enlace("quitada"));
+            Assert.AreEqual("70000|-|-", Enlace("de otra factura"));
+        }
+
+        private async Task Documentos_UnirElPdfALaFactura_SinRepetirlo()
+        {
+            _ = await Crear(null);
+            var repositorio = new RepositorioDocumentosFacturaCompraSql(Contexto);
+            FacturaCompraDocumento factura = repositorio.LeerFactura("1", "88130");
+            Assert.IsNull(repositorio.LeerFactura("1", "11111"));
+            Assert.AreEqual("433|F-77|77", $"{factura.Proveedor}|{factura.NumeroDocumentoProv}|{factura.Asiento}");
+            Assert.IsNotNull(factura.Pedido);
+            AdjuntoPedidoCompraNuevo Nuevo() => new AdjuntoPedidoCompraNuevo
+            {
+                Empresa = "1", Nombre = "f.pdf", TipoContenido = "application/pdf", Contenido = new byte[] { 1, 2, 3 }, RutaBlob = "1/2026/x.pdf", Contenedor = "documentos-proveedor", Usuario = "Carlos",
+                Origen = "Manual", Ambito = "Compras", Proveedor = factura.Proveedor, NumeroDocumentoProv = factura.NumeroDocumentoProv, Tipo = "Factura", FacturaCmp = factura.Factura, Asiento = factura.Asiento, Pedido = factura.Pedido
+            };
+
+            (FilaDocumentoProveedor primera, bool creada) = repositorio.CrearOEnlazar(Nuevo(), factura);
+            Sql("UPDATE dbo.PedidosCompraAdjuntos SET FacturaCmp = NULL, Asiento = NULL, NumeroDocumentoProv = 'mal leído'"); // como si viniera del buzón
+            (FilaDocumentoProveedor segunda, bool otra) = repositorio.CrearOEnlazar(Nuevo(), factura);
+
+            Assert.IsTrue(creada);
+            Assert.IsFalse(otra);
+            Assert.AreEqual(primera.Id, segunda.Id);
+            Assert.AreEqual("88130|77|F-77", $"{segunda.FacturaCmp}|{segunda.Asiento}|{segunda.NumeroDocumentoProv}");
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Modificaciones WHERE Tabla = 'PedidoCompraAdjunto'"));
+            Assert.AreEqual(1, repositorio.ListarPorFactura("1", "88130").Count);
+            Assert.AreEqual(1, repositorio.ListarPorAsiento("1", 77).Count);
+            Assert.AreEqual(0, repositorio.ListarPorAsiento("1", 78).Count);
+        }
+
+        private async Task Documentos_SiFallaElEnlace_LaFacturaSeQueda()
+        {
+            Documento("buena", "F-77", "Factura");
+            Sql("CREATE TRIGGER dbo.trgPruebaAdjuntos ON dbo.PedidosCompraAdjuntos AFTER UPDATE AS RAISERROR('Fallo provocado al enlazar', 16, 1); ROLLBACK");
+            try
+            {
+                CrearFacturaCmpResponse r = await Crear(null);
+                Assert.IsTrue(r.Exito);
+                Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.CabFacturaCmp"));
+                Assert.AreEqual("-|-|-", Enlace("buena"));
+            }
+            finally
+            {
+                Sql("DROP TRIGGER dbo.trgPruebaAdjuntos");
+            }
         }
     }
 }

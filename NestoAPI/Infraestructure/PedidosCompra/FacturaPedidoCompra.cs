@@ -196,6 +196,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
         Task<string> Comprobar(string empresa, int pedido, int factura, IReadOnlyCollection<int> entran);
         /// <summary>Tras confirmar: el recálculo del precio medio (NestoAPI#547). Nunca lanza.</summary>
         void TrasFacturar(string empresa, int pedido);
+        /// <summary>Tras confirmar: la factura y el asiento en sus documentos ya guardados (NestoAPI#934). Nunca lanza.</summary>
+        void EnlazarDocumentos(FacturaCompraDocumento factura);
     }
 
     public class ServicioFacturaPedidoCompra
@@ -265,6 +267,8 @@ namespace NestoAPI.Infraestructure.PedidosCompra
                         .Aplicar(empresa, cabecera.Proveedor, factura, pago, repositorio.UsuarioContable(usuario)).ConfigureAwait(false);
                 }
                 alConfirmar(() => repositorio.TrasFacturar(empresa, pedido));
+                alConfirmar(() => repositorio.EnlazarDocumentos(RepositorioDocumentosFacturaCompraSql.De(empresa, cabecera.Proveedor, numero, factura.Factura,
+                    factura.AsientoFactura, pedido)));
                 dentro.Ensayo = false;
                 dentro.Factura = factura.Factura;
                 dentro.Asiento = factura.AsientoFactura;
@@ -424,6 +428,8 @@ WHERE Empresa = @p0 AND [Número] = @p1 AND [NºOrden] IN ({ENTRAN}) AND ISNULL(
                 new SqlParameter("@p2", SqlDbType.VarChar, 10) { Value = factura.ToString() }).FirstOrDefaultAsync().ConfigureAwait(false);
             return mal > 0 ? $"{mal} línea(s) del pedido {pedido} no han quedado en la factura {factura}." : null;
         }
+
+        public void EnlazarDocumentos(FacturaCompraDocumento factura) => RepositorioDocumentosFacturaCompraSql.EnlazarTrasFacturar(db, factura);
 
         public void TrasFacturar(string empresa, int pedido)
             => PreciosMedios.PreciosMediosIncrementalJobsService.EncolarTrasFacturarCompra(empresa, pedido);
