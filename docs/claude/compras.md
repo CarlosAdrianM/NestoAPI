@@ -1171,3 +1171,16 @@ mismo paso, todo o nada y con ensayo. Campos opcionales; sin ellos todo va igual
 - **SIN MEDIR**: `RepositorioPagoFacturaCompraSql.SQL_BANCO`, `SQL_MOVIMIENTO` y `SQL_DE_LA_FACTURA`.
 - **Tests**: `PagoFacturaCompraTests` y `PagoFacturaCompraLocalDbTests` (LocalDB con el `prdLiquidarProv` de producción; crear albarán, crear
   factura y contabilizar son dobles, así que lo que hagan los de verdad por dentro no está probado).
+
+## Movimientos pendientes del extracto de un proveedor (Nesto#668 y NestoAPI#939, 29/12/26)
+
+`GET api/ExtractoProveedores/Pendientes?proveedor=&empresa=`: los movimientos de ExtractoProveedor con importe pendiente, por fecha y nº de orden
+(`[]` si no hay; sin proveedor, 400). Lo consume la ventana de extracto de proveedor de Nesto, también para elegir el movimiento con el que se
+liquida una factura.
+
+- Sin `empresa`, los de la 1 y la 3 (`EmpresasDeLaDeuda.SQL_LISTA`); con ella, solo los de esa.
+- `Id` es el nº de orden: el `LiquidarConOrden` de la sección anterior. `prdLiquidarProv` recibe UNA empresa, así que el movimiento tiene que ser
+  de la empresa de la factura; quien elija para liquidar debe pedir la lista con `empresa`.
+- La ruta es propia (atributo): «Pendientes» no entra como `{id}`; hay un test con el enrutado de verdad.
+- `MovimientoPendienteProveedorDTO` lleva los nombres que lee Nesto (`MovimientoExtractoProveedor`): no cambiarlos.
+- Una consulta con NOLOCK (`LectorPendientesProveedorSql`), **SIN MEDIR**.

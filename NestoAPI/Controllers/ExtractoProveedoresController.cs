@@ -9,6 +9,7 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using System.Web.Http;
 using System.Web.Http.Description;
+using NestoAPI.Infraestructure.ExtractosProveedor;
 using NestoAPI.Models;
 using NestoAPI.Models.Bancos;
 
@@ -20,16 +21,18 @@ namespace NestoAPI.Controllers
     public class ExtractoProveedoresController : ApiController
     {
         private readonly NVEntities db;
+        private readonly ILectorPendientesProveedor lectorPendientes;
 
         public ExtractoProveedoresController() : this(new NVEntities())
         {
         }
 
         // Nesto#340: inyección para tests (patrón del resto de controllers).
-        internal ExtractoProveedoresController(NVEntities db)
+        internal ExtractoProveedoresController(NVEntities db, ILectorPendientesProveedor lectorPendientes = null)
         {
             this.db = db;
             db.Configuration.LazyLoadingEnabled = false;
+            this.lectorPendientes = lectorPendientes ?? new LectorPendientesProveedorSql(db);
         }
 
         /// <summary>
@@ -50,6 +53,22 @@ namespace NestoAPI.Controllers
                 .Select(e => e.Asiento)
                 .FirstOrDefaultAsync();
             return Ok(asiento);
+        }
+
+        /// <summary>
+        /// Nesto#668: los movimientos con importe pendiente de un proveedor, por fecha y nº de orden ([] si no hay). Sin empresa, los de la 1 y
+        /// la 3. Su Id es el LiquidarConOrden de NestoAPI#939 (que solo admite los de la empresa de la factura).
+        /// </summary>
+        [HttpGet]
+        [Route("api/ExtractoProveedores/Pendientes")]
+        [ResponseType(typeof(List<MovimientoPendienteProveedorDTO>))]
+        public async Task<IHttpActionResult> GetPendientes(string proveedor = null, string empresa = null)
+        {
+            if (string.IsNullOrWhiteSpace(proveedor))
+            {
+                return BadRequest("Indique el proveedor del que quiere ver los movimientos pendientes.");
+            }
+            return Ok(await lectorPendientes.Leer(proveedor.Trim(), string.IsNullOrWhiteSpace(empresa) ? null : empresa.Trim()));
         }
 
         // GET: api/ExtractoProveedores

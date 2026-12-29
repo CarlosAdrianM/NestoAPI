@@ -1,6 +1,7 @@
 using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Controllers;
+using NestoAPI.Infraestructure.ExtractosProveedor;
 using NestoAPI.Models;
 using NestoAPI.Tests.Helpers;
 using System;
@@ -8,8 +9,12 @@ using System.Collections.Generic;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
+using System.Web.Http;
+using System.Web.Http.Controllers;
 using System.Web.Http.Results;
+using System.Web.Http.Routing;
 
 namespace NestoAPI.Tests.Controllers
 {
@@ -87,6 +92,71 @@ namespace NestoAPI.Tests.Controllers
 
             Assert.IsNotNull(resultado);
             Assert.AreEqual(0, resultado.Content);
+        }
+
+        // ---- Nesto#668: GET api/ExtractoProveedores/Pendientes ----
+
+        [TestMethod]
+        public async Task Pendientes_SinProveedor_400DeUstedYNoConsulta()
+        {
+            var lector = A.Fake<ILectorPendientesProveedor>();
+            controller = new ExtractoProveedoresController(db, lector);
+
+            foreach (string proveedor in new[] { null, "", "  " })
+            {
+                var resultado = await controller.GetPendientes(proveedor, "1") as BadRequestErrorMessageResult;
+
+                Assert.IsNotNull(resultado);
+                StringAssert.Contains(resultado.Message, "Indique el proveedor");
+            }
+            A.CallTo(lector).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Pendientes_PideLosDelProveedorYLaEmpresaSoloSiViene()
+        {
+            var lector = A.Fake<ILectorPendientesProveedor>();
+            var todas = new List<MovimientoPendienteProveedorDTO> { new MovimientoPendienteProveedorDTO { Id = 5 } };
+            var ninguna = new List<MovimientoPendienteProveedorDTO>();
+            A.CallTo(() => lector.Leer("999", null)).Returns(todas);
+            A.CallTo(() => lector.Leer("999", "3")).Returns(ninguna);
+            controller = new ExtractoProveedoresController(db, lector);
+
+            Assert.AreSame(todas, ((OkNegotiatedContentResult<List<MovimientoPendienteProveedorDTO>>)await controller.GetPendientes(" 999 ", " ")).Content);
+            Assert.AreSame(ninguna, ((OkNegotiatedContentResult<List<MovimientoPendienteProveedorDTO>>)await controller.GetPendientes("999", "3 ")).Content);
+        }
+
+        /// <summary>Con el enrutado de verdad: «Pendientes» no entra como {id} de otra acción, y las demás siguen donde estaban.</summary>
+        [DataTestMethod]
+        [DataRow("ExtractoProveedores/Pendientes?proveedor=999&empresa=1", "GetPendientes")]
+        [DataRow("ExtractoProveedores/Pendientes?proveedor=999", "GetPendientes")]
+        [DataRow("ExtractoProveedores/Pendientes", "GetPendientes")]
+        [DataRow("ExtractoProveedores/BuscarPago?proveedor=999&fecha=2026-12-29&importe=1", "BuscarPago")]
+        [DataRow("ExtractoProveedores?empresa=1&asiento=5", "GetExtractoProveedor")]
+        [DataRow("ExtractoProveedores/5", "GetExtractoProveedor")]
+        public void Enrutado_CadaUrlVaASuAccion(string url, string accion)
+        {
+            var config = new HttpConfiguration();
+            config.MapHttpAttributeRoutes();
+            _ = config.Routes.MapHttpRoute("DefaultApi", "api/{controller}/{id}", new { id = RouteParameter.Optional });
+            config.EnsureInitialized();
+            var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost/api/" + url);
+            IHttpRouteData ruta = config.Routes.GetRouteData(request);
+            request.SetConfiguration(config);
+            request.SetRouteData(ruta);
+            HttpControllerDescriptor controlador = config.Services.GetHttpControllerSelector().SelectController(request);
+            var contexto = new HttpControllerContext(config, ruta, request) { ControllerDescriptor = controlador };
+
+            Assert.AreEqual(accion, config.Services.GetActionSelector().SelectAction(contexto).ActionName);
+        }
+
+        /// <summary>El contrato que lee Nesto (MovimientoExtractoProveedor): nombres exactos.</summary>
+        [TestMethod]
+        public void Pendientes_LosCamposQueEsperaNesto()
+        {
+            CollectionAssert.AreEquivalent(new[] { "Id", "Empresa", "Asiento", "Proveedor", "Contacto", "Fecha", "TipoApunte", "Documento", "DocumentoProveedor", "Efecto",
+                "Concepto", "Importe", "ImportePendiente", "Vencimiento", "Estado", "FormaPago", "Delegacion", "FormaVenta" },
+                typeof(MovimientoPendienteProveedorDTO).GetProperties().Select(p => p.Name).ToArray());
         }
     }
 }

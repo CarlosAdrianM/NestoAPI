@@ -1,6 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Exceptions;
+using NestoAPI.Infraestructure.ExtractosProveedor;
 using NestoAPI.Infraestructure.PedidosCompra;
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosCompra;
@@ -489,6 +490,9 @@ else
         public void Ensayo_PorBancoYConMovimiento_NoEscribe() => Escenario(nameof(Ensayo_PorBancoYConMovimiento_NoEscribe));
 
         [TestMethod]
+        public void PendientesDelProveedor_LaConsultaDeVerdad() => Escenario(nameof(PendientesDelProveedor_LaConsultaDeVerdad));
+
+        [TestMethod]
         public void SinPago_ComoSiempre() => Escenario(nameof(SinPago_ComoSiempre));
 
         [TestMethod]
@@ -801,6 +805,36 @@ else
             Assert.AreEqual(21M, movimiento.Pago.PendienteFactura);
             Assert.IsNull(sinPago.Pago);
             NoQuedaNada(1);
+        }
+
+        /// <summary>Nesto#668: la consulta de GET api/ExtractoProveedores/Pendientes, contra las tablas del SSDL.</summary>
+        private async Task PendientesDelProveedor_LaConsultaDeVerdad()
+        {
+            int segundo = Pago(-100M, "RTN");
+            _ = Pago(0);
+            int primero = Pago(-20M);
+            Sql("UPDATE dbo.ExtractoProveedor SET Fecha = '20261101', FechaVto = '20261115', Empresa = '3' WHERE [NºOrden] = @p0", primero);
+            int deLaCuatro = Pago(-30M);
+            Sql("UPDATE dbo.ExtractoProveedor SET Empresa = '4' WHERE [NºOrden] = @p0", deLaCuatro);
+            int deOtro = Pago(-40M);
+            Sql("UPDATE dbo.ExtractoProveedor SET [Número] = '999' WHERE [NºOrden] = @p0", deOtro);
+
+            using (NVEntities db = Contexto())
+            {
+                var lector = new LectorPendientesProveedorSql(db);
+                List<MovimientoPendienteProveedorDTO> todas = await lector.Leer("433", null);
+
+                CollectionAssert.AreEqual(new[] { primero, segundo }, todas.Select(m => m.Id).ToArray());
+                Assert.AreEqual("3", todas[0].Empresa);
+                Assert.AreEqual(new DateTime(2026, 11, 15), todas[0].Vencimiento);
+                Assert.IsNull(todas[1].Vencimiento);
+                Assert.AreEqual("433|TRANSF|Pago a cuenta|3|RTN|ALG|VAR", string.Join("|", todas[1].Proveedor, todas[1].Documento, todas[1].Concepto,
+                    todas[1].TipoApunte, todas[1].Estado, todas[1].Delegacion, todas[1].FormaVenta));
+                Assert.AreEqual(-100M, todas[1].ImportePendiente);
+                Assert.AreEqual(50, todas[1].Asiento);
+                CollectionAssert.AreEqual(new[] { segundo }, (await lector.Leer("433", "1")).Select(m => m.Id).ToArray());
+                Assert.AreEqual(0, (await lector.Leer("12345", null)).Count);
+            }
         }
 
         private async Task SinPago_ComoSiempre()
