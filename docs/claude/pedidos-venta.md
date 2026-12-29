@@ -1665,8 +1665,10 @@ La casilla «Añadir portes» no se mira. Si llega al mínimo o está exenta, se
 - **`FacturaSoloPortes`**: pedido normal del mismo cliente y contacto con SOLO la línea de portes, en modo 6 («Junto con lo pendiente del cliente»),
   con la misma ruta y fecha, enlazado en los comentarios de los dos. El picking lo saca con la nota y, si la nota no sale, espera (test
   `ElPedidoSoloDePortes_…`). Solo desde ALG y con el modo 6 admitido en la BD; si no, 400 con el motivo.
-- Límites: espera también a otros pendientes del mismo contacto; hereda la forma de pago y los plazos de la nota (contra reembolso si es EFC, sin
-  comisión; de prepago, se retiene hasta que lo pague y la nota sale igual), por eso el aviso pide comprobarlo; si la nota vuelve a recogerse, ese
+- Límites: espera también a otros pendientes del mismo contacto; va SIEMPRE con tarjeta y prepago (TAR/PRE, sin CCC), nunca con la forma de pago de la
+  nota (Carlos 29/12/26: a plazos o financiada no tiene sentido para unos euros, y contra reembolso la agencia cobra más de lo que se factura;
+  «lo suyo es meter los portes en la factura completa, este caso no debería darse»): los portes se calculan también así, el aviso dice que acuerde
+  con el cliente cómo los paga, y como prepago se retiene hasta que lo pague y la nota sale igual (`FORMA_PAGO_PORTES`/`PLAZOS_PAGO_PORTES`); si la nota vuelve a recogerse, ese
   pedido no se borra solo (el aviso lo dice); si algo falla después en el PUT, se pierde un número de pedido.
 
 **Abonar lo facturado y volver a facturar con los portes: NO construido** (solo análisis; no sale en las opciones). La nota no guarda la factura:

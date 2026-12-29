@@ -80,6 +80,16 @@ namespace NestoAPI.Infraestructure.Clientes.Origenes
         Task<ResultadoOrigenLead> PonerOrigenLead(string empresa, string cliente, string origen, DateTime fechaOrigen, string lead, bool aceptaComunicaciones, string usuario);
         /// <summary>Las personas de contacto del cliente no reciben el boletín (EnviarBoletin = 0).</summary>
         Task QuitarBoletin(string empresa, string cliente);
+        /// <summary>
+        /// Carlos 29/12/26 (ficha 35670, de 2021): ¿ya era cliente antes de la campaña? Tiene alguna línea de pedido o algún rapport anterior a
+        /// <paramref name="antesDe"/>. A esa ficha no se le pone el origen de la campaña: no nació de ella.
+        /// </summary>
+        Task<bool> EsClienteAnterior(string empresa, string cliente, DateTime antesDe);
+        /// <summary>
+        /// Deja apuntado (Modificaciones, Tabla <c>ClientesLeadMeta</c>) que ese lead es de un cliente que ya existía, sin tocar su origen. Devuelve
+        /// si se ha apuntado ahora (false: ya lo estaba). <see cref="ClienteDelLead"/> lo encuentra después, así que no se repite.
+        /// </summary>
+        Task<bool> ApuntarLeadDeClienteAnterior(string empresa, string cliente, string origen, string lead, string usuario);
     }
 
     /// <summary>NestoAPI#623 corte 4: el alta de clientes de siempre (GestorClientes), sustituible en los tests.</summary>
@@ -105,6 +115,9 @@ namespace NestoAPI.Infraestructure.Clientes.Origenes
         public const string CODIGO_ERROR = "ERROR";
         public const string APLICACION_ALTA = "LeadsMeta";
         public const string TEXTO_SIN_CONSENTIMIENTO = "No acepta correos comerciales.";
+        /// <summary>Con actividad (pedidos o rapports) de más de estos días antes del formulario, la ficha ya era cliente: no es un lead captado.</summary>
+        public const int DIAS_CLIENTE_ANTERIOR = 30;
+        public const string MOTIVO_CLIENTE_ANTERIOR = "Ya era cliente antes de la campaña: no se le pone el origen.";
 
         private readonly IRepositorioLeadsMeta repositorio;
         private readonly IAltaClientesLeads alta;
@@ -256,6 +269,24 @@ namespace NestoAPI.Infraestructure.Clientes.Origenes
                 YaExistia(fila, cliente, $"Ya existía con el origen {origenActual}: no se cambia.");
                 return;
             }
+            // Carlos 29/12/26 (ficha 35670): el origen dice de dónde NACIÓ el cliente. Quien ya compraba o ya se le visitaba no nace de la campaña:
+            // se le atiende igual (aviso a su vendedor, una vez), pero no cuenta como captado.
+            if (origenActual == null && await repositorio.EsClienteAnterior(Constantes.Empresas.EMPRESA_POR_DEFECTO, cliente,
+                    fechaOrigen.Date.AddDays(-DIAS_CLIENTE_ANTERIOR)).ConfigureAwait(false))
+            {
+                YaExistia(fila, cliente, MOTIVO_CLIENTE_ANTERIOR);
+                if (ensayo)
+                {
+                    return;
+                }
+                bool apuntado = await repositorio.ApuntarLeadDeClienteAnterior(Constantes.Empresas.EMPRESA_POR_DEFECTO, cliente, origen, lead.Id, usuario)
+                    .ConfigureAwait(false);
+                if (apuntado)
+                {
+                    await AvisarSinFallar(lead, AvisoDeYaExistente(lead, fila, parecido, cliente, origen)).ConfigureAwait(false);
+                }
+                return;
+            }
             if (ensayo)
             {
                 YaExistia(fila, cliente, origenActual == null ? "Ya existía: se le pondrá el origen." : "Ya existía con este origen.");
@@ -273,19 +304,22 @@ namespace NestoAPI.Infraestructure.Clientes.Origenes
             if (puesto == ResultadoOrigenLead.Puesto)
             {
                 // Solo cuando se queda ahora con el origen de la campaña: si ya lo tenía, ya se avisó.
-                await AvisarSinFallar(lead, new LeadNuevoAviso
-                {
-                    Empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO,
-                    Cliente = cliente,
-                    Contacto = parecido.Contacto?.Trim(),
-                    Nombre = parecido.Nombre?.Trim(),
-                    Poblacion = parecido.Poblacion?.Trim(),
-                    CodigoPostal = string.IsNullOrWhiteSpace(parecido.CodigoPostal) ? lead.CodigoPostal : parecido.CodigoPostal.Trim(),
-                    Vendedor = fila.Vendedor,
-                    Origen = origen
-                }).ConfigureAwait(false);
+                await AvisarSinFallar(lead, AvisoDeYaExistente(lead, fila, parecido, cliente, origen)).ConfigureAwait(false);
             }
         }
+
+        private static LeadNuevoAviso AvisoDeYaExistente(LeadMeta lead, ResultadoLeadMetaDTO fila, ClienteParecidoLead parecido, string cliente, string origen)
+            => new LeadNuevoAviso
+            {
+                Empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO,
+                Cliente = cliente,
+                Contacto = parecido.Contacto?.Trim(),
+                Nombre = parecido.Nombre?.Trim(),
+                Poblacion = parecido.Poblacion?.Trim(),
+                CodigoPostal = string.IsNullOrWhiteSpace(parecido.CodigoPostal) ? lead.CodigoPostal : parecido.CodigoPostal.Trim(),
+                Vendedor = fila.Vendedor,
+                Origen = origen
+            };
 
         /// <summary>La publicación a Odoo no deshace la importación: si falla, va a ELMAH (con el id del lead) y se dice en el motivo.</summary>
         private async Task PublicarSinFallar(LeadMeta lead, ResultadoLeadMetaDTO fila, string empresa, string origen, DateTime fechaOrigen, string usuario)

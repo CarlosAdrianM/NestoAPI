@@ -301,6 +301,54 @@ namespace NestoAPI.Tests.Infrastructure.Clientes
             A.CallTo(() => repositorio.QuitarBoletin(A<string>._, A<string>._)).MustNotHaveHappened();
         }
 
+        // Carlos 29/12/26 (ficha 35670, cliente desde 2021 que rellenó el formulario): el origen dice de dónde nació el cliente
+        [TestMethod]
+        public async Task Regresion_ClienteQueYaLoEraAntesDeLaCampana_NoRecibeElOrigenPeroSeAvisaUnaVez()
+        {
+            IAvisadorLeadsNuevos avisador = A.Fake<IAvisadorLeadsNuevos>();
+            importador = new ImportadorLeadsMeta(repositorio, alta, errores.Add, () => new DateTime(2026, 11, 9, 12, 0, 0), avisador);
+            _ = A.CallTo(() => repositorio.BuscarParecido("1", "600111222", "ana@ejemplo.com"))
+                .Returns(Task.FromResult(new ClienteParecidoLead { Cliente = "15000", Vendedor = "XX", Contacto = "0" }));
+            // 30 días antes del formulario (05/11/26)
+            _ = A.CallTo(() => repositorio.EsClienteAnterior("1", "15000", new DateTime(2026, 10, 6))).Returns(Task.FromResult(true));
+            A.CallTo(() => repositorio.ApuntarLeadDeClienteAnterior("1", "15000", ORIGEN, "2000000000000001", "u")).ReturnsNextFromSequence(Task.FromResult(true), Task.FromResult(false));
+
+            ResultadoImportacionLeadsDTO r = await importador.Importar(new[] { Lead() }, ORIGEN, ensayo: false, "u");
+            _ = await importador.Importar(new[] { Lead() }, ORIGEN, ensayo: false, "u");
+
+            Assert.AreEqual(ImportadorLeadsMeta.CODIGO_YA_EXISTIA, r.Leads[0].Codigo);
+            Assert.AreEqual("15000", r.Leads[0].Cliente);
+            Assert.AreEqual(ImportadorLeadsMeta.MOTIVO_CLIENTE_ANTERIOR, r.Leads[0].Motivo);
+            A.CallTo(() => repositorio.PonerOrigenLead(A<string>._, A<string>._, A<string>._, A<DateTime>._, A<string>._, A<bool>._, A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => alta.PublicarConOrigen(A<string>._, A<string>._, A<string>._, A<DateTime>._, A<bool>._, A<string>._)).MustNotHaveHappened();
+            A.CallTo(() => avisador.Avisar(A<LeadNuevoAviso>.That.Matches(x => x.Cliente == "15000" && x.Vendedor == "XX"))).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task ClienteQueYaLoEraAntesDeLaCampana_EnEnsayoNoApuntaNada()
+        {
+            _ = A.CallTo(() => repositorio.BuscarParecido(A<string>._, A<string>._, A<string>._))
+                .Returns(Task.FromResult(new ClienteParecidoLead { Cliente = "15000" }));
+            _ = A.CallTo(() => repositorio.EsClienteAnterior(A<string>._, A<string>._, A<DateTime>._)).Returns(Task.FromResult(true));
+
+            ResultadoImportacionLeadsDTO r = await importador.Importar(new[] { Lead() }, ORIGEN, ensayo: true, "u");
+
+            Assert.AreEqual(ImportadorLeadsMeta.MOTIVO_CLIENTE_ANTERIOR, r.Leads[0].Motivo);
+            A.CallTo(() => repositorio.ApuntarLeadDeClienteAnterior(A<string>._, A<string>._, A<string>._, A<string>._, A<string>._)).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task ClienteConOtroOrigenYActividadAnterior_NoSeMiraSiEraCliente()
+        {
+            _ = A.CallTo(() => repositorio.BuscarParecido(A<string>._, A<string>._, A<string>._))
+                .Returns(Task.FromResult(new ClienteParecidoLead { Cliente = "15000", Origen = ORIGEN }));
+
+            ResultadoImportacionLeadsDTO r = await importador.Importar(new[] { Lead() }, ORIGEN, ensayo: false, "u");
+
+            A.CallTo(() => repositorio.EsClienteAnterior(A<string>._, A<string>._, A<DateTime>._)).MustNotHaveHappened();
+            A.CallTo(() => repositorio.PonerOrigenLead("1", "15000", ORIGEN, A<DateTime>._, A<string>._, A<bool>._, A<string>._)).MustHaveHappenedOnceExactly();
+        }
+
         [TestMethod]
         public async Task ClienteConOtroOrigen_NoSePisaElOrigen()
         {

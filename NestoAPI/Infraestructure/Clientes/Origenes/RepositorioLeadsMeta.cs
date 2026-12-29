@@ -17,12 +17,39 @@ namespace NestoAPI.Infraestructure.Clientes.Origenes
     /// </summary>
     public class RepositorioLeadsMetaSql : IRepositorioLeadsMeta
     {
+        /// <summary>Tabla de Modificaciones donde queda el lead de un cliente que ya existía (Anterior = el lead, Nuevo = «cliente: …»).</summary>
+        internal const string TABLA_LEAD_CLIENTE_ANTERIOR = "ClientesLeadMeta";
+
+        // Primero el lead guardado con el origen; si no, el de un cliente que ya existía (29/12/26), que no lleva origen.
         internal const string SQL_CLIENTE_DEL_LEAD = @"
+DECLARE @c varchar(10);
 IF COL_LENGTH(N'dbo.ClientesOrigen', N'LeadExternoId') IS NOT NULL
-    EXEC sp_executesql N'SELECT TOP 1 RTRIM(Cliente) FROM dbo.ClientesOrigen WITH (NOLOCK) WHERE Empresa = @empresa AND LeadExternoId = @lead',
-        N'@empresa char(3), @lead nvarchar(50)', @empresa, @lead;
-ELSE
-    SELECT CAST(NULL AS varchar(10));";
+    EXEC sp_executesql N'SELECT TOP 1 @c = RTRIM(Cliente) FROM dbo.ClientesOrigen WITH (NOLOCK) WHERE Empresa = @empresa AND LeadExternoId = @lead',
+        N'@empresa char(3), @lead nvarchar(50), @c varchar(10) OUTPUT', @empresa, @lead, @c OUTPUT;
+IF @c IS NULL
+    SELECT TOP 1 @c = LEFT(Nuevo, CHARINDEX(N':', Nuevo + N':') - 1) FROM Modificaciones WITH (NOLOCK)
+    WHERE Tabla = N'" + TABLA_LEAD_CLIENTE_ANTERIOR + @"' AND Anterior = @lead ORDER BY id DESC;
+SELECT @c;";
+
+        // Ya era cliente: alguna línea de pedido (empresa de la ficha o la 3, que comparte números de cliente) o algún rapport anterior a @antes.
+        internal const string SQL_ES_CLIENTE_ANTERIOR = @"
+SELECT CAST(CASE WHEN
+    EXISTS (SELECT 1 FROM LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa IN (@empresa, '3  ') AND l.[Nº Cliente] = @cliente AND l.[Fecha Entrega] < @antes)
+ OR EXISTS (SELECT 1 FROM SeguimientoCliente s WITH (NOLOCK) WHERE s.Empresa = @empresa AND s.[Número] = @cliente AND s.Fecha < @antes)
+THEN 1 ELSE 0 END AS bit);";
+
+        internal const string SQL_APUNTAR_LEAD_CLIENTE_ANTERIOR = @"
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DECLARE @apuntado bit = 0;
+IF NOT EXISTS (SELECT 1 FROM Modificaciones WITH (UPDLOCK, HOLDLOCK) WHERE Tabla = N'" + TABLA_LEAD_CLIENTE_ANTERIOR + @"' AND Anterior = @lead)
+BEGIN
+    INSERT INTO Modificaciones (Tabla, Anterior, Nuevo, Usuario)
+    VALUES (N'" + TABLA_LEAD_CLIENTE_ANTERIOR + @"', @lead, CONCAT(RTRIM(@cliente), N': ya era cliente; pide información por ', @origen), @usuario);
+    SET @apuntado = 1;
+END
+COMMIT TRANSACTION;
+SELECT @apuntado;";
 
         // El teléfono de la ficha y el de las personas de contacto; el correo, el de las personas de contacto.
         private const string CONDICION_PARECIDO = @"
@@ -97,6 +124,36 @@ SELECT @resultado;";
                     new SqlParameter("@empresa", SqlDbType.Char, 3) { Value = empresa },
                     new SqlParameter("@lead", SqlDbType.NVarChar, 50) { Value = lead }).ToListAsync().ConfigureAwait(false);
                 return filas.FirstOrDefault(f => !string.IsNullOrWhiteSpace(f));
+            }
+        }
+
+        public async Task<bool> EsClienteAnterior(string empresa, string cliente, DateTime antesDe)
+        {
+            using (NVEntities db = crearContexto())
+            {
+                List<bool> filas = await db.Database.SqlQuery<bool>(SQL_ES_CLIENTE_ANTERIOR,
+                    new SqlParameter("@empresa", SqlDbType.Char, 3) { Value = empresa },
+                    new SqlParameter("@cliente", SqlDbType.Char, 10) { Value = cliente },
+                    new SqlParameter("@antes", SqlDbType.DateTime) { Value = antesDe }).ToListAsync().ConfigureAwait(false);
+                return filas.FirstOrDefault();
+            }
+        }
+
+        public async Task<bool> ApuntarLeadDeClienteAnterior(string empresa, string cliente, string origen, string lead, string usuario)
+        {
+            if (string.IsNullOrWhiteSpace(lead))
+            {
+                return true; // sin id no hay con qué recordarlo: se avisa (el fichero a mano, que no se repite solo)
+            }
+            using (NVEntities db = crearContexto())
+            {
+                List<bool> filas = await db.Database.SqlQuery<bool>(SQL_APUNTAR_LEAD_CLIENTE_ANTERIOR,
+                    new SqlParameter("@cliente", SqlDbType.Char, 10) { Value = cliente },
+                    new SqlParameter("@origen", SqlDbType.VarChar, 30) { Value = origen },
+                    new SqlParameter("@lead", SqlDbType.NVarChar, 50) { Value = lead },
+                    new SqlParameter("@usuario", SqlDbType.VarChar, 50) { Value = UsuarioAuditoriaHelper.ParaAuditoria(usuario) })
+                    .ToListAsync().ConfigureAwait(false);
+                return filas.FirstOrDefault();
             }
         }
 

@@ -252,7 +252,7 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             new OpcionPortesNota
             {
                 Codigo = FACTURA_SOLO_PORTES,
-                Texto = $"Enviarla y hacer una factura solo con los portes ({Euros(portes)} sin IVA): se crea un pedido nuevo con los portes, que sale y se factura junto con la nota."
+                Texto = $"Enviarla y hacer una factura solo con los portes ({Euros(portes)} sin IVA): se crea un pedido nuevo con los portes, con tarjeta y prepago, que sale y se factura junto con la nota."
             }
         };
 
@@ -312,6 +312,10 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             => $"Almacén {despues.Almacen}, ruta {despues.Ruta}, entrega {Fecha(fecha)}" + (despues.SeRecoge ? "" : ", todo junto")
                + (pedidoPortes.HasValue ? $"; portes ({Euros(portes)} sin IVA) en el pedido {pedidoPortes}" : "");
 
+        /// <summary>Carlos 29/12/26: el pedido solo de portes va SIEMPRE con tarjeta y prepago, nunca con la forma de pago de la nota ni contra reembolso.</summary>
+        public const string FORMA_PAGO_PORTES = Constantes.FormasPago.TARJETA;
+        public const string PLAZOS_PAGO_PORTES = Constantes.PlazosPago.PREPAGO;
+
         /// <summary>Lo que se le dice a quien guarda.</summary>
         public static string Aviso(int nota, EntregaNota antes, EntregaNota despues, DateTime fecha, bool sinFecha, int? pedidoPortes, decimal portes,
             string formaPago, string plazosPago, bool yaTeniaPedidoDePortes)
@@ -322,8 +326,8 @@ namespace NestoAPI.Infraestructure.NotasEntrega
                 : $"La nota de entrega {nota} se recoge en {sede} (ruta {despues.Ruta})" + (sinFecha ? ", sin fecha de entrega: póngala cuando se sepa." : $", a partir del {Fecha(fecha)}.");
             if (pedidoPortes.HasValue)
             {
-                texto += $" Los portes ({Euros(portes)} sin IVA) van en el pedido {pedidoPortes}, que sale con ella. Tiene la forma de pago {formaPago?.Trim()} y los plazos " +
-                    $"{plazosPago?.Trim()} de la nota: compruebe que el cliente los va a pagar así.";
+                texto += $" Los portes ({Euros(portes)} sin IVA) van en el pedido {pedidoPortes}, que sale con ella. Ese pedido va con tarjeta y prepago, no con la forma " +
+                    "de pago de la nota: acuerde con el cliente cómo los paga.";
             }
             else if (despues.SeRecoge && yaTeniaPedidoDePortes)
             {

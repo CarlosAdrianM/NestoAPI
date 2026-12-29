@@ -271,9 +271,10 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             {
                 CodigoPostal = codigoPostal,
                 Ruta = despues.Ruta,
-                FormaPago = nota.Forma_Pago?.Trim(),
-                PlazosPago = nota.PlazosPago?.Trim(),
-                CCC = nota.CCC,
+                // Carlos 29/12/26: los portes van siempre con tarjeta y prepago (ver CrearPedidoPortes), así que se calculan así: sin comisión de reembolso
+                FormaPago = ReglaCambioEntregaNota.FORMA_PAGO_PORTES,
+                PlazosPago = ReglaCambioEntregaNota.PLAZOS_PAGO_PORTES,
+                CCC = null,
                 PeriodoFacturacion = nota.Periodo_Facturacion?.Trim(),
                 NotaEntrega = false,
                 EsCanalExterno = EsCanalExterno(nota),
@@ -370,6 +371,11 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             cabecera.NotaEntrega = false;
             cabecera.PedidoOrigen = null; // solo lo llevan las notas de entrega
             cabecera.ComentarioPicking = null;
+            // Carlos 29/12/26: nunca la forma de pago de la nota. A plazos o financiada no tiene sentido para unos euros, y contra reembolso la agencia
+            // cobra más de lo que se factura: tarjeta y prepago, y el usuario acuerda con el cliente cómo los paga.
+            cabecera.Forma_Pago = ReglaCambioEntregaNota.FORMA_PAGO_PORTES;
+            cabecera.PlazosPago = ReglaCambioEntregaNota.PLAZOS_PAGO_PORTES;
+            cabecera.CCC = null;
             cabecera.Primer_Vencimiento = PrimerVencimiento(cabecera, hoy);
             string vendedor = VendedorCuentaContable(pedido);
             foreach (LineaPedidoVentaDTO dto in pedidoPortes.Lineas)

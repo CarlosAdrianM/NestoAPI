@@ -844,3 +844,22 @@ El contacto 0 tiene como entrega por defecto el 2 y el 2 tiene el 0; como Empres
 Ojo: pasar una entidad de Modified a Unchanged con `DbContext` le devuelve los valores leídos; por eso se guardan antes sus valores
 (`CurrentValues.Clone()`) y se le vuelven a poner. Tests contra LocalDB: `DejarDeVisitar_ContactosQueSeApuntanUnoAOtro_SeGuardanTodos` y
 `DejarDeVisitar_FallaUnaFichaAMitad_NoQuedaNinguna`. Cualquier otro camino que guarde dos contactos cruzados a la vez fallará igual.
+
+## Lead de Meta de quien ya era cliente: no se le pone el origen de la campaña (29/12/26)
+
+Caso: ficha 35670, cliente desde abril de 2021 (un pedido y visitas en 2021-2022), que el 24/12/26 rellenó el formulario de Harmonia. El
+importador la reconoció por el teléfono, pero como no tenía ningún origen apuntado (es anterior a que existiera el dato) le puso
+META-HARMONIA-0926, y pasaba a contar como «captada por la campaña». Carlos: «su origen no es ese». Lo mismo con la 14046 (la prueba de Laura).
+
+- **La regla** (`ImportadorLeadsMeta.YaExistente`): si la ficha que ya existía NO tiene origen y ya era cliente, no se le pone. «Ya era cliente» =
+  alguna línea de pedido (empresa de la ficha o la 3) o algún rapport de más de `DIAS_CLIENTE_ANTERIOR` (30) días antes del formulario
+  (`IRepositorioLeadsMeta.EsClienteAnterior`, `SQL_ES_CLIENTE_ANTERIOR`). Con los datos del 29/12/26 separa justo las dos fichas (35670 y 14046) de
+  las otras 17. Una ficha creada a mano unos días antes del formulario (el lead que llamó primero) sigue recibiendo el origen, como antes.
+- **Se le atiende igual**: su vendedor recibe el mismo aviso de lead, UNA vez. Para no repetirlo, el lead queda en `Modificaciones` (Tabla
+  `ClientesLeadMeta`, Anterior = id del lead, Nuevo = «cliente: ya era cliente; pide información por ORIGEN»; `ApuntarLeadDeClienteAnterior`), y
+  `ClienteDelLead` lo busca ahí después de `ClientesOrigen.LeadExternoId`. No se publica a Odoo con origen ni se toca el boletín.
+- Motivo en la rejilla: «Ya era cliente antes de la campaña: no se le pone el origen.» (`MOTIVO_CLIENTE_ANTERIOR`), también en ensayo (sin apuntar).
+- **Sin probar contra la BD**: `SQL_APUNTAR_LEAD_CLIENTE_ANTERIOR` (escribe). Las dos consultas de lectura sí se han lanzado contra producción.
+- Quitar el origen ya puesto: `PUT api/Clientes/1/{cliente}/Origen` con Origen null, DESPUÉS de publicar (con el importador viejo, la siguiente
+  pasada se lo volvería a poner). Al quitarlo se pierde su `LeadExternoId`, así que la siguiente pasada que relea ese lead lo apuntará y avisará
+  una vez más a su vendedor.

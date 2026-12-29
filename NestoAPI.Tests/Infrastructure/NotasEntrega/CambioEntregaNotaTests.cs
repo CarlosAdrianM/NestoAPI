@@ -262,7 +262,10 @@ namespace NestoAPI.Tests.Infrastructure.NotasEntrega
             Assert.IsTrue(pedido.ServirJunto);
             Assert.AreEqual("15339", pedido.Nº_Cliente);
             Assert.AreEqual("FW", pedido.Ruta);
-            Assert.AreEqual("EFC", pedido.Forma_Pago);
+            // Carlos 29/12/26: nunca la forma de pago de la nota (aquí EFC, contra reembolso): tarjeta y prepago
+            Assert.AreEqual(Constantes.FormasPago.TARJETA, pedido.Forma_Pago);
+            Assert.AreEqual(Constantes.PlazosPago.PREPAGO, pedido.PlazosPago);
+            Assert.IsNull(pedido.CCC);
             Assert.AreEqual($"Portes del envío de la nota de entrega {NOTA}", pedido.Comentarios);
             LinPedidoVta linea = cambio.LineasPortes.Single();
             Assert.AreEqual((byte?)Constantes.TiposLineaVenta.CUENTA_CONTABLE, linea.TipoLinea);
@@ -272,7 +275,7 @@ namespace NestoAPI.Tests.Infrastructure.NotasEntrega
             Assert.AreEqual(SALIDA, linea.Fecha_Entrega, "la misma fecha que la nota");
             StringAssert.Contains(nota.Comentarios, $"Los portes van en el pedido {PORTES}.");
             Assert.AreEqual(2, nota.LinPedidoVtas.Count, "la nota nunca lleva portes");
-            StringAssert.Contains(cambio.Aviso.Mensaje, "compruebe que el cliente los va a pagar así");
+            StringAssert.Contains(cambio.Aviso.Mensaje, "va con tarjeta y prepago, no con la forma de pago de la nota: acuerde con el cliente cómo los paga");
 
             A.CallTo(() => db.CabPedidoVtas.Add(A<CabPedidoVta>._)).MustNotHaveHappened();
             await cambio.AlGuardar(NOTA, null).Ejecutar();
