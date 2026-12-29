@@ -410,3 +410,21 @@ Test: `SeguridadEndpointsSinAuthorizeTests.ComprasYContabilidad_TodoElControlado
 - Se pone con `PUT api/ParametrosUsuario` (cada uno el suyo; Dirección e Informática, el de cualquiera). El PUT necesita la fila «(defecto)», vacía:
   `Scripts/Novedad1797_AvisosNoRecibir.sql`, sin lanzar. Sin pantalla.
 - Tests: `AvisosSilenciadosTests`.
+
+## Invitados a una sugerencia privada de Novedades (NestoAPI#936, 29/12/26)
+
+Una privada (#650) la veían solo quien la envió y Dirección / Informática. Ahora se puede invitar a otros usuarios, al crearla o después: la ven, la
+comentan y se les puede mencionar.
+
+- UNA regla: `PrivacidadNovedades` (`PuedeVer`, `PuedeRecibirAviso`, `EstoyInvitado`, `PuedeCambiarInvitados`), leída una vez por petición con
+  `LectorPrivacidadNovedades`, el mismo que usa el job de los recordatorios. Los endpoints no miran la lista por su cuenta.
+- Tabla `dbo.NovedadesInvitados`, fuera del EDMX (`Scripts/NovedadesInvitados.sql`, sin lanzar). Sin ella todo sigue como antes: no hay a quién invitar,
+  y mandar invitados da un 400 claro. Si no se puede leer, cerrado: solo el autor y Dirección / Informática.
+- Aditivo: `Invitados` en `POST api/Novedades/Sugerencias` (claves, solo con `Privada`; se graban en la misma transacción), `Invitados` y
+  `PuedeCambiarInvitados` en la sugerencia, `GET api/Novedades/Invitables?ambito=` y `PUT api/Novedades/{id}/Invitados` con la lista COMPLETA.
+- Cambian la lista solo su autor y Dirección / Informática (403 a los invitados, 404 a quien no la ve). Como mucho 20. El autor nunca es invitado y un
+  cliente de la tienda tampoco. Se reconoce al invitado por su clave o por su usuario sin el dominio (Nesto y NestoApp tienen claves distintas).
+- Avisos: al nuevo invitado, que le han invitado; y en una privada CON invitados, cada comentario avisa a los demás invitados y a su autor (un aviso por
+  persona y comentario). Sin invitados, los avisos de siempre. Los recordatorios de respuesta dejan de esperar a quien ya no la ve (`DejarDeEsperar`).
+- Si se hace pública, los invitados se quedan guardados pero no cuentan. Quien está invitado la sigue viendo cerrada o descartada, como su autor.
+- Tests: `NovedadesInvitadosTests`.

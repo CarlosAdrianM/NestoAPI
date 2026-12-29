@@ -115,14 +115,19 @@ namespace NestoAPI.Infraestructure.Novedades
                             @texto, @imagen, @tipo, @usuario, @nombre, SYSDATETIME(), 'Pendiente', @contexto);";
                 // NestoAPI#650: la privada se crea y se marca en la misma transacción (la marca, con SQL dinámico
                 // porque la columna puede no existir aún; el controlador lo comprueba antes). La pública, como siempre.
+                // NestoAPI#936: los invitados, en esa misma transacción (o se crea con ellos o no se crea).
+                var parametrosInvitados = new List<SqlParameter>();
+                string sqlInvitados = s.Privada ? RepositorioInvitadosNovedadesSql.SqlAnadir(s.Invitados, s.SugeridaPor, parametrosInvitados) : string.Empty;
                 string sql = !s.Privada
                     ? string.Format(INSERT, string.Empty)
                     : "SET XACT_ABORT ON; BEGIN TRAN; DECLARE @nueva TABLE (Id int); " +
                       string.Format(INSERT, "INTO @nueva (Id)") +
                       " DECLARE @id int = (SELECT Id FROM @nueva);" +
                       " EXEC sp_executesql N'UPDATE dbo.Novedades SET Privada = 1 WHERE Id = @id', N'@id int', @id;" +
+                      sqlInvitados +
                       " COMMIT; SET XACT_ABORT OFF; SELECT @id;";
-                return db.Database.SqlQuery<int>(sql,
+                var parametros = new List<SqlParameter>
+                {
                     // NestoAPI#558: Incidencia para «Algo no funciona»; si no, Nuevo como siempre
                     new SqlParameter("@categoria", SqlDbType.NVarChar, 20) { Value = string.IsNullOrWhiteSpace(s.Categoria) ? ReglasSugerenciasNovedades.CATEGORIA_SUGERENCIA : s.Categoria },
                     new SqlParameter("@contexto", SqlDbType.NVarChar, -1) { Value = (object)s.Contexto ?? DBNull.Value },
@@ -133,7 +138,10 @@ namespace NestoAPI.Infraestructure.Novedades
                     new SqlParameter("@texto", SqlDbType.NVarChar, 2000) { Value = s.TextoOriginal },
                     new SqlParameter("@imagen", SqlDbType.VarBinary, -1) { Value = (object)s.Imagen ?? DBNull.Value },
                     new SqlParameter("@tipo", SqlDbType.VarChar, 30) { Value = (object)s.ImagenTipo ?? DBNull.Value },
-                    new SqlParameter("@nombre", SqlDbType.NVarChar, 100) { Value = s.SugeridaNombre }).Single();
+                    new SqlParameter("@nombre", SqlDbType.NVarChar, 100) { Value = s.SugeridaNombre }
+                };
+                parametros.AddRange(parametrosInvitados);
+                return db.Database.SqlQuery<int>(sql, parametros.ToArray()).Single();
             }
         }
 

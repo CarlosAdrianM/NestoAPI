@@ -1377,6 +1377,8 @@
     <Compile Include="Infraestructure\Novedades\ReglasSugerenciasNovedades.cs" />
     <Compile Include="Infraestructure\Novedades\ReglasMenciones.cs" />
     <Compile Include="Infraestructure\Novedades\ReglasPrivacidadNovedades.cs" />
+    <Compile Include="Infraestructure\Novedades\InvitadosNovedades.cs" />
+    <Compile Include="Infraestructure\Novedades\EnvioAvisosNovedades.cs" />
     <Compile Include="Infraestructure\Novedades\ReglasPerfilesNovedades.cs" />
     <Compile Include="Infraestructure\Novedades\ReglasVersionesNovedades.cs" />
     <Compile Include="Infraestructure\Novedades\ReglasAdjuntosNovedades.cs" />

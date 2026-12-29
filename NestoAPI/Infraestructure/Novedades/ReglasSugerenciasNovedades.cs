@@ -83,7 +83,8 @@ namespace NestoAPI.Infraestructure.Novedades
         /// descartó si no se ha vuelto a tocar) o el último comentario, lo que sea más reciente. No hay una
         /// fecha de cambio de estado propiamente dicha; si faltaran las dos, la de la sugerencia.
         /// </summary>
-        public static bool SeVeEnLaLista(NovedadConSugerenciaFila sugerencia, string usuario, DateTime ahora, bool veCerradasDeTodos = false)
+        public static bool SeVeEnLaLista(NovedadConSugerenciaFila sugerencia, string usuario, DateTime ahora, bool veCerradasDeTodos = false,
+            bool estaInvitado = false)
         {
             if (sugerencia == null)
             {
@@ -93,12 +94,14 @@ namespace NestoAPI.Infraestructure.Novedades
             {
                 return true;
             }
+            // NestoAPI#936: el invitado a una privada la sigue viendo como su autor (para leer la respuesta y contestar)
+            bool suya = estaInvitado || EsSuAutor(sugerencia, usuario);
             // Carlos 09/11/26: la Cerrada la ven su autor (para leer la respuesta y reabrirla escribiendo) y Dirección /
             // Informática durante DIAS_CERRADA_VISIBLE días desde el cierre (Fecha_Modificación: la pone el PUT o el job
             // al cerrarla); los demás, ya no.
             if (string.Equals(sugerencia.Estado?.Trim(), ESTADO_CERRADA, StringComparison.OrdinalIgnoreCase))
             {
-                if (!veCerradasDeTodos && !EsSuAutor(sugerencia, usuario))
+                if (!veCerradasDeTodos && !suya)
                 {
                     return false;
                 }
@@ -106,7 +109,7 @@ namespace NestoAPI.Infraestructure.Novedades
                 return cierre.HasValue && cierre.Value >= ahora.AddDays(-DIAS_CERRADA_VISIBLE);
             }
             if (!string.Equals(sugerencia.Estado, ESTADO_DESCARTADA, StringComparison.OrdinalIgnoreCase)
-                || !EsSuAutor(sugerencia, usuario))
+                || !suya)
             {
                 return false;
             }

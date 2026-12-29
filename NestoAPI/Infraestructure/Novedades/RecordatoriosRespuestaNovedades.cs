@@ -26,16 +26,33 @@ namespace NestoAPI.Infraestructure.Novedades
         private readonly Func<DateTime> reloj;
         private readonly Func<DateTime, bool> esLaborable;
         private readonly Func<bool> activo;
+        // NestoAPI#936: null = sin mirar la privacidad (los tests de antes)
+        private readonly Func<PrivacidadNovedades> leerPrivacidad;
+        private readonly Func<IEnumerable<string>> quienesRevisan;
 
         public RecordatoriosRespuestaNovedades()
             : this(new RepositorioEsperaRespuestaNovedadesSql(), new ServicioFeedbackNovedades(), new ServicioNotificacionesPush(),
-                  () => DateTime.Now, EsLaborableOficina, RecordatoriosRespuestaNovedadesJobsService.Activo)
+                  () => DateTime.Now, EsLaborableOficina, RecordatoriosRespuestaNovedadesJobsService.Activo,
+                  LeerPrivacidadDelJob, LeerQuienesRevisan)
         {
         }
 
+        /// <summary>El job no es ningún usuario: solo se usa para saber a quién se puede avisar.</summary>
+        private static PrivacidadNovedades LeerPrivacidadDelJob() => LectorPrivacidadNovedades.Leer(
+            new ServicioNovedades(), new RepositorioInvitadosNovedadesSql(), null, false, null,
+            ex => Registrar(new Exception("Novedades (recordatorios de respuesta): no se pudieron leer las sugerencias privadas. " + ex.Message, ex)),
+            ex => Registrar(new Exception("Novedades (recordatorios de respuesta): no se pudieron leer los invitados. " + ex.Message, ex)));
+
+        private static IEnumerable<string> LeerQuienesRevisan() =>
+            Verifactu.MiembrosGrupoDominio.Leer(Constantes.GruposSeguridad.DIRECCION)
+                .Concat(Verifactu.MiembrosGrupoDominio.Leer(Controllers.NovedadesController.GRUPO_INFORMATICA));
+
         internal RecordatoriosRespuestaNovedades(IRepositorioEsperaRespuestaNovedades repositorio, IServicioFeedbackNovedades feedback,
-            IServicioNotificacionesPush notificaciones, Func<DateTime> reloj, Func<DateTime, bool> esLaborable, Func<bool> activo)
+            IServicioNotificacionesPush notificaciones, Func<DateTime> reloj, Func<DateTime, bool> esLaborable, Func<bool> activo,
+            Func<PrivacidadNovedades> leerPrivacidad = null, Func<IEnumerable<string>> quienesRevisan = null)
         {
+            this.leerPrivacidad = leerPrivacidad;
+            this.quienesRevisan = quienesRevisan;
             this.repositorio = repositorio;
             this.feedback = feedback;
             this.notificaciones = notificaciones;
@@ -59,12 +76,28 @@ namespace NestoAPI.Infraestructure.Novedades
                 return resultados;
             }
             DateTime ahora = reloj();
+            PrivacidadNovedades privacidad = null;
             foreach (EsperaRespuestaNovedad espera in repositorio.LeerEsperando() ?? new List<EsperaRespuestaNovedad>())
             {
                 AccionEsperaRespuesta accion = ReglasEsperaRespuestaNovedades.Decidir(espera, ahora, esLaborable);
                 if (accion == AccionEsperaRespuesta.Nada)
                 {
                     continue;
+                }
+                // NestoAPI#936: a quien se le ha quitado la invitación (o ya no puede ver la privada) no se le recuerda nada
+                if (leerPrivacidad != null && ReglasEsperaRespuestaNovedades.Esperados(espera).Count > 0)
+                {
+                    privacidad = privacidad ?? leerPrivacidad();
+                    EsperadosPrivada quedan = QuitarLosQueNoLaVen(espera, privacidad);
+                    if (quedan == EsperadosPrivada.NoSeSabe)
+                    {
+                        continue; // mañana se vuelve a mirar
+                    }
+                    if (quedan == EsperadosPrivada.Ninguno)
+                    {
+                        resultados.Add(DejarDeEsperar(espera, ensayo));
+                        continue;
+                    }
                 }
                 bool esIncidencia = ReglasEsperaRespuestaNovedades.EsIncidencia(espera);
                 // NestoAPI#783: a quien se le hizo la pregunta (los @mencionados); sin mención, al autor
@@ -120,6 +153,63 @@ namespace NestoAPI.Infraestructure.Novedades
             return resultados;
         }
 
+        private enum EsperadosPrivada { Alguno, Ninguno, NoSeSabe }
+
+        /// <summary>
+        /// Deja en la espera (en memoria) solo a los que pueden recibir avisos de la novedad, según LA regla de privacidad.
+        /// NoSeSabe si no se han podido leer las privadas, los invitados o los grupos del dominio y por eso faltaría alguien.
+        /// </summary>
+        private EsperadosPrivada QuitarLosQueNoLaVen(EsperaRespuestaNovedad espera, PrivacidadNovedades privacidad)
+        {
+            List<string> revisan = null;
+            List<MencionableDTO> esperados = ReglasEsperaRespuestaNovedades.Esperados(espera);
+            List<MencionableDTO> quedan = esperados
+                .Where(e => privacidad.PuedeRecibirAviso(espera.Id, e.Clave,
+                    () => revisan ?? (revisan = (quienesRevisan?.Invoke() ?? Enumerable.Empty<string>()).ToList())))
+                .ToList();
+            if (quedan.Count == esperados.Count)
+            {
+                return EsperadosPrivada.Alguno;
+            }
+            if (privacidad.NoSeHaPodidoLeer || privacidad.InvitadosSinLeer || revisan == null || revisan.Count == 0)
+            {
+                return EsperadosPrivada.NoSeSabe;
+            }
+            if (quedan.Count == 0)
+            {
+                return EsperadosPrivada.Ninguno;
+            }
+            espera.EsperandoRespuestaDe = ReglasEsperaRespuestaNovedades.SerializarEsperados(quedan);
+            return EsperadosPrivada.Alguno;
+        }
+
+        /// <summary>Ya no la ve nadie de los que tenían que contestar: se quita la espera, sin comentario ni aviso ni cerrarla.</summary>
+        private ResultadoRecordatorioRespuestaDTO DejarDeEsperar(EsperaRespuestaNovedad espera, bool ensayo)
+        {
+            var resultado = new ResultadoRecordatorioRespuestaDTO
+            {
+                NovedadId = espera.Id,
+                Titulo = espera.Titulo?.Trim(),
+                Autor = espera.SugeridaNombre?.Trim(),
+                EsperandoDesde = espera.EsperandoRespuestaDesde,
+                Accion = ReglasEsperaRespuestaNovedades.ACCION_DEJAR_DE_ESPERAR,
+                Ensayo = ensayo
+            };
+            if (!ensayo)
+            {
+                try
+                {
+                    repositorio.BorrarEspera(espera.Id, false, ReglasFeedbackNovedades.USUARIO_ASISTENTE);
+                }
+                catch (Exception ex)
+                {
+                    resultado.Error = ex.Message;
+                    Registrar(new Exception($"Novedades (recordatorios de respuesta): no se pudo quitar la espera de la {espera.Id}. {ex.Message}", ex));
+                }
+            }
+            return resultado;
+        }
+
         /// <summary>
         /// El aviso le llega a quien se espera. Si es el autor, por el programa de la sugerencia, como cuando el
         /// asistente le contesta: Nesto, a su campana; NestoApp, push; Ariadna, a su campana. NestoAPI#783: si son
@@ -159,14 +249,7 @@ namespace NestoAPI.Infraestructure.Novedades
             {
                 try
                 {
-                    if (string.Equals(esperado.Aplicacion, Constantes.Aplicaciones.NESTO_APP, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _ = await notificaciones.EnviarAUsuario(esperado.Clave, Constantes.Aplicaciones.NESTO_APP, notificacion).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await notificaciones.GuardarEnBuzonDeUsuario(esperado.Clave, Constantes.Aplicaciones.NESTO, notificacion).ConfigureAwait(false);
-                    }
+                    await EnvioAvisosNovedades.AMencionable(notificaciones, esperado, notificacion).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -179,20 +262,7 @@ namespace NestoAPI.Infraestructure.Novedades
         {
             try
             {
-                string ambito = espera.Ambito?.Trim();
-                if (string.Equals(ambito, Constantes.Aplicaciones.NESTO_APP, StringComparison.OrdinalIgnoreCase))
-                {
-                    // En la app los dispositivos van por el UserName, que es el nombre visible
-                    _ = await notificaciones.EnviarAUsuario(espera.SugeridaNombre?.Trim(), Constantes.Aplicaciones.NESTO_APP, notificacion).ConfigureAwait(false);
-                }
-                else if (string.Equals(ambito, Constantes.Aplicaciones.ARIADNA, StringComparison.OrdinalIgnoreCase))
-                {
-                    await notificaciones.GuardarEnBuzonDeUsuario(espera.SugeridaNombre?.Trim(), Constantes.Aplicaciones.ARIADNA, notificacion).ConfigureAwait(false);
-                }
-                else
-                {
-                    await notificaciones.GuardarEnBuzonDeUsuario(espera.SugeridaPor?.Trim(), Constantes.Aplicaciones.NESTO, notificacion).ConfigureAwait(false);
-                }
+                await EnvioAvisosNovedades.AlAutor(notificaciones, espera.Ambito, espera.SugeridaPor, espera.SugeridaNombre, notificacion).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

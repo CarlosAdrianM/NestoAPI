@@ -40,7 +40,7 @@ namespace NestoAPI.Models.Novedades
         /// <summary>NestoAPI#783: a quién va el recordatorio (los mencionados en la pregunta o, sin mención, el autor).</summary>
         public string Destinatarios { get; set; }
         public DateTime? EsperandoDesde { get; set; }
-        /// <summary>Recordatorio o Cerrar.</summary>
+        /// <summary>Recordatorio, Cerrar o DejarDeEsperar (NestoAPI#936).</summary>
         public string Accion { get; set; }
         /// <summary>Número del recordatorio (1 o 2); 0 al cerrar.</summary>
         public int Recordatorio { get; set; }

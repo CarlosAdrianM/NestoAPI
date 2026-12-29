@@ -37,7 +37,11 @@ namespace NestoAPI.Controllers
             AlmacenCapturas = new AlmacenCapturasNovedadesAzure();
             EsperaRespuesta = new RepositorioEsperaRespuestaNovedadesSql();
             LectorMiembrosGrupo = Infraestructure.Verifactu.MiembrosGrupoDominio.Leer;
+            RepositorioInvitados = new RepositorioInvitadosNovedadesSql();
         }
+
+        /// <summary>NestoAPI#936: los invitados a las sugerencias privadas. null = no hay ninguno ni se puede invitar.</summary>
+        internal IRepositorioInvitadosNovedades RepositorioInvitados { get; set; }
 
         /// <summary>
         /// NestoAPI#650: los miembros (sin dominio) de un grupo del dominio, para saber a quién se puede avisar de
@@ -331,7 +335,7 @@ namespace NestoAPI.Controllers
             bool veCerradasDeTodos = ReglasPerfilesNovedades.EsDireccionOInformatica(User);
             List<SugerenciaNovedadDTO> sugerencias = servicio.LeerSugerencias(incluirCerradas || descartadasDelAutor)
                 .Where(s => EsDelAmbito(s.Ambito, ambitoEfectivo))
-                .Where(s => incluirCerradas || ReglasSugerenciasNovedades.SeVeEnLaLista(s, usuario, ahora, veCerradasDeTodos))
+                .Where(s => incluirCerradas || ReglasSugerenciasNovedades.SeVeEnLaLista(s, usuario, ahora, veCerradasDeTodos, privacidad.EstoyInvitado(s.Id)))
                 // NestoAPI#650: las privadas, solo para su autor y Dirección / Informática
                 .Where(s => privacidad.PuedeVerEnLista(s.Id, s.Version, s.SugeridaPor))
                 .Select(s => s.ADto())
@@ -396,6 +400,7 @@ namespace NestoAPI.Controllers
         #region NestoAPI#650: sugerencias privadas
 
         private static int privadasFalloRegistrado;
+        private static int invitadosFalloRegistrado;
         private PrivacidadNovedades privacidadPeticion;
         private System.Security.Principal.IPrincipal privacidadDe;
         private List<string> quienesRevisan;
@@ -414,20 +419,31 @@ namespace NestoAPI.Controllers
             privacidadDe = User;
             string usuario = ReglasFeedbackNovedades.ClaveUsuario(User);
             bool revisa = PuedeRevisarFeedback();
-            try
-            {
-                privacidadPeticion = PrivacidadNovedades.Desde(servicio.LeerPrivadas(), usuario, revisa);
-            }
-            catch (Exception ex)
-            {
-                if (Interlocked.Exchange(ref privadasFalloRegistrado, 1) == 0)
+            // NestoAPI#936: al invitado se le reconoce por su clave o por su nombre de usuario (en las apps la clave es el Id de
+            // Identity). Un cliente de la tienda nunca es un invitado, se llame como se llame su usuario.
+            string[] identidades = usuario == null || ReglasFeedbackNovedades.Cliente(User) == ReglasFeedbackNovedades.CLIENTE_TIENDA
+                ? new string[0]
+                : new[] { usuario, User.Identity.Name };
+            privacidadPeticion = LectorPrivacidadNovedades.Leer(servicio, RepositorioInvitados, usuario, revisa, identidades,
+                ex =>
                 {
-                    RegistrarSinRomper(new Exception("Novedades (NestoAPI#650): no se pudieron leer las sugerencias privadas; " +
-                        "a quien no es de Dirección / Informática solo se le enseñan las novedades y sus sugerencias. " + ex.Message, ex));
-                }
-                privacidadPeticion = PrivacidadNovedades.SinPoderLeer(usuario, revisa);
-            }
+                    if (Interlocked.Exchange(ref privadasFalloRegistrado, 1) == 0)
+                    {
+                        RegistrarSinRomper(new Exception("Novedades (NestoAPI#650): no se pudieron leer las sugerencias privadas; " +
+                            "a quien no es de Dirección / Informática solo se le enseñan las novedades y sus sugerencias. " + ex.Message, ex));
+                    }
+                },
+                RegistrarFalloInvitados);
             return privacidadPeticion;
+        }
+
+        private static void RegistrarFalloInvitados(Exception ex)
+        {
+            if (Interlocked.Exchange(ref invitadosFalloRegistrado, 1) == 0)
+            {
+                RegistrarSinRomper(new Exception("Novedades (NestoAPI#936): no se pudieron leer los invitados a las sugerencias privadas; " +
+                    "de momento solo las ven su autor y Dirección / Informática. " + ex.Message, ex));
+            }
         }
 
         private static void MarcarPrivadas(IEnumerable<SugerenciaNovedadDTO> sugerencias, PrivacidadNovedades privacidad)
@@ -435,6 +451,8 @@ namespace NestoAPI.Controllers
             foreach (SugerenciaNovedadDTO s in sugerencias)
             {
                 s.Privada = privacidad.EsPrivada(s.Id);
+                s.Invitados = s.Privada ? privacidad.Invitados(s.Id) : null; // NestoAPI#936
+                s.PuedeCambiarInvitados = privacidad.PuedeCambiarInvitados(s.Id);
             }
         }
 
@@ -462,7 +480,7 @@ namespace NestoAPI.Controllers
             return quienesRevisan;
         }
 
-        /// <summary>NestoAPI#650: si se le puede avisar de esta novedad (de una privada, solo a su autor y a Dirección / Informática).</summary>
+        /// <summary>NestoAPI#650: si se le puede avisar de esta novedad (de una privada, solo a su autor, a sus invitados y a Dirección / Informática).</summary>
         internal bool PuedeRecibirAviso(int novedadId, string clave) =>
             Privacidad().PuedeRecibirAviso(novedadId, clave, QuienesRevisan);
 
@@ -479,6 +497,165 @@ namespace NestoAPI.Controllers
             }
             AutorComentarioNovedad comentario = feedback.LeerAutores(new[] { comentarioId })?.FirstOrDefault();
             return comentario != null && privacidad.PuedeVer(comentario.NovedadId);
+        }
+
+        #endregion
+
+        #region NestoAPI#936: invitados a una sugerencia privada
+
+        /// <summary>Si existe la tabla de invitados. Nunca lanza: si no se puede saber, no se puede invitar.</summary>
+        private bool SePuedeInvitar()
+        {
+            try
+            {
+                return RepositorioInvitados?.Disponible() == true;
+            }
+            catch (Exception ex)
+            {
+                RegistrarFalloInvitados(ex);
+                return false;
+            }
+        }
+
+        // GET api/Novedades/Invitables?ambito=Nesto  → [{ Nombre, Clave, Aplicacion }]
+        // A quién puede invitar quien pregunta: los mencionables del ámbito, sin él mismo. Vacía si todavía no se puede invitar
+        // (sin la tabla): el cliente no enseña el selector.
+        [HttpGet]
+        [Authorize]
+        [Route("api/Novedades/Invitables")]
+        [ResponseType(typeof(List<MencionableDTO>))]
+        public IHttpActionResult GetInvitables(string ambito = null)
+        {
+            if (ReglasFeedbackNovedades.Cliente(User) == ReglasFeedbackNovedades.CLIENTE_TIENDA)
+            {
+                return StatusCode(HttpStatusCode.Forbidden);
+            }
+            if (feedback == null || !SePuedeInvitar())
+            {
+                return Ok(new List<MencionableDTO>());
+            }
+            return Ok((feedback.LeerMencionables(EsDeNestoApp(AmbitoEfectivo(ambito))) ?? new List<MencionableDTO>())
+                .Where(m => !PrivacidadNovedades.EsLaMismaPersona(m.Clave, User?.Identity?.Name))
+                .ToList());
+        }
+
+        // PUT api/Novedades/7/Invitados  { "Invitados": ["NUEVAVISION\\Alfredo"] }  → 200 con los que quedan
+        // La lista completa: quien no está, deja de verla. Solo el autor de la privada y Dirección / Informática. A los nuevos les
+        // llega el aviso. 404 si quien pregunta no la ve; 403 si la ve pero no puede cambiarlos; 400 si no es privada o aún no
+        // existe la tabla; 503 si no se ha podido leer quién estaba (no se toca nada a ciegas).
+        [HttpPut]
+        [Authorize]
+        [Route("api/Novedades/{id:int}/Invitados")]
+        [ResponseType(typeof(List<MencionableDTO>))]
+        public async System.Threading.Tasks.Task<IHttpActionResult> PutInvitados(int id, [FromBody] CambiarInvitadosNovedadDTO cambios)
+        {
+            if (ReglasFeedbackNovedades.ClaveUsuario(User) == null)
+            {
+                return Unauthorized();
+            }
+            if (cambios?.Invitados == null)
+            {
+                return BadRequest(ReglasInvitadosNovedades.ERROR_FALTA_LISTA);
+            }
+            PrivacidadNovedades privacidad = Privacidad();
+            if (privacidad.NoSeHaPodidoLeer || privacidad.InvitadosSinLeer)
+            {
+                return Content(HttpStatusCode.ServiceUnavailable, new HttpError(ReglasInvitadosNovedades.ERROR_NO_LEIDOS));
+            }
+            if (!privacidad.PuedeVer(id))
+            {
+                return NotFound();
+            }
+            if (!privacidad.EsPrivada(id))
+            {
+                return BadRequest(ReglasInvitadosNovedades.ERROR_SOLO_PRIVADAS);
+            }
+            if (!privacidad.InvitadosDisponibles)
+            {
+                return BadRequest(ReglasInvitadosNovedades.ERROR_SIN_TABLA);
+            }
+            if (!privacidad.PuedeCambiarInvitados(id))
+            {
+                return Content(HttpStatusCode.Forbidden, new HttpError(ReglasInvitadosNovedades.ERROR_SIN_PERMISO));
+            }
+            List<MencionableDTO> actuales = privacidad.Invitados(id);
+            SugerenciaPrivadaFila autor = privacidad.Autor(id);
+            List<MencionableDTO> quedan = ReglasInvitadosNovedades.Resolver(cambios.Invitados,
+                feedback.LeerMencionables(EsDeNestoApp(feedback.LeerAmbitoNovedad(id))), actuales,
+                new[] { autor.SugeridaPor, autor.SugeridaNombre }, out string error);
+            if (error != null)
+            {
+                return BadRequest(error);
+            }
+            List<MencionableDTO> altas = ReglasInvitadosNovedades.QueNoEstan(quedan, actuales);
+            List<MencionableDTO> bajas = ReglasInvitadosNovedades.QueNoEstan(actuales, quedan);
+            if (altas.Count > 0 || bajas.Count > 0)
+            {
+                RepositorioInvitados.Guardar(id, altas, bajas, User?.Identity?.Name);
+                privacidadPeticion = null; // la lista ha cambiado
+            }
+            await AvisarInvitacion(id, altas, feedback.LeerTituloNovedad(id), null).ConfigureAwait(false);
+            return Ok(quedan.OrderBy(i => i.Nombre, StringComparer.OrdinalIgnoreCase).ToList());
+        }
+
+        /// <summary>A los recién invitados: sin este aviso no sabrían que tienen la conversación. Nunca rompe la acción.</summary>
+        private System.Threading.Tasks.Task AvisarInvitacion(int novedadId, List<MencionableDTO> nuevos, string texto, IEnumerable<string> yaAvisados) =>
+            AvisarAInvitados(novedadId, 0, $"{ReglasFeedbackNovedades.NombreVisible(User)} le ha invitado a una sugerencia privada en Novedades",
+                texto, nuevos, avisarAlAutor: false, excluidos: (yaAvisados ?? Enumerable.Empty<string>()).Concat(new[] { User?.Identity?.Name }));
+
+        /// <summary>
+        /// Cada comentario de una privada CON invitados les llega a los demás que están en ella (invitados y autor), menos a
+        /// quien escribe y a quien ya se ha avisado de ese comentario por otra vía. Sin invitados, como siempre.
+        /// </summary>
+        private System.Threading.Tasks.Task AvisarALaConversacion(int novedadId, int comentarioId, string titulo, string texto, IEnumerable<string> excluidos)
+        {
+            List<MencionableDTO> invitados = Privacidad().Invitados(novedadId);
+            return invitados.Count == 0
+                ? System.Threading.Tasks.Task.CompletedTask
+                : AvisarAInvitados(novedadId, comentarioId, titulo, texto, invitados, avisarAlAutor: true, excluidos: excluidos);
+        }
+
+        private async System.Threading.Tasks.Task AvisarAInvitados(int novedadId, int comentarioId, string titulo, string texto,
+            List<MencionableDTO> invitados, bool avisarAlAutor, IEnumerable<string> excluidos)
+        {
+            if (Notificaciones == null || invitados == null || invitados.Count == 0)
+            {
+                return;
+            }
+            try
+            {
+                List<string> fuera = excluidos.Where(e => !string.IsNullOrWhiteSpace(e)).ToList();
+                bool EstaFuera(string clave) => fuera.Any(f => PrivacidadNovedades.EsLaMismaPersona(f, clave));
+                texto = texto ?? string.Empty;
+                var notificacion = new NotificacionPushDTO
+                {
+                    Titulo = titulo,
+                    Cuerpo = texto.Length > 200 ? texto.Substring(0, 197) + "…" : texto,
+                    Tipo = TIPO_NOTIFICACION_RESPUESTA,
+                    Datos = new Dictionary<string, string>
+                    {
+                        ["tipo"] = TIPO_NOTIFICACION_RESPUESTA,
+                        ["novedadId"] = novedadId.ToString()
+                    }
+                };
+                if (comentarioId > 0)
+                {
+                    notificacion.Datos["comentarioId"] = comentarioId.ToString();
+                }
+                foreach (MencionableDTO invitado in invitados.Where(i => !EstaFuera(i.Clave)))
+                {
+                    await EnvioAvisosNovedades.AMencionable(Notificaciones, invitado, notificacion).ConfigureAwait(false);
+                }
+                SugerenciaPrivadaFila autor = avisarAlAutor ? Privacidad().Autor(novedadId) : null;
+                if (autor != null && !EstaFuera(autor.SugeridaPor) && !EstaFuera(autor.SugeridaNombre))
+                {
+                    await EnvioAvisosNovedades.AlAutor(Notificaciones, feedback.LeerAmbitoNovedad(novedadId), autor.SugeridaPor, autor.SugeridaNombre, notificacion).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                RegistrarSinRomper(new Exception($"Novedades (NestoAPI#936): no se pudo avisar a los invitados de la {novedadId}. " + ex.Message, ex));
+            }
         }
 
         #endregion
@@ -513,6 +690,27 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(PrivacidadNovedades.ERROR_SIN_COLUMNA);
             }
+            // NestoAPI#936: a quién se invita, comprobado antes de crear nada
+            List<string> pedidos = sugerencia.Invitados?.Where(i => !string.IsNullOrWhiteSpace(i)).ToList() ?? new List<string>();
+            if (pedidos.Count > 0 && !sugerencia.Privada)
+            {
+                return BadRequest(ReglasInvitadosNovedades.ERROR_SOLO_PRIVADAS);
+            }
+            bool sePuedeInvitar = sugerencia.Privada && SePuedeInvitar();
+            List<MencionableDTO> invitados = new List<MencionableDTO>();
+            if (pedidos.Count > 0)
+            {
+                if (!sePuedeInvitar)
+                {
+                    return BadRequest(ReglasInvitadosNovedades.ERROR_SIN_TABLA);
+                }
+                invitados = ReglasInvitadosNovedades.Resolver(pedidos, feedback.LeerMencionables(EsDeNestoApp(AmbitoDelCliente(cliente))), null,
+                    new[] { usuario, User?.Identity?.Name }, out error);
+                if (error != null)
+                {
+                    return BadRequest(error);
+                }
+            }
             // NestoAPI#754: las capturas se suben ANTES de grabar; si no se pueden guardar, no se crea nada a medias
             CapturasPreparadas capturas = await PrepararCapturas(capturasValidadas).ConfigureAwait(false);
             if (capturas.Error != null)
@@ -522,6 +720,7 @@ namespace NestoAPI.Controllers
             var aGrabar = new SugerenciaNovedadAGrabar
             {
                 Privada = sugerencia.Privada,
+                Invitados = invitados,
                 Ambito = AmbitoDelCliente(cliente),
                 Titulo = ReglasSugerenciasNovedades.TituloDesde(sugerencia.Texto),
                 TextoOriginal = sugerencia.Texto.Trim(),
@@ -542,14 +741,15 @@ namespace NestoAPI.Controllers
                     Id = id,
                     SugeridaPor = aGrabar.SugeridaPor,
                     SugeridaNombre = aGrabar.SugeridaNombre
-                });
+                }, sePuedeInvitar ? invitados : null);
             }
             // NestoAPI#537: también se puede mencionar a alguien al sugerir (el aviso lleva a la sugerencia)
-            await AvisarMencionesEnSugerencia(id, aGrabar.TextoOriginal, aGrabar.SugeridaNombre, User?.Identity?.Name).ConfigureAwait(false);
+            List<string> avisados = await AvisarMencionesEnSugerencia(id, aGrabar.TextoOriginal, aGrabar.SugeridaNombre, User?.Identity?.Name).ConfigureAwait(false);
             string tituloAviso = sugerencia.EsIncidencia
                 ? $"{aGrabar.SugeridaNombre} ha avisado de algo que no funciona"
                 : $"{aGrabar.SugeridaNombre} ha hecho una sugerencia";
-            await AvisarActividad(id, 0, tituloAviso, aGrabar.TextoOriginal, aGrabar.TextoOriginal).ConfigureAwait(false);
+            avisados.Add(await AvisarActividad(id, 0, tituloAviso, aGrabar.TextoOriginal, aGrabar.TextoOriginal).ConfigureAwait(false));
+            await AvisarInvitacion(id, invitados, aGrabar.TextoOriginal, avisados).ConfigureAwait(false);
             return Ok(new SugerenciaNovedadDTO
             {
                 Id = id,
@@ -565,6 +765,8 @@ namespace NestoAPI.Controllers
                 TieneImagen = capturas.Imagen != null || capturasGrabadas.Count > 0,
                 Capturas = capturasGrabadas,
                 Privada = aGrabar.Privada,
+                Invitados = aGrabar.Privada ? Privacidad().Invitados(id) : null,
+                PuedeCambiarInvitados = Privacidad().PuedeCambiarInvitados(id),
                 VotosPositivos = 0,
                 VotosNegativos = 0,
                 NumeroComentarios = 0
@@ -1595,7 +1797,7 @@ namespace NestoAPI.Controllers
             if (voto.Voto != 0)
             {
                 string titulo = feedback.LeerTituloNovedad(id);
-                await AvisarActividad(id, 0,
+                _ = await AvisarActividad(id, 0,
                     $"{ReglasFeedbackNovedades.NombreVisible(User)} ha votado {(voto.Voto > 0 ? "👍" : "👎")} en Novedades",
                     string.IsNullOrWhiteSpace(titulo) ? $"Novedad {id}" : titulo, null).ConfigureAwait(false);
             }
@@ -1661,14 +1863,16 @@ namespace NestoAPI.Controllers
             // Recordatorios de respuesta: si es el esperado, ya ha contestado; si estaba Cerrada, se reabre (Carlos 09/11/26: comente quien comente)
             bool reabierta = AlComentarQuitarEspera(id, usuario);
             // NestoAPI#537: a quien se mencione con @ le llega el aviso
-            await AvisarMenciones(id, nuevoId, aGrabar.Texto, aGrabar.NombreVisible, User?.Identity?.Name, null).ConfigureAwait(false);
+            List<string> avisados = await AvisarMenciones(id, nuevoId, aGrabar.Texto, aGrabar.NombreVisible, User?.Identity?.Name, null).ConfigureAwait(false);
             string tituloComentado = feedback.LeerTituloNovedad(id);
             string tituloAviso = reabierta
                 ? (string.IsNullOrWhiteSpace(tituloComentado) ? $"{aGrabar.NombreVisible} ha reabierto su sugerencia en Novedades"
                     : $"{aGrabar.NombreVisible} ha reabierto «{tituloComentado}»")
                 : (string.IsNullOrWhiteSpace(tituloComentado) ? $"{aGrabar.NombreVisible} ha comentado en Novedades"
                     : $"{aGrabar.NombreVisible} ha comentado «{tituloComentado}»");
-            await AvisarActividad(id, nuevoId, tituloAviso, aGrabar.Texto, aGrabar.Texto).ConfigureAwait(false);
+            avisados.Add(await AvisarActividad(id, nuevoId, tituloAviso, aGrabar.Texto, aGrabar.Texto).ConfigureAwait(false));
+            // NestoAPI#936: en una privada con invitados, a los demás que están en ella
+            await AvisarALaConversacion(id, nuevoId, tituloAviso, aGrabar.Texto, avisados.Concat(new[] { usuario, User?.Identity?.Name })).ConfigureAwait(false);
             return Ok(new ComentarioNovedadDTO
             {
                 Id = nuevoId,
@@ -1733,8 +1937,10 @@ namespace NestoAPI.Controllers
                 _ = feedback.MarcarRevisado(contestado);
             }
             List<string> avisados = await AvisarALosContestados(id, nuevoId, aGrabar.Texto, contestados).ConfigureAwait(false);
-            await AvisarMenciones(id, nuevoId, aGrabar.Texto, aGrabar.NombreVisible, ReglasFeedbackNovedades.USUARIO_ASISTENTE, avisados).ConfigureAwait(false);
-            await AvisarAlSupervisorDeLaRespuestaDelAsistente(id, nuevoId, aGrabar.Texto, avisados).ConfigureAwait(false);
+            List<string> mencionados = await AvisarMenciones(id, nuevoId, aGrabar.Texto, aGrabar.NombreVisible, ReglasFeedbackNovedades.USUARIO_ASISTENTE, avisados).ConfigureAwait(false);
+            string supervisorAvisado = await AvisarAlSupervisorDeLaRespuestaDelAsistente(id, nuevoId, aGrabar.Texto, avisados).ConfigureAwait(false);
+            await AvisarALaConversacion(id, nuevoId, ReglasFeedbackNovedades.NOMBRE_ASISTENTE + " ha contestado en Novedades", aGrabar.Texto,
+                avisados.Concat(mencionados).Concat(new[] { supervisorAvisado })).ConfigureAwait(false); // NestoAPI#936
             return Ok(new ComentarioNovedadDTO
             {
                 Id = nuevoId,
@@ -1847,7 +2053,8 @@ namespace NestoAPI.Controllers
                 return StatusCode(HttpStatusCode.Forbidden);
             }
             var recordatorios = new RecordatoriosRespuestaNovedades(EsperaRespuesta, feedback, Notificaciones,
-                () => DateTime.Now, RecordatoriosRespuestaNovedades.EsLaborableOficina, RecordatoriosRespuestaNovedadesJobsService.Activo);
+                () => DateTime.Now, RecordatoriosRespuestaNovedades.EsLaborableOficina, RecordatoriosRespuestaNovedadesJobsService.Activo,
+                Privacidad, QuienesRevisan);
             return Ok(await recordatorios.Ejecutar(ensayo).ConfigureAwait(false));
         }
 
@@ -1887,13 +2094,13 @@ namespace NestoAPI.Controllers
         /// Carlos, 28/09/26: cada comentario, voto o sugerencia de un usuario le llega al supervisor
         /// (Carlos) por el programa donde se ha hecho: desde Nesto, a su campana (buzón + SignalR); desde
         /// NestoApp, push a su móvil. No se avisa de lo que hace él mismo, ni si ya le llega como @mención
-        /// en el mismo texto. Nunca rompe la acción del usuario.
+        /// en el mismo texto. Nunca rompe la acción del usuario. Devuelve a quién se ha avisado (null = a nadie).
         /// </summary>
-        private async System.Threading.Tasks.Task AvisarActividad(int novedadId, int comentarioId, string titulo, string cuerpo, string textoConMenciones)
+        private async System.Threading.Tasks.Task<string> AvisarActividad(int novedadId, int comentarioId, string titulo, string cuerpo, string textoConMenciones)
         {
             if (Notificaciones == null)
             {
-                return;
+                return null;
             }
             try
             {
@@ -1901,12 +2108,12 @@ namespace NestoAPI.Controllers
                 if (supervisor == null || EsElMismoUsuario(User?.Identity?.Name, supervisor)
                     || !PuedeRecibirAviso(novedadId, supervisor)) // NestoAPI#650
                 {
-                    return;
+                    return null;
                 }
                 if (!string.IsNullOrEmpty(textoConMenciones) && ReglasMenciones.Resolver(ReglasMenciones.Extraer(textoConMenciones),
                         new List<MencionableDTO> { new MencionableDTO { Nombre = supervisor, Clave = supervisor } }, null).Any())
                 {
-                    return;
+                    return null;
                 }
                 cuerpo = cuerpo ?? string.Empty;
                 var notificacion = new NotificacionPushDTO
@@ -1932,10 +2139,12 @@ namespace NestoAPI.Controllers
                 {
                     await Notificaciones.GuardarEnBuzonDeUsuario(DOMINIO + supervisor, Constantes.Aplicaciones.NESTO, notificacion).ConfigureAwait(false);
                 }
+                return supervisor;
             }
             catch (Exception ex)
             {
                 ElmahHelper.Log(new Exception("Novedades: no se pudo avisar de la actividad al supervisor. " + ex.Message, ex));
+                return null;
             }
         }
 
@@ -1945,11 +2154,11 @@ namespace NestoAPI.Controllers
         /// usuario). Lo que dice el asistente a los usuarios le llega también a su campana de Nesto,
         /// salvo que ya le haya llegado como autor contestado o como @mención. Nunca rompe la respuesta.
         /// </summary>
-        private async System.Threading.Tasks.Task AvisarAlSupervisorDeLaRespuestaDelAsistente(int novedadId, int comentarioId, string texto, List<string> yaAvisados)
+        private async System.Threading.Tasks.Task<string> AvisarAlSupervisorDeLaRespuestaDelAsistente(int novedadId, int comentarioId, string texto, List<string> yaAvisados)
         {
             if (Notificaciones == null)
             {
-                return;
+                return null;
             }
             try
             {
@@ -1960,7 +2169,7 @@ namespace NestoAPI.Controllers
                     || ReglasMenciones.Resolver(ReglasMenciones.Extraer(texto),
                         new List<MencionableDTO> { new MencionableDTO { Nombre = supervisor, Clave = supervisor } }, null).Any())
                 {
-                    return;
+                    return null;
                 }
                 await Notificaciones.GuardarEnBuzonDeUsuario(DOMINIO + supervisor, Constantes.Aplicaciones.NESTO, new NotificacionPushDTO
                 {
@@ -1974,10 +2183,12 @@ namespace NestoAPI.Controllers
                         ["comentarioId"] = comentarioId.ToString()
                     }
                 }).ConfigureAwait(false);
+                return supervisor;
             }
             catch (Exception ex)
             {
                 ElmahHelper.Log(new Exception("Novedades: no se pudo avisar al supervisor de la respuesta del asistente. " + ex.Message, ex));
+                return null;
             }
         }
 
@@ -2060,7 +2271,7 @@ namespace NestoAPI.Controllers
         }
 
         /// <summary>NestoAPI#537: la mención en una sugerencia lleva a la sugerencia (sin comentario).</summary>
-        private System.Threading.Tasks.Task AvisarMencionesEnSugerencia(int novedadId, string texto, string nombreAutor, string claveAutor)
+        private System.Threading.Tasks.Task<List<string>> AvisarMencionesEnSugerencia(int novedadId, string texto, string nombreAutor, string claveAutor)
         {
             return AvisarMenciones(novedadId, 0, texto, nombreAutor, claveAutor, null);
         }
@@ -2072,15 +2283,16 @@ namespace NestoAPI.Controllers
         /// NestoAPI#537: a cada @mencionado le llega «X le ha mencionado en Novedades», con el mismo
         /// salto al comentario que la respuesta. Se busca entre los usuarios del ámbito de la novedad
         /// (Nesto: buzón; NestoApp: push + buzón). Ni a quien escribe ni a quien ya se ha avisado por
-        /// otra vía (el autor contestado). Nunca rompe el comentario.
+        /// otra vía (el autor contestado). Nunca rompe el comentario. Devuelve las claves de los avisados.
         /// </summary>
-        private async System.Threading.Tasks.Task AvisarMenciones(int novedadId, int comentarioId, string texto, string nombreAutor,
+        private async System.Threading.Tasks.Task<List<string>> AvisarMenciones(int novedadId, int comentarioId, string texto, string nombreAutor,
             string claveAutor, IEnumerable<string> yaAvisados)
         {
+            var avisadosAhora = new List<string>();
             List<string> menciones = ReglasMenciones.Extraer(texto);
             if (Notificaciones == null || feedback == null || menciones.Count == 0)
             {
-                return;
+                return avisadosAhora;
             }
             try
             {
@@ -2088,7 +2300,7 @@ namespace NestoAPI.Controllers
                 List<string> excluidos = (yaAvisados ?? Enumerable.Empty<string>()).Where(x => x != null).ToList();
                 IEnumerable<MencionableDTO> mencionados = ReglasMenciones.Resolver(menciones, feedback.LeerMencionables(deNestoApp), claveAutor)
                     .Where(m => !excluidos.Contains(m.Clave, StringComparer.OrdinalIgnoreCase))
-                    // NestoAPI#650: en una privada, solo a quien puede verla (su autor y Dirección / Informática)
+                    // NestoAPI#650: en una privada, solo a quien puede verla (su autor, sus invitados y Dirección / Informática)
                     .Where(m => PuedeRecibirAviso(novedadId, m.Clave));
                 var notificacion = new NotificacionPushDTO
                 {
@@ -2111,20 +2323,15 @@ namespace NestoAPI.Controllers
                 }
                 foreach (MencionableDTO mencionado in mencionados)
                 {
-                    if (mencionado.Aplicacion == Constantes.Aplicaciones.NESTO_APP)
-                    {
-                        _ = await Notificaciones.EnviarAUsuario(mencionado.Clave, Constantes.Aplicaciones.NESTO_APP, notificacion).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await Notificaciones.GuardarEnBuzonDeUsuario(mencionado.Clave, Constantes.Aplicaciones.NESTO, notificacion).ConfigureAwait(false);
-                    }
+                    await EnvioAvisosNovedades.AMencionable(Notificaciones, mencionado, notificacion).ConfigureAwait(false);
+                    avisadosAhora.Add(mencionado.Clave);
                 }
             }
             catch (Exception ex)
             {
                 ElmahHelper.Log(new Exception("Novedades (NestoAPI#537): no se pudo avisar a los mencionados. " + ex.Message, ex));
             }
+            return avisadosAhora;
         }
 
         // GET api/Novedades/Comentarios/7/Imagen  → la captura con su content-type

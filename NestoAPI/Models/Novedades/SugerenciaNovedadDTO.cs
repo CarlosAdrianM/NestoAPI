@@ -40,6 +40,31 @@ namespace NestoAPI.Models.Novedades
         /// «Me gusta» y va detrás de las públicas. false en las de siempre (y si la columna aún no existe).
         /// </summary>
         public bool Privada { get; set; }
+        /// <summary>
+        /// NestoAPI#936: a quién se ha invitado a una privada (la ven, la comentan y reciben sus avisos). null si no es
+        /// privada; vacía si no hay nadie (o si aún no se puede invitar).
+        /// </summary>
+        public List<MencionableDTO> Invitados { get; set; }
+        /// <summary>
+        /// NestoAPI#936: quien pregunta puede cambiarlos con PUT api/Novedades/{Id}/Invitados (su autor y Dirección /
+        /// Informática). false también si aún no se puede invitar o no se han podido leer.
+        /// </summary>
+        public bool PuedeCambiarInvitados { get; set; }
+    }
+
+    /// <summary>NestoAPI#936: cuerpo de PUT api/Novedades/{id}/Invitados.</summary>
+    public class CambiarInvitadosNovedadDTO
+    {
+        /// <summary>
+        /// La lista COMPLETA de cómo tiene que quedar: las Clave de GET api/Novedades/Invitables. Vacía = ninguno. null = 400.
+        /// </summary>
+        public List<string> Invitados { get; set; }
+    }
+
+    /// <summary>NestoAPI#936: fila de dbo.NovedadesInvitados.</summary>
+    public class InvitadoNovedadFila : MencionableDTO
+    {
+        public int NovedadId { get; set; }
     }
 
     /// <summary>
@@ -56,6 +81,10 @@ namespace NestoAPI.Models.Novedades
         /// mandan crean públicas, como siempre.
         /// </summary>
         public bool Privada { get; set; }
+        /// <summary>
+        /// NestoAPI#936: a quién se invita (las Clave de GET api/Novedades/Invitables). Opcional y solo con Privada = true.
+        /// </summary>
+        public List<string> Invitados { get; set; }
     }
 
     /// <summary>NestoAPI#650: fila de la consulta de las sugerencias privadas (Id y su autor).</summary>
@@ -134,6 +163,8 @@ namespace NestoAPI.Models.Novedades
         public string Contexto { get; set; }
         /// <summary>NestoAPI#650: se graba privada (el controlador ya ha comprobado que la columna existe).</summary>
         public bool Privada { get; set; }
+        /// <summary>NestoAPI#936: ya resueltos (el controlador ha comprobado que existe la tabla). Solo en las privadas.</summary>
+        public List<MencionableDTO> Invitados { get; set; }
     }
 
     /// <summary>

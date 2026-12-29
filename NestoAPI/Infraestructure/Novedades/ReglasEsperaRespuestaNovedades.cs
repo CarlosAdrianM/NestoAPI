@@ -37,6 +37,8 @@ namespace NestoAPI.Infraestructure.Novedades
 
         public const string ACCION_RECORDATORIO = "Recordatorio";
         public const string ACCION_CERRAR = "Cerrar";
+        /// <summary>NestoAPI#936: los que tenían que contestar ya no pueden ver la privada: se quita la espera sin avisar a nadie.</summary>
+        public const string ACCION_DEJAR_DE_ESPERAR = "DejarDeEsperar";
 
         /// <summary>
         /// Días laborables (lunes a viernes y no festivos según <paramref name="esLaborable"/>) DESPUÉS del día de
