@@ -1,0 +1,60 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-29",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Informes: informe completo de clientes, en Excel y por correo",
+      "Descripcion": "En la pestaña Informes hay un grupo «Clientes» con dos botones: «Informe completo de clientes» y «Fichas sin contactar». El informe completo pide el periodo y le llega por correo en unos minutos, con una fila por contacto de su cartera: ventas, pedidos, rapports y último contacto. Cada vendedor saca el de su cartera y el jefe de equipo, el de todo su equipo.",
+      "SugerenciaId": 1795,
+      "Perfiles": ["Vendedores"]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Novedades: invitar a otros compañeros a una sugerencia privada",
+      "Descripcion": "Al marcar una sugerencia como privada puede elegir a quién invitar. Los invitados la ven, la comentan y reciben sus avisos, además de usted, Dirección e Informática. Después se pueden añadir o quitar invitados con el botón «Invitados…»."
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Proveedores: extracto de proveedor",
+      "Descripcion": "Ventana nueva en Proveedores › «Extracto Proveedor»: se elige el proveedor y salen sus movimientos pendientes, con el total. Es solo de consulta.",
+      "Perfiles": ["Compras", "Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Pedidos de compra: cuenta, IVA, departamento y centro de coste en cada línea",
+      "Descripcion": "En las líneas de un pedido de compra se elige el tipo de línea, la cuenta (con buscador), el IVA, la delegación, la forma de venta, el departamento y el centro de coste, con el total por tipo de IVA. Al elegir el proveedor se proponen los de su última factura. Además, guardar el pedido ya no borra esos datos de las líneas.",
+      "Perfiles": ["Compras", "Administración"]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Notas de entrega: pasar de «recoge en tienda» a envío",
+      "Descripcion": "En el detalle de una nota de entrega se puede cambiar el almacén, la ruta y la casilla «Recoge en tienda» y guardar, sin rehacerla. Si al enviarse no llega al mínimo de portes, Nesto avisa y ofrece crear el pedido de los portes: contra reembolso si la nota es en efectivo, y con tarjeta en los demás casos.",
+      "SugerenciaId": 1790
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Ganavisiones: lo que hay en el almacén y lo que viene de camino",
+      "Descripcion": "En la lista de regalos, cada almacén distingue lo que tiene de lo que le llega en una reposición: «ALG: 0 (+1 de camino)». Un regalo que solo viene de camino ya no dice «Sin stock», y uno con todo el stock comprometido sí lo dice.",
+      "SugerenciaId": 1734,
+      "Perfiles": ["Vendedores", "Tiendas"]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Eventos: el curso cobrado en el pedido queda pagado en la inscripción",
+      "Descripcion": "Si un pedido de cursos hecho con la plantilla se cobra apuntando el pago en el propio pedido (pestaña Pago), sus inscripciones quedan pagadas solas al guardar el pedido, sin tener que marcarlas a mano en Eventos.",
+      "SugerenciaId": 1796
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Buscador Ctrl+K: el Intro ya no salta de campo en la pantalla que se abre",
+      "Descripcion": "Al abrir una pantalla desde la barra de Ctrl+K con Intro, ese Intro ya no se cuela en la pantalla nueva ni mueve el cursor al campo siguiente."
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Rapports: «Quitar de mi listado» fallaba con algunos clientes",
+      "Descripcion": "Con clientes cuyos contactos se tienen uno a otro como dirección de entrega, «Quitar de mi listado» daba un error y no guardaba nada. Ya funciona.",
+      "Perfiles": ["Vendedores"]
+    }
+  ]
+}
