@@ -1260,8 +1260,7 @@ VALUES (@p0, @p1, @p2, @p3, 'EnCurso', 0, @p4, GETDATE(), GETDATE())";
     /// <list type="bullet">
     /// <item>POR EVENTO: <see cref="TrasGuardarPedido"/>, que llaman el PUT y el POST de api/PedidosVenta ya guardado el pedido, solo si lleva
     /// algún prepago sin facturar: una consulta corta por ese pedido y, si es de cursos con reservas, en la misma petición.</item>
-    /// <item>RED DE SEGURIDAD: job «eventos-prepagos-pedido-cursos», UNA vez al día (<see cref="CRON"/>), por lo que no pasa por la API (Nesto
-    /// viejo) o falló en su momento.</item>
+    /// <item>RED DE SEGURIDAD: job «eventos-prepagos-pedido-cursos», UNA vez al día (<see cref="CRON"/>), por si el evento falló en su momento (Nesto viejo no conoce los prepagos).</item>
     /// </list>
     /// Las dos acaban en <see cref="ServicioInscripcionesEventos.RegistrarPrepagosPedidoCursos"/>. Un pedido que falla no para a los demás.
     /// </summary>

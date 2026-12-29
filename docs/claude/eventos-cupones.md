@@ -317,7 +317,7 @@ cerrar el hueco de fondo; si es automático, mucho mejor, porque está claro que
   prepagos no se consulta nada). Una consulta corta por ese pedido (`SQL_RESERVAS_DEL_PEDIDO`) y, si es de cursos con reservas sin pagar, quedan
   pagadas en la misma petición. Nunca lanza: su fallo va a ELMAH.
 - **Red de seguridad: job `eventos-prepagos-pedido-cursos`, UNA vez al día** (7:35, Madrid; `SQL_RESERVAS_CON_PREPAGO`, de solo lectura, NOLOCK),
-  por lo que no pasa por la API (Nesto viejo) o falló en su momento. Si marca algo lo dice en ELMAH («Red de seguridad diaria…»).
+  por si el evento falló en su momento (Nesto viejo no conoce los prepagos: todos pasan por la API). Si marca algo lo dice en ELMAH («Red de seguridad diaria…»).
 - **Contabilizar un cobro** (Cajas, enlace) ya marcaba la inscripción por sus caminos de siempre; no se ha tocado.
 - **`ServicioInscripcionesEventos.RegistrarPrepagosPedidoCursos(empresa, pedido, inscripciones)`**: si los prepagos SIN FACTURAR del pedido
   cubren TODO lo que deben sus reservas (`ReglaPrepagoPedidoCursos.CubreLoPendiente`, entero o nada: con 120 € de 125 € espera al segundo cobro),
