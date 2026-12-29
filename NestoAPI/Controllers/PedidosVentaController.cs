@@ -1401,6 +1401,31 @@ namespace NestoAPI.Controllers
         /// <summary>Carlos 22/12/26: en los tests, en vez de Hangfire. Null = BackgroundJob.Enqueue.</summary>
         internal Action<AvisoCobroSuperaTotalDTO> EncoladorAvisoCobroSuperaTotal { get; set; }
 
+        /// <summary>Incidencia 1796: lo que comprueba, ya guardado el pedido, si sus prepagos pagan inscripciones de cursos. Para tests.</summary>
+        internal Func<string, int, bool, Task<int>> ComprobadorPrepagosPedidoCursos { get; set; }
+
+        /// <summary>
+        /// Incidencia 1796 (Carlos 29/12/26, «por eventos»): el evento es guardar un pedido con prepagos sin facturar. Sin ellos no se consulta
+        /// nada. Nunca lanza.
+        /// </summary>
+        private async Task ComprobarPrepagosPedidoCursos(PedidoVentaDTO pedido)
+        {
+            try
+            {
+                bool tiene = pedido?.Prepagos != null && pedido.Prepagos.Any(p => p != null && p.Factura == null && p.Importe != 0);
+                if (!tiene)
+                {
+                    return;
+                }
+                _ = await (ComprobadorPrepagosPedidoCursos ?? Infraestructure.Eventos.PrepagosPedidoCursosJobs.TrasGuardarPedido)
+                    (pedido.empresa, pedido.numero, true).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Prepagos de pedidos de cursos] Pedido {pedido?.numero}: {ex.Message}", ex));
+            }
+        }
+
         private ServicioCobroSuperaTotal ServicioDelCobroSuperaTotal()
             => new ServicioCobroSuperaTotal(LectorCobroPedido ?? new LectorCobroPedidoSql(db));
 
@@ -3532,6 +3557,8 @@ namespace NestoAPI.Controllers
             GuardarFechasCobroPrepagos(pedido.numero, fechasCobroPrepagos);
             // Medida 3 de los prepagos: el origen de los nuevos (columna fuera del EDMX), después de la fecha. Nunca lanza.
             GuardarOrigenesPrepagos(pedido.numero, origenesPrepagos);
+            // Incidencia 1796: pedido de cursos cobrado con prepagos: sus inscripciones quedan pagadas ahora. Nunca lanza.
+            await ComprobarPrepagosPedidoCursos(pedido).ConfigureAwait(true);
             // NestoAPI#891 (en sombra): el abono de lo que el cliente no ha comprado, solo a ELMAH. Nunca lanza.
             await ApuntarSombraAbonoSoloLoComprado(pedido).ConfigureAwait(true);
             // Caso 931007: ya guardado, la pregunta urgente a Almacén (PedirAlmacen) o el aviso de lo añadido a un pedido que hoy no sale. Nunca lanza.
@@ -4672,6 +4699,8 @@ namespace NestoAPI.Controllers
             GuardarFechasCobroPrepagos(pedido.numero, fechasCobroPrepagos);
             // Medida 3 de los prepagos: el origen (columna fuera del EDMX), después de la fecha. Nunca lanza.
             GuardarOrigenesPrepagos(pedido.numero, origenesPrepagos);
+            // Incidencia 1796: pedido de cursos cobrado con prepagos: sus inscripciones quedan pagadas ahora. Nunca lanza.
+            await ComprobarPrepagosPedidoCursos(pedido).ConfigureAwait(true);
             // NestoAPI#891 (en sombra): el abono de lo que el cliente no ha comprado, solo a ELMAH. Nunca lanza.
             await ApuntarSombraAbonoSoloLoComprado(pedido).ConfigureAwait(true);
 

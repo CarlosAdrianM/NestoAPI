@@ -311,10 +311,14 @@ prepagos en el pedido (120 € y 5 €, transferencia) y la inscripción siguió
 no era ninguno de los caminos que marcan la inscripción (enlace del pedido, señal por transferencia, Cajas, «Marcar pagada»). Carlos: «hay que
 cerrar el hueco de fondo; si es automático, mucho mejor, porque está claro que a Administración se le había pasado».
 
-- **Job `eventos-prepagos-pedido-cursos`** (`PrepagosPedidoCursosJobs`, cada 15 minutos de 7:05 a 21:50, Madrid). Una consulta corta de solo
-  lectura (`SQL_RESERVAS_CON_PREPAGO`, NOLOCK): filas de `dbo.EventosInscripcionesCurso` con `LineaPedido` (pedido de la plantilla), sin factura,
-  cuya inscripción está `Reservada` o `Caducada` y cuyo pedido tiene algún prepago sin facturar. Es un repaso y no un enganche en el guardado para
-  que valga venga de donde venga el prepago (Nesto, Nesto viejo, la app).
+- **Por evento, no por repaso** (Carlos 29/12/26: «se hace el evento y entonces salta y lo comprueba»; los repasos cada pocos minutos saturan y
+  quien mete el prepago mira a los dos segundos). El evento es GUARDAR UN PEDIDO CON PREPAGOS SIN FACTURAR: el PUT y el POST de
+  `api/PedidosVenta`, ya guardado, llaman a `PrepagosPedidoCursosJobs.TrasGuardarPedido` (`ComprobarPrepagosPedidoCursos` en el controlador; sin
+  prepagos no se consulta nada). Una consulta corta por ese pedido (`SQL_RESERVAS_DEL_PEDIDO`) y, si es de cursos con reservas sin pagar, quedan
+  pagadas en la misma petición. Nunca lanza: su fallo va a ELMAH.
+- **Red de seguridad: job `eventos-prepagos-pedido-cursos`, UNA vez al día** (7:35, Madrid; `SQL_RESERVAS_CON_PREPAGO`, de solo lectura, NOLOCK),
+  por lo que no pasa por la API (Nesto viejo) o falló en su momento. Si marca algo lo dice en ELMAH («Red de seguridad diaria…»).
+- **Contabilizar un cobro** (Cajas, enlace) ya marcaba la inscripción por sus caminos de siempre; no se ha tocado.
 - **`ServicioInscripcionesEventos.RegistrarPrepagosPedidoCursos(empresa, pedido, inscripciones)`**: si los prepagos SIN FACTURAR del pedido
   cubren TODO lo que deben sus reservas (`ReglaPrepagoPedidoCursos.CubreLoPendiente`, entero o nada: con 120 € de 125 € espera al segundo cobro),
   las apunta como pagadas (importe de su modalidad, usuario «NestoAPI») y sigue por `TrasPagar`, el camino de siempre: factura de la línea,
@@ -323,6 +327,6 @@ cerrar el hueco de fondo; si es automático, mucho mejor, porque está claro que
   buscaría el cobro de un enlace y avisaría en falso; así la liquidación queda `SIN_COBRO` sin aviso (el prepago liquida la factura al crearla).
 - **Lo que no hace:** no anula un enlace de pago pendiente de esa inscripción (queda vivo, como con «Marcar pagada»); no reparte prepagos que no
   llegan; no mira pedidos con el curso ya facturado.
-- **Sin probar** contra la BD real ni Hangfire; la consulta, lanzada a mano el 29/12/26, devuelve solo el 934014 / inscripción 62: la primera
-  pasada tras publicar la dejará pagada.
+- **Sin probar** contra la BD real ni Hangfire; la consulta, lanzada a mano el 29/12/26, devuelve solo el 934014 / inscripción 62: la red diaria
+  la dejará pagada a las 7:35 del día siguiente a publicar (o antes, al volver a guardar el pedido).
 - Tests: `FacturacionCursosEventosTests` (`Regresion1796_…`, `ReglaPrepagoPedidoCursos_…`, `PrepagosPedidoCursosJobs_…`).

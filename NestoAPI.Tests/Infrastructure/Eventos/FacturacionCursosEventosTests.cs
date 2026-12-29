@@ -928,6 +928,18 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             StringAssert.Contains(sql, "C.FACTURA IS NULL");
         }
 
+        // Carlos 29/12/26: por evento (al guardar el pedido), no con repasos cada pocos minutos; el job es solo la red diaria
+        [TestMethod]
+        public async Task PrepagosPedidoCursos_PorEvento_SinPrepagosNoConsultaNada_YLaRedEsUnaVezAlDia()
+        {
+            Assert.AreEqual(0, await PrepagosPedidoCursosJobs.TrasGuardarPedido("1", PEDIDO_PLANTILLA, tienePrepagosSinFacturar: false));
+            Assert.AreEqual(0, await PrepagosPedidoCursosJobs.TrasGuardarPedido("1", 0, tienePrepagosSinFacturar: true));
+            Assert.AreEqual("35 7 * * *", PrepagosPedidoCursosJobs.CRON);
+            string sql = PrepagosPedidoCursosJobs.SQL_RESERVAS_DEL_PEDIDO.ToUpperInvariant();
+            Assert.IsFalse(sql.Contains("UPDATE ") || sql.Contains("INSERT ") || sql.Contains("DELETE "));
+            StringAssert.Contains(sql, "C.PEDIDO = @PEDIDO");
+        }
+
         [TestMethod]
         public async Task Plantilla_EnlaceUnicoDelPedido_PagaLasDos_UnaFacturaYUnaLiquidacion()
         {

@@ -1255,15 +1255,62 @@ VALUES (@p0, @p1, @p2, @p3, 'EnCurso', 0, @p4, GETDATE(), GETDATE())";
     }
 
     /// <summary>
-    /// Incidencia 1796 (Carlos 29/12/26: «si es automático, mucho mejor»): job recurrente «eventos-prepagos-pedido-cursos». Un repaso corto y de
-    /// solo lectura busca las reservas (Reservada o Caducada) de pedidos de cursos de la plantilla, sin facturar, cuyo pedido tiene algún prepago
-    /// sin facturar; cada pedido se pasa por <see cref="ServicioInscripcionesEventos.RegistrarPrepagosPedidoCursos"/>. Es un repaso y no un
-    /// enganche en el guardado para que valga venga de donde venga el prepago (Nesto, Nesto viejo, la app). Un pedido que falla no para a los demás.
+    /// Incidencia 1796 (Carlos 29/12/26: «si es automático, mucho mejor» y «por eventos: se hace el evento y entonces salta y lo comprueba»;
+    /// nada de repasos cada pocos minutos: saturan y quien mete el prepago mira a los dos segundos).
+    /// <list type="bullet">
+    /// <item>POR EVENTO: <see cref="TrasGuardarPedido"/>, que llaman el PUT y el POST de api/PedidosVenta ya guardado el pedido, solo si lleva
+    /// algún prepago sin facturar: una consulta corta por ese pedido y, si es de cursos con reservas, en la misma petición.</item>
+    /// <item>RED DE SEGURIDAD: job «eventos-prepagos-pedido-cursos», UNA vez al día (<see cref="CRON"/>), por lo que no pasa por la API (Nesto
+    /// viejo) o falló en su momento.</item>
+    /// </list>
+    /// Las dos acaban en <see cref="ServicioInscripcionesEventos.RegistrarPrepagosPedidoCursos"/>. Un pedido que falla no para a los demás.
     /// </summary>
     public static class PrepagosPedidoCursosJobs
     {
-        /// <summary>Cada 15 minutos de 7:00 a 21:45, hora de Madrid.</summary>
-        public const string CRON = "5-59/15 7-21 * * *";
+        /// <summary>Una vez al día, a las 7:35, hora de Madrid.</summary>
+        public const string CRON = "35 7 * * *";
+
+        internal const string SQL_RESERVAS_DEL_PEDIDO = @"
+IF OBJECT_ID('dbo.EventosInscripcionesCurso') IS NOT NULL AND COL_LENGTH('dbo.EventosInscripcionesCurso', 'LineaPedido') IS NOT NULL
+    EXEC sp_executesql N'SELECT RTRIM(c.EmpresaPedido) AS Empresa, c.Pedido, c.InscripcionId
+FROM dbo.EventosInscripcionesCurso c WITH (NOLOCK)
+JOIN dbo.EventosInscripciones i WITH (NOLOCK) ON i.Id = c.InscripcionId
+WHERE c.Pedido = @pedido AND c.EmpresaPedido = @empresa AND c.LineaPedido IS NOT NULL AND c.Factura IS NULL
+  AND i.Estado IN (''Reservada'', ''Caducada'')', N'@empresa varchar(3), @pedido int', @empresa = @p0, @pedido = @p1;
+ELSE
+    SELECT CAST(NULL AS varchar(3)) AS Empresa, 0 AS Pedido, 0 AS InscripcionId WHERE 1 = 0;";
+
+        /// <summary>
+        /// El evento: ya guardado un pedido con prepagos sin facturar. Si es un pedido de cursos con reservas sin pagar y los prepagos las cubren,
+        /// quedan pagadas ahora. Con su propio contexto (lo de la petición ya está guardado). Nunca lanza: su fallo va a ELMAH y lo recoge la red
+        /// de seguridad diaria. Devuelve cuántas inscripciones ha dejado pagadas.
+        /// </summary>
+        public static async Task<int> TrasGuardarPedido(string empresa, int pedido, bool tienePrepagosSinFacturar)
+        {
+            if (!tienePrepagosSinFacturar || pedido <= 0)
+            {
+                return 0;
+            }
+            try
+            {
+                string empresaLimpia = string.IsNullOrWhiteSpace(empresa) ? Constantes.Empresas.EMPRESA_POR_DEFECTO : empresa.Trim();
+                using (NVEntities db = new NVEntities())
+                {
+                    List<ReservaConPrepagoPedidoCursos> reservas = await db.Database
+                        .SqlQuery<ReservaConPrepagoPedidoCursos>(SQL_RESERVAS_DEL_PEDIDO, empresaLimpia, pedido).ToListAsync().ConfigureAwait(false);
+                    return reservas.Any()
+                        ? await new ServicioInscripcionesEventos(db)
+                            .RegistrarPrepagosPedidoCursos(empresaLimpia, pedido, reservas.Select(r => r.InscripcionId)).ConfigureAwait(false)
+                        : 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Prepagos de pedidos de cursos] Pedido {pedido}: no se ha podido comprobar al guardarlo si sus " +
+                    $"inscripciones quedan pagadas (lo recogerá la comprobación diaria): {ex.Message}", ex));
+                return 0;
+            }
+        }
 
         internal const string SQL_RESERVAS_CON_PREPAGO = @"
 IF OBJECT_ID('dbo.EventosInscripcionesCurso') IS NOT NULL AND COL_LENGTH('dbo.EventosInscripcionesCurso', 'LineaPedido') IS NOT NULL
@@ -1303,8 +1350,8 @@ ELSE
                             .RegistrarPrepagosPedidoCursos(primera.Empresa, primera.Pedido, grupo.Select(r => r.InscripcionId)).ConfigureAwait(false);
                         if (pagadas > 0)
                         {
-                            ElmahHelper.Log(new Exception($"[Prepagos de pedidos de cursos] El pedido {primera.Pedido} está cobrado con prepagos: " +
-                                $"{pagadas} inscripción(es) han quedado pagadas ({string.Join(", ", grupo.Select(r => r.InscripcionId))})."));
+                            ElmahHelper.Log(new Exception($"[Prepagos de pedidos de cursos] Red de seguridad diaria: el pedido {primera.Pedido} está " +
+                                $"cobrado con prepagos y no se marcó al guardarlo: {pagadas} inscripción(es) han quedado pagadas ({string.Join(", ", grupo.Select(r => r.InscripcionId))})."));
                         }
                     }
                 }
