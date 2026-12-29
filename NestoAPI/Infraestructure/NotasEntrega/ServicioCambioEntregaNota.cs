@@ -202,6 +202,7 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             // Todo validado: a partir de aquí se deja igual en la entidad y en el DTO
             string rastroAntes = ReglaCambioEntregaNota.RastroAntes(nota.Empresa, nota.Número, antes, vivas.Select(l => l.Fecha_Entrega));
             bool yaTeniaPedidoDePortes = ReglaCambioEntregaNota.TienePedidoDePortes(nota.Comentarios);
+            bool portesContraReembolso = ReglaCambioEntregaNota.PortesContraReembolso(nota);
             Aplicar(nota, pedido, despues, fecha);
             var preparado = new CambioEntregaNotaPreparado { Antes = antes, Despues = despues, ServirPendienteAlHaberStock = !despues.SeRecoge };
             if (pedidoPortes != null)
@@ -214,7 +215,7 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             {
                 Tipo = ReglaCambioEntregaNota.TIPO_AVISO,
                 Mensaje = ReglaCambioEntregaNota.Aviso(nota.Número, antes, despues, fecha, enTienda && llegada == null, numeroPortes, importePortes,
-                    nota.Forma_Pago, nota.PlazosPago, yaTeniaPedidoDePortes),
+                    portesContraReembolso, yaTeniaPedidoDePortes),
                 Datos = new { despues.Almacen, despues.Ruta, FechaEntrega = fecha.ToString("yyyy-MM-dd"), PedidoPortes = numeroPortes, Portes = importePortes }
             };
             string usuarioRastro = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
@@ -271,9 +272,10 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             {
                 CodigoPostal = codigoPostal,
                 Ruta = despues.Ruta,
-                // Carlos 29/12/26: los portes van siempre con tarjeta y prepago (ver CrearPedidoPortes), así que se calculan así: sin comisión de reembolso
-                FormaPago = ReglaCambioEntregaNota.FORMA_PAGO_PORTES,
-                PlazosPago = ReglaCambioEntregaNota.PLAZOS_PAGO_PORTES,
+                // Carlos 29/12/26: se calculan con la forma de pago que llevará el pedido de portes (ver CrearPedidoPortes): la de la nota si es
+                // en efectivo contra reembolso (con su comisión), tarjeta y prepago en los demás casos
+                FormaPago = ReglaCambioEntregaNota.PortesContraReembolso(nota) ? nota.Forma_Pago?.Trim() : ReglaCambioEntregaNota.FORMA_PAGO_PORTES,
+                PlazosPago = ReglaCambioEntregaNota.PortesContraReembolso(nota) ? nota.PlazosPago?.Trim() : ReglaCambioEntregaNota.PLAZOS_PAGO_PORTES,
                 CCC = null,
                 PeriodoFacturacion = nota.Periodo_Facturacion?.Trim(),
                 NotaEntrega = false,
@@ -355,6 +357,28 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             };
             resultado.Lineas.Add(linea);
             _ = CondonacionClub(resultado, codigoPostal);
+            if (portes.ComisionReembolso > 0 && !string.IsNullOrWhiteSpace(portes.CuentaReembolso)
+                && resultado.Lineas.Sum(l => l.PrecioUnitario * l.Cantidad) > 0)
+            {
+                // Solo cuando la nota es en efectivo contra reembolso (CalcularPortes) y quedan portes que cobrar (si el club los condona todos no
+                // se hace un pedido solo para la comisión): la comisión, como en cualquier pedido
+                resultado.Lineas.Add(new LineaPedidoVentaDTO
+                {
+                    tipoLinea = linea.tipoLinea,
+                    almacen = linea.almacen,
+                    Producto = portes.CuentaReembolso,
+                    Cantidad = 1,
+                    delegacion = linea.delegacion,
+                    formaVenta = linea.formaVenta,
+                    estado = linea.estado,
+                    texto = Constantes.Portes.TEXTO_COMISION_REEMBOLSO,
+                    PrecioUnitario = portes.ComisionReembolso,
+                    iva = linea.iva,
+                    vistoBueno = true,
+                    usuario = linea.usuario,
+                    fechaEntrega = linea.fechaEntrega
+                });
+            }
             return resultado;
         }
 
@@ -371,11 +395,15 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             cabecera.NotaEntrega = false;
             cabecera.PedidoOrigen = null; // solo lo llevan las notas de entrega
             cabecera.ComentarioPicking = null;
-            // Carlos 29/12/26: nunca la forma de pago de la nota. A plazos o financiada no tiene sentido para unos euros, y contra reembolso la agencia
-            // cobra más de lo que se factura: tarjeta y prepago, y el usuario acuerda con el cliente cómo los paga.
-            cabecera.Forma_Pago = ReglaCambioEntregaNota.FORMA_PAGO_PORTES;
-            cabecera.PlazosPago = ReglaCambioEntregaNota.PLAZOS_PAGO_PORTES;
-            cabecera.CCC = null;
+            // Carlos 29/12/26: si la nota es en efectivo contra reembolso, los portes también (el reembolso es el pedido, más los portes, más la
+            // comisión). Si no, nunca la forma de pago de la nota: a plazos o financiada no tiene sentido para unos euros, y un reembolso de 3 o
+            // 6 € le cuesta a la agencia más o menos lo que se factura: tarjeta y prepago, y el usuario acuerda con el cliente cómo los paga.
+            if (!ReglaCambioEntregaNota.PortesContraReembolso(nota))
+            {
+                cabecera.Forma_Pago = ReglaCambioEntregaNota.FORMA_PAGO_PORTES;
+                cabecera.PlazosPago = ReglaCambioEntregaNota.PLAZOS_PAGO_PORTES;
+                cabecera.CCC = null;
+            }
             cabecera.Primer_Vencimiento = PrimerVencimiento(cabecera, hoy);
             string vendedor = VendedorCuentaContable(pedido);
             foreach (LineaPedidoVentaDTO dto in pedidoPortes.Lineas)

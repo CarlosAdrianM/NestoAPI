@@ -245,14 +245,14 @@ namespace NestoAPI.Infraestructure.NotasEntrega
 
         private static string NoLlega(int nota, decimal baseImponible, decimal minimo, decimal portes)
             => $"La nota de entrega {nota} pasa a enviarse y no llega al mínimo para no pagar portes: lo que falta por entregar son {Euros(baseImponible)} y el " +
-               $"mínimo son {Euros(minimo)}. Le corresponden {Euros(portes)} de portes (sin IVA), que una nota de entrega no puede llevar.";
+               $"mínimo son {Euros(minimo)}. Le corresponden {Euros(portes)} de portes (sin IVA; si es en efectivo contra reembolso, con su comisión), que una nota de entrega no puede llevar.";
 
         public static List<OpcionPortesNota> Opciones(decimal portes) => new List<OpcionPortesNota>
         {
             new OpcionPortesNota
             {
                 Codigo = FACTURA_SOLO_PORTES,
-                Texto = $"Enviarla y hacer una factura solo con los portes ({Euros(portes)} sin IVA): se crea un pedido nuevo con los portes, con tarjeta y prepago, que sale y se factura junto con la nota."
+                Texto = $"Enviarla y hacer una factura solo con los portes ({Euros(portes)} sin IVA): se crea un pedido nuevo con los portes, que sale y se factura junto con la nota."
             }
         };
 
@@ -312,13 +312,29 @@ namespace NestoAPI.Infraestructure.NotasEntrega
             => $"Almacén {despues.Almacen}, ruta {despues.Ruta}, entrega {Fecha(fecha)}" + (despues.SeRecoge ? "" : ", todo junto")
                + (pedidoPortes.HasValue ? $"; portes ({Euros(portes)} sin IVA) en el pedido {pedidoPortes}" : "");
 
-        /// <summary>Carlos 29/12/26: el pedido solo de portes va SIEMPRE con tarjeta y prepago, nunca con la forma de pago de la nota ni contra reembolso.</summary>
+        /// <summary>
+        /// Carlos 29/12/26: el pedido solo de portes va con tarjeta y prepago, no con la forma de pago de la nota, SALVO que la nota sea en efectivo
+        /// contra reembolso (<see cref="PortesContraReembolso"/>): entonces va como ella y con la comisión de reembolso.
+        /// </summary>
         public const string FORMA_PAGO_PORTES = Constantes.FormasPago.TARJETA;
         public const string PLAZOS_PAGO_PORTES = Constantes.PlazosPago.PREPAGO;
 
+        /// <summary>
+        /// ¿Los portes van contra reembolso como la nota? Solo si la nota es en efectivo y, enviada, se cobraría contra reembolso (la regla de
+        /// siempre, <see cref="GestorPortes.EsContraReembolso"/>). Con tarjeta, transferencia, recibo o lo que sea, no: sería un reembolso de unos
+        /// euros, que es más o menos lo que cobra la agencia por hacerlo.
+        /// </summary>
+        public static bool PortesContraReembolso(string formaPago, string plazosPago, string ccc, string periodoFacturacion)
+            => string.Equals(formaPago?.Trim(), Constantes.FormasPago.EFECTIVO, StringComparison.OrdinalIgnoreCase)
+               && GestorPortes.EsContraReembolso(formaPago?.Trim(), plazosPago?.Trim(), string.IsNullOrWhiteSpace(ccc) ? null : ccc,
+                   periodoFacturacion?.Trim(), notaEntrega: false);
+
+        public static bool PortesContraReembolso(CabPedidoVta nota)
+            => nota != null && PortesContraReembolso(nota.Forma_Pago, nota.PlazosPago, nota.CCC, nota.Periodo_Facturacion);
+
         /// <summary>Lo que se le dice a quien guarda.</summary>
         public static string Aviso(int nota, EntregaNota antes, EntregaNota despues, DateTime fecha, bool sinFecha, int? pedidoPortes, decimal portes,
-            string formaPago, string plazosPago, bool yaTeniaPedidoDePortes)
+            bool portesContraReembolso, bool yaTeniaPedidoDePortes)
         {
             string sede = TextosServirJuntoTienda.Sede(despues.Almacen);
             string texto = !despues.SeRecoge
@@ -326,8 +342,9 @@ namespace NestoAPI.Infraestructure.NotasEntrega
                 : $"La nota de entrega {nota} se recoge en {sede} (ruta {despues.Ruta})" + (sinFecha ? ", sin fecha de entrega: póngala cuando se sepa." : $", a partir del {Fecha(fecha)}.");
             if (pedidoPortes.HasValue)
             {
-                texto += $" Los portes ({Euros(portes)} sin IVA) van en el pedido {pedidoPortes}, que sale con ella. Ese pedido va con tarjeta y prepago, no con la forma " +
-                    "de pago de la nota: acuerde con el cliente cómo los paga.";
+                texto += $" Los portes ({Euros(portes)} sin IVA) van en el pedido {pedidoPortes}, que sale con ella. " + (portesContraReembolso
+                    ? "Ese pedido va en efectivo contra reembolso, como la nota, y el importe incluye la comisión de reembolso."
+                    : "Ese pedido va con tarjeta y prepago, no con la forma de pago de la nota: acuerde con el cliente cómo los paga.");
             }
             else if (despues.SeRecoge && yaTeniaPedidoDePortes)
             {

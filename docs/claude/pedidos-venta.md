@@ -1665,10 +1665,13 @@ La casilla «Añadir portes» no se mira. Si llega al mínimo o está exenta, se
 - **`FacturaSoloPortes`**: pedido normal del mismo cliente y contacto con SOLO la línea de portes, en modo 6 («Junto con lo pendiente del cliente»),
   con la misma ruta y fecha, enlazado en los comentarios de los dos. El picking lo saca con la nota y, si la nota no sale, espera (test
   `ElPedidoSoloDePortes_…`). Solo desde ALG y con el modo 6 admitido en la BD; si no, 400 con el motivo.
-- Límites: espera también a otros pendientes del mismo contacto; va SIEMPRE con tarjeta y prepago (TAR/PRE, sin CCC), nunca con la forma de pago de la
-  nota (Carlos 29/12/26: a plazos o financiada no tiene sentido para unos euros, y contra reembolso la agencia cobra más de lo que se factura;
-  «lo suyo es meter los portes en la factura completa, este caso no debería darse»): los portes se calculan también así, el aviso dice que acuerde
-  con el cliente cómo los paga, y como prepago se retiene hasta que lo pague y la nota sale igual (`FORMA_PAGO_PORTES`/`PLAZOS_PAGO_PORTES`); si la nota vuelve a recogerse, ese
+- Límites: espera también a otros pendientes del mismo contacto; la forma de pago (Carlos 29/12/26; «lo suyo es meter los portes en la factura completa,
+  este caso no debería darse»): si la nota es en EFECTIVO contra reembolso (`ReglaCambioEntregaNota.PortesContraReembolso`: EFC y la regla de siempre
+  `GestorPortes.EsContraReembolso`), el pedido de portes va como ella y lleva además la línea de comisión de reembolso (el reembolso es el pedido,
+  más los portes, más la comisión; si el club condona todos los portes no se hace pedido solo para la comisión); en CUALQUIER otro caso (tarjeta,
+  transferencia, recibo, a plazos, financiada) va con tarjeta y prepago (TAR/PRE, sin CCC: `FORMA_PAGO_PORTES`/`PLAZOS_PAGO_PORTES`), porque un
+  reembolso de 3 o 6 € le cuesta a la agencia más o menos lo que se factura; el aviso dice cuál de las dos y, con prepago, que acuerde con el
+  cliente cómo los paga (se retiene hasta que lo pague y la nota sale igual); si la nota vuelve a recogerse, ese
   pedido no se borra solo (el aviso lo dice); si algo falla después en el PUT, se pierde un número de pedido.
 
 **Abonar lo facturado y volver a facturar con los portes: NO construido** (solo análisis; no sale en las opciones). La nota no guarda la factura:

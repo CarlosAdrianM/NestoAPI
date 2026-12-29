@@ -205,7 +205,8 @@ namespace NestoAPI.Tests.Infrastructure.NotasEntrega
 
             Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
             Assert.AreEqual("NOTA_ENVIO_SIN_PORTES", ex.Context.ErrorCode);
-            decimal portes = GestorPortes.ImportePortesEstandar("28001", HOY);
+            // La nota es en efectivo contra reembolso: los portes y la comisión de reembolso (Carlos 29/12/26)
+            decimal portes = GestorPortes.ImportePortesEstandar("28001", HOY) + Constantes.Portes.INCREMENTO_REEMBOLSO;
             Assert.AreEqual(portes, ex.Context.AdditionalData["portes"]);
             Assert.AreEqual(40m, ex.Context.AdditionalData["base"]);
             decimal minimo = (decimal)ex.Context.AdditionalData["minimo"];
@@ -251,6 +252,8 @@ namespace NestoAPI.Tests.Infrastructure.NotasEntrega
         public async Task FacturaSoloPortes_CreaUnPedidoNormalEnModo6_EnlazadoConLaNota()
         {
             CabPedidoVta nota = Nota();
+            nota.Forma_Pago = "RCB"; // a plazos: los portes no heredan la forma de pago de la nota
+            nota.PlazosPago = "30/60";
             CambioEntregaNotaPreparado cambio = await Preparar(nota, AEnviar(nota, opcion: "FacturaSoloPortes"));
 
             CabPedidoVta pedido = cambio.PedidoPortes;
@@ -262,7 +265,7 @@ namespace NestoAPI.Tests.Infrastructure.NotasEntrega
             Assert.IsTrue(pedido.ServirJunto);
             Assert.AreEqual("15339", pedido.Nº_Cliente);
             Assert.AreEqual("FW", pedido.Ruta);
-            // Carlos 29/12/26: nunca la forma de pago de la nota (aquí EFC, contra reembolso): tarjeta y prepago
+            // Carlos 29/12/26: si la nota no es en efectivo, nunca su forma de pago: tarjeta y prepago
             Assert.AreEqual(Constantes.FormasPago.TARJETA, pedido.Forma_Pago);
             Assert.AreEqual(Constantes.PlazosPago.PREPAGO, pedido.PlazosPago);
             Assert.IsNull(pedido.CCC);
@@ -282,6 +285,33 @@ namespace NestoAPI.Tests.Infrastructure.NotasEntrega
             A.CallTo(() => db.CabPedidoVtas.Add(pedido)).MustHaveHappenedOnceExactly();
             A.CallTo(() => db.LinPedidoVtas.Add(linea)).MustHaveHappenedOnceExactly();
             StringAssert.Contains(rastros[0][2], $"en el pedido {PORTES}");
+        }
+
+        // Carlos 29/12/26: con la nota en efectivo, el reembolso es el pedido, más los portes, más la comisión
+        [TestMethod]
+        public async Task FacturaSoloPortes_NotaEnEfectivo_VaContraReembolsoComoLaNotaYConSuComision()
+        {
+            CabPedidoVta nota = Nota(); // EFC, CONTADO
+            CambioEntregaNotaPreparado cambio = await Preparar(nota, AEnviar(nota, opcion: "FacturaSoloPortes"));
+
+            Assert.AreEqual("EFC", cambio.PedidoPortes.Forma_Pago?.Trim());
+            Assert.AreEqual("CONTADO", cambio.PedidoPortes.PlazosPago?.Trim());
+            Assert.AreEqual(2, cambio.LineasPortes.Count, "los portes y la comisión de reembolso");
+            Assert.AreEqual(GestorPortes.ImportePortesEstandar("28001", HOY), cambio.LineasPortes[0].Precio);
+            Assert.AreEqual(Constantes.Portes.INCREMENTO_REEMBOLSO, cambio.LineasPortes[1].Precio);
+            Assert.AreEqual(Constantes.Portes.TEXTO_COMISION_REEMBOLSO, cambio.LineasPortes[1].Texto?.Trim());
+            StringAssert.Contains(cambio.Aviso.Mensaje, "va en efectivo contra reembolso, como la nota");
+        }
+
+        [TestMethod]
+        public void PortesContraReembolso_SoloConLaNotaEnEfectivoQueSeCobraríaContraReembolso()
+        {
+            Assert.IsTrue(ReglaCambioEntregaNota.PortesContraReembolso("EFC", "CONTADO", null, "NRM"));
+            Assert.IsFalse(ReglaCambioEntregaNota.PortesContraReembolso("EFC", "PRE", null, "NRM"), "prepago");
+            Assert.IsFalse(ReglaCambioEntregaNota.PortesContraReembolso("TAR", "CONTADO", null, "NRM"));
+            Assert.IsFalse(ReglaCambioEntregaNota.PortesContraReembolso("TRN", "CONTADO", null, "NRM"));
+            Assert.IsFalse(ReglaCambioEntregaNota.PortesContraReembolso("RCB", "30", null, "NRM"), "recibo sin cuenta: tampoco, serían unos euros");
+            Assert.IsFalse(ReglaCambioEntregaNota.PortesContraReembolso("EFC", "CONTADO", null, Constantes.Pedidos.PERIODO_FACTURACION_FIN_DE_MES));
         }
 
         [TestMethod]
