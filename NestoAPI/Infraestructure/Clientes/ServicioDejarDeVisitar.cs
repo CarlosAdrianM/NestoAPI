@@ -170,11 +170,39 @@ namespace NestoAPI.Infraestructure.Clientes
         {
             return UnidadDeTrabajo.TodoONadaAsync(db, operacion, async u =>
             {
-                foreach (Cliente cliente in modificados)
+                // 29/12/26 (cliente 41035, contactos 0 y 2): dos fichas que se apuntan una a otra como entrega por defecto no se
+                // pueden escribir en el MISMO SaveChanges («Circular relationships with referential integrity constraints
+                // detected»: la empresa y el cliente son a la vez clave y clave ajena). Se escriben de una en una, dentro de
+                // la misma transacción: sigue siendo todo o nada. Lo que no son fichas (filas de peluquería) va con la primera.
+                db.ChangeTracker.DetectChanges();
+                List<Cliente> fichas = modificados.Where(c => c != null)
+                    .Concat(db.ChangeTracker.Entries<Cliente>().Where(e => e.State == EntityState.Modified).Select(e => e.Entity))
+                    .Distinct()
+                    .ToList();
+                // Pasar una ficha de Modified a Unchanged le DEVUELVE los valores leídos (DbContext lo trata como «rechazar
+                // cambios»): se guardan antes los que lleva y se le vuelven a poner al escribirla.
+                var valores = new Dictionary<Cliente, System.Data.Entity.Infrastructure.DbPropertyValues>();
+                foreach (Cliente ficha in fichas)
                 {
-                    db.Entry(cliente).State = EntityState.Modified;
+                    System.Data.Entity.Infrastructure.DbEntityEntry<Cliente> entrada = db.Entry(ficha);
+                    if (entrada.State == EntityState.Detached)
+                    {
+                        _ = db.Clientes.Attach(ficha);
+                    }
+                    valores[ficha] = entrada.CurrentValues.Clone();
+                    entrada.State = EntityState.Unchanged;
                 }
-                _ = await db.SaveChangesAsync().ConfigureAwait(false);
+                if (fichas.Count == 0)
+                {
+                    _ = await db.SaveChangesAsync().ConfigureAwait(false);
+                }
+                foreach (Cliente ficha in fichas)
+                {
+                    System.Data.Entity.Infrastructure.DbEntityEntry<Cliente> entrada = db.Entry(ficha);
+                    entrada.CurrentValues.SetValues(valores[ficha]);
+                    entrada.State = EntityState.Modified;
+                    _ = await db.SaveChangesAsync().ConfigureAwait(false);
+                }
             });
         }
     }

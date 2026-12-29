@@ -53,6 +53,56 @@ namespace NestoAPI.Tests.Infrastructure.Domiciliaciones
             A.CallTo(() => servicioCorreo.EnviarCorreoSMTP(A<MailMessage>._)).MustNotHaveHappened();
         }
 
+        // 29/12/26 (cliente 14040, remesa del 28/12): la ficha tenía dos correos pegados con un salto de línea; el
+        // destinatario no valía, el correo malo iba al asunto, el asunto lanzaba y ese día no se avisó a NADIE.
+        [TestMethod]
+        public void EnviarCorreoDomiciliacion_CorreoConSaltoDeLinea_SeEnviaAEseClienteYALosDemas()
+        {
+            A.CallTo(() => servicioDomiciliaciones.LeerDomiciliacionesDia(A<System.DateTime>._)).Returns(new List<EfectoDomiciliado>
+            {
+                new EfectoDomiciliado { Empresa = "1", Cliente = "14040", Correo = "uno@ejemplo.es\r\nuno@ejemplo.es", Importe = 10M, Concepto = "x", Iban = new NestoAPI.Models.Clientes.Iban("ES9121000418450200051332") },
+                new EfectoDomiciliado { Empresa = "1", Cliente = "2000", Correo = "otro@ejemplo.es", Importe = 20M, Concepto = "y", Iban = new NestoAPI.Models.Clientes.Iban("ES9121000418450200051332") }
+            });
+            List<MailMessage> enviados = new List<MailMessage>();
+            A.CallTo(() => servicioCorreo.EnviarCorreoSMTP(A<MailMessage>._)).Invokes((MailMessage m) => enviados.Add(m));
+
+            _ = gestor.EnviarCorreoDomiciliacion(new System.DateTime(2026, 12, 28));
+
+            Assert.AreEqual(2, enviados.Count);
+            MailMessage del14040 = System.Linq.Enumerable.Single(enviados, m => m.Subject.Contains("14040"));
+            Assert.AreEqual(1, del14040.To.Count, "el correo repetido cuenta una vez");
+            Assert.AreEqual("uno@ejemplo.es", del14040.To[0].Address);
+            Assert.IsFalse(del14040.Subject.Contains("ERROR"));
+        }
+
+        [TestMethod]
+        public void EnviarCorreoDomiciliacion_CorreoQueNoVale_VaAAdministracionYLosDemasSalen()
+        {
+            A.CallTo(() => servicioDomiciliaciones.LeerDomiciliacionesDia(A<System.DateTime>._)).Returns(new List<EfectoDomiciliado>
+            {
+                new EfectoDomiciliado { Empresa = "1", Cliente = "1000", Correo = "esto no es\r\nun correo", Importe = 10M, Concepto = "x", Iban = new NestoAPI.Models.Clientes.Iban("ES9121000418450200051332") },
+                new EfectoDomiciliado { Empresa = "1", Cliente = "2000", Correo = "otro@ejemplo.es", Importe = 20M, Concepto = "y", Iban = new NestoAPI.Models.Clientes.Iban("ES9121000418450200051332") }
+            });
+            List<MailMessage> enviados = new List<MailMessage>();
+            A.CallTo(() => servicioCorreo.EnviarCorreoSMTP(A<MailMessage>._)).Invokes((MailMessage m) => enviados.Add(m));
+
+            _ = gestor.EnviarCorreoDomiciliacion(new System.DateTime(2026, 12, 28));
+
+            Assert.AreEqual(2, enviados.Count);
+            MailMessage malo = System.Linq.Enumerable.Single(enviados, m => m.Subject.Contains("1000"));
+            Assert.IsTrue(malo.Subject.StartsWith("[ERROR "));
+            Assert.AreEqual(Constantes.Correos.CORREO_ADMON, malo.To[0].Address);
+        }
+
+        [TestMethod]
+        public void MotivoNoReenviarDomiciliacionesDia_SoloUnDiaPasadoDeLosUltimos15()
+        {
+            System.DateTime hoy = new System.DateTime(2026, 12, 29);
+            Assert.IsNull(NestoAPI.Controllers.ExtractosClienteController.MotivoNoReenviarDomiciliacionesDia(new System.DateTime(2026, 12, 28), hoy));
+            Assert.IsNotNull(NestoAPI.Controllers.ExtractosClienteController.MotivoNoReenviarDomiciliacionesDia(hoy, hoy));
+            Assert.IsNotNull(NestoAPI.Controllers.ExtractosClienteController.MotivoNoReenviarDomiciliacionesDia(new System.DateTime(2026, 12, 1), hoy));
+        }
+
         #endregion
 
         #region Tests existentes de AdjuntarFacturas

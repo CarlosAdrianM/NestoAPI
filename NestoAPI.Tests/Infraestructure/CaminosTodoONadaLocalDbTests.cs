@@ -1,4 +1,4 @@
-using FakeItEasy;
+﻿using FakeItEasy;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Clientes;
@@ -314,6 +314,13 @@ RETURN 1";
 
         [TestMethod]
         public void EnvioPerdidoHaVuelto_YaAparecido_409SinTocarNada() => Escenario(nameof(EnvioPerdidoHaVuelto_YaAparecido_409SinTocarNada));
+
+        // 29/12/26 (cliente 41035): «Quitar de mi listado» con dos contactos que se apuntan uno a otro como entrega por defecto
+        [TestMethod]
+        public void DejarDeVisitar_ContactosQueSeApuntanUnoAOtro_SeGuardanTodos() => Escenario(nameof(DejarDeVisitar_ContactosQueSeApuntanUnoAOtro_SeGuardanTodos));
+
+        [TestMethod]
+        public void DejarDeVisitar_FallaUnaFichaAMitad_NoQuedaNinguna() => Escenario(nameof(DejarDeVisitar_FallaUnaFichaAMitad_NoQuedaNinguna));
 
         // Sugerencia 1777 (28/12/26): cambiar la forma de pago y anular el enlace pendiente es todo o nada
         [TestMethod]
@@ -1067,6 +1074,67 @@ RETURN 1";
             StringAssert.Contains(ex.Message, "se quedaría con los contactos 1, 2 como dirección de facturación en vez de solo el 1");
             CollectionAssert.AreEqual(new[] { "0", "2" }, Principales(), "Como estaba");
             Assert.AreEqual(0, Rastros(ReglaDireccionFacturacion.TABLA_MODIFICACIONES));
+        }
+
+        private string VendedorDe(string contacto) =>
+            ((string)Valor("SELECT Vendedor FROM dbo.Clientes WHERE Empresa = @p0 AND [Nº Cliente] = @p1 AND Contacto = @p2", EMPRESA, CLIENTE, contacto))?.Trim();
+
+        /// <summary>El guardado de «Quitar de mi listado» con tres fichas cambiadas; la 0 y la 2 se apuntan una a otra (41035).</summary>
+        private async Task GuardarDejarDeVisitarCruzado()
+        {
+            Ficha("0", principal: true, contactoDefecto: "2", estado: 7);
+            Ficha("2", principal: false, contactoDefecto: "0");
+            Ficha("3", principal: false);
+            using (NVEntities db = Contexto())
+            {
+                List<Cliente> fichas = await db.Clientes.Where(c => c.Empresa == EMPRESA && c.Nº_Cliente == CLIENTE).OrderBy(c => c.Contacto).ToListAsync().ConfigureAwait(false);
+                foreach (Cliente ficha in fichas)
+                {
+                    ficha.Vendedor = "NV";
+                    ficha.Estado = ficha.Estado == 7 ? (short)7 : (short)9;
+                }
+                var servicio = new ServicioDejarDeVisitar(db, A.Fake<IGestorClientes>());
+                // La 2 va dos veces, como cuando el tratamiento de otro contacto la devuelve otra vez
+                await servicio.Guardar("Dejar de visitar de prueba", new List<Cliente> { fichas[1], fichas[0], fichas[2], fichas[1] }).ConfigureAwait(false);
+            }
+        }
+
+        private async Task DejarDeVisitar_ContactosQueSeApuntanUnoAOtro_SeGuardanTodos()
+        {
+            // Daniel López, 28/12/26: «Circular relationships with referential integrity constraints detected» y no se guardaba nada
+            await GuardarDejarDeVisitarCruzado().ConfigureAwait(false);
+
+            Assert.AreEqual("NV/NV/NV", VendedorDe("0") + "/" + VendedorDe("2") + "/" + VendedorDe("3"));
+            Assert.AreEqual("NV", VendedorDe("2"));
+            Assert.AreEqual("NV", VendedorDe("3"));
+            Assert.AreEqual(2, Contar("SELECT COUNT(*) FROM dbo.Clientes WHERE Estado = 9"));
+            Assert.AreEqual("2", ContactoDefectoDe("0"), "La entrega por defecto no se toca");
+            Assert.AreEqual("0", ContactoDefectoDe("2"));
+        }
+
+        private async Task DejarDeVisitar_FallaUnaFichaAMitad_NoQuedaNinguna()
+        {
+            // Las fichas se escriben de una en una, pero en la misma transacción: si una falla, no queda ninguna
+            Sql(@"CREATE TRIGGER dbo.trgPruebaFicha3 ON dbo.Clientes AFTER UPDATE AS
+IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provocado en la ficha 3', 16, 1)");
+            Exception ex = null;
+            try
+            {
+                await GuardarDejarDeVisitarCruzado().ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                ex = e;
+            }
+            finally
+            {
+                Sql("DROP TRIGGER dbo.trgPruebaFicha3");
+            }
+            Assert.IsNotNull(ex);
+            StringAssert.Contains(ex.GetBaseException().Message, "Fallo provocado en la ficha 3");
+            Assert.IsNull(VendedorDe("0"));
+            Assert.IsNull(VendedorDe("2"));
+            Assert.IsNull(VendedorDe("3"));
         }
 
         /// <summary>Lo que hace ModificarCliente con un código postal que no existe: lo crea, lo pone en la ficha y guarda todo junto.</summary>

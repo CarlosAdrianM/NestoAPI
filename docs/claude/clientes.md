@@ -834,3 +834,13 @@ docs/claude/calidad-kpi.md, «Cobertura de cartera» y «Colores de las notas».
 - Nesto: la ficha comercial pregunta y enseña «Se anulará cuando deje de tener deuda…» con «Cancelar». «Quitar
   de mi listado» de los rapports hace la misma pregunta y el mismo POST (`AnulacionCuandoNoDeba`, común). Sin pantalla de lista: para eso está el GET.
 - Tests: `AnulacionPendienteTests` y `CaminosTodoONadaLocalDbTests.AnulacionPendiente_…` (LocalDB, con la tabla creada por el propio script).
+
+## «Quitar de mi listado» con contactos que se apuntan uno a otro (cliente 41035, 29/12/26)
+
+Daniel López, 28/12/26: «Circular relationships with referential integrity constraints detected» al quitar los contactos 2, 3 y 4 del 41035.
+El contacto 0 tiene como entrega por defecto el 2 y el 2 tiene el 0; como Empresa y Nº Cliente son a la vez clave y clave ajena de
+`ContactoDefecto`/`ContactoCobro`/`ContactoBonificacion`, Entity Framework no admite dos fichas así en el MISMO `SaveChanges`.
+`ServicioDejarDeVisitar.GuardarTodoONada` escribe las fichas de una en una dentro de la misma transacción (sigue siendo todo o nada).
+Ojo: pasar una entidad de Modified a Unchanged con `DbContext` le devuelve los valores leídos; por eso se guardan antes sus valores
+(`CurrentValues.Clone()`) y se le vuelven a poner. Tests contra LocalDB: `DejarDeVisitar_ContactosQueSeApuntanUnoAOtro_SeGuardanTodos` y
+`DejarDeVisitar_FallaUnaFichaAMitad_NoQuedaNinguna`. Cualquier otro camino que guarde dos contactos cruzados a la vez fallará igual.

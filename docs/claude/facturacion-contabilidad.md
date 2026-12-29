@@ -1773,3 +1773,16 @@ Sin cuenta creada no devuelve nada. Medida el 22/12/26 con «EX» de sustituto (
   NO sabe si ese día ya salió: repetir un día bueno manda las facturas dos veces. El envío de cada noche sigue siendo el GET sin token.
 - Hay 53 filas de `PersonasContactoCliente` con saltos de línea en el correo (consulta del 28/12/26); con el arreglo ya no rompen nada.
 - Tests: `GestorFacturasTests` (`ConstruirCorreosFacturasDia_CorreoConSaltoDeLinea…`, `…CorreoQueNoVale…`) y `FacturasControllerEnvioCorreoTests` (`ReenviarFacturasDia_…`).
+
+## Aviso diario de domiciliaciones: un correo malo ya no tumba el día, y reenvío de un día pasado (29/12/26)
+
+El 28/12/26 no salió NINGÚN aviso de domiciliación (24 clientes de la remesa 11008): la ficha del 14040 tiene dos correos pegados con un
+salto de línea, el destinatario no valía, el `catch` metía ese mismo texto en el asunto y el asunto con un salto de línea lanzaba
+(`GestorDomiciliaciones.EnviarCorreoDomiciliacion`). Es el mismo caso que tumbó las facturas del 23/12.
+
+- `GestorDomiciliaciones.ConstruirCorreo`: los correos pasan por `GestorFacturas.CorreosSinSaltos` (el salto cuenta como separador, sin
+  repetidos); si aun así no valen, el correo va a Administración con «[ERROR …]» en un mensaje nuevo. Un cliente cuyo correo no se puede
+  montar se apunta en ELMAH («[Correo de domiciliación sin enviar]») y los demás salen.
+- `POST api/ExtractosCliente/EnviarCorreoDomiciliacionDia/Reenviar?dia=&ensayo=` (Dirección e Informática, ensayo por defecto, solo un día
+  pasado de los últimos 15): repite el aviso de las remesas de ese día. No sabe si ya salió: repetir un día bueno avisa dos veces.
+- La causa en la ficha: al guardar personas de contacto (`GestorClientes`, alta y modificación) el correo se guarda ya sin saltos de línea.

@@ -670,6 +670,61 @@ namespace NestoAPI.Controllers
             return Ok(respuesta.ToList());
         }
 
+        // POST api/ExtractosCliente/EnviarCorreoDomiciliacionDia/Reenviar?dia=2026-12-28&ensayo=true
+        /// <summary>
+        /// 29/12/26: el aviso diario solo manda los efectos de las remesas de hoy; si un día falla entero (el 28/12/26, por
+        /// un correo con un salto de línea en la ficha del 14040), esto lo repite para ese día. Solo Dirección e Informática.
+        /// Con ensayo (por defecto) no manda nada: dice a quién se avisaría y de qué efectos. NO sabe si el aviso de ese día
+        /// ya salió: repetir un día que salió bien avisa dos veces.
+        /// </summary>
+        [HttpPost]
+        [Authorize]
+        [Route("api/ExtractosCliente/EnviarCorreoDomiciliacionDia/Reenviar")]
+        public IHttpActionResult ReenviarCorreoDomiciliacionDia(DateTime dia, bool ensayo = true)
+        {
+            if (User == null || !(Infrastructure.PrincipalExtensions.IsInRoleSinDominio(User, Constantes.GruposSeguridad.DIRECCION)
+                || Infrastructure.PrincipalExtensions.IsInRoleSinDominio(User, Constantes.GruposSeguridad.INFORMATICA)))
+            {
+                return Content(HttpStatusCode.Forbidden, "Solo Dirección e Informática pueden repetir el aviso de domiciliaciones de un día.");
+            }
+            string motivo = MotivoNoReenviarDomiciliacionesDia(dia, DateTime.Today);
+            if (motivo != null)
+            {
+                return BadRequest(motivo);
+            }
+            IServicioDomiciliaciones servicio = new ServicioDomiciliaciones();
+            if (!ensayo)
+            {
+                List<EfectoDomiciliado> enviados = new GestorDomiciliaciones(servicio, _servicioCorreo).EnviarCorreoDomiciliacion(dia.Date).ToList();
+                return Ok(new { Dia = dia.Date, Ensayo = false, Efectos = enviados });
+            }
+            var saldrian = servicio.LeerDomiciliacionesDia(dia.Date)
+                .Where(e => !string.IsNullOrEmpty(e.Correo))
+                .Select(e => new
+                {
+                    e.Empresa,
+                    e.Cliente,
+                    e.Contacto,
+                    Correo = Infraestructure.Facturas.GestorFacturas.CorreosSinSaltos(e.Correo),
+                    e.Concepto,
+                    e.Importe,
+                    e.FechaVencimiento
+                }).ToList();
+            return Ok(new { Dia = dia.Date, Ensayo = true, Efectos = saldrian });
+        }
+
+        /// <summary>Solo un día ya pasado y de los últimos 15: null si se puede repetir, o el motivo (de usted).</summary>
+        internal static string MotivoNoReenviarDomiciliacionesDia(DateTime dia, DateTime hoy)
+        {
+            if (dia.Date >= hoy.Date)
+            {
+                return "Solo se puede repetir el aviso de un día ya pasado: los efectos de hoy salen con el aviso de esta tarde.";
+            }
+            return dia.Date < hoy.Date.AddDays(-15)
+                ? "Solo se puede repetir el aviso de los últimos 15 días."
+                : null;
+        }
+
 
         /// <summary>Nesto#644 (hallazgo 8): quién puede cambiar vencimiento, CCC, estado y forma de pago de un efecto.</summary>
         internal const string MOTIVO_SIN_PERMISO_MODIFICAR_EFECTO =

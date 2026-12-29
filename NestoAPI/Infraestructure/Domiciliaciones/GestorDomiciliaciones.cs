@@ -40,30 +40,57 @@ namespace NestoAPI.Infraestructure.Domiciliaciones
             List<MailMessage> listaCorreos = new List<MailMessage>();
             foreach (DomiciliacionesCliente cliente in clientesConEfectos)
             {
-                MailMessage correo = new MailMessage();
+                // 29/12/26 (cliente 14040, remesa del 28/12): un correo de un cliente que no se puede montar se apunta
+                // en ELMAH y NO impide el de los demás (antes, un 500 y ese día no se avisaba a nadie).
                 try
                 {
-                    correo.From = new MailAddress(Constantes.Correos.CORREO_ADMON, "NUEVA VISIÓN (Administración)");
-                    correo.To.Add(cliente.Correo);
-                    correo.Subject = $"Información de cargo por domiciliación bancaria (cliente {cliente.ListaEfectos[0].Cliente})";
+                    listaCorreos.Add(ConstruirCorreo(cliente, dia));
                 }
-                catch
+                catch (Exception ex)
                 {
-                    correo.To.Add(new MailAddress(Constantes.Correos.CORREO_ADMON));
-                    correo.Subject = $"[ERROR {cliente.Correo}] Información de cargo por domiciliación bancaria (cliente {cliente.ListaEfectos[0].Cliente})";
+                    try
+                    {
+                        ErrorLog.GetDefault(null).Log(new Error(new Exception(
+                            $"[Correo de domiciliación sin enviar] Cliente {cliente.ListaEfectos.FirstOrDefault()?.Cliente}: {ex.Message}", ex)));
+                    }
+                    catch { }
                 }
-                correo.Bcc.Add("carlosadrian@nuevavision.es");
-                correo.Bcc.Add("lauramagan@nuevavision.es");
-                correo.IsBodyHtml = true;
-                correo.Body = GenerarCorreoDomiciliacionHTML(cliente, dia);
-                AdjuntarFacturas(correo, cliente);
-                listaCorreos.Add(correo);
             }
             foreach (MailMessage correo in listaCorreos)
             {
                 _ = servicioCorreo.EnviarCorreoSMTP(correo);
             }
             return efectosDomiciliados;
+        }
+
+        /// <summary>
+        /// El correo de un cliente. Los correos de la ficha van sin saltos de línea (dos direcciones pegadas en el campo
+        /// cuentan como dos); si aun así no valen como destinatario, el correo va a Administración con «[ERROR …]» en el
+        /// asunto, en un mensaje NUEVO y con el correo malo ya sin saltos: un asunto con un salto de línea lanza.
+        /// </summary>
+        internal MailMessage ConstruirCorreo(DomiciliacionesCliente cliente, DateTime dia)
+        {
+            string correos = GestorFacturas.CorreosSinSaltos(cliente.Correo);
+            string asunto = $"Información de cargo por domiciliación bancaria (cliente {cliente.ListaEfectos[0].Cliente})";
+            MailMessage correo = new MailMessage();
+            try
+            {
+                correo.From = new MailAddress(Constantes.Correos.CORREO_ADMON, "NUEVA VISIÓN (Administración)");
+                correo.To.Add(correos);
+                correo.Subject = asunto;
+            }
+            catch
+            {
+                correo = new MailMessage { From = new MailAddress(Constantes.Correos.CORREO_ADMON, "NUEVA VISIÓN (Administración)") };
+                correo.To.Add(new MailAddress(Constantes.Correos.CORREO_ADMON));
+                correo.Subject = $"[ERROR {correos}] {asunto}";
+            }
+            correo.Bcc.Add("carlosadrian@nuevavision.es");
+            correo.Bcc.Add("lauramagan@nuevavision.es");
+            correo.IsBodyHtml = true;
+            correo.Body = GenerarCorreoDomiciliacionHTML(cliente, dia);
+            AdjuntarFacturas(correo, cliente);
+            return correo;
         }
 
         internal string GenerarCorreoDomiciliacionHTML(DomiciliacionesCliente cliente, DateTime dia)

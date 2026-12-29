@@ -1745,7 +1745,7 @@ namespace NestoAPI.Infraestructure
                         Número = numeroNuevo,
                         Cargo = persona.FacturacionElectronica ? Constantes.Clientes.PersonasContacto.CARGO_FACTURA_POR_CORREO : Constantes.Clientes.CARGO_POR_DEFECTO,
                         Nombre = persona.Nombre,
-                        CorreoElectrónico = persona.CorreoElectronico,
+                        CorreoElectrónico = NestoAPI.Infraestructure.Facturas.GestorFacturas.CorreosSinSaltos(persona.CorreoElectronico),
                         EnviarBoletin = true,
                         Estado = 0,
                         Usuario = clienteModificar.Usuario
@@ -1758,9 +1758,10 @@ namespace NestoAPI.Infraestructure
                     {
                         personaEncontrada.Nombre = persona.Nombre;
                     }
-                    if (persona.CorreoElectronico?.Trim() != personaEncontrada.CorreoElectrónico?.Trim())
+                    // 29/12/26 (cliente 14040): dos correos pegados con un salto de línea se guardan en una línea
+                    if (NestoAPI.Infraestructure.Facturas.GestorFacturas.CorreosSinSaltos(persona.CorreoElectronico)?.Trim() != personaEncontrada.CorreoElectrónico?.Trim())
                     {
-                        personaEncontrada.CorreoElectrónico = persona.CorreoElectronico;
+                        personaEncontrada.CorreoElectrónico = NestoAPI.Infraestructure.Facturas.GestorFacturas.CorreosSinSaltos(persona.CorreoElectronico);
                     }
                     if (persona.FacturacionElectronica && personaEncontrada.Cargo != Constantes.Clientes.PersonasContacto.CARGO_FACTURA_POR_CORREO)
                     {
@@ -1914,7 +1915,7 @@ namespace NestoAPI.Infraestructure
                     Número = i++.ToString(),
                     Cargo = personaCrear.FacturacionElectronica ? Constantes.Clientes.PersonasContacto.CARGO_FACTURA_POR_CORREO : Constantes.Clientes.CARGO_POR_DEFECTO,
                     Nombre = personaCrear.Nombre,
-                    CorreoElectrónico = personaCrear.CorreoElectronico,
+                    CorreoElectrónico = NestoAPI.Infraestructure.Facturas.GestorFacturas.CorreosSinSaltos(personaCrear.CorreoElectronico),
                     EnviarBoletin = true,
                     Estado = 0,
                     Saludo = SaludoDesdeNombre(personaCrear.Nombre), // 09/11/26: char(15); con el nombre entero fallaba el alta
