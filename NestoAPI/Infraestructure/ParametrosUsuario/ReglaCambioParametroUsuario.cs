@@ -25,7 +25,8 @@ namespace NestoAPI.Infraestructure.ParametrosUsuario
             Constantes.ParametrosUsuario.PERMITIR_CREAR_PEDIDO_CON_ERRORES,
             "InventarioBorrarFilas",
             Constantes.ParametrosUsuario.INFORMES_VER_CONTABILIDAD,
-            Constantes.ParametrosUsuario.CONTABILIDAD_USAR_DIARIO
+            Constantes.ParametrosUsuario.CONTABILIDAD_USAR_DIARIO,
+            Constantes.ParametrosUsuario.COMPRAS_USAR_FACTURA_PROVEEDOR
         };
 
         /// <summary>Prefijos de claves de permiso o de interruptores de negocio («Permitir…», «Cupones.», «NestoViejo_», «Validacion.»).</summary>

@@ -1136,6 +1136,11 @@ namespace NestoAPI.Models
             /// ni Dirección ni Informática la tienen por el grupo. Scripts/Nesto669_DiarioContable_Permiso.sql.
             /// </summary>
             public const string CONTABILIDAD_USAR_DIARIO = "Contabilidad.UsarDiario";
+            /// <summary>
+            /// Nesto#660 (29/12/26): ver la ventana «Factura de proveedor». Solo la fila del propio usuario («1»). No cambia los permisos de los
+            /// endpoints de compras. Scripts/Nesto660_FacturaProveedor_Permiso.sql.
+            /// </summary>
+            public const string COMPRAS_USAR_FACTURA_PROVEEDOR = "Compras.UsarFacturaProveedor";
         }
         public static class PlazosPago
         {

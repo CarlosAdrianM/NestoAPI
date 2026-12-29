@@ -1,4 +1,3 @@
-using NestoAPI.Controllers;
 using NestoAPI.Infraestructure.Seguridad;
 using NestoAPI.Models;
 using System;
@@ -16,18 +15,8 @@ namespace NestoAPI.Infraestructure.Contabilidad.Diario
         public const string CLAVE = Constantes.ParametrosUsuario.CONTABILIDAD_USAR_DIARIO;
         public const string MENSAJE_SIN_PERMISO = "Todavía no tiene acceso a la ventana de Diario.";
 
-        public static bool PuedeUsar(IPrincipal usuario, Func<string, string> leerParametroPropio)
-        {
-            if (usuario?.Identity == null || !usuario.Identity.IsAuthenticated || string.IsNullOrWhiteSpace(usuario.Identity.Name)
-                || ValidadorAccesoCliente.EsClienteTienda(usuario))
-            {
-                return false;
-            }
-            string nombre = usuario.Identity.Name;
-            return leerParametroPropio(nombre.Substring(nombre.LastIndexOf('\\') + 1).Trim())?.Trim() == "1";
-        }
+        public static bool PuedeUsar(IPrincipal usuario, Func<string, string> leerParametroPropio) => PermisoPorFilaPropia.Tiene(usuario, leerParametroPropio);
 
-        public static string LeerParametroPropio(string usuario)
-            => ParametrosUsuarioController.LeerParametroSinDefecto(Constantes.Empresas.EMPRESA_POR_DEFECTO, usuario, CLAVE);
+        public static string LeerParametroPropio(string usuario) => PermisoPorFilaPropia.Leer(usuario, CLAVE);
     }
 }

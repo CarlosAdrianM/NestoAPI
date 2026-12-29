@@ -1216,3 +1216,9 @@ El ámbito del documento nuevo es el de quien lo sube (`ReglaAmbitoDocumento.Por
 Hace falta `Scripts/DocumentosProveedor_Blob.sql` (sin él: 503 en los tres y nada en el 1). SQL probado en LocalDB; **SIN MEDIR** contra la base real:
 `SQL_FACTURA`, `SQL_POR_FACTURA`, `SQL_POR_ASIENTO` (estas dos sin índice por FacturaCmp ni Asiento: recorren los documentos de la empresa),
 `SQL_POR_HUELLA`, `SQL_ENLAZAR` y `SQL_PONER_ENLACE`.
+
+## Quién ve la ventana «Factura de proveedor» de Nesto (Nesto#660, 29/12/26)
+
+`GET api/FacturasProveedor/PuedeUsar` → bool: solo quien tenga su fila PROPIA de `Compras.UsarFacturaProveedor` = «1» (de momento, Carlos;
+`Scripts/Nesto660_FacturaProveedor_Permiso.sql`, sin lanzar). Mismo núcleo que el Diario: `Infraestructure/Seguridad/PermisoPorFilaPropia`. Solo decide
+quién VE la ventana: `CrearAlbaranYFactura`, `…/Nuevo`, `FacturasAnteriores`, `FacturasProveedor/Leer` y los documentos siguen con sus permisos.

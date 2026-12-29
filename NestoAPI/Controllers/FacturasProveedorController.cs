@@ -36,6 +36,19 @@ namespace NestoAPI.Controllers
         internal static ParametrosFacturasMeta LeerParametros() => ParametrosFacturasMeta.Leer(clave =>
             new LectorParametrosUsuario().LeerParametroSinDefecto(Constantes.Empresas.EMPRESA_POR_DEFECTO, ParametrosFacturasMeta.USUARIO_DEFECTO, clave));
 
+        /// <summary>Sustituible en los tests.</summary>
+        internal Func<string, string> LeerParametroPropio { get; set; } =
+            usuario => PermisoPorFilaPropia.Leer(usuario, Constantes.ParametrosUsuario.COMPRAS_USAR_FACTURA_PROVEEDOR);
+
+        /// <summary>
+        /// GET api/FacturasProveedor/PuedeUsar → bool: quién VE la ventana «Factura de proveedor» de Nesto (Nesto#660; de momento, solo Carlos).
+        /// Los endpoints de compras siguen con sus permisos de siempre.
+        /// </summary>
+        [HttpGet]
+        [Route("api/FacturasProveedor/PuedeUsar")]
+        [ResponseType(typeof(bool))]
+        public IHttpActionResult GetPuedeUsar() => Ok(PermisoPorFilaPropia.Tiene(User, LeerParametroPropio));
+
         /// <summary>
         /// POST api/FacturasProveedor/Meta?ensayo=true — multipart/form-data con uno o varios PDF en el campo «fichero» (y, si se quiere, el
         /// campo «Ensayo»). Ensayo por defecto (sin valor o null = true): lee cada PDF y dice lo que haría, sin tocar nada. Con Ensayo=false y el

@@ -1543,6 +1543,7 @@
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\LecturaFacturaPdf.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\LectorPdfPeticion.cs" />
     <Compile Include="Infraestructure\PedidosCompra\DocumentosFacturaCompra.cs" />
+    <Compile Include="Infraestructure\Seguridad\PermisoPorFilaPropia.cs" />
     <Compile Include="Infraestructure\PedidosCompra\NucleoGuardarDocumento.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\ReglaAdjuntarFacturaCorreo.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\RepositorioAdjuntarFacturasCorreo.cs" />

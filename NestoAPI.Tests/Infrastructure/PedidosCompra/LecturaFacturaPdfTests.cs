@@ -200,5 +200,21 @@ namespace NestoAPI.Tests.Infrastructure.PedidosCompra
                 Assert.IsInstanceOfType(await Controlador(peticion, "Dirección").PostLeer(), typeof(BadRequestErrorMessageResult));
             }
         }
+
+        // ------------------------------------------------------------------ Nesto#660: quién ve la ventana
+
+        [TestMethod]
+        public void PuedeUsar_SoloConSuFilaPropia()
+        {
+            bool Puede(string usuario, string valor, params string[] grupos) => ((System.Web.Http.Results.OkNegotiatedContentResult<bool>)new FacturasProveedorController
+            {
+                User = NestoAPI.Tests.Infrastructure.Contabilidad.ReglasDiarioContableTests.Usuario(usuario, grupos),
+                LeerParametroPropio = u => u == "Carlos" ? valor : null
+            }.GetPuedeUsar()).Content;
+
+            Assert.IsTrue(Puede(@"NUEVAVISION\Carlos", "1"));
+            Assert.IsFalse(Puede(@"NUEVAVISION\Carlos", "0", "Dirección"));
+            Assert.IsFalse(Puede("Alfredo", "1", "Dirección", "Informática", "Compras"));
+        }
     }
 }
