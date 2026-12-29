@@ -324,6 +324,19 @@ namespace NestoAPI.Models
         public string almacen { get; set; }
         public int stock { get; set; }
         public int cantidadDisponible { get; set; }
+        /// <summary>
+        /// NestoAPI#938: de <see cref="cantidadDisponible"/>, las unidades que están ya en este almacén. Con <see cref="disponibleDeCamino"/>
+        /// suma siempre cantidadDisponible (<see cref="Infraestructure.Stocks.ReglaStockDeCamino"/>). Solo lo rellena la lista de Ganavisiones:
+        /// donde no se sabe (PonerStock de la plantilla, que no cuenta las reposiciones) es null y no sale en el JSON.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int? disponibleEnAlmacen { get; set; }
+        /// <summary>
+        /// NestoAPI#938: de <see cref="cantidadDisponible"/>, las que aún no están aquí: vienen en una reposición sin recibir.
+        /// Null, y fuera del JSON, donde no se sabe.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int? disponibleDeCamino { get; set; }
     }
     public class LineaPlantillaVenta
     {

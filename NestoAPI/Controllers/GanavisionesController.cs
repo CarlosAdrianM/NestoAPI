@@ -1,5 +1,6 @@
 ﻿using NestoAPI.Infraestructure.Kits;
 using NestoAPI.Infraestructure.ServirJunto;
+using NestoAPI.Infraestructure.Stocks;
 using NestoAPI.Models;
 using NestoAPI.Models.Ganavisiones;
 using NestoAPI.Models.PedidosVenta.ServirJunto;
@@ -634,11 +635,15 @@ namespace NestoAPI.Controllers
             var stocks = new List<StockAlmacenDTO>();
             for (int i = 0; i < sedes.Count; i++)
             {
+                // NestoAPI#938: el disponible de siempre, partido en lo que ya está y lo que viene en una reposición. Sin consultas nuevas.
+                DisponibleSegunDondeEsta reparto = ReglaStockDeCamino.Repartir(stocksProducto[i]);
                 stocks.Add(new StockAlmacenDTO
                 {
                     almacen = sedes[i],
                     stock = stocksProducto[i].Stock,
-                    cantidadDisponible = stocksProducto[i].CantidadDisponible
+                    cantidadDisponible = stocksProducto[i].CantidadDisponible,
+                    disponibleEnAlmacen = reparto.EnAlmacen,
+                    disponibleDeCamino = reparto.DeCamino
                 });
             }
 

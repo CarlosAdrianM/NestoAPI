@@ -1578,6 +1578,29 @@ reproducir con el código: lo más probable es que lo intentara en la misma plan
 NestoApp (no tocado): su selector de regalos hace lo mismo (`limpiarSeleccionesInvalidas` quita los elegidos que no vienen en la
 lista y no manda `pedido`); issue propuesta a Carlos.
 
+## Ganavisiones: lo que hay en el almacén y lo que viene de camino (NestoAPI#938, 29/12/26)
+
+Novedad 1734 (18/12/26): la lista de regalos de Nesto decía «ALG:1» y la unidad no estaba en la estantería de Algete: venía de Alcobendas en
+la reposición del día. El disponible por almacén (`CalcularStockBase`: stock − pendiente de entregar + pendiente de reposición) no lo
+distingue. Decisión de Carlos (18/12/26): el regalo se sigue ofreciendo, pero la lista DISTINGUE lo que hay de lo que viene de camino.
+
+- Aditivo en cada elemento de `Stocks` (`StockAlmacenDTO`) de GET api/Ganavisiones/ProductosBonificables, y por tanto de POST
+  api/Pedidos/Cliente/Ganavisiones: `disponibleEnAlmacen` y `disponibleDeCamino`. Suman siempre `cantidadDisponible`, que no cambia, como
+  tampoco `stock`, `StockTotal`, `DisponibleTotal` ni qué regalos salen.
+- LA regla es `Stocks.ReglaStockDeCamino.Repartir` (pura): sale del mismo `StockProducto` que el disponible, así que NO hay consultas nuevas.
+  Lo pendiente de entregar se descuenta primero de lo que ya está; una reposición que sale (pendiente de reposición negativo) resta de lo
+  que hay y no trae nada.
+- «De camino» = lo que el disponible cuenta por `PendienteReposicion`: también la reposición que la tienda aún está preparando (no solo la
+  terminada, que es lo que lee `SQL_EN_CAMINO_A_ALGETE` del motor de fechas). A propósito: tampoco está en el almacén y, con la otra
+  consulta, esa unidad saldría como si ya estuviera.
+- Límite: `PendienteReposicion` es el neto del almacén. Si del mismo producto entra una reposición y a la vez sale otra sin terminar, se
+  compensan y lo de camino sale de menos (el total sigue bien).
+- `StockAlmacenDTO` lo usa también PonerStock de la plantilla, que no cuenta las reposiciones: allí los dos campos son null y no salen en el
+  JSON (igual que antes).
+- Clientes, sin tocar: Nesto y NestoApp necesitan su parte (textos de las issues gemelas, en manos de Carlos). La app de clientes (TNV) no
+  pinta unidades por almacén, solo si hay (`DisponibleTotal`): no necesita nada.
+- Tests: `ReglaStockDeCaminoTests` y `GetProductosBonificables_LaUnidadVieneEnUnaReposicion_SeOfreceYDiceQueVieneDeCamino`.
+
 ## La deuda vencida de un pedido pagada con el cobro que nombra ese pedido no retiene a los demás (novedad 1747 de Laura, 21/12/26)
 
 Caso: nueve pedidos de prepago del 31517, pagados enteros, retenidos en el picking. Deuda vencida: NV2620252 (97,97, pedido 933261,

@@ -2311,6 +2311,40 @@ namespace NestoAPI.Tests.Controllers
             Assert.AreEqual("43222", conPedido.Content.Productos[0].ProductoId);
         }
 
+        // NestoAPI#938 (novedad 1734, 18/12/26): la lista decía «ALG:1» y la unidad venía de camino en la reposición de Alcobendas.
+        // Se sigue ofreciendo, con el mismo disponible de siempre, pero dice cuántas están y cuántas vienen.
+        [TestMethod]
+        public async Task GetProductosBonificables_LaUnidadVieneEnUnaReposicion_SeOfreceYDiceQueVieneDeCamino()
+        {
+            ConfigurarFakeDbSet(fakeGanavisiones, new List<Ganavision> { CrearGanavision(1, "43222", 5) }.AsQueryable());
+            A.CallTo(() => fakeProductoService.CalcularStockProducto("43222", "ALG", A<int?>._))
+                .Returns(Task.FromResult(new ProductoDTO.StockProducto { Almacen = "ALG", Stock = 0, PendienteReposicion = 1 }));
+            A.CallTo(() => fakeProductoService.CalcularStockProducto("43222", "REI", A<int?>._))
+                .Returns(Task.FromResult(new ProductoDTO.StockProducto { Almacen = "REI", Stock = 2 }));
+
+            var resultado = (OkNegotiatedContentResult<ProductosBonificablesResponse>)await controller.GetProductosBonificables(
+                "1", 100m, "ALG", servirJunto: false);
+
+            Assert.AreEqual(1, resultado.Content.Productos.Count, "Se sigue ofreciendo");
+            StockAlmacenDTO algete = resultado.Content.Productos[0].Stocks.Single(s => s.almacen == "ALG");
+            Assert.AreEqual(0, algete.stock);
+            Assert.AreEqual(1, algete.cantidadDisponible, "El disponible no cambia de significado");
+            Assert.AreEqual(0, algete.disponibleEnAlmacen);
+            Assert.AreEqual(1, algete.disponibleDeCamino);
+            StockAlmacenDTO reina = resultado.Content.Productos[0].Stocks.Single(s => s.almacen == "REI");
+            Assert.AreEqual(2, reina.disponibleEnAlmacen);
+            Assert.AreEqual(0, reina.disponibleDeCamino);
+        }
+
+        // NestoAPI#938: PonerStock de la plantilla usa el mismo DTO y no sabe qué viene de camino: su JSON no cambia.
+        [TestMethod]
+        public void StockAlmacenDTO_SinSaberQueVieneDeCamino_ElJsonEsElDeSiempre()
+        {
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(new StockAlmacenDTO { almacen = "ALG", stock = 3, cantidadDisponible = 2 });
+
+            Assert.AreEqual("{\"almacen\":\"ALG\",\"stock\":3,\"cantidadDisponible\":2}", json);
+        }
+
         [TestMethod]
         public async Task GetProductosBonificables_PendientesEntregarEstadoAlbaran_NoSeRestan()
         {
