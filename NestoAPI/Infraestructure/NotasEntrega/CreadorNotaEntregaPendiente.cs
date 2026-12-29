@@ -364,8 +364,9 @@ WHERE l.Empresa = @p0 AND l.Pedido = @p1 AND l.Estado = 0 AND l.Banco = @p2 AND 
         }
 
         /// <summary>Novedad 1564: «SE ENVÍA POR RUTA DESDE ALGETE: es lo que faltaba en la tienda de Alcobendas.»</summary>
-        internal static string AvisoPorRuta(string almacenTienda)
-            => $"SE ENVÍA POR RUTA DESDE ALGETE: es lo que faltaba en la tienda de {TextosServirJuntoTienda.Sede(almacenTienda?.Trim())}.";
+        internal static string AvisoPorRuta(string almacenTienda, string almacenSalida = Constantes.Almacenes.ALGETE)
+            => $"SE ENVÍA POR RUTA DESDE {TextosServirJuntoTienda.Sede(almacenSalida).ToUpperInvariant()}" +
+               (string.IsNullOrWhiteSpace(almacenTienda) ? "." : $": es lo que faltaba en la tienda de {TextosServirJuntoTienda.Sede(almacenTienda.Trim())}.");
 
         /// <summary>
         /// Novedad 1564: «SE RECOGE EN LA TIENDA: llega en la reposición de Algete del 14/12/2026 (prevista).» Sin fecha, además, el aviso de

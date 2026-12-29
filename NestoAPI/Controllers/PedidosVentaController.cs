@@ -2276,6 +2276,11 @@ namespace NestoAPI.Controllers
                 _ = GestorPortes.RestaurarImporteLineasPortesGuardadas(pedido.Lineas, cabPedidoVta.LinPedidoVtas);
             }
 
+            // Incidencia 1790 (Carlos 29/12/26): en una nota de entrega se puede cambiar cómo se entrega (almacén de las líneas y ruta o «Recoge en
+            // tienda»). Deja la cabecera, sus líneas y el DTO con los valores nuevos: de aquí en adelante es un cambio solo de cabecera.
+            Infraestructure.NotasEntrega.CambioEntregaNotaPreparado cambioEntregaNota = await ServicioDelCambioEntregaNota()
+                .Preparar(cabPedidoVta, pedido, cliente, usuarioValidacion, UsuarioAuditoriaHelper.Resolver(User, pedido.Usuario)).ConfigureAwait(true);
+
             // Comprobar que se puede modificar el pedido. Además del caso de siempre (hay líneas
             // pendientes) se admite un cambio SOLO de cabecera (p.ej. el CCC de un pedido RCB)
             // aunque las líneas estén en albarán. Las líneas en albarán las protege el bucle de
@@ -2283,13 +2288,6 @@ namespace NestoAPI.Controllers
             if (!PuedeModificarsePedido(cabPedidoVta, pedido))
             {
                 errorPersonalizado("No se puede modificar un pedido ya facturado");
-            }
-
-            // Carlos 15/03/18: no se puede ampliar una nota de entrega. Novedad 1365 (Carlos 19/11/26): sí los cambios SOLO de
-            // cabecera («Recoger producto», el aviso con importe, comentarios…); añadir, quitar o cambiar líneas sigue prohibido.
-            if (cabPedidoVta.NotaEntrega && !EsCambioSoloCabeceraEnNotaEntrega(cabPedidoVta, pedido))
-            {
-                errorPersonalizado("No se puede ampliar una nota de entrega");
             }
 
             // NestoAPI#712 (pedido 929057): una línea nueva o con la fecha cambiada a más de 60 días se pregunta (si el
@@ -2384,6 +2382,7 @@ namespace NestoAPI.Controllers
             {
                 return BadRequest(servirPendienteInvalido);
             }
+            servirPendienteAGuardar = cambioEntregaNota?.ServirPendienteAlHaberStock ?? servirPendienteAGuardar;
             // NestoAPI#533: con picking (o albarán de hoy) el modo ya no se cambia; el cliente ofrece pedírselo a almacén.
             if (Constantes.Pedidos.ModosServicio.Efectivo(pedido.modoServicio, pedido.servirJunto) != modoEfectivoAnterior)
             {
@@ -2510,7 +2509,7 @@ namespace NestoAPI.Controllers
             }
 
             // Carlos 17/06/22: no se pueden mezclar lineas de distintos almacenes
-            if (pedido.Lineas.Any(l => l.almacen != pedido.Lineas.First().almacen))
+            if (Infraestructure.NotasEntrega.ReglaCambioEntregaNota.MezclaAlmacenes(pedido.Lineas, cabPedidoVta.NotaEntrega))
             {
                 errorPersonalizado("No se pueden mezclar líneas de distintos almacenes");
             }
@@ -3440,8 +3439,9 @@ namespace NestoAPI.Controllers
             try
             {
                 // NestoAPI#926: con plazos que pasan a ser de la ficha y «al completar», el modo se reescribe en la misma transacción
+                PasoTrasGuardarPedido trasGuardar = GuardadoPlazosModoFacturacion.TrasGuardar(db, pedido.empresa, pedido.numero, decisionPlazos);
                 await GuardarConChequeRegalo(planChequeRegalo, planCupon,
-                    GuardadoPlazosModoFacturacion.TrasGuardar(db, pedido.empresa, pedido.numero, decisionPlazos)).ConfigureAwait(true);
+                    cambioEntregaNota == null ? trasGuardar : cambioEntregaNota.AlGuardar(pedido.numero, trasGuardar)).ConfigureAwait(true);
             }
             catch (NestoBusinessException)
             {
@@ -3499,6 +3499,11 @@ namespace NestoAPI.Controllers
             {
                 avisos.Add(avisoModoNoGuardado);
                 avisosCorreoModificacion.Add(avisoModoNoGuardado.Mensaje);
+            }
+            if (cambioEntregaNota != null)
+            {
+                avisos.Add(cambioEntregaNota.Aviso);
+                avisosCorreoModificacion.Add(cambioEntregaNota.Aviso.Mensaje);
             }
             // Carlos 15/12/26: la aceptación del resto al contado, con su usuario y fecha, ya guardado el pedido. Nunca lanza.
             AvisoPedidoDTO avisoRestoAlContado = ServicioDelRestoAlContado().GuardarAceptacion(restoAlContado, pedido.numero);
@@ -5326,6 +5331,23 @@ namespace NestoAPI.Controllers
             }
         }
 
+        /// <summary>Incidencia 1790: el cambio de entrega de una nota, con lo que ya sabe hacer el controlador.</summary>
+        private Infraestructure.NotasEntrega.ServicioCambioEntregaNota ServicioDelCambioEntregaNota()
+            => new Infraestructure.NotasEntrega.ServicioCambioEntregaNota(db, gestor)
+            {
+                LeerUsuario = principal => PermisosPedido.Usuario(principal),
+                LeerPickingEnCurso = LeerPickingEnCurso ?? LeerPickingEnCursoDeBD,
+                LeerAlmacenes = LeerAlmacenesPedido,
+                EsCanalExterno = nota => EsCanalExternoParaPortes(nota.Serie, nota.Ruta, nota.LinPedidoVtas.Select(l => l.Forma_Venta)),
+                BasePortes = (nota, vivas) =>
+                {
+                    string productoCupon = Infraestructure.Cupones.ReglasCupon.ProductoCupon;
+                    List<string> productosCheque = ProductosChequeParaPortes(vivas);
+                    bool cuponReduce = CuponReduceBasePortes(vivas, nota.Número, productoCupon);
+                    return vivas.Where(l => ReglaBasePortes.Cuenta(l, productoCupon, productosCheque, cuponReduce)).Sum(l => l.Base_Imponible);
+                }
+            };
+
         /// <summary>
         /// NestoAPI#571: en el PUT, si «Recoge en tienda» cambia respecto a la ruta guardada, pone en el DTO la ruta nueva
         /// (las reglas, en <see cref="RecogeEnTienda"/>). Devuelve el texto del 400, o null. Solo lee el pedido (líneas,
@@ -5831,49 +5853,7 @@ namespace NestoAPI.Controllers
         /// viejo manda vacío no cuenta como cambio: la fecha sin informar (default) ni el almacén vacío. PURA.
         /// </summary>
         internal static bool EsCambioSoloCabeceraEnNotaEntrega(CabPedidoVta cabPedidoVta, PedidoVentaDTO pedido)
-        {
-            if (cabPedidoVta == null || pedido == null || pedido.Lineas == null)
-            {
-                return false;
-            }
-            List<LinPedidoVta> lineas = (cabPedidoVta.LinPedidoVtas ?? new List<LinPedidoVta>()).ToList();
-            if ((cabPedidoVta.Nº_Cliente ?? "").Trim() != (pedido.cliente ?? "").Trim()
-                || (cabPedidoVta.Contacto ?? "").Trim() != (pedido.contacto ?? "").Trim()
-                || IvaCambia(cabPedidoVta.IVA, pedido.iva))
-            {
-                return false;
-            }
-            if (pedido.Lineas.Any(l => l.id == 0 || !lineas.Any(x => x.Nº_Orden == l.id)))
-            {
-                return false;
-            }
-            foreach (LinPedidoVta linea in lineas)
-            {
-                LineaPedidoVentaDTO dto = pedido.Lineas.FirstOrDefault(l => l.id == linea.Nº_Orden);
-                if (dto == null)
-                {
-                    if (linea.Estado < Constantes.EstadosLineaVenta.ALBARAN)
-                    {
-                        return false;
-                    }
-                    continue;
-                }
-                if ((linea.Producto ?? "").Trim() != (dto.Producto ?? "").Trim()
-                    || (linea.Texto ?? "").Trim() != (dto.texto ?? "").Trim()
-                    || linea.Precio != dto.PrecioUnitario
-                    || linea.Cantidad != dto.Cantidad
-                    || linea.DescuentoProducto != dto.DescuentoProducto
-                    || linea.Descuento != dto.DescuentoLinea
-                    || linea.Aplicar_Dto != dto.AplicarDescuento
-                    || linea.DescuentoPP != pedido.DescuentoPP
-                    || (dto.fechaEntrega != default(DateTime) && linea.Fecha_Entrega != dto.fechaEntrega)
-                    || (!string.IsNullOrWhiteSpace(dto.almacen) && !string.Equals((linea.Almacén ?? "").Trim(), dto.almacen.Trim(), StringComparison.OrdinalIgnoreCase)))
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
+            => Infraestructure.NotasEntrega.ReglaCambioEntregaNota.CambioNoAdmitido(cabPedidoVta, pedido, toleraEntrega: false) == null;
 
         /// <summary>
         /// Conjunto de líneas que SIEMPRE permitió modificar el pedido (sin cambios respecto al
@@ -5951,6 +5931,12 @@ namespace NestoAPI.Controllers
         [Route("api/PedidosVenta/Almacenes")]
         public async Task<IHttpActionResult> GetAlmacenes(string empresa = Constantes.Empresas.EMPRESA_POR_DEFECTO)
         {
+            return Ok(await LeerAlmacenesPedido(empresa).ConfigureAwait(false));
+        }
+
+        /// <summary>Los almacenes que se pueden elegir en un pedido.</summary>
+        private async Task<List<AlmacenDTO>> LeerAlmacenesPedido(string empresa)
+        {
             string consulta = @"
                 SELECT
                     RTRIM(Número) AS Codigo,
@@ -5963,9 +5949,7 @@ namespace NestoAPI.Controllers
 
             var almacenes = await db.Database.SqlQuery<AlmacenDTO>(consulta, empresa).ToListAsync().ConfigureAwait(false);
             // NestoAPI#902: el almacén de incompletos no se elige en un pedido (sus unidades se mueven desde Productos incompletos)
-            almacenes = QuitarAlmacenIncompletos(almacenes, Infraestructure.ProductosIncompletos.GuardaAlmacenIncompletos.Codigo());
-
-            return Ok(almacenes);
+            return QuitarAlmacenIncompletos(almacenes, Infraestructure.ProductosIncompletos.GuardaAlmacenIncompletos.Codigo());
         }
 
         /// <summary>NestoAPI#902 (pura): la lista sin el almacén de incompletos.</summary>

@@ -278,6 +278,16 @@ namespace NestoAPI.Models.PedidosVenta
         /// </summary>
         public bool? ConfirmarCobroSuperaTotal { get; set; }
         /// <summary>
+        /// Incidencia 1790 (Carlos 29/12/26): el cliente sabe preguntar por los portes de una nota de entrega que pasa de recogerse a enviarse. Con
+        /// true, si no llega al mínimo, el PUT contesta 409 NOTA_ENVIO_SIN_PORTES (error.details.portes, base, minimo, falta, puedeConfirmar y opciones
+        /// [{Codigo, Texto}]) sin guardar nada. Null o false: 400, tampoco se guarda. Ver ReglaCambioEntregaNota.
+        /// </summary>
+        public bool? AvisaPortesNota { get; set; }
+        /// <summary>
+        /// Incidencia 1790: la opción elegida en ese 409. «FacturaSoloPortes»: se guarda la nota y se crea un pedido nuevo solo con los portes.
+        /// </summary>
+        public string PortesNota { get; set; }
+        /// <summary>
         /// NestoAPI#538: el PUT lo hace la propia API (unir pedidos deja la ampliación vacía a propósito): no se pregunta por el pedido
         /// que se queda sin líneas. Nunca viaja.
         /// </summary>

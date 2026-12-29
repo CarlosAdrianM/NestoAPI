@@ -430,7 +430,8 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             return CrearLineaVta(linea, empresa, pedido, ivaCabecera, vendedorContable);
         }
 
-        private LinPedidoVta CrearLineaVta(LineaPedidoVentaDTO linea, string empresa, CabPedidoVta pedido, string ivaCabecera, string vendedorContable)
+        /// <summary>Con la cabecera en la mano (incidencia 1790: la del pedido de los portes, que aún no está guardada).</summary>
+        internal LinPedidoVta CrearLineaVta(LineaPedidoVentaDTO linea, string empresa, CabPedidoVta pedido, string ivaCabecera, string vendedorContable)
         {
             PlazoPago plazo = servicio.LeerPlazosPago(pedido.Empresa, pedido.PlazosPago);
             if (ivaCabecera != null && linea.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO)

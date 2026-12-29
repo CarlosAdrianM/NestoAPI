@@ -573,6 +573,7 @@
     <Compile Include="Infrastructure\NotasEntrega\GuardiaNotaSinPackingTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\ReglaEntregarNotaAhoraTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\BajaStockNotaEntregaTests.cs" />
+    <Compile Include="Infrastructure\NotasEntrega\CambioEntregaNotaTests.cs" />
     <Compile Include="Infrastructure\NotasEntrega\TerminarNotaEntregaTests.cs" />
     <Compile Include="Infrastructure\CreadorNotaEntregaPendienteTests.cs" />
     <Compile Include="Infrastructure\FechaEntregaNotasTests.cs" />

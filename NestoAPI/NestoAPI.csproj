@@ -839,6 +839,8 @@
     <Compile Include="Controllers\PedidosVentaRecogerTiendaController.cs" />
     <Compile Include="Infraestructure\PedidosVenta\LoQueFaltaEnAlgete.cs" />
     <Compile Include="Infraestructure\PedidosVenta\NoSeLlevaHoy.cs" />
+    <Compile Include="Infraestructure\NotasEntrega\ReglaCambioEntregaNota.cs" />
+    <Compile Include="Infraestructure\NotasEntrega\ServicioCambioEntregaNota.cs" />
     <Compile Include="Infraestructure\PedidosVenta\PagarTodoYServirLoQueFalta.cs" />
     <Compile Include="Controllers\CorreoBienvenidaClientesController.cs" />
     <Compile Include="Controllers\EnvioDocumentosCorreoController.cs" />

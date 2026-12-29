@@ -889,7 +889,8 @@ CUERPO y se pisa en cada PUT) no decía quién lo creó. Decisión de Carlos (02
 Caso real: la nota NE931675, que creó sola `CreadorNotaEntregaPendiente` (#542) con lo pendiente ya facturado del pedido 931633 (almacén ALC,
 línea en curso, `YaFacturado`, sin picking, fecha de entrega 31/12/2099). Paloma entrega el producto en mano en la tienda y no podía cerrar
 la nota: «Crear albarán» de una nota va a `FacturarPedido` con `SaltarPacking`, y `ObtenerNotaEntregaSinPicking` exige fecha de entrega
-hasta hoy («Sin líneas para facturar…», ese mensaje NO cambia); y guardar la nota con otra fecha da «No se puede ampliar una nota de entrega».
+hasta hoy («Sin líneas para facturar…», ese mensaje NO cambia); y guardar la nota con otra fecha da «No se puede ampliar una nota de entrega»
+(desde el 29/12/26, un 400 que dice qué se ha cambiado: ver «Cambiar la entrega de una nota de entrega»).
 Decisión de Carlos 04/12/26: «Sí, con impresión».
 
 - **API**: `POST api/PedidosVenta/{empresa}/{nota}/EntregarAhora` (vive en `FacturacionRutasController.EntregarNotaAhora`, con ruta `~/`,
@@ -1066,9 +1067,8 @@ cambiar el mensaje, no puede dar esa fecha».
   cambiase a 2099 o a la fecha de la compra para lo que no está en Algete, para que decida Carlos:
   - 2099 (sin fecha): al hacer el albarán desde el detalle, Nesto preguntaría la fecha de esa nota (`GestorFechaEntregaNotas.NotasSinFecha`
     busca las líneas a 2099) y alguien tendría que acordarse de ponerla cuando llegue la compra; el pedido perfecto la trata como «no
-    evaluado». `prdRellenarReposicionStock2` no está en el repositorio: la documentación dice que suma como pendientes del destino las líneas
-    −1/1 de la tienda sin hablar de la fecha, pero no está comprobado; si filtrase por fecha, el producto no se pediría a Algete cuando llegue
-    la compra, que es justo lo que no puede pasar.
+    evaluado». **Corrección (29/12/26):** `prdRellenarReposicionStock2` SÍ está en el repositorio
+    (`Scripts/Issue577_PropuestaReposicionSinBloqueo.sql`): suma las líneas de estado −1 a 1 por almacén y NO filtra por la fecha de entrega.
   - La fecha de la compra (24/12): es aproximada y, sin la reposición posterior, la nota «vencería» antes de llegar a la tienda; con la
     reposición encadenada, otra fecha más sobre una estimación.
   - Recomendación: dejarla como está (decidido el 17/12: no se toca) y, si hiciera falta, una segunda fase que, al recibir la compra en ALG,
@@ -1625,3 +1625,63 @@ factura de SU pedido».
   cuentan los envíos (`RastrosDesde` desde el día de la solicitud, sin consulta nueva). Se apunta ANTES de avisar.
 - Nesto: botón «Recordar» en la ventana de autorizaciones, junto a «Anular mi solicitud» y con su misma condición
   (`PuedeRecordarSeleccionada`); no pregunta. NestoApp no tiene pantalla de autorizaciones: nada que hacer allí.
+
+## Cambiar la entrega de una nota de entrega: de recoger en tienda a envío (incidencia 1790, 29/12/26)
+
+Caso: la clienta paga todo en Alcobendas, lo que falta queda en una nota de entrega «recoge en tienda» (`CreadorNotaEntregaPendiente`) y luego
+pide que se lo envíen. Al desmarcar «Recoge en tienda», pasar las líneas a ALG y dar a Modificar, el PUT decía «No se puede ampliar una nota de
+entrega». Decisiones de Carlos (29/12/26): no hay una acción «Enviar desde Algete» a fuego (mañana puede ser otro almacén), es lo mismo que
+desmarcar y cambiar el almacén; el stock sale del almacén nuevo; también puede hacerlo el vendedor; lo pagado entero en la tienda sale TODO
+JUNTO; y «no puede convertirse esto en una puerta a crear pedidos sin portes».
+
+- **Dónde**: `ReglaCambioEntregaNota` (pura) y `ServicioCambioEntregaNota` (`Infraestructure/NotasEntrega`). El PUT lo llama ANTES de
+  `PuedeModificarsePedido`: deja la entidad y el DTO iguales, así que el resto del PUT lo ve como un cambio solo de cabecera. Lo que escribe
+  (rastros, pedido de los portes) va en la transacción del guardado (`AlGuardar` → `PasoTrasGuardarPedido`).
+- **Qué es un cambio de entrega**: cambia el almacén de alguna línea viva, o la casilla «Recoge en tienda», o la ruta hace pasar de recogida a
+  envío (o al revés). Una ruta de envío por otra sigue siendo solo cabecera. Cualquier otro cambio de líneas: 400
+  `NOTA_ENTREGA_CAMBIO_NO_ADMITIDO`, que dice qué se ha cambiado y qué sí se puede. Las notas de recogida y de cobro no entran: su cabecera se
+  cambia como siempre y su almacén no.
+- **Condiciones** (400 `NOTA_CAMBIO_ENTREGA_NO_VALIDO`): algo por entregar; sin picking, sin picking en curso y sin etiqueta de agencia viva; no
+  retenida; todas las vivas al mismo almacén, que exista y no sea ficticio; almacén y ruta coherentes (#571: ALG → AM, ALC → ALC, REI → REI;
+  desde ALC y REI no se envía); para enviar, la ruta elegida o la de la ficha (vacía o de recogida: se pide que la elija). Con el almacén en ALG
+  y la casilla sin desmarcar, se recoge en Algete (AM). Las líneas ya entregadas (−2) se quedan como están, aunque la pantalla las cambie.
+- **Al enviarse**: modo 1 y servir junto, marca `NotaEntregaRutaTodoJunto` (el PUT y «Servir lo que hay» ya no la parten), «servir en cuanto haya
+  stock» y fecha de hoy ajustada a la ruta. **Al recogerse en una tienda**: la próxima reposición o 31/12/2099. Una fecha posterior a hoy puesta
+  por el usuario se respeta. En los comentarios, «CAMBIO DE ENTREGA (29/12/2026, usuario): …».
+- **Quién** (403 `NOTA_CAMBIO_ENTREGA_SIN_PERMISO`): Tiendas, Almacén, Administración, Dirección, Informática, el vendedor (de la nota, de sus
+  grupos o de la ficha) y su jefe de equipo. Los clientes de la tienda online, nunca.
+- **Reposiciones**: `prdRellenarReposicionStock2` (`Scripts/Issue577_PropuestaReposicionSinBloqueo.sql`) suma como pendientes las líneas −1 a 1 por
+  almacén, sin mirar la fecha, y mete el producto aunque no tenga stock máximo: desde el cambio la nota pide en ALG y deja de pedir en la tienda,
+  y la reposición tienda → ALG siguiente lo tiene en cuenta. Comprobado en el script, no en la BD. Lo que ya va de camino a la tienda no se desvía.
+- **Rastro**: `Modificaciones`, Tabla `NotaEntregaCambioEntrega` (almacén, ruta y fecha antes y después, y el pedido de los portes).
+- **Aviso** en la respuesta del PUT: Tipo `CambioEntregaNota`, Datos { Almacen, Ruta, FechaEntrega, PedidoPortes, Portes }.
+
+**Los portes.** Al pasar de recogerse a enviarse se calculan como en un pedido normal (`GestorPortes`, `ReglaBasePortes`, club) con todo lo vivo.
+La casilla «Añadir portes» no se mira. Si llega al mínimo o está exenta, se guarda sin preguntar. Si no:
+
+- Con `AvisaPortesNota = true` en el PUT: 409 `NOTA_ENVIO_SIN_PORTES`, nada guardado, details { portes, base, minimo, falta, puedeConfirmar,
+  opciones: [{ Codigo, Texto }] }. Se repite el PUT con `PortesNota` = el código. Sin la marca (Nesto viejo, NestoApp): 400 con el mismo código que
+  pide actualizar Nesto. Cambia algo que antes pasaba: la ruta AM → una de envío en una nota de ALG se guardaba sin portes.
+- **`FacturaSoloPortes`**: pedido normal del mismo cliente y contacto con SOLO la línea de portes, en modo 6 («Junto con lo pendiente del cliente»),
+  con la misma ruta y fecha, enlazado en los comentarios de los dos. El picking lo saca con la nota y, si la nota no sale, espera (test
+  `ElPedidoSoloDePortes_…`). Solo desde ALG y con el modo 6 admitido en la BD; si no, 400 con el motivo.
+- Límites: espera también a otros pendientes del mismo contacto; hereda la forma de pago y los plazos de la nota (contra reembolso si es EFC, sin
+  comisión; de prepago, se retiene hasta que lo pague y la nota sale igual), por eso el aviso pide comprobarlo; si la nota vuelve a recogerse, ese
+  pedido no se borra solo (el aviso lo dice); si algo falla después en el PUT, se pierde un número de pedido.
+
+**Abonar lo facturado y volver a facturar con los portes: NO construido** (solo análisis; no sale en las opciones). La nota no guarda la factura:
+solo `PedidoOrigen` y `AlbaranOrigen`, y `YaFacturado` en sus líneas (al entregarla baja stock y no factura). Lo que lo impide hoy:
+- `GestorCopiaPedidos.ValidarLineasParaCopia` rechaza copiar una factura con líneas `YaFacturado` o con `Recoger` ≠ 0, y las de estas facturas
+  llevan las dos cosas (`prdCrearAlbaránVta` pone `YaFacturado` a lo que se factura con `Recoger`).
+- Aunque se quitara, la copia no lleva `Recoger`: la rectificativa metería en stock lo que no ha salido y la factura nueva lo sacaría otra vez, y
+  la nota lo sacaría al entregarse. Habría que llevar `Recoger` en las dos. `prdCrearAlbaránVta` tiene un bloque para abonos con `Recoger`
+  (`Scripts/Issue729_…sql`, diarios `_EntregFac` y `_RecogFac`), sin probar con este caso.
+- Con `Recoger`, `CreadorNotaEntregaPendiente` crearía OTRA nota por cada albarán (el de la rectificativa y el de la factura nueva): habría que
+  saltarlo y reapuntar `PedidoOrigen`/`AlbaranOrigen` de la que ya hay.
+- El cobro de la original tiene que liquidar la nueva, que sale por más: queda pendiente la diferencia de los portes.
+La nota seguiría funcionando (no mira la factura), pero son dos documentos fiscales y el stock en juego por unos portes: se recomienda la factura
+solo de portes y, si hace falta la otra, a mano por Administración.
+
+Nesto: en el detalle de una nota con algo por entregar se puede cambiar el almacén y, en ALG, desmarcar «Recoge en tienda»; ante el 409 pregunta
+con las opciones de la API (`PortesNotaEnvioException`) y al guardar relee la nota. NestoApp no se ha tocado.
+Tests: `CambioEntregaNotaTests`. Publicar la API antes que Nesto.

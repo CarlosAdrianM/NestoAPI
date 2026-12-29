@@ -152,7 +152,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             nameof(PedidoVentaDTO.PedidoNuevoAmpliacion), nameof(PedidoVentaDTO.CreadoSinPasarValidacion), nameof(PedidoVentaDTO.AutorizadoPor),
             nameof(PedidoVentaDTO.ConfirmarFechaEntregaLejana), nameof(PedidoVentaDTO.ConfirmarAnomalias), nameof(PedidoVentaDTO.ConfirmarAnularInscripcionesEventos),
             nameof(PedidoVentaDTO.SiQuedaSinLineas), nameof(PedidoVentaDTO.AvisaRepetidos), nameof(PedidoVentaDTO.ConfirmarRepetidos),
-            nameof(PedidoVentaDTO.AvisaRestoAlContado), nameof(PedidoVentaDTO.AceptaRestoAlContado), nameof(PedidoVentaDTO.AvisaCobroSuperaTotal),
+            nameof(PedidoVentaDTO.AvisaPortesNota), nameof(PedidoVentaDTO.PortesNota), nameof(PedidoVentaDTO.AvisaRestoAlContado), nameof(PedidoVentaDTO.AceptaRestoAlContado), nameof(PedidoVentaDTO.AvisaCobroSuperaTotal),
             nameof(PedidoVentaDTO.ConfirmarCobroSuperaTotal), nameof(PedidoVentaDTO.AnadirPortes), nameof(PedidoVentaDTO.IdSesionSugerencias),
             nameof(PedidoVentaDTO.PedidosAdicionales), nameof(PedidoVentaDTO.AvisosCursos), nameof(PedidoVentaDTO.AvisosGrabacion), nameof(PedidoVentaDTO.EnviarCorreoCursos)
         };
