@@ -1184,3 +1184,15 @@ liquida una factura.
 - La ruta es propia (atributo): «Pendientes» no entra como `{id}`; hay un test con el enrutado de verdad.
 - `MovimientoPendienteProveedorDTO` lleva los nombres que lee Nesto (`MovimientoExtractoProveedor`): no cambiarlos.
 - Una consulta con NOLOCK (`LectorPendientesProveedorSql`), **SIN MEDIR**.
+
+## Leer la factura de un PDF suelto (NestoAPI#935, épica Nesto#660, 29/12/26)
+
+`POST api/FacturasProveedor/Leer`, multipart con UN PDF en el campo «fichero» (10 MB). Devuelve la propuesta para la ventana «Factura de proveedor» de Nesto. **Solo lectura: no guarda el PDF** (se guarda al contabilizar, NestoAPI#934). Compras, Administración, Dirección e Informática (403 al resto); 400 de usted si no llega exactamente un PDF; 200 siempre que haya uno, aunque no se lea nada.
+
+- **El mismo lector que el buzón**: `ServicioLeerFacturaPdf` llama a `ReglaFacturaCorreo.DecidirAdjunto` con un «correo» sin remitente ni asunto recibido ahora (así la fecha no puede ser futura) y con las mismas consultas (`RepositorioFacturasCorreoSombraSql.LeerDatos`: ninguna nueva). Lo que se mejore del lector mejora los dos.
+- `Estado`: «Leida», «NoEsFactura» (albarán, presupuesto…) o «SinLeer» (escaneada, protegida). Solo «Leida» trae datos. `Mensaje` = lo que hay que decir al usuario.
+- **Lo seguro que es cada dato**: `Proveedor`, `NumeroFactura`, `Fecha` y `Total` son `{ Valor, Seguridad, Motivo }` con «Seguro», «Dudoso» o «NoLeido» (`ReglaPropuestaFacturaPdf`). Proveedor seguro = su NIF en el PDF, y solo el suyo; número dudoso si parece un año, un teléfono, un código postal, uno de nuestros pedidos o tiene menos de 4 cifras; fecha dudosa si el PDF no dice que sea la de la factura; total dudoso si base + IVA no lo da o si no se leen base e IVA para contrastarlo.
+- `ImportesPorTipoIva` (0,21 = 21 %): vacía si el reparto no está claro. Un abono, en negativo.
+- `FacturaRegistrada`/`EmpresaFacturaRegistrada`; `PedidoCompra` con `PedidoCuadra` (pendiente de facturar y el total cuadra) o `PedidosCandidatos`; `YaGuardado` = ese PDF ya está entre los documentos (en el buzón eso sería «YaEsta»; aquí se propone igual, porque puede estar guardado y sin contabilizar).
+- Aditivo en `ReglaFacturaCorreo` (no cambia lo que decide el buzón): `FacturaCorreoLeida.ImportesPorTipo` y `OrigenFecha`, `PropuestaFacturaCorreo.PedidoCuadra` y `Leida`, `RazonNumeroNoFiable`.
+- Límites: sin remitente, un proveedor que no pone su NIF (o cuyo NIF no está en su ficha) no se reconoce; las facturas escaneadas no se leen (no hay OCR).

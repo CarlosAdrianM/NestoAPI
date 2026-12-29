@@ -237,6 +237,34 @@ namespace NestoAPI.Controllers
             return Content((HttpStatusCode)r.Http, r.Datos);
         }
 
+        // ------------------------------------------------------------------ leer un PDF suelto (NestoAPI#935, 29/12/26)
+
+        /// <summary>Sustituible en los tests.</summary>
+        internal Func<ServicioLeerFacturaPdf> CrearServicioLeer { get; set; } = ServicioLeerFacturaPdf.Crear;
+
+        /// <summary>
+        /// POST api/FacturasProveedor/Leer — multipart/form-data con UN PDF en el campo «fichero». Lee la factura con el mismo lector que el buzón
+        /// de Compras y devuelve la propuesta: proveedor, número, fecha, bases e IVA por tipo y total, lo seguro que es cada dato, si ya está
+        /// registrada y si hay un pedido que cuadra. Solo lectura: NO guarda el PDF. 200 siempre que haya un PDF (aunque no se lea nada); 400 si
+        /// no es exactamente un PDF. Compras, Administración, Dirección e Informática.
+        /// </summary>
+        [HttpPost]
+        [Route("api/FacturasProveedor/Leer")]
+        [ResponseType(typeof(PropuestaFacturaPdfDTO))]
+        public async Task<IHttpActionResult> PostLeer()
+        {
+            if (!ServicioFacturasCorreoSombra.PuedeVer(User))
+            {
+                return Content(HttpStatusCode.Forbidden, new HttpError("Las facturas de proveedor las leen Compras, Administración, Dirección e Informática."));
+            }
+            (string error, AdjuntoNovedadAGrabar pdf) = await LectorPdfPeticion.LeerUno(Request).ConfigureAwait(false);
+            if (error != null)
+            {
+                return BadRequest(error);
+            }
+            return Ok(CrearServicioLeer().Leer(pdf.Nombre, pdf.Contenido));
+        }
+
         /// <summary>Ensayo salvo que digan «false» (en la consulta o en el formulario); sin valor o null, ensayo.</summary>
         internal static bool EsEnsayo(bool? consulta, string formulario)
         {

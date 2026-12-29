@@ -1540,6 +1540,8 @@
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\ReglaFacturaCorreo.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\RepositorioFacturasCorreoSombra.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\ServicioFacturasCorreoSombra.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\LecturaFacturaPdf.cs" />
+    <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\LectorPdfPeticion.cs" />
     <Compile Include="Infraestructure\PedidosCompra\NucleoGuardarDocumento.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\ReglaAdjuntarFacturaCorreo.cs" />
     <Compile Include="Infraestructure\PedidosCompra\FacturasCorreo\RepositorioAdjuntarFacturasCorreo.cs" />
