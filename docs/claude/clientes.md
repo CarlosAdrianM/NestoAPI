@@ -863,3 +863,36 @@ META-HARMONIA-0926, y pasaba a contar como «captada por la campaña». Carlos: 
 - Quitar el origen ya puesto: `PUT api/Clientes/1/{cliente}/Origen` con Origen null, DESPUÉS de publicar (con el importador viejo, la siguiente
   pasada se lo volvería a poner). Al quitarlo se pierde su `LeadExternoId`, así que la siguiente pasada que relea ese lead lo apuntará y avisará
   una vez más a su vendedor.
+
+## Informe completo de clientes (sugerencia 1795, 29/12/26)
+La pide Sancho (jefe de ventas de calle); decisiones de Carlos del 28/12/26. Calcado de «Fichas sin contactar» (sugerencia 1776).
+- **Qué es**: un Excel con una fila por contacto de cada ficha de la cartera. `POST api/SeguimientosClientes/InformeClientes/Correo?vendedor=&desde=&hasta=`
+  (fechas yyyy-MM-dd; por defecto, del 1 de enero del año de «hasta» a hoy) contesta **202** `{JobId, Correo, Desde, Hasta, Mensaje}` y encola
+  `InformeClientesJobsService.Enviar` (Hangfire, cola «indicadores», de uno en uno y sin reintentos), que lo manda ADJUNTO al CorreoDefecto del
+  usuario. Si falla: ELMAH «[Informe de clientes 1795]», correo de aviso a quien lo pidió y el job queda como fallido. 400 de usted: fecha que no vale,
+  desde > hasta, desde futuro, más de 5 años o usuario sin correo; 403 fuera de su alcance.
+- **Alcance** (`ServicioFichasSinContactar.Alcance`, el de las fichas sin contactar): su equipo, o todos si puede ver los rapports de todos
+  (`ReglaRapportsFiltrados.PuedeVerTodos`). «Todos» son los vendedores de calle (`Vendedores.Estado` 0) y el de peluquería (4, Israel), sin NV. Un jefe
+  de equipo sin el permiso de «todos» recibe SU equipo: para que le salga Israel tiene que estar en su equipo o tener el permiso.
+- **PENDIENTE de decidir (Sancho): qué estados de ficha entran.** Mientras, TODAS, también las anuladas, con la columna «Estado». Un único sitio:
+  `ReglaInformeClientes.EntraLaFicha`. Ojo: un contacto anulado que ya ha pasado al vendedor NV no es de ningún vendedor de calle y no sale.
+- **Filas**: una por contacto con el vendedor de su ficha y otra por cada vendedor que lleve algún grupo de producto de ese contacto
+  (`VendedoresClienteGrupoProducto`; así salen todas las de Israel, compartidas o no). El estado de esa fila es el de su asignación, como en la
+  cobertura de cartera (si la ficha está anulada, anulada).
+- **Cada cifra va a UNA fila**, así que la suma de una columna es el total real de esas carteras: al contacto de la línea o del rapport; si ese
+  contacto ya no existe en la ficha, al principal. Ventas y pedidos de un grupo de producto que lleva otro vendedor (la peluquería) son de ese
+  vendedor, y lo demás, del de la ficha. Un pedido con parte de los dos reparte el importe y se cuenta una vez, en la fila que más lleva (empate:
+  la de la ficha). Los rapports son del vendedor de grupo si los escribió él; los de cualquier otra persona, de la fila de la ficha.
+- **Ventas**: base imponible con los MISMOS filtros del resumen de ventas (`GestorResumenVentasUnionLaser.FILTRO_FACTURAS`, `FILTRO_ALBARANES`,
+  `ES_UNION_LASER`, constantes compartidas): facturas por su fecha y, además, albaranes de fin de mes sin facturar (en las anuales, solo los del año en
+  curso). Los años son los tres anteriores y el vigente, sin depender del periodo. Se atribuyen por la cartera de HOY, no por el vendedor que tenía
+  la línea al venderse: por eso el total de un vendedor no tiene por qué ser el de su resumen de ventas.
+- **Unión Láser, cursos (grupo CUR) y cosmética (COS)** son totales aparte de las columnas de familia: no se suman a ellas. Las celdas de una familia
+  sin venta van vacías; las demás cifras, a 0.
+- **Actividad**: rapports vigentes (0) y no contactados (1); visitas V; llamadas T y W (WhatsApp). Efectivo = Estado 0 y con comentario; no se
+  interpreta el texto.
+- **Pedidos**: por la fecha del pedido, sin notas de entrega, rectificativas, líneas en presupuesto ni pedidos sin ninguna unidad en positivo. Uno
+  repartido entre las empresas 1 y 3 se cuenta una vez (por su número). Importe medio = total de la fila / número; 0 sin pedidos.
+- **Fecha de creación** = `Clientes.FechaAlta` (Scripts/Issue716_DatosParaModelos.sql): en las fichas antiguas es APROXIMADA (primer pedido o rapport).
+- **SQL SIN MEDIR** (`LectorInformeClientesSql`): ocho lecturas agregadas con NOLOCK sobre `#cli` (los clientes de esos vendedores), ninguna por fila.
+- Tests: `InformeClientesTests` (reglas, Excel, correo, trabajo y endpoint) e `InformeClientesLocalDbTests` (las consultas contra SQL de verdad).

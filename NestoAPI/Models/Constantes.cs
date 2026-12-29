@@ -1397,6 +1397,8 @@ namespace NestoAPI.Models
             {
                 public const string TIPO_VISITA_PRESENCIAL = "V";
                 public const string TIPO_VISITA_TELEFONICA = "T";
+                /// <summary>Los rapports que escribe el WhatsApp de Nesto.</summary>
+                public const string TIPO_WHATSAPP = "W";
             }
         }
 

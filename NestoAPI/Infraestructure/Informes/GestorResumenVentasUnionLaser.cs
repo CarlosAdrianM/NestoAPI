@@ -15,6 +15,24 @@ namespace NestoAPI.Infraestructure.Informes
     /// </summary>
     public static class GestorResumenVentasUnionLaser
     {
+        // Los filtros de venta del informe oficial, en trozos: los comparte el informe completo de clientes (sugerencia 1795). Alias: c = la
+        // cabecera (factura, albarán o pedido), l = LinPedidoVta.
+
+        /// <summary>La empresa 1 y lo de la 3 que es suyo (origen 1).</summary>
+        internal const string EMPRESAS_DE_VENTA = "(c.Empresa = '1' OR (c.Empresa = '3' AND c.Origen = '1'))";
+        /// <summary>Los clientes que el informe oficial no cuenta.</summary>
+        internal const string SIN_CLIENTES_EXCLUIDOS = "c.[Nº Cliente] NOT IN ('3433', '11736', '11948')";
+        /// <summary>Lo facturado que es venta: c = CabFacturaVta.</summary>
+        internal const string FILTRO_FACTURAS = "l.Grupo IS NOT NULL AND " + EMPRESAS_DE_VENTA + " AND " + SIN_CLIENTES_EXCLUIDOS;
+        /// <summary>Lo servido y sin facturar de fin de mes que es venta: c = CabAlbaránVta.</summary>
+        internal const string FILTRO_ALBARANES = "c.PeriodoFacturación = 'FDM' AND l.Estado = 2 AND l.Grupo IS NOT NULL AND c.Empresa = '1' AND "
+            + SIN_CLIENTES_EXCLUIDOS;
+        /// <summary>La línea l es de Unión Láser.</summary>
+        internal const string ES_UNION_LASER = @"EXISTS (SELECT 1 FROM dbo.vstLinPedidoVtaComisiones AS u
+                  WHERE u.[Nº Orden] = l.[Nº Orden]
+                    AND LOWER(u.Familia) = N'unionlaser'
+                    AND (u.Grupo IS NULL OR LOWER(u.Grupo) <> N'otros aparatos'))";
+
         /// <summary>
         /// La parte de Unión Láser con las reglas de prdInformeResumenVentas2022:
         /// - Facturas: LinPedidoVta + CabFacturaVta + VendedorLinPedidoVta (vendedor de la línea), empresa 1 y la 3 con origen 1,
@@ -36,13 +54,8 @@ FROM (
     INNER JOIN dbo.CabFacturaVta AS c ON c.Fecha BETWEEN p.Desde AND p.Hasta
     INNER JOIN dbo.LinPedidoVta AS l ON l.Empresa = c.Empresa AND l.[Nº Factura] = c.Número
     INNER JOIN dbo.VendedorLinPedidoVta AS v ON l.[Nº Orden] = v.Id
-    WHERE l.Grupo IS NOT NULL
-      AND (c.Empresa = '1' OR (c.Empresa = '3' AND c.Origen = '1'))
-      AND c.[Nº Cliente] NOT IN ('3433', '11736', '11948')
-      AND EXISTS (SELECT 1 FROM dbo.vstLinPedidoVtaComisiones AS u
-                  WHERE u.[Nº Orden] = l.[Nº Orden]
-                    AND LOWER(u.Familia) = N'unionlaser'
-                    AND (u.Grupo IS NULL OR LOWER(u.Grupo) <> N'otros aparatos'))
+    WHERE " + FILTRO_FACTURAS + @"
+      AND " + ES_UNION_LASER + @"
     GROUP BY p.Anterior, c.Empresa, c.Origen, v.Vendedor, c.Número
 
     UNION ALL
@@ -55,13 +68,8 @@ FROM (
     LEFT JOIN dbo.VendedoresPedidoGrupoProducto AS v ON v.Empresa = l.Empresa AND v.Pedido = l.Número AND v.GrupoProducto = l.Grupo
     WHERE @SoloFacturas = 0
       AND c.Fecha BETWEEN @Desde AND @Hasta
-      AND c.PeriodoFacturación = 'FDM' AND l.Estado = 2 AND l.Grupo IS NOT NULL
-      AND c.Empresa = '1'
-      AND c.[Nº Cliente] NOT IN ('3433', '11736', '11948')
-      AND EXISTS (SELECT 1 FROM dbo.vstLinPedidoVtaComisiones AS u
-                  WHERE u.[Nº Orden] = l.[Nº Orden]
-                    AND LOWER(u.Familia) = N'unionlaser'
-                    AND (u.Grupo IS NULL OR LOWER(u.Grupo) <> N'otros aparatos'))
+      AND " + FILTRO_ALBARANES + @"
+      AND " + ES_UNION_LASER + @"
     GROUP BY c.Empresa, cp.Origen, ISNULL(v.Vendedor, cp.Vendedor), l.[Nº Albarán]
 ) AS d
 GROUP BY RTRIM(d.Vendedor), d.Grupo, d.Anterior";

@@ -140,14 +140,21 @@ namespace NestoAPI.Infraestructure.Rapports
         /// LA cartera (una fila por ficha y vendedor), compartida con la lista de fichas sin contactar (sugerencia 1776,
         /// <see cref="LectorFichasSinContactarSql"/>) para que las dos cuadren siempre.
         /// </summary>
-        internal const string SQL_CARTERA = @"SELECT c.[Nº Cliente] AS Cliente, c.Contacto, c.Vendedor
-      FROM Clientes c WITH (NOLOCK)
-      WHERE c.Empresa = @empresa AND c.Estado IN (@estadoCalle, @estadoTelefono, @estadoDistribuidor)
+        internal const string SQL_CARTERA = SQL_FICHAS_DEL_VENDEDOR + @" AND c.Estado IN (@estadoCalle, @estadoTelefono, @estadoDistribuidor)
       UNION
-      SELECT g.Cliente, g.Contacto, g.Vendedor
+      " + SQL_FICHAS_POR_GRUPO + @" AND g.Estado IN (@estadoCalle, @estadoTelefono, @estadoDistribuidor) AND f.Estado >= 0";
+
+        /// <summary>
+        /// Las dos formas de llevar una ficha, SIN filtro de estado: por la ficha (Clientes.Vendedor) y por grupo de producto (peluquería). Las
+        /// comparte el informe completo de clientes (sugerencia 1795), que enseña todos los estados.
+        /// </summary>
+        internal const string SQL_FICHAS_DEL_VENDEDOR = @"SELECT c.[Nº Cliente] AS Cliente, c.Contacto, c.Vendedor
+      FROM Clientes c WITH (NOLOCK)
+      WHERE c.Empresa = @empresa";
+        internal const string SQL_FICHAS_POR_GRUPO = @"SELECT g.Cliente, g.Contacto, g.Vendedor
       FROM VendedoresClienteGrupoProducto g WITH (NOLOCK)
       INNER JOIN Clientes f WITH (NOLOCK) ON f.Empresa = g.Empresa AND f.[Nº Cliente] = g.Cliente AND f.Contacto = g.Contacto
-      WHERE g.Empresa = @empresa AND g.Estado IN (@estadoCalle, @estadoTelefono, @estadoDistribuidor) AND f.Estado >= 0";
+      WHERE g.Empresa = @empresa";
 
         public const string SQL_COBERTURA_CARTERA = @"
 SELECT RTRIM(a.Vendedor) AS Vendedor, COUNT(*) AS Cartera, COUNT(s.Numero) AS Contactadas

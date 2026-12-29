@@ -152,6 +152,7 @@
     <Reference Include="System.Configuration" />
     <Reference Include="System.Core" />
     <Reference Include="System.Data" />
+    <Reference Include="System.IO.Compression" />
     <Reference Include="System.Diagnostics.DiagnosticSource, Version=9.0.0.4, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\System.Diagnostics.DiagnosticSource.9.0.4\lib\net462\System.Diagnostics.DiagnosticSource.dll</HintPath>
     </Reference>
@@ -607,6 +608,8 @@
     <Compile Include="Infraestructure\Rapports\CoberturaCarteraLocalDbTests.cs" />
     <Compile Include="Infraestructure\Rapports\CoberturaCarteraTests.cs" />
     <Compile Include="Infraestructure\Rapports\FichasSinContactarTests.cs" />
+    <Compile Include="Infraestructure\Rapports\InformeClientesTests.cs" />
+    <Compile Include="Infraestructure\Rapports\InformeClientesLocalDbTests.cs" />
     <Compile Include="Infraestructure\Rapports\ContactoDeTrabajoTests.cs" />
     <Compile Include="Infraestructure\Rapports\RapportsFiltradosTests.cs" />
     <Compile Include="Controllers\VendedoresControllerTests.cs" />

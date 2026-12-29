@@ -257,13 +257,23 @@ ORDER BY RTRIM(a.Vendedor), i.Intentos DESC, u.UltimoContacto, RTRIM(f.Nombre)";
             this.hoy = hoy ?? (() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Startup.ZonaHorariaPeninsular()).Date);
         }
 
-        /// <summary>La lista (con Motivo = null) o por qué no puede verla (403).</summary>
-        public async Task<(ListadoSinContactarDTO Listado, string Motivo)> Leer(IPrincipal principal, string empresa, string vendedor, DateTime? hasta)
+        /// <summary>
+        /// Los vendedores que alcanza el usuario del token (null = todos) y si ve más carteras que la suya, o por qué no (403). Lo comparte el
+        /// informe completo de clientes (sugerencia 1795).
+        /// </summary>
+        public async Task<(List<string> Vendedores, bool VeMasQueSuCartera, string Motivo)> Alcance(IPrincipal principal, string vendedor)
         {
             UsuarioAccesoPedido usuario = await resolverUsuario(principal).ConfigureAwait(false);
             bool puedeVerTodos = ReglaRapportsFiltrados.PuedeVerTodos(usuario,
                 leerParametro == null || usuario == null || usuario.SinUsuario ? (Func<string, string>)null : clave => leerParametro(usuario.Usuario, clave));
             (List<string> vendedores, string motivo) = ReglaFichasSinContactar.Alcance(usuario, puedeVerTodos, vendedor);
+            return (vendedores, motivo == null && (puedeVerTodos || ReglaAccesoPedido.EquipoCompleto(usuario).Count > 1), motivo);
+        }
+
+        /// <summary>La lista (con Motivo = null) o por qué no puede verla (403).</summary>
+        public async Task<(ListadoSinContactarDTO Listado, string Motivo)> Leer(IPrincipal principal, string empresa, string vendedor, DateTime? hasta)
+        {
+            (List<string> vendedores, bool veMas, string motivo) = await Alcance(principal, vendedor).ConfigureAwait(false);
             if (motivo != null)
             {
                 return (null, motivo);
@@ -278,7 +288,7 @@ ORDER BY RTRIM(a.Vendedor), i.Intentos DESC, u.UltimoContacto, RTRIM(f.Nombre)";
                 Hasta = dia,
                 Fichas = fichas,
                 Vendedores = ReglaFichasSinContactar.Resumen(cobertura, fichas, vendedores),
-                VeMasQueSuCartera = puedeVerTodos || ReglaAccesoPedido.EquipoCompleto(usuario).Count > 1
+                VeMasQueSuCartera = veMas
             }, null);
         }
     }

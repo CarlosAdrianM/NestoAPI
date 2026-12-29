@@ -250,10 +250,7 @@ namespace NestoAPI.Controllers
             {
                 return Request.CreateResponse(HttpStatusCode.Forbidden, new { Message = motivo });
             }
-            string nombre = User?.Identity?.Name ?? "";
-            string usuario = (nombre.Contains("\\") ? nombre.Substring(nombre.LastIndexOf('\\') + 1) : nombre).Trim();
-            string destinatario = Infraestructure.Informes.CorreoFacturacionTienda.ResolverDestinatario(null,
-                usuario.Length == 0 ? null : CorreoDelUsuario(usuario), out string error);
+            string destinatario = DestinatarioDelUsuario(out string error);
             if (destinatario == null)
             {
                 return Request.CreateResponse(HttpStatusCode.BadRequest, new { Message = error });
@@ -280,6 +277,15 @@ namespace NestoAPI.Controllers
                 Vendedores = listado.Vendedores.Count,
                 Fichas = listado.Fichas.Count
             });
+        }
+
+        /// <summary>El correo del usuario del token para mandarle un Excel; null y el motivo (de usted) si no tiene uno válido.</summary>
+        private string DestinatarioDelUsuario(out string error)
+        {
+            string nombre = User?.Identity?.Name ?? "";
+            string usuario = (nombre.Contains("\\") ? nombre.Substring(nombre.LastIndexOf('\\') + 1) : nombre).Trim();
+            return Infraestructure.Informes.CorreoFacturacionTienda.ResolverDestinatario(null,
+                usuario.Length == 0 ? null : CorreoDelUsuario(usuario), out error);
         }
 
         /// <summary>El CorreoDefecto del usuario (sin dominio), SOLO su fila, como en InformesController. Sustituible en tests.</summary>

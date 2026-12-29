@@ -958,6 +958,7 @@
     <Compile Include="Controllers\SeEstaVendiendoController.cs" />
     <Compile Include="Controllers\SeguimientosClientesController.cs" />
     <Compile Include="Controllers\SeguimientosClientesController.ContactoDeTrabajo.cs" />
+    <Compile Include="Controllers\SeguimientosClientesController.InformeClientes.cs" />
     <Compile Include="Controllers\SolicitudAltaClienteController.cs" />
     <Compile Include="Infraestructure\AlbaranesVenta\ReglaAlbaranSinStockTienda.cs" />
     <Compile Include="Infraestructure\AlbaranesVenta\ServicioAlbaranesVenta.cs" />
@@ -1748,6 +1749,9 @@
     <Compile Include="Infraestructure\Rapports\GestorRapports.cs" />
     <Compile Include="Infraestructure\Rapports\CoberturaCartera.cs" />
     <Compile Include="Infraestructure\Rapports\FichasSinContactar.cs" />
+    <Compile Include="Infraestructure\Rapports\InformeClientes.cs" />
+    <Compile Include="Infraestructure\Rapports\InformeClientesLector.cs" />
+    <Compile Include="Infraestructure\Rapports\InformeClientesCorreo.cs" />
     <Compile Include="Infraestructure\Rapports\ContactoDeTrabajo.cs" />
     <Compile Include="Infraestructure\Rapports\RapportsFiltrados.cs" />
     <Compile Include="Infraestructure\Rapports\ResumenRapportsCliente.cs" />
