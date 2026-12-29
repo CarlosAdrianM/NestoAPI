@@ -278,6 +278,171 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
             CollectionAssert.AreEqual(new[] { 0, 0 }, new DuplicadosCompartidos().Repartir(-3, 2).ToList());
         }
 
+        // --- Componentes: lo que hay dentro de los kits ya montados (Enrique y Carlos, 29/12/26) ---
+
+        private static KitQueContieneAmazon Kit(string kit, int cantidad, params ProductoDTO.StockProducto[] stocks)
+            => new KitQueContieneAmazon { Kit = kit, Cantidad = cantidad, Stocks = stocks.ToList() };
+
+        [TestMethod]
+        public void Regresion_43230_51SueltasY9KitsDe70_681()
+        {
+            EntradaStockAmazon e = Entrada("43230", new[] { S("ALG", 51) }, "43230");
+            e.KitsQueLoContienen.Add(Kit("43229", 70, S("ALG", 9)));
+
+            CantidadSkuAmazon r = De(new ReglaStockAmazon().Calcular(e), "43230");
+
+            Assert.AreEqual(681, r.Cantidad);
+            Assert.AreEqual(1, r.DiasTramitacion);
+            Assert.AreEqual(630, r.UnidadesEnKits);
+            CollectionAssert.AreEqual(new[] { "43229" }, r.KitsDesmontables);
+        }
+
+        [TestMethod]
+        public void Regresion_43192_19SueltasY4KitsDe70_299_YElOtroKitSumaLosSuyos()
+        {
+            EntradaStockAmazon ConMontados(int n)
+            {
+                EntradaStockAmazon e = Entrada("43192", new[] { S("ALG", 19) }, "43192");
+                e.KitsQueLoContienen.Add(Kit("43191", 70, S("ALG", 4)));
+                e.KitsQueLoContienen.Add(Kit("44491", 5, S("ALG", n)));
+                return e;
+            }
+
+            CantidadSkuAmazon sin = De(new ReglaStockAmazon().Calcular(ConMontados(0)), "43192");
+            Assert.AreEqual(299, sin.Cantidad, "el 44491 sin montar no suma nada (ni baja al mínimo, como hacía la consulta antigua)");
+            CollectionAssert.AreEqual(new[] { "43191" }, sin.KitsDesmontables);
+            CantidadSkuAmazon con = De(new ReglaStockAmazon().Calcular(ConMontados(3)), "43192");
+            Assert.AreEqual(299 + (5 * 3), con.Cantidad, "varios kits: se suman todos");
+            CollectionAssert.AreEqual(new[] { "43191", "44491" }, con.KitsDesmontables);
+        }
+
+        [TestMethod]
+        public void EnKits_LosKitsYaVendidosNoSeDesmontan_YLoQueDebeElComponenteSeDescuenta()
+        {
+            EntradaStockAmazon e = Entrada("C", new[] { S("ALG", 0, 10) }, "C");
+            e.KitsQueLoContienen.Add(Kit("K", 70, S("ALG", 3, 2)));
+
+            CantidadSkuAmazon r = De(new ReglaStockAmazon().Calcular(e), "C");
+
+            Assert.AreEqual(60, r.Cantidad, "(3 − 2 pendientes) × 70 − 10 que ya se deben del componente");
+            Assert.AreEqual(60, r.UnidadesEnKits, "nunca más de las que se enseñan");
+        }
+
+        [TestMethod]
+        public void EnKits_EnLasTiendas_SoloSiEnAlgeteNoHayNada_YConTresDias()
+        {
+            EntradaStockAmazon conAlgete = Entrada("C", new[] { S("ALG", 4) }, "C");
+            conAlgete.KitsQueLoContienen.Add(Kit("K", 10, S("ALG", 0), S("REI", 2)));
+            EntradaStockAmazon sinAlgete = Entrada("C", new[] { S("ALG", 0), S("ALC", 1) }, "C");
+            sinAlgete.KitsQueLoContienen.Add(Kit("K", 10, S("ALG", 0), S("REI", 2)));
+
+            CantidadSkuAmazon a = De(new ReglaStockAmazon().Calcular(conAlgete), "C");
+            CantidadSkuAmazon b = De(new ReglaStockAmazon().Calcular(sinAlgete), "C");
+
+            Assert.AreEqual(4, a.Cantidad);
+            Assert.AreEqual(0, a.UnidadesEnKits);
+            Assert.AreEqual(21, b.Cantidad);
+            Assert.AreEqual(3, b.DiasTramitacion);
+            Assert.AreEqual(20, b.UnidadesEnKits);
+        }
+
+        [TestMethod]
+        public void EnKits_ComponenteNulo_KitDeSiMismo_YCantidadCorrupta_NoSuman()
+        {
+            EntradaStockAmazon nulo = Entrada("C", new[] { S("ALG", 1) }, "C");
+            nulo.Estado = -1;
+            nulo.KitsQueLoContienen.Add(Kit("K", 10, S("ALG", 2)));
+            EntradaStockAmazon raro = Entrada("C", new[] { S("ALG", 1) }, "C");
+            raro.KitsQueLoContienen.Add(Kit("C", 10, S("ALG", 2)));
+            raro.KitsQueLoContienen.Add(Kit("K", 0, S("ALG", 2)));
+            raro.KitsQueLoContienen.Add(Kit("K2", -5, S("ALG", 2)));
+
+            Assert.AreEqual(0, De(new ReglaStockAmazon().Calcular(nulo), "C").Cantidad);
+            Assert.AreEqual(1, De(new ReglaStockAmazon().Calcular(raro), "C").Cantidad);
+        }
+
+        // --- Lotes «A+B» (29/12/26) ---
+
+        private static string Piezas(string sku)
+            => string.Join(" ", InterpreteSkuAmazon.Interpretar(sku).Piezas.Select(p => p.Producto + "*" + p.Unidades));
+
+        [TestMethod]
+        public void Lote_SeParteEnSusProductos()
+        {
+            SkuAmazon lote = InterpreteSkuAmazon.Interpretar("41214+42269");
+            Assert.AreEqual(TipoSkuAmazon.Lote, lote.Tipo);
+            Assert.AreEqual("41214+42269", lote.Producto);
+            Assert.AreEqual("41214*1 42269*1", Piezas("41214+42269"));
+            Assert.AreEqual("A*1 B*1 C*1", Piezas(" A + B+C "));
+            Assert.AreEqual("A*1 B*3", Piezas("A+Bx3"), "«xN» es de su trozo");
+            Assert.AreEqual("A*2 B*1", Piezas("Ax2+B/2"), "«/N» al final es otro listado del mismo lote");
+            Assert.AreEqual(2, InterpreteSkuAmazon.Interpretar("Ax2+B/2").NumeroDuplicado);
+            Assert.AreEqual("A*3", Piezas("A+Ax2"), "un producto repetido suma");
+        }
+
+        [TestMethod]
+        public void Lote_QueNoSeEntiende_NoReconocido_YConFbaNoSeToca()
+        {
+            foreach (string sku in new[] { "A+", "+B", "A++B", "+", "A+B/abc", "A/2+B", "A+Bx0" })
+            {
+                Assert.AreEqual(TipoSkuAmazon.NoReconocido, InterpreteSkuAmazon.Interpretar(sku).Tipo, sku);
+            }
+            Assert.AreEqual(TipoSkuAmazon.Fba, InterpreteSkuAmazon.Interpretar("A+BFBA").Tipo);
+            Assert.AreEqual(TipoSkuAmazon.Fba, InterpreteSkuAmazon.Interpretar("A+B", canalFba: true).Tipo);
+        }
+
+        private static CantidadSkuAmazon CalcularLote(string sku, params EntradaStockAmazon[] productos)
+            => ReglaStockAmazon.CalcularLote(InterpreteSkuAmazon.Interpretar(sku),
+                productos.ToDictionary(p => p.Producto, p => ReglaStockAmazon.Disponible(p)));
+
+        [TestMethod]
+        public void Lote_ElMinimoDeSusProductos()
+        {
+            EntradaStockAmazon a = Entrada("A", new[] { S("ALG", 12, 2) });
+            EntradaStockAmazon b = Entrada("B", new[] { S("ALG", 7) });
+
+            CantidadSkuAmazon r = CalcularLote("A+B", a, b);
+            Assert.AreEqual(TipoSkuAmazon.Lote, r.Tipo);
+            Assert.AreEqual(7, r.Cantidad);
+            Assert.AreEqual(1, r.DiasTramitacion);
+            Assert.AreEqual(7, CalcularLote("A+B/2", a, b).Cantidad, "el duplicado, el lote entero");
+            Assert.AreEqual(2, CalcularLote("A+Bx3", a, b).Cantidad, "min(10, 7 / 3)");
+            Assert.AreEqual(5, CalcularLote("A+A", a).Cantidad);
+        }
+
+        [TestMethod]
+        public void Lote_UnoDeLasTiendas_TresDias_YSinStockCero()
+        {
+            EntradaStockAmazon a = Entrada("A", new[] { S("ALG", 9) });
+            EntradaStockAmazon tienda = Entrada("B", new[] { S("ALG", 0), S("REI", 2) });
+            EntradaStockAmazon nada = Entrada("C", new[] { S("ALG", 0) });
+            EntradaStockAmazon nulo = Entrada("D", new[] { S("ALG", 5) });
+            nulo.Estado = -1;
+
+            CantidadSkuAmazon r = CalcularLote("A+B", a, tienda);
+            Assert.AreEqual(2, r.Cantidad);
+            Assert.AreEqual(3, r.DiasTramitacion);
+            Assert.AreEqual(OrigenStockAmazon.Tiendas, r.Origen);
+            CantidadSkuAmazon cero = CalcularLote("A+B+C", a, tienda, nada);
+            Assert.AreEqual(0, cero.Cantidad);
+            Assert.AreEqual(1, cero.DiasTramitacion);
+            Assert.AreEqual(0, CalcularLote("A+D", a, nulo).Cantidad, "el nulo existe: es un 0 de verdad");
+            Assert.AreEqual(OrigenStockAmazon.NoVendible, CalcularLote("A+D", a, nulo).Origen);
+        }
+
+        [TestMethod]
+        public void Lote_ConUnProductoQueNoExiste_NoSeSabeLeer_NoCero()
+        {
+            EntradaStockAmazon a = Entrada("A", new[] { S("ALG", 9) });
+            EntradaStockAmazon noExiste = new EntradaStockAmazon { Producto = "Z", Existe = false };
+
+            CantidadSkuAmazon r = CalcularLote("A+Z", a, noExiste);
+
+            Assert.AreEqual(TipoSkuAmazon.NoReconocido, r.Tipo);
+            Assert.IsNull(r.Cantidad);
+            Assert.AreEqual(MotivoDiferenciaStockAmazon.SkuNoReconocido, ComparadorStockAmazon.Motivo(new ListadoAmazon { Sku = "A+Z", Cantidad = 3 }, r));
+        }
+
         // --- Informe de la sombra: los SKU con sufijo, cuadren o no ---
 
         [TestMethod]

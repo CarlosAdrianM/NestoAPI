@@ -19,7 +19,16 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         /// <summary>Logística de Amazon (canal AMAZON_EU o «FBA» en el SKU): no se toca nunca.</summary>
         Fba,
         /// <summary>No se sabe de qué producto es.</summary>
-        NoReconocido
+        NoReconocido,
+        /// <summary>«41214+42269»: un lote de varios productos (con o sin «/N» detrás).</summary>
+        Lote
+    }
+
+    /// <summary>Un producto de un lote y cuántas unidades suyas lleva cada lote.</summary>
+    public class PiezaLoteAmazon
+    {
+        public string Producto { get; set; }
+        public int Unidades { get; set; } = 1;
     }
 
     /// <summary>Un SKU partido en sus piezas.</summary>
@@ -32,11 +41,15 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public int UnidadesPorPack { get; set; } = 1;
         /// <summary>El N de «/N»; 1 si no lleva.</summary>
         public int NumeroDuplicado { get; set; } = 1;
+        /// <summary>Solo en los lotes: sus productos, sin repetir. Vacío en los demás.</summary>
+        public List<PiezaLoteAmazon> Piezas { get; set; } = new List<PiezaLoteAmazon>();
     }
 
     /// <summary>
     /// LA REGLA de los SKU (pura): «producto», «producto/N», «productoxN», «productoxN/M»; «FBA» en cualquier sitio o el canal de
     /// Amazon = FBA. El producto no puede llevar «/» ni «x» (no hay ninguno así en la plantilla de hoy: 37.022 SKU, 03/12/26).
+    /// Lotes (Carlos y Enrique, 29/12/26): «A+B» son varios productos. «xN» es de SU trozo («A+Bx3» = 1 de A y 3 de B); «/N» solo al final
+    /// y es otro listado del mismo lote; un producto repetido suma («A+A» = 2 de A). Un trozo vacío o que no se entiende: NoReconocido.
     /// </summary>
     public static class InterpreteSkuAmazon
     {
@@ -60,6 +73,10 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             {
                 return resultado;
             }
+            if (limpio.IndexOf('+') >= 0)
+            {
+                return InterpretarLote(limpio);
+            }
             Match match = Patron.Match(limpio);
             if (!match.Success)
             {
@@ -77,6 +94,41 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             resultado.NumeroDuplicado = dup;
             resultado.Tipo = pack > 1 ? TipoSkuAmazon.Pack : (match.Groups["dup"].Success ? TipoSkuAmazon.Duplicado : TipoSkuAmazon.Base);
             return resultado;
+        }
+
+        private static SkuAmazon InterpretarLote(string limpio)
+        {
+            var noReconocido = new SkuAmazon { Sku = limpio, Tipo = TipoSkuAmazon.NoReconocido };
+            string[] trozos = limpio.Split('+');
+            var piezas = new List<PiezaLoteAmazon>();
+            int duplicado = 1;
+            for (int i = 0; i < trozos.Length; i++)
+            {
+                SkuAmazon trozo = Interpretar(trozos[i]);
+                bool esElUltimo = i == trozos.Length - 1;
+                if (string.IsNullOrEmpty(trozo.Producto) || (!esElUltimo && trozos[i].IndexOf('/') >= 0))
+                {
+                    return noReconocido;
+                }
+                duplicado = trozo.NumeroDuplicado;
+                PiezaLoteAmazon repetida = piezas.FirstOrDefault(p => string.Equals(p.Producto, trozo.Producto, StringComparison.OrdinalIgnoreCase));
+                if (repetida != null)
+                {
+                    repetida.Unidades += trozo.UnidadesPorPack;
+                }
+                else
+                {
+                    piezas.Add(new PiezaLoteAmazon { Producto = trozo.Producto, Unidades = trozo.UnidadesPorPack });
+                }
+            }
+            return new SkuAmazon
+            {
+                Sku = limpio,
+                Tipo = TipoSkuAmazon.Lote,
+                Producto = string.Join("+", piezas.Select(p => p.Producto)),
+                NumeroDuplicado = duplicado,
+                Piezas = piezas
+            };
         }
     }
 
@@ -116,6 +168,16 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         NoVendible
     }
 
+    /// <summary>Un kit que contiene el producto: cuántas unidades suyas lleva y el stock del KIT (no el de sus componentes).</summary>
+    public class KitQueContieneAmazon
+    {
+        public string Kit { get; set; }
+        /// <summary>Unidades del producto dentro de cada kit.</summary>
+        public int Cantidad { get; set; }
+        /// <summary>Stock y pendiente de entregar del kit en cada almacén (ALG, REI, ALC), empresas 1 y 3.</summary>
+        public List<ProductoDTO.StockProducto> Stocks { get; set; } = new List<ProductoDTO.StockProducto>();
+    }
+
     /// <summary>Lo que hace falta saber de UN producto (lo carga el lector; la regla no va a la BD).</summary>
     public class EntradaStockAmazon
     {
@@ -129,6 +191,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public List<ProductoKit> Componentes { get; set; } = new List<ProductoKit>();
         /// <summary>El disponible en Algete de cada componente (<see cref="ProductoDTO.StockProducto.CantidadDisponible"/>, como la tienda).</summary>
         public Dictionary<string, int> DisponibleAlgeteComponentes { get; set; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Los kits que contienen este producto (se pueden desmontar); vacío si no está en ninguno.</summary>
+        public List<KitQueContieneAmazon> KitsQueLoContienen { get; set; } = new List<KitQueContieneAmazon>();
         /// <summary>Los SKU suyos en Amazon (de envío propio y de FBA).</summary>
         public List<SkuAmazon> Skus { get; set; } = new List<SkuAmazon>();
     }
@@ -142,6 +206,10 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public int DisponibleAlgete { get; set; }
         public int DisponibleEmpresa { get; set; }
         public int KitsMontables { get; set; }
+        /// <summary>De <see cref="Unidades"/>, como mucho cuántas están dentro de kits ya montados.</summary>
+        public int UnidadesEnKits { get; set; }
+        /// <summary>Los kits montados de los que salen <see cref="UnidadesEnKits"/>.</summary>
+        public List<string> KitsDesmontables { get; set; } = new List<string>();
     }
 
     /// <summary>Lo que se mandaría a UN SKU.</summary>
@@ -155,6 +223,9 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public int? Cantidad { get; set; }
         public int DiasTramitacion { get; set; }
         public OrigenStockAmazon Origen { get; set; }
+        /// <summary>Unidades del PRODUCTO (no packs ni lotes) contadas de dentro de kits ya montados; en un lote, las del que lo limita.</summary>
+        public int UnidadesEnKits { get; set; }
+        public List<string> KitsDesmontables { get; set; } = new List<string>();
     }
 
     /// <summary>
@@ -169,8 +240,12 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
     /// <item>Packs «xN»: las unidades entre N, hacia abajo, sin reservar nada: el suelto enseña todo su disponible y el pack de N
     /// floor(disponible / N) (Enrique 03/12/26). Duplicados «/N»: cada uno la cantidad entera (Enrique 03/12/26).</item>
     /// <item>Kits y componentes: cada uno su disponible completo, sin reservas cruzadas (el kit, su stock más los que se pueden montar;
-    /// el componente, el suyo, sin restarle lo que se usaría para montar kits). La regla 11 de la consulta heredada (sumar al componente
-    /// lo que hay en kits ya montados) no está.</item>
+    /// el componente, el suyo, sin restarle lo que se usaría para montar kits).</item>
+    /// <item>Componentes (la regla 11 de la consulta heredada, Enrique y Carlos 29/12/26): se les suman las unidades que hay dentro de los
+    /// kits YA MONTADOS, disponible del kit × cantidad por kit, de TODOS los kits que lo contienen. Del kit solo cuenta su propio stock
+    /// menos lo que tiene pendiente (nunca los montables, que saldrían de este mismo componente, ni lo que haya dentro de otro kit: un solo
+    /// nivel). Entran como stock del componente, así que lo que él tiene pendiente de entregar también se descuenta de ellas.</item>
+    /// <item>Lotes «A+B»: el mínimo de disponible / unidades de sus productos (<see cref="CalcularLote"/>).</item>
     /// <item>FBA: no se toca (cantidad null).</item>
     /// </list>
     /// </summary>
@@ -199,6 +274,9 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 return new DisponibleAmazon { DiasTramitacion = DIAS_TRAMITACION_ALGETE, Origen = OrigenStockAmazon.NoVendible };
             }
             List<ProductoDTO.StockProducto> stocks = (entrada.Stocks ?? new List<ProductoDTO.StockProducto>()).Where(s => s != null).ToList();
+            (List<ProductoDTO.StockProducto> enKits, List<string> kitsAlgete, List<string> kitsEmpresa) =
+                DentroDeKitsMontados(entrada.Producto, entrada.KitsQueLoContienen);
+            stocks.AddRange(enKits);
             int disponibleEmpresa = ProductoDTO.CalcularCantidadDisponibleTotal(stocks);
             int disponibleAlgete = ProductoDTO.CalcularCantidadDisponibleTotal(
                 stocks.Where(s => EsAlgete(s.Almacen)));
@@ -218,12 +296,16 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 disponible.Unidades = deAlgete;
                 disponible.DiasTramitacion = DIAS_TRAMITACION_ALGETE;
                 disponible.Origen = OrigenStockAmazon.Algete;
+                disponible.UnidadesEnKits = Math.Min(deAlgete, enKits.Where(s => EsAlgete(s.Almacen)).Sum(s => s.Stock));
+                disponible.KitsDesmontables = kitsAlgete;
             }
             else if (disponibleEmpresa > 0)
             {
                 disponible.Unidades = disponibleEmpresa;
                 disponible.DiasTramitacion = DIAS_TRAMITACION_TIENDAS;
                 disponible.Origen = OrigenStockAmazon.Tiendas;
+                disponible.UnidadesEnKits = Math.Min(disponibleEmpresa, enKits.Sum(s => s.Stock));
+                disponible.KitsDesmontables = kitsEmpresa;
             }
             else
             {
@@ -231,6 +313,99 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 disponible.Origen = OrigenStockAmazon.SinStock;
             }
             return disponible;
+        }
+
+        /// <summary>
+        /// Las unidades del producto que hay dentro de kits ya montados, como stock suyo: las de los kits disponibles en Algete (sin pasar del
+        /// disponible del kit en la empresa, como cualquier producto) y las de los que están en las tiendas. Un kit que se contenga a sí mismo
+        /// o con cantidad 0 o negativa (dato corrupto) no cuenta.
+        /// </summary>
+        private static (List<ProductoDTO.StockProducto> Stocks, List<string> KitsAlgete, List<string> KitsEmpresa) DentroDeKitsMontados(
+            string producto, IEnumerable<KitQueContieneAmazon> kits)
+        {
+            var stocks = new List<ProductoDTO.StockProducto>();
+            var kitsAlgete = new List<string>();
+            var kitsEmpresa = new List<string>();
+            foreach (KitQueContieneAmazon kit in kits ?? Enumerable.Empty<KitQueContieneAmazon>())
+            {
+                if (kit == null || kit.Cantidad <= 0 || string.Equals(kit.Kit?.Trim(), producto?.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                List<ProductoDTO.StockProducto> delKit = (kit.Stocks ?? new List<ProductoDTO.StockProducto>()).Where(s => s != null).ToList();
+                int montadosEmpresa = ProductoDTO.CalcularCantidadDisponibleTotal(delKit);
+                if (montadosEmpresa <= 0)
+                {
+                    continue;
+                }
+                int montadosAlgete = Math.Min(montadosEmpresa,
+                    ProductoDTO.CalcularCantidadDisponibleTotal(delKit.Where(s => EsAlgete(s.Almacen))));
+                kitsEmpresa.Add(kit.Kit?.Trim());
+                if (montadosAlgete > 0)
+                {
+                    kitsAlgete.Add(kit.Kit?.Trim());
+                    stocks.Add(new ProductoDTO.StockProducto { Almacen = Constantes.Productos.ALMACEN_POR_DEFECTO, Stock = montadosAlgete * kit.Cantidad });
+                }
+                if (montadosEmpresa > montadosAlgete)
+                {
+                    // Sin almacén: en alguna tienda (solo se distingue Algete de lo demás).
+                    stocks.Add(new ProductoDTO.StockProducto { Stock = (montadosEmpresa - montadosAlgete) * kit.Cantidad });
+                }
+            }
+            return (stocks, kitsAlgete, kitsEmpresa);
+        }
+
+        /// <summary>
+        /// Lotes «A+B» (Carlos y Enrique, 29/12/26): el MÍNIMO de lo disponible de cada producto entre las unidades suyas que lleva el lote,
+        /// sin reservar nada para los sueltos. Con 3 días si alguno sale de las tiendas. Un producto nulo o ficticio lo deja a 0; si alguno NO
+        /// EXISTE, no se sabe leer (NoReconocido, cantidad null): nunca un 0 que parezca calculado.
+        /// </summary>
+        public static CantidadSkuAmazon CalcularLote(SkuAmazon lote, IDictionary<string, DisponibleAmazon> disponiblePorProducto)
+        {
+            var resultado = new CantidadSkuAmazon
+            {
+                Sku = lote.Sku,
+                Producto = lote.Producto,
+                Tipo = TipoSkuAmazon.NoReconocido,
+                DiasTramitacion = DIAS_TRAMITACION_ALGETE,
+                Origen = OrigenStockAmazon.ProductoNoExiste
+            };
+            DisponibleAmazon elQueLimita = null;
+            int cantidad = int.MaxValue;
+            bool algunoDeTiendas = false;
+            foreach (PiezaLoteAmazon pieza in lote.Piezas)
+            {
+                if (!disponiblePorProducto.TryGetValue(pieza.Producto, out DisponibleAmazon disponible)
+                    || disponible.Origen == OrigenStockAmazon.ProductoNoExiste)
+                {
+                    return resultado;
+                }
+                algunoDeTiendas |= disponible.Origen == OrigenStockAmazon.Tiendas;
+                int lotes = disponible.Unidades / Math.Max(1, pieza.Unidades);
+                if (lotes < cantidad)
+                {
+                    cantidad = lotes;
+                    elQueLimita = disponible;
+                }
+            }
+            if (elQueLimita == null)
+            {
+                return resultado;
+            }
+            resultado.Tipo = TipoSkuAmazon.Lote;
+            resultado.Cantidad = cantidad;
+            resultado.UnidadesEnKits = elQueLimita.UnidadesEnKits;
+            resultado.KitsDesmontables = elQueLimita.KitsDesmontables;
+            if (cantidad == 0)
+            {
+                resultado.Origen = elQueLimita.Origen == OrigenStockAmazon.NoVendible ? OrigenStockAmazon.NoVendible : OrigenStockAmazon.SinStock;
+            }
+            else
+            {
+                resultado.Origen = algunoDeTiendas ? OrigenStockAmazon.Tiendas : OrigenStockAmazon.Algete;
+                resultado.DiasTramitacion = algunoDeTiendas ? DIAS_TRAMITACION_TIENDAS : DIAS_TRAMITACION_ALGETE;
+            }
+            return resultado;
         }
 
         /// <summary>Una fila por SKU recibido, en su orden.</summary>
@@ -269,7 +444,9 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                     UnidadesPorPack = sku.UnidadesPorPack,
                     Cantidad = seCalcula ? cantidad : (int?)null,
                     DiasTramitacion = disponible.DiasTramitacion,
-                    Origen = disponible.Origen
+                    Origen = disponible.Origen,
+                    UnidadesEnKits = seCalcula ? disponible.UnidadesEnKits : 0,
+                    KitsDesmontables = seCalcula ? disponible.KitsDesmontables : new List<string>()
                 });
             }
             return resultado;

@@ -83,7 +83,8 @@ Nada escribe en Amazon ni cambia ningún stock. Todo en `Infraestructure/Canales
   sin pasar del disponible de la EMPRESA (la misma función sobre ALG + REI + ALC: el de #818, sin reposiciones), más los kits montables con lo
   disponible en Algete de sus componentes (`ProductoService.CalcularKitsMontables`, el de la tienda) → 1 día. Si eso es 0 y la empresa tiene
   disponible (está en las tiendas): ese, con 3 días (reglas 9, 13 y 15 del corte 1, afinadas). Estado < 0 o nulo, ficticio o inexistente: 0.
-  Las reglas 2 a 7 (listas de estados, familias y números) y la 11 NO están (Enrique 03/12/26: no hacen falta en Amazon, ver abajo).
+  Las reglas 2 a 7 (listas de estados, familias y números) NO están (Enrique 03/12/26: no hacen falta en Amazon, ver abajo). La 11, desde el
+  29/12/26 (última sección), y los lotes «A+B» también.
 - **SKU** (`InterpreteSkuAmazon`): `producto` (base), `producto/N` (duplicado), `productoxN` (pack de N, también `productoxN/M`); «FBA» en el SKU
   o canal distinto de DEFAULT = FBA, no se toca (cantidad null); lo demás, `NoReconocido`. Packs: unidades entre N, hacia abajo. Duplicados:
   cada listado la cantidad entera (`DuplicadosCompartidos`, la única desde el 03/12/26; ver «Decisiones de Enrique»).
@@ -128,7 +129,7 @@ Sigue todo en sombra y de solo lectura; FBA no se toca y las tiendas siguen con 
 4. **Regla 11 (kits que se desmontan para vender componentes)**: «son cosas muy raras… prefiero duplicar stocks que dejar de vender algo». →
    kit y componentes enseñan cada uno su disponible completo, sin reservas cruzadas: el kit, su stock más los que se pueden montar con lo
    disponible de sus componentes; el componente, el suyo, sin restarle lo que se usaría para montar kits. Lo que la 11 hacía (SUMAR al
-   componente las unidades de los kits ya montados) sigue sin estar: si Enrique lo quiere también, es una línea más en `Disponible`.
+   componente las unidades de los kits ya montados) no se puso ese día; **está desde el 29/12/26** (última sección).
 - **La subida manual, hoy** (Enrique): (a) la última fue el 03/12 por la mañana; se sube a diario. (b) El informe de errores de Amazon da unas
   5.000 advertencias al día porque la plantilla sube TODOS los productos y Amazon solo tiene algunos: no es un problema y, con el informe de
   listados como universo, desaparece. (c) **Paso a mano que no se veía**: Enrique pone el stock a mano a los SKU antiguos de Staleks (los
@@ -169,3 +170,35 @@ Sigue todo en sombra y de solo lectura; FBA no se toca y las tiendas siguen con 
   devuelve `{Estado, Mensaje, Enviado, Destinatarios, Asunto, ConDiferencia, ConSufijo, ConAdjunto, Html}`; con `Destinatario` lo manda SOLO a
   esa dirección con «[ENSAYO]» en el asunto, sin mirar el día ni marcarlo como enviado.
 - Tests: `CorreoStockAmazonSombraTests` (17).
+
+## Kits que se desmontan y lotes con «+» (29/12/26)
+Decidido por Carlos tras la respuesta de Enrique del 29/12/26 («tenemos varios kits de las refs. 43229 y 43191, que se pueden desmontar y por
+eso en Amazon aparecen cantidades mucho más altas, pero es correcto que sea así»). Sigue EN SOMBRA; el stock de la web (#818) no cambia.
+1. **Componentes: se suma lo que hay dentro de los kits YA MONTADOS** (la regla 11 de la consulta heredada, corregida): disponible del kit ×
+   cantidad por kit, de TODOS los kits que lo contienen (la antigua cogía el mínimo). Casos reales (tests de regresión): 43230 = 51 + 9 × 70 (kit
+   43229) = 681; 43192 = 19 + 4 × 70 (kit 43191) = 299, más 5 por cada 44491 montado. En `ReglaStockAmazon.Disponible` (`DentroDeKitsMontados`):
+   - **Qué disponible del kit**: solo su propio stock menos su pendiente de entregar (`CalcularCantidadDisponibleTotal`). NUNCA los montables: se
+     montarían con este mismo componente, que ya está contado suelto.
+   - **Un solo nivel, sin recursión**: del kit no se mira lo que haya dentro de otro kit. En un kit de kits, el de dentro sí suma lo suyo. Los
+     montables de un kit siguen calculándose solo con lo SUELTO de sus componentes (con lo de dentro de los kits se contaría a sí mismo).
+   - **Entra como stock del componente**, así que lo que el componente tiene pendiente de entregar por encima de su stock suelto también se le
+     descuenta: 0 sueltas, 10 pendientes y 70 en un kit = 60, no 70 (esas 10 ya están vendidas).
+   - **Almacén**, como cualquier producto: los kits de Algete, 1 día; los de las tiendas solo cuentan si en Algete no hay nada (ni suelto ni en
+     kits), con 3 días.
+   - **Filtros**: el componente nulo o ficticio sigue a 0. El kit cuenta sea cual sea su ESTADO (la consulta antigua, solo estado 0): uno anulado
+     con unidades montadas es justo el que se desmonta, y ante la duda se enseña más. No cuentan los kits ficticios, un kit que se contenga a sí
+     mismo ni una cantidad por kit ≤ 0.
+   - Kit y componente enseñan los dos la misma unidad: es lo que quiere Enrique («prefiero duplicar stocks que dejar de vender»).
+   - Consulta nueva `LectorDatosStockAmazonSql.SQL_KITS_QUE_CONTIENEN` (Kits + Productos por `NúmeroAsociado`, NOLOCK, tandas de 500), **SIN
+     MEDIR**: `SQL_KITS` busca por el kit y no trae los kits que no están en Amazon. El stock de esos kits va en las mismas tandas de siempre.
+   - **En el correo**, el motivo lo dice: «Amazon tiene menos de lo que hay (se cuentan 630 unidades dentro de kits ya montados: 43229)», también
+     en «Cuadra» del bloque de sufijos. Son unidades del producto, también en los packs. En el GET, `UnidadesEnKits` y `KitsDesmontables`
+     (aditivos).
+2. **Lotes «A+B»** (`TipoSkuAmazon.Lote`, `ReglaStockAmazon.CalcularLote`; caso «41214+42269»): el MÍNIMO del disponible de sus productos (con
+   montables y kits desmontables, como el suelto), sin reservar nada para los sueltos. 3 días si alguno sale de las tiendas.
+   - **Con sufijo**, igual que los demás SKU: «/N» solo al final y es otro listado del mismo lote, con la cantidad entera. «xN» es de SU trozo:
+     «A+Bx3» = 1 de A y 3 de B, min(A, B/3); leerlo como 3 lotes enteros daría menos stock. Un producto repetido suma («A+A» = 2 de A).
+   - **No se sabe leer** (`SkuNoReconocido`, cantidad null, nunca 0): un trozo vacío o ilegible, «/N» en medio, o un producto que NO EXISTE en
+     Nesto. Un producto nulo o ficticio sí existe: el lote va a 0.
+   - Motivos de la diferencia: los normales («A cero en Amazon y hay stock»…), no el de duplicado o pack. Con «FBA» o su canal, no se tocan.
+   - Antes un lote se leía como un producto llamado «41214+42269» que no existía.

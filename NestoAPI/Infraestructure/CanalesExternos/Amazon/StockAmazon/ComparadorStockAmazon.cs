@@ -36,6 +36,9 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public int DiasTramitacion { get; set; }
         public string Origen { get; set; }
         public string Motivo { get; set; }
+        /// <summary>Unidades del producto contadas de dentro de kits ya montados (0 = ninguna) y qué kits son (29/12/26).</summary>
+        public int UnidadesEnKits { get; set; }
+        public List<string> KitsDesmontables { get; set; } = new List<string>();
     }
 
     public class ResumenStockAmazonDTO
@@ -148,7 +151,9 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                     CantidadCalculada = calculada?.Cantidad,
                     DiasTramitacion = calculada?.DiasTramitacion ?? ReglaStockAmazon.DIAS_TRAMITACION_ALGETE,
                     Origen = calculada?.Origen.ToString(),
-                    Motivo = clave
+                    Motivo = clave,
+                    UnidadesEnKits = calculada?.UnidadesEnKits ?? 0,
+                    KitsDesmontables = calculada?.KitsDesmontables ?? new List<string>()
                 });
             }
             List<DiferenciaStockAmazonDTO> conSufijo = ConSufijo(listados, calculadas);
@@ -198,7 +203,9 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                     CantidadCalculada = calculada.Cantidad,
                     DiasTramitacion = calculada.DiasTramitacion,
                     Origen = calculada.Origen.ToString(),
-                    Motivo = Motivo(listado, calculada)?.ToString()
+                    Motivo = Motivo(listado, calculada)?.ToString(),
+                    UnidadesEnKits = calculada.UnidadesEnKits,
+                    KitsDesmontables = calculada.KitsDesmontables
                 });
             }
             return resultado.OrderBy(d => d.Sku, StringComparer.OrdinalIgnoreCase).ToList();

@@ -115,6 +115,22 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
         }
 
         [TestMethod]
+        public void Motivo_DiceLasUnidadesDeDentroDeKitsMontados_YDeQueKits()
+        {
+            var r = new ResultadoStockAmazonSombra { Calculado = Jueves };
+            DiferenciaStockAmazonDTO d = D("43230", 51, 681, "MenosEnAmazonQueEnAlmacen");
+            d.UnidadesEnKits = 630;
+            d.KitsDesmontables = new List<string> { "43229" };
+            r.Diferencias.Add(d);
+
+            CorreoStockAmazonSombra m = ReglaCorreoStockAmazonSombra.Modelo(r);
+
+            const string esperado = "Amazon tiene menos de lo que hay (se cuentan 630 unidades dentro de kits ya montados: 43229)";
+            Assert.AreEqual(esperado, m.Diferencias.Single().Motivo);
+            StringAssert.Contains(ReglaCorreoStockAmazonSombra.Html(m), esperado);
+        }
+
+        [TestMethod]
         public void BloqueDeSufijos_SiempreYConLosQueCuadran()
         {
             CorreoStockAmazonSombra m = ReglaCorreoStockAmazonSombra.Modelo(Resultado(diferencias: 0, sufijos: 2));

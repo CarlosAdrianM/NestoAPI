@@ -213,6 +213,65 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
         }
 
         [TestMethod]
+        public async Task Servicio_SumaLoDeDentroDeLosKitsMontados_SinMontablesNiKitsDeKits_YCalculaLosLotes()
+        {
+            var listados = A.Fake<ILectorListadosAmazon>();
+            A.CallTo(() => listados.LeerAsync(false)).Returns(new InformeListadosAmazon
+            {
+                Listados = new List<ListadoAmazon> { L("43230", 0), L("43229", 0), L("43230+B", 0), L("43230+Z", 3), L("43230x100", 0) }
+            });
+            ILectorDatosStockAmazon datos = Datos(
+                new List<FichaProductoAmazon>
+                {
+                    new FichaProductoAmazon { Producto = "43230", Estado = 0 },
+                    new FichaProductoAmazon { Producto = "43229", Estado = 0 },
+                    new FichaProductoAmazon { Producto = "B", Estado = 0 }
+                },
+                new List<ComponenteKitAmazon> { new ComponenteKitAmazon { Kit = "43229", Componente = "43230", Cantidad = 70 } },
+                new List<CantidadesStockAlmacen>
+                {
+                    new CantidadesStockAlmacen { Producto = "43230", Almacen = "ALG", Stock = 151 },
+                    new CantidadesStockAlmacen { Producto = "43229", Almacen = "ALG", Stock = 9 },
+                    new CantidadesStockAlmacen { Producto = "CAJA", Almacen = "ALG", Stock = 2 },
+                    new CantidadesStockAlmacen { Producto = "B", Almacen = "ALG", Stock = 4 }
+                });
+            // «CAJA» (un kit que no está en Amazon) lleva 5 kits 43229.
+            A.CallTo(() => datos.LeerKitsQueContienen(A<IReadOnlyList<string>>._)).Returns(new List<ComponenteKitAmazon>
+            {
+                new ComponenteKitAmazon { Kit = "43229", Componente = "43230", Cantidad = 70 },
+                new ComponenteKitAmazon { Kit = "CAJA", Componente = "43229", Cantidad = 5 }
+            });
+
+            ResultadoStockAmazonSombra r = await new ServicioStockAmazonSombra(listados, datos).CalcularAsync(refrescarInforme: false);
+
+            DiferenciaStockAmazonDTO De(string sku) => r.Diferencias.Single(d => d.Sku == sku);
+            Assert.AreEqual(151 + (9 * 70), De("43230").CantidadCalculada, "solo los 9 montados: ni los 2 montables ni los que van dentro de CAJA");
+            Assert.AreEqual(630, De("43230").UnidadesEnKits);
+            CollectionAssert.AreEqual(new[] { "43229" }, De("43230").KitsDesmontables);
+            Assert.AreEqual(9 + (2 * 5) + 2, De("43229").CantidadCalculada, "los suyos, los de dentro de CAJA y 151 / 70 = 2 montables con lo suelto");
+            Assert.AreEqual(7, De("43230x100").CantidadCalculada, "781 / 100");
+            Assert.AreEqual(4, De("43230+B").CantidadCalculada);
+            Assert.AreEqual("Lote", De("43230+B").Tipo);
+            Assert.AreEqual("ACeroConStock", De("43230+B").Motivo);
+            Assert.AreEqual("SkuNoReconocido", De("43230+Z").Motivo);
+            Assert.IsNull(De("43230+Z").CantidadCalculada);
+            A.CallTo(() => datos.LeerFichas(A<IReadOnlyList<string>>.That.Matches(l => l.Contains("B") && l.Contains("Z") && !l.Any(p => p.Contains("+")))))
+                .MustHaveHappenedOnceExactly();
+            A.CallTo(() => datos.LeerStocks(A<IReadOnlyList<string>>.That.Matches(l => l.Contains("CAJA") && !l.Contains("Z")), A<IReadOnlyList<string>>._))
+                .MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void LectorSql_KitsQueContienen_PorElComponente_SinFicticios_YSinBloquear()
+        {
+            string sql = LectorDatosStockAmazonSql.ConstruirSql(LectorDatosStockAmazonSql.SQL_KITS_QUE_CONTIENEN, 2);
+
+            StringAssert.Contains(sql, "k.[NúmeroAsociado] IN (@p0, @p1)");
+            StringAssert.Contains(sql, "p.Ficticio = 0");
+            Assert.AreEqual(2, sql.Split(new[] { "NOLOCK" }, StringSplitOptions.None).Length - 1);
+        }
+
+        [TestMethod]
         public async Task Servicio_SinListados_NoVaALaBaseDeDatos()
         {
             var listados = A.Fake<ILectorListadosAmazon>();

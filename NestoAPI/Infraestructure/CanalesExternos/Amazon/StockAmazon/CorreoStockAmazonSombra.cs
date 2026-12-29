@@ -102,6 +102,18 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             }
         }
 
+        /// <summary>
+        /// El motivo y, si lo calculado cuenta unidades de dentro de kits ya montados, cuántas y de qué kits (29/12/26): sin eso, un 681 con
+        /// 51 sueltas en la estantería parecería un error.
+        /// </summary>
+        public static string MotivoLegible(DiferenciaStockAmazonDTO d)
+        {
+            string motivo = MotivoLegible(d.Motivo);
+            return d.UnidadesEnKits > 0
+                ? $"{motivo} (se cuentan {d.UnidadesEnKits} unidades dentro de kits ya montados: {string.Join(", ", d.KitsDesmontables ?? new List<string>())})"
+                : motivo;
+        }
+
         internal static FilaCorreoStockAmazon Fila(DiferenciaStockAmazonDTO d) => new FilaCorreoStockAmazon
         {
             Sku = d.Sku,
@@ -110,7 +122,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             CantidadAmazon = d.CantidadAmazon,
             CantidadCalculada = d.CantidadCalculada,
             Diferencia = (d.CantidadCalculada ?? 0) - (d.CantidadAmazon ?? 0),
-            Motivo = MotivoLegible(d.Motivo)
+            Motivo = MotivoLegible(d)
         };
 
         public static CorreoStockAmazonSombra Modelo(ResultadoStockAmazonSombra r)

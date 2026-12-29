@@ -34,6 +34,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         List<FichaProductoAmazon> LeerFichas(IReadOnlyList<string> productos);
         /// <summary>Los componentes de los que sean kits.</summary>
         List<ComponenteKitAmazon> LeerComponentes(IReadOnlyList<string> productos);
+        /// <summary>Al revés: los kits (no ficticios) que contienen alguno de esos productos.</summary>
+        List<ComponenteKitAmazon> LeerKitsQueContienen(IReadOnlyList<string> componentes);
         /// <summary>Stock, pendiente de entregar y de reposición por producto y almacén, empresas 1 y 3 (el lector de #818/1555).</summary>
         List<CantidadesStockAlmacen> LeerStocks(IReadOnlyList<string> productos, IReadOnlyList<string> almacenes);
     }
@@ -55,6 +57,13 @@ WHERE p.Empresa = @empresa AND p.[Número] IN ({PRODUCTOS})";
 SELECT RTRIM(k.[Número]) AS Kit, RTRIM(k.[NúmeroAsociado]) AS Componente, CAST(k.Cantidad AS int) AS Cantidad
 FROM Kits k WITH (NOLOCK)
 WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
+
+        /// <summary>Sin filtrar el estado del kit: uno anulado con unidades montadas es justo el que se desmonta (29/12/26).</summary>
+        internal const string SQL_KITS_QUE_CONTIENEN = @"
+SELECT RTRIM(k.[Número]) AS Kit, RTRIM(k.[NúmeroAsociado]) AS Componente, CAST(k.Cantidad AS int) AS Cantidad
+FROM Kits k WITH (NOLOCK)
+INNER JOIN Productos p WITH (NOLOCK) ON p.Empresa = k.Empresa AND p.[Número] = k.[Número]
+WHERE k.Empresa = @empresa AND k.[NúmeroAsociado] IN ({PRODUCTOS}) AND p.Ficticio = 0";
 
         private readonly string cadenaConexion;
         private readonly ILectorDisponiblesProductos lectorStocks;
@@ -98,12 +107,16 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
             return fichas;
         }
 
-        public List<ComponenteKitAmazon> LeerComponentes(IReadOnlyList<string> productos)
+        public List<ComponenteKitAmazon> LeerComponentes(IReadOnlyList<string> productos) => LeerKits(SQL_KITS, productos);
+
+        public List<ComponenteKitAmazon> LeerKitsQueContienen(IReadOnlyList<string> componentes) => LeerKits(SQL_KITS_QUE_CONTIENEN, componentes);
+
+        private List<ComponenteKitAmazon> LeerKits(string sql, IReadOnlyList<string> productos)
         {
             var componentes = new List<ComponenteKitAmazon>();
             foreach (List<string> tanda in Tandas(productos))
             {
-                Leer(SQL_KITS, tanda, lector => componentes.Add(new ComponenteKitAmazon
+                Leer(sql, tanda, lector => componentes.Add(new ComponenteKitAmazon
                 {
                     Kit = lector.GetString(0),
                     Componente = lector.GetString(1),
@@ -210,7 +223,7 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
             List<SkuAmazon> skus = todos.Select(l => InterpreteSkuAmazon.Interpretar(l.Sku, l.EsFba)).ToList();
             List<string> productos = skus
                 .Where(s => s.Tipo != TipoSkuAmazon.Fba && s.Tipo != TipoSkuAmazon.NoReconocido && !string.IsNullOrEmpty(s.Producto))
-                .Select(s => s.Producto)
+                .SelectMany(s => s.Tipo == TipoSkuAmazon.Lote ? s.Piezas.Select(p => p.Producto) : new[] { s.Producto })
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
@@ -222,8 +235,14 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
                 .Where(c => c != null && !string.IsNullOrWhiteSpace(c.Kit))
                 .GroupBy(c => c.Kit.Trim(), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            // Los kits que contienen cada producto, estén o no en Amazon: de ellos solo se mira su propio stock (un nivel, sin recursión).
+            var kitsPorComponente = (existentes.Count == 0 ? new List<ComponenteKitAmazon>() : datos.LeerKitsQueContienen(existentes))
+                .Where(c => c != null && !string.IsNullOrWhiteSpace(c.Kit) && !string.IsNullOrWhiteSpace(c.Componente))
+                .GroupBy(c => c.Componente.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
             List<string> conStock = existentes
                 .Concat(componentesPorKit.Values.SelectMany(l => l).Select(c => c.Componente?.Trim()).Where(c => !string.IsNullOrEmpty(c)))
+                .Concat(kitsPorComponente.Values.SelectMany(l => l).Select(c => c.Kit.Trim()))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             IReadOnlyList<string> almacenes = ReglaDisponiblesProductos.ALMACENES;
@@ -231,8 +250,18 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
                 conStock.Count == 0 ? new List<CantidadesStockAlmacen>() : datos.LeerStocks(conStock, almacenes));
             var stockPorProducto = disponibles.ToDictionary(d => d.Producto, StringComparer.OrdinalIgnoreCase);
 
-            var resultado = new List<CantidadSkuAmazon>();
-            foreach (IGrouping<string, SkuAmazon> grupo in skus.GroupBy(s => s.Producto ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            EntradaStockAmazon EntradaDe(string producto, List<SkuAmazon> skusProducto)
+                => Entrada(producto, skusProducto, fichas, componentesPorKit, kitsPorComponente, stockPorProducto);
+
+            List<SkuAmazon> lotes = skus.Where(s => s.Tipo == TipoSkuAmazon.Lote).ToList();
+            Dictionary<string, DisponibleAmazon> disponiblePorPieza = lotes
+                .SelectMany(l => l.Piezas)
+                .Select(p => p.Producto)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(p => p, p => ReglaStockAmazon.Disponible(EntradaDe(p, new List<SkuAmazon>())), StringComparer.OrdinalIgnoreCase);
+
+            List<CantidadSkuAmazon> resultado = lotes.Select(l => ReglaStockAmazon.CalcularLote(l, disponiblePorPieza)).ToList();
+            foreach (IGrouping<string, SkuAmazon> grupo in skus.Where(s => s.Tipo != TipoSkuAmazon.Lote).GroupBy(s => s.Producto ?? string.Empty, StringComparer.OrdinalIgnoreCase))
             {
                 List<SkuAmazon> skusProducto = grupo.ToList();
                 if (string.IsNullOrEmpty(grupo.Key) || skusProducto.All(s => s.Tipo == TipoSkuAmazon.Fba || s.Tipo == TipoSkuAmazon.NoReconocido))
@@ -248,13 +277,14 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
                     }));
                     continue;
                 }
-                resultado.AddRange(regla.Calcular(Entrada(grupo.Key, skusProducto, fichas, componentesPorKit, stockPorProducto)));
+                resultado.AddRange(regla.Calcular(EntradaDe(grupo.Key, skusProducto)));
             }
             return resultado;
         }
 
         private static EntradaStockAmazon Entrada(string producto, List<SkuAmazon> skus, Dictionary<string, FichaProductoAmazon> fichas,
-            Dictionary<string, List<ComponenteKitAmazon>> componentesPorKit, Dictionary<string, DisponibleProductoDTO> stockPorProducto)
+            Dictionary<string, List<ComponenteKitAmazon>> componentesPorKit, Dictionary<string, List<ComponenteKitAmazon>> kitsPorComponente,
+            Dictionary<string, DisponibleProductoDTO> stockPorProducto)
         {
             var entrada = new EntradaStockAmazon { Producto = producto, Skus = skus };
             if (!fichas.TryGetValue(producto, out FichaProductoAmazon ficha))
@@ -275,6 +305,12 @@ WHERE k.Empresa = @empresa AND k.[Número] IN ({PRODUCTOS})";
                         .FirstOrDefault(s => string.Equals(s.Almacen, Constantes.Productos.ALMACEN_POR_DEFECTO, StringComparison.OrdinalIgnoreCase));
                     entrada.DisponibleAlgeteComponentes[componente] = alg?.CantidadDisponible ?? 0;
                 }
+            }
+            if (kitsPorComponente.TryGetValue(producto, out List<ComponenteKitAmazon> kits))
+            {
+                entrada.KitsQueLoContienen = kits
+                    .Select(k => new KitQueContieneAmazon { Kit = k.Kit.Trim(), Cantidad = k.Cantidad, Stocks = StocksDe(k.Kit.Trim(), stockPorProducto) })
+                    .ToList();
             }
             return entrada;
         }
