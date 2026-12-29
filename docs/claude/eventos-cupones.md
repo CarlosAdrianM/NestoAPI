@@ -303,3 +303,26 @@ Al inscribir en un evento de pago (`Inscribir`), una Platino con beneficios entr
 señal, sin enlace, sin factura y sin cupón) y se apunta el beneficio `ReservaCursos`; a la tercera falta («No asistió» de la lista de
 asistencia) pierde el derecho y paga como las demás. `InscripcionEventoDTO.ReservaClubPlatino` y el aviso en `Avisos` (aditivos).
 Interruptor `Club.ReservaCursos`. Detalle, dudas y la prioridad en eventos con aforo (sin construir) en docs/claude/club-oro-platino.md.
+
+## Pedido de cursos cobrado con prepagos a mano: sus inscripciones quedan pagadas solas (incidencia 1796, 29/12/26)
+
+**Caso:** inscripción 62 (evento 7, cliente 33751), pedido de cursos de la plantilla 934014 (#691). Administración apuntó el cobro como DOS
+prepagos en el pedido (120 € y 5 €, transferencia) y la inscripción siguió «Reservada» con la casilla «Pagado» vacía: un prepago puesto a mano
+no era ninguno de los caminos que marcan la inscripción (enlace del pedido, señal por transferencia, Cajas, «Marcar pagada»). Carlos: «hay que
+cerrar el hueco de fondo; si es automático, mucho mejor, porque está claro que a Administración se le había pasado».
+
+- **Job `eventos-prepagos-pedido-cursos`** (`PrepagosPedidoCursosJobs`, cada 15 minutos de 7:05 a 21:50, Madrid). Una consulta corta de solo
+  lectura (`SQL_RESERVAS_CON_PREPAGO`, NOLOCK): filas de `dbo.EventosInscripcionesCurso` con `LineaPedido` (pedido de la plantilla), sin factura,
+  cuya inscripción está `Reservada` o `Caducada` y cuyo pedido tiene algún prepago sin facturar. Es un repaso y no un enganche en el guardado para
+  que valga venga de donde venga el prepago (Nesto, Nesto viejo, la app).
+- **`ServicioInscripcionesEventos.RegistrarPrepagosPedidoCursos(empresa, pedido, inscripciones)`**: si los prepagos SIN FACTURAR del pedido
+  cubren TODO lo que deben sus reservas (`ReglaPrepagoPedidoCursos.CubreLoPendiente`, entero o nada: con 120 € de 125 € espera al segundo cobro),
+  las apunta como pagadas (importe de su modalidad, usuario «NestoAPI») y sigue por `TrasPagar`, el camino de siempre: factura de la línea,
+  cupón, avisos, y el de pago fuera de plazo si estaba caducada. Idempotente. Anuladas y gratuitas no se tocan.
+- **Forma de pago** (`ReglaPrepagoPedidoCursos.Forma`): caja (570) = Efectivo; lo demás, Transferencia. Nunca Tarjeta, porque el liquidador
+  buscaría el cobro de un enlace y avisaría en falso; así la liquidación queda `SIN_COBRO` sin aviso (el prepago liquida la factura al crearla).
+- **Lo que no hace:** no anula un enlace de pago pendiente de esa inscripción (queda vivo, como con «Marcar pagada»); no reparte prepagos que no
+  llegan; no mira pedidos con el curso ya facturado.
+- **Sin probar** contra la BD real ni Hangfire; la consulta, lanzada a mano el 29/12/26, devuelve solo el 934014 / inscripción 62: la primera
+  pasada tras publicar la dejará pagada.
+- Tests: `FacturacionCursosEventosTests` (`Regresion1796_…`, `ReglaPrepagoPedidoCursos_…`, `PrepagosPedidoCursosJobs_…`).

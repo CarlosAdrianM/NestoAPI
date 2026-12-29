@@ -843,6 +843,91 @@ namespace NestoAPI.Tests.Infrastructure.Eventos
             StringAssert.Contains(ex.Message, InterruptoresEventos.CLAVE_FACTURAR_CURSOS_PLANTILLA);
         }
 
+        // ---------------- Incidencia 1796 (pedido 934014, inscripción 62): prepagos puestos a mano en el pedido de cursos ----------------
+
+        private void PrepagosDelPedido(params Prepago[] prepagos) => A.CallTo(() => db.Prepagos).Returns(Crear(prepagos.ToList()));
+
+        private static Prepago Transferencia(decimal importe, string factura = null, string empresa = "1  ", int pedido = PEDIDO_PLANTILLA)
+            => new Prepago { Empresa = empresa, Pedido = pedido, Importe = importe, Factura = factura, CuentaContable = "57200013" };
+
+        [TestMethod]
+        public async Task Regresion1796_PedidoDeCursosCobradoConPrepagos_SusInscripcionesQuedanPagadasSolas()
+        {
+            SegundoEvento();
+            EventoInscripcion cejas = CursoDePlantilla(linea: 1, pagoTpv: null);
+            EventoInscripcion otro = CursoDePlantilla(linea: 2, evento: EVENTO_2, pagoTpv: null);
+            _ = PedidoDeCursosEnMemoria(out IServicioFacturas facturas);
+            PrepagosDelPedido(Transferencia(120), Transferencia(40)); // dos transferencias, como en el 934014
+
+            int pagadas = await Servicio().RegistrarPrepagosPedidoCursos("1", PEDIDO_PLANTILLA, new[] { cejas.Id, otro.Id });
+
+            Assert.AreEqual(2, pagadas);
+            Assert.AreEqual("Facturada", cejas.Estado);
+            Assert.AreEqual("Facturada", otro.Estado);
+            Assert.AreEqual("Transferencia", cejas.FormaPago);
+            Assert.AreEqual(50M, cejas.ImportePagado, "cada una, el importe de su modalidad");
+            Assert.AreEqual(110M, otro.ImportePagado);
+            A.CallTo(() => facturas.CrearFactura(A<string>._, PEDIDO_PLANTILLA, A<string>._, A<string>._)).MustHaveHappenedOnceExactly();
+
+            Assert.AreEqual(0, await Servicio().RegistrarPrepagosPedidoCursos("1", PEDIDO_PLANTILLA, new[] { cejas.Id, otro.Id }), "la siguiente pasada no repite nada");
+            A.CallTo(() => facturas.CrearFactura(A<string>._, PEDIDO_PLANTILLA, A<string>._, A<string>._)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Regresion1796_PrepagosQueNoLlegan_NoTocanNada()
+        {
+            SegundoEvento();
+            EventoInscripcion cejas = CursoDePlantilla(linea: 1, pagoTpv: null);
+            EventoInscripcion otro = CursoDePlantilla(linea: 2, evento: EVENTO_2, pagoTpv: null);
+            // Solo el primero de los dos cobros; lo ya facturado y lo de otro pedido u otra empresa no cuentan
+            PrepagosDelPedido(Transferencia(120), Transferencia(40, factura: "NV2600001"), Transferencia(40, pedido: PEDIDO_PLANTILLA + 1),
+                Transferencia(40, empresa: "3  "));
+
+            Assert.AreEqual(0, await Servicio().RegistrarPrepagosPedidoCursos("1", PEDIDO_PLANTILLA, new[] { cejas.Id, otro.Id }));
+
+            Assert.AreEqual("Reservada", cejas.Estado);
+            Assert.AreEqual("Reservada", otro.Estado);
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Regresion1796_UnaYaPagada_SoloSeMiraLoQueDebeLaOtra()
+        {
+            SegundoEvento();
+            EventoInscripcion cejas = CursoDePlantilla(linea: 1, pagoTpv: null);
+            cejas.Estado = "Anulada";
+            EventoInscripcion otro = CursoDePlantilla(linea: 2, evento: EVENTO_2, pagoTpv: null);
+            _ = PedidoDeCursosEnMemoria(out IServicioFacturas _);
+            PrepagosDelPedido(Transferencia(110));
+
+            Assert.AreEqual(1, await Servicio().RegistrarPrepagosPedidoCursos("1", PEDIDO_PLANTILLA, new[] { cejas.Id, otro.Id }));
+
+            Assert.AreEqual("Anulada", cejas.Estado, "una anulada no se reactiva sola");
+            Assert.AreNotEqual("Reservada", otro.Estado);
+        }
+
+        [TestMethod]
+        public void ReglaPrepagoPedidoCursos_EnteroONada_YLaFormaPorLaCuenta()
+        {
+            Assert.IsTrue(ReglaPrepagoPedidoCursos.CubreLoPendiente(125, 125));
+            Assert.IsTrue(ReglaPrepagoPedidoCursos.CubreLoPendiente(130, 125));
+            Assert.IsFalse(ReglaPrepagoPedidoCursos.CubreLoPendiente(120, 125), "el primer cobro solo: se espera al segundo");
+            Assert.IsFalse(ReglaPrepagoPedidoCursos.CubreLoPendiente(0, 0), "nada que pagar");
+            Assert.AreEqual(FormaPagoInscripcionEvento.Transferencia, ReglaPrepagoPedidoCursos.Forma(new[] { "57200013", "57200013" }));
+            Assert.AreEqual(FormaPagoInscripcionEvento.Efectivo, ReglaPrepagoPedidoCursos.Forma(new[] { "57000000 " }));
+            Assert.AreEqual(FormaPagoInscripcionEvento.Transferencia, ReglaPrepagoPedidoCursos.Forma(new[] { "43000000" }), "nunca tarjeta: buscaría un enlace");
+            Assert.AreEqual(FormaPagoInscripcionEvento.Transferencia, ReglaPrepagoPedidoCursos.Forma(null));
+        }
+
+        [TestMethod]
+        public void PrepagosPedidoCursosJobs_ConsultaDeSoloLectura()
+        {
+            string sql = PrepagosPedidoCursosJobs.SQL_RESERVAS_CON_PREPAGO.ToUpperInvariant();
+            Assert.IsFalse(sql.Contains("UPDATE ") || sql.Contains("INSERT ") || sql.Contains("DELETE "));
+            StringAssert.Contains(sql, "P.FACTURA IS NULL");
+            StringAssert.Contains(sql, "C.FACTURA IS NULL");
+        }
+
         [TestMethod]
         public async Task Plantilla_EnlaceUnicoDelPedido_PagaLasDos_UnaFacturaYUnaLiquidacion()
         {

@@ -1691,6 +1691,19 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'eventos-dosier' configurado (cada 15 minutos de 7:00 a 21:45, hora de Madrid)");
 
+            // Incidencia 1796 (Carlos 29/12/26): un pedido de cursos de la plantilla cobrado con prepagos puestos a mano (pedido 934014) deja
+            // sus inscripciones pagadas solo, sin que nadie tenga que acordarse de «Marcar pagada».
+            RecurringJob.AddOrUpdate(
+                "eventos-prepagos-pedido-cursos",
+                () => Infraestructure.Eventos.PrepagosPedidoCursosJobs.Procesar(),
+                Infraestructure.Eventos.PrepagosPedidoCursosJobs.CRON,
+                new RecurringJobOptions
+                {
+                    TimeZone = ZonaHorariaPeninsular()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'eventos-prepagos-pedido-cursos' configurado (cada 15 minutos de 7:05 a 21:50, hora de Madrid)");
+
             // NestoAPI#746: reservas sin pagar con el evento lleno. La pasada de cada evento se encola al llenarse y se programa
             // al vencer cada plazo; esta diaria (10:05) solo recoge lo que se haya escapado. Sin el script de las columnas, o
             // con EventosPlazasLlenasActivo = 0 en «(defecto)», no hace nada.

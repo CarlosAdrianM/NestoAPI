@@ -1223,4 +1223,97 @@ VALUES (@p0, @p1, @p2, @p3, 'EnCurso', 0, @p4, GETDATE(), GETDATE())";
             return mail;
         }
     }
+    /// <summary>
+    /// Incidencia 1796 (Carlos 29/12/26): cuándo los prepagos puestos a mano en un pedido de cursos de la plantilla pagan sus inscripciones. Pura.
+    /// </summary>
+    public static class ReglaPrepagoPedidoCursos
+    {
+        /// <summary>Solo si hay algo que pagar y los prepagos sin facturar llegan a TODO lo que deben las reservas del pedido (entero o nada).</summary>
+        public static bool CubreLoPendiente(decimal prepagosSinFacturar, decimal pendienteReservas)
+            => pendienteReservas > 0 && Math.Round(prepagosSinFacturar, 2, MidpointRounding.AwayFromZero) >= Math.Round(pendienteReservas, 2, MidpointRounding.AwayFromZero);
+
+        /// <summary>
+        /// Cómo se pagó, por la cuenta de los prepagos: caja (570) = efectivo; bancos (572) y lo demás, transferencia. Nunca «Tarjeta»: con esa
+        /// forma el liquidador busca el cobro de un enlace en el extracto y, al no haberlo (el dinero es el prepago, que liquida la factura
+        /// al crearla), avisaría a Administración de algo que no pasa.
+        /// </summary>
+        public static FormaPagoInscripcionEvento Forma(IEnumerable<string> cuentas)
+        {
+            List<string> lista = (cuentas ?? Enumerable.Empty<string>()).Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).ToList();
+            return lista.Any() && lista.All(c => c.StartsWith("570", StringComparison.Ordinal))
+                ? FormaPagoInscripcionEvento.Efectivo
+                : FormaPagoInscripcionEvento.Transferencia;
+        }
+    }
+
+    /// <summary>Una reserva de un pedido de cursos que tiene prepagos sin facturar.</summary>
+    public class ReservaConPrepagoPedidoCursos
+    {
+        public string Empresa { get; set; }
+        public int Pedido { get; set; }
+        public int InscripcionId { get; set; }
+    }
+
+    /// <summary>
+    /// Incidencia 1796 (Carlos 29/12/26: «si es automático, mucho mejor»): job recurrente «eventos-prepagos-pedido-cursos». Un repaso corto y de
+    /// solo lectura busca las reservas (Reservada o Caducada) de pedidos de cursos de la plantilla, sin facturar, cuyo pedido tiene algún prepago
+    /// sin facturar; cada pedido se pasa por <see cref="ServicioInscripcionesEventos.RegistrarPrepagosPedidoCursos"/>. Es un repaso y no un
+    /// enganche en el guardado para que valga venga de donde venga el prepago (Nesto, Nesto viejo, la app). Un pedido que falla no para a los demás.
+    /// </summary>
+    public static class PrepagosPedidoCursosJobs
+    {
+        /// <summary>Cada 15 minutos de 7:00 a 21:45, hora de Madrid.</summary>
+        public const string CRON = "5-59/15 7-21 * * *";
+
+        internal const string SQL_RESERVAS_CON_PREPAGO = @"
+IF OBJECT_ID('dbo.EventosInscripcionesCurso') IS NOT NULL AND COL_LENGTH('dbo.EventosInscripcionesCurso', 'LineaPedido') IS NOT NULL
+    EXEC sp_executesql N'SELECT RTRIM(c.EmpresaPedido) AS Empresa, c.Pedido, c.InscripcionId
+FROM dbo.EventosInscripcionesCurso c WITH (NOLOCK)
+JOIN dbo.EventosInscripciones i WITH (NOLOCK) ON i.Id = c.InscripcionId
+WHERE c.LineaPedido IS NOT NULL AND c.Pedido IS NOT NULL AND c.Factura IS NULL AND i.Estado IN (''Reservada'', ''Caducada'')
+  AND EXISTS (SELECT 1 FROM Prepagos p WITH (NOLOCK) WHERE p.Empresa = c.EmpresaPedido AND p.Pedido = c.Pedido AND p.Factura IS NULL)';
+ELSE
+    SELECT CAST(NULL AS varchar(3)) AS Empresa, 0 AS Pedido, 0 AS InscripcionId WHERE 1 = 0;";
+
+        [Hangfire.AutomaticRetry(Attempts = 0)]
+        [Hangfire.DisableConcurrentExecution(timeoutInSeconds: 600)]
+        public static async Task Procesar()
+        {
+            List<ReservaConPrepagoPedidoCursos> reservas;
+            try
+            {
+                using (NVEntities db = new NVEntities())
+                {
+                    reservas = await db.Database.SqlQuery<ReservaConPrepagoPedidoCursos>(SQL_RESERVAS_CON_PREPAGO).ToListAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Prepagos de pedidos de cursos] No se han podido leer las reservas con prepago: {ex.Message}", ex));
+                return;
+            }
+            foreach (IGrouping<string, ReservaConPrepagoPedidoCursos> grupo in reservas.GroupBy(r => (r.Empresa ?? string.Empty).Trim() + "|" + r.Pedido))
+            {
+                ReservaConPrepagoPedidoCursos primera = grupo.First();
+                try
+                {
+                    using (NVEntities db = new NVEntities())
+                    {
+                        int pagadas = await new ServicioInscripcionesEventos(db)
+                            .RegistrarPrepagosPedidoCursos(primera.Empresa, primera.Pedido, grupo.Select(r => r.InscripcionId)).ConfigureAwait(false);
+                        if (pagadas > 0)
+                        {
+                            ElmahHelper.Log(new Exception($"[Prepagos de pedidos de cursos] El pedido {primera.Pedido} está cobrado con prepagos: " +
+                                $"{pagadas} inscripción(es) han quedado pagadas ({string.Join(", ", grupo.Select(r => r.InscripcionId))})."));
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ElmahHelper.Log(new Exception($"[Prepagos de pedidos de cursos] Pedido {primera.Pedido}: no se han podido marcar sus inscripciones " +
+                        $"como pagadas: {ex.Message}", ex));
+                }
+            }
+        }
+    }
 }

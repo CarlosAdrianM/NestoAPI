@@ -1784,6 +1784,60 @@ GROUP BY RTRIM(c.[Nº Cliente])";
         }
 
         /// <summary>
+        /// Incidencia 1796 (Carlos 29/12/26, pedido 934014, inscripción 62): el pedido de cursos de la plantilla cobrado con PREPAGOS puestos a
+        /// mano en el pedido (dos transferencias) no marcaba la inscripción, que seguía «Reservada» con el dinero ya dentro. Si los prepagos sin
+        /// facturar del pedido cubren lo que deben sus inscripciones sin pagar, quedan Pagadas todas, por el mismo camino que el enlace del
+        /// pedido (<see cref="RegistrarCobroEnlaceDelPedido"/>): se apuntan, se guardan y después se procesa cada una (factura, cupón, avisos).
+        /// Si no llegan (un prepago de 120 € para un curso de 125 €), no hace nada: la siguiente pasada lo vuelve a mirar. Idempotente.
+        /// Devuelve cuántas ha dejado pagadas. Lo llama <see cref="PrepagosPedidoCursosJobs"/>.
+        /// </summary>
+        public async Task<int> RegistrarPrepagosPedidoCursos(string empresa, int pedido, IEnumerable<int> inscripcionIds)
+        {
+            List<int> ids = (inscripcionIds ?? Enumerable.Empty<int>()).Distinct().ToList();
+            if (!ids.Any())
+            {
+                return 0;
+            }
+            List<EventoInscripcion> lista = (await db.EventosInscripciones.Where(i => ids.Contains(i.Id)).ToListAsync().ConfigureAwait(false))
+                .OrderBy(i => i.Id).ToList();
+            var sinPagar = new List<KeyValuePair<EventoInscripcion, Evento>>();
+            foreach (EventoInscripcion inscripcion in lista)
+            {
+                EstadoInscripcionEvento estado = EstadoDe(inscripcion);
+                if (estado != EstadoInscripcionEvento.Reservada && estado != EstadoInscripcionEvento.Caducada)
+                {
+                    continue; // pagada, facturada, anulada o gratuita: no es una reserva que espere el dinero
+                }
+                sinPagar.Add(new KeyValuePair<EventoInscripcion, Evento>(inscripcion, await LeerEvento(inscripcion.EventoId).ConfigureAwait(false)));
+            }
+            if (!sinPagar.Any())
+            {
+                return 0;
+            }
+            string empresaLimpia = Limpiar(empresa);
+            List<Prepago> prepagos = (await db.Prepagos.Where(p => p.Pedido == pedido && p.Factura == null).ToListAsync().ConfigureAwait(false))
+                .Where(p => Limpiar(p.Empresa) == empresaLimpia).ToList();
+            decimal pendiente = sinPagar.Sum(p => ReglasModalidadEvento.ImporteDe(p.Key, p.Value));
+            if (!ReglaPrepagoPedidoCursos.CubreLoPendiente(prepagos.Sum(p => p.Importe), pendiente))
+            {
+                return 0;
+            }
+            FormaPagoInscripcionEvento forma = ReglaPrepagoPedidoCursos.Forma(prepagos.Select(p => p.CuentaContable));
+            DateTime ahora = reloj();
+            var estadosAntes = sinPagar.ToDictionary(p => p.Key.Id, p => EstadoDe(p.Key));
+            foreach (KeyValuePair<EventoInscripcion, Evento> par in sinPagar)
+            {
+                AnotarPago(par.Key, forma, ReglasModalidadEvento.ImporteDe(par.Key, par.Value), ahora, USUARIO_AUTOMATICO, null);
+            }
+            await db.SaveChangesAsync().ConfigureAwait(false);
+            foreach (KeyValuePair<EventoInscripcion, Evento> par in sinPagar)
+            {
+                await TrasPagar(par.Key, par.Value, estadosAntes[par.Key.Id]).ConfigureAwait(false);
+            }
+            return sinPagar.Count;
+        }
+
+        /// <summary>
         /// NestoAPI#691: el enlace de pago único del pedido de cursos de la plantilla, por el total de sus inscripciones (cada una,
         /// el importe de su modalidad). Es un enlace de pago como el de una inscripción (PagosTPV.Documento «INS{id}» de la primera,
         /// para que el cobro no se proponga como señal y se liquide contra la factura) y, como lleva el pedido en el concepto, es
