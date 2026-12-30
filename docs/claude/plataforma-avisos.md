@@ -463,3 +463,16 @@ dice en ELMAH: «[Hangfire dentro de una transacción] Clase.Metodo se ha encola
 lista de sitios por revisar (para la sombra de la adjudicación da igual: es informativa).
 
 Tests: `FiltroEncolarFueraDeTransaccionTests`.
+
+## Globos de Nesto que apuntan a la campana (Carlos 30/12/26)
+
+Hay compañeras que no abren nunca la campana. Nesto les saca un globo apuntando a ella; **en la API no se ha añadido nada**, solo el script
+del parámetro. El detalle, en el CLAUDE.md de Nesto («Globos que apuntan a la campana»).
+
+- **Avisos sin leer de esta semana** (creados en los últimos 7 días): se cuentan en Nesto con `GET api/Notificaciones/Buzon?soloNoLeidas=true`,
+  que la campana ya leía al arrancar. Con `GET …/Buzon/NoLeidas` no basta: es un número a secas, con las antiguas.
+- **Dudas técnicas del asesor**: con `GET api/Buscador/Asesor/Dudas/SoyFormadora` (`Pendientes`), que Nesto ya pedía al enseñar la pantalla de
+  la barra. Solo se pide a quien puede usar el asesor: una formadora que no esté en `Buscador.Asesor.Usuarios` no ve el globo.
+- **Parámetro de usuario** `GloboAvisosSinLeerVisto` («2026-12-30|1234|1»: día, última notificación, veces ese día), para no repetirlo al
+  reabrir Nesto. Fila «(defecto)» vacía: `Scripts/GloboAvisosSinLeer_Parametro.sql`, **sin lanzar**. Sin ella el globo sale igual, pero otra vez
+  en cada arranque, y el PUT da 404.
