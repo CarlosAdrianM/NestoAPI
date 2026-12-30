@@ -11,6 +11,19 @@ using NestoAPI.Models.CanalesExternos;
 
 namespace NestoAPI.Infraestructure.CanalesExternos.Amazon
 {
+    /// <summary>Amazon ha contestado con un error: el código HTTP y su cuerpo, para que quien llama distinga un 403 de un fallo pasajero.</summary>
+    public class AmazonSpApiException : HttpRequestException
+    {
+        public AmazonSpApiException(int codigo, string cuerpo, string mensaje) : base(mensaje)
+        {
+            Codigo = codigo;
+            Cuerpo = cuerpo;
+        }
+
+        public int Codigo { get; }
+        public string Cuerpo { get; }
+    }
+
     /// <summary>
     /// El NÚCLEO HTTP de las llamadas de negocio a la SP-API con el token del vendedor (grant refresh_token de la credencial
     /// centralizada de #225, cacheado 55 minutos; sin firma AWS). Sale de AmazonFeedsGateway (#366) para que lo usen también los
@@ -18,20 +31,27 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon
     /// </summary>
     public class ClienteSpApiVendedor
     {
+        /// <summary>Un 429 (demasiadas peticiones) no ha hecho nada en Amazon: se repite hasta este número de intentos en total.</summary>
+        public const int INTENTOS_429 = 4;
+        internal static readonly TimeSpan ESPERA_MAXIMA_429 = TimeSpan.FromSeconds(30);
+
         private static readonly HttpClient ClienteCompartido = new HttpClient();
 
         private readonly AmazonSpApiOpciones _opciones;
         private readonly IAmazonCredencialStore _credenciales;
         private readonly object _cerrojoToken = new object();
+        private readonly Func<TimeSpan, Task> _esperar;
 
         private string _tokenCacheado;
         private DateTime _tokenCaducidad = DateTime.MinValue;
 
-        public ClienteSpApiVendedor(IAmazonCredencialStore credenciales, AmazonSpApiOpciones opciones = null, HttpClient http = null)
+        public ClienteSpApiVendedor(IAmazonCredencialStore credenciales, AmazonSpApiOpciones opciones = null, HttpClient http = null,
+            Func<TimeSpan, Task> esperar = null)
         {
             _credenciales = credenciales ?? throw new ArgumentNullException(nameof(credenciales));
             _opciones = opciones ?? AmazonSpApiOpciones.DesdeConfiguracion();
             Http = http ?? ClienteCompartido;
+            _esperar = esperar ?? Task.Delay;
         }
 
         /// <summary>El HttpClient (compartido salvo en las pruebas), para las URL presignadas que no llevan token.</summary>
@@ -40,23 +60,39 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon
         public async Task<JObject> LlamarAsync(HttpMethod metodo, string ruta, JObject cuerpo = null)
         {
             string token = await ObtenerTokenVendedorAsync().ConfigureAwait(false);
-            using (var peticion = new HttpRequestMessage(metodo, _opciones.EuEndpoint + ruta))
+            for (int intento = 1; ; intento++)
             {
-                peticion.Headers.Add("x-amz-access-token", token);
-                if (cuerpo != null)
+                TimeSpan espera;
+                using (var peticion = new HttpRequestMessage(metodo, _opciones.EuEndpoint + ruta))
                 {
-                    peticion.Content = new StringContent(cuerpo.ToString(Formatting.None), Encoding.UTF8, "application/json");
-                }
-                using (HttpResponseMessage resp = await Http.SendAsync(peticion).ConfigureAwait(false))
-                {
-                    string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    if (!resp.IsSuccessStatusCode)
+                    peticion.Headers.Add("x-amz-access-token", token);
+                    if (cuerpo != null)
                     {
-                        throw new HttpRequestException($"Error SP-API {metodo} {ruta} ({(int)resp.StatusCode}): {json}");
+                        peticion.Content = new StringContent(cuerpo.ToString(Formatting.None), Encoding.UTF8, "application/json");
                     }
-                    return string.IsNullOrWhiteSpace(json) ? new JObject() : JObject.Parse(json);
+                    using (HttpResponseMessage resp = await Http.SendAsync(peticion).ConfigureAwait(false))
+                    {
+                        string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if (resp.IsSuccessStatusCode)
+                        {
+                            return string.IsNullOrWhiteSpace(json) ? new JObject() : JObject.Parse(json);
+                        }
+                        if ((int)resp.StatusCode != 429 || intento >= INTENTOS_429)
+                        {
+                            throw new AmazonSpApiException((int)resp.StatusCode, json, $"Error SP-API {metodo} {ruta} ({(int)resp.StatusCode}): {json}");
+                        }
+                        espera = EsperaTras429(resp.Headers.RetryAfter?.Delta, intento);
+                    }
                 }
+                await _esperar(espera).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>Lo que diga Retry-After o, si no dice nada, 1, 2 y 4 segundos; nunca más de <see cref="ESPERA_MAXIMA_429"/>.</summary>
+        internal static TimeSpan EsperaTras429(TimeSpan? retryAfter, int intento)
+        {
+            TimeSpan espera = retryAfter.HasValue && retryAfter.Value > TimeSpan.Zero ? retryAfter.Value : TimeSpan.FromSeconds(Math.Pow(2, intento - 1));
+            return espera > ESPERA_MAXIMA_429 ? ESPERA_MAXIMA_429 : espera;
         }
 
         /// <summary>

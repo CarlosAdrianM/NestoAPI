@@ -2249,9 +2249,11 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'club-avisos' configurado (laborables a las 9:10; solo con Club.Activo = 1)");
 
-            // NestoAPI#917 (stock de Amazon al momento, corte 2): EN SOMBRA Y DE SOLO LECTURA. Todos los días a las 6:40 de Madrid pide el
+            // NestoAPI#917 (stock de Amazon al momento, corte 2): EN SOMBRA. Todos los días a las 6:40 de Madrid pide el
             // informe de listados de Amazon, calcula la cantidad que mandaría a cada SKU de envío propio y deja el resumen de diferencias
-            // en ELMAH («[Stock Amazon en sombra]»); la lista entera, en GET api/CanalesExternos/Amazon/Stock/Sombra. No escribe nada.
+            // en ELMAH («[Stock Amazon en sombra]»); la lista entera, en GET api/CanalesExternos/Amazon/Stock/Sombra.
+            // Corte 3: tras calcular, sube la cantidad de los SKU de CanalesExternos.Amazon.StockSubida.Skus solo si CanalesExternos.Amazon.StockSubida
+            // = «Encendido» (sin fila, apagado): SubidaStockAmazonJobsService, «[Subida de stock a Amazon]».
             // Interruptor ParametrosUsuario «(defecto)» CanalesExternos.Amazon.StockSombra («0» = apagado; sin fila, encendido).
             RecurringJob.AddOrUpdate(
                 Infraestructure.CanalesExternos.Amazon.StockAmazon.StockAmazonSombraJobsService.JOB_ID,
@@ -2262,7 +2264,7 @@ namespace NestoAPI
                     TimeZone = ZonaHorariaPeninsular()
                 }
             );
-            Console.WriteLine("✅ Job recurrente 'amazon-stock-sombra' configurado (diario a las 6:40 de Madrid; solo lectura)");
+            Console.WriteLine("✅ Job recurrente 'amazon-stock-sombra' configurado (diario a las 6:40 de Madrid; sube a Amazon solo con CanalesExternos.Amazon.StockSubida)");
 
             // Incidencia 1629, capa 3 (Carlos 10/12/26): vigilante nocturno de invariantes (datos a medias), de SOLO LECTURA, a las 0:50 de
             // Madrid (ningún otro job nocturno a esa hora). Interruptor ParametrosUsuario «(defecto)» Diagnostico.Invariantes: Apagado /

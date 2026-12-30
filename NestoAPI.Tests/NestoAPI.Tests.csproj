@@ -1231,6 +1231,7 @@
     <Compile Include="Controllers\DisponiblesProductosControllerTests.cs" />
     <Compile Include="Infrastructure\Stocks\ReglaStockDeCaminoTests.cs" />
     <Compile Include="Controllers\StockAmazonSombraControllerTests.cs" />
+    <Compile Include="Controllers\StockAmazonSubidaControllerTests.cs" />
     <Compile Include="Controllers\FichaProductoControllerTests.cs" />
     <Compile Include="Controllers\ComprasPlazosProveedoresOrientativasControllerTests.cs" />
     <Compile Include="Infrastructure\PedidosCompra\CorreosSeguimientoEntregaEstimadaTests.cs" />
@@ -1402,6 +1403,9 @@
     <Compile Include="Infrastructure\CanalesExternos\Amazon\ReglaStockAmazonTests.cs" />
     <Compile Include="Infrastructure\CanalesExternos\Amazon\CorreoStockAmazonSombraTests.cs" />
     <Compile Include="Infrastructure\CanalesExternos\Amazon\StockAmazonSombraTests.cs" />
+    <Compile Include="Infrastructure\CanalesExternos\Amazon\AmazonListadosGatewayTests.cs" />
+    <Compile Include="Infrastructure\CanalesExternos\Amazon\SubidaStockAmazonTests.cs" />
+    <Compile Include="Infrastructure\CanalesExternos\Amazon\SubidaStockAmazonLocalDbTests.cs" />
     <Compile Include="Infrastructure\Pagos\FormatoCorreoReclamacionTests.cs" />
     <Compile Include="Infrastructure\Pagos\RedsysServiceTests.cs" />
     <Compile Include="Infrastructure\Pagos\MetodosPagoRedsysTests.cs" />

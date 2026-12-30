@@ -101,14 +101,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public static (ResumenStockAmazonDTO Resumen, List<DiferenciaStockAmazonDTO> Diferencias) Comparar(
             IEnumerable<ListadoAmazon> listados, IEnumerable<CantidadSkuAmazon> calculadas)
         {
-            var porSku = new Dictionary<string, CantidadSkuAmazon>(StringComparer.OrdinalIgnoreCase);
-            foreach (CantidadSkuAmazon c in calculadas ?? Enumerable.Empty<CantidadSkuAmazon>())
-            {
-                if (c?.Sku != null && !porSku.ContainsKey(c.Sku))
-                {
-                    porSku[c.Sku] = c;
-                }
-            }
+            Dictionary<string, CantidadSkuAmazon> porSku = PorSku(calculadas);
             var resumen = new ResumenStockAmazonDTO();
             var diferencias = new List<DiferenciaStockAmazonDTO>();
             foreach (ListadoAmazon listado in listados ?? Enumerable.Empty<ListadoAmazon>())
@@ -138,23 +131,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 resumen.Diferencias++;
                 string clave = motivo.Value.ToString();
                 resumen.PorMotivo[clave] = (resumen.PorMotivo.TryGetValue(clave, out int n) ? n : 0) + 1;
-                diferencias.Add(new DiferenciaStockAmazonDTO
-                {
-                    Sku = listado.Sku,
-                    Producto = calculada?.Producto,
-                    Asin = listado.Asin,
-                    Nombre = listado.Nombre,
-                    EstadoListado = listado.Estado,
-                    Tipo = (calculada?.Tipo ?? TipoSkuAmazon.NoReconocido).ToString(),
-                    UnidadesPorPack = calculada?.UnidadesPorPack ?? 1,
-                    CantidadAmazon = listado.Cantidad,
-                    CantidadCalculada = calculada?.Cantidad,
-                    DiasTramitacion = calculada?.DiasTramitacion ?? ReglaStockAmazon.DIAS_TRAMITACION_ALGETE,
-                    Origen = calculada?.Origen.ToString(),
-                    Motivo = clave,
-                    UnidadesEnKits = calculada?.UnidadesEnKits ?? 0,
-                    KitsDesmontables = calculada?.KitsDesmontables ?? new List<string>()
-                });
+                diferencias.Add(Fila(listado, calculada, clave));
             }
             List<DiferenciaStockAmazonDTO> conSufijo = ConSufijo(listados, calculadas);
             resumen.ConSufijo = conSufijo.Count;
@@ -173,14 +150,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         /// </summary>
         public static List<DiferenciaStockAmazonDTO> ConSufijo(IEnumerable<ListadoAmazon> listados, IEnumerable<CantidadSkuAmazon> calculadas)
         {
-            var porSku = new Dictionary<string, CantidadSkuAmazon>(StringComparer.OrdinalIgnoreCase);
-            foreach (CantidadSkuAmazon c in calculadas ?? Enumerable.Empty<CantidadSkuAmazon>())
-            {
-                if (c?.Sku != null && !porSku.ContainsKey(c.Sku))
-                {
-                    porSku[c.Sku] = c;
-                }
-            }
+            Dictionary<string, CantidadSkuAmazon> porSku = PorSku(calculadas);
             var resultado = new List<DiferenciaStockAmazonDTO>();
             foreach (ListadoAmazon listado in listados ?? Enumerable.Empty<ListadoAmazon>())
             {
@@ -190,25 +160,61 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 {
                     continue;
                 }
-                resultado.Add(new DiferenciaStockAmazonDTO
-                {
-                    Sku = listado.Sku,
-                    Producto = calculada.Producto,
-                    Asin = listado.Asin,
-                    Nombre = listado.Nombre,
-                    EstadoListado = listado.Estado,
-                    Tipo = calculada.Tipo.ToString(),
-                    UnidadesPorPack = calculada.UnidadesPorPack,
-                    CantidadAmazon = listado.Cantidad,
-                    CantidadCalculada = calculada.Cantidad,
-                    DiasTramitacion = calculada.DiasTramitacion,
-                    Origen = calculada.Origen.ToString(),
-                    Motivo = Motivo(listado, calculada)?.ToString(),
-                    UnidadesEnKits = calculada.UnidadesEnKits,
-                    KitsDesmontables = calculada.KitsDesmontables
-                });
+                resultado.Add(Fila(listado, calculada, Motivo(listado, calculada)?.ToString()));
             }
             return resultado.OrderBy(d => d.Sku, StringComparer.OrdinalIgnoreCase).ToList();
         }
+
+        /// <summary>
+        /// TODOS los listados del informe con lo que se ha calculado para cada uno, cuadren o no y también los de FBA (<c>Tipo</c> «Fba», cantidad
+        /// null): de aquí sale la subida del corte 3, que tiene que poder decir por qué NO sube cada SKU.
+        /// </summary>
+        public static List<DiferenciaStockAmazonDTO> Todos(IEnumerable<ListadoAmazon> listados, IEnumerable<CantidadSkuAmazon> calculadas)
+        {
+            Dictionary<string, CantidadSkuAmazon> porSku = PorSku(calculadas);
+            return (listados ?? Enumerable.Empty<ListadoAmazon>()).Where(l => l != null).Select(listado =>
+            {
+                porSku.TryGetValue(listado.Sku ?? string.Empty, out CantidadSkuAmazon calculada);
+                bool fba = listado.EsFba || calculada?.Tipo == TipoSkuAmazon.Fba;
+                DiferenciaStockAmazonDTO fila = Fila(listado, calculada, fba ? null : Motivo(listado, calculada)?.ToString());
+                if (fba)
+                {
+                    fila.Tipo = nameof(TipoSkuAmazon.Fba);
+                    fila.CantidadCalculada = null;
+                }
+                return fila;
+            }).ToList();
+        }
+
+        private static Dictionary<string, CantidadSkuAmazon> PorSku(IEnumerable<CantidadSkuAmazon> calculadas)
+        {
+            var porSku = new Dictionary<string, CantidadSkuAmazon>(StringComparer.OrdinalIgnoreCase);
+            foreach (CantidadSkuAmazon c in calculadas ?? Enumerable.Empty<CantidadSkuAmazon>())
+            {
+                if (c?.Sku != null && !porSku.ContainsKey(c.Sku))
+                {
+                    porSku[c.Sku] = c;
+                }
+            }
+            return porSku;
+        }
+
+        private static DiferenciaStockAmazonDTO Fila(ListadoAmazon listado, CantidadSkuAmazon calculada, string motivo) => new DiferenciaStockAmazonDTO
+        {
+            Sku = listado.Sku,
+            Producto = calculada?.Producto,
+            Asin = listado.Asin,
+            Nombre = listado.Nombre,
+            EstadoListado = listado.Estado,
+            Tipo = (calculada?.Tipo ?? TipoSkuAmazon.NoReconocido).ToString(),
+            UnidadesPorPack = calculada?.UnidadesPorPack ?? 1,
+            CantidadAmazon = listado.Cantidad,
+            CantidadCalculada = calculada?.Cantidad,
+            DiasTramitacion = calculada?.DiasTramitacion ?? ReglaStockAmazon.DIAS_TRAMITACION_ALGETE,
+            Origen = calculada?.Origen.ToString(),
+            Motivo = motivo,
+            UnidadesEnKits = calculada?.UnidadesEnKits ?? 0,
+            KitsDesmontables = calculada?.KitsDesmontables ?? new List<string>()
+        };
     }
 }

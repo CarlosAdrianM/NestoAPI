@@ -115,7 +115,7 @@ namespace NestoAPI.Controllers
             return Ok(servicioCorreo().Ensayo(resultado, peticion.Destinatario));
         }
 
-        private static async Task<ResultadoStockAmazonSombra> CalcularConInformeReciente()
+        internal static async Task<ResultadoStockAmazonSombra> CalcularConInformeReciente()
         {
             using (var db = new NVEntities())
             {

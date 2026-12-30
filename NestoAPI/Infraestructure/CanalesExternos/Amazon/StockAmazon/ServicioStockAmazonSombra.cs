@@ -170,6 +170,11 @@ WHERE k.Empresa = @empresa AND k.[NúmeroAsociado] IN ({PRODUCTOS}) AND p.Fictic
         public List<DiferenciaStockAmazonDTO> Diferencias { get; set; } = new List<DiferenciaStockAmazonDTO>();
         /// <summary>Enrique 03/12/26: todos los SKU de envío propio con sufijo «/N», cuadren o no (<see cref="ComparadorStockAmazon.ConSufijo"/>).</summary>
         public List<DiferenciaStockAmazonDTO> ConSufijo { get; set; } = new List<DiferenciaStockAmazonDTO>();
+        /// <summary>Todos los listados del informe con lo calculado, cuadren o no (<see cref="ComparadorStockAmazon.Todos"/>): lo que consume la
+        /// subida (corte 3). No sale en el GET de la sombra.</summary>
+        public List<DiferenciaStockAmazonDTO> Todos { get; set; } = new List<DiferenciaStockAmazonDTO>();
+        /// <summary>Lo que ha hecho la subida automática en esta pasada, para el correo; null si está apagada.</summary>
+        public InformeSubidaStockAmazon Subida { get; set; }
     }
 
     /// <summary>
@@ -213,7 +218,8 @@ WHERE k.Empresa = @empresa AND k.[NúmeroAsociado] IN ({PRODUCTOS}) AND p.Fictic
                 EstrategiaDuplicados = regla.Estrategia.Nombre,
                 Resumen = resumen,
                 Diferencias = diferencias,
-                ConSufijo = ComparadorStockAmazon.ConSufijo(todos, calculadas)
+                ConSufijo = ComparadorStockAmazon.ConSufijo(todos, calculadas),
+                Todos = ComparadorStockAmazon.Todos(todos, calculadas)
             };
         }
 
@@ -417,12 +423,14 @@ WHERE k.Empresa = @empresa AND k.[NúmeroAsociado] IN ({PRODUCTOS}) AND p.Fictic
                         .ObtenerAsync(() => servicio.CalcularAsync(refrescarInforme: true), recalcular: true, DateTime.Now)
                         .ConfigureAwait(false);
                     ElmahHelper.Log(new Exception(Resumen(resultado)));
+                    resultado.Subida = await SubidaStockAmazonJobsService.TrasLaSombra(resultado).ConfigureAwait(false);
                     MandarCorreoDelDia(resultado);
                 }
             }
             catch (Exception ex)
             {
                 ElmahHelper.Log(new Exception($"{ETIQUETA} La pasada diaria ha fallado: {ex.Message}", ex));
+                SubidaStockAmazonJobsService.SombraFallida();
             }
         }
 

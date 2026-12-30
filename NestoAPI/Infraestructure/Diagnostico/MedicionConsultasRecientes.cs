@@ -291,6 +291,16 @@ WHERE e.Empresa = '1' AND e.[Número] = @proveedor AND e.ImportePdte <> 0 AND e.
                 int revision = (await repositorio.LeerAsync("EnRevision", 200).ConfigureAwait(false)).Count;
                 return new MedidaConsulta { Filas = candidatas, Detalle = $"{estados} votadas; {revision} en revisión." };
             });
+            Medir("az. Subida de stock a Amazon: lo que falta por comprobar y las últimas pasadas", "RepositorioSubidaStockAmazonSql.LeerPorVerificar y .LeerUltimasPasadas", () =>
+            {
+                var repositorio = CanalesExternos.Amazon.StockAmazon.RepositorioSubidaStockAmazonSql.DesdeConfiguracion();
+                if (!repositorio.TablaExiste())
+                {
+                    return Task.FromResult(new MedidaConsulta { Detalle = "Sin dbo.AmazonStockSubidas (falta el script): no se ha medido." });
+                }
+                int porVerificar = repositorio.LeerPorVerificar(hoy.AddDays(-CanalesExternos.Amazon.StockAmazon.ServicioSubidaStockAmazon.DIAS_VERIFICACION)).Count;
+                return Filas(repositorio.LeerUltimasPasadas(Controllers.StockAmazonSubidaController.PASADAS).Count, $"{porVerificar} por comprobar.");
+            });
         }
 
         /// <summary>Los últimos mil apuntes vencidos: de ahí salen las cien facturas y los cien clientes.</summary>

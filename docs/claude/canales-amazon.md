@@ -143,7 +143,7 @@ Sigue todo en sombra y de solo lectura; FBA no se toca y las tiendas siguen con 
 - **Qué cambia en la sombra** (esperable): suben los duplicados «/N» (antes se repartían) y los packs duplicados «xN/M»; los demás no cambian.
   Los `SufijoSinActualizar` cambian de cifra: dejan de salir los que Amazon tenía por encima del reparto y hasta el disponible entero, y salen
   los que Amazon tiene por debajo de él (los «/N» de Staleks, puestos a mano, se verán aquí).
-- **Para pasar de la sombra a subir de verdad** (corte 3): permiso de escritura de listados en la aplicación de la SP-API y sus límites; el
+- **Para pasar de la sombra a subir de verdad** (corte 3; construido y apagado el 30/12/26, última sección): permiso de escritura de listados en la aplicación de la SP-API y sus límites; el
   disparo por producto desde la cola de #818 más la pasada nocturna; guardar y avisar lo que Amazon rechace; el interruptor apagado por defecto;
   comparar también con lo que sube hoy la plantilla y que la lista diaria de diferencias les llegue a Enrique y Laura; y su visto bueno sobre la
   sombra (condición de la issue) antes de que Carlos lo encienda, primero con unos pocos SKU.
@@ -202,3 +202,89 @@ eso en Amazon aparecen cantidades mucho más altas, pero es correcto que sea as�
      Nesto. Un producto nulo o ficticio sí existe: el lote va a 0.
    - Motivos de la diferencia: los normales («A cero en Amazon y hay stock»…), no el de duplicado o pack. Con «FBA» o su canal, no se tocan.
    - Antes un lote se leía como un producto llamado «41214+42269» que no existía.
+
+## Subida de la cantidad a Amazon, corte 3 (NestoAPI#917, 30/12/26): construida y APAGADA
+Enrique dio el visto bueno al cálculo el 30/12/26. Se enciende después del puente, con él delante. **La escritura contra Amazon no se ha probado**:
+solo con dobles. Lo primero que habla de verdad con Amazon es el ensayo.
+- **Qué sube**: solo la CANTIDAD de envío propio (canal DEFAULT) de Amazon.es, y solo de los SKU de una lista cerrada. Ni FBA, ni precios, ni días de
+  tramitación (la sombra los calcula, pero NO se suben: un producto que pasa a salir de las tiendas sigue con los días que tuviera).
+- **Qué cantidad**: la `CantidadCalculada` de la sombra, de la misma pasada (`ResultadoStockAmazonSombra.Todos`, de `ComparadorStockAmazon.Todos`),
+  si no es la que ya tiene Amazon. No hay otra regla de stock.
+- **Cuándo**: en el job `amazon-stock-sombra` (6:40), tras calcular y antes del correo (`SubidaStockAmazonJobsService.TrasLaSombra`). Nunca en una
+  petición. Un fallo de la subida no tumba la sombra ni el correo.
+
+**Las reglas** (`ReglaSubidaStockAmazon`, pura; cada SKU que no sube lleva su motivo):
+1. Producto que no existe, SKU que no se reconoce o cualquier tipo u origen que no esté en la lista de los que valen: NO se sube nunca. Caso real:
+   KM-K4GA-V3ZQ, que no existe en Nesto, con 35 en Amazon y 0 calculado.
+2. FBA nunca: por el informe y, otra vez, por los canales que dice Amazon justo antes de escribir.
+3. Listado que no esté «Active»: no se sube. **Ojo**: Amazon da por inactivo el que se queda sin unidades
+   (developer-docs.amazon.com, «Understanding Amazon listing status and seller-fulfilled inventory management»). Así, un SKU que la subida ponga a 0 NO
+   vuelve a subir solo cuando entre stock: hay que ponerlo a mano. El motivo lo dice («está a 0, y hay N para vender: súbalo a mano»). Pendiente de que
+   Carlos decida si los inactivos que están a 0 sí se suben.
+4. Negativa → 0; nunca más del tope por SKU.
+5. Frenos: como mucho N SKU por pasada (los demás, en la siguiente, por el orden de la lista); y si bajan a 0 de golpe al menos 3 y más del 50 % de los
+   que se saben calcular, no se sube NADA (parecería un fallo al leer el stock).
+6. Informe de Amazon de más de 6 horas, o sin fecha: nada.
+7. Sombra fallida o sin cálculo: nada (con la subida encendida, se dice en ELMAH).
+
+**Parámetros**: ParametrosUsuario, empresa 1, usuario «(defecto)». Sin fila o con un valor que no vale, el de por defecto. Se leen en cada pasada.
+
+| Clave | Por defecto | Qué es |
+|---|---|---|
+| `CanalesExternos.Amazon.StockSubida` | Apagado | `Apagado`, `Ensayo` o `Encendido`; cualquier otra cosa = Apagado |
+| `CanalesExternos.Amazon.StockSubida.Skus` | vacía | SKU separados por coma o punto y coma. Caben 162 caracteres (unos 20) |
+| `CanalesExternos.Amazon.StockSubida.TopePorSku` | 999 | 1 a 9999 |
+| `CanalesExternos.Amazon.StockSubida.MaxPorPasada` | 25 | 0 a 500 |
+| `CanalesExternos.Amazon.StockSubida.PctACero` | 50 | 0 a 100 |
+| `CanalesExternos.Amazon.StockSubida.HorasInforme` | 6 | 1 a 24 |
+
+**Cómo se escribe** (`AmazonListadosGateway`, Listings Items API 2021-08-01, sobre `ClienteSpApiVendedor`): por SKU, un GET (`summaries` para el
+`productType`, obligatorio en el PATCH, y `fulfillmentAvailability` para el canal) y un
+`PATCH /listings/2021-08-01/items/A302IUJ673AU08/{sku}?marketplaceIds=A1RKKUPIHCS9HS` (en ensayo, `&mode=VALIDATION_PREVIEW`):
+
+```json
+{"productType":"…","patches":[{"op":"merge","path":"/attributes/fulfillment_availability","value":[{"fulfillment_channel_code":"DEFAULT","quantity":7}]}]}
+```
+
+- `merge` y no `replace`: es lo que documenta Amazon para cambiar la cantidad sin tocar los días de tramitación ni la fecha de reposición
+  (developer-docs.amazon.com/sp-api/docs/merge-a-listing). Modo de ensayo, estados y límites: …/sp-api/reference/patchlistingsitem.
+- Respuesta: `ACCEPTED` (de verdad) o `VALID` (ensayo) = Aceptada; `INVALID` = Rechazada, con los avisos. `ACCEPTED` es «recibido», no «aplicado»: por
+  eso se comprueba al día siguiente.
+- Límite: 5 peticiones por segundo; medio segundo entre SKU. `ClienteSpApiVendedor` NO reintentaba los 429: ahora sí, para todos sus usuarios (4
+  intentos, con Retry-After o 1, 2 y 4 segundos), y los errores salen como `AmazonSpApiException` (mismo mensaje, con el código).
+- Un 403 para la pasada y dice qué pedir en Seller Central: el rol «Product Listing» o el «Inventory and Order Tracking» (con uno basta, y es el mismo
+  requisito que para leer listados, que ya funciona). Tres errores seguidos también la paran.
+
+**Rastro**: `dbo.AmazonStockSubidas` (`Scripts/Issue917_AmazonStockSubidas.sql`, SIN LANZAR; crea también las filas de los parámetros, en Apagado). Una
+fila por SKU de la lista y pasada. La fila se escribe ANTES de llamar a Amazon: sin tabla, o si no se puede apuntar, no se sube. Una fila «Error» con «No
+consta la respuesta de Amazon» = mirar en Seller Central. Además, UNA entrada por pasada en ELMAH, «[Subida de stock a Amazon]».
+
+**Comprobación**: en la pasada siguiente del job (informe posterior a la subida), cada subida real aceptada queda `Aplicada`, `NoAplicada` (Amazon no la
+tiene y nuestro cálculo sigue igual) o `SinComparar` (el cálculo ha cambiado o el SKU ya no está). Las `NoAplicada` salen en el correo y en ELMAH; se
+vuelve a subir una vez por pasada, como cualquier diferencia. Puede ser también un cambio a mano o una venta que aún no ha entrado en Nesto. El correo solo
+sale en laborables: lo del fin de semana está en ELMAH y en la tabla.
+
+**Correo de Enrique**: con el interruptor en Ensayo o Encendido, bloque «Subida automática» al principio (en ensayo, «ENSAYO: no se ha cambiado nada en
+Amazon»), con los subidos «de N a M», los que no y su motivo, y las no aplicadas. Apagado, el correo es el de siempre.
+
+**Endpoints** (Dirección e Informática; 403 los demás). NO hay ninguno que suba de verdad, a propósito.
+- `GET api/CanalesExternos/Amazon/Stock/Subida?recalcular=false`: interruptor, qué subiría ahora cada SKU o por qué no, y las 10 últimas pasadas. Usa la
+  última pasada de la sombra: a partir de unas 6 horas dirá que el informe es viejo (con `recalcular=true` puede reutilizar un informe de hasta 20 horas).
+- `POST api/CanalesExternos/Amazon/Stock/Subida/Ensayo`: 202, por Hangfire, con informe y cálculo nuevos y siempre en ensayo, diga lo que diga el
+  interruptor. No comprueba subidas anteriores ni manda correo. 400 sin SKU en la lista; 503 sin la tabla o con la sombra apagada.
+
+**Encender, paso a paso**
+1. Publicar la API y lanzar el script (sa). Todo sigue apagado.
+2. Elegir con Enrique 3 a 5 SKU que tengan stock de sobra y estén activos, y ponerlos en `…Skus` tal como están en Amazon.
+3. `POST …/Subida/Ensayo` y mirar el GET: todos «Aceptada», o con un motivo que se entienda. Un 403 aquí es el permiso de la aplicación. No está
+   comprobado que Amazon exija en el ensayo el mismo permiso que para escribir.
+4. `Ensayo` en el interruptor un día, para que Enrique vea el bloque en su correo.
+5. **Enrique deja esos SKU fuera de su hoja**, o los pone a lo mismo: si no, su subida pisa la nuestra y al día siguiente saldrán como no aplicadas.
+6. `Encendido`. Se nota en la pasada de las 6:40 siguiente.
+
+**El primer día**: la entrada de ELMAH; el bloque del correo; en Seller Central, que la cantidad de cada SKU sea la subida **y que los días de tramitación
+no hayan cambiado**; y al día siguiente, que no haya ninguna no aplicada. **Apagar**: `Apagado` (o vaciar la lista). No deshace lo subido.
+
+**Siguiente corte, sin construir**: la subida al momento, por cada movimiento de stock (desde la cola de #818). Hará falta juntar los cambios seguidos del
+mismo producto, saber qué SKU (duplicados, packs, lotes y kits) dependen de él, un freno por hora además del de por pasada, y decidir qué pasa con los días de
+tramitación.

@@ -43,6 +43,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public List<FilaCorreoStockAmazon> ConSufijo { get; set; } = new List<FilaCorreoStockAmazon>();
         /// <summary>¿Alguno de los dos bloques pasa del tope? Entonces va el CSV con todo.</summary>
         public bool ConAdjunto { get; set; }
+        /// <summary>Lo que ha hecho la subida automática (corte 3); null = apagada, y el correo es el de siempre.</summary>
+        public InformeSubidaStockAmazon Subida { get; set; }
     }
 
     /// <summary>LA REGLA (pura) del correo diario de la sombra: destinatarios, motivos legibles, orden, tope y CSV.</summary>
@@ -147,7 +149,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 ConDiferencia = diferencias.Count,
                 Diferencias = diferencias,
                 ConSufijo = conSufijo,
-                ConAdjunto = diferencias.Count > TOPE_FILAS || conSufijo.Count > TOPE_FILAS
+                ConAdjunto = diferencias.Count > TOPE_FILAS || conSufijo.Count > TOPE_FILAS,
+                Subida = r?.Subida
             };
         }
 
@@ -195,7 +198,15 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             s.Append("<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>").Append(E(m.Asunto)).Append("</title></head>");
             s.Append("<body style=\"margin:0;padding:16px;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222222;\">");
             s.Append(P("Buenos días:"));
-            s.Append(P("Este es el cálculo <strong>en sombra</strong> del stock de Amazon: <strong>no sube nada a Amazon</strong>. Compara el stock de " +
+            if (m.Subida != null)
+            {
+                s.Append(BloqueSubidaStockAmazon.Html(m.Subida));
+                s.Append("<h3 style=\"margin:20px 0 8px 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;color:#222222;\">Cálculo de todos los listados</h3>");
+            }
+            s.Append(P(m.Subida != null && !m.Subida.EsEnsayo
+                ? "Lo que sigue es la comparación de <strong>todos</strong> los listados, hecha antes de la subida automática. Salvo los SKU de la subida " +
+                    "automática, <strong>no se sube nada a Amazon</strong>. Si alguna diferencia no le cuadra, conteste a Carlos indicándola."
+                : "Este es el cálculo <strong>en sombra</strong> del stock de Amazon: <strong>no sube nada a Amazon</strong>. Compara el stock de " +
                 "ahora con lo que hay en Amazon (su última subida). Si alguna diferencia no le cuadra, conteste a Carlos indicándola."));
             s.Append(P($"Calculado el {m.Calculado:dd/MM/yyyy HH:mm}: <strong>{m.Listados} listados de envío propio, {m.ConDiferencia} con diferencia</strong>" +
                 (m.Fba > 0 ? $" (los {m.Fba} de FBA no se tocan)." : ".")));
@@ -264,7 +275,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         private static string H(string titulo, int n)
             => $"<h3 style=\"margin:20px 0 8px 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;color:#222222;\">{E(titulo)} ({n})</h3>";
 
-        private static string P(string html)
+        internal static string P(string html)
             => $"<p style=\"margin:0 0 10px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#222222;\">{html}</p>";
 
         private static string E(string texto) => WebUtility.HtmlEncode(texto ?? string.Empty);
