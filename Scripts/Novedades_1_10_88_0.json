@@ -1,0 +1,71 @@
+{
+  "Ambito": "Nesto",
+  "Fecha": "2026-12-30",
+  "Novedades": [
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Picking por tandas desde el martes 5 de enero",
+      "Descripcion": "Desde el martes 05/01 el picking del día se cierra a las 11:00 con la lista de pedidos de ese momento y se saca por tandas con «Siguiente tanda (quedan N pedidos)». La ventana de picking tiene además «Solo online», para los pedidos de la tienda online y de Amazon. Lo que entre después de las 11:00 sale el siguiente día de envío, salvo que Almacén lo marque con «Sale hoy (urgente)».",
+      "Perfiles": [ "Almacén" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Pedidos: aviso al ampliar un pedido con el picking del día ya cerrado",
+      "Descripcion": "Desde el martes 05/01, si amplía pasadas las 11:00 un pedido que sale hoy, Nesto avisa de que el picking ya está cerrado y le deja elegir entre añadirlo a ese pedido o crear un pedido nuevo. Lo nuevo se sirve el siguiente día de envío y lleva sus portes si no llega al mínimo. Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste; si va en bulto aparte, sí se le añadirán portes. También avisa si el cliente ya tiene hoy un envío tramitado a la agencia.",
+      "Perfiles": [ "Vendedores", "Tiendas" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Alquileres: pasar un producto a inmovilizado eligiendo el número de serie",
+      "Descripcion": "En la ventana de Alquileres hay una pestaña «Pasar a inmovilizado»: se elige el producto, el número de serie, el almacén del que sale y el grupo de amortización, y Nesto crea el inmovilizado y lo deja enlazado. Antes de crearlo enseña lo que va a hacer. La ventana avisa además cuando una serie está en dos inmovilizados o una ficha no tiene serie.",
+      "SugerenciaId": 1809,
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Nuevo",
+      "Titulo": "Asesor: ejemplos de preguntas en el buscador y «¿Es correcta esta respuesta?»",
+      "Descripcion": "La caja del buscador enseña ahora ejemplos de preguntas técnicas que se le pueden hacer al asesor; con la flecha derecha se escribe el que se está viendo. Entre los retos sale una carta nueva, «¿Es correcta esta respuesta?», para decir si lo que contestó el asesor a una duda es correcto, y da puntos. Si escribe solo un número, ya no se toma como pregunta: le dice qué producto es."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Diario contable: sin ratón, con empresa y con el motivo de cada línea en rojo",
+      "Descripcion": "El Diario se llama ahora «Diario contable» y se puede trabajar entero con el teclado. Arriba se elige la empresa, y se avisa cuando no es la suya. Mayús + > copia en la celda lo que hay en la línea de encima. La columna Concepto se abre más ancha. Cuando una línea queda en rojo, el motivo sale siempre arriba, y las líneas que venían con asiento 0 se numeran solas.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Conciliación bancaria: el extracto del proveedor al reconocer un pago",
+      "Descripcion": "Cuando Nesto reconoce un apunte del banco como pago a un proveedor, enseña los movimientos pendientes de ese proveedor, con su nombre, sin tener que buscarlo. El extracto de cliente y el de proveedor ya no se tapan entre sí.",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Fin de mes: superar los 60 días ya no deja facturas fuera",
+      "Descripcion": "En el fin de mes, los grupos que superan los 60 días desde la entrega salen marcados como los demás y se facturan sin tener que aceptarlos, así que sus pedidos también quedan agrupados. El aviso se queda solo como información, y Administración sigue recibiendo el correo con la lista.",
+      "SugerenciaId": 1810,
+      "Perfiles": [ "Almacén", "Administración" ]
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Buscador: al volver a Nesto ya se puede escribir sin pulsar con el ratón",
+      "Descripcion": "Si la pantalla del buscador está delante, al volver a Nesto desde otra ventana el cursor queda en la caja de búsqueda."
+    },
+    {
+      "Categoria": "Mejorado",
+      "Titulo": "Campana: avisos de los últimos días sin leer",
+      "Descripcion": "Si tiene avisos sin leer de los últimos siete días, Nesto se lo recuerda con un globo junto a la campana."
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Campana: una autorización ya contestada no vuelve a pedir respuesta",
+      "Descripcion": "Al abrir en la campana una autorización que ya se había contestado volvían a salir los botones de autorizar y denegar. Ahora dice quién la contestó y a qué hora. Y cuando Administración no contesta a tiempo, el aviso que sube a Dirección lo dice así, en lugar de «SIN RESPUESTA».",
+      "Perfiles": [ "Administración" ]
+    },
+    {
+      "Categoria": "Corregido",
+      "Titulo": "Deuda vencida: no cuenta el recibo retenido hasta que el pedido se entrega",
+      "Descripcion": "Un recibo que la remesa retiene porque el envío no está entregado, o porque falta recibir un retorno, ya no aparece como deuda vencida del cliente ni frena sus pedidos. Sigue pendiente y se ve en su extracto.",
+      "Perfiles": [ "Vendedores", "Tiendas", "Administración" ]
+    }
+  ]
+}
