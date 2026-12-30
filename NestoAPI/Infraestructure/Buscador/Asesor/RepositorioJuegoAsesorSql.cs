@@ -36,6 +36,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             Func<List<ValoracionLeidaAsesor>, PlanPuntosAsesor> calcular);
         /// <summary>Los candidatos a reto de ese usuario (sin los que ha valorado ni los retirados), con si los vio hoy. Juego.</summary>
         Task<List<MensajeJuegoAsesor>> LeerCandidatosRetoAsync(string usuario, DateTime dia);
+        /// <summary>Las preguntas de empleados que pueden servir de ejemplo (las últimas, con tope; lo demás lo decide ReglaEjemplosAsesor).</summary>
+        Task<List<MensajeJuegoAsesor>> LeerCandidatosEjemplosAsync();
         Task MarcarRetoVistoAsync(string usuarioLibro, DateTime dia, int mensaje);
         Task GuardarRetoForzadoAsync(int mensaje, bool? apto, string usuario);
         Task<List<FilaPuntosUsuarioAsesor>> LeerPuntosUsuariosAsync(DateTime lunes, DateTime hoy);
@@ -455,6 +457,36 @@ ORDER BY m.Id DESC;";
                     m.AptoForzado = l.IsDBNull(9) ? (bool?)null : l.GetBoolean(9);
                     m.Valoraciones = l.GetInt32(10);
                     m.VistoHoy = l.IsDBNull(11) ? (DateTime?)null : l.GetDateTime(11);
+                    lista.Add(m);
+                }
+                return lista;
+            },
+            true);
+
+        internal const int MAXIMO_CANDIDATOS_EJEMPLOS = 300;
+
+        internal const string SQL_CANDIDATOS_EJEMPLOS = @"
+SELECT TOP (@maximo) m.Id, m.Charla, RTRIM(m.Usuario), RTRIM(m.Cliente), m.Fecha, m.Pregunta, m.EsContinuacion, m.Respuesta, m.Detalle, r.Apto
+FROM dbo.BuscadorAsesorMensajes m WITH (NOLOCK)
+LEFT JOIN dbo.BuscadorAsesorRetos r WITH (NOLOCK) ON r.Mensaje = m.Id
+WHERE m.EsContinuacion = 0 AND m.Cliente IS NULL AND LEN(m.Pregunta) BETWEEN @minimo AND @largo AND (r.Apto IS NULL OR r.Apto = 1)
+ORDER BY m.Id DESC;";
+
+        public Task<List<MensajeJuegoAsesor>> LeerCandidatosEjemplosAsync() => Ejecutar(
+            SQL_CANDIDATOS_EJEMPLOS,
+            c =>
+            {
+                c.Parameters.Add("@maximo", SqlDbType.Int).Value = MAXIMO_CANDIDATOS_EJEMPLOS;
+                c.Parameters.Add("@minimo", SqlDbType.Int).Value = ReglaRetoAsesor.LARGO_MINIMO;
+                c.Parameters.Add("@largo", SqlDbType.Int).Value = ReglaEjemplosAsesor.LARGO_MAXIMO;
+            },
+            async l =>
+            {
+                List<MensajeJuegoAsesor> lista = new List<MensajeJuegoAsesor>();
+                while (await l.ReadAsync().ConfigureAwait(false))
+                {
+                    MensajeJuegoAsesor m = LeerMensaje(l);
+                    m.AptoForzado = l.IsDBNull(9) ? (bool?)null : l.GetBoolean(9);
                     lista.Add(m);
                 }
                 return lista;

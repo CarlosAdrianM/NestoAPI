@@ -45,14 +45,22 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         /// </summary>
         public async Task<PuntosPreguntaAsesorDTO> PuntuarPreguntaAsync(RespuestaPreguntarAsesorDTO respuesta, string usuario)
         {
-            if (respuesta?.Mensaje == null || string.IsNullOrWhiteSpace(usuario))
+            bool noEsPregunta = respuesta?.Tipo == TiposPreguntaAsesor.NO_ES_PREGUNTA;
+            if ((respuesta?.Mensaje == null && !noEsPregunta) || string.IsNullOrWhiteSpace(usuario))
             {
                 return null;
             }
             try
             {
-                return await juego.PuntuarPreguntaAsync(ReglaPuntosAsesor.UsuarioLibro(usuario), respuesta.Mensaje.Value, respuesta.CuentaParaElJuego, ahora())
-                    .ConfigureAwait(false);
+                string libro = ReglaPuntosAsesor.UsuarioLibro(usuario);
+                PuntosPreguntaAsesorDTO p = noEsPregunta
+                    ? new PuntosPreguntaAsesorDTO { Total = await juego.TotalAsync(libro).ConfigureAwait(false) } // sin mensaje no hay nada que apuntar
+                    : await juego.PuntuarPreguntaAsync(libro, respuesta.Mensaje.Value, respuesta.CuentaParaElJuego, ahora()).ConfigureAwait(false);
+                if (p != null)
+                {
+                    p.Motivo = respuesta.MotivoSinPunto;
+                }
+                return p;
             }
             catch (AsesorJuegoSinTablasException)
             {

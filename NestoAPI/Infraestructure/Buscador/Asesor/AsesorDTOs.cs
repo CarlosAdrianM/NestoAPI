@@ -173,8 +173,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public List<SegunRespuestaAsesorDTO> SegunRespuesta { get; set; } = new List<SegunRespuestaAsesorDTO>();
         public List<OpcionAsesorDTO> Opciones { get; set; } = new List<OpcionAsesorDTO>();
         public string Aviso { get; set; }
-        /// <summary>«recomendar» (opciones) o «duda» (respuesta directa). Aditivo.</summary>
+        /// <summary>«recomendar» (opciones), «duda» (respuesta directa) o «noEsPregunta» (un número o una referencia: solo Aviso). Aditivo.</summary>
         public string Tipo { get; set; } = TiposPreguntaAsesor.RECOMENDAR;
+        /// <summary>«noEsPregunta»: el producto que tiene esa referencia; null si no hay ninguno (y siempre en los otros tipos). Aditivo.</summary>
+        public ProductoBuscadoAsesorDTO ProductoBuscado { get; set; }
         /// <summary>Duda: la respuesta directa, de usted.</summary>
         public string Respuesta { get; set; }
         /// <summary>Duda: «si», «parte» o «no» (si lo sabemos con lo que consta).</summary>
@@ -194,6 +196,17 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         /// <summary>Si la pregunta cuenta para el juego (nueva, no fuera de tema, de un empleado). No sale en el JSON.</summary>
         [JsonIgnore]
         public bool CuentaParaElJuego { get; set; }
+        /// <summary>Por qué una pregunta nueva de un empleado no suma el punto (sale en Puntos.Motivo). No sale en el JSON.</summary>
+        [JsonIgnore]
+        public string MotivoSinPunto { get; set; }
+    }
+
+    /// <summary>El producto cuya referencia se ha escrito en el asesor, para ofrecer abrir su ficha.</summary>
+    public class ProductoBuscadoAsesorDTO
+    {
+        public string Producto { get; set; }
+        public string Nombre { get; set; }
+        public bool Anulado { get; set; }
     }
 
     public class ValoracionAsesorDTO

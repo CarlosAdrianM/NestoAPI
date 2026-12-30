@@ -170,6 +170,25 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             return letras.Count * 2 >= minimo && letras.Distinct().Count() >= 4;
         }
 
+        public const int MINIMO_PALABRAS_PREGUNTAR = 2;
+        public static readonly string SIN_PUNTO_NO_ES_FRASE = $"No suma punto: escriba una pregunta con al menos {ReglaRetoAsesor.LARGO_MINIMO} caracteres y dos palabras.";
+        public const string SIN_PUNTO_FUERA = "No suma punto: no parece una pregunta de estética ni de peluquería.";
+
+        /// <summary>
+        /// LA REGLA del punto por «Preguntar» (30/12/26: «cajas», «tiendas», «reposición», «24344» y «chatgpt» no lo merecen): una pregunta de
+        /// verdad tiene el largo mínimo de los retos y dos palabras con letras, no es un código y el asesor no la ha rechazado por no ser de
+        /// estética. Que conteste que no lo sabe NO quita el punto: la pregunta era buena. Null si puntúa; si no, el motivo.
+        /// </summary>
+        public static string MotivoNoPuntua(string pregunta, string corte)
+        {
+            if (ReglaRetoAsesor.EsCorta(pregunta) || ReglaCodigoAsesor.EsCodigo(pregunta)
+                || pregunta.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Count(p => p.Any(char.IsLetter)) < MINIMO_PALABRAS_PREGUNTAR)
+            {
+                return SIN_PUNTO_NO_ES_FRASE;
+            }
+            return corte == ReglaRespuestaAsesor.CORTE_FUERA ? SIN_PUNTO_FUERA : null;
+        }
+
         private static string Ref(string r) => (r ?? string.Empty).Trim();
 
         /// <summary>Los juicios válidos de las opciones del mensaje, uno por producto (el primero que venga).</summary>
@@ -571,7 +590,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public static string MotivoNoApta(string texto)
         {
             string t = (texto ?? string.Empty).Trim();
-            if (t.Length < LARGO_MINIMO)
+            if (EsCorta(t))
             {
                 return MOTIVO_CORTA;
             }
@@ -601,6 +620,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             }
             return null;
         }
+
+        /// <summary>El largo mínimo de una pregunta (el mismo para los retos y para el punto por preguntar).</summary>
+        public static bool EsCorta(string texto) => (texto ?? string.Empty).Trim().Length < LARGO_MINIMO;
 
         public static bool EsApta(string texto) => MotivoNoApta(texto) == null;
 

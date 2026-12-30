@@ -164,7 +164,7 @@ coincidencias de los demás en ese mensaje) y lo que deja de valer se queda a 0;
 
 | Concepto | Puntos | Cuándo |
 |---|---|---|
-| Preguntar | 1 | pregunta nueva de un empleado, no seguida ni «Fuera», 10 al día como mucho (`Preguntar` devuelve `Puntos {Ganados, Total}`) |
+| Preguntar | 1 | pregunta nueva de un empleado, no seguida ni «Fuera», de 15 caracteres y dos palabras (30/12/26), 10 al día como mucho (`Preguntar` devuelve `Puntos {Ganados, Total}`) |
 | Juzgar | 2 | por opción juzgada (Recomendaria o NoEncaja: lo mismo, para no premiar decir que sí) |
 | Motivo | 3 | por NoEncaja con un motivo de verdad (15 caracteres, letras, no «aaaa») |
 | Orden | 2 | si ordena al menos dos opciones de otra forma |
@@ -390,3 +390,23 @@ contesten decide. Es una carta aparte de «Validar», distinta a propósito: su 
 encargo de corregir el dosier o el vídeo de donde salió el criterio equivocado, que se hará cuando haya algo que mandar y llevará Laura
 Villacieros. Ojo: si se vuelve a importar un fichero que trae un criterio desactivado, la importación lo reactiva (ya pasaba con los de
 productos anulados): hay que quitarlo también del fichero.
+
+## Un código no es una pregunta, el punto por preguntar y los ejemplos del buscador (Carlos 30/12/26)
+
+De las 7 primeras preguntas de los usuarios, 6 no lo eran: «cajas», «tiendas», «reposición» (buscaban una pantalla), «24344» (un producto
+anulado, que el buscador de productos no encuentra), «escribir correctamtne» y «chatgpt». Los puntos ya dados se dejan.
+
+- **Un número o una referencia** (`ReglaCodigoAsesor`: lleva alguna cifra y es una sola palabra, o no lleva ninguna letra) no llega al modelo,
+  no se guarda como mensaje, no cuenta en los topes ni da puntos. `Preguntar` contesta lo de siempre con `Tipo` = «noEsPregunta», `Mensaje`
+  null, `Aviso` y `ProductoBuscado {Producto, Nombre, Anulado}` (null si no hay ningún producto con esa referencia en la empresa 1). `Charla`
+  es la que vino o la vacía (`00000000-…`), y una vacía en la petición es «sin charla». **Excepción**: si el último mensaje de la charla
+  terminó en una pregunta del asesor, un número puede ser la contestación («55») y sigue su camino. «Probar» no lo aplica.
+- **Un cliente viejo** pinta un tipo que no conoce como una recomendación sin tarjetas y enseña el `Aviso`: no se rompe.
+- **El punto por preguntar** (`ReglaPuntosAsesor.MotivoNoPuntua`): el largo mínimo de los retos (`ReglaRetoAsesor.EsCorta`, 15), dos palabras
+  con letras, no es un código y no se ha cortado por «Fuera». Que el asesor no lo sepa (`Sabe` «no») no lo quita. `Puntos.Motivo` (aditivo) lo
+  explica cuando no suma; null en una continuación o por el tope del día.
+- **Ejemplos** para el texto de fondo: `GET api/Buscador/Asesor/Ejemplos?maximo=20` (1 a 50) → `{Ejemplos: [...]}`. Siempre 200: vacía si no
+  puede usar el asesor, si es un cliente de la tienda, sin tablas o si falla la lectura. `ReglaEjemplosAsesor`: la privacidad de los retos,
+  el punto de arriba, 90 caracteres como mucho, sin repetidas (sin mayúsculas, tildes ni signos) y contestadas (recomendación con alguna opción,
+  o duda con `Sabe` distinto de «no»: una que no supo no anima a preguntar). Las cuentas de prueba sí valen. Las últimas 300 candidatas en una
+  consulta, 15 minutos en memoria y la muestra al azar en cada llamada. Consulta SIN MEDIR (medición «ax»).

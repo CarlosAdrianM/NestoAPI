@@ -276,6 +276,12 @@ WHERE e.Empresa = '1' AND e.[Número] = @proveedor AND e.ImportePdte <> 0 AND e.
                 List<string> componentes = db.Database.SqlQuery<string>("SELECT DISTINCT TOP 1000 RTRIM(k.[NúmeroAsociado]) FROM dbo.Kits k WITH (NOLOCK) WHERE k.Empresa = '1'").ToList();
                 return Filas(CanalesExternos.Amazon.StockAmazon.LectorDatosStockAmazonSql.DesdeConfiguracion().LeerKitsQueContienen(componentes).Count, $"{componentes.Count} componentes.");
             }));
+            Medir("ax. Asesor: el producto de una referencia y las preguntas de ejemplo", "RepositorioAsesorSql.LeerProductoAsync y RepositorioJuegoAsesorSql.LeerCandidatosEjemplosAsync", async () =>
+            {
+                Buscador.Asesor.ProductoLeidoAsesor producto = await Buscador.Asesor.RepositorioAsesorSql.DesdeConfiguracion().LeerProductoAsync("24344").ConfigureAwait(false);
+                int candidatas = (await Buscador.Asesor.RepositorioJuegoAsesorSql.DesdeConfiguracion().LeerCandidatosEjemplosAsync().ConfigureAwait(false)).Count;
+                return new MedidaConsulta { Filas = candidatas, Detalle = producto == null ? "Sin el producto 24344." : "Con el producto 24344." };
+            });
         }
 
         /// <summary>Los últimos mil apuntes vencidos: de ahí salen las cien facturas y los cien clientes.</summary>

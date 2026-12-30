@@ -16,6 +16,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         Task<CharlaAsesor> LeerCharlaAsync(Guid charla);
         Task<List<MensajeHistorialAsesor>> LeerHistorialAsync(Guid charla);
         Task<int> PreguntasHoyAsync(string usuario);
+        /// <summary>El producto con esa referencia en la empresa por defecto, también si está anulado; null si no existe.</summary>
+        Task<ProductoLeidoAsesor> LeerProductoAsync(string referencia);
         /// <summary>Lo gastado hoy por los empleados (las preguntas sin cliente).</summary>
         Task<decimal> GastoHoyAsync();
         /// <summary>Lo gastado hoy por los clientes de la tienda.</summary>
@@ -124,6 +126,22 @@ FROM dbo.BuscadorAsesorCharlas c WHERE c.Id = @id";
                 }
                 return lista;
             });
+
+        internal const string SQL_PRODUCTO = @"
+SELECT RTRIM(p.[Número]), RTRIM(p.Nombre), RTRIM(p.Familia), ISNULL(p.Estado, 0) FROM Productos p WITH (NOLOCK)
+WHERE p.Empresa = @empresa AND p.[Número] = @producto";
+
+        public Task<ProductoLeidoAsesor> LeerProductoAsync(string referencia) => Ejecutar(
+            SQL_PRODUCTO,
+            c =>
+            {
+                // Tipados como las columnas (char), para que use la clave
+                c.Parameters.Add("@empresa", SqlDbType.Char, 3).Value = Constantes.Empresas.EMPRESA_POR_DEFECTO;
+                c.Parameters.Add("@producto", SqlDbType.Char, 15).Value = referencia;
+            },
+            async l => await l.ReadAsync().ConfigureAwait(false)
+                ? new ProductoLeidoAsesor { Producto = Cad(l, 0), Nombre = Cad(l, 1), Familia = Cad(l, 2), Estado = Convert.ToInt32(l.GetValue(3)) }
+                : null);
 
         public Task<int> PreguntasHoyAsync(string usuario) => Ejecutar(
             "SELECT COUNT(*) FROM dbo.BuscadorAsesorMensajes WHERE Usuario = @usuario AND Fecha >= CAST(GETDATE() AS date)",

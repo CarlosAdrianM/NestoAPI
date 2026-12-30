@@ -213,6 +213,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 throw new ArgumentException("La pregunta tiene que tener entre 1 y 1.000 caracteres.");
             }
 
+            if (charla == Guid.Empty)
+            {
+                charla = null; // lo que se devuelve con «noEsPregunta» sin charla: la siguiente pregunta la empieza
+            }
             string cliente = prueba != null || string.IsNullOrWhiteSpace(clienteTienda) ? null : clienteTienda.Trim();
             List<MensajeHistorialAsesor> mensajes = new List<MensajeHistorialAsesor>();
             CharlaAsesor leida = null;
@@ -223,6 +227,17 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                     || !string.Equals(leida.Cliente?.Trim() ?? string.Empty, cliente ?? string.Empty, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new AsesorNoEncontradoException(MENSAJE_CHARLA_NO_ENCONTRADA);
+                }
+            }
+
+            // Un número o una referencia no es una pregunta (30/12/26): ni modelo, ni mensaje, ni topes. Dentro de una charla en la que el
+            // asesor acaba de preguntar algo, sí puede ser la contestación (una edad, un fototipo): esa sigue su camino.
+            if (prueba == null && ReglaCodigoAsesor.EsCodigo(q))
+            {
+                mensajes = leida == null ? mensajes : await repositorio.LeerHistorialAsync(leida.Id).ConfigureAwait(false) ?? mensajes;
+                if (string.IsNullOrWhiteSpace(mensajes.LastOrDefault()?.PreguntaClave))
+                {
+                    return await NoEsPregunta(charla, q, cliente == null, reloj).ConfigureAwait(false);
                 }
             }
 
@@ -461,8 +476,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 PreguntasRestantes = cuota.Restantes,
                 TopeDia = cuota.TopeDia,
                 NivelClub = cuota.NivelClub,
-                // El juego (18/12/26): cuenta la pregunta nueva de un empleado que no se ha cortado por fuera de tema
-                CuentaParaElJuego = cliente == null && !esContinuacion && respuesta.Corte != ReglaRespuestaAsesor.CORTE_FUERA
+                // El juego (18/12/26): cuenta la pregunta nueva de un empleado que es una pregunta de verdad (30/12/26)
+                CuentaParaElJuego = cliente == null && !esContinuacion && ReglaPuntosAsesor.MotivoNoPuntua(q, respuesta.Corte) == null,
+                MotivoSinPunto = cliente == null && !esContinuacion ? ReglaPuntosAsesor.MotivoNoPuntua(q, respuesta.Corte) : null
             };
             // El disponible de opciones y nombrados (a todos, como siempre); lo de la tarjeta y el de «según la respuesta», solo a empleados
             // (una sola lectura del disponible y una de las fotos)
@@ -520,6 +536,34 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 dto.Detalle = detalle;
             }
             return dto;
+        }
+
+        /// <summary>La contestación a un código: el producto que es (una lectura por clave) o que escriba su duda con una frase.</summary>
+        private async Task<RespuestaPreguntarAsesorDTO> NoEsPregunta(Guid? charla, string q, bool esEmpleado, Stopwatch reloj)
+        {
+            ProductoLeidoAsesor producto = null;
+            string referencia = ReglaCodigoAsesor.Referencia(q);
+            if (referencia != null)
+            {
+                try
+                {
+                    producto = await repositorio.LeerProductoAsync(referencia).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    registrar(new Exception("[Buscador asesor] No se ha podido buscar el producto " + referencia + ": " + ex.Message, ex));
+                }
+            }
+            return new RespuestaPreguntarAsesorDTO
+            {
+                // Sin charla, vacía: una inventada aquí no existiría en la base de datos y la siguiente pregunta daría 404
+                Charla = charla ?? Guid.Empty,
+                Tipo = TiposPreguntaAsesor.NO_ES_PREGUNTA,
+                Aviso = ReglaNoEsPreguntaAsesor.Aviso(producto),
+                ProductoBuscado = ReglaNoEsPreguntaAsesor.Producto(producto),
+                MotivoSinPunto = esEmpleado ? ReglaPuntosAsesor.MotivoNoPuntua(q, null) : null,
+                Milisegundos = reloj.ElapsedMilliseconds
+            };
         }
 
         private static bool EsMedicacion(string texto, string patron)

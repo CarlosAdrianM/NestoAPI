@@ -11,6 +11,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     {
         public const string RECOMENDAR = "recomendar";
         public const string DUDA = "duda";
+        /// <summary>No es una pregunta sino un número o una referencia (<see cref="ReglaCodigoAsesor"/>): sin modelo y sin mensaje (30/12/26).</summary>
+        public const string NO_ES_PREGUNTA = "noEsPregunta";
 
         /// <summary>Lo que dice CLASE: «duda» solo si lo dice tal cual; cualquier otra cosa, recomendar (lo de siempre).</summary>
         public static string De(JObject clase) => TextoPython.Cadena(TextoPython.Get(clase, "tipo")) == DUDA ? DUDA : RECOMENDAR;

@@ -607,6 +607,7 @@
     <Compile Include="Controllers\BuscadorAsesorController.cs" />
     <Compile Include="Controllers\BuscadorAsesorController.Gestion.cs" />
     <Compile Include="Controllers\BuscadorAsesorController.Dudas.cs" />
+    <Compile Include="Controllers\BuscadorAsesorController.Ejemplos.cs" />
     <Compile Include="Controllers\BuscadorController.cs" />
     <Compile Include="Controllers\CabRemesasPagoController.cs" />
     <Compile Include="Controllers\ChequesRegaloController.cs" />
@@ -1187,6 +1188,8 @@
     <Compile Include="Infraestructure\Buscador\Asesor\AsesorDTOs.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\BuscadorAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\DudaAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\PreguntaAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\EjemplosAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\FiltrosAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\ReglaPulidoAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\LimitesClientesAsesor.cs" />

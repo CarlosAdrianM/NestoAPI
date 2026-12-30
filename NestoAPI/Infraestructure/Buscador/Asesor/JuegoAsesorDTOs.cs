@@ -30,6 +30,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
     {
         public int Ganados { get; set; }
         public int Total { get; set; }
+        /// <summary>Por qué esta pregunta no ha sumado el punto (null si lo ha sumado o si es por el tope del día o una continuación). Aditivo.</summary>
+        public string Motivo { get; set; }
     }
 
     public class LineaPuntosAsesorDTO
