@@ -370,6 +370,12 @@ RETURN 1";
         public void DiferenciaReposicion_LaVueltaQueFaltaEnUbicaciones_QuedaPendienteDeUbicar() => Escenario(nameof(DiferenciaReposicion_LaVueltaQueFaltaEnUbicaciones_QuedaPendienteDeUbicar));
 
         [TestMethod]
+        public void DiferenciaReposicion_HastaConfirmarNadieMueveEseProducto() => Escenario(nameof(DiferenciaReposicion_HastaConfirmarNadieMueveEseProducto));
+
+        [TestMethod]
+        public void DiferenciaReposicion_SinTransaccion_NoSeMueveNada() => Escenario(nameof(DiferenciaReposicion_SinTransaccion_NoSeMueveNada));
+
+        [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
         {
             XDocument ssdl = EsquemaDesdeSsdl.Leer();
@@ -1853,7 +1859,7 @@ IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provoca
         /// El doble de prdExtrProducto no escribe en ExtractoProducto: el stock que se pone es el de DESPUÉS del movimiento (6: 5 en la
         /// empresa 1 y 1 en la espejo). Los dos huecos del caso, más lo que no cuenta (ya servido, otro almacén).
         /// </summary>
-        private async Task<NestoAPI.Infraestructure.Reposiciones.ResultadoMovimientoStock> VueltaDel38139(int enElSegundoHueco)
+        private async Task<NestoAPI.Infraestructure.Reposiciones.ResultadoMovimientoStock> VueltaDel38139(int enElSegundoHueco, Action antesDeConfirmar = null)
         {
             Sql("INSERT INTO dbo.Almacenes (Empresa, [Número], ControlUbicaciones) VALUES ('1', 'ALG', 1)");
             Sql("INSERT INTO dbo.Productos (Empresa, [Número], Grupo, Ubicar) VALUES ('1', '38139', 'COS', 1)");
@@ -1869,6 +1875,7 @@ IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provoca
                     {
                         Empresa = "1", Almacen = "ALG", Producto = "38139", Cantidad = 1, Traspaso = 81961, Texto = "Diferencia", Usuario = "NUEVAVISION\\Andre"
                     }).ConfigureAwait(false);
+                antesDeConfirmar?.Invoke();
                 transaccion.Commit();
                 return r;
             }
@@ -1881,6 +1888,57 @@ IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provoca
             Assert.AreEqual(1, r.UnidadesQueNoSeUbican, "Stock 6 y ubicaciones 6: ya cuadra");
             Assert.AreEqual(6, Contar("SELECT SUM(Cantidad) FROM dbo.Ubicaciones WHERE [Almacén] = 'ALG' AND Estado >= 0"));
             Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"), "El stock sí se ha movido");
+        }
+
+        /// <summary>
+        /// Carlos 30/12/26: ¿se puede descuadrar entre una operación y otra? Con el movimiento hecho y sin confirmar, otra conexión que
+        /// quiera mover el mismo producto (stock u hueco) se queda esperando (aquí, 200 ms y error 1222).
+        /// </summary>
+        private async Task DiferenciaReposicion_HastaConfirmarNadieMueveEseProducto()
+        {
+            var esperando = new List<string>();
+            _ = await VueltaDel38139(2, () =>
+            {
+                foreach (string otra in new[]
+                {
+                    "INSERT INTO dbo.ExtractoProducto (Empresa, [Número], [Almacén], Cantidad) VALUES ('3', '38139', 'ALG', -1)",
+                    "INSERT INTO dbo.Ubicaciones (Empresa, [Almacén], [Número], Cantidad, Estado, Pasillo, Fila, Columna, Usuario) VALUES ('1', 'ALG', '38139', 1, 2, '', '', '', 'x')"
+                })
+                {
+                    try
+                    {
+                        Sql("SET LOCK_TIMEOUT 200; " + otra);
+                    }
+                    catch (System.Data.SqlClient.SqlException ex) when (ex.Number == 1222)
+                    {
+                        esperando.Add(otra);
+                    }
+                }
+            }).ConfigureAwait(false);
+
+            Assert.AreEqual(2, esperando.Count, "Ni el stock ni las ubicaciones del producto se mueven hasta confirmar");
+        }
+
+        private async Task DiferenciaReposicion_SinTransaccion_NoSeMueveNada()
+        {
+            using (NVEntities db = Contexto())
+            {
+                InvalidOperationException error = null;
+                try
+                {
+                    _ = await new NestoAPI.Infraestructure.Reposiciones.TransaccionDiferenciasReposicionSql(db)
+                        .Mover(new NestoAPI.Infraestructure.Reposiciones.MovimientoStockDiferencia
+                        {
+                            Empresa = "1", Almacen = "ALG", Producto = "38139", Cantidad = 1, Traspaso = 81961, Texto = "Diferencia", Usuario = "x"
+                        }).ConfigureAwait(false);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    error = ex;
+                }
+                Assert.IsNotNull(error);
+                Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto") + Contar("SELECT COUNT(*) FROM dbo.Ubicaciones"));
+            }
         }
 
         private async Task DiferenciaReposicion_LaVueltaQueFaltaEnUbicaciones_QuedaPendienteDeUbicar()

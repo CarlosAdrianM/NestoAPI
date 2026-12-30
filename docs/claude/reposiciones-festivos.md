@@ -98,6 +98,10 @@ ELMAH. Decisión de Carlos, como ya decía el comentario del controlador («Leer
   (`ReglaEntradaDiferenciaUbicaciones`, pura). Stock = ExtractoProducto con el movimiento ya contabilizado
   (`LectorStockAlmacenSql.LeerStockConEspejo`); ubicado = Ubicaciones con Estado ≥ 0 (`IPuertaUbicaciones.LeerUbicado`); los dos de las
   empresas 1 y 3 y en la misma transacción. La salida no se toca.
+- ¿Se puede descuadrar entre una operación y otra? (Carlos 30/12/26) No: apunte de stock, lecturas de stock y de ubicado, y escritura en
+  Ubicaciones van en UNA transacción, la de `RepositorioDiferenciasReposicionSql.EnTransaccion`, que es la de los cuatro caminos (ajuste al
+  recibir, resolución, desacuerdo y «No está» a cero). Las dos lecturas bloquean el producto en el almacén (UPDLOCK, HOLDLOCK) hasta
+  confirmar: otro movimiento del mismo producto espera. `Mover` sin transacción lanza `InvalidOperationException` y no toca nada.
 - Lo que no se mete va en `ResultadoMovimientoStock.UnidadesQueNoSeUbican` y el mensaje lo dice: «No se han añadido a las ubicaciones de ALG
   1 ud.: ya estaban contadas en sus huecos.».
 - El producto 38139 se cuadra con `Scripts/OneShot_20261230_Ubicaciones_38139.sql` (SIN LANZAR). Las dos lecturas nuevas, SIN MEDIR.

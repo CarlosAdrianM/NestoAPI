@@ -21,8 +21,9 @@ namespace NestoAPI.Infraestructure.ExtractosProducto
         Task<int?> LeerStockSiNoAdmiteNegativo(NVEntities db, string empresa, string almacen, string producto);
 
         /// <summary>
-        /// El stock del producto en el almacén sumando la empresa por defecto y su espejo (el de Algete es de las dos), sin bloquear: la
-        /// cuenta que tiene que cuadrar con Ubicaciones (invariante «stock-alg-descuadrado-con-ubicaciones»).
+        /// El stock del producto en el almacén sumando la empresa por defecto y su espejo (el de Algete es de las dos): la cuenta que tiene
+        /// que cuadrar con Ubicaciones (invariante «stock-alg-descuadrado-con-ubicaciones»). Bloqueado (UPDLOCK, HOLDLOCK) hasta el final
+        /// de la transacción del llamante: nadie mueve ese producto entre esta lectura y lo que se escriba con ella.
         /// </summary>
         Task<int> LeerStockConEspejo(NVEntities db, string almacen, string producto);
     }
@@ -47,7 +48,7 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM Almacenes WHERE Empresa = @p0 AND [Númer
         }
 
         internal static readonly string SQL_STOCK_CON_ESPEJO = $@"
-SELECT CAST(ISNULL(SUM(Cantidad), 0) AS int) FROM ExtractoProducto
+SELECT CAST(ISNULL(SUM(Cantidad), 0) AS int) FROM ExtractoProducto WITH (UPDLOCK, HOLDLOCK)
 WHERE Empresa IN ('{Constantes.Empresas.EMPRESA_POR_DEFECTO}', '{Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO}') AND [Número] = @p0 AND [Almacén] = @p1";
 
         public Task<int> LeerStockConEspejo(NVEntities db, string almacen, string producto)

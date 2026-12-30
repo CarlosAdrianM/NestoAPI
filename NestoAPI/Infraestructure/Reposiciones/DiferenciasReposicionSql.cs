@@ -285,6 +285,12 @@ SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM Almacenes a INNER JOIN Productos pr 
             {
                 return new ResultadoMovimientoStock();
             }
+            // Stock y huecos, o los dos o ninguno: sin transacción, los bloqueos de las lecturas de abajo no durarían nada (Carlos 30/12/26)
+            if (db.Database.CurrentTransaction == null)
+            {
+                throw new InvalidOperationException("Un movimiento por diferencia de reposición solo se hace dentro de una transacción " +
+                    "(RepositorioDiferenciasReposicionSql.EnTransaccion).");
+            }
             string empresa = movimiento.Empresa;
             string usuario = UsuarioAuditoriaHelper.ParaAuditoria(movimiento.Usuario);
             // El núcleo común de los movimientos con traspaso (también los almacenes ficticios, NestoAPI#894)
