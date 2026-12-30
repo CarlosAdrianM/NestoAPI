@@ -88,6 +88,21 @@ ELMAH. Decisión de Carlos, como ya decía el comentario del controlador («Leer
   en «NoEstaba» u otra, «Revise el stock de {origen} antes de resolverla.»). Red de seguridad: si aun así prdExtrProducto da un error con
   «negativ», se traduce al mismo mensaje. No se guarda la resolución ni se mueve nada.
 
+### Diferencias de reposición: la vuelta no mete en Ubicaciones lo que nunca se quitó (producto 38139, 30/12/26)
+- Caso: reposición 81961 ALG → ALC. En ALC se leyó una unidad del 38139 que no iba en ella; el ajuste automático bajó 1 de ALG pero no quitó
+  nada de Ubicaciones (el producto está en dos huecos, ninguno el del traspaso, y no se elige uno a ciegas: `UnidadesSinHueco` = 1, y eso NO
+  cambia). Al resolverla como «error al recibir», la vuelta subió el stock y ADEMÁS metió 1 en Ubicaciones: stock 6, ubicaciones 7 (lo sacó
+  el invariante `stock-alg-descuadrado-con-ubicaciones`).
+- Arreglo en `TransaccionDiferenciasReposicionSql.Mover`, para toda ENTRADA (ajuste al recibir de menos, resolución y desacuerdo) en un almacén
+  con control de ubicaciones: solo entra lo que falta para llegar al stock, `min(cantidad, max(0, stock − ubicado))`
+  (`ReglaEntradaDiferenciaUbicaciones`, pura). Stock = ExtractoProducto con el movimiento ya contabilizado
+  (`LectorStockAlmacenSql.LeerStockConEspejo`); ubicado = Ubicaciones con Estado ≥ 0 (`IPuertaUbicaciones.LeerUbicado`); los dos de las
+  empresas 1 y 3 y en la misma transacción. La salida no se toca.
+- Lo que no se mete va en `ResultadoMovimientoStock.UnidadesQueNoSeUbican` y el mensaje lo dice: «No se han añadido a las ubicaciones de ALG
+  1 ud.: ya estaban contadas en sus huecos.».
+- El producto 38139 se cuadra con `Scripts/OneShot_20261230_Ubicaciones_38139.sql` (SIN LANZAR). Las dos lecturas nuevas, SIN MEDIR.
+- Tests: `DiferenciasReposicionTests.EntradaEnUbicaciones_*` y los mensajes; `CaminosTodoONadaLocalDbTests.DiferenciaReposicion_LaVuelta*`.
+
 ### La hora de llegada del calendario ya no es la que usa el motor de fechas (Carlos 03/12/26)
 - `ReposicionesCalendario.HoraLlegadaHabitual` sigue siendo la del calendario (la que se edita en PUT api/Reposiciones/Calendario, el valor
   inicial y el respaldo), pero el motor de fechas de entrega (#606) usa la aprendida de las lecturas reales de cada ruta

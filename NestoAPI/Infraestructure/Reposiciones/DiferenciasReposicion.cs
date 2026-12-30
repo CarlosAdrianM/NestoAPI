@@ -135,6 +135,8 @@ namespace NestoAPI.Infraestructure.Reposiciones
         public int? NumeroOrdenExtracto { get; set; }
         /// <summary>Unidades de una salida que no se han podido quitar de ningún hueco (Ubicaciones se queda con ellas).</summary>
         public int UnidadesSinHueco { get; set; }
+        /// <summary>Unidades de una entrada que no se han metido en Ubicaciones porque ya estaban contadas en sus huecos (30/12/26).</summary>
+        public int UnidadesQueNoSeUbican { get; set; }
     }
 
     /// <summary>Lo que ha pasado con el ajuste del origen de una diferencia al terminar la recepción.</summary>
@@ -315,7 +317,7 @@ namespace NestoAPI.Infraestructure.Reposiciones
                 PrimeroPendienteDeUbicar = false
             }).ConfigureAwait(false);
             resultado.Ajuste = AjustesDiferenciaReposicion.HECHO;
-            resultado.Mensaje = SinHueco(movimiento, fila.Origen);
+            resultado.Mensaje = AvisoUbicaciones(movimiento, fila.Origen);
             await t.GuardarAjuste(id, resultado.Ajuste, movimiento?.NumeroOrdenExtracto, resultado.Mensaje).ConfigureAwait(false);
             if (fila.Diferencia < 0)
             {
@@ -449,7 +451,7 @@ namespace NestoAPI.Infraestructure.Reposiciones
                             throw new NestoBusinessException(MensajeSinStockEnOrigen(fila, resolucion, null, -plan.Origen), ex);
                         }
                         numeroOrigen = movimiento?.NumeroOrdenExtracto;
-                        avisos.Add(SinHueco(movimiento, fila.Origen));
+                        avisos.Add(AvisoUbicaciones(movimiento, fila.Origen));
                         // «Confirmada» de una falta que no se ajustó al recibir: lo que no llegó vuelve ahora a contar en el origen
                         if (plan.Origen > 0 && fila.Diferencia < 0)
                         {
@@ -460,7 +462,7 @@ namespace NestoAPI.Infraestructure.Reposiciones
                     {
                         ResultadoMovimientoStock movimiento = await t.Mover(Movimiento(empresa, fila, fila.Destino, plan.Destino, resolucion, quien)).ConfigureAwait(false);
                         numeroDestino = movimiento?.NumeroOrdenExtracto;
-                        avisos.Add(SinHueco(movimiento, fila.Destino));
+                        avisos.Add(AvisoUbicaciones(movimiento, fila.Destino));
                     }
                     mensaje = string.Join(" ", new[] { "Stock corregido: " + plan.Descripcion(fila) }.Concat(avisos.Where(a => a != null)));
                 }
@@ -528,7 +530,7 @@ namespace NestoAPI.Infraestructure.Reposiciones
                         {
                             numeroDestino = hecho?.NumeroOrdenExtracto ?? numeroDestino;
                         }
-                        avisos.Add(SinHueco(hecho, movimiento.Almacen));
+                        avisos.Add(AvisoUbicaciones(hecho, movimiento.Almacen));
                     }
                     mensaje = string.Join(" ", new[] { "Stock corregido: la baja queda en el almacén al que se ha imputado." }.Concat(avisos.Where(a => a != null)));
                 }
@@ -783,11 +785,17 @@ namespace NestoAPI.Infraestructure.Reposiciones
                 : new List<string>();
         }
 
-        private static string SinHueco(ResultadoMovimientoStock movimiento, string almacen)
+        /// <summary>Lo que hay que saber de los huecos tras el movimiento, o null si han quedado como el stock.</summary>
+        private static string AvisoUbicaciones(ResultadoMovimientoStock movimiento, string almacen)
         {
             int sinHueco = movimiento?.UnidadesSinHueco ?? 0;
-            return sinHueco > 0
-                ? $"No se han encontrado en ningún hueco de {almacen} {sinHueco} ud. que había que quitar de Ubicaciones: revíselo."
+            if (sinHueco > 0)
+            {
+                return $"No se han encontrado en ningún hueco de {almacen} {sinHueco} ud. que había que quitar de Ubicaciones: revíselo.";
+            }
+            int noSeUbican = movimiento?.UnidadesQueNoSeUbican ?? 0;
+            return noSeUbican > 0
+                ? $"No se han añadido a las ubicaciones de {almacen} {noSeUbican} ud.: ya estaban contadas en sus huecos."
                 : null;
         }
 

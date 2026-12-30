@@ -19,6 +19,12 @@ namespace NestoAPI.Infraestructure.ExtractosProducto
         /// almacén y empresa, bloqueada (UPDLOCK, HOLDLOCK) hasta el final de la transacción del llamante.
         /// </summary>
         Task<int?> LeerStockSiNoAdmiteNegativo(NVEntities db, string empresa, string almacen, string producto);
+
+        /// <summary>
+        /// El stock del producto en el almacén sumando la empresa por defecto y su espejo (el de Algete es de las dos), sin bloquear: la
+        /// cuenta que tiene que cuadrar con Ubicaciones (invariante «stock-alg-descuadrado-con-ubicaciones»).
+        /// </summary>
+        Task<int> LeerStockConEspejo(NVEntities db, string almacen, string producto);
     }
 
     public class LectorStockAlmacenSql : ILectorStockAlmacen
@@ -38,6 +44,19 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM Almacenes WHERE Empresa = @p0 AND [Númer
             }
             return db.Database.SqlQuery<int?>(SQL_STOCK_SI_NO_ADMITE_NEGATIVO,
                 Char("@p0", empresa?.Trim(), 3), Char("@p1", almacen?.Trim(), 3), Char("@p2", producto?.Trim(), 15)).FirstOrDefaultAsync();
+        }
+
+        internal static readonly string SQL_STOCK_CON_ESPEJO = $@"
+SELECT CAST(ISNULL(SUM(Cantidad), 0) AS int) FROM ExtractoProducto
+WHERE Empresa IN ('{Constantes.Empresas.EMPRESA_POR_DEFECTO}', '{Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO}') AND [Número] = @p0 AND [Almacén] = @p1";
+
+        public Task<int> LeerStockConEspejo(NVEntities db, string almacen, string producto)
+        {
+            if (db == null)
+            {
+                throw new ArgumentNullException(nameof(db));
+            }
+            return db.Database.SqlQuery<int>(SQL_STOCK_CON_ESPEJO, Char("@p0", producto?.Trim(), 15), Char("@p1", almacen?.Trim(), 3)).SingleAsync();
         }
 
         private static SqlParameter Char(string nombre, string valor, int longitud)

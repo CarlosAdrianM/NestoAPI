@@ -205,6 +205,47 @@ namespace NestoAPI.Tests.Infrastructure.Reposiciones
             StringAssert.Contains(resultado.Single().Mensaje, "ningún hueco");
         }
 
+        // ---------------------------------------------------------------- lo que entra en Ubicaciones (producto 38139, 30/12/26)
+
+        [DataTestMethod]
+        [DataRow(1, 6, 6, 0, "38139: la salida no quitó nada de los huecos, ya están las 6")]
+        [DataRow(1, 6, 5, 1, "Cuadrado antes de la entrada: entra todo")]
+        [DataRow(3, 10, 4, 3, "Faltaban ubicaciones de antes: entra todo, ni una más")]
+        [DataRow(3, 10, 8, 2, "La salida quitó solo una parte: entra lo que falta")]
+        [DataRow(2, 5, 9, 0, "Sobran ubicaciones: nada")]
+        [DataRow(1, -1, 0, 0, "Stock negativo: nada que ubicar")]
+        [DataRow(0, 5, 0, 0, "Sin entrada")]
+        [DataRow(-1, 5, 0, 0, "Una salida no es cosa de esta regla")]
+        public void EntradaEnUbicaciones_SoloLoQueFaltaParaLlegarAlStock(int cantidad, int stock, int ubicado, int esperado, string caso)
+        {
+            Assert.AreEqual(esperado, ReglaEntradaDiferenciaUbicaciones.UnidadesQueEntran(cantidad, stock, ubicado), caso);
+        }
+
+        [TestMethod]
+        public async Task Ajustar_EntradaQueYaEstabaEnSusHuecos_LoDiceEnElMensaje()
+        {
+            LaTransaccionLee(Caso80915());
+            A.CallTo(() => transaccion.Mover(A<MovimientoStockDiferencia>._)).Returns(new ResultadoMovimientoStock { NumeroOrdenExtracto = 9, UnidadesQueNoSeUbican = 1 });
+
+            List<ResultadoAjusteDiferencia> resultado = await Servicio().AjustarOrigenTrasRecibir("1", new[] { 1 }, "x");
+
+            Assert.AreEqual(AjustesDiferenciaReposicion.HECHO, resultado.Single().Ajuste);
+            Assert.AreEqual("No se han añadido a las ubicaciones de ALG 1 ud.: ya estaban contadas en sus huecos.", resultado.Single().Mensaje);
+        }
+
+        [TestMethod]
+        public async Task Resolver_LaVueltaQueYaEstabaEnSusHuecos_LoDiceEnElMensaje()
+        {
+            LaTransaccionLee(Caso80906(AjustesDiferenciaReposicion.HECHO));
+            A.CallTo(() => transaccion.Mover(A<MovimientoStockDiferencia>.That.Matches(m => m.Cantidad == 1)))
+                .Returns(new ResultadoMovimientoStock { NumeroOrdenExtracto = 11, UnidadesQueNoSeUbican = 1 });
+
+            ResultadoResolverDiferenciaReposicionDTO resultado = await Servicio().Resolver("1", 2,
+                new ResolverDiferenciaReposicionDTO { Resolucion = "ErrorRecepcion" }, Usuario("Carlos", "Dirección"));
+
+            StringAssert.Contains(resultado.Mensaje, "No se han añadido a las ubicaciones de ALC 1 ud.: ya estaban contadas en sus huecos.");
+        }
+
         // ---------------------------------------------------------------- resolver: qué se mueve
 
         // (diferencia, ¿ajustada al recibir?, resolución) → (movimiento en el origen, movimiento en el destino)

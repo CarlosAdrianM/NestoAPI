@@ -364,6 +364,12 @@ RETURN 1";
         public void AnulacionPendiente_AnuladaAMano_SeCierraSuPeticion() => Escenario(nameof(AnulacionPendiente_AnuladaAMano_SeCierraSuPeticion));
 
         [TestMethod]
+        public void DiferenciaReposicion_LaVueltaQueYaEstaEnSusHuecos_NoSeUbica() => Escenario(nameof(DiferenciaReposicion_LaVueltaQueYaEstaEnSusHuecos_NoSeUbica));
+
+        [TestMethod]
+        public void DiferenciaReposicion_LaVueltaQueFaltaEnUbicaciones_QuedaPendienteDeUbicar() => Escenario(nameof(DiferenciaReposicion_LaVueltaQueFaltaEnUbicaciones_QuedaPendienteDeUbicar));
+
+        [TestMethod]
         public void EsquemaDesdeSsdl_TiposNulosClaveEIdentidad()
         {
             XDocument ssdl = EsquemaDesdeSsdl.Leer();
@@ -1839,6 +1845,51 @@ IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provoca
             Assert.AreEqual(CodigosEnvioPerdido.PASO_NO_PERMITIDO, error.Context?.ErrorCode);
             Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto") + Contar("SELECT COUNT(*) FROM dbo.Ubicaciones") + Contar("SELECT COUNT(*) FROM dbo.AsientosPrueba"));
             Assert.AreEqual(100, Contar("SELECT TraspasoAlmacén FROM dbo.ContadoresGlobales WHERE id = 1"));
+        }
+
+        // ---- Producto 38139, reposición 81961 (30/12/26): la vuelta de una diferencia no mete en Ubicaciones lo que nunca se quitó ----
+
+        /// <summary>
+        /// El doble de prdExtrProducto no escribe en ExtractoProducto: el stock que se pone es el de DESPUÉS del movimiento (6: 5 en la
+        /// empresa 1 y 1 en la espejo). Los dos huecos del caso, más lo que no cuenta (ya servido, otro almacén).
+        /// </summary>
+        private async Task<NestoAPI.Infraestructure.Reposiciones.ResultadoMovimientoStock> VueltaDel38139(int enElSegundoHueco)
+        {
+            Sql("INSERT INTO dbo.Almacenes (Empresa, [Número], ControlUbicaciones) VALUES ('1', 'ALG', 1)");
+            Sql("INSERT INTO dbo.Productos (Empresa, [Número], Grupo, Ubicar) VALUES ('1', '38139', 'COS', 1)");
+            Sql("INSERT INTO dbo.ExtractoProducto (Empresa, [Número], [Almacén], Cantidad) VALUES ('1', '38139', 'ALG', 5), ('3', '38139', 'ALG', 1), ('1', '38139', 'ALC', 9)");
+            Sql("INSERT INTO dbo.Ubicaciones (Empresa, [Almacén], [Número], Cantidad, Estado, Pasillo, Fila, Columna, Usuario) VALUES " +
+                "('1', 'ALG', '38139', 4, 0, '001', '002', '010', 'x'), ('3', 'ALG', '38139', @p0, 0, '006', '003', '001', 'x'), " +
+                "('1', 'ALG', '38139', 8, -4, '001', '002', '010', 'x'), ('1', 'ALC', '38139', 9, 0, '001', '001', '001', 'x')", enElSegundoHueco);
+            using (NVEntities db = Contexto())
+            using (System.Data.Entity.DbContextTransaction transaccion = db.Database.BeginTransaction())
+            {
+                NestoAPI.Infraestructure.Reposiciones.ResultadoMovimientoStock r = await new NestoAPI.Infraestructure.Reposiciones.TransaccionDiferenciasReposicionSql(db)
+                    .Mover(new NestoAPI.Infraestructure.Reposiciones.MovimientoStockDiferencia
+                    {
+                        Empresa = "1", Almacen = "ALG", Producto = "38139", Cantidad = 1, Traspaso = 81961, Texto = "Diferencia", Usuario = "NUEVAVISION\\Andre"
+                    }).ConfigureAwait(false);
+                transaccion.Commit();
+                return r;
+            }
+        }
+
+        private async Task DiferenciaReposicion_LaVueltaQueYaEstaEnSusHuecos_NoSeUbica()
+        {
+            NestoAPI.Infraestructure.Reposiciones.ResultadoMovimientoStock r = await VueltaDel38139(2).ConfigureAwait(false);
+
+            Assert.AreEqual(1, r.UnidadesQueNoSeUbican, "Stock 6 y ubicaciones 6: ya cuadra");
+            Assert.AreEqual(6, Contar("SELECT SUM(Cantidad) FROM dbo.Ubicaciones WHERE [Almacén] = 'ALG' AND Estado >= 0"));
+            Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto"), "El stock sí se ha movido");
+        }
+
+        private async Task DiferenciaReposicion_LaVueltaQueFaltaEnUbicaciones_QuedaPendienteDeUbicar()
+        {
+            NestoAPI.Infraestructure.Reposiciones.ResultadoMovimientoStock r = await VueltaDel38139(1).ConfigureAwait(false);
+
+            Assert.AreEqual(0, r.UnidadesQueNoSeUbican);
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Ubicaciones WHERE [Almacén] = 'ALG' AND Estado = 2 AND Cantidad = 1"));
+            Assert.AreEqual(6, Contar("SELECT SUM(Cantidad) FROM dbo.Ubicaciones WHERE [Almacén] = 'ALG' AND Estado >= 0"));
         }
 
         private async Task EnvioPerdido_YaRegistrado_409YNoSeCreaOtraNota()

@@ -293,9 +293,15 @@ namespace NestoAPI.Infraestructure.Ubicaciones
         /// origen al recibir de menos, o una resolución): «pendiente de ubicar» (estado 2), como las demás entradas, para que al
         /// comprobarla se ubique. Sin NºTraspasoRepo: no es la entrada del traspaso en su destino (lo mismo que haría
         /// prdExtrProducto con un diario que no es el de entrada de reposiciones). El llamante ya sabe que el almacén lleva
-        /// control de ubicaciones y el producto se ubica.
+        /// control de ubicaciones y el producto se ubica y cuánto falta en Ubicaciones (<see cref="ReglaEntradaDiferenciaUbicaciones"/>).
         /// </summary>
         Task<ResumenUbicaciones> EntradaPorDiferenciaReposicion(string empresa, string almacen, string producto, int cantidad, int numeroTraspaso, string usuario);
+
+        /// <summary>
+        /// Lo que suman las ubicaciones vivas (Estado 0 o mayor: libres, reservadas y pendientes de ubicar) del producto en el almacén, en la
+        /// empresa por defecto y su espejo; bloqueadas hasta el final de la transacción. Producto 38139, 30/12/26.
+        /// </summary>
+        Task<int> LeerUbicado(string almacen, string producto);
 
         /// <summary>
         /// NestoAPI#634: lo que sale de un almacén con control de ubicaciones por una diferencia de reposición (el ajuste del

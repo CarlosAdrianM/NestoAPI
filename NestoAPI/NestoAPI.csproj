@@ -2012,6 +2012,7 @@
     <Compile Include="Infraestructure\Ubicaciones\PuertaUbicacionesSql.cs" />
     <Compile Include="Infraestructure\Ubicaciones\RegistroMovimientosUbicacionSql.cs" />
     <Compile Include="Infraestructure\Ubicaciones\RepositorioCuadreUbicaciones.cs" />
+    <Compile Include="Infraestructure\Ubicaciones\ReglaEntradaDiferenciaUbicaciones.cs" />
     <Compile Include="Controllers\EventosController.cs" />
     <Compile Include="Controllers\PruebasEntregaController.cs" />
     <Compile Include="Controllers\RepartoPropioController.cs" />

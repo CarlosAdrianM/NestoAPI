@@ -468,6 +468,14 @@ ELSE
             int numeroTraspaso, string usuario) =>
             EntradaPendienteDeUbicar(empresa, almacen, producto, cantidad, numeroTraspaso, usuario, TipoMovimientoUbicacion.DiferenciaDeReposicion);
 
+        // La misma cuenta que el invariante «stock-alg-descuadrado-con-ubicaciones»
+        internal static readonly string SQL_UBICADO = $@"
+SELECT CAST(ISNULL(SUM(Cantidad), 0) AS int) FROM Ubicaciones WITH (UPDLOCK, HOLDLOCK)
+WHERE Empresa IN ('{Constantes.Empresas.EMPRESA_POR_DEFECTO}', '{Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO}') AND [Número] = @p0 AND [Almacén] = @p1 AND Estado >= 0";
+
+        public Task<int> LeerUbicado(string almacen, string producto) =>
+            db.Database.SqlQuery<int>(SQL_UBICADO, Char("@p0", producto?.Trim(), 15), Char("@p1", almacen?.Trim(), 3)).SingleAsync();
+
         /// <summary>El núcleo de las entradas «pendiente de ubicar» sin NºTraspasoRepo (diferencias de reposición, almacenes ficticios).</summary>
         private async Task<ResumenUbicaciones> EntradaPendienteDeUbicar(string empresa, string almacen, string producto, int cantidad,
             int numeroTraspaso, string usuario, TipoMovimientoUbicacion tipo)

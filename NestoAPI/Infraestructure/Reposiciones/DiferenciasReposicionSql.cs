@@ -305,8 +305,17 @@ SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM Almacenes a INNER JOIN Productos pr 
             {
                 if (movimiento.Cantidad > 0)
                 {
-                    _ = await puerta.EntradaPorDiferenciaReposicion(empresa, movimiento.Almacen, movimiento.Producto, movimiento.Cantidad,
-                        movimiento.Traspaso, usuario).ConfigureAwait(false);
+                    // Producto 38139 (30/12/26): la salida que ahora se deshace pudo no quitar nada de los huecos (UnidadesSinHueco); solo
+                    // se mete lo que falta para llegar al stock, que ya lleva la entrada de arriba
+                    int stock = await new LectorStockAlmacenSql().LeerStockConEspejo(db, movimiento.Almacen, movimiento.Producto).ConfigureAwait(false);
+                    int ubicado = await puerta.LeerUbicado(movimiento.Almacen, movimiento.Producto).ConfigureAwait(false);
+                    int entran = ReglaEntradaDiferenciaUbicaciones.UnidadesQueEntran(movimiento.Cantidad, stock, ubicado);
+                    if (entran > 0)
+                    {
+                        _ = await puerta.EntradaPorDiferenciaReposicion(empresa, movimiento.Almacen, movimiento.Producto, entran,
+                            movimiento.Traspaso, usuario).ConfigureAwait(false);
+                    }
+                    respuesta.UnidadesQueNoSeUbican = movimiento.Cantidad - entran;
                 }
                 else
                 {
