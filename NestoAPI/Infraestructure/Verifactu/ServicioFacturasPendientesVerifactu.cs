@@ -31,6 +31,13 @@ namespace NestoAPI.Infraestructure.Verifactu
         /// (supera el límite legal, es rectificativa, ya está registrada...).
         /// </summary>
         Task<ResultadoReintentoVerifactuDTO> DeclararSimplificada(string empresa, string numeroFactura, string motivo, string usuario);
+
+        /// <summary>
+        /// CV2600877 (30/12/26): rellena los datos fiscales vacíos de una factura sin registro con los de la ficha principal del cliente y la
+        /// manda a Verifactu. Con <paramref name="ensayo"/>, solo dice qué cambiaría. Null si no existe; Exitoso y DatosCompletados = false
+        /// si no se puede.
+        /// </summary>
+        Task<ResultadoReintentoVerifactuDTO> CompletarDatosFiscales(string empresa, string numeroFactura, bool ensayo, string usuario);
     }
 
     /// <summary>
@@ -68,6 +75,9 @@ namespace NestoAPI.Infraestructure.Verifactu
         private readonly Func<CabFacturaVta, Task<VerifactuResponse>> subsanar;
         private readonly Func<DateTime> hoy;
 
+        /// <summary>La escritura todo o nada (con el contexto falso de los tests no hay transacción que abrir).</summary>
+        internal Func<string, Func<Task>, Task> TodoONada { get; set; }
+
         public ServicioFacturasPendientesVerifactu() : this(null)
         {
         }
@@ -81,6 +91,7 @@ namespace NestoAPI.Infraestructure.Verifactu
             this.reenviar = reenviar ?? ReenviarConServicioFacturas;
             this.subsanar = subsanar ?? SubsanarConServicioFacturas;
             this.hoy = hoy ?? (() => DateTime.Today);
+            TodoONada = (operacion, cuerpo) => UnidadDeTrabajo.TodoONadaAsync(this.db, operacion, u => cuerpo());
         }
 
         public Task<List<FacturaPendienteVerifactuDTO>> Listar() => Listar(false);
@@ -284,7 +295,7 @@ namespace NestoAPI.Infraestructure.Verifactu
                 case SITUACION_NO_DECLARADA:
                     return "Apartada con «No declarar»: ni se reintenta ni avisa. Si se corrige el dato, pulsad Reintentar y se volverá a declarar.";
                 case SITUACION_SIN_DATOS_FISCALES:
-                    return "Se creó fuera de Nesto/API sin datos fiscales y no se puede declarar. Avisad a Carlos para revisarla a mano.";
+                    return "La factura se creó sin el nombre o el NIF del cliente, o con un NIF que no vale, y no se puede declarar. Ponedlos bien en la ficha principal del cliente y avisad a Informática para completar los datos de la factura.";
                 default:
                     return "Todavía no se ha enviado. Se envía sola cada hora; podéis pulsar Reintentar para no esperar.";
             }
@@ -378,6 +389,110 @@ namespace NestoAPI.Infraestructure.Verifactu
                     ". Se envía sola en menos de una hora; podéis pulsar Reintentar para no esperar.",
                 Factura = Mapear(factura, null)
             };
+        }
+
+        /// <summary>
+        /// CV2600877 (cliente 17159; Carlos 30/12/26): la factura se creó cuando la ficha principal no tenía nombre, así que no se puede
+        /// declarar («SinDatosFiscales»: ni el job ni «Reintentar» la tocan). Con el nombre ya en la ficha, esto rellena en la factura los
+        /// datos fiscales VACÍOS (nunca pisa uno guardado), la saca de la exclusión y la manda por el mismo camino que «Reintentar».
+        /// La ficha tiene que cumplir lo mismo que para facturar (<see cref="Facturas.ReglaDatosFiscalesParaFacturar"/>).
+        /// </summary>
+        public async Task<ResultadoReintentoVerifactuDTO> CompletarDatosFiscales(string empresa, string numeroFactura, bool ensayo, string usuario)
+        {
+            string numero = numeroFactura?.Trim();
+            string codigoEmpresa = empresa?.Trim();
+            CabFacturaVta factura = await db.CabsFacturasVtas
+                .FirstOrDefaultAsync(f => f.Empresa == codigoEmpresa && f.Número == numero).ConfigureAwait(false);
+            if (factura == null)
+            {
+                return null;
+            }
+            if (TieneRegistro(factura))
+            {
+                return NoSeCompleta(factura, ensayo, $"La factura {numero} ya tiene registro en Verifactu (estado {factura.VerifactuEstado?.Trim()}): " +
+                    "sus datos fiscales no se cambian.");
+            }
+            if (!Facturas.DatosFiscalesFactura.LeFaltan(factura))
+            {
+                return NoSeCompleta(factura, ensayo, $"A la factura {numero} no le falta ni el nombre ni el NIF: no hay nada que completar.");
+            }
+
+            List<Cliente> principales = await Facturas.DatosFiscalesFactura.LeerPrincipales(db, factura.Nº_Cliente).ConfigureAwait(false);
+            string motivoFicha = MotivoFichaNoVale(factura, principales);
+            if (motivoFicha != null)
+            {
+                return NoSeCompleta(factura, ensayo, motivoFicha);
+            }
+            Facturas.DatosFiscalesFactura datos = Facturas.DatosFiscalesFactura.DeLaFicha(db, principales.Single());
+            List<CambioDatoFiscalDTO> cambios = datos.QueCompletaria(factura);
+            if (!cambios.Any(c => c.Campo == nameof(CabFacturaVta.NombreFiscal) || c.Campo == nameof(CabFacturaVta.CifNif)))
+            {
+                return NoSeCompleta(factura, ensayo, $"Lo que le falta a la factura {numero} tampoco está en la ficha principal del cliente " +
+                    $"{factura.Nº_Cliente?.Trim()}: escríbalo en la ficha y vuelva a intentarlo.");
+            }
+            if (ensayo)
+            {
+                return new ResultadoReintentoVerifactuDTO
+                {
+                    Exitoso = true,
+                    Ensayo = true,
+                    Mensaje = $"Ensayo: se completarían los datos de la factura {numero} y se enviaría a Verifactu. No se ha hecho nada.",
+                    Cambios = cambios,
+                    Factura = Mapear(factura, null)
+                };
+            }
+
+            string usuarioAuditoria = UsuarioAuditoriaHelper.ParaAuditoria(usuario);
+            await TodoONada($"Completar los datos fiscales de la factura {numero}", async () =>
+            {
+                // Modificaciones.Usuario es Computed en el EDMX (lo rellena suser_sname()): el usuario real va en el texto.
+                _ = db.Modificaciones.Add(new Modificacion
+                {
+                    Tabla = "CabFacturaVta",
+                    Anterior = $"Factura {numero} {string.Join(" ", cambios.Select(c => $"{c.Campo}={c.Antes}"))} " +
+                        $"VerifactuEstado={factura.VerifactuEstado?.Trim()} VerifactuUltimoError={factura.VerifactuUltimoError?.Trim()}",
+                    Nuevo = $"Datos fiscales completados con la ficha principal del cliente {factura.Nº_Cliente?.Trim()}: " +
+                        $"{string.Join(" ", cambios.Select(c => $"{c.Campo}={c.Despues}"))}. Usuario: {usuarioAuditoria}",
+                    Usuario = usuarioAuditoria
+                });
+                datos.CompletarEn(factura);
+                factura.VerifactuEstado = null;
+                factura.VerifactuUltimoError = null;
+                _ = await db.SaveChangesAsync().ConfigureAwait(false);
+            }).ConfigureAwait(false);
+
+            // Ya confirmado: si Verifactu no responde, los datos quedan puestos y la manda el job
+            ResultadoReintentoVerifactuDTO resultado = await Reintentar(codigoEmpresa, numero).ConfigureAwait(false);
+            resultado.DatosCompletados = true;
+            resultado.Cambios = cambios;
+            resultado.Mensaje = $"Datos fiscales de la factura {numero} completados. {resultado.Mensaje}";
+            return resultado;
+        }
+
+        private ResultadoReintentoVerifactuDTO NoSeCompleta(CabFacturaVta factura, bool ensayo, string motivo)
+            => new ResultadoReintentoVerifactuDTO { Exitoso = false, Ensayo = ensayo, Mensaje = motivo, Factura = Mapear(factura, null) };
+
+        /// <summary>Lo mismo que se le exige a la ficha para facturar, dicho para completar (null si vale).</summary>
+        private static string MotivoFichaNoVale(CabFacturaVta factura, List<Cliente> principales)
+        {
+            // El NIF solo se exige si a la factura le falta y es de las que tienen que llevarlo
+            bool exigeNif = string.IsNullOrWhiteSpace(factura.CifNif) && Facturas.ReglaDatosFiscalesParaFacturar.ExigeNif(
+                factura.Empresa, factura.IVA, RegistroSeriesVerifactu.EsSerieRectificativa(factura.Serie));
+            Facturas.DecisionDatosFiscalesFactura decision = Facturas.ReglaDatosFiscalesParaFacturar.Decidir(factura.Nº_Cliente?.Trim(),
+                principales.Select(c => new Facturas.FichaFiscalPrincipal { Contacto = c.Contacto, Nombre = c.Nombre, Nif = c.CIF_NIF }), exigeNif);
+            if (decision.SePuedeFacturar)
+            {
+                return null;
+            }
+            if (decision.Codigo != Facturas.ReglaDatosFiscalesParaFacturar.CODIGO)
+            {
+                return decision.Motivo;
+            }
+            Cliente ficha = principales.Single();
+            bool sinNombre = Clientes.NombreFiscalPlaceholder.NoEsNombreFiscalValido(ficha.Nombre);
+            string falta = !sinNombre ? "NIF" : string.IsNullOrWhiteSpace(ficha.CIF_NIF) && exigeNif ? "nombre fiscal ni NIF" : "nombre fiscal";
+            return $"La ficha principal del cliente {factura.Nº_Cliente?.Trim()} (contacto {ficha.Contacto?.Trim()}) no tiene {falta}: " +
+                $"escríbalo en la ficha del cliente y vuelva a completar los datos de la factura {factura.Número?.Trim()}.";
         }
 
         /// <summary>

@@ -1635,11 +1635,29 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
   `NestoViejo_FacturaSinNombreFiscal_Modo` que EMPIEZA en Sombra (rastro en `NestoViejoSombra`, Operacion `FacturaSinNombreFiscal`); en
   Bloqueo, RAISERROR y ROLLBACK de la transacción de `prdCrearFacturaVta`, como `trgCabFacturaVtaNestoViejo` (#590), que si ya está en
   Bloqueo deja a este sin nada que hacer.
-- El invariante `factura-sin-datos-fiscales` no cambia de consulta; solo su «Qué hacer» dice de dónde puede venir ya.
+- El invariante `factura-sin-datos-fiscales` no cambia de consulta; solo su «Qué hacer» dice de dónde puede venir ya y cómo se arregla.
 - Tests: `ReglaDatosFiscalesParaFacturarTests` (regla, `ExigeNif`, CrearFactura sin llamar al SP sin nombre o completa sin NIF,
   rectificativa y cliente de simplificadas sin NIF llegan al SP, sin poder leer sigue, la ficha principal sin nombre no se guarda),
   `ServicioFacturarFinDeMesTests.Facturar_FichaPrincipalSinNombre_…` y `…SinNif_…`, y `GestorClientesTests.…FichaPrincipalSinNombre_400…`.
   Los fixtures del fin de mes llevan ya nombre y NIF en sus fichas principales.
+
+## Completar los datos fiscales de una factura que se creó sin ellos (CV2600877, 30/12/26)
+- Caso: CV2600877 (cliente 17159, 18/12/26), creada antes de la regla de arriba con `NombreFiscal` vacío: «SinDatosFiscales», que ni el job ni
+  «Reintentar» tocan, y todas las noches en el invariante. No había cómo arreglarla sin tocar la tabla.
+- `POST api/Verifactu/CompletarDatosFiscales {Empresa, Numero, Ensayo}` (sin `Ensayo` = ensayo). Administración, Dirección e Informática
+  (`PuedeGestionar`; «Declarar como simplificada» sigue siendo solo de Administración y Dirección, decisión del 29/09/26).
+- Solo una factura SIN registro (sin UUID) a la que le falte el nombre o el NIF. Lee la ficha principal con el mismo código que al facturar
+  (`DatosFiscalesFactura`, sacado de `PersistirDatosFiscalesFactura`: qué campo de la ficha va a cuál de la factura) y le exige lo mismo que
+  `ReglaDatosFiscalesParaFacturar` (una sola principal y con nombre; el NIF, solo si a la factura le falta y tiene que llevarlo). Rellena SOLO los
+  campos vacíos (nombre, NIF, dirección, CP, población y provincia), nunca pisa uno guardado; pone a null `VerifactuEstado` y
+  `VerifactuUltimoError` y deja rastro en Modificaciones («CabFacturaVta», antes y después, con el usuario). Todo o nada.
+- Después de confirmar, la manda por el mismo camino que «Reintentar» (una de hace más de un día va por la subsanación con rechazo previo X).
+  Si Verifactu no la acepta: 200 con `DatosCompletados` true, `Exitoso` false y el motivo; los datos quedan puestos y la reintenta el job.
+- Respuesta: `ResultadoReintentoVerifactuDTO` con `Ensayo`, `DatosCompletados` y `Cambios` [{Campo, Antes, Despues}] aditivos. 404 con cuerpo si
+  no existe; 400 si ya está registrada, no le falta nada o la ficha no lo tiene (dice qué escribir en ella).
+- Orden para la CV2600877: escribir el nombre fiscal REAL en la ficha principal del 17159, ensayo, y sin ensayo.
+- Tests: `ServicioFacturasPendientesVerifactuTests.CompletarDatosFiscales_*` y `Controlador_CompletarDatosFiscales_*`;
+  `CaminosTodoONadaLocalDbTests.CompletarDatosFiscales_*` (LocalDB: confirmado antes de enviar; si falla el rastro, nada).
 
 ## Suplidos en la factura y en el Facturae (22/12/26)
 - Por qué: aparatos vendidos a un organismo público de Canarias (cliente 40736, IVA «EX»). La agencia de aduanas exige el IGIC de importación
@@ -1729,7 +1747,7 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
     «Reintentar»); si es de hace más de un día, por la subsanación con rechazo previo X, como cualquier otra sin registro. Retirados el
     motivo, la situación «Solo suplidos: pendiente del asesor» y su «qué hacer».
   - Facturae: el mismo `Separar` (`Normales` y `Suplidos`); el fichero no cambia. `AVISO_SUPLIDOS_VERIFACTU` dice ahora lo que hacen el
-    PDF y Verifactu (fuera de la base; el total del registro los incluye, pendiente del asesor) y, solo de suplidos,
+    PDF y Verifactu (fuera de la base; y fuera del importe total del registro) y, solo de suplidos,
     `AVISO_SOLO_SUPLIDOS_VERIFACTU` dice que se registra con una única línea «no sujeta».
   - QUÉ PREGUNTAR AL ASESOR FISCAL: ¿los suplidos cuentan en la prorrata? (punto siguiente).
 - Prorrata y consultas de IVA: no hay ningún objeto en la BD con la prorrata (se hace a mano); por revisar con Carlos este trimestre. En

@@ -1676,15 +1676,8 @@ namespace NestoAPI.Infraestructure.Facturas
                     usuario: cabPedido.Usuario);
             }
 
-            // Buscar el cliente principal (datos fiscales)
-            // IMPORTANTE: Los clientes siempre están en EMPRESA_POR_DEFECTO ('1'),
-            // incluso cuando la factura se crea en empresa espejo ('3') por traspaso.
-            // Por eso buscamos el cliente en la empresa por defecto, no en la empresa de la factura.
-            var clientesPrincipales = await db.Clientes
-                .Where(c => c.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO
-                    && c.Nº_Cliente == factura.Nº_Cliente
-                    && c.ClientePrincipal)
-                .ToListAsync();
+            // Buscar el cliente principal (datos fiscales), siempre en la empresa por defecto aunque la factura sea de la espejo
+            var clientesPrincipales = await DatosFiscalesFactura.LeerPrincipales(db, factura.Nº_Cliente);
 
             if (clientesPrincipales.Count == 0)
             {
@@ -1712,15 +1705,7 @@ namespace NestoAPI.Infraestructure.Facturas
             var clientePrincipal = clientesPrincipales.Single();
 
             // Guardar datos fiscales en la factura
-            factura.NombreFiscal = clientePrincipal.Nombre?.Trim();
-            factura.CifNif = clientePrincipal.CIF_NIF?.Trim();
-            // NestoAPI#874 (bloque 4a): solo las facturas que se emiten desde hoy llevan la Dirección 2 (si cabe entera en los 200);
-            // lo ya guardado en facturas emitidas no se toca nunca.
-            factura.DireccionFiscal = DireccionCompletaCliente.ParaFiscal(clientePrincipal.Dirección,
-                Direccion2ClienteSql.Leer(db, clientePrincipal.Empresa, clientePrincipal.Nº_Cliente, clientePrincipal.Contacto));
-            factura.CodPostalFiscal = clientePrincipal.CodPostal?.Trim();
-            factura.PoblacionFiscal = clientePrincipal.Población?.Trim();
-            factura.ProvinciaFiscal = clientePrincipal.Provincia?.Trim();
+            DatosFiscalesFactura.DeLaFicha(db, clientePrincipal).CopiarEn(factura);
 
             // Copiar tipo rectificativa del pedido
             factura.TipoRectificativa = cabPedido.TipoRectificativa;

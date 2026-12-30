@@ -43,7 +43,7 @@ namespace NestoAPI.Tests.Infraestructure
         internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
             "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria",
             "Productos", "ExtractoProducto", "CódigosPostales", "Eventos", "EventosInscripciones",
-            "ExtractoCliente", "VendedoresClienteGrupoProducto" };
+            "ExtractoCliente", "VendedoresClienteGrupoProducto", "CabFacturaVta" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -368,6 +368,12 @@ RETURN 1";
 
         [TestMethod]
         public void DiferenciaReposicion_LaVueltaQueFaltaEnUbicaciones_QuedaPendienteDeUbicar() => Escenario(nameof(DiferenciaReposicion_LaVueltaQueFaltaEnUbicaciones_QuedaPendienteDeUbicar));
+
+        [TestMethod]
+        public void CompletarDatosFiscales_Bien_QuedaConNombreYRastroAntesDeEnviarla() => Escenario(nameof(CompletarDatosFiscales_Bien_QuedaConNombreYRastroAntesDeEnviarla));
+
+        [TestMethod]
+        public void CompletarDatosFiscales_FallaElRastro_LaFacturaSigueIgualYNoSeEnvia() => Escenario(nameof(CompletarDatosFiscales_FallaElRastro_LaFacturaSigueIgualYNoSeEnvia));
 
         [TestMethod]
         public void DiferenciaReposicion_HastaConfirmarNadieMueveEseProducto() => Escenario(nameof(DiferenciaReposicion_HastaConfirmarNadieMueveEseProducto));
@@ -1851,6 +1857,49 @@ IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provoca
             Assert.AreEqual(CodigosEnvioPerdido.PASO_NO_PERMITIDO, error.Context?.ErrorCode);
             Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.PreExtrProducto") + Contar("SELECT COUNT(*) FROM dbo.Ubicaciones") + Contar("SELECT COUNT(*) FROM dbo.AsientosPrueba"));
             Assert.AreEqual(100, Contar("SELECT TraspasoAlmacén FROM dbo.ContadoresGlobales WHERE id = 1"));
+        }
+
+        // ---- CV2600877 (30/12/26): completar los datos fiscales de una factura que se creó sin ellos ----
+
+        /// <summary>Devuelve el nombre que tenía la factura EN LA BD (otra conexión) cuando se mandaba a Verifactu; null si no se mandó.</summary>
+        private async Task<string> CompletarDatosFiscales()
+        {
+            Ficha("0", true, nif: "44148510X");
+            Sql("INSERT INTO dbo.CabFacturaVta (Empresa, [Número], Serie, [Nº Cliente], Contacto, Fecha, CifNif, VerifactuEstado, VerifactuUltimoError) " +
+                "VALUES (@p0, 'CV2600877', 'CV', @p1, '0', '20261218', '44148510X', 'SinDatosFiscales', 'Sin nombre')", EMPRESA, CLIENTE);
+            string alEnviar = null;
+            using (NVEntities db = Contexto())
+            {
+                _ = await new NestoAPI.Infraestructure.Verifactu.ServicioFacturasPendientesVerifactu(db, f =>
+                {
+                    alEnviar = (string)Valor("SELECT NombreFiscal FROM dbo.CabFacturaVta");
+                    return Task.FromResult(new NestoAPI.Infraestructure.Verifactu.VerifactuResponse { Exitoso = true, Uuid = "u" });
+                }).CompletarDatosFiscales("1", "CV2600877", false, "NUEVAVISION\\Laura").ConfigureAwait(false);
+            }
+            return alEnviar;
+        }
+
+        private async Task CompletarDatosFiscales_Bien_QuedaConNombreYRastroAntesDeEnviarla()
+        {
+            Assert.AreEqual("PELUQUERIA", await CompletarDatosFiscales().ConfigureAwait(false), "Se manda con lo escrito ya confirmado");
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.CabFacturaVta WHERE NombreFiscal = 'PELUQUERIA' AND VerifactuEstado IS NULL AND VerifactuUltimoError IS NULL"));
+            Assert.AreEqual(1, Rastros("CabFacturaVta"));
+        }
+
+        private async Task CompletarDatosFiscales_FallaElRastro_LaFacturaSigueIgualYNoSeEnvia()
+        {
+            Fallar("Modificaciones");
+            bool fallo = false;
+            try
+            {
+                _ = await CompletarDatosFiscales().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                fallo = true;
+            }
+            Assert.IsTrue(fallo);
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.CabFacturaVta WHERE NombreFiscal IS NULL AND VerifactuEstado = 'SinDatosFiscales'"));
         }
 
         // ---- Producto 38139, reposición 81961 (30/12/26): la vuelta de una diferencia no mete en Ubicaciones lo que nunca se quitó ----

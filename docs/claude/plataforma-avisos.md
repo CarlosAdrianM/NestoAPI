@@ -264,7 +264,7 @@ antes de pasar a Avisos.
 | `recoger-fuera-de-rango` | Pedidos | 10/12/26 | TipoLinea 1, Cantidad > 0 y Recoger < 0 o > Cantidad (los abonos no se miran) |
 | `asiento-descuadrado` | Contabilidad | 10/12/26 | Asientos con algún apunte de los últimos 7 días y ABS(ΣDebe − ΣHaber) ≥ 0,005 por Empresa y Asiento (suma de los apuntes de hasta 60 días antes) |
 | `rectificativa-sin-vinculacion` | Facturas | 10/12/26 | CabFacturaVta serie RV o RC sin ninguna fila en LinFacturaVtaRectificacion (30 min de margen) |
-| `factura-sin-datos-fiscales` | Facturas | 10/12/26 | Factura de la empresa 1 sin NombreFiscal o CifNif (30 min de margen; `PersistirDatosFiscalesFactura`) |
+| `factura-sin-datos-fiscales` | Facturas | 10/12/26 | Factura de la empresa 1 sin NombreFiscal o CifNif (30 min de margen; `PersistirDatosFiscalesFactura`; se arregla con POST api/Verifactu/CompletarDatosFiscales) |
 | `cobro-tpv-rendido` | Cobros | 10/12/26 | Rastro del reintento de cobro TPV con «Se rinde» en Modificaciones (Tabla PagosTPV) de los últimos 30 días. Sigue saliendo aunque alguien lo apunte a mano (no se puede saber sin repetir la regla de `ReglaReintentoCobroTPV.Resolver`) |
 | ~~`pedido-sin-lineas`~~ | Pedidos | RETIRADO el 30/12/26 | Carlos: las cabeceras vacías sin dinero a su nombre NO son un fallo; se quedan como rastro de lo que le fue pasando al pedido y se aceptan. Ni se borran ni se miden. Las que tienen prepago o enlace cobrado siguen en `pedido-vacio-con-cobro` |
 | `prepagos-huerfanos` | Cobros | 01/11/26 | REUTILIZA `ConsultaPrepagosHuerfanos` (no SQL propio, no se duplica); el aviso sigue siendo el del job de las 7:20 |

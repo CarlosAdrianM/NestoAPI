@@ -1802,6 +1802,7 @@
     <Compile Include="Infraestructure\VigilanciaHangfire\VigilanteHangfire.cs" />
     <Compile Include="Infraestructure\VigilanciaHangfire\VigilanteHangfireJobsService.cs" />
     <Compile Include="Infraestructure\Facturas\ServicioFacturas.cs" />
+    <Compile Include="Infraestructure\Facturas\DatosFiscalesFactura.cs" />
     <Compile Include="Infraestructure\Verifactu\IServicioVerifactu.cs" />
     <Compile Include="Infraestructure\Verifactu\ProveedorVerifactu.cs" />
     <Compile Include="Infraestructure\Verifactu\DatosQrLocalVerifactu.cs" />

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace NestoAPI.Models.Facturas
 {
@@ -68,6 +69,31 @@ namespace NestoAPI.Models.Facturas
         public string Mensaje { get; set; }
         /// <summary>La factura tal y como queda si sigue pendiente; null si ya no lo está.</summary>
         public FacturaPendienteVerifactuDTO Factura { get; set; }
+        /// <summary>CompletarDatosFiscales (30/12/26): true si es un ensayo (no se ha escrito ni enviado nada).</summary>
+        public bool Ensayo { get; set; }
+        /// <summary>
+        /// CompletarDatosFiscales: los datos fiscales han quedado escritos en la factura. Entonces <see cref="Exitoso"/> y
+        /// <see cref="Mensaje"/> son lo que ha dicho Verifactu al enviarla después.
+        /// </summary>
+        public bool DatosCompletados { get; set; }
+        /// <summary>CompletarDatosFiscales: campo a campo, lo que cambiaría (ensayo) o ha cambiado. Null en los demás endpoints.</summary>
+        public List<CambioDatoFiscalDTO> Cambios { get; set; }
+    }
+
+    /// <summary>Un campo fiscal de la factura que estaba vacío y se rellena con el de la ficha principal del cliente.</summary>
+    public class CambioDatoFiscalDTO
+    {
+        public string Campo { get; set; }
+        public string Antes { get; set; }
+        public string Despues { get; set; }
+    }
+
+    /// <summary>Cuerpo de POST api/Verifactu/CompletarDatosFiscales. Sin «Ensayo», es un ensayo.</summary>
+    public class CompletarDatosFiscalesVerifactuDTO
+    {
+        public string Empresa { get; set; }
+        public string Numero { get; set; }
+        public bool? Ensayo { get; set; }
     }
 
     /// <summary>NestoAPI#522: cuerpo de POST api/Verifactu/ReintentarFactura.</summary>

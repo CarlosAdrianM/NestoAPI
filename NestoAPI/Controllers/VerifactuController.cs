@@ -133,6 +133,40 @@ namespace NestoAPI.Controllers
             return Ok(resultado);
         }
 
+        /// <summary>
+        /// 30/12/26 (CV2600877): POST api/Verifactu/CompletarDatosFiscales  { "Empresa": "1", "Numero": "CV2600877", "Ensayo": true }
+        /// Rellena el nombre, el NIF y la dirección fiscal VACÍOS de una factura sin registro con los de la ficha principal del cliente y la
+        /// manda a Verifactu. Sin «Ensayo», es un ensayo. Administración, Dirección e Informática. 404 con cuerpo si no existe; 400 si ya está
+        /// registrada, no le falta nada o la ficha tampoco lo tiene. Si se completa y Verifactu no la acepta: 200 con Exitoso = false.
+        /// </summary>
+        [HttpPost]
+        [Route("CompletarDatosFiscales")]
+        [Authorize]
+        [ResponseType(typeof(ResultadoReintentoVerifactuDTO))]
+        public async Task<IHttpActionResult> CompletarDatosFiscales([FromBody] CompletarDatosFiscalesVerifactuDTO dto)
+        {
+            if (!PuedeGestionar(User))
+            {
+                return StatusCode(HttpStatusCode.Forbidden);
+            }
+            if (string.IsNullOrWhiteSpace(dto?.Empresa) || string.IsNullOrWhiteSpace(dto.Numero))
+            {
+                return BadRequest("Faltan la empresa y el número de la factura");
+            }
+            string usuario = Infraestructure.UsuarioAuditoriaHelper.Resolver(User, null);
+            ResultadoReintentoVerifactuDTO resultado = await servicio
+                .CompletarDatosFiscales(dto.Empresa, dto.Numero, dto.Ensayo ?? true, usuario).ConfigureAwait(false);
+            if (resultado == null)
+            {
+                return Content(HttpStatusCode.NotFound, new HttpError($"No existe la factura {dto.Numero.Trim()} en la empresa {dto.Empresa.Trim()}."));
+            }
+            if (!resultado.Exitoso && !resultado.DatosCompletados)
+            {
+                return BadRequest(resultado.Mensaje);
+            }
+            return Ok(resultado);
+        }
+
         /// <summary>NestoAPI#392: decisión de Carlos (29/09/26): solo Administración y Dirección.</summary>
         internal static bool PuedeDeclararSimplificada(IPrincipal usuario)
         {

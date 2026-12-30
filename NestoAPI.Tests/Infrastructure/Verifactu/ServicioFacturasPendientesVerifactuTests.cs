@@ -594,5 +594,172 @@ namespace NestoAPI.Tests.Infrastructure.Verifactu
         }
 
         #endregion
+
+        #region Completar los datos fiscales (CV2600877, 30/12/26)
+
+        private CabFacturaVta FacturaSinNombre(string nif = "44148510X")
+        {
+            CabFacturaVta factura = Factura("CV2600877", serie: "CV", estado: VerifactuJobsService.ESTADO_SIN_DATOS_FISCALES,
+                error: "Sin nombre fiscal", nombreFiscal: null);
+            factura.Nº_Cliente = "17159";
+            factura.IVA = "G21";
+            factura.CifNif = nif;
+            factura.PoblacionFiscal = "LA DE LA FACTURA";
+            ConFacturasYRectificaciones(new[] { factura });
+            servicio.TodoONada = (operacion, cuerpo) => cuerpo();
+            return factura;
+        }
+
+        private void ConFicha(string nombre, string nif = "44148510X", int cuantas = 1)
+        {
+            ConfigurarFakeDbSet(fakeClientes, Enumerable.Range(0, cuantas).Select(i => new Cliente
+            {
+                Empresa = "1", Nº_Cliente = "17159", Contacto = i.ToString(), ClientePrincipal = true, Nombre = nombre, CIF_NIF = nif,
+                Dirección = "C/ MAYOR 1  ", CodPostal = "28001 ", Población = "MADRID", Provincia = "MADRID"
+            }).AsQueryable());
+        }
+
+        [TestMethod]
+        public async Task CompletarDatosFiscales_Ensayo_DiceLoQueCambiariaYNoTocaNada()
+        {
+            CabFacturaVta factura = FacturaSinNombre();
+            ConFicha("MARIA PEREZ GARCIA ");
+
+            ResultadoReintentoVerifactuDTO r = await servicio.CompletarDatosFiscales("1", "CV2600877", true, "NUEVAVISION\\Laura");
+
+            Assert.IsTrue(r.Exitoso && r.Ensayo && !r.DatosCompletados);
+            CollectionAssert.AreEqual(new[] { "NombreFiscal", "DireccionFiscal", "CodPostalFiscal", "ProvinciaFiscal" }, r.Cambios.Select(c => c.Campo).ToArray(),
+                "Ni el NIF ni la población, que la factura ya tiene");
+            Assert.AreEqual("MARIA PEREZ GARCIA", r.Cambios[0].Despues);
+            Assert.IsNull(factura.NombreFiscal);
+            Assert.AreEqual(VerifactuJobsService.ESTADO_SIN_DATOS_FISCALES, factura.VerifactuEstado);
+            Assert.AreEqual(0, reenviadas.Count + modificaciones.Count);
+            A.CallTo(() => db.SaveChangesAsync()).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task CompletarDatosFiscales_DeVerdad_RellenaLoVacioDejaRastroYLaEnvia()
+        {
+            CabFacturaVta factura = FacturaSinNombre();
+            ConFicha("MARIA PEREZ GARCIA", nif: "OTRO");
+
+            ResultadoReintentoVerifactuDTO r = await servicio.CompletarDatosFiscales("1", "CV2600877", false, "NUEVAVISION\\Laura");
+
+            Assert.IsTrue(r.Exitoso && r.DatosCompletados && !r.Ensayo, r.Mensaje);
+            Assert.AreEqual("MARIA PEREZ GARCIA", factura.NombreFiscal);
+            Assert.AreEqual("44148510X", factura.CifNif, "Nunca pisa un dato guardado");
+            Assert.AreEqual("LA DE LA FACTURA", factura.PoblacionFiscal);
+            Assert.AreEqual("28001", factura.CodPostalFiscal);
+            Assert.AreSame(factura, reenviadas.Single());
+            Assert.AreEqual("uuid-nuevo", factura.VerifactuUUID);
+            Modificacion rastro = modificaciones.Single();
+            Assert.AreEqual("CabFacturaVta", rastro.Tabla);
+            StringAssert.Contains(rastro.Anterior, "VerifactuEstado=SinDatosFiscales");
+            StringAssert.Contains(rastro.Nuevo, "NombreFiscal=MARIA PEREZ GARCIA");
+            StringAssert.Contains(rastro.Nuevo, "NUEVAVISION\\Laura");
+        }
+
+        [TestMethod]
+        public async Task CompletarDatosFiscales_VerifactuNoLaAcepta_LosDatosQuedanPuestosYSeDice()
+        {
+            CabFacturaVta factura = FacturaSinNombre();
+            ConFicha("MARIA PEREZ GARCIA");
+            respuesta = new VerifactuResponse { Exitoso = false, CodigoError = "1110", MensajeError = "NIF no identificado" };
+
+            ResultadoReintentoVerifactuDTO r = await servicio.CompletarDatosFiscales("1", "CV2600877", false, "x");
+
+            Assert.IsFalse(r.Exitoso);
+            Assert.IsTrue(r.DatosCompletados);
+            StringAssert.Contains(r.Mensaje, "NIF no identificado");
+            Assert.AreEqual("MARIA PEREZ GARCIA", factura.NombreFiscal);
+            Assert.IsNull(factura.VerifactuEstado, "Sale de la exclusión: el job la reintenta");
+        }
+
+        [TestMethod]
+        public async Task CompletarDatosFiscales_LaFichaNoVale_NoSeHaceNadaYDiceQueEscribir()
+        {
+            foreach (var caso in new[]
+            {
+                new { Nombre = (string)null, Nif = "44148510X", Fichas = 1, NifFactura = "44148510X", Texto = "no tiene nombre fiscal: escríbalo en la ficha" },
+                new { Nombre = "MARIA PEREZ GARCIA", Nif = (string)null, Fichas = 1, NifFactura = (string)null, Texto = "no tiene NIF: escríbalo en la ficha" },
+                new { Nombre = "MARIA PEREZ GARCIA", Nif = "44148510X", Fichas = 0, NifFactura = "44148510X", Texto = "No se encontró el cliente principal" },
+                new { Nombre = "MARIA PEREZ GARCIA", Nif = "44148510X", Fichas = 2, NifFactura = "44148510X", Texto = "2 contactos marcados como ClientePrincipal" }
+            })
+            {
+                CabFacturaVta factura = FacturaSinNombre(caso.NifFactura);
+                ConFicha(caso.Nombre, caso.Nif, caso.Fichas);
+
+                ResultadoReintentoVerifactuDTO r = await servicio.CompletarDatosFiscales("1", "CV2600877", false, "x");
+
+                Assert.IsFalse(r.Exitoso || r.DatosCompletados);
+                StringAssert.Contains(r.Mensaje, caso.Texto);
+                Assert.IsNull(factura.NombreFiscal);
+                Assert.AreEqual(0, reenviadas.Count + modificaciones.Count);
+            }
+        }
+
+        [TestMethod]
+        public async Task CompletarDatosFiscales_RegistradaONoLeFaltaNadaONoExiste_NoSeHaceNada()
+        {
+            CabFacturaVta factura = FacturaSinNombre();
+            ConFicha("MARIA PEREZ GARCIA");
+            factura.VerifactuUUID = "uuid";
+            StringAssert.Contains((await servicio.CompletarDatosFiscales("1", "CV2600877", false, "x")).Mensaje, "ya tiene registro");
+
+            factura = FacturaSinNombre();
+            factura.NombreFiscal = "YA LO TIENE";
+            StringAssert.Contains((await servicio.CompletarDatosFiscales("1", "CV2600877", false, "x")).Mensaje, "no hay nada que completar");
+
+            Assert.IsNull(await servicio.CompletarDatosFiscales("1", "CV0000000", false, "x"));
+            Assert.AreEqual(0, reenviadas.Count + modificaciones.Count);
+        }
+
+        private static VerifactuController Controlador(IServicioFacturasPendientesVerifactu servicio, string grupo) => new VerifactuController(servicio)
+        {
+            User = new GenericPrincipal(new GenericIdentity("NUEVAVISION\\Laura"), new[] { "NUEVAVISION\\" + grupo })
+        };
+
+        [TestMethod]
+        public async Task Controlador_CompletarDatosFiscales_AdministracionDireccionEInformatica_YSinEnsayoEsEnsayo()
+        {
+            foreach (string grupo in new[] { Constantes.GruposSeguridad.ADMINISTRACION, Constantes.GruposSeguridad.DIRECCION, NovedadesController.GRUPO_INFORMATICA })
+            {
+                var fake = A.Fake<IServicioFacturasPendientesVerifactu>();
+                A.CallTo(() => fake.CompletarDatosFiscales("1", "CV2600877", true, "NUEVAVISION\\Laura"))
+                    .Returns(new ResultadoReintentoVerifactuDTO { Exitoso = true, Ensayo = true });
+
+                var r = await Controlador(fake, grupo).CompletarDatosFiscales(new CompletarDatosFiscalesVerifactuDTO { Empresa = "1", Numero = "CV2600877" })
+                    as OkNegotiatedContentResult<ResultadoReintentoVerifactuDTO>;
+
+                Assert.IsTrue(r?.Content.Ensayo == true, grupo);
+            }
+            var otro = A.Fake<IServicioFacturasPendientesVerifactu>();
+            var prohibido = await Controlador(otro, "Almacén").CompletarDatosFiscales(new CompletarDatosFiscalesVerifactuDTO { Empresa = "1", Numero = "X" }) as StatusCodeResult;
+            Assert.AreEqual(HttpStatusCode.Forbidden, prohibido?.StatusCode);
+            A.CallTo(otro).MustNotHaveHappened();
+        }
+
+        [TestMethod]
+        public async Task Controlador_CompletarDatosFiscales_404ConCuerpo_400SiNoSePuede_Y200SiSoloFallaElEnvio()
+        {
+            var fake = A.Fake<IServicioFacturasPendientesVerifactu>();
+            VerifactuController controlador = Controlador(fake, Constantes.GruposSeguridad.ADMINISTRACION);
+            var dto = new CompletarDatosFiscalesVerifactuDTO { Empresa = "1", Numero = "CV2600877", Ensayo = false };
+
+            A.CallTo(() => fake.CompletarDatosFiscales("1", "CV2600877", false, A<string>._)).Returns((ResultadoReintentoVerifactuDTO)null);
+            var noExiste = await controlador.CompletarDatosFiscales(dto) as NegotiatedContentResult<System.Web.Http.HttpError>;
+            Assert.AreEqual(HttpStatusCode.NotFound, noExiste?.StatusCode);
+            StringAssert.Contains(noExiste.Content.Message, "CV2600877");
+
+            A.CallTo(() => fake.CompletarDatosFiscales("1", "CV2600877", false, A<string>._)).Returns(new ResultadoReintentoVerifactuDTO { Mensaje = "ya tiene registro" });
+            Assert.AreEqual("ya tiene registro", (await controlador.CompletarDatosFiscales(dto) as BadRequestErrorMessageResult)?.Message);
+
+            A.CallTo(() => fake.CompletarDatosFiscales("1", "CV2600877", false, A<string>._)).Returns(new ResultadoReintentoVerifactuDTO { DatosCompletados = true });
+            Assert.IsInstanceOfType(await controlador.CompletarDatosFiscales(dto), typeof(OkNegotiatedContentResult<ResultadoReintentoVerifactuDTO>));
+
+            Assert.IsInstanceOfType(await controlador.CompletarDatosFiscales(null), typeof(BadRequestErrorMessageResult));
+        }
+
+        #endregion
     }
 }
