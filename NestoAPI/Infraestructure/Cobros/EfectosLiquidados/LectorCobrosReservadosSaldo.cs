@@ -17,7 +17,10 @@ namespace NestoAPI.Infraestructure.Cobros.EfectosLiquidados
         /// Sin la tabla devuelve un conjunto vacío con las mismas columnas (no un error: la tabla que falta no se resuelve hasta ejecutar
         /// la rama, y esa no se ejecuta). {0} = la lista de parámetros de los clientes (la BD no tiene STRING_SPLIT).
         /// </summary>
-        internal const string SQL = @"
+        internal const string SQL = SQL_VIVAS + " AND Cliente IN ({0})";
+
+        /// <summary>Todas las reservas vivas, sean de quien sean (son pocas).</summary>
+        internal const string SQL_VIVAS = @"
 IF OBJECT_ID(N'dbo.CobrosReservados', N'U') IS NULL
     SELECT CAST('' AS varchar(3)) AS Empresa, CAST('' AS varchar(10)) AS Cliente, CAST(0 AS int) AS NumOrdenCobro,
            CAST('' AS varchar(20)) AS Documento, CAST('' AS varchar(40)) AS Referencia WHERE 1 = 0
@@ -25,7 +28,7 @@ ELSE
     SELECT RTRIM(Empresa) AS Empresa, RTRIM(Cliente) AS Cliente, NumOrdenCobro, RTRIM(Documento) AS Documento,
            RTRIM(Documento) + CASE WHEN RTRIM(Efecto) = '' THEN '' ELSE '/' + RTRIM(Efecto) END AS Referencia
     FROM dbo.CobrosReservados
-    WHERE Estado IN ('Reservado', 'Avisado') AND Cliente IN ({0})";
+    WHERE Estado IN ('Reservado', 'Avisado')";
 
         internal static string Sql(int clientes) => string.Format(SQL, string.Join(", ", Enumerable.Range(0, clientes).Select(i => "@c" + i)));
 

@@ -31,7 +31,7 @@ namespace NestoAPI.Models.Picking
             // quedó retenido, con su prepago entero, por una factura de 2019 de la empresa 4 (14,40 €) que contaba como deuda vencida.
             // Carlos 11/12/26: la regla común EmpresasDeLaDeuda (mismo resultado).
             List<ExtractoClienteDTO> extractos = LeerPendientes(db, cliente,
-                Infraestructure.ExtractosCliente.AgenciasDelGatingDeEntrega.Leer(db), DateTime.Today);
+                CondicionesRetencionRemesa.Leer(db), DateTime.Today);
             MarcarReembolsosPendientes(extractos, PedidosConReembolsoPendiente(extractos));
             ClasificarSaldosAFavor(cliente, extractos);
             return extractos;
@@ -43,13 +43,14 @@ namespace NestoAPI.Models.Picking
         /// </summary>
         internal static readonly string SQL_PENDIENTES = @"
 SELECT e.[Nº Orden] AS Id, e.ImportePdte AS ImportePendiente, e.Estado, e.FechaVto AS Vencimiento, e.[Nº Documento] AS Documento, e.Concepto,
-       CAST(CASE WHEN " + SqlReciboRetenidoPorEntrega.CUENTA + @" THEN 0 ELSE 1 END AS bit) AS Retenido
+       CAST(CASE WHEN " + SqlReciboRetenidoPorEntrega.CUENTA + @" THEN 0 ELSE 1 END AS bit) AS Retenido,
+       CAST(CASE WHEN " + SqlReciboRetenidoPorEntrega.ES_POR_RETORNO + @" THEN 1 ELSE 0 END AS bit) AS PorRetorno
 FROM ExtractoCliente e" + SqlReciboRetenidoPorEntrega.Apply("e", "e.FechaVto < @hoy") + @"
 WHERE e.ImportePdte <> 0 AND e.[Número] = @cliente AND e.Empresa IN (" + EmpresasDeLaDeuda.SQL_LISTA + ")";
 
-        internal static List<ExtractoClienteDTO> LeerPendientes(NVEntities db, string cliente, int[] agenciasConSeguimiento, DateTime hoy)
+        internal static List<ExtractoClienteDTO> LeerPendientes(NVEntities db, string cliente, CondicionesRetencionRemesa condiciones, DateTime hoy)
         {
-            var parametros = new List<object>(SqlReciboRetenidoPorEntrega.Parametros(agenciasConSeguimiento))
+            var parametros = new List<object>(SqlReciboRetenidoPorEntrega.Parametros(condiciones, hoy))
             {
                 new SqlParameter("@cliente", SqlDbType.Char, 10) { Value = (object)cliente ?? DBNull.Value },
                 new SqlParameter("@hoy", SqlDbType.DateTime) { Value = hoy.Date }
@@ -63,7 +64,8 @@ WHERE e.ImportePdte <> 0 AND e.[Número] = @cliente AND e.Empresa IN (" + Empres
                     vencimiento = f.Vencimiento,
                     documento = f.Documento,
                     concepto = f.Concepto,
-                    retenidoPorEntrega = f.Retenido ? ReglaReciboRetenidoPorEntrega.TEXTO : null
+                    retenidoPorEntrega = !f.Retenido ? null
+                        : f.PorRetorno ? ReglaReciboRetenidoPorEntrega.TEXTO_RETORNO : ReglaReciboRetenidoPorEntrega.TEXTO
                 })
                 .ToList();
         }
@@ -77,6 +79,7 @@ WHERE e.ImportePdte <> 0 AND e.[Número] = @cliente AND e.Empresa IN (" + Empres
             public string Documento { get; set; }
             public string Concepto { get; set; }
             public bool Retenido { get; set; }
+            public bool PorRetorno { get; set; }
         }
 
         /// <summary>

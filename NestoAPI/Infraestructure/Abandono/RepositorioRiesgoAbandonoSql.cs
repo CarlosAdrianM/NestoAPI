@@ -282,7 +282,7 @@ namespace NestoAPI.Infraestructure.Abandono
 
         public List<DatosClienteAbandono> LeerCartera(string vendedor, DateTime dia)
         {
-            int[] agencias = ExtractosCliente.AgenciasDelGatingDeEntrega.Leer();
+            ExtractosCliente.CondicionesRetencionRemesa condiciones = ExtractosCliente.CondicionesRetencionRemesa.Leer();
             return ReintentosSql.ReintentarSiDeadlock(() =>
             {
                 var cartera = new Dictionary<string, DatosClienteAbandono>();
@@ -291,7 +291,7 @@ namespace NestoAPI.Infraestructure.Abandono
                 {
                     _ = comando.Parameters.Add(new SqlParameter("@Vendedor", SqlDbType.VarChar, 10) { Value = vendedor.Trim() });
                     _ = comando.Parameters.Add(new SqlParameter("@Hoy", SqlDbType.Date) { Value = dia.Date });
-                    comando.Parameters.AddRange(ExtractosCliente.SqlReciboRetenidoPorEntrega.Parametros(agencias));
+                    comando.Parameters.AddRange(ExtractosCliente.SqlReciboRetenidoPorEntrega.Parametros(condiciones, dia));
                     using (SqlDataReader lector = comando.ExecuteReader())
                     {
                         // 1. Perfil

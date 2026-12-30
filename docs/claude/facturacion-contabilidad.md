@@ -1414,20 +1414,25 @@ UNA regla, `Infraestructure/ExtractosCliente/ReciboRetenidoPorEntrega.cs`:
 - `ReglaReciboRetenidoPorEntrega` (pura): no cuenta si es un recibo bancario (RCB) con número de factura, a deber, que no es un impagado, y el
   gating de la remesa lo retiene con un estado que se puede forzar (`GatingEntregaFacturas.EsForzable`: sin confirmar o incidentado). El envío
   DEVUELTO, la transferencia y el impagado siguen contando, y un saldo a favor no se toca.
-- En memoria, `RecibosRetenidosPorEntrega(db).SinRetenidos(vencidos)` o `.Retenidos(…)`: usa `GatingEntregaFacturas`, una lectura por empresa y
-  solo si hay algún recibo que mirar. Se le pasan los efectos YA vencidos: cada sitio conserva su criterio de vencimiento.
+- Segundo motivo (Carlos 30/12/26): el recibo que la remesa retiene por el RETORNO pendiente del pedido (`GatingRetornoFacturas`, #550) tampoco
+  cuenta, mientras la remesa lo retenga: hasta que el cliente tenga la rectificativa (un negativo que no sea un cobro reservado), hasta N
+  laborables después de recibir el retorno o hasta el tope tras el vencimiento (`RemesaRetornoDiasLaborables` y `RemesaRetornoDiasTope`, 3 y 15).
+  La entrega manda: con el envío DEVUELTO cuenta aunque haya retorno. El nombre de las clases («PorEntrega») se queda corto; no se renombran.
+- En memoria, `RecibosRetenidosPorEntrega(db).SinRetenidos(vencidos)` o `.Retenidos(…)`: usa `GatingEntregaFacturas` y
+  `GatingRetornoFacturas`, una lectura de cada uno por empresa y solo si hay algún recibo que mirar; los negativos, solo si hay algún retorno. Se le pasan los efectos YA vencidos: cada sitio conserva su criterio de vencimiento.
 - En una consulta a mano, `SqlReciboRetenidoPorEntrega`: `FROM ExtractoCliente e" + Apply("e", "e.FechaVto < @hoy")`, la condición `CUENTA` donde se
-  suma lo vencido y `Parametros(agencias)` (agencias con seguimiento y `SeguimientoEnviosJobsService.FECHA_CORTE`). Va con `OUTER APPLY` porque
+  suma lo vencido y `Parametros(condiciones, hoy)` (agencias con seguimiento, `SeguimientoEnviosJobsService.FECHA_CORTE`, las dos
+  fechas límite del retorno y los cobros reservados vivos). Va con `OUTER APPLY` porque
   SQL Server no admite una subconsulta dentro de un `SUM`.
-- `AgenciasDelGatingDeEntrega`: las agencias con seguimiento, recordadas 10 minutos.
+- `CondicionesRetencionRemesa`: las agencias con seguimiento, los días del retorno y los cobros reservados vivos, recordados 10 minutos.
 - Si algo no se puede leer, ELMAH («[Recibos retenidos por la entrega]») y el recibo cuenta como antes: un fallo nunca regala plazos.
-- Si cambia el gating de la remesa hay que cambiar el SQL: `ReciboRetenidoPorEntregaLocalDbTests` compara las dos formas sobre los mismos datos.
+- Si cambia alguno de los dos gatings de la remesa hay que cambiar el SQL: `ReciboRetenidoPorEntregaLocalDbTests` compara las dos formas sobre los mismos datos.
 
 | Sitio | Qué mira | Qué se ha hecho |
 | --- | --- | --- |
 | `PlazosPagoController.CarteraVencida` (plazos, formas de pago, condiciones, info de deuda, pedidos de la app) | Vencida | Cambiado, en memoria |
 | `GET api/ExtractosCliente/DeudaVencida` | Vencida | Cambiado, en memoria |
-| `GET api/ExtractosCliente?cliente=` | Lista de lo pendiente | No se quita nada; `retenidoPorEntrega` (aditivo) = «Retenido por la entrega del envío: no se ha girado todavía.» |
+| `GET api/ExtractosCliente?cliente=` | Lista de lo pendiente | No se quita nada; `retenidoPorEntrega` (aditivo) = «Retenido por la entrega del envío: no se ha girado todavía.» o «Retenido por el retorno pendiente del pedido: no se ha girado todavía.» |
 | Picking (`RellenadorPrepagosService.SQL_PENDIENTES`, `PedidoPicking.EsDeudaVencidaQueCuenta`) | Vencida | Cambiado; la misma consulta por pedido, ahora a mano, dice si está retenido, y el motivo de la retención lo nombra |
 | Riesgo de pagos de Rapports (`ServicioRapports.QuitarVencidaSiSoloEsReciboRetenido`) | Vencida | Cambiado: queda «tiene deuda no vencida»; una lectura para toda la lista |
 | Anomalías del pedido (`SQL_DEUDA`: `DeudaVencida`, `DiasVencidoMasAntiguo`) | Vencida | Cambiado en la consulta; `DeudaTotal` igual |
@@ -1438,11 +1443,11 @@ UNA regla, `Infraestructure/ExtractosCliente/ReciboRetenidoPorEntrega.cs`:
 | Reparto propio (`CobroDeudaReparto`, `EmpresaDelCobroReparto`, notas de cobro), reembolsos, enlaces de pago, efectos liquidados, liquidar y desliquidar | Qué liquida un cobro | Sin cambios |
 | Remesas, modelo de impagados, domiciliaciones, invariantes, Diario, CCC, extracto de proveedores | Circuito de cobro o contabilidad | Sin cambios |
 
-- Sin decidir: el recibo retenido por el RETORNO (`GatingRetornoFacturas`, #550) y el que no se gira por no tener CCC siguen contando.
-- NestoApp pinta lo vencido del extracto con la fecha, por su cuenta: tiene que mirar `retenidoPorEntrega`.
+- El recibo que no se gira porque la ficha no tiene CCC sigue contando (Carlos 30/12/26).
+- NestoApp pinta lo vencido del extracto con la fecha, por su cuenta: tiene que mirar `retenidoPorEntrega` (NestoApp#325).
 - Consultas SIN MEDIR: `RellenadorPrepagosService.SQL_PENDIENTES`, `RepositorioAnomaliasPedidoSql.SQL_DEUDA`,
   `RepositorioRiesgoAbandonoSql.SQL_IMPAGOS_Y_VENCIDO`, la lectura de vencidos de `QuitarVencidaSiSoloEsReciboRetenido` y
-  `PeorEstadoSinEntregarPorFactura` en el uso interactivo.
+  `PeorEstadoSinEntregarPorFactura` y `RetornosPorFactura` en el uso interactivo, y la de los negativos de `RecibosRetenidosPorEntrega`.
 - Tests: `ReciboRetenidoPorEntregaTests`, `ReciboRetenidoPorEntregaLocalDbTests` y `PlazosPagoControllerTests`.
 
 ## Comisiones: abono de un renting y cuotas de curso sin grupo (14/12/26)

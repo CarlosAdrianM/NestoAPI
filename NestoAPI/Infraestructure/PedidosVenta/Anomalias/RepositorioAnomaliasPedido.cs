@@ -181,8 +181,8 @@ WHERE l.Empresa = @empresa AND l.[Nº Cliente] IN ({0}) AND l.TipoLinea = 1 AND 
 
         private readonly string cadenaConexion;
 
-        /// <summary>Las agencias del gating de entrega (recordadas unos minutos). Sustituible en los tests.</summary>
-        internal Func<int[]> AgenciasConSeguimiento { get; set; } = () => ExtractosCliente.AgenciasDelGatingDeEntrega.Leer();
+        /// <summary>Lo que los gatings de la remesa leen aparte (recordado unos minutos). Sustituible en los tests.</summary>
+        internal Func<ExtractosCliente.CondicionesRetencionRemesa> CondicionesRetencion { get; set; } = () => ExtractosCliente.CondicionesRetencionRemesa.Leer();
 
         public RepositorioAnomaliasPedidoSql(string cadenaConexion)
         {
@@ -320,7 +320,7 @@ WHERE l.Empresa = @empresa AND l.[Nº Cliente] IN ({0}) AND l.TipoLinea = 1 AND 
                     comando.Parameters.Add(Texto("@empresa", SqlDbType.Char, empresa, 3));
                     comando.Parameters.Add(Texto("@cliente", SqlDbType.Char, cliente, 10));
                     comando.Parameters.Add(new SqlParameter("@hoy", SqlDbType.DateTime) { Value = hoy.Date });
-                    comando.Parameters.AddRange(ExtractosCliente.SqlReciboRetenidoPorEntrega.Parametros(AgenciasConSeguimiento()));
+                    comando.Parameters.AddRange(ExtractosCliente.SqlReciboRetenidoPorEntrega.Parametros(CondicionesRetencion(), hoy));
                     using (SqlDataReader lector = comando.ExecuteReader())
                     {
                         if (lector.Read())

@@ -125,6 +125,26 @@ namespace NestoAPI.Infraestructure.Remesas
                 : $"Retenido: el retorno llegó el {Fecha(retornoRecibido.Value)}; se espera por si hay rectificativa hasta el {Fecha(libre)} (#550).";
         }
 
+        /// <summary>El valor de un parámetro de días: entero &gt; 0; sin fila o no válido, el valor por defecto.</summary>
+        internal static int Dias(string valor, int porDefecto) => int.TryParse(valor?.Trim(), out int dias) && dias > 0 ? dias : porDefecto;
+
+        /// <summary>
+        /// Pedido 934358: la misma cuenta que <see cref="MotivoRetencion"/>, para una consulta a mano. Un retorno recibido ese día o después
+        /// todavía retiene en <paramref name="hoy"/>; el recibido antes, ya no.
+        /// </summary>
+        internal static DateTime RetieneSiRecibidoDesde(DateTime hoy, int diasLaborablesTrasRetorno)
+        {
+            DateTime dia = hoy.Date;
+            while (SumarDiasLaborables(dia.AddDays(-1), diasLaborablesTrasRetorno) > hoy.Date)
+            {
+                dia = dia.AddDays(-1);
+            }
+            return dia;
+        }
+
+        /// <summary>Pedido 934358: lo que venció ese día o después aún no ha llegado al tope en <paramref name="hoy"/>.</summary>
+        internal static DateTime RetieneSiVenceDesde(DateTime hoy, int diasTopeTrasVencimiento) => hoy.Date.AddDays(1 - diasTopeTrasVencimiento);
+
         /// <summary>Suma días de lunes a viernes (los festivos no se descuentan).</summary>
         public static DateTime SumarDiasLaborables(DateTime desde, int dias)
         {

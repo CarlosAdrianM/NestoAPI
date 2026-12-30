@@ -54,7 +54,7 @@ namespace NestoAPI.Infraestructure.Remesas
         {
             try
             {
-                return int.TryParse(leerParametro(clave)?.Trim(), out int dias) && dias > 0 ? dias : porDefecto;
+                return GatingRetornoFacturas.Dias(leerParametro(clave), porDefecto);
             }
             catch
             {

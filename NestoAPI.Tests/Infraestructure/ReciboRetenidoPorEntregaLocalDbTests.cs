@@ -1,6 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.Abandono;
+using NestoAPI.Infraestructure.Cobros.EfectosLiquidados;
 using NestoAPI.Infraestructure.ExtractosCliente;
 using NestoAPI.Infraestructure.PedidosVenta.Anomalias;
 using NestoAPI.Infraestructure.Remesas;
@@ -32,8 +33,11 @@ namespace NestoAPI.Tests.Infraestructure
         private const string CLIENTE = "224";
         private static readonly DateTime HOY = new DateTime(2026, 12, 30);
         private static readonly int[] AGENCIAS = { 1, 12, 13 };
+        private const string OTRO_CLIENTE = "300";
+        private const string CLIENTE_RESERVA = "400";
+        private static readonly string[] DE_OTROS = { "RETRECTIF", "RETRESERV", "AFAVOR" };
 
-        /// <summary>Factura → ¿la retiene la remesa sin que sea culpa del cliente? Todas vencidas el 28/12/26 y con 10 € a deber.</summary>
+        /// <summary>Factura → ¿la retiene la remesa sin que sea culpa del cliente? Vencidas el 28/12/26 salvo RETTOPE y RETJUSTO, y con 10 € a deber.</summary>
         private static readonly Dictionary<string, bool> ESPERADO = new Dictionary<string, bool>
         {
             ["TRAMITADO"] = true,
@@ -50,7 +54,21 @@ namespace NestoAPI.Tests.Infraestructure
             ["OTRAEMP"] = false,     // las líneas con ese número de factura son de otra empresa
             ["TRANSFER"] = false,    // transferencia con el envío sin confirmar
             ["IMPAGADO"] = false,    // impagado con el envío sin confirmar
-            ["AFAVOR"] = false       // saldo a favor
+            ["AFAVOR"] = false,      // saldo a favor
+            // El retorno pendiente (#550), con el envío ya entregado. Hoy es miércoles 30/12/26
+            ["RETPEND"] = true,
+            ["RETSINSEG"] = true,    // agencia sin seguimiento: el retorno no lo mira
+            ["RETAYER"] = true,      // recibido el lunes 28: se espera hasta el jueves 31
+            ["RETVARIOS"] = true,    // dos retornos: uno recibido hace mucho y otro sin llegar
+            ["RETJUSTO"] = true,     // vencido hace 14 días: el tope es mañana
+            ["RETRESERV"] = true,    // su cliente solo tiene un negativo RESERVADO a otro recibo: no es la rectificativa
+            ["RETYRECIB"] = false,   // recibido el viernes 25: 3 laborables se cumplen hoy
+            ["RETTOPE"] = false,     // vencido hace 15 días: la remesa ya lo gira
+            ["RETSINTRA"] = false,   // el envío con retorno está sin tramitar y es de una agencia sin seguimiento
+            ["RETDEVUEL"] = false,   // con retorno, pero devuelto: manda la entrega
+            ["RETTRANSF"] = false,
+            ["RETIMPAG"] = false,
+            ["RETRECTIF"] = false    // su cliente tiene la rectificativa hecha (un negativo)
         };
 
         private static string baseDatos;
@@ -90,6 +108,7 @@ namespace NestoAPI.Tests.Infraestructure
                 {
                     Ejecutar(baseDatos, EsquemaDesdeSsdl.CrearTabla(ssdl, tabla));
                 }
+                Ejecutar(baseDatos, "CREATE TABLE dbo.CobrosReservados (Empresa char(3), Cliente varchar(10), NumOrdenCobro int, Documento varchar(20), Efecto varchar(10), Estado varchar(20))");
                 Ejecutar(baseDatos, Datos());
                 dominio = AppDomain.CreateDomain("ReciboRetenidoLocalDb", null, new AppDomainSetup
                 {
@@ -108,14 +127,16 @@ namespace NestoAPI.Tests.Infraestructure
 
         private static string Datos()
         {
-            string Extracto(string factura, string empresa = "1", string tipo = "2", string formaPago = "RCB", decimal pendiente = 10)
+            string Extracto(string factura, string empresa = "1", string tipo = "2", string formaPago = "RCB", decimal pendiente = 10,
+                string vto = "20261228", string cliente = CLIENTE)
                 => $"INSERT dbo.ExtractoCliente (Empresa, [Número], Contacto, Fecha, TipoApunte, [Nº Documento], Efecto, Concepto, Importe, ImportePdte, FechaVto, FormaPago) " +
-                   $"VALUES ('{empresa}', '{CLIENTE}', '0', '20261228', '{tipo}', '{factura}', '1', 'x', {pendiente}, {pendiente}, '20261228', '{formaPago}');\n";
+                   $"VALUES ('{empresa}', '{cliente}', '0', '20261201', '{tipo}', '{factura}', '1', 'x', {pendiente}, {pendiente}, '{vto}', '{formaPago}');\n";
             string Linea(string factura, int pedido, string empresa = "1")
                 => $"INSERT dbo.LinPedidoVta (Empresa, [Número], [Nº Factura], Estado) VALUES ('{empresa}', {pedido}, '{factura}', 4);\n";
             int numero = 0;
-            string Envio(int pedido, int estado, int agencia = 1, string fecha = "20261228")
-                => $"INSERT dbo.EnviosAgencia (Empresa, Agencia, Pedido, Estado, Fecha, Cliente) VALUES ('1', {agencia}, {pedido}, {estado}, '{fecha}', '{CLIENTE}'); -- {++numero}\n";
+            string Envio(int pedido, int estado, int agencia = 1, string fecha = "20261228", int retorno = 0, string recibido = null)
+                => $"INSERT dbo.EnviosAgencia (Empresa, Agencia, Pedido, Estado, Fecha, Cliente, Retorno, FechaRetornoRecibido) VALUES ('1', {agencia}, {pedido}, {estado}, '{fecha}', '{CLIENTE}', {retorno}, " +
+                   (recibido == null ? "NULL" : $"'{recibido}'") + $"); -- {++numero}\n";
 
             return Extracto("TRAMITADO") + Linea("TRAMITADO", 101) + Linea("TRAMITADO", 101) + Envio(101, 1)
                 + Extracto("INCIDENT") + Linea("INCIDENT", 102) + Envio(102, 3, 12)
@@ -131,7 +152,23 @@ namespace NestoAPI.Tests.Infraestructure
                 + Extracto("OTRAEMP") + Linea("OTRAEMP", 113, "3") + Envio(113, 1)
                 + Extracto("TRANSFER", formaPago: "TRN") + Linea("TRANSFER", 114) + Envio(114, 1)
                 + Extracto("IMPAGADO", tipo: "4") + Linea("IMPAGADO", 115) + Envio(115, 1)
-                + Extracto("AFAVOR", pendiente: -10) + Linea("AFAVOR", 116) + Envio(116, 1);
+                + Extracto("AFAVOR", pendiente: -10, cliente: OTRO_CLIENTE) + Linea("AFAVOR", 116) + Envio(116, 1)
+                + Extracto("RETPEND") + Linea("RETPEND", 201) + Envio(201, 2, retorno: 1)
+                + Extracto("RETSINSEG") + Linea("RETSINSEG", 202) + Envio(202, 1, 8, retorno: 2)
+                + Extracto("RETAYER") + Linea("RETAYER", 203) + Envio(203, 2, retorno: 1, recibido: "20261228 11:30")
+                + Extracto("RETVARIOS") + Linea("RETVARIOS", 204) + Envio(204, 2, retorno: 1, recibido: "20261201") + Envio(204, 2, retorno: 1)
+                + Extracto("RETJUSTO", vto: "20261216") + Linea("RETJUSTO", 205) + Envio(205, 2, retorno: 1)
+                + Extracto("RETYRECIB") + Linea("RETYRECIB", 206) + Envio(206, 2, retorno: 1, recibido: "20261225 18:00")
+                + Extracto("RETTOPE", vto: "20261215") + Linea("RETTOPE", 207) + Envio(207, 2, retorno: 1)
+                + Extracto("RETSINTRA") + Linea("RETSINTRA", 208) + Envio(208, 0, 8, retorno: 1)
+                + Extracto("RETDEVUEL") + Linea("RETDEVUEL", 209) + Envio(209, 4, retorno: 1)
+                + Extracto("RETTRANSF", formaPago: "TRN") + Linea("RETTRANSF", 210) + Envio(210, 2, retorno: 1)
+                + Extracto("RETIMPAG", tipo: "4") + Linea("RETIMPAG", 211) + Envio(211, 2, retorno: 1)
+                + Extracto("RETRECTIF", cliente: OTRO_CLIENTE) + Linea("RETRECTIF", 212) + Envio(212, 2, retorno: 1)
+                + Extracto("RECTIFIC", tipo: "1", pendiente: -5, vto: "20270115", cliente: OTRO_CLIENTE)
+                + Extracto("RETRESERV", cliente: CLIENTE_RESERVA) + Linea("RETRESERV", 213) + Envio(213, 2, retorno: 1)
+                + Extracto("COBRORES", tipo: "3", pendiente: -5, vto: "20270115", cliente: CLIENTE_RESERVA)
+                + "INSERT dbo.CobrosReservados (Empresa, Cliente, NumOrdenCobro, Documento, Efecto, Estado) SELECT Empresa, RTRIM([Número]), [Nº Orden], 'OTRO', '1', 'Reservado' FROM dbo.ExtractoCliente WHERE [Nº Documento] = 'COBRORES';";
         }
 
         [ClassCleanup]
@@ -186,12 +223,14 @@ namespace NestoAPI.Tests.Infraestructure
         }
 
         [TestMethod]
-        public void Regla_SinAgenciasConSeguimiento_NadaRetenido()
+        public void Regla_SinAgenciasConSeguimiento_SoloRetieneElRetorno()
         {
             Comprobar();
 
-            Assert.AreEqual(0, ejecutor.RetenidasEnMemoria(new int[0], HOY).Length);
-            Assert.AreEqual(0, RetenidasEnSql(new int[0]).Length, "Si no se pueden leer las agencias, todo cuenta como siempre");
+            // Si no se pueden leer las agencias, la entrega cuenta como siempre; el retorno no depende de ellas
+            string[] soloRetorno = Retenidas.Where(d => d.StartsWith("RET")).Concat(new[] { "RETDEVUEL" }).OrderBy(d => d, StringComparer.Ordinal).ToArray();
+            CollectionAssert.AreEqual(soloRetorno, ejecutor.RetenidasEnMemoria(new int[0], HOY));
+            CollectionAssert.AreEqual(soloRetorno, RetenidasEnSql(new int[0]));
         }
 
         [TestMethod]
@@ -199,7 +238,7 @@ namespace NestoAPI.Tests.Infraestructure
         {
             Comprobar();
 
-            Assert.AreEqual(ESPERADO.Count, Leer("SELECT RTRIM(e.[Nº Documento]) FROM ExtractoCliente e" +
+            Assert.AreEqual(ESPERADO.Count + 2, Leer("SELECT RTRIM(e.[Nº Documento]) FROM ExtractoCliente e" +
                 SqlReciboRetenidoPorEntrega.Apply("e", "e.FechaVto < @hoy"), AGENCIAS).Length);
         }
 
@@ -210,27 +249,29 @@ namespace NestoAPI.Tests.Infraestructure
 
             string[] pendientes = ejecutor.PendientesDelPicking(CLIENTE, AGENCIAS, HOY);
 
-            CollectionAssert.AreEqual(ESPERADO.Select(e => e.Key + ":" + (e.Value ? "retenido" : "")).OrderBy(d => d, StringComparer.Ordinal).ToArray(), pendientes,
+            CollectionAssert.AreEqual(ESPERADO.Where(e => !DE_OTROS.Contains(e.Key))
+                .Select(e => e.Key + ":" + (!e.Value ? "" : e.Key.StartsWith("RET") ? "retorno" : "entrega")).OrderBy(d => d, StringComparer.Ordinal).ToArray(), pendientes,
                 "Siguen saliendo todos: el recibo retenido es dinero pendiente, pero no vencido");
-            CollectionAssert.AreEqual(ESPERADO.Keys.Select(d => d + ":").OrderBy(d => d, StringComparer.Ordinal).ToArray(),
-                ejecutor.PendientesDelPicking(CLIENTE, AGENCIAS, new DateTime(2026, 12, 28)), "El día del vencimiento aún no ha vencido ninguno");
+            CollectionAssert.AreEqual(new[] { "RETJUSTO:retorno", "RETTOPE:retorno" },
+                ejecutor.PendientesDelPicking(CLIENTE, AGENCIAS, new DateTime(2026, 12, 28)).Where(d => !d.EndsWith(":")).ToArray(),
+                "El día del vencimiento aún no ha vencido: solo los dos que vencían antes");
         }
 
-        // Los 15 apuntes: 14 de 10 € y uno de −10 € a favor = 130 €; vencido, sin los 4 retenidos = 90 €
-        private const decimal PENDIENTE = 130m;
-        private const decimal VENCIDO = 90m;
+        // Los 25 apuntes del cliente, de 10 €; vencido, sin los 4 retenidos por la entrega y los 5 por el retorno
+        private const decimal PENDIENTE = 250m;
+        private const decimal VENCIDO = 160m;
 
         [TestMethod]
         public void AnomaliasPedido_ElReciboRetenidoEsDeudaPeroNoVencida()
         {
             Comprobar();
-            var repositorio = new RepositorioAnomaliasPedidoSql(Cadena(baseDatos)) { AgenciasConSeguimiento = () => AGENCIAS };
+            var repositorio = new RepositorioAnomaliasPedidoSql(Cadena(baseDatos)) { CondicionesRetencion = () => Condiciones(AGENCIAS) };
 
             ContextoGrabacion contexto = repositorio.LeerContexto("1", CLIENTE, "0", new List<KeyValuePair<string, string>>(), HOY);
 
             Assert.AreEqual(PENDIENTE, contexto.DeudaTotal);
             Assert.AreEqual(VENCIDO, contexto.DeudaVencida);
-            Assert.AreEqual(2, contexto.DiasVencidoMasAntiguo);
+            Assert.AreEqual(15, contexto.DiasVencidoMasAntiguo);
         }
 
         [TestMethod]
@@ -247,17 +288,36 @@ SELECT CAST('" + CLIENTE + @"' AS char(10)) Cliente INTO #Cartera;
 " + RepositorioRiesgoAbandonoSql.SQL_IMPAGOS_Y_VENCIDO, conexion))
                 {
                     _ = comando.Parameters.AddWithValue("@Hoy", HOY);
-                    comando.Parameters.AddRange(SqlReciboRetenidoPorEntrega.Parametros(AGENCIAS));
+                    comando.Parameters.AddRange(SqlReciboRetenidoPorEntrega.Parametros(Condiciones(AGENCIAS), HOY));
                     using (SqlDataReader lector = comando.ExecuteReader())
                     {
                         Assert.IsTrue(lector.Read());
-                        Assert.AreEqual(1, Convert.ToInt32(lector["Impagos12Meses"]));
+                        Assert.AreEqual(2, Convert.ToInt32(lector["Impagos12Meses"]));
                         Assert.AreEqual(VENCIDO, Convert.ToDecimal(lector["ImporteVencido"]));
                         Assert.AreEqual(PENDIENTE, Convert.ToDecimal(lector["ImportePendiente"]));
                     }
                 }
             }
             StringAssert.Contains(RepositorioRiesgoAbandonoSql.SQL_CARTERA, RepositorioRiesgoAbandonoSql.SQL_IMPAGOS_Y_VENCIDO);
+        }
+
+        private static CondicionesRetencionRemesa Condiciones(int[] agencias)
+        {
+            var reservas = new List<string>();
+            using (var conexion = new SqlConnection(Cadena(baseDatos)))
+            {
+                conexion.Open();
+                using (var comando = new SqlCommand(LectorCobrosReservadosSaldo.SQL_VIVAS, conexion))
+                using (SqlDataReader lector = comando.ExecuteReader())
+                {
+                    while (lector.Read())
+                    {
+                        reservas.Add($"{lector["Empresa"].ToString().Trim()}|{lector["NumOrdenCobro"]}");
+                    }
+                }
+            }
+            Assert.AreEqual(1, reservas.Count);
+            return new CondicionesRetencionRemesa { AgenciasConSeguimiento = agencias, CobrosReservadosVivos = reservas };
         }
 
         private static string[] RetenidasEnSql(int[] agencias)
@@ -273,7 +333,7 @@ SELECT CAST('" + CLIENTE + @"' AS char(10)) Cliente INTO #Cartera;
                 using (var comando = new SqlCommand(sql, conexion))
                 {
                     _ = comando.Parameters.AddWithValue("@hoy", HOY);
-                    comando.Parameters.AddRange(SqlReciboRetenidoPorEntrega.Parametros(agencias));
+                    comando.Parameters.AddRange(SqlReciboRetenidoPorEntrega.Parametros(Condiciones(agencias), HOY));
                     using (SqlDataReader lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
@@ -328,7 +388,8 @@ SELECT CAST('" + CLIENTE + @"' AS char(10)) Cliente INTO #Cartera;
             {
                 List<ExtractoCliente> vencidos = db.ExtractosCliente.Where(e => e.FechaVto < hoy).ToList();
                 var regla = new RecibosRetenidosPorEntrega(db, (empresa, facturas) =>
-                    new GatingEntregaFacturas(db, () => agencias).PeorEstadoSinEntregarPorFactura(empresa, facturas).GetAwaiter().GetResult());
+                    new GatingEntregaFacturas(db, () => agencias).PeorEstadoSinEntregarPorFactura(empresa, facturas).GetAwaiter().GetResult(),
+                    leerCondiciones: () => new CondicionesRetencionRemesa { AgenciasConSeguimiento = agencias }, hoy: () => hoy);
                 return vencidos.Except(regla.SinRetenidos(vencidos)).Select(e => e.Nº_Documento.Trim()).OrderBy(d => d, StringComparer.Ordinal).ToArray();
             }
         }
@@ -337,8 +398,8 @@ SELECT CAST('" + CLIENTE + @"' AS char(10)) Cliente INTO #Cartera;
         {
             using (NVEntities db = Contexto())
             {
-                return RellenadorPrepagosService.LeerPendientes(db, cliente, agencias, hoy)
-                    .Select(e => e.documento.Trim() + ":" + (e.retenidoPorEntrega == null ? "" : "retenido"))
+                return RellenadorPrepagosService.LeerPendientes(db, cliente, new CondicionesRetencionRemesa { AgenciasConSeguimiento = agencias }, hoy)
+                    .Select(e => e.documento.Trim() + ":" + (e.retenidoPorEntrega == null ? "" : e.retenidoPorEntrega == ReglaReciboRetenidoPorEntrega.TEXTO_RETORNO ? "retorno" : "entrega"))
                     .OrderBy(d => d, StringComparer.Ordinal).ToArray();
             }
         }

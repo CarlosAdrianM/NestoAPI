@@ -228,17 +228,19 @@ namespace NestoAPI.Controllers
         private void MarcarRetenidosPorEntrega(List<ExtractoClienteDTO> extracto)
         {
             DateTime hoy = Hoy();
-            foreach (ExtractoClienteDTO e in RecibosRetenidos.Retenidos(extracto.Where(e => e.vencimiento < hoy),
+            foreach (KeyValuePair<ExtractoClienteDTO, string> retenido in RecibosRetenidos.Retenidos(extracto.Where(e => e.vencimiento < hoy),
                 e => new Infraestructure.ExtractosCliente.EfectoVencido
                 {
                     Empresa = e.empresa,
+                    Cliente = e.cliente,
                     Documento = e.documento,
                     FormaPago = e.formaPago,
                     TipoApunte = e.tipo,
-                    ImportePendiente = e.importePendiente
+                    ImportePendiente = e.importePendiente,
+                    Vencimiento = e.vencimiento
                 }))
             {
-                e.retenidoPorEntrega = Infraestructure.ExtractosCliente.ReglaReciboRetenidoPorEntrega.TEXTO;
+                retenido.Key.retenidoPorEntrega = retenido.Value;
             }
         }
 

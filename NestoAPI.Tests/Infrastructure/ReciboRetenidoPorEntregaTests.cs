@@ -4,6 +4,7 @@ using NestoAPI.Controllers;
 using NestoAPI.Infraestructure;
 using NestoAPI.Infraestructure.ExtractosCliente;
 using NestoAPI.Infraestructure.Rapports;
+using NestoAPI.Infraestructure.Remesas;
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosVenta;
 using NestoAPI.Models.Picking;
@@ -30,6 +31,8 @@ namespace NestoAPI.Tests.Infrastructure
         private const string DEVUELTA = "NV2620002";
         private static readonly DateTime HOY = DateTime.Today;
 
+        private const string CON_RETORNO = "NV2620003";
+        private string[] clientesConNegativos = new string[0];
         private int lecturas;
 
         [TestInitialize]
@@ -43,7 +46,11 @@ namespace NestoAPI.Tests.Infrastructure
                 [RETENIDA] = Constantes.Agencias.ESTADO_TRAMITADO,
                 [DEVUELTA] = Constantes.Agencias.ESTADO_DEVUELTO
             };
-        });
+        }, (empresa, facturas) =>
+        {
+            CollectionAssert.DoesNotContain(facturas.ToList(), RETENIDA, "El retorno solo se mira en lo que la entrega deja pasar");
+            return new Dictionary<string, DateTime?> { [CON_RETORNO] = null };
+        }, (empresa, clientes) => clientesConNegativos, () => new CondicionesRetencionRemesa());
 
         private static ExtractoCliente Apunte(string factura, decimal pendiente = 10m, string formaPago = "RCB", string tipo = "2", int diasVencido = 5,
             string cliente = CLIENTE, string contacto = "0")
@@ -80,14 +87,14 @@ namespace NestoAPI.Tests.Infrastructure
             EfectoVencido Efecto(string formaPago = "RCB ", string tipo = "2  ", string documento = "NV1 ", decimal pendiente = 10m)
                 => new EfectoVencido { Empresa = "1", Documento = documento, FormaPago = formaPago, TipoApunte = tipo, ImportePendiente = pendiente };
 
-            Assert.IsTrue(ReglaReciboRetenidoPorEntrega.EstaRetenido(Efecto(), Constantes.Agencias.ESTADO_TRAMITADO));
-            Assert.IsTrue(ReglaReciboRetenidoPorEntrega.EstaRetenido(Efecto(), Constantes.Agencias.ESTADO_INCIDENTADO));
-            Assert.IsFalse(ReglaReciboRetenidoPorEntrega.EstaRetenido(Efecto(), Constantes.Agencias.ESTADO_DEVUELTO), "Devuelto: cuenta");
-            Assert.IsFalse(ReglaReciboRetenidoPorEntrega.EstaRetenido(Efecto(), null), "Entregado o sin envío: cuenta");
-            Assert.IsFalse(ReglaReciboRetenidoPorEntrega.EstaRetenido(Efecto(formaPago: "TRN"), Constantes.Agencias.ESTADO_TRAMITADO));
-            Assert.IsFalse(ReglaReciboRetenidoPorEntrega.EstaRetenido(Efecto(tipo: "4"), Constantes.Agencias.ESTADO_TRAMITADO), "Un impagado ya se giró");
-            Assert.IsFalse(ReglaReciboRetenidoPorEntrega.EstaRetenido(Efecto(documento: "  "), Constantes.Agencias.ESTADO_TRAMITADO));
-            Assert.IsFalse(ReglaReciboRetenidoPorEntrega.EstaRetenido(Efecto(pendiente: -10m), Constantes.Agencias.ESTADO_TRAMITADO), "A favor: no se toca");
+            Assert.AreEqual(ReglaReciboRetenidoPorEntrega.TEXTO, ReglaReciboRetenidoPorEntrega.Motivo(Efecto(), Constantes.Agencias.ESTADO_TRAMITADO, false));
+            Assert.AreEqual(ReglaReciboRetenidoPorEntrega.TEXTO, ReglaReciboRetenidoPorEntrega.Motivo(Efecto(), Constantes.Agencias.ESTADO_INCIDENTADO, false));
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(Efecto(), Constantes.Agencias.ESTADO_DEVUELTO, false), "Devuelto: cuenta");
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(Efecto(), null, false), "Entregado o sin envío: cuenta");
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(Efecto(formaPago: "TRN"), Constantes.Agencias.ESTADO_TRAMITADO, false));
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(Efecto(tipo: "4"), Constantes.Agencias.ESTADO_TRAMITADO, false), "Un impagado ya se giró");
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(Efecto(documento: "  "), Constantes.Agencias.ESTADO_TRAMITADO, false));
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(Efecto(pendiente: -10m), Constantes.Agencias.ESTADO_TRAMITADO, false), "A favor: no se toca");
         }
 
         [TestMethod]
@@ -107,6 +114,55 @@ namespace NestoAPI.Tests.Infrastructure
             var falla = new RecibosRetenidosPorEntrega(null, (e, f) => throw new InvalidOperationException("sin BD"));
 
             Assert.AreEqual(1, falla.SinRetenidos(new[] { Apunte(RETENIDA) }).Count);
+        }
+
+        [TestMethod]
+        public void Regla_RetornoPendiente_TampocoCuenta_PeroLaEntregaManda()
+        {
+            var efecto = new EfectoVencido { Empresa = "1", Documento = "NV1", FormaPago = "RCB", TipoApunte = "2", ImportePendiente = 10m };
+
+            Assert.AreEqual(ReglaReciboRetenidoPorEntrega.TEXTO_RETORNO, ReglaReciboRetenidoPorEntrega.Motivo(efecto, null, true));
+            Assert.AreEqual(ReglaReciboRetenidoPorEntrega.TEXTO, ReglaReciboRetenidoPorEntrega.Motivo(efecto, Constantes.Agencias.ESTADO_TRAMITADO, true));
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(efecto, Constantes.Agencias.ESTADO_DEVUELTO, true), "Devuelto: cuenta, como en la remesa");
+            efecto.TipoApunte = "4";
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(efecto, null, true), "Un impagado ya se giró");
+            efecto.TipoApunte = "2";
+            efecto.FormaPago = "TRN";
+            Assert.IsNull(ReglaReciboRetenidoPorEntrega.Motivo(efecto, null, true));
+        }
+
+        [TestMethod]
+        public void Regla_RetornoPendiente_HastaElTopeOLaRectificativa_ComoLaRemesa()
+        {
+            Assert.AreEqual(0, Regla().SinRetenidos(new[] { Apunte(CON_RETORNO) }).Count);
+            Assert.AreEqual(1, Regla().SinRetenidos(new[] { Apunte(CON_RETORNO, diasVencido: 15) }).Count, "Pasado el tope la remesa lo gira");
+            clientesConNegativos = new[] { CLIENTE };
+            Assert.AreEqual(1, Regla().SinRetenidos(new[] { Apunte(CON_RETORNO) }).Count, "Con la rectificativa hecha ya no se espera");
+        }
+
+        [TestMethod]
+        public void Regla_SiFallaElRetorno_LaEntregaSigueReteniendo()
+        {
+            var falla = new RecibosRetenidosPorEntrega(null, (e, f) => new Dictionary<string, short> { [RETENIDA] = Constantes.Agencias.ESTADO_TRAMITADO },
+                (e, f) => throw new InvalidOperationException("sin BD"));
+
+            CollectionAssert.AreEqual(new[] { CON_RETORNO }, falla.SinRetenidos(new[] { Apunte(RETENIDA), Apunte(CON_RETORNO) }).Select(e => e.Nº_Documento).ToList());
+        }
+
+        [TestMethod]
+        public void GatingRetorno_LosLimitesDeLaConsulta_LosMismosDiasQueMotivoRetencion()
+        {
+            for (DateTime hoy = new DateTime(2026, 12, 21); hoy < new DateTime(2027, 1, 4); hoy = hoy.AddDays(1))
+            {
+                for (int atras = 0; atras < 25; atras++)
+                {
+                    DateTime dia = hoy.AddDays(-atras);
+                    Assert.AreEqual(GatingRetornoFacturas.MotivoRetencion(dia, hoy, hoy, false, 3, 15) != null,
+                        dia >= GatingRetornoFacturas.RetieneSiRecibidoDesde(hoy, 3), $"Recibido el {dia:dd/MM}, hoy {hoy:dd/MM}");
+                    Assert.AreEqual(GatingRetornoFacturas.MotivoRetencion(null, dia, hoy, false, 3, 15) != null,
+                        dia >= GatingRetornoFacturas.RetieneSiVenceDesde(hoy, 15), $"Vencido el {dia:dd/MM}, hoy {hoy:dd/MM}");
+                }
+            }
         }
 
         // ----- Ficha del cliente y extracto -----
@@ -141,12 +197,13 @@ namespace NestoAPI.Tests.Infrastructure
         public void ExtractoPendiente_ElReciboRetenidoSigueEnLaListaYLoDice()
         {
             ExtractosClienteController controlador = Extractos(Apunte(RETENIDA, 171.94m), Apunte(ENTREGADA, 1m), Apunte(RETENIDA, 4m, formaPago: "TRN"),
-                Apunte(RETENIDA, 8m, tipo: "4"), Apunte(RETENIDA, 16m, diasVencido: -10));
+                Apunte(RETENIDA, 8m, tipo: "4"), Apunte(RETENIDA, 16m, diasVencido: -10), Apunte(CON_RETORNO, 32m));
 
             List<ExtractoClienteDTO> lista = controlador.GetExtractosCliente(CLIENTE).ToList();
 
-            Assert.AreEqual(5, lista.Count, "Es lo pendiente: no desaparece nada");
-            ExtractoClienteDTO retenido = lista.Single(e => e.retenidoPorEntrega != null);
+            Assert.AreEqual(6, lista.Count, "Es lo pendiente: no desaparece nada");
+            Assert.AreEqual("Retenido por el retorno pendiente del pedido: no se ha girado todavía.", lista.Single(e => e.importePendiente == 32m).retenidoPorEntrega);
+            ExtractoClienteDTO retenido = lista.Single(e => e.retenidoPorEntrega != null && e.importePendiente != 32m);
             Assert.AreEqual(171.94m, retenido.importePendiente);
             Assert.AreEqual("Retenido por la entrega del envío: no se ha girado todavía.", retenido.retenidoPorEntrega);
         }
@@ -230,6 +287,10 @@ namespace NestoAPI.Tests.Infrastructure
             StringAssert.Contains(PedidoPicking.TextoReembolsosPendientesDeEntrega(conRetenido.ExtractosPendientes),
                 "El recibo de la NV2620720 no se ha girado porque la agencia no ha confirmado la entrega: no cuenta como deuda.");
             Assert.IsFalse(conVencido.CubiertoPorPrepago());
+
+            PedidoPicking conRetorno = PedidoPrepagoPagado(ReglaReciboRetenidoPorEntrega.TEXTO_RETORNO);
+            Assert.IsTrue(conRetorno.CubiertoPorPrepago());
+            StringAssert.Contains(PedidoPicking.TextoReembolsosPendientesDeEntrega(conRetorno.ExtractosPendientes), "porque el pedido tiene un retorno pendiente: no cuenta");
         }
     }
 }
