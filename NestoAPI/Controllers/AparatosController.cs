@@ -220,12 +220,13 @@ namespace NestoAPI.Controllers
         public async Task<IHttpActionResult> GetGruposInmovilizado(int? meses = null)
             => PuedeCrear(User) ? Ok(await Altas.Grupos(meses).ConfigureAwait(false)) : ProhibidoCrear();
 
-        // POST api/Aparatos/Inmovilizados/Crear?ensayo=true   { "Producto": "40252", "NumeroSerie": "101266", "Almacen": "ALG", "Meses": 24, "CentroCoste": "CA" }
+        // POST api/Aparatos/Inmovilizados/Crear?ensayo=true   { "Producto": "40252", "NumeroSerie": "101266", "Almacen": "REI", "Meses": 24 }
         /// <summary>
         /// NestoAPI#913 (30/12/26): da de baja una unidad, crea el inmovilizado con su amortización y su asiento (el procedimiento de Nesto
         /// viejo), le pone producto, serie y descripción y lo enlaza con el registro de Alquileres. Todo o nada. Por defecto es un ENSAYO: dice
         /// todo lo que haría. 409 con código si la serie está en otro inmovilizado, no está en stock o no consta (esta se puede confirmar con
-        /// ConfirmarSerieNoConocida), o si no hay stock; 503 ALTA_INMOVILIZADO_SIN_SCRIPT mientras no se lance Scripts/Issue913c.
+        /// ConfirmarSerieNoConocida), o si no hay stock; 503 ALTA_INMOVILIZADO_SIN_SCRIPT si el procedimiento
+        /// no lleva lo de Scripts/Issue913c (lanzado el 30/12/26). Sin delegación, la del almacén; sin centro de coste, CA.
         /// </summary>
         [HttpPost]
         [Route("api/Aparatos/Inmovilizados/Crear")]

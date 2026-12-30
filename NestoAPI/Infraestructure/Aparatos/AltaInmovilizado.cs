@@ -126,6 +126,7 @@ namespace NestoAPI.Infraestructure.Aparatos
     {
         public string Producto { get; set; }
         public string Nombre { get; set; }
+        /// <summary>El único con stock; null si hay varios (lo elige la persona) o ninguno.</summary>
         public string AlmacenPropuesto { get; set; }
         public List<StockAltaInmovilizadoDTO> Stock { get; set; } = new List<StockAltaInmovilizadoDTO>();
         public List<SerieCandidataDTO> Series { get; set; } = new List<SerieCandidataDTO>();
@@ -138,6 +139,8 @@ namespace NestoAPI.Infraestructure.Aparatos
         public string GrupoPropuesto { get; set; }
         /// <summary>Por qué se propone ese.</summary>
         public string Motivo { get; set; }
+        /// <summary>«CA», si existe en la lista.</summary>
+        public string CentroCostePropuesto { get; set; }
         public List<CodigoAltaInmovilizadoDTO> CentrosCoste { get; set; } = new List<CodigoAltaInmovilizadoDTO>();
         public List<CodigoAltaInmovilizadoDTO> Delegaciones { get; set; } = new List<CodigoAltaInmovilizadoDTO>();
     }
@@ -153,6 +156,7 @@ namespace NestoAPI.Infraestructure.Aparatos
         public int? Meses { get; set; }
         /// <summary>Sin ella, la del almacén.</summary>
         public string Delegacion { get; set; }
+        /// <summary>Sin él, <see cref="ReglaAltaInmovilizado.CENTRO_COSTE"/>.</summary>
         public string CentroCoste { get; set; }
         /// <summary>El hueco, en los almacenes con ubicaciones. Sin él, el único que haya.</summary>
         public string Pasillo { get; set; }
@@ -294,7 +298,9 @@ namespace NestoAPI.Infraestructure.Aparatos
                 motivo = $"No hay ningún grupo de aparatos a {meses} meses: se propone el de herramientas. Compruébelo.";
                 return herramientas;
             }
-            motivo = "Sin alquiler a 12 o 24 meses: el de herramientas, el de siempre.";
+            motivo = herramientas == null
+                ? "No está el grupo de herramientas: elíjalo usted."
+                : $"El de siempre{(herramientas.Meses.HasValue ? $", a {herramientas.Meses} meses" : string.Empty)}. Si se alquila a 12 o 24 meses, indíquelo.";
             return herramientas;
         }
     }
@@ -307,6 +313,11 @@ namespace NestoAPI.Infraestructure.Aparatos
     public static class ReglaAltaInmovilizado
     {
         public const int LONGITUD_SERIE = 30;
+
+        /// <summary>El de todos los inmovilizados (Carlos 30/12/26); se puede indicar otro.</summary>
+        public const string CENTRO_COSTE = "CA";
+
+        internal const string SIN_REGISTRO = "No hay registro en Alquileres con esta serie: no se enlaza ninguno. No hace falta para crearlo; hágalo después si quiere dejar apuntado dónde está el aparato.";
 
         private class Aparato
         {
@@ -394,7 +405,9 @@ namespace NestoAPI.Infraestructure.Aparatos
                 Nombre = ficha.Nombre?.Trim(),
                 Stock = claveAlmacen.Length == 0 ? stock : stock.Where(s => s.Almacen == claveAlmacen).ToList()
             };
-            resultado.AlmacenPropuesto = resultado.Stock.FirstOrDefault(s => s.Cantidad > 0)?.Almacen;
+            // El almacén se elige siempre (no se da por hecho Algete): solo se propone si no hay otro
+            List<StockAltaInmovilizadoDTO> conStock = resultado.Stock.Where(s => s.Cantidad > 0).ToList();
+            resultado.AlmacenPropuesto = conStock.Count == 1 ? conStock[0].Almacen : null;
             resultado.Series = Aparatos(producto, datos)
                 .Where(a => a.EnStock && !InmovilizadosConLaSerie(producto, a.Serie, datos).Any() && a.Registros.All(r => string.IsNullOrWhiteSpace(r.Inmovilizado)))
                 .Select(a =>
@@ -418,7 +431,7 @@ namespace NestoAPI.Infraestructure.Aparatos
                 .ThenBy(s => s.FechaEntrada ?? DateTime.MaxValue)
                 .ThenBy(s => s.NumeroSerie, StringComparer.Ordinal)
                 .ToList();
-            if (resultado.AlmacenPropuesto == null)
+            if (!conStock.Any())
             {
                 resultado.Avisos.Add($"No hay stock de {resultado.Producto}{(claveAlmacen.Length > 0 ? " en " + claveAlmacen : string.Empty)}: no se puede pasar a inmovilizado.");
             }
@@ -454,13 +467,13 @@ namespace NestoAPI.Infraestructure.Aparatos
             string serie = peticion?.NumeroSerie?.Trim();
             string almacen = ReglaSituacionAparato.Clave(peticion?.Almacen);
             string centroCoste = ReglaSituacionAparato.Clave(peticion?.CentroCoste);
+            centroCoste = centroCoste.Length > 0 ? centroCoste : CENTRO_COSTE;
             Exigir(!string.IsNullOrEmpty(producto), "Indique el producto.");
             Exigir(!string.IsNullOrEmpty(serie), "Indique el número de serie del aparato.");
             Exigir(serie.Length <= LONGITUD_SERIE, $"El número de serie no puede pasar de {LONGITUD_SERIE} caracteres.");
             Exigir(almacen.Length > 0, "Indique de qué almacén sale.");
             ProductoAparatoFila ficha = Ficha(producto, datos);
             producto = ficha.Producto.Trim();
-            Exigir(centroCoste.Length > 0, "Indique el centro de coste del inmovilizado.");
             Exigir(alta.CentrosCoste.Any(c => ReglaSituacionAparato.Clave(c.Codigo) == centroCoste), $"El centro de coste {centroCoste} no existe o está anulado.");
             string delegacion = ReglaSituacionAparato.Clave(peticion.Delegacion);
             delegacion = delegacion.Length > 0 ? delegacion : almacen;
@@ -556,7 +569,7 @@ namespace NestoAPI.Infraestructure.Aparatos
                 }
                 plan.NumeroSerie = serie;
                 plan.Avisos.Add($"La serie {serie} no consta en ningún sitio: se guarda como la ha escrito usted y queda apuntado.{pista}");
-                plan.Avisos.Add("No hay registro de Alquileres con esta serie: no se enlaza ninguno. Créelo en la ventana si va a alquilarse.");
+                plan.Avisos.Add(SIN_REGISTRO);
                 return;
             }
             if (!aparato.EnStock)
@@ -582,7 +595,7 @@ namespace NestoAPI.Infraestructure.Aparatos
             }
             if (!registros.Any())
             {
-                plan.Avisos.Add("No hay registro de Alquileres con esta serie: no se enlaza ninguno. Créelo en la ventana si va a alquilarse.");
+                plan.Avisos.Add(SIN_REGISTRO);
                 return;
             }
             string motivo = ReglaPropuestasInmovilizados.MotivoNoEnlazable(registros, Constantes.Empresas.EMPRESA_POR_DEFECTO, "nuevo");
@@ -714,7 +727,15 @@ namespace NestoAPI.Infraestructure.Aparatos
             {
                 g.Propuesto = ReferenceEquals(g, propuesto);
             }
-            return new GruposAltaInmovilizadoDTO { Grupos = grupos, GrupoPropuesto = propuesto?.Numero?.Trim(), Motivo = motivo, CentrosCoste = alta.CentrosCoste, Delegaciones = alta.Delegaciones };
+            return new GruposAltaInmovilizadoDTO
+            {
+                Grupos = grupos,
+                GrupoPropuesto = propuesto?.Numero?.Trim(),
+                Motivo = motivo,
+                CentroCostePropuesto = alta.CentrosCoste.FirstOrDefault(c => ReglaSituacionAparato.Clave(c.Codigo) == ReglaAltaInmovilizado.CENTRO_COSTE)?.Codigo?.Trim(),
+                CentrosCoste = alta.CentrosCoste,
+                Delegaciones = alta.Delegaciones
+            };
         }
 
         public async Task<ResultadoAltaInmovilizadoDTO> Crear(PeticionAltaInmovilizadoDTO peticion, bool ensayo, string usuario)

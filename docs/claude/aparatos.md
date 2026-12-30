@@ -99,12 +99,13 @@ su línea del índice. (Las etiquetas de inmovilizado están en `almacen-etiquet
 - Permiso (Carlos: es contable, no de Almacén): `AparatosController.PuedeCrear` = Administración, Dirección e Informática; 403 a los demás y a los
   clientes de la tienda. `GET api/Aparatos/Inmovilizados/PuedeCrear` (bool).
 - `GET …/Inmovilizados/Candidatos?producto=&almacen=`: stock por almacén (empresas 1 + 3, `CantidadEmpresa1` aparte porque el procedimiento da de
-  baja en la 1, y huecos) y las series en stock, o sin ningún movimiento, que no están en ningún inmovilizado vivo; con situación, entrada, registro y
+  baja en la 1, y huecos; `AlmacenPropuesto` solo si no hay otro con stock: el almacén se ELIGE, no se da por hecho Algete, Carlos 30/12/26) y las series en stock, o sin ningún movimiento, que no están en ningún inmovilizado vivo; con situación, entrada, registro y
   aviso (p. ej. el registro ya dice un cliente, lo normal en un alquiler). `AlmacenEntrada` es donde ENTRÓ; puede haberse movido después.
 - `GET …/Inmovilizados/Grupos?meses=`: GruposInmovilizado de la empresa 1 sin los antiguos («* …») ni los que no tienen cuenta, coeficiente o
   cuotas; meses = `NºCuotas`. Propuesta (`ReglaGrupoInmovilizado`): 12 → 021, 24 → 020, si no 019 «Herramientas y útiles», que son **40** cuotas, no
-  36 (el único de 36 es el 017, programas informáticos, que no se propone). También centros de coste y delegaciones.
-- `POST …/Inmovilizados/Crear?ensayo=true` {Producto, NumeroSerie, Almacen, CentroCoste, Meses | Grupo, Delegacion (sin ella, la del almacén),
+  36 (el único de 36 es el 017, programas informáticos, que no se propone; las 40, comprobadas en extractos reales). También delegaciones y
+  centros de coste, con `CentroCostePropuesto` = «CA».
+- `POST …/Inmovilizados/Crear?ensayo=true` {Producto, NumeroSerie, Almacen, Meses | Grupo, Delegacion (sin ella, la del almacén), CentroCoste (sin él, CA),
   Pasillo/Fila/Columna, Registro, ConfirmarSerieNoConocida}. El ensayo devuelve descripción, grupo, importe (PrecioMedio), hueco, stock antes y después,
   registro, `Pasos` y `Avisos`. Errores: 400 datos; 404 producto; 409 SERIE_EN_OTRO_INMOVILIZADO (con su número; no confirmable), SERIE_NO_EN_STOCK
   (vendida o devuelta; no confirmable), SERIE_NO_CONOCIDA (confirmable), SIN_STOCK_EN_EL_ALMACEN, HUECO_SIN_ELEGIR, REGISTRO_NO_ENLAZABLE,
@@ -113,14 +114,18 @@ su línea del índice. (Las etiquetas de inmovilizado están en `almacen-etiquet
   (único call site `ProcedimientoAltaInmovilizado`: baja de una unidad, ficha, amortización inicial y asiento); en la ficha, descripción «{nombre}
   ref.{producto} n/s {serie}» (50 caracteres: se recorta el nombre, nunca la serie), Producto y NumeroSerie; el enlace por
   `EscritorEnlacesInmovilizadoSql.EscribirEnTransaccion`; y rastro en Modificaciones, Tabla «InmovilizadoAlta».
-- Script SIN LANZAR, `Scripts/Issue913c_prdPasarProductoAInmovilizado_GrupoYUsuario.sql` (sa): dos parámetros OPCIONALES en el procedimiento, `@Grupo` y
+- Script LANZADO en producción el 30/12/26, `Scripts/Issue913c_prdPasarProductoAInmovilizado_GrupoYUsuario.sql` (sa): dos parámetros OPCIONALES en el procedimiento, `@Grupo` y
   `@UsuarioApi`, y GRANT EXECUTE. Hace falta porque el grupo es fijo y porque llama a prdContabilizar sin usuario (con la cuenta de la API,
-  «Fecha no permitida»). Sin ellos hace lo mismo que antes (`ElScript_NoCambiaNadaParaNestoViejo` compara las filas de los dos). Sin lanzarlo, el
+  «Fecha no permitida»). Sin ellos hace lo mismo que antes (`ElScript_NoCambiaNadaParaNestoViejo` compara las filas de los dos). Con el antiguo, el
   ensayo funciona y crear da 503 sin escribir.
 - Pruebas: `AltaInmovilizadoTests` y `AltaInmovilizadoLocalDbTests` (el procedimiento, prdContabilizar y su disparador, de producción; dobles de
   prdExtrProducto y prdInsertarInmovilizadoInicial). SUPUESTO de la prueba: PreContabilidad.[Nº Documento] tiene un valor por defecto en producción.
+- Vale para cualquier aparato con número de serie, se alquile o no: el de exposición de una tienda se inmoviliza sin registro ni cliente
+  (`Crear_DesdeReina_SinRegistroNiCliente`). El stock no se lleva por serie: los almacenes son los del producto y `AlmacenEntrada` solo orienta.
+- Departamento (Carlos quería «ADM»): FUERA. El procedimiento no lo lleva en ningún sitio, ni la ficha, y su asiento tampoco pone centro de coste;
+  haría falta otro cambio. Y la delegación del extracto y del asiento es la DelegaciónDefecto de quien lo pide (la del inmovilizado si no tiene).
 - Consultas SIN MEDIR: las de `LectorAltaInmovilizadoSql`.
-- Nesto: pestaña «Pasar a inmovilizado» de la ventana de Alquileres, solo si PuedeCrear.
+- Nesto: pestaña «Pasar a inmovilizado» de la ventana de Alquileres, solo si PuedeCrear; delegación y centro de coste propuestos y cambiables.
 
 ## Descuadres a la vista en la ventana de Alquileres (#913, 30/12/26)
 - `GET api/Aparatos/Avisos?producto=` o `?cliente=` (permisos del corte 1; 400 sin ninguno): [{Empresa, Registro, Avisos [{Motivo, Texto}]}], solo los

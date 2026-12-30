@@ -105,6 +105,8 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             Assert.AreEqual("019", ReglaGrupoInmovilizado.Proponer(grupos, null, out _).Numero);
             Assert.AreEqual("019", ReglaGrupoInmovilizado.Proponer(grupos, 36, out string motivo).Numero, "El de 36 es de programas informáticos");
             StringAssert.Contains(motivo, "36 meses");
+            _ = ReglaGrupoInmovilizado.Proponer(grupos, null, out motivo);
+            StringAssert.Contains(motivo, "40 meses");
             Assert.IsFalse(ReglaGrupoInmovilizado.Elegibles(grupos).Any(g => g.Numero == "018"));
         }
 
@@ -141,6 +143,53 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             Assert.AreEqual(2, alg.CantidadEmpresa1);
             Assert.AreEqual("008-001-001", alg.Huecos.Single().Texto);
             StringAssert.Contains(r.Avisos.Single(), "escríbala a mano");
+        }
+
+        [TestMethod]
+        public void Candidatos_ElAlmacenSoloSeProponeSiNoHayOtro()
+        {
+            DatosAltaInmovilizado alta = Alta();
+            Assert.IsNull(ReglaAltaInmovilizado.Candidatos(P, null, Datos(), alta).AlmacenPropuesto, "Hay varios: lo elige la persona");
+            alta.Stock.RemoveAll(s => s.Almacen != "REI");
+            alta.Stock.Add(S("1", "ALG", -1));
+            Assert.AreEqual("REI", ReglaAltaInmovilizado.Candidatos(P, null, Datos(), alta).AlmacenPropuesto);
+            alta.Stock.RemoveAll(s => s.Almacen == "REI");
+            CandidatosInmovilizadoDTO sinStock = ReglaAltaInmovilizado.Candidatos(P, null, Datos(), alta);
+            Assert.IsNull(sinStock.AlmacenPropuesto);
+            Assert.IsTrue(sinStock.Avisos.Any(a => a.StartsWith("No hay stock")));
+        }
+
+        [TestMethod]
+        public void Plan_ExpuestoEnReina_SinRegistroNiCliente_DelegacionDelAlmacenYCentroCA()
+        {
+            DatosAparatos datos = Datos();
+            datos.Compras.Add(C("EXPO-1", almacen: "REI"));
+            DatosAltaInmovilizado alta = Alta();
+            alta.Delegaciones.Add(new CodigoAltaInmovilizadoDTO { Codigo = "REI" });
+            alta.CentrosCoste.Add(new CodigoAltaInmovilizadoDTO { Codigo = "DS" });
+            alta.Stock.Add(S("1", "REI", 1));
+            var peticion = new PeticionAltaInmovilizadoDTO { Producto = P, NumeroSerie = "EXPO-1", Almacen = "REI" };
+
+            ResultadoAltaInmovilizadoDTO p = ReglaAltaInmovilizado.Planificar(peticion, datos, alta);
+
+            Assert.IsTrue(p.SePuedeCrear);
+            Assert.AreEqual("REI|CA|019|40", $"{p.Delegacion}|{p.CentroCoste}|{p.Grupo}|{p.Meses}");
+            Assert.IsNull(p.Registro);
+            StringAssert.Contains(string.Join(" ", p.Avisos), "No hace falta para crearlo");
+
+            peticion.Delegacion = "ALG";
+            peticion.CentroCoste = "DS";
+            p = ReglaAltaInmovilizado.Planificar(peticion, datos, alta);
+            Assert.AreEqual("ALG|DS", $"{p.Delegacion}|{p.CentroCoste}", "Se pueden cambiar");
+        }
+
+        [TestMethod]
+        public async Task Grupos_ProponenElCentroCA_SiExiste()
+        {
+            DatosAltaInmovilizado alta = Alta();
+            Assert.AreEqual("CA", (await Servicio(null, alta).Grupos(null)).CentroCostePropuesto);
+            alta.CentrosCoste.Clear();
+            Assert.IsNull((await Servicio(null, alta).Grupos(null)).CentroCostePropuesto);
         }
 
         // ---------------------------------------------------------------- el plan
@@ -260,7 +309,7 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             DatosAparatos datos = Datos();
             datos.Compras.Add(C("101266"));
             foreach (Action<PeticionAltaInmovilizadoDTO> quitar in new Action<PeticionAltaInmovilizadoDTO>[]
-                { p => p.NumeroSerie = " ", p => p.Almacen = null, p => p.CentroCoste = null, p => p.CentroCoste = "ZZ", p => p.Grupo = "999", p => p.Grupo = "018", p => p.Delegacion = "ZZ", p => p.NumeroSerie = new string('1', 31) })
+                { p => p.NumeroSerie = " ", p => p.Almacen = null, p => p.CentroCoste = "ZZ", p => p.Grupo = "999", p => p.Grupo = "018", p => p.Delegacion = "ZZ", p => p.NumeroSerie = new string('1', 31) })
             {
                 PeticionAltaInmovilizadoDTO peticion = Pet();
                 quitar(peticion);
@@ -281,7 +330,7 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             ILectorAltaInmovilizado lector = A.Fake<ILectorAltaInmovilizado>();
             A.CallTo(() => aparatos.Leer(A<FiltroAparatos>._)).Returns(datos);
             A.CallTo(() => lector.Leer(A<string>._)).Returns(alta ?? Alta());
-            return new ServicioAltaInmovilizado(aparatos, lector, escritor);
+            return new ServicioAltaInmovilizado(aparatos, lector, escritor ?? A.Fake<IEscritorAltaInmovilizado>());
         }
 
         private static AparatosController Controlador(IServicioAltaInmovilizado servicio, params Claim[] claims)

@@ -12,7 +12,8 @@
          el de producción del 30/12/26: si alguien lo ha cambiado después, NO lo lance sin comparar.
       2. GRANT EXECUTE a la cuenta de la API.
 
-    Mientras no se lance: el ensayo funciona (y avisa) y crear de verdad da 503 ALTA_INMOVILIZADO_SIN_SCRIPT, sin escribir nada.
+    LANZADO en producción el 30/12/26 (el procedimiento tiene ya los 10 parámetros). Si alguien repusiera el antiguo: el ensayo funciona (y
+    avisa) y crear de verdad da 503 ALTA_INMOVILIZADO_SIN_SCRIPT, sin escribir nada.
     Necesita Scripts/Issue913b_Inmovilizados_ProductoYNumeroSerie.sql (lanzado el 27/11/26).
 
     ANTES, solo lectura, guardar la versión actual y ver que ANSI_NULLS y QUOTED_IDENTIFIER están a 1 (si no, avisar antes de lanzarlo):

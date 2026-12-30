@@ -200,6 +200,9 @@ IF EXISTS (SELECT 1 FROM dbo.FallosProvocados f INNER JOIN inserted i ON i.Tabla
         public void Crear_SinUbicaciones_SerieConfirmadaAMano() => Escenario(nameof(Crear_SinUbicaciones_SerieConfirmadaAMano));
 
         [TestMethod]
+        public void Crear_DesdeReina_SinRegistroNiCliente() => Escenario(nameof(Crear_DesdeReina_SinRegistroNiCliente));
+
+        [TestMethod]
         public void Ensayo_NoEscribeNada() => Escenario(nameof(Ensayo_NoEscribeNada));
 
         [TestMethod]
@@ -405,6 +408,27 @@ IF EXISTS (SELECT 1 FROM dbo.FallosProvocados f INNER JOIN inserted i ON i.Tabla
             Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Contabilidad WHERE [Nº Cuenta] = '22300001'"));
             Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Modificaciones WHERE Nuevo LIKE '%\"SerieNoConocidaConfirmada\":true%'"));
             Assert.AreEqual(0, Contar("SELECT COUNT(*) FROM dbo.CabAlquileres WHERE Inmovilizado IS NOT NULL"));
+        }
+
+        /// <summary>El de exposición de una tienda: solo producto, serie y almacén. Lo demás, por defecto.</summary>
+        private async Task Crear_DesdeReina_SinRegistroNiCliente()
+        {
+            Sql("DELETE FROM dbo.CabAlquileres");
+            Sql("INSERT INTO dbo.Almacenes VALUES ('1', 'REI', 0)");
+            Sql("INSERT INTO dbo.Delegaciones VALUES ('1', 'REI', 'Reina')");
+            Sql("INSERT INTO dbo.ExtractoProducto (Empresa, [Número], [Almacén], Grupo, Cantidad) VALUES ('1', '40252', 'REI', 'APA', 1)");
+            Sql(@"INSERT INTO dbo.LinPedidoCmp (Empresa, [Número], Producto, NumSerie, Cantidad, Estado, [FechaRecepción], [NºProveedor], Contacto, [Almacén]) VALUES
+                ('1', 220002, '40252', 'EXPO-1', 1, 4, '20261002', '433', '0', 'REI')");
+
+            ResultadoAltaInmovilizadoDTO r = await Crear(new PeticionAltaInmovilizadoDTO { Producto = "40252", NumeroSerie = "EXPO-1", Almacen = "REI" });
+
+            Assert.IsNull(r.Registro);
+            Assert.AreEqual("EXPO-1|019|REI|CA", Texto($"SELECT NumeroSerie + '|' + Grupo + '|' + RTRIM([Delegación]) + '|' + RTRIM(CentroCoste) FROM dbo.Inmovilizados WHERE [Número] = '{r.Inmovilizado}'"));
+            Assert.AreEqual("REI|REI", Texto("SELECT RTRIM([Almacén]) + '|' + RTRIM([Delegación]) FROM dbo.ExtractoProducto WHERE Cantidad = -1"));
+            Assert.AreEqual(0, Contar("SELECT SUM(Cantidad) FROM dbo.ExtractoProducto WHERE [Almacén] = 'REI'"));
+            Assert.AreEqual(3, Contar("SELECT SUM(Cantidad) FROM dbo.ExtractoProducto WHERE [Almacén] = 'ALG'"));
+            Assert.AreEqual(2, Contar("SELECT Cantidad FROM dbo.Ubicaciones"));
+            Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.Contabilidad WHERE [Nº Cuenta] = '22300001' AND Debe = 250.50"));
         }
 
         private async Task Ensayo_NoEscribeNada()
