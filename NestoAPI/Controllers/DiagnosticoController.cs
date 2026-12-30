@@ -111,7 +111,7 @@ namespace NestoAPI.Controllers
                 Programado = arranque,
                 Consultas = consultas,
                 Mensaje = $"Medición de {consultas.Count} consultas programada para el {arranque:dd/MM/yyyy} a las {arranque:HH:mm} (hora de Madrid). " +
-                    $"El resultado quedará en ELMAH («{MedidorConsultas.PREFIJO}») y en GET api/Diagnostico/MedirConsultas/Ultima."
+                    $"El resultado quedará en ELMAH («{MedidorConsultas.Prefijo(arranque)}») y en GET api/Diagnostico/MedirConsultas/Ultima."
             });
         }
 
@@ -133,7 +133,7 @@ namespace NestoAPI.Controllers
             }
             catch (Exception ex)
             {
-                ElmahHelper.Log(new Exception($"{MedidorConsultas.PREFIJO} No se ha podido leer la última medición: {ex.Message}", ex));
+                ElmahHelper.Log(new Exception($"{MedidorConsultas.Prefijo(ahoraMadrid())} No se ha podido leer la última medición: {ex.Message}", ex));
                 return Content(HttpStatusCode.ServiceUnavailable, MENSAJE_NO_SE_PUEDE_LEER);
             }
         }

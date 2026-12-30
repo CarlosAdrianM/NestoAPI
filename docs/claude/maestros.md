@@ -24,7 +24,7 @@ comprueban en las ventanas de Nesto. Lo nuevo de este tema se apunta aquí; en `
 | Diario | Diarios (SQL) | Estado < 0 = Anulado |
 | IvaProducto, IvaClienteProveedor | ParámetrosIVA (EF), distintos | sin descripción (""): en ParámetrosIVA no la hay |
 
-- Caché en memoria de 10 minutos por empresa y campo (`ServicioCodigosMaestros`): un código nuevo tarda ese rato en salir. Consultas SIN MEDIR.
+- Caché en memoria de 10 minutos por empresa y campo (`ServicioCodigosMaestros`): un código nuevo tarda ese rato en salir. Consultas SIN MEDIR (en la medición nocturna, «au»).
 - Para añadir un campo: su nombre en `CAMPOS` y su lectura en `LectorCodigosMaestrosSql.LECTURAS` (un test exige que casen).
 - Tests: `CodigosMaestrosControllerTests` (regla, JSON del contrato, caché, 400, permisos) y `CaminosTodoONadaLocalDbTests.CodigosMaestros_*`
   (LocalDB: las doce consultas; las tablas que no están en el EDMX, creadas a mano en el test).

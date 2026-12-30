@@ -2210,6 +2210,7 @@
     <Compile Include="Controllers\DireccionesController.cs" />
     <Compile Include="Infraestructure\DiagnosticoBloqueos.cs" />
     <Compile Include="Infraestructure\Diagnostico\MedicionConsultas.cs" />
+    <Compile Include="Infraestructure\Diagnostico\MedicionConsultasRecientes.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\ClasificadorComandosSql.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\ContextoEscrituras.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMedias\InterceptorEscriturasAMedias.cs" />

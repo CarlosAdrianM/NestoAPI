@@ -138,8 +138,20 @@ Related files:
   (empresas 1 y 3), «ya avisado» de ese aviso, prepagos huérfanos y sus posibles destinos, estado del último cobro TPV autorizado, resumen de ventas
   con Unión Láser aparte (mes anterior y año, solo facturas) contrastado con el oficial, vista previa del fin de mes (1 y 3), cambio de plazos de un
   grupo en ENSAYO y autorizaciones pendientes. Mide con `Stopwatch`, cuenta filas y apunta el error de cada una sin parar las demás.
-- Resultado: UNA entrada en ELMAH «[Medición de consultas 01/12/26]» (usuario «Sistema (medición de consultas)») con una línea por consulta, y lo
-  mismo en `Modificaciones` (Tabla «MedicionConsultas», JSON en Nuevo). Para otro día: añadir o cambiar entradas en `CatalogoMedicionConsultas.Crear`.
+- Resultado: UNA entrada en ELMAH «[Medición de consultas dd/MM/yy]», con la fecha del día (usuario «Sistema (medición de consultas)»), y lo mismo en
+  `Modificaciones` (Tabla «MedicionConsultas», JSON en Nuevo). Tras la cabecera, lo que hay que leer cada mañana: «HAN FALLADO (n): …» y «MÁS DE 2 S (n): …»,
+  de más a menos; después, una línea por consulta.
+- **Todas las madrugadas a las 4:30** (Carlos 30/12/26): job de Hangfire `diagnostico-medir-consultas` (`MedirDeMadrugada`), el mismo trabajo. Hasta entonces solo
+  se medía si alguien llamaba al POST, y desde el 01/12 no lo había hecho nadie. Interruptor `Diagnostico.MedirConsultas` en ParametrosUsuario «(defecto)»: sin fila =
+  encendido; «0» o «Apagado» lo para. El POST sigue igual. Va por la cola «indicadores», de un solo trabajador: lo que esa cola tenga a las 4:40, 4:45 o 5:00 espera a que acabe.
+- **NORMA: una consulta nueva «SIN MEDIR» se añade al catálogo en el MISMO commit** (`MedicionConsultasRecientes.cs`, por su camino real, solo lectura, sin
+  SaveChanges ni avisos) y el doc de su tema dice su letra. Los parámetros salen de `MuestraMedicion` (el cliente, proveedor, aparato… con más movimiento, buscados en
+  el momento), nunca de un dato fijo. La última es siempre «z1» (los invariantes, que entran solos).
+- Añadidas el 30/12/26, «aa» a «aw»: pendientes del picking (ab), aviso de envío de hoy (ac), lista del picking por tandas y «Sale hoy» (ad, ae), deuda en anomalías
+  (af), envíos y retornos de los recibos retenidos (ag, ah), Rapports (ai), abandono (aj), informe de clientes (ak), fichas sin contactar (al), plazo de pago (am), facturas
+  anteriores (an), pendientes (ao), pago (ap) y documentos (aq) de proveedor, aparatos (ar, as, at), maestros (au), Diario (av) y kits de Amazon (aw).
+- **Fuera del catálogo**, por escribir o bloquear: contabilizar el Diario (`SQL_LINEAS_BLOQUEANDO`), el movimiento bloqueado al liquidar con un proveedor, `LeerPago` (solo vale
+  dentro de la transacción que lo crea), enlazar documentos (`SQL_ENLAZAR`, `SQL_PONER_ENLACE`), congelar la lista y «Sale hoy» (`SQL_SALE_HOY`), y las dos lecturas de la vuelta de una diferencia de reposición.
 
 ### Clientes de la tienda (TNV) en PedidosVenta y PlantillaVentas (NestoAPI#190, 01/12/26)
 - El token de la app de clientes (`/api/auth/token`, `/api/auth/prestashop-login`; claim «cliente», `ValidadorAccesoCliente.EsClienteTienda`)

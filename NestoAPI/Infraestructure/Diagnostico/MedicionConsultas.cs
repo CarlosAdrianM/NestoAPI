@@ -79,7 +79,10 @@ namespace NestoAPI.Infraestructure.Diagnostico
     /// <summary>El medidor: una detrás de otra, nunca en paralelo; el fallo de una no para las demás.</summary>
     public static class MedidorConsultas
     {
-        public const string PREFIJO = "[Medición de consultas 01/12/26]";
+        /// <summary>A partir de aquí, una consulta sale en el resumen de arriba.</summary>
+        public const int MILISEGUNDOS_LENTA = 2000;
+
+        public static string Prefijo(DateTime dia) => $"[Medición de consultas {dia:dd/MM/yy}]";
 
         public static async Task<MedicionConsultasDTO> MedirAsync(IEnumerable<ConsultaAMedir> consultas, Func<DateTime> ahora, string usuario)
         {
@@ -122,9 +125,19 @@ namespace NestoAPI.Infraestructure.Diagnostico
         {
             int fallos = m.Consultas.Count(c => c.Fallo);
             string quien = string.IsNullOrWhiteSpace(m.Usuario) ? string.Empty : $", programada por {m.Usuario}";
-            string cabecera = $"{PREFIJO} {m.Consultas.Count} consultas, una detrás de otra, del {m.Inicio:dd/MM/yyyy HH:mm} a las {m.Fin:HH:mm}{quien}; " +
+            string cabecera = $"{Prefijo(m.Inicio)} {m.Consultas.Count} consultas, una detrás de otra, del {m.Inicio:dd/MM/yyyy HH:mm} a las {m.Fin:HH:mm}{quien}; " +
                 (fallos == 0 ? "ninguna con error." : $"{fallos} con error.");
-            return cabecera + Environment.NewLine + string.Join(Environment.NewLine, m.Consultas.Select(Linea));
+            return cabecera + Environment.NewLine + Resumen(m) + Environment.NewLine + string.Join(Environment.NewLine, m.Consultas.Select(Linea));
+        }
+
+        /// <summary>Lo que hay que mirar cada mañana, antes que nada: lo que ha fallado y lo que tarda más de 2 s, de más a menos.</summary>
+        internal static string Resumen(MedicionConsultasDTO m)
+        {
+            List<string> fallos = m.Consultas.Where(c => c.Fallo).Select(c => c.Nombre).ToList();
+            List<string> lentas = m.Consultas.Where(c => !c.Fallo && c.Milisegundos > MILISEGUNDOS_LENTA).OrderByDescending(c => c.Milisegundos)
+                .Select(c => $"{c.Nombre} ({c.Milisegundos / 1000m:N1} s)").ToList();
+            return (fallos.Count == 0 ? "HAN FALLADO: ninguna." : $"HAN FALLADO ({fallos.Count}): {string.Join(" | ", fallos)}.") + Environment.NewLine +
+                (lentas.Count == 0 ? "MÁS DE 2 S: ninguna." : $"MÁS DE 2 S ({lentas.Count}): {string.Join(" | ", lentas)}.");
         }
 
         internal static string MensajeCompleto(Exception ex)
@@ -190,7 +203,7 @@ namespace NestoAPI.Infraestructure.Diagnostico
     /// La lista de consultas de hoy (01/12/26), cada una por su camino real y de SOLO LECTURA: cada una abre su contexto con
     /// <see cref="TIEMPO_ESPERA"/> s de espera y lo cierra SIN SaveChanges. Nada de avisos, correos, campana ni rastro de «ya avisado».
     /// </summary>
-    public static class CatalogoMedicionConsultas
+    public static partial class CatalogoMedicionConsultas
     {
         public const int TIEMPO_ESPERA = 120;
 
@@ -203,7 +216,7 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
 
         internal static NVEntities Contexto()
         {
-            var db = new NVEntities();
+            NVEntities db = CrearContexto();
             db.Database.CommandTimeout = TIEMPO_ESPERA;
             return db;
         }
@@ -1074,6 +1087,8 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 }
             });
 
+            AgregarRecientes(lista, ahora);
+
             // z. Incidencia 1629 (Carlos 10/12/26): las escrituras a medias apuntadas en ELMAH (Application + TimeUtc + Type). Solo lectura.
             lista.Add(new ConsultaAMedir
             {
@@ -1249,6 +1264,11 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
         public const string TABLA = "MedicionConsultas";
         public const string COLA = IndicadoresStock.IndicadoresStockJobsService.COLA;
         internal const string USUARIO_ELMAH = "Sistema (medición de consultas)";
+        public const string JOB_ID = "diagnostico-medir-consultas";
+        public const string CRON = "30 4 * * *";
+        /// <summary>ParametrosUsuario «(defecto)»: sin fila = encendido; «0» o «Apagado» para la de cada madrugada (la de a mano, no).</summary>
+        public const string CLAVE = "Diagnostico.MedirConsultas";
+        internal const string USUARIO_JOB = "la medición de cada madrugada";
         /// <summary>La última medición se busca en Modificaciones de los últimos 30 días (acota la lectura).</summary>
         internal const int DIAS_ULTIMA = 30;
 
@@ -1263,6 +1283,30 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
                 ex => ElmahHelper.Log(ex, USUARIO_ELMAH), Guardar).ConfigureAwait(false);
         }
 
+        /// <summary>Carlos 30/12/26: la de cada madrugada. Antes solo se medía si alguien lo programaba, y desde el 01/12 no lo había hecho nadie.</summary>
+        [Queue(COLA)]
+        [AutomaticRetry(Attempts = 0, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
+        [DisableConcurrentExecution(timeoutInSeconds: 3600)]
+        public static Task MedirDeMadrugada() => MedirSiEncendido(LeerParametro, () => Medir(USUARIO_JOB));
+
+        private static string LeerParametro()
+            => new LectorParametrosUsuario().LeerParametroSinDefecto(Constantes.Empresas.EMPRESA_POR_DEFECTO, "(defecto)", CLAVE);
+
+        /// <summary>Si no se puede leer el interruptor, se mide.</summary>
+        internal static Task MedirSiEncendido(Func<string> leer, Func<Task> medir)
+        {
+            string valor = null;
+            try
+            {
+                valor = leer()?.Trim().ToUpperInvariant();
+            }
+            catch
+            {
+                // encendido
+            }
+            return valor == "0" || valor == "APAGADO" || valor == "NO" ? Task.CompletedTask : medir();
+        }
+
         /// <summary>Mide, deja UNA entrada en ELMAH con el texto y la guarda. Nunca lanza.</summary>
         internal static async Task<MedicionConsultasDTO> Ejecutar(IEnumerable<ConsultaAMedir> consultas, string usuario, Func<DateTime> ahora,
             Action<Exception> registrar, Action<MedicionConsultasDTO> guardar)
@@ -1274,7 +1318,7 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
             }
             catch (Exception ex)
             {
-                registrar(new Exception($"{MedidorConsultas.PREFIJO} La medición ha fallado: {ex.Message}", ex));
+                registrar(new Exception($"{MedidorConsultas.Prefijo(ahora())} La medición ha fallado: {ex.Message}", ex));
                 return null;
             }
             registrar(new Exception(medicion.Texto));
@@ -1284,7 +1328,7 @@ ORDER BY Fecha DESC, [Nº Orden] DESC";
             }
             catch (Exception ex)
             {
-                registrar(new Exception($"{MedidorConsultas.PREFIJO} No se ha podido guardar la medición en Modificaciones: {ex.Message}", ex));
+                registrar(new Exception($"{MedidorConsultas.Prefijo(medicion.Inicio)} No se ha podido guardar la medición en Modificaciones: {ex.Message}", ex));
             }
             return medicion;
         }

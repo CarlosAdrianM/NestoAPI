@@ -75,7 +75,7 @@ namespace NestoAPI.Tests.Controllers
 
             Assert.AreEqual(HttpStatusCode.Accepted, r.StatusCode);
             Assert.AreEqual("91", r.Content.JobId);
-            StringAssert.Contains(r.Content.Mensaje, MedidorConsultas.PREFIJO);
+            StringAssert.Contains(r.Content.Mensaje, "[Medición de consultas 01/12/26]");
             A.CallTo(() => programador.Programar(new DateTime(2026, 12, 1, 22, 30, 0), @"NUEVAVISION\Carlos")).MustHaveHappenedOnceExactly();
         }
 

@@ -2307,6 +2307,18 @@ namespace NestoAPI
             );
             Console.WriteLine("✅ Job recurrente 'videos-youtube' configurado (de lunes a viernes a las 9:00 de Madrid)");
 
+            // Carlos 30/12/26: todas las madrugadas, lo que tardan las consultas del catálogo contra los datos reales. ELMAH «[Medición de consultas …]».
+            RecurringJob.AddOrUpdate(
+                Infraestructure.Diagnostico.MedicionConsultasJobsService.JOB_ID,
+                () => Infraestructure.Diagnostico.MedicionConsultasJobsService.MedirDeMadrugada(),
+                Infraestructure.Diagnostico.MedicionConsultasJobsService.CRON, // Cron: todos los días a las 4:30
+                new RecurringJobOptions
+                {
+                    TimeZone = ZonaHorariaPeninsular()
+                }
+            );
+            Console.WriteLine("✅ Job recurrente 'diagnostico-medir-consultas' configurado (diario a las 4:30 de Madrid)");
+
             // Carlos 30/12/26: la factura inicial de las series al cambiar de año (antes, un UPDATE a mano cada 1 de enero). El repaso de cada día
             // de enero es por si el servidor estaba parado o falló: si ya está hecho, no hace nada. Interruptor Facturacion.SeriesCambioDeAnio.
             foreach ((string id, string cron) in new[]

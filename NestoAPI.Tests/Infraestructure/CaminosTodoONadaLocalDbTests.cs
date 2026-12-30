@@ -44,7 +44,8 @@ namespace NestoAPI.Tests.Infraestructure
             "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria",
             "Productos", "ExtractoProducto", "CódigosPostales", "Eventos", "EventosInscripciones",
             "ExtractoCliente", "VendedoresClienteGrupoProducto", "CabFacturaVta",
-            "CentrosCoste", "FormasVenta", "FormasPago", "Vendedores", "Rutas", "ParámetrosIVA" };
+            "CentrosCoste", "FormasVenta", "FormasPago", "Vendedores", "Rutas", "ParámetrosIVA",
+            "EnviosAgencia", "ExtractoProveedor", "CabAlquileres", "PreContabilidad", "AgenciasTransporte", "ParámetrosUsuario" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -388,6 +389,9 @@ RETURN 1";
 
         [TestMethod]
         public void CodigosMaestros_CentrosCosteYDepartamentos_ConLoQueRellenanYDeQueDependen() => Escenario(nameof(CodigosMaestros_CentrosCosteYDepartamentos_ConLoQueRellenanYDeQueDependen));
+
+        [TestMethod]
+        public void MedicionDeConsultas_LaMuestraYLasDelPickingValen() => Escenario(nameof(MedicionDeConsultas_LaMuestraYLasDelPickingValen));
 
         [TestMethod]
         public void SeriesCambioDeAnio_ComoElUpdateDeSiempre_IdempotenteYSinBajar() => Escenario(nameof(SeriesCambioDeAnio_ComoElUpdateDeSiempre_IdempotenteYSinBajar));
@@ -1954,6 +1958,43 @@ IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provoca
             CollectionAssert.AreEqual(new[] { "ALG ADM Administración", "REI ADM Administración Reina" },
                 departamentos.Select(d => $"{d.DependeDe["Delegacion"]} {d.Codigo} {d.Descripcion}").ToArray());
             Assert.IsTrue(departamentos.All(d => d.Rellena == null));
+        }
+
+        /// <summary>Las consultas de la medición nocturna que leen por el contexto, contra SQL de verdad: que valen y que la muestra encuentra los datos.</summary>
+        private async Task MedicionDeConsultas_LaMuestraYLasDelPickingValen()
+        {
+            DateTime ahora = new DateTime(2026, 12, 30, 4, 30, 0);
+            Func<NVEntities> anterior = NestoAPI.Infraestructure.Diagnostico.CatalogoMedicionConsultas.CrearContexto;
+            NestoAPI.Infraestructure.Diagnostico.CatalogoMedicionConsultas.CrearContexto = Contexto;
+            try
+            {
+                async Task<List<NestoAPI.Infraestructure.Diagnostico.ResultadoConsultaMedida>> Medir(params string[] letras)
+                {
+                    var lista = new List<NestoAPI.Infraestructure.Diagnostico.ConsultaAMedir>();
+                    NestoAPI.Infraestructure.Diagnostico.CatalogoMedicionConsultas.AgregarRecientes(lista, ahora);
+                    return (await NestoAPI.Infraestructure.Diagnostico.MedidorConsultas.MedirAsync(lista.Where(c => letras.Contains(c.Nombre.Split('.')[0])),
+                        () => ahora, null).ConfigureAwait(false)).Consultas;
+                }
+
+                // Sin datos: ninguna falla, y las que los necesitan dicen que no se han medido
+                List<NestoAPI.Infraestructure.Diagnostico.ResultadoConsultaMedida> r = await Medir("aa", "ab", "ac", "ae", "ag", "ah", "ai").ConfigureAwait(false);
+                Assert.IsTrue(r.All(c => !c.Fallo), string.Join(" | ", r.Where(c => c.Fallo).Select(c => c.Nombre + ": " + c.Error)));
+                Assert.AreEqual(4, r.Count(c => c.Detalle != null && c.Detalle.Contains("no se ha medido")));
+
+                Sql("INSERT INTO dbo.ExtractoCliente (Empresa, [Número], Contacto, TipoApunte, [Nº Documento], FormaPago, ImportePdte, FechaVto) VALUES ('1', @p0, '0', '2', 'NV2600001', 'RCB', 100, @p1)",
+                    CLIENTE, ahora.AddDays(-10));
+                r = await Medir("aa", "ab", "ag", "ah", "ai").ConfigureAwait(false);
+                Assert.IsTrue(r.All(c => !c.Fallo), string.Join(" | ", r.Where(c => c.Fallo).Select(c => c.Nombre + ": " + c.Error)));
+                StringAssert.Contains(r[0].Detalle, "Cliente " + CLIENTE);
+                Assert.AreEqual(1, r[1].Filas);
+                StringAssert.Contains(r[2].Detalle, "De 1 facturas");
+                StringAssert.Contains(r[3].Detalle, "De 1 facturas");
+                Assert.AreEqual(1, r[4].Filas);
+            }
+            finally
+            {
+                NestoAPI.Infraestructure.Diagnostico.CatalogoMedicionConsultas.CrearContexto = anterior;
+            }
         }
 
         private void SeriesDePrueba() => Sql("INSERT INTO dbo.Series (Empresa, [Número], [Descripción], [Factura Inicial], Contador) VALUES " +

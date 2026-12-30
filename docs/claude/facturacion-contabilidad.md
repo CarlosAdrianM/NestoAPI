@@ -1447,7 +1447,7 @@ UNA regla, `Infraestructure/ExtractosCliente/ReciboRetenidoPorEntrega.cs`:
 - NestoApp pinta lo vencido del extracto con la fecha, por su cuenta: tiene que mirar `retenidoPorEntrega` (NestoApp#325).
 - Consultas SIN MEDIR: `RellenadorPrepagosService.SQL_PENDIENTES`, `RepositorioAnomaliasPedidoSql.SQL_DEUDA`,
   `RepositorioRiesgoAbandonoSql.SQL_IMPAGOS_Y_VENCIDO`, la lectura de vencidos de `QuitarVencidaSiSoloEsReciboRetenido` y
-  `PeorEstadoSinEntregarPorFactura` y `RetornosPorFactura` en el uso interactivo, y la de los negativos de `RecibosRetenidosPorEntrega`.
+  `PeorEstadoSinEntregarPorFactura` y `RetornosPorFactura` en el uso interactivo, y la de los negativos de `RecibosRetenidosPorEntrega`: en la medición nocturna, «ab», «af», «aj», «ai», «ag» y «ah».
 - Tests: `ReciboRetenidoPorEntregaTests`, `ReciboRetenidoPorEntregaLocalDbTests` y `PlazosPagoControllerTests`.
 
 ## Comisiones: abono de un renting y cuotas de curso sin grupo (14/12/26)
@@ -1873,7 +1873,7 @@ La ventana «Diario» de Nesto (sustituye a «Diario Contable» de Nesto viejo) 
   (exclusivo; el que escribe una línea lo pide compartido), las líneas releídas con UPDLOCK y postcondición. Nesto viejo no pide ese bloqueo: contra él
   protegen el UPDLOCK de las líneas existentes y la comparación, pero una línea que inserte justo mientras se contabiliza entraría.
 - En las empresas que no son la 1, `CopiarClienteSiEsDeOtraEmpresa` (extraído de `CrearLineas`) antes de contabilizar.
-- `DiarioContableLocalDbTests` prueba todo esto con `prdContabilizar` y el disparador de producción copiados tal cual (29/12/26). Las consultas, SIN MEDIR.
+- `DiarioContableLocalDbTests` prueba todo esto con `prdContabilizar` y el disparador de producción copiados tal cual (29/12/26). Las consultas, SIN MEDIR (las lecturas, en la medición nocturna, «av»).
 
 ## Series de facturas: el cambio de año se hace solo (Carlos 30/12/26)
 

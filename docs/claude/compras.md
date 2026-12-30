@@ -1121,7 +1121,7 @@ público: ni cifras reales ni nombres de proveedores en código, tests ni docume
   antes del periodo).
 - Código en `Infraestructure/PedidosCompra/PlazoLegalPago`: `ReglaPlazoPagoProveedores` (pura), `LectorPlazoPagoProveedoresSql` (una consulta,
   NOLOCK) y `ServicioPlazoPagoProveedores`. Tests en `PlazoPagoProveedoresTests`, con la consulta contra LocalDB.
-- **SIN MEDIR** contra la base real, y sin añadir aún al catálogo de la medición nocturna.
+- **SIN MEDIR** contra la base real: está en la medición nocturna («am»).
 - **Abierto**: si con confirming cuenta el día en que se contabiliza la remesa o el del cobro del proveedor, y si se pueden excluir los
   extranjeros. Con varios albaranes cuenta el ÚLTIMO (decidido por Carlos el 28/12/26). Falta la simulación «si las de menos de X € fueran a 60 días» que pide la issue.
 
@@ -1168,7 +1168,7 @@ mismo paso, todo o nada y con ensayo. Campos opcionales; sin ellos todo va igual
   transcripción. El cuadre de banco pasará a usarla en otra issue. `PedidosCompraService.CrearPagoFactura` (`CrearPago`) sigue aparte.
 - **No se sabe en el ensayo** si la fecha del apunte está abierta para `prdContabilizar`; si no lo está, no se crea nada. `prdContabilizar`
   contabiliza todo lo que haya en `_ConcBanco`, igual que en el cuadre.
-- **SIN MEDIR**: `RepositorioPagoFacturaCompraSql.SQL_BANCO`, `SQL_MOVIMIENTO` y `SQL_DE_LA_FACTURA`.
+- **SIN MEDIR**: `RepositorioPagoFacturaCompraSql.SQL_BANCO`, `SQL_MOVIMIENTO` y `SQL_DE_LA_FACTURA` (en la medición nocturna, «ap»).
 - **Tests**: `PagoFacturaCompraTests` y `PagoFacturaCompraLocalDbTests` (LocalDB con el `prdLiquidarProv` de producción; crear albarán, crear
   factura y contabilizar son dobles, así que lo que hagan los de verdad por dentro no está probado).
 
@@ -1183,7 +1183,7 @@ liquida una factura.
   de la empresa de la factura; quien elija para liquidar debe pedir la lista con `empresa`.
 - La ruta es propia (atributo): «Pendientes» no entra como `{id}`; hay un test con el enrutado de verdad.
 - `MovimientoPendienteProveedorDTO` lleva los nombres que lee Nesto (`MovimientoExtractoProveedor`): no cambiarlos.
-- Una consulta con NOLOCK (`LectorPendientesProveedorSql`), **SIN MEDIR**.
+- Una consulta con NOLOCK (`LectorPendientesProveedorSql`), **SIN MEDIR** (en la medición nocturna, «ao»).
 
 ## Leer la factura de un PDF suelto (NestoAPI#935, épica Nesto#660, 29/12/26)
 
@@ -1215,7 +1215,7 @@ documento**. No hay cola de pendientes: se dice que falta y se vuelve a intentar
 El ámbito del documento nuevo es el de quien lo sube (`ReglaAmbitoDocumento.PorDefecto`). Mismo `sp_getapplock` por huella que el job del buzón.
 Hace falta `Scripts/DocumentosProveedor_Blob.sql` (sin él: 503 en los tres y nada en el 1). SQL probado en LocalDB; **SIN MEDIR** contra la base real:
 `SQL_FACTURA`, `SQL_POR_FACTURA`, `SQL_POR_ASIENTO` (estas dos sin índice por FacturaCmp ni Asiento: recorren los documentos de la empresa),
-`SQL_POR_HUELLA`, `SQL_ENLAZAR` y `SQL_PONER_ENLACE`.
+`SQL_POR_HUELLA`, `SQL_ENLAZAR` y `SQL_PONER_ENLACE`. Las lecturas están en la medición nocturna («aq»).
 
 ## Quién ve la ventana «Factura de proveedor» de Nesto (Nesto#660, 29/12/26)
 

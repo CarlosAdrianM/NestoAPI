@@ -56,12 +56,15 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 : null;
 
         public static Task<AvisoPedidoDTO> Calcular(NVEntities db, PedidoVentaDTO pedido, DateTime hoy)
-            => Calcular(pedido, hoy, () => db.Database.SqlQuery<int?>(SQL,
-                new SqlParameter("@cliente", SqlDbType.Char, 10) { Value = pedido.cliente.Trim() },
-                new SqlParameter("@contacto", SqlDbType.Char, 3) { Value = pedido.contacto?.Trim() ?? string.Empty },
+            => Calcular(pedido, hoy, () => LeerPedidoConEnvio(db, pedido.cliente, pedido.contacto, pedido.numero, hoy));
+
+        internal static Task<int?> LeerPedidoConEnvio(NVEntities db, string cliente, string contacto, int pedido, DateTime hoy)
+            => db.Database.SqlQuery<int?>(SQL,
+                new SqlParameter("@cliente", SqlDbType.Char, 10) { Value = cliente.Trim() },
+                new SqlParameter("@contacto", SqlDbType.Char, 3) { Value = contacto?.Trim() ?? string.Empty },
                 new SqlParameter("@hoy", SqlDbType.Date) { Value = hoy.Date },
-                new SqlParameter("@pedido", SqlDbType.Int) { Value = pedido.numero },
-                new SqlParameter("@almacen", SqlDbType.Char, 3) { Value = Constantes.Productos.ALMACEN_POR_DEFECTO }).FirstOrDefaultAsync());
+                new SqlParameter("@pedido", SqlDbType.Int) { Value = pedido },
+                new SqlParameter("@almacen", SqlDbType.Char, 3) { Value = Constantes.Productos.ALMACEN_POR_DEFECTO }).FirstOrDefaultAsync();
 
         internal static async Task<AvisoPedidoDTO> Calcular(PedidoVentaDTO pedido, DateTime hoy, Func<Task<int?>> leerPedidoConEnvio)
         {

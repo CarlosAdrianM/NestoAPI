@@ -896,5 +896,5 @@ La pide Sancho (jefe de ventas de calle); decisiones de Carlos del 28/12/26. Cal
 - **Pedidos**: por la fecha del pedido, sin notas de entrega, rectificativas, líneas en presupuesto ni pedidos sin ninguna unidad en positivo. Uno
   repartido entre las empresas 1 y 3 se cuenta una vez (por su número). Importe medio = total de la fila / número; 0 sin pedidos.
 - **Fecha de creación** = `Clientes.FechaAlta` (Scripts/Issue716_DatosParaModelos.sql): en las fichas antiguas es APROXIMADA (primer pedido o rapport).
-- **SQL SIN MEDIR** (`LectorInformeClientesSql`): ocho lecturas agregadas con NOLOCK sobre `#cli` (los clientes de esos vendedores), ninguna por fila.
+- **SQL SIN MEDIR** (`LectorInformeClientesSql`; en la medición nocturna, «ak»): ocho lecturas agregadas con NOLOCK sobre `#cli` (los clientes de esos vendedores), ninguna por fila.
 - Tests: `InformeClientesTests` (reglas, Excel, correo, trabajo y endpoint) e `InformeClientesLocalDbTests` (las consultas contra SQL de verdad).

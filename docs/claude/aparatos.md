@@ -129,13 +129,13 @@ su línea del índice. (Las etiquetas de inmovilizado están en `almacen-etiquet
   de quien lo pide y nada más, y el ensayo lo avisa (`ImputaElAsiento`). Un departamento es de UNA delegación: el indicado que no exista en ella, 400; si no
   existe ADM, va sin departamento y se avisa. La ficha no tiene departamento. SUPUESTO: prdExtrProducto lleva centro y departamento al extracto (en
   la prueba es un doble). Nesto no manda aún el departamento: va el de por defecto.
-- Consultas SIN MEDIR: las de `LectorAltaInmovilizadoSql`.
+- Consultas SIN MEDIR: las de `LectorAltaInmovilizadoSql` (en la medición nocturna, «ar»).
 - Nesto: pestaña «Pasar a inmovilizado» de la ventana de Alquileres, solo si PuedeCrear; delegación y centro de coste propuestos y cambiables.
 
 ## Descuadres a la vista en la ventana de Alquileres (#913, 30/12/26)
 - `GET api/Aparatos/Avisos?producto=` o `?cliente=` (permisos del corte 1; 400 sin ninguno): [{Empresa, Registro, Avisos [{Motivo, Texto}]}], solo los
   registros con alguno. UNA lectura con el alcance del producto o de los productos del cliente (con todos sus registros, para comparar), sin
-  consultas por fila (`ReglaAvisosAparatos`, `IndiceSeriesInmovilizado`). SIN MEDIR el alcance por cliente (`ALCANCE_CLIENTE`).
+  consultas por fila (`ReglaAvisosAparatos`, `IndiceSeriesInmovilizado`). SIN MEDIR el alcance por cliente (`ALCANCE_CLIENTE`; en la medición nocturna, «as» y «at»).
 - Motivos nuevos: `SerieRepetidaEnInmovilizado` (otra ficha viva de la empresa y del mismo producto nombra la serie, por columna o por texto),
   `SerieNoCoincideConInmovilizado` (la ficha del registro es de otra serie; manda la columna) e `InmovilizadoSinSerie` (ficha enlazada sin Producto o
   NumeroSerie). Los dos primeros salen también en `Descuadres`; el tercero NO (serían casi todas las fichas antiguas), solo en la ventana. Más los del

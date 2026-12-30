@@ -55,12 +55,46 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
             string[] lineas = m.Texto.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
 
             Assert.IsTrue(lineas[0].StartsWith("[Medición de consultas 01/12/26]"));
-            Assert.AreEqual(4, lineas.Length);
-            StringAssert.StartsWith(lineas[1], "- uno: ");
-            StringAssert.Contains(lineas[1], "12 filas. 4 clientes.");
-            StringAssert.StartsWith(lineas[2], "- dos: ERROR tras ");
-            StringAssert.Contains(lineas[2], "caída");
-            StringAssert.Contains(lineas[3], "sin filas. No se ha medido.");
+            Assert.AreEqual(6, lineas.Length);
+            Assert.AreEqual("HAN FALLADO (1): dos.", lineas[1]);
+            Assert.AreEqual("MÁS DE 2 S: ninguna.", lineas[2]);
+            StringAssert.StartsWith(lineas[3], "- uno: ");
+            StringAssert.Contains(lineas[3], "12 filas. 4 clientes.");
+            StringAssert.StartsWith(lineas[4], "- dos: ERROR tras ");
+            StringAssert.Contains(lineas[4], "caída");
+            StringAssert.Contains(lineas[5], "sin filas. No se ha medido.");
+        }
+
+        [TestMethod]
+        public void ElResumen_LasLentasDeMasAMenosYElPrefijoDelDia()
+        {
+            var m = new MedicionConsultasDTO { Inicio = new DateTime(2027, 1, 4, 4, 30, 0), Fin = new DateTime(2027, 1, 4, 4, 41, 0) };
+            m.Consultas.AddRange(new[]
+            {
+                new ResultadoConsultaMedida { Nombre = "justa", Milisegundos = 2000 },
+                new ResultadoConsultaMedida { Nombre = "lenta", Milisegundos = 2500 },
+                new ResultadoConsultaMedida { Nombre = "muy lenta", Milisegundos = 61000 },
+                new ResultadoConsultaMedida { Nombre = "caída", Milisegundos = 120000, Error = "Tiempo de espera" }
+            });
+            string[] lineas = MedidorConsultas.Texto(m).Split(new[] { Environment.NewLine }, StringSplitOptions.None);
+            StringAssert.StartsWith(lineas[0], "[Medición de consultas 04/01/27]");
+            Assert.AreEqual("HAN FALLADO (1): caída.", lineas[1]);
+            Assert.AreEqual($"MÁS DE 2 S (2): muy lenta ({61m:N1} s) | lenta ({2.5m:N1} s).", lineas[2]);
+        }
+
+        [TestMethod]
+        public async Task DeMadrugada_SinFilaOSinPoderLeerMide_ApagadoNo()
+        {
+            int veces = 0;
+            Task Medir() { veces++; return Task.CompletedTask; }
+            await MedicionConsultasJobsService.MedirSiEncendido(() => null, Medir);
+            await MedicionConsultasJobsService.MedirSiEncendido(() => "1", Medir);
+            await MedicionConsultasJobsService.MedirSiEncendido(() => throw new Exception("sin BD"), Medir);
+            Assert.AreEqual(3, veces);
+            await MedicionConsultasJobsService.MedirSiEncendido(() => " 0 ", Medir);
+            await MedicionConsultasJobsService.MedirSiEncendido(() => "apagado", Medir);
+            Assert.AreEqual(3, veces);
+            Assert.AreEqual("30 4 * * *", MedicionConsultasJobsService.CRON);
         }
 
         [TestMethod]
@@ -101,7 +135,8 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
 
             Assert.IsTrue(lista.All(c => c.Ejecutar != null && !string.IsNullOrWhiteSpace(c.Camino)));
             CollectionAssert.AreEqual(new[] { "a", "a", "b", "c1", "c2", "d", "e", "e", "e", "e", "f", "f", "g", "h", "i", "j1", "j2", "j3", "j4", "j5", "k",
-                "l", "l1", "l2", "l3", "m", "n", "o", "o1", "o2", "p", "p1", "q", "r", "s", "s1", "t", "u", "u1", "v", "w", "w1", "w2", "w3", "w4", "x", "x1", "x2", "x3", "y", "y1", "y2", "z", "z1" },
+                "l", "l1", "l2", "l3", "m", "n", "o", "o1", "o2", "p", "p1", "q", "r", "s", "s1", "t", "u", "u1", "v", "w", "w1", "w2", "w3", "w4", "x", "x1", "x2", "x3", "y", "y1", "y2",
+                "aa", "ab", "ac", "ad", "ae", "af", "ag", "ah", "ai", "aj", "ak", "al", "am", "an", "ao", "ap", "aq", "ar", "as", "at", "au", "av", "aw", "z", "z1" },
                 lista.Select(c => c.Nombre.Split('.')[0]).ToList());
             StringAssert.Contains(lista[0].Nombre, "11/2026");
             StringAssert.Contains(lista[8].Nombre, "01/01/2026-30/11/2026");
