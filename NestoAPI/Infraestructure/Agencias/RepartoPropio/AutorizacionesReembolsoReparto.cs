@@ -246,9 +246,11 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
 
         public static string Euros(decimal importe) => importe.ToString("N2", Espanol) + " €";
 
+        private static string QueSePide(AutorizacionReembolsoDTO a) => $"entregar sin cobrar {Euros(a.Importe)} (envío {a.EnvioId})";
+
         public static NotificacionPushDTO Solicitud(AutorizacionReembolsoDTO a) => new NotificacionPushDTO
         {
-            Titulo = $"Autorización: entregar sin cobrar {Euros(a.Importe)} (envío {a.EnvioId})",
+            Titulo = "Autorización: " + QueSePide(a),
             Cuerpo = $"{a.Repartidor} pide entregar sin cobrar el reembolso de {Euros(a.Importe)} del envío {a.EnvioId}" +
                 (a.Pedido.HasValue ? $" (pedido {a.Pedido.Value})" : string.Empty) +
                 (string.IsNullOrWhiteSpace(a.Nombre) ? string.Empty : $", {a.Nombre}") +
@@ -265,8 +267,10 @@ namespace NestoAPI.Infraestructure.Agencias.RepartoPropio
         public static NotificacionPushDTO Escalado(AutorizacionReembolsoDTO a)
         {
             NotificacionPushDTO n = Solicitud(a);
-            n.Titulo = "SIN RESPUESTA: " + n.Titulo;
-            n.Cuerpo = $"Nadie de Administración ha contestado en {(int)ServicioAutorizacionesReembolso.ESPERA_ESCALADO.TotalMinutes} minutos. " + n.Cuerpo;
+            int minutos = (int)ServicioAutorizacionesReembolso.ESPERA_ESCALADO.TotalMinutes;
+            // Carlos 30/12/26: «SIN RESPUESTA» parecía un error de la propia pulsación
+            n.Titulo = $"Administración no ha contestado en {minutos} minutos: {QueSePide(a)}";
+            n.Cuerpo = $"Nadie de Administración ha contestado en {minutos} minutos. " + n.Cuerpo;
             n.Datos[NotificacionesUrgentes.DATO_ESCALADA] = "1";
             return n;
         }

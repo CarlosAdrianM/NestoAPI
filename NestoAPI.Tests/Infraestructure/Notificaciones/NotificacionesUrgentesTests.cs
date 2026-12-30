@@ -74,7 +74,8 @@ namespace NestoAPI.Tests.Infraestructure.Notificaciones
             Assert.IsFalse(n.Datos.ContainsKey("escalada"));
             NotificacionPushDTO escalado = TextosAutorizacionReembolso.Escalado(a);
             Assert.AreEqual("1", escalado.Datos["escalada"]);
-            StringAssert.StartsWith(escalado.Titulo, "SIN RESPUESTA");
+            Assert.AreEqual(n.Titulo.Replace("Autorización: ", "Administración no ha contestado en 2 minutos: "), escalado.Titulo);
+            StringAssert.StartsWith(escalado.Titulo, "Administración no ha contestado en 2 minutos: entregar sin cobrar ");
             Assert.IsTrue(NotificacionesUrgentes.EsUrgente(escalado));
         }
 
