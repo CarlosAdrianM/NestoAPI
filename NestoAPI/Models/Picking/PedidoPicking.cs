@@ -407,10 +407,12 @@ namespace NestoAPI.Models.Picking
 
         /// <summary>
         /// Deuda del cliente que retiene un prepago: apunte pendiente (positivo) y vencido. NestoAPI#815: la factura de un pedido
-        /// contra reembolso que la agencia aún no ha entregado (reembolso diferido, #742) no es deuda.
+        /// contra reembolso que la agencia aún no ha entregado (reembolso diferido, #742) no es deuda. Pedido 934358 (Carlos 30/12/26): ni el
+        /// recibo que la remesa no ha girado porque su envío sigue sin confirmar la entrega.
         /// </summary>
         private static bool EsDeudaVencidaQueCuenta(ExtractoClienteDTO e)
-            => e != null && e.importePendiente > 0 && e.vencimiento.HasValue && e.vencimiento.Value < DateTime.Today && !e.ReembolsoPendienteDeEntrega;
+            => e != null && e.importePendiente > 0 && e.vencimiento.HasValue && e.vencimiento.Value < DateTime.Today && !e.ReembolsoPendienteDeEntrega
+                && e.retenidoPorEntrega == null;
 
         /// <summary>Novedad 1747: lo que el saldo reservado a cada pedido paga de la deuda vencida de sus facturas.</summary>
         private List<CompensacionDeudaPedido> CompensacionesDeuda()
@@ -520,6 +522,9 @@ namespace NestoAPI.Models.Picking
             var textos = extractos
                 .Where(e => e.ReembolsoPendienteDeEntrega)
                 .Select(e => $" La {e.documento?.Trim()} está pendiente de que la agencia entregue el pedido {e.PedidoReembolsoPendiente}: no cuenta como deuda.")
+                .Concat(extractos
+                    .Where(e => e.retenidoPorEntrega != null && !e.ReembolsoPendienteDeEntrega)
+                    .Select(e => $" El recibo de la {e.documento?.Trim()} no se ha girado porque la agencia no ha confirmado la entrega: no cuenta como deuda."))
                 .Distinct();
             return string.Concat(textos);
         }

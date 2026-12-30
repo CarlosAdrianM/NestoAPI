@@ -24,6 +24,8 @@ namespace NestoAPI.Controllers
     {
         private NVEntities db;
         private readonly IFacturasConReembolsoPendienteDeEntrega facturasConReembolsoPendiente;
+        // Pedido 934358 (30/12/26): el recibo que la remesa retiene por la entrega no es cartera vencida
+        private readonly RecibosRetenidosPorEntrega recibosRetenidos;
 
         // Carlos 06/11/15: lo pongo para desactivar el Lazy Loading
         public PlazosPagoController() : this(new NVEntities())
@@ -36,11 +38,14 @@ namespace NestoAPI.Controllers
         }
 
         /// <param name="facturasConReembolsoPendiente">NestoAPI#815: null = la de verdad, sobre <paramref name="dbContext"/>.</param>
-        internal PlazosPagoController(NVEntities dbContext, IFacturasConReembolsoPendienteDeEntrega facturasConReembolsoPendiente)
+        /// <param name="facturasRetenidasPorEntrega">Pedido 934358: null = el gating de la remesa (<see cref="RecibosRetenidosPorEntrega"/>).</param>
+        internal PlazosPagoController(NVEntities dbContext, IFacturasConReembolsoPendienteDeEntrega facturasConReembolsoPendiente,
+            Func<string, IEnumerable<string>, IDictionary<string, short>> facturasRetenidasPorEntrega = null)
         {
             db = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
             db.Configuration.LazyLoadingEnabled = false;
             this.facturasConReembolsoPendiente = facturasConReembolsoPendiente ?? new FacturasConReembolsoPendienteDeEntrega(db);
+            recibosRetenidos = new RecibosRetenidosPorEntrega(db, facturasRetenidasPorEntrega);
         }
 
         // GET: api/PlazosPago
@@ -504,13 +509,14 @@ namespace NestoAPI.Controllers
                 return vencidas;
             }
             IDictionary<string, int> pendientesDeEntrega = facturasConReembolsoPendiente.Leer(vencidas.Select(e => e.Nº_Documento));
-            if (pendientesDeEntrega.Count == 0)
+            if (pendientesDeEntrega.Count > 0)
             {
-                return vencidas;
+                vencidas = vencidas
+                    .Where(e => string.IsNullOrWhiteSpace(e.Nº_Documento) || !pendientesDeEntrega.ContainsKey(e.Nº_Documento.Trim()))
+                    .ToList();
             }
-            return vencidas
-                .Where(e => string.IsNullOrWhiteSpace(e.Nº_Documento) || !pendientesDeEntrega.ContainsKey(e.Nº_Documento.Trim()))
-                .ToList();
+            // Pedido 934358 (Carlos 30/12/26): lo que no hemos girado nosotros porque el envío sigue sin confirmar la entrega, tampoco
+            return recibosRetenidos.SinRetenidos(vencidas);
         }
 
         protected override void Dispose(bool disposing)

@@ -77,6 +77,7 @@ namespace NestoAPI.Infraestructure.Rapports
                     bool contadoRiguroso = clienteCompleto.CondPagoClientes.Where(c => c.PlazosPago == Constantes.PlazosPago.CONTADO_RIGUROSO).Any();
                     cliente.NivelRiesgoPagos = NivelRiesgoPagos(contadoRiguroso, db.ExtractosCliente, cliente.Cliente, cliente.Contacto, DateTime.Today);
                 }
+                QuitarVencidaSiSoloEsReciboRetenido(resultadoFinal, db.ExtractosCliente, new ExtractosCliente.RecibosRetenidosPorEntrega(db), DateTime.Today);
 
                 return resultadoFinal.OrderBy(r => r.Visitado).ThenBy(r => r.FechaUltimaVisita).ToList();
                 
@@ -93,7 +94,7 @@ namespace NestoAPI.Infraestructure.Rapports
             {
                 return Constantes.NivelRiesgoPagos.CONTADO_RIGUROSO;
             }
-            DateTime ayer = hoy.AddDays(-1);
+            DateTime ayer = VencidoAntesDe(hoy);
             string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.Todas;
             IQueryable<ExtractoCliente> pendiente = extracto
                 .Where(e => e.Número == cliente && e.Contacto == contacto && e.ImportePdte > 0 && empresas.Contains(e.Empresa));
@@ -106,6 +107,34 @@ namespace NestoAPI.Infraestructure.Rapports
                 return Constantes.NivelRiesgoPagos.TIENE_DEUDA_VENCIDA;
             }
             return pendiente.Any() ? Constantes.NivelRiesgoPagos.TIENE_DEUDA_NO_VENCIDA : Constantes.NivelRiesgoPagos.NO_TIENE_DEUDA;
+        }
+
+        private static DateTime VencidoAntesDe(DateTime hoy) => hoy.AddDays(-1);
+
+        /// <summary>
+        /// Pedido 934358 (Carlos 30/12/26): el recibo que la remesa retiene por la entrega no es deuda vencida. A los de la lista que salen con
+        /// deuda vencida, si TODO lo vencido son recibos así, les queda «tiene deuda no vencida». Una sola lectura para toda la lista (y la
+        /// del gating), y ninguna si nadie tiene deuda vencida.
+        /// </summary>
+        internal static void QuitarVencidaSiSoloEsReciboRetenido(IEnumerable<ClienteSeguimientoLookup> clientes, IQueryable<ExtractoCliente> extracto,
+            ExtractosCliente.RecibosRetenidosPorEntrega recibosRetenidos, DateTime hoy)
+        {
+            List<ClienteSeguimientoLookup> conVencida = clientes.Where(c => c.NivelRiesgoPagos == Constantes.NivelRiesgoPagos.TIENE_DEUDA_VENCIDA).ToList();
+            if (conVencida.Count == 0)
+            {
+                return;
+            }
+            DateTime ayer = VencidoAntesDe(hoy);
+            string[] empresas = ExtractosCliente.EmpresasDeLaDeuda.Todas;
+            List<string> numeros = conVencida.Select(c => c.Cliente).Distinct().ToList();
+            List<ExtractoCliente> vencidos = extracto
+                .Where(e => numeros.Contains(e.Número) && e.ImportePdte > 0 && e.FechaVto < ayer && empresas.Contains(e.Empresa))
+                .ToList();
+            var siguenDebiendo = new HashSet<string>(recibosRetenidos.SinRetenidos(vencidos).Select(e => e.Número?.Trim() + "|" + e.Contacto?.Trim()));
+            foreach (ClienteSeguimientoLookup cliente in conVencida.Where(c => !siguenDebiendo.Contains(c.Cliente?.Trim() + "|" + c.Contacto?.Trim())))
+            {
+                cliente.NivelRiesgoPagos = Constantes.NivelRiesgoPagos.TIENE_DEUDA_NO_VENCIDA;
+            }
         }
     }
 }

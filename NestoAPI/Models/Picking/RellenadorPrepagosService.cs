@@ -1,7 +1,10 @@
 ﻿using NestoAPI.Infraestructure.Agencias;
+using NestoAPI.Infraestructure.ExtractosCliente;
 using NestoAPI.Models.PedidosVenta;
 using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Data.SqlClient;
 using System.Linq;
 using System.Web;
 
@@ -27,21 +30,53 @@ namespace NestoAPI.Models.Picking
             // Novedades 1013 (Carlos, 18/11/26): solo cuenta lo pendiente del cliente en las empresas 1 y 3. El 930959 del 31517 se
             // quedó retenido, con su prepago entero, por una factura de 2019 de la empresa 4 (14,40 €) que contaba como deuda vencida.
             // Carlos 11/12/26: la regla común EmpresasDeLaDeuda (mismo resultado).
-            string[] empresas = Infraestructure.ExtractosCliente.EmpresasDeLaDeuda.Todas;
-            List<ExtractoClienteDTO> extractos = db.ExtractosCliente
-                .Where(e => e.ImportePdte != 0 && e.Número == cliente && empresas.Contains(e.Empresa))
-                .Select(e => new ExtractoClienteDTO {
-                    id = e.Nº_Orden,
-                    importePendiente = e.ImportePdte,
-                    estado = e.Estado,
-                    vencimiento = e.FechaVto,
-                    documento = e.Nº_Documento,
-                    concepto = e.Concepto
-                })
-                .ToList();
+            List<ExtractoClienteDTO> extractos = LeerPendientes(db, cliente,
+                Infraestructure.ExtractosCliente.AgenciasDelGatingDeEntrega.Leer(db), DateTime.Today);
             MarcarReembolsosPendientes(extractos, PedidosConReembolsoPendiente(extractos));
             ClasificarSaldosAFavor(cliente, extractos);
             return extractos;
+        }
+
+        /// <summary>
+        /// Lo pendiente del cliente. Pedido 934358 (Carlos 30/12/26): a mano para saber en la MISMA consulta qué recibos vencidos retiene la
+        /// remesa por la entrega (no son deuda vencida, <see cref="SqlReciboRetenidoPorEntrega"/>): el picking la lanza por cada pedido.
+        /// </summary>
+        internal static readonly string SQL_PENDIENTES = @"
+SELECT e.[Nº Orden] AS Id, e.ImportePdte AS ImportePendiente, e.Estado, e.FechaVto AS Vencimiento, e.[Nº Documento] AS Documento, e.Concepto,
+       CAST(CASE WHEN " + SqlReciboRetenidoPorEntrega.CUENTA + @" THEN 0 ELSE 1 END AS bit) AS Retenido
+FROM ExtractoCliente e" + SqlReciboRetenidoPorEntrega.Apply("e", "e.FechaVto < @hoy") + @"
+WHERE e.ImportePdte <> 0 AND e.[Número] = @cliente AND e.Empresa IN (" + EmpresasDeLaDeuda.SQL_LISTA + ")";
+
+        internal static List<ExtractoClienteDTO> LeerPendientes(NVEntities db, string cliente, int[] agenciasConSeguimiento, DateTime hoy)
+        {
+            var parametros = new List<object>(SqlReciboRetenidoPorEntrega.Parametros(agenciasConSeguimiento))
+            {
+                new SqlParameter("@cliente", SqlDbType.Char, 10) { Value = (object)cliente ?? DBNull.Value },
+                new SqlParameter("@hoy", SqlDbType.DateTime) { Value = hoy.Date }
+            };
+            return db.Database.SqlQuery<FilaPendiente>(SQL_PENDIENTES, parametros.ToArray()).ToList()
+                .Select(f => new ExtractoClienteDTO
+                {
+                    id = f.Id,
+                    importePendiente = f.ImportePendiente,
+                    estado = f.Estado,
+                    vencimiento = f.Vencimiento,
+                    documento = f.Documento,
+                    concepto = f.Concepto,
+                    retenidoPorEntrega = f.Retenido ? ReglaReciboRetenidoPorEntrega.TEXTO : null
+                })
+                .ToList();
+        }
+
+        private class FilaPendiente
+        {
+            public int Id { get; set; }
+            public decimal ImportePendiente { get; set; }
+            public string Estado { get; set; }
+            public DateTime? Vencimiento { get; set; }
+            public string Documento { get; set; }
+            public string Concepto { get; set; }
+            public bool Retenido { get; set; }
         }
 
         /// <summary>

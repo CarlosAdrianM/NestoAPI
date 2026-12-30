@@ -204,14 +204,42 @@ namespace NestoAPI.Controllers
         public IHttpActionResult GetDeudaVencida(string cliente, string contacto)
         {
             DateTime ahora = DateTime.Now;
-            decimal deuda = db.ExtractosCliente
+            List<ExtractoCliente> vencidos = db.ExtractosCliente
                 .Where(e => Infraestructure.ExtractosCliente.EmpresasDeLaDeuda.Todas.Contains(e.Empresa)
                     && e.Número == cliente && e.Contacto == contacto
                     && e.FechaVto < ahora && e.ImportePdte != 0)
-                .Select(e => (decimal?)e.ImportePdte)
-                .DefaultIfEmpty(0)
-                .Sum() ?? 0;
-            return Ok(deuda);
+                .ToList();
+            // Pedido 934358 (Carlos 30/12/26): el recibo que la remesa retiene por la entrega no es deuda vencida
+            return Ok(RecibosRetenidos.SinRetenidos(vencidos).Sum(e => e.ImportePdte));
+        }
+
+        /// <summary>Pedido 934358: qué recibos vencidos no cuentan porque la remesa los retiene por la entrega. Sustituible en los tests.</summary>
+        internal Infraestructure.ExtractosCliente.RecibosRetenidosPorEntrega RecibosRetenidos
+        {
+            get => recibosRetenidos ?? (recibosRetenidos = new Infraestructure.ExtractosCliente.RecibosRetenidosPorEntrega(db));
+            set => recibosRetenidos = value;
+        }
+        private Infraestructure.ExtractosCliente.RecibosRetenidosPorEntrega recibosRetenidos;
+
+        /// <summary>
+        /// Pedido 934358 (Carlos 30/12/26): el recibo vencido que la remesa retiene por la entrega sigue en la lista de lo pendiente y lo dice
+        /// en «retenidoPorEntrega», para que nadie lo cuente como vencido. Aditivo.
+        /// </summary>
+        private void MarcarRetenidosPorEntrega(List<ExtractoClienteDTO> extracto)
+        {
+            DateTime hoy = Hoy();
+            foreach (ExtractoClienteDTO e in RecibosRetenidos.Retenidos(extracto.Where(e => e.vencimiento < hoy),
+                e => new Infraestructure.ExtractosCliente.EfectoVencido
+                {
+                    Empresa = e.empresa,
+                    Documento = e.documento,
+                    FormaPago = e.formaPago,
+                    TipoApunte = e.tipo,
+                    ImportePendiente = e.importePendiente
+                }))
+            {
+                e.retenidoPorEntrega = Infraestructure.ExtractosCliente.ReglaReciboRetenidoPorEntrega.TEXTO;
+            }
         }
 
         // GET api/ExtractosCliente/SaldoAFavor?cliente=15191
@@ -338,6 +366,7 @@ namespace NestoAPI.Controllers
                     .ToList());
             }
             MarcarCobrosReservados(extracto);
+            MarcarRetenidosPorEntrega(extracto);
             return extracto.AsQueryable();
         }
 

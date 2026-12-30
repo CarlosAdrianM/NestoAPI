@@ -130,12 +130,12 @@ FROM Productos p WITH (NOLOCK)
 WHERE p.Empresa = @empresa AND p.Número IN ({0})";
 
         // Carlos 11/12/26: la deuda del cliente en las empresas 1 y 3 (EmpresasDeLaDeuda), aunque el pedido sea de la 3; otras (la 4) no cuentan.
-        internal const string SQL_DEUDA = @"
+        // Pedido 934358 (Carlos 30/12/26): el recibo que la remesa retiene por la entrega es deuda, pero no vencida.
+        internal static readonly string SQL_DEUDA = @"
 SELECT ISNULL(SUM(e.ImportePdte), 0),
-       ISNULL(SUM(CASE WHEN e.FechaVto < @hoy THEN e.ImportePdte ELSE 0 END), 0),
-       DATEDIFF(day, MIN(CASE WHEN e.FechaVto < @hoy AND e.ImportePdte > 0 THEN e.FechaVto END), @hoy)
-FROM ExtractoCliente e WITH (NOLOCK)
-WHERE e.Empresa IN (" + ExtractosCliente.EmpresasDeLaDeuda.SQL_LISTA + @") AND e.Número = @cliente AND e.ImportePdte <> 0";
+       ISNULL(SUM(CASE WHEN e.FechaVto < @hoy AND " + ExtractosCliente.SqlReciboRetenidoPorEntrega.CUENTA + @" THEN e.ImportePdte ELSE 0 END), 0),
+       DATEDIFF(day, MIN(CASE WHEN e.FechaVto < @hoy AND e.ImportePdte > 0 AND " + ExtractosCliente.SqlReciboRetenidoPorEntrega.CUENTA + @" THEN e.FechaVto END), @hoy)
+FROM ExtractoCliente e WITH (NOLOCK)" + ExtractosCliente.SqlReciboRetenidoPorEntrega.Apply("e", "e.FechaVto < @hoy") + @"WHERE e.Empresa IN (" + ExtractosCliente.EmpresasDeLaDeuda.SQL_LISTA + @") AND e.Número = @cliente AND e.ImportePdte <> 0";
 
         internal const string SQL_FORMA_PAGO_FICHA = @"
 SELECT TOP 1 RTRIM(c.FormaPago) FROM CondPagoClientes c WITH (NOLOCK)
@@ -180,6 +180,9 @@ WHERE l.Empresa = @empresa AND l.[Nº Cliente] IN ({0}) AND l.TipoLinea = 1 AND 
         private static DateTime ultimaComprobacion = DateTime.MinValue;
 
         private readonly string cadenaConexion;
+
+        /// <summary>Las agencias del gating de entrega (recordadas unos minutos). Sustituible en los tests.</summary>
+        internal Func<int[]> AgenciasConSeguimiento { get; set; } = () => ExtractosCliente.AgenciasDelGatingDeEntrega.Leer();
 
         public RepositorioAnomaliasPedidoSql(string cadenaConexion)
         {
@@ -317,6 +320,7 @@ WHERE l.Empresa = @empresa AND l.[Nº Cliente] IN ({0}) AND l.TipoLinea = 1 AND 
                     comando.Parameters.Add(Texto("@empresa", SqlDbType.Char, empresa, 3));
                     comando.Parameters.Add(Texto("@cliente", SqlDbType.Char, cliente, 10));
                     comando.Parameters.Add(new SqlParameter("@hoy", SqlDbType.DateTime) { Value = hoy.Date });
+                    comando.Parameters.AddRange(ExtractosCliente.SqlReciboRetenidoPorEntrega.Parametros(AgenciasConSeguimiento()));
                     using (SqlDataReader lector = comando.ExecuteReader())
                     {
                         if (lector.Read())

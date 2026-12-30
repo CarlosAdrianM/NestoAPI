@@ -82,12 +82,28 @@ namespace NestoAPI.Infraestructure.Abandono
         internal const string SQL_EXISTE = "SELECT CAST(CASE WHEN OBJECT_ID('" + TABLA + "', 'U') IS NULL THEN 0 ELSE 1 END AS bit)";
         internal const string SQL_VENDEDORES = "SELECT RTRIM(v.Número) FROM Vendedores v WITH (NOLOCK) WHERE v.Empresa = '1' AND v.Estado = 0 ORDER BY v.Número";
 
+        /// <summary>El sexto resultado de <see cref="SQL_CARTERA"/> (aparte, para probarlo contra SQL de verdad): necesita #Cartera y las fechas.</summary>
+        internal static readonly string SQL_IMPAGOS_Y_VENCIDO = @"
+            -- 6. Impagos (TipoApunte 4) de 12 meses y pendiente/vencido a fecha @Hoy, por cliente (todos sus contactos), en las
+            --    empresas 1 y 3 (EmpresasDeLaDeuda, Carlos 11/12/26: la 3 es la deuda del mismo cliente; otras, como la 4, no cuentan). El recibo
+            --    que la remesa retiene por la entrega es pendiente, no vencido (pedido 934358, Carlos 30/12/26: SqlReciboRetenidoPorEntrega)
+            SELECT e.Número Cliente,
+                SUM(CASE WHEN e.TipoApunte = '4' AND e.Fecha > @Hace12Meses THEN 1 ELSE 0 END) Impagos12Meses,
+                ISNULL(SUM(CASE WHEN e.ImportePdte <> 0 AND e.FechaVto < @Hoy AND " + ExtractosCliente.SqlReciboRetenidoPorEntrega.CUENTA + @" THEN e.ImportePdte ELSE 0 END), 0) ImporteVencido,
+                ISNULL(SUM(CASE WHEN e.ImportePdte <> 0 THEN e.ImportePdte ELSE 0 END), 0) ImportePendiente
+            FROM ExtractoCliente e WITH (NOLOCK)" + ExtractosCliente.SqlReciboRetenidoPorEntrega.Apply("e", "e.FechaVto < @Hoy") + @"
+            WHERE e.Empresa IN (" + ExtractosCliente.EmpresasDeLaDeuda.SQL_LISTA + @") AND e.Fecha < @Manana
+                AND e.Número IN (SELECT DISTINCT Cliente FROM #Cartera)
+            GROUP BY e.Número;
+
+";
+
         /// <summary>
         /// Siete resultados: perfil de la cartera, compras (un día = una fila por facturado/en curso), último pedido por grupo,
         /// resumen de 24 meses y devoluciones, rapports, impagos y vencidos, y último cambio de vendedor. Todo hasta @Hoy
         /// INCLUIDO (el job pasa el día anterior, ya completo): nada posterior entra en las features.
         /// </summary>
-        internal const string SQL_CARTERA = @"
+        internal static readonly string SQL_CARTERA = @"
             SET NOCOUNT ON;
             DECLARE @Manana date = DATEADD(day, 1, @Hoy);
             DECLARE @Hace3Meses date = DATEADD(month, -3, @Hoy);
@@ -177,18 +193,7 @@ namespace NestoAPI.Infraestructure.Abandono
                     WHERE o.Cliente = s.Número AND o.Contacto = s.Contacto AND o.Vendedor = s.Vendedor)
             GROUP BY s.Número, s.Contacto;
 
-            -- 6. Impagos (TipoApunte 4) de 12 meses y pendiente/vencido a fecha @Hoy, por cliente (todos sus contactos), en las
-            --    empresas 1 y 3 (EmpresasDeLaDeuda, Carlos 11/12/26: la 3 es la deuda del mismo cliente; otras, como la 4, no cuentan)
-            SELECT e.Número Cliente,
-                SUM(CASE WHEN e.TipoApunte = '4' AND e.Fecha > @Hace12Meses THEN 1 ELSE 0 END) Impagos12Meses,
-                ISNULL(SUM(CASE WHEN e.ImportePdte <> 0 AND e.FechaVto < @Hoy THEN e.ImportePdte ELSE 0 END), 0) ImporteVencido,
-                ISNULL(SUM(CASE WHEN e.ImportePdte <> 0 THEN e.ImportePdte ELSE 0 END), 0) ImportePendiente
-            FROM ExtractoCliente e WITH (NOLOCK)
-            WHERE e.Empresa IN (" + ExtractosCliente.EmpresasDeLaDeuda.SQL_LISTA + @") AND e.Fecha < @Manana
-                AND e.Número IN (SELECT DISTINCT Cliente FROM #Cartera)
-            GROUP BY e.Número;
-
-            -- 7. Último cambio de vendedor de la ficha (LogModificaciones: índice por Columna + Numero)
+" + SQL_IMPAGOS_Y_VENCIDO + @"            -- 7. Último cambio de vendedor de la ficha (LogModificaciones: índice por Columna + Numero)
             SELECT l.Numero Cliente, MAX(l.FechaModificacion) UltimoCambioVendedor
             FROM LogModificaciones l WITH (NOLOCK)
             WHERE l.Empresa = '1' AND l.Tabla = 'Clientes' AND l.Columna = 'Vendedor' AND l.FechaModificacion < @Manana
@@ -277,6 +282,7 @@ namespace NestoAPI.Infraestructure.Abandono
 
         public List<DatosClienteAbandono> LeerCartera(string vendedor, DateTime dia)
         {
+            int[] agencias = ExtractosCliente.AgenciasDelGatingDeEntrega.Leer();
             return ReintentosSql.ReintentarSiDeadlock(() =>
             {
                 var cartera = new Dictionary<string, DatosClienteAbandono>();
@@ -285,6 +291,7 @@ namespace NestoAPI.Infraestructure.Abandono
                 {
                     _ = comando.Parameters.Add(new SqlParameter("@Vendedor", SqlDbType.VarChar, 10) { Value = vendedor.Trim() });
                     _ = comando.Parameters.Add(new SqlParameter("@Hoy", SqlDbType.Date) { Value = dia.Date });
+                    comando.Parameters.AddRange(ExtractosCliente.SqlReciboRetenidoPorEntrega.Parametros(agencias));
                     using (SqlDataReader lector = comando.ExecuteReader())
                     {
                         // 1. Perfil

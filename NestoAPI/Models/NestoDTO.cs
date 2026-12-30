@@ -311,6 +311,10 @@ namespace NestoAPI.Models
         /// <summary>Pago de un efecto liquidado (Carlos 11/12/26): este cobro está reservado (dbo.CobrosReservados, reserva viva) al efecto
         /// «NV2619417/1»: no es saldo libre ni cubre pedidos. Null si no. Lo rellenan el picking y GET api/ExtractosCliente?cliente=.</summary>
         public string reservadoA { get; set; }
+        /// <summary>Pedido 934358 (Carlos 30/12/26): recibo vencido que la remesa no ha girado porque el envío sigue sin confirmar la entrega
+        /// (<c>ReglaReciboRetenidoPorEntrega.TEXTO</c>): sigue pendiente, pero no cuenta como deuda vencida. Null si no. Lo rellenan el
+        /// picking y GET api/ExtractosCliente?cliente=.</summary>
+        public string retenidoPorEntrega { get; set; }
     }
     public class FormaPagoDTO
     {

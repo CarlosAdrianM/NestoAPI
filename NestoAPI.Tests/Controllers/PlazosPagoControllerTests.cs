@@ -674,6 +674,87 @@ namespace NestoAPI.Tests.Controllers
             Assert.IsNull(info.MotivoRestriccion);
         }
 
+        // Pedido 934358 (cliente 224, 30/12/26): el recibo vencido que la remesa retiene porque el envío de su pedido sigue sin
+        // confirmar la entrega no es culpa del cliente y no le deja solo con el contado.
+        private PlazosPagoController ControladorConGating(IDictionary<string, short> peorEstado, params ExtractoCliente[] extractos)
+        {
+            ConfigurarFakeDbSet(fakeExtractosCliente, extractos.AsQueryable());
+            return new PlazosPagoController(db, new FacturasConReembolsoPendienteDeEntrega(db, RegistroConPendientes()),
+                (empresa, facturas) => peorEstado);
+        }
+
+        private static ExtractoCliente Recibo(string factura, decimal importe, int diasVencida, string formaPago = "RCB")
+        {
+            ExtractoCliente e = FacturaVencida(factura, importe, diasVencida);
+            e.FormaPago = formaPago;
+            return e;
+        }
+
+        [TestMethod]
+        public void ObtenerInfoDeuda_ReciboQueLaRemesaRetienePorEnvioSinConfirmar_NoEsCarteraVencida()
+        {
+            PlazosPagoController controlador = ControladorConGating(
+                new Dictionary<string, short> { ["NV2620720"] = Constantes.Agencias.ESTADO_TRAMITADO }, Recibo("NV2620720", 171.94M, 2));
+
+            InfoDeudaClienteDTO info = controlador.ObtenerInfoDeuda(CLIENTE_815);
+
+            Assert.IsFalse(info.TieneDeudaVencida, "No lo hemos girado nosotros: no es deuda vencida del cliente");
+            Assert.IsNull(info.MotivoRestriccion);
+        }
+
+        [TestMethod]
+        public void ObtenerInfoDeuda_ReciboConEnvioIncidentado_TampocoCuenta_PeroElDevueltoSi()
+        {
+            PlazosPagoController controlador = ControladorConGating(
+                new Dictionary<string, short>
+                {
+                    ["NV2620001"] = Constantes.Agencias.ESTADO_INCIDENTADO,
+                    ["NV2620002"] = Constantes.Agencias.ESTADO_DEVUELTO
+                },
+                Recibo("NV2620001", 50M, 5), Recibo("NV2620002", 80M, 3));
+
+            InfoDeudaClienteDTO info = controlador.ObtenerInfoDeuda(CLIENTE_815);
+
+            Assert.IsTrue(info.TieneDeudaVencida);
+            Assert.AreEqual(80M, info.ImporteDeudaVencida, "Solo el del envío devuelto");
+        }
+
+        [TestMethod]
+        public void ObtenerInfoDeuda_TransferenciaVencidaConEnvioSinConfirmar_SigueContando()
+        {
+            PlazosPagoController controlador = ControladorConGating(
+                new Dictionary<string, short> { ["NV2620003"] = Constantes.Agencias.ESTADO_TRAMITADO }, Recibo("NV2620003", 60M, 4, "TRN"));
+
+            InfoDeudaClienteDTO info = controlador.ObtenerInfoDeuda(CLIENTE_815);
+
+            Assert.IsTrue(info.TieneDeudaVencida, "Lo que no se gira lo paga el cliente: la remesa no tiene nada que ver");
+        }
+
+        [TestMethod]
+        public void ObtenerInfoDeuda_ImpagadoConEnvioSinConfirmar_SigueContando()
+        {
+            ExtractoCliente impagado = Recibo("NV2620005", 60M, 4);
+            impagado.TipoApunte = Constantes.ExtractosCliente.TiposApunte.IMPAGADO;
+            PlazosPagoController controlador = ControladorConGating(
+                new Dictionary<string, short> { ["NV2620005"] = Constantes.Agencias.ESTADO_TRAMITADO }, impagado);
+
+            InfoDeudaClienteDTO info = controlador.ObtenerInfoDeuda(CLIENTE_815);
+
+            Assert.IsNotNull(info.MotivoRestriccion, "Un impagado ya se giró");
+        }
+
+        [TestMethod]
+        public void ObtenerInfoDeuda_ReciboVencidoQueLaRemesaNoRetiene_SigueContando_YSiLaLecturaFallaTambien()
+        {
+            PlazosPagoController entregado = ControladorConGating(new Dictionary<string, short>(), Recibo("NV2620004", 60M, 4));
+            Assert.IsTrue(entregado.ObtenerInfoDeuda(CLIENTE_815).TieneDeudaVencida);
+
+            ConfigurarFakeDbSet(fakeExtractosCliente, new[] { Recibo("NV2620004", 60M, 4) }.AsQueryable());
+            var falla = new PlazosPagoController(db, new FacturasConReembolsoPendienteDeEntrega(db, RegistroConPendientes()),
+                (empresa, facturas) => throw new InvalidOperationException("sin BD"));
+            Assert.IsTrue(falla.ObtenerInfoDeuda(CLIENTE_815).TieneDeudaVencida, "Un fallo de lectura nunca regala plazos");
+        }
+
         [TestMethod]
         public void ObtenerInfoDeuda_FacturaContraReembolsoPendienteYOtraVencida_SoloCuentaLaOtra()
         {
