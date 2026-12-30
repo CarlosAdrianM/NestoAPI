@@ -410,3 +410,35 @@ anulado, que el buscador de productos no encuentra), «escribir correctamtne» y
   el punto de arriba, 90 caracteres como mucho, sin repetidas (sin mayúsculas, tildes ni signos) y contestadas (recomendación con alguna opción,
   o duda con `Sabe` distinto de «no»: una que no supo no anima a preguntar). Las cuentas de prueba sí valen. Las últimas 300 candidatas en una
   consulta, 15 minutos en memoria y la muestra al azar en cada llamada. Consulta SIN MEDIR (medición «ax»).
+
+## Verificar jugando las respuestas a las dudas (Carlos 30/12/26)
+
+«¿Cómo sabemos si la respuesta que le dimos era la correcta?» Las dudas («¿se puede usar aceite con la mesoterapia?») no salen en los retos porque
+no recomiendan nada. Ahora se juegan aparte: la pregunta, lo que contestó el asesor y «¿Es correcta esta respuesta?». Las cifras y las decisiones,
+en UNA regla pura, `ReglaVerificacionDuda` (`VerificacionDudaAsesor.cs`).
+
+- **Votos**: `Si`, `No`, `EnParte`, `NoLoSe`. `No` y `EnParte` exigen un motivo (15 caracteres; 500 como mucho). `NoLoSe` no cuenta para nada
+  salvo para no volver a preguntárselo. Una contestación por persona y respuesta, y no se cambia (clave única).
+- **Estados**: `SinVerificar`; `VerificadaPorCompaneros` (3 «Sí» que cuentan y ventaja de 2 sobre No + En parte; no es una certeza); `Confirmada` e
+  `Incorrecta` (SOLO la directora técnica, que decide sola y en el acto, también sobre lo que habían dicho los compañeros); `EnRevision` (2 en contra, o
+  5 votos sin acuerdo). Fuera de `SinVerificar` ya no se pregunta a los compañeros: aunque 30 fueran a decir que sí, se para en 3. Los compañeros nunca la dejan
+  como incorrecta.
+- **Quién cuenta los votos** es `ReglaVotacionCriterio.Decidir`, la de los criterios (fiabilidad con las de control, cuentas de prueba, ventaja y
+  mínimo de «No»); aquí solo se traduce. Directora técnica: los de `Buscador.Asesor.Dudas.Decide` y `Buscador.Asesor.Juego.DirectoraTecnica`,
+  aunque las dudas técnicas estén apagadas.
+- **Qué se juega** (`MotivoNoVerificable`): dudas contestadas de empleados, con la privacidad de los retos, sin cortar por programa, ni continuaciones, ni
+  retiradas, ni la suya. También las de `Sabe` «no». Las de seguridad (embarazo, lactancia, medicación, enfermedad en la pregunta o en la
+  respuesta) solo las ve la directora técnica, que tiene primero las que están en revisión. Los demás, la más cercana a decidirse.
+- **Con los textos de ahora**: solo las contestadas con la versión actual de DUDA, DUDA_REPASO y JUEZ. **Límite conocido**: un cambio de CRITERIOS no se
+  detecta (el mensaje no guarda su versión), así que una respuesta puede quedar verificada y contestarse hoy de otra manera. Al importar textos nuevos se
+  dejan de preguntar las que ya había.
+- **Puntos** (libro de siempre, claves `R{mensaje}|…`): 2 por Sí, No o En parte; 2 por «No lo sé» hasta 3 al día; +3 a los que dijeron lo mismo que
+  se decide (a la directora técnica no). Nunca restan ni se quitan. En «Qué da puntos» solo con esto encendido.
+- **Endpoints** (`api/Buscador/Asesor/Verificaciones`): GET `…/Siguiente` (204 si no hay; `mezcla=true` = solo si le toca entre los retos de hoy, una
+  de cada 3; `salvo=` para pasar), POST `…/{mensaje}/Votar`, GET `…/Resumen` (Dirección e Informática), GET `…/EnRevision?estado=` (además, las
+  formadoras). El reto del día no cambia. 409 `VERIFICACION_YA_VOTADA`, `VERIFICACION_CERRADA`, `VERIFICACIONES_APAGADAS`.
+- **Tablas**: `Scripts/BuscadorAsesorVerificaciones.sql` (`BuscadorAsesorVerificaciones` y `…VerificacionesVotos`), **sin lanzar**; sin él, 503
+  `BUSCADOR_ASESOR_VERIFICACIONES_SIN_TABLAS` solo aquí. Al lanzarlo queda encendido; se apaga con `Buscador.Asesor.Verificaciones` = 0.
+- **Sin hacer**: convertir una que está en revisión en propuesta de criterio. Las aportaciones que hay nacen de valorar productos recomendados y
+  habría que forzarlas: de momento, solo la lista con sus motivos.
+- El resumen mira las últimas 500 dudas abiertas. Consultas SIN MEDIR (medición «ay»).

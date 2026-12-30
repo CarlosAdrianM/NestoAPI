@@ -657,6 +657,21 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@tablaR
             return sb.ToString();
         }
 
+        /// <summary>Los parámetros de cada <see cref="SQL_LINEA_PLAN"/> (también para las verificaciones).</summary>
+        internal static void ParametrosLineas(SqlCommand c, IReadOnlyList<LineaPlanAsesor> lineas)
+        {
+            for (int i = 0; i < lineas.Count; i++)
+            {
+                LineaPlanAsesor l = lineas[i];
+                c.Parameters.Add("@l" + i + "u", SqlDbType.VarChar, 50).Value = Recortar(l.Usuario, 50);
+                c.Parameters.Add("@l" + i + "k", SqlDbType.VarChar, 150).Value = Recortar(l.Clave, 150);
+                c.Parameters.Add("@l" + i + "c", SqlDbType.VarChar, 20).Value = l.Concepto;
+                c.Parameters.Add("@l" + i + "p", SqlDbType.Int).Value = l.Puntos;
+                c.Parameters.Add("@l" + i + "m", SqlDbType.Int).Value = Db(l.Mensaje);
+                c.Parameters.Add("@l" + i + "solo", SqlDbType.Bit).Value = l.SoloSiNoExiste;
+            }
+        }
+
         private static void ParametrosEscritura(SqlCommand c, PlanDecisionAsesor plan, int id, string usuarioLibro)
         {
             c.Parameters.Add("@id", SqlDbType.Int).Value = id;
@@ -689,16 +704,7 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@tablaR
                     c.Parameters.Add("@aviso", SqlDbType.NVarChar, 500).Value = Db(Recortar(plan.Redaccion.Aviso, 500));
                 }
             }
-            for (int i = 0; i < plan.Lineas.Count; i++)
-            {
-                LineaPlanAsesor l = plan.Lineas[i];
-                c.Parameters.Add("@l" + i + "u", SqlDbType.VarChar, 50).Value = Recortar(l.Usuario, 50);
-                c.Parameters.Add("@l" + i + "k", SqlDbType.VarChar, 150).Value = Recortar(l.Clave, 150);
-                c.Parameters.Add("@l" + i + "c", SqlDbType.VarChar, 20).Value = l.Concepto;
-                c.Parameters.Add("@l" + i + "p", SqlDbType.Int).Value = l.Puntos;
-                c.Parameters.Add("@l" + i + "m", SqlDbType.Int).Value = Db(l.Mensaje);
-                c.Parameters.Add("@l" + i + "solo", SqlDbType.Bit).Value = l.SoloSiNoExiste;
-            }
+            ParametrosLineas(c, plan.Lineas);
             if (plan.RastroNuevo != null)
             {
                 c.Parameters.Add("@tablaRastro", SqlDbType.NVarChar, 50).Value = ReglaDecisionPropuestaAsesor.TABLA_RASTRO;

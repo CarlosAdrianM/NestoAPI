@@ -146,6 +146,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         ParametrosVotacionAsesor Votacion();
         /// <summary>Dudas técnicas: las formadoras, quién decide y los puntos (29/12/26). Sin formadoras, apagado.</summary>
         ParametrosDudasAsesor Dudas();
+        /// <summary>Verificar jugando las respuestas a las dudas (30/12/26): sin fila = encendido.</summary>
+        bool VerificacionesEncendidas();
     }
 
     /// <summary>Se leen de ParametrosUsuario empresa 1, «(defecto)», y se recuerdan un minuto. Nunca lanza: si no se puede leer, lo de por defecto.</summary>
@@ -190,6 +192,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public ParametrosVotacionAsesor Votacion() => ReglaParametrosVotacionAsesor.Interpretar(Leer);
 
         public ParametrosDudasAsesor Dudas() => ParametrosDudasAsesor.Interpretar(Leer);
+
+        public bool VerificacionesEncendidas() => ReglaParametrosVotacionAsesor.Si(Leer(ReglaVerificacionDuda.CLAVE_ENCENDIDO));
 
         /// <summary>Olvida lo recordado de esa clave (tras cambiarla desde la API, para que este servidor lo note al momento).</summary>
         internal static void Olvidar(string clave)

@@ -23,6 +23,9 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const string PROPUESTA_SIN_REDACTAR = "PROPUESTA_SIN_REDACTAR";
         public const string PROPUESTA_YA_DECIDIDA_ASI = "PROPUESTA_YA_DECIDIDA_ASI";
         public const string SIN_TEXTO_CRITERIO = "BUSCADOR_ASESOR_SIN_TEXTO_CRITERIO";
+        public const string VERIFICACION_YA_VOTADA = "VERIFICACION_YA_VOTADA";
+        public const string VERIFICACION_CERRADA = "VERIFICACION_CERRADA";
+        public const string VERIFICACIONES_APAGADAS = "VERIFICACIONES_APAGADAS";
 
         public string Codigo { get; }
 

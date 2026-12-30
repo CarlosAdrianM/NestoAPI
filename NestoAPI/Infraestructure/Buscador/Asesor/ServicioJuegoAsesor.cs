@@ -218,6 +218,10 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             HashSet<string> fuera = ReglaMarcadorAsesor.InterpretarFuera(parametros?.FueraDelMarcador());
             MarcadorAsesorDTO m = ReglaMarcadorAsesor.Montar(filas, usuario, fuera, hoy);
             m.Conceptos.AddRange(ReglaPuntosAsesor.ConceptosDudas(parametros?.Dudas(), usuario));
+            if (parametros?.VerificacionesEncendidas() ?? false)
+            {
+                m.Conceptos.AddRange(ReglaPuntosAsesor.CONCEPTOS_VERIFICAR);
+            }
             return m;
         }
 

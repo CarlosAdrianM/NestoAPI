@@ -49,6 +49,12 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public const string DUDA = "Duda";
         /// <summary>Negativo: una formadora ha decidido que un criterio suyo no vale (29/12/26).</summary>
         public const string DUDA_CORRECCION = "DudaCorreccion";
+        /// <summary>Decir si la respuesta a una duda es correcta (30/12/26): sí, no o en parte.</summary>
+        public const string VERIFICAR = "Verificar";
+        /// <summary>«No lo sé»: aparte, porque tiene su propio tope al día.</summary>
+        public const string VERIFICAR_NO_LO_SE = "VerificarNoLoSe";
+        /// <summary>Haber dicho de una respuesta lo mismo que se decide al final.</summary>
+        public const string VERIFICAR_ACIERTO = "VerificarAcierto";
     }
 
     /// <summary>
@@ -112,12 +118,20 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public static readonly IReadOnlyList<string> CONCEPTOS_SIN_APORTAR = new[] { ConceptosPuntosAsesor.PREGUNTAR, ConceptosPuntosAsesor.AJUSTE };
 
         public static string Texto(string concepto) =>
-            CONCEPTOS.FirstOrDefault(c => c.Concepto == concepto)?.Texto ?? (concepto == ConceptosPuntosAsesor.AJUSTE ? "Ajuste de Dirección"
+            CONCEPTOS.Concat(CONCEPTOS_VERIFICAR).FirstOrDefault(c => c.Concepto == concepto)?.Texto ?? (concepto == ConceptosPuntosAsesor.AJUSTE ? "Ajuste de Dirección"
                 : concepto == ConceptosPuntosAsesor.DUDA ? TEXTO_DUDA
                 : concepto == ConceptosPuntosAsesor.DUDA_CORRECCION ? TEXTO_DUDA_CORRECCION : concepto);
 
         public const string TEXTO_DUDA = "Resolver una duda técnica del asesor";
         public const string TEXTO_DUDA_CORRECCION = "Una formadora decide que un criterio que usted aportó no es correcto";
+
+        /// <summary>Los de verificar respuestas, para «Qué da puntos» (solo con las verificaciones encendidas).</summary>
+        public static readonly IReadOnlyList<ConceptoPuntosAsesorDTO> CONCEPTOS_VERIFICAR = new List<ConceptoPuntosAsesorDTO>
+        {
+            new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.VERIFICAR, Puntos = ReglaVerificacionDuda.PUNTOS_VERIFICAR, Texto = "Decir si la respuesta del asesor a una duda es correcta" },
+            new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.VERIFICAR_NO_LO_SE, Puntos = ReglaVerificacionDuda.PUNTOS_NO_LO_SE, Texto = $"Decir «No lo sé» de una respuesta (hasta {ReglaVerificacionDuda.TOPE_NO_LO_SE_DIA} al día)" },
+            new ConceptoPuntosAsesorDTO { Concepto = ConceptosPuntosAsesor.VERIFICAR_ACIERTO, Puntos = ReglaVerificacionDuda.PUNTOS_ACIERTO, Texto = "Lo que dijo de una respuesta coincide con lo que se decide al final" }
+        };
 
         /// <summary>Los de las dudas técnicas, para «Qué da puntos»: solo con formadoras; el de resolver, solo a ellas.</summary>
         public static IEnumerable<ConceptoPuntosAsesorDTO> ConceptosDudas(ParametrosDudasAsesor p, string usuario)

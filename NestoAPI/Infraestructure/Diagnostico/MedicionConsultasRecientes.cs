@@ -282,6 +282,15 @@ WHERE e.Empresa = '1' AND e.[Número] = @proveedor AND e.ImportePdte <> 0 AND e.
                 int candidatas = (await Buscador.Asesor.RepositorioJuegoAsesorSql.DesdeConfiguracion().LeerCandidatosEjemplosAsync().ConfigureAwait(false)).Count;
                 return new MedidaConsulta { Filas = candidatas, Detalle = producto == null ? "Sin el producto 24344." : "Con el producto 24344." };
             });
+            Medir("ay. Asesor: las dudas por verificar, las cartas de hoy, los estados y las que están en revisión", "RepositorioVerificacionesAsesorSql.LeerCandidatasAsync, .CartasDeHoyAsync, .ContarAsync y .LeerAsync", async () =>
+            {
+                Buscador.Asesor.RepositorioVerificacionesAsesorSql repositorio = Buscador.Asesor.RepositorioVerificacionesAsesorSql.DesdeConfiguracion();
+                int candidatas = (await repositorio.LeerCandidatasAsync(string.Empty, true).ConfigureAwait(false)).Count;
+                _ = await repositorio.CartasDeHoyAsync("Carlos", DateTime.Today).ConfigureAwait(false);
+                int estados = (await repositorio.ContarAsync().ConfigureAwait(false)).Values.Sum();
+                int revision = (await repositorio.LeerAsync("EnRevision", 200).ConfigureAwait(false)).Count;
+                return new MedidaConsulta { Filas = candidatas, Detalle = $"{estados} votadas; {revision} en revisión." };
+            });
         }
 
         /// <summary>Los últimos mil apuntes vencidos: de ahí salen las cien facturas y los cien clientes.</summary>

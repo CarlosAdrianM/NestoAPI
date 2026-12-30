@@ -194,6 +194,8 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
         public bool EsContinuacion { get; set; }
         public string Respuesta { get; set; }
         public string Detalle { get; set; }
+        /// <summary>Las versiones de los textos con los que se contestó (solo la leen las verificaciones).</summary>
+        public string VersionesTextos { get; set; }
         /// <summary>Lo que ha decidido gestión (null = lo que diga la regla).</summary>
         public bool? AptoForzado { get; set; }
         public int Valoraciones { get; set; }
