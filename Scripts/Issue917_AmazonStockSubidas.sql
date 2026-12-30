@@ -5,21 +5,22 @@
       dbo.AmazonStockSubidas   una fila por SKU de la lista y pasada. Modo Ensayo (Amazon valida y no cambia nada) o Real. Resultado Aceptada,
                                Rechazada, Error o NoSubida, con su motivo. Verificacion (solo Real y Aceptada): en la pasada siguiente, si
                                el informe de Amazon tiene lo que se subió (Aplicada), no lo tiene (NoAplicada) o no se puede saber (SinComparar).
+                               Reactiva = 1: el listado estaba inactivo a 0 y se sube para reactivarlo; si no ha servido, MotivoVerificacion lo dice.
 
     Lanzar este script NO enciende nada: el interruptor se crea en 'Apagado' y la lista de SKU, vacía. Sin el script, la subida no hace nada
     aunque se encienda (lo dice en el GET, en ELMAH y en el correo) y la sombra y su correo siguen igual.
 
     Ejecutar en SSMS contra NV como sa (CREATE y GRANT). Idempotente: si la tabla o una fila de parámetros ya existen, no se tocan. Se para con un
-    error si dbo.AmazonStockSubidas existe SIN la columna Verificacion (la marca de este script). GRANT sin DELETE: no se borra nada.
+    error si dbo.AmazonStockSubidas existe SIN la columna Reactiva (la marca de este script). GRANT sin DELETE: no se borra nada.
 */
 
 SET NOCOUNT ON;
 USE NV;
 GO
 
-IF OBJECT_ID('dbo.AmazonStockSubidas', 'U') IS NOT NULL AND COL_LENGTH('dbo.AmazonStockSubidas', 'Verificacion') IS NULL
+IF OBJECT_ID('dbo.AmazonStockSubidas', 'U') IS NOT NULL AND COL_LENGTH('dbo.AmazonStockSubidas', 'Reactiva') IS NULL
 BEGIN
-    RAISERROR('dbo.AmazonStockSubidas existe y no es la de este script (le falta la columna Verificacion). No se ha hecho nada.', 16, 1);
+    RAISERROR('dbo.AmazonStockSubidas existe y no es la de este script (le falta la columna Reactiva). No se ha hecho nada.', 16, 1);
     SET NOEXEC ON;
 END
 GO
@@ -42,6 +43,8 @@ BEGIN
         SubmissionId nvarchar(100) NULL,
         Verificacion varchar(12) NULL,
         FechaVerificacion datetime NULL,
+        MotivoVerificacion nvarchar(500) NULL,
+        Reactiva bit NOT NULL CONSTRAINT DF_AmazonStockSubidas_Reactiva DEFAULT (0),
         CONSTRAINT PK_AmazonStockSubidas PRIMARY KEY CLUSTERED (Id),
         CONSTRAINT CK_AmazonStockSubidas_Modo CHECK (Modo IN ('Ensayo', 'Real')),
         CONSTRAINT CK_AmazonStockSubidas_Resultado CHECK (Resultado IN ('Aceptada', 'Rechazada', 'Error', 'NoSubida')),

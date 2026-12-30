@@ -101,6 +101,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public int? Cantidad { get; set; }
         /// <summary>true = pasa todas las reglas.</summary>
         public bool Subir { get; set; }
+        /// <summary>El listado está inactivo y a 0 en Amazon, y hay unidades: se sube para que vuelva a estar activo.</summary>
+        public bool Reactiva { get; set; }
         public string Resultado { get; set; } = nameof(ResultadoSubidaStockAmazon.NoSubida);
         public string Motivo { get; set; }
         /// <summary>Lo que ha dicho Amazon (avisos y errores), recortado.</summary>
@@ -123,6 +125,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public string Producto { get; set; }
         public DateTime Fecha { get; set; }
         public int CantidadSubida { get; set; }
+        /// <summary>Se subió para reactivar un listado que estaba inactivo a 0.</summary>
+        public bool Reactiva { get; set; }
     }
 
     public enum VerificacionSubidaStockAmazon
@@ -141,6 +145,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public VerificacionSubidaStockAmazon Verificacion { get; set; }
         public string Nombre { get; set; }
         public int? CantidadAmazon { get; set; }
+        /// <summary>Solo en una reactivación que no ha servido: qué hay que mirar.</summary>
+        public string Motivo { get; set; }
     }
 
     /// <summary>
@@ -152,6 +158,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         /// <summary>Con menos bajadas a 0 que estas no hay freno, sea cual sea el porcentaje.</summary>
         public const int MINIMO_A_CERO = 3;
         public const string LISTADO_ACTIVO = "Active";
+        public const string LISTADO_INACTIVO = "Inactive";
+        public const string NOTA_REACTIVAR = "Estaba inactivo a 0: se sube para reactivarlo.";
 
         public const string MOTIVO_SIN_CALCULO = "No hay cálculo del stock de esta pasada: no se sube nada.";
         public const string MOTIVO_LISTA_VACIA = "No hay ningún SKU en la lista de la subida automática.";
@@ -205,7 +213,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 {
                     fila.Cantidad = Limitar(listado.CantidadCalculada.Value, parametros.TopePorSku);
                     fila.Subir = fila.Cantidad != (fila.CantidadAntes ?? 0);
-                    fila.Motivo = fila.Subir ? null : "No hace falta: Amazon ya tiene esa cantidad.";
+                    fila.Reactiva = fila.Subir && EstaInactivoACeroConStock(listado);
+                    fila.Motivo = fila.Reactiva ? NOTA_REACTIVAR : fila.Subir ? null : "No hace falta: Amazon ya tiene esa cantidad.";
                     calculables.Add(fila);
                 }
                 plan.Filas.Add(fila);
@@ -253,16 +262,28 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             {
                 return MOTIVO_NO_RECONOCIDO;
             }
-            if (!string.Equals(d.EstadoListado?.Trim(), LISTADO_ACTIVO, StringComparison.OrdinalIgnoreCase))
+            if (EstaActivo(d) || EstaInactivoACeroConStock(d))
             {
-                string estado = string.IsNullOrWhiteSpace(d.EstadoListado) ? "sin estado" : d.EstadoListado.Trim();
-                // Amazon da por inactivo un listado sin unidades, así que uno que llega a 0 no vuelve solo: hay que decirlo.
-                return (d.CantidadAmazon ?? 0) <= 0 && d.CantidadCalculada > 0
-                    ? $"El listado no está activo en Amazon ({estado}) y está a 0, y hay {d.CantidadCalculada} para vender: súbalo a mano para que vuelva a estar activo."
-                    : $"El listado no está activo en Amazon ({estado}).";
+                return null;
             }
-            return null;
+            string estado = string.IsNullOrWhiteSpace(d.EstadoListado) ? "sin estado" : d.EstadoListado.Trim();
+            string causa = !EsEstado(d, LISTADO_INACTIVO) ? string.Empty
+                : d.CantidadAmazon == null ? " y el informe no dice qué cantidad tiene: mírelo en Seller Central"
+                : d.CantidadAmazon != 0 ? $" y allí tiene {d.CantidadAmazon}: no es por falta de unidades, mírelo en Seller Central"
+                : " y no hay unidades para vender";
+            return $"El listado no está activo en Amazon ({estado}){causa}.";
         }
+
+        private static bool EsEstado(DiferenciaStockAmazonDTO d, string estado) => string.Equals(d.EstadoListado?.Trim(), estado, StringComparison.OrdinalIgnoreCase);
+
+        private static bool EstaActivo(DiferenciaStockAmazonDTO d) => EsEstado(d, LISTADO_ACTIVO);
+
+        /// <summary>
+        /// Amazon da por inactivo un listado precisamente por estar a 0: si no se subiera, no volvería nunca solo (30/12/26). Solo «Inactive» y con un 0
+        /// que conste en el informe; con otra cantidad, u otro estado («Incomplete»), la causa es otra.
+        /// </summary>
+        private static bool EstaInactivoACeroConStock(DiferenciaStockAmazonDTO d)
+            => EsEstado(d, LISTADO_INACTIVO) && d.CantidadAmazon == 0 && d.CantidadCalculada > 0;
 
         internal static int Limitar(int cantidad, int tope) => Math.Min(Math.Max(0, cantidad), tope);
 
@@ -327,9 +348,20 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                     : (listado.CantidadAmazon ?? 0) == ultima.CantidadSubida ? VerificacionSubidaStockAmazon.Aplicada
                     : Limitar(listado.CantidadCalculada.Value, tope) != ultima.CantidadSubida ? VerificacionSubidaStockAmazon.SinComparar
                     : VerificacionSubidaStockAmazon.NoAplicada;
+                if (ultima.Reactiva && SigueSinReactivarse(listado))
+                {
+                    c.Verificacion = VerificacionSubidaStockAmazon.NoAplicada;
+                    c.Motivo = $"Se subió a {ultima.CantidadSubida} para reactivarlo y Amazon lo tiene en estado «{listado.EstadoListado?.Trim()}» y con {listado.CantidadAmazon ?? 0}: " +
+                        "el listado puede estar inactivo por otra causa. Mírelo en Seller Central.";
+                }
                 resultado.Add(c);
             }
             return resultado;
         }
+
+        /// <summary>Sigue inactivo o a 0. Si ya no queda stock, que esté a 0 es lo normal: se ha podido vender todo.</summary>
+        private static bool SigueSinReactivarse(DiferenciaStockAmazonDTO d)
+            => d?.CantidadCalculada != null
+                && ((d.CantidadAmazon ?? 0) <= 0 ? d.CantidadCalculada > 0 : !EstaActivo(d));
     }
 }

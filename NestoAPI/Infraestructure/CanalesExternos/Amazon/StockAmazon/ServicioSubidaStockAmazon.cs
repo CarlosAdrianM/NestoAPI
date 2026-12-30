@@ -140,7 +140,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         private async Task SubirAsync(InformeSubidaStockAmazon informe, FilaSubidaStockAmazon fila, string usuario)
         {
             fila.Resultado = nameof(ResultadoSubidaStockAmazon.Error);
-            fila.Motivo = MOTIVO_SIN_RESPUESTA;
+            fila.Motivo = ConReactivacion(fila, MOTIVO_SIN_RESPUESTA);
             int id;
             try
             {
@@ -199,7 +199,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             }
             else if (r.Estado == (esEnsayo ? RespuestaCambioListadoAmazon.VALIDO : RespuestaCambioListadoAmazon.ACEPTADO))
             {
-                Resolver(fila, ResultadoSubidaStockAmazon.Aceptada, null);
+                Resolver(fila, ResultadoSubidaStockAmazon.Aceptada, fila.Reactiva ? ReglaSubidaStockAmazon.NOTA_REACTIVAR : null);
             }
             else if (esEnsayo && r.Estado == RespuestaCambioListadoAmazon.ACEPTADO)
             {
@@ -214,14 +214,18 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         private static void Resolver(FilaSubidaStockAmazon fila, ResultadoSubidaStockAmazon resultado, string motivo)
         {
             fila.Resultado = resultado.ToString();
-            fila.Motivo = motivo;
+            fila.Motivo = resultado == ResultadoSubidaStockAmazon.Aceptada ? motivo : ConReactivacion(fila, motivo);
         }
+
+        /// <summary>También en lo que no sale bien se ve que era un listado inactivo a 0.</summary>
+        private static string ConReactivacion(FilaSubidaStockAmazon fila, string motivo) => fila.Reactiva ? "Estaba inactivo a 0. " + motivo : motivo;
 
         /// <summary>Lo que aún no se había intentado se queda sin subir, con el motivo.</summary>
         private static void Parar(InformeSubidaStockAmazon informe, string motivo)
         {
             informe.MotivoGeneral = motivo;
-            foreach (FilaSubidaStockAmazon fila in informe.Filas.Where(f => f.Subir && f.Motivo == null && f.Resultado == nameof(ResultadoSubidaStockAmazon.NoSubida)))
+            foreach (FilaSubidaStockAmazon fila in informe.Filas.Where(f => f.Subir
+                && (f.Motivo == null || f.Motivo == ReglaSubidaStockAmazon.NOTA_REACTIVAR) && f.Resultado == nameof(ResultadoSubidaStockAmazon.NoSubida)))
             {
                 fila.Subir = false;
                 fila.Motivo = motivo;
@@ -235,7 +239,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 List<ComprobacionSubidaStockAmazon> comprobadas = ReglaSubidaStockAmazon.Verificar(repositorio.LeerPorVerificar(fecha.AddDays(-DIAS_VERIFICACION)), sombra, tope);
                 foreach (ComprobacionSubidaStockAmazon c in comprobadas)
                 {
-                    repositorio.Verificar(c.Subida.Id, c.Verificacion.ToString(), fecha);
+                    repositorio.Verificar(c.Subida.Id, c.Verificacion.ToString(), c.Motivo, fecha);
                 }
                 return comprobadas.Where(c => c.Verificacion == VerificacionSubidaStockAmazon.NoAplicada).ToList();
             }
@@ -257,7 +261,8 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             CantidadAntes = fila.CantidadAntes,
             CantidadSubida = fila.Cantidad,
             Resultado = fila.Resultado,
-            Motivo = fila.Motivo
+            Motivo = fila.Motivo,
+            Reactiva = fila.Reactiva
         };
     }
 
@@ -378,7 +383,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             if (i.NoAplicadas.Count > 0)
             {
                 sb.Append(" No aplicadas de pasadas anteriores: ")
-                    .Append(string.Join("; ", i.NoAplicadas.Select(n => $"{n.Subida.Sku} se subió a {n.Subida.CantidadSubida} y Amazon tiene {n.CantidadAmazon ?? 0}"))).Append('.');
+                    .Append(string.Join("; ", i.NoAplicadas.Select(n => $"{n.Subida.Sku}{(n.Motivo == null ? $" se subió a {n.Subida.CantidadSubida} y Amazon tiene {n.CantidadAmazon ?? 0}" : $": {n.Motivo.TrimEnd('.')}")}"))).Append('.');
             }
             foreach (FilaSubidaStockAmazon f in i.Filas)
             {
@@ -410,7 +415,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
             }
             if (aceptadas.Count > 0)
             {
-                Tabla(s, new[] { "SKU", "Nombre", "Cantidad" }, aceptadas.Select(f => new[] { f.Sku, f.Nombre, $"de {Numero(f.CantidadAntes)} a {Numero(f.Cantidad)}" }));
+                Tabla(s, new[] { "SKU", "Nombre", "Cantidad", "Nota" }, aceptadas.Select(f => new[] { f.Sku, f.Nombre, $"de {Numero(f.CantidadAntes)} a {Numero(f.Cantidad)}", f.Motivo }));
             }
             if (no.Count > 0)
             {
@@ -418,11 +423,21 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
                 Tabla(s, new[] { "SKU", "Nombre", "En Amazon", "Calculado", "Por qué" },
                     no.Select(f => new[] { f.Sku, f.Nombre, Numero(f.CantidadAntes), Numero(f.Cantidad), f.Motivo }));
             }
-            if (i.NoAplicadas.Count > 0)
+            List<ComprobacionSubidaStockAmazon> sinReactivar = i.NoAplicadas.Where(n => n.Motivo != null).ToList();
+            if (sinReactivar.Count > 0)
+            {
+                s.Append(ReglaCorreoStockAmazonSombra.P("<br><strong style=\"color:#b00020;\">Estos listados estaban inactivos a 0, se subieron y no se han reactivado:</strong>"));
+                Tabla(s, new[] { "SKU", "Nombre", "Subido el", "Qué hay que mirar" }, sinReactivar.Select(n => new[]
+                {
+                    n.Subida.Sku, n.Nombre, n.Subida.Fecha.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture), n.Motivo
+                }));
+            }
+            List<ComprobacionSubidaStockAmazon> otras = i.NoAplicadas.Where(n => n.Motivo == null).ToList();
+            if (otras.Count > 0)
             {
                 s.Append(ReglaCorreoStockAmazonSombra.P("<br><strong style=\"color:#b00020;\">Amazon aceptó estas subidas y no las tiene.</strong> " +
                     "Puede ser que Amazon no las haya aplicado, que alguien las haya cambiado después o una venta que aún no ha entrado en Nesto:"));
-                Tabla(s, new[] { "SKU", "Nombre", "Subido el", "Se subió", "Tiene Amazon" }, i.NoAplicadas.Select(n => new[]
+                Tabla(s, new[] { "SKU", "Nombre", "Subido el", "Se subió", "Tiene Amazon" }, otras.Select(n => new[]
                 {
                     n.Subida.Sku, n.Nombre, n.Subida.Fecha.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture), Numero(n.Subida.CantidadSubida), Numero(n.CantidadAmazon)
                 }));

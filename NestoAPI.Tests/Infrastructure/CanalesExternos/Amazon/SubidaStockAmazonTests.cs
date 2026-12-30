@@ -125,9 +125,40 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
             Assert.AreEqual(ReglaSubidaStockAmazon.MOTIVO_FBA, Unica(D("X", 5, 9, tipo: "Fba")).Motivo);
             Assert.AreEqual("El listado no está activo en Amazon (Incomplete).", Unica(D("X", 5, 9, estado: "Incomplete")).Motivo);
             Assert.AreEqual("El listado no está activo en Amazon (sin estado).", Unica(D("X", 5, 9, estado: null)).Motivo);
-            FilaSubidaStockAmazon agotado = Unica(D("X", 0, 9, estado: "Inactive"));
-            Assert.IsFalse(agotado.Subir);
-            StringAssert.Contains(agotado.Motivo, "súbalo a mano");
+        }
+
+        [TestMethod]
+        public void Inactivo_A0EnAmazonYConStock_SeSubeParaReactivarlo()
+        {
+            FilaSubidaStockAmazon f = Unica(D("X", 0, 9, estado: "Inactive"));
+
+            Assert.IsTrue(f.Subir);
+            Assert.IsTrue(f.Reactiva);
+            Assert.AreEqual(9, f.Cantidad);
+            Assert.AreEqual(ReglaSubidaStockAmazon.NOTA_REACTIVAR, f.Motivo);
+            Assert.IsFalse(Unica(D("X", 0, 9)).Reactiva, "uno activo a 0 se sube como siempre");
+            Assert.AreEqual(ReglaSubidaStockAmazon.MOTIVO_FBA, Unica(D("X", 0, 9, tipo: "Fba", estado: "Inactive")).Motivo);
+            Assert.AreEqual(ReglaSubidaStockAmazon.MOTIVO_NO_EXISTE, Unica(D("X", 0, 9, origen: "ProductoNoExiste", estado: "Inactive")).Motivo);
+        }
+
+        [TestMethod]
+        public void Inactivo_ConCantidadEnAmazon_NoSeSube()
+        {
+            FilaSubidaStockAmazon f = Unica(D("X", 5, 9, estado: "Inactive"));
+
+            Assert.IsFalse(f.Subir || f.Reactiva);
+            StringAssert.Contains(f.Motivo, "allí tiene 5");
+            Assert.IsFalse(Unica(D("X", null, 9, estado: "Inactive")).Subir, "sin un 0 que conste, no");
+            Assert.IsFalse(Unica(D("X", 0, 9, estado: "Incomplete")).Subir, "incompleto no es inactivo por falta de unidades");
+        }
+
+        [TestMethod]
+        public void Inactivo_Con0Calculado_NoSeSube()
+        {
+            FilaSubidaStockAmazon f = Unica(D("X", 0, 0, estado: "Inactive"));
+
+            Assert.IsFalse(f.Subir || f.Reactiva);
+            StringAssert.Contains(f.Motivo, "no hay unidades para vender");
         }
 
         [TestMethod]
@@ -240,6 +271,24 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
             Assert.AreEqual("SinComparar", De(5), "hay otra subida posterior del mismo SKU");
             Assert.AreEqual("NoAplicada", De(6), "el tope no es un cambio del cálculo");
             Assert.IsNull(De(7), "el informe es anterior a la subida: se queda por comprobar");
+        }
+
+        [TestMethod]
+        public void Verificar_Reactivacion_SiSigueInactivoOA0_NoAplicadaConSuMotivo()
+        {
+            var subidas = new[] { S(1, "CERO", 5), S(2, "INACTIVO", 5), S(3, "BIEN", 5), S(4, "VENDIDO", 5), S(5, "CAMBIO", 5) };
+            foreach (SubidaPorVerificarStockAmazon s in subidas)
+            {
+                s.Reactiva = true;
+            }
+
+            List<ComprobacionSubidaStockAmazon> r = ReglaSubidaStockAmazon.Verificar(subidas, Sombra(D("CERO", 0, 5, estado: "Inactive"),
+                D("INACTIVO", 5, 5, estado: "Inactive"), D("BIEN", 5, 5), D("VENDIDO", 0, 0, estado: "Inactive"), D("CAMBIO", 0, 4, estado: "Inactive")), 999);
+
+            CollectionAssert.AreEqual(new[] { "NoAplicada", "NoAplicada", "Aplicada", "SinComparar", "NoAplicada" }, r.Select(c => c.Verificacion.ToString()).ToList());
+            StringAssert.Contains(r[0].Motivo, "inactivo por otra causa");
+            StringAssert.Contains(r[1].Motivo, "Seller Central");
+            Assert.IsTrue(r[2].Motivo == null && r[3].Motivo == null);
         }
 
         // --- Servicio ---
@@ -422,9 +471,45 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
 
             InformeSubidaStockAmazon i = await Servicio().EjecutarAsync(Sombra(D("A", 1, 5)), P("A"), "Job", true);
 
-            A.CallTo(() => repositorio.Verificar(77, "NoAplicada", Ahora)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repositorio.Verificar(77, "NoAplicada", null, Ahora)).MustHaveHappenedOnceExactly();
             Assert.AreEqual(77, i.NoAplicadas.Single().Subida.Id);
             A.CallTo(() => amazon.CambiarCantidadAsync("A", A<string>._, A<int>._, false)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public async Task Reactivacion_SeDistingueEnElRastroYEnElCorreo_YSeSubeUnaVez()
+        {
+            SubidaPorVerificarStockAmazon anterior = S(77, "A", 5);
+            anterior.Reactiva = true;
+            A.CallTo(() => repositorio.LeerPorVerificar(A<DateTime>._)).Returns(new List<SubidaPorVerificarStockAmazon> { anterior });
+
+            InformeSubidaStockAmazon i = await Servicio().EjecutarAsync(Sombra(D("A", 0, 5, estado: "Inactive")), P("A"), "Job", true);
+
+            A.CallTo(() => amazon.CambiarCantidadAsync(A<string>._, A<string>._, A<int>._, A<bool>._)).MustHaveHappenedOnceExactly();
+            Assert.IsTrue(apuntadas.Single().Reactiva);
+            A.CallTo(() => repositorio.Completar(1, "Aceptada", ReglaSubidaStockAmazon.NOTA_REACTIVAR, A<string>._, A<string>._)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => repositorio.Verificar(77, "NoAplicada", A<string>.That.Contains("por otra causa"), Ahora)).MustHaveHappenedOnceExactly();
+            string html = Correo(i);
+            StringAssert.Contains(html, System.Net.WebUtility.HtmlEncode(ReglaSubidaStockAmazon.NOTA_REACTIVAR));
+            StringAssert.Contains(html, "no se han reactivado");
+            Assert.IsFalse(html.Contains("Amazon aceptó estas subidas y no las tiene"));
+            StringAssert.Contains(SubidaStockAmazonJobsService.Resumen(i), "por otra causa");
+        }
+
+        [TestMethod]
+        public async Task Reactivacion_FbaEnVivo_NoSeEscribe_YSiLaPasadaSeParaQuedaSinSubir()
+        {
+            A.CallTo(() => amazon.LeerAsync("A")).Returns(new FichaListadoAmazon { ProductType = "BEAUTY", Canales = { "AMAZON_EU" } });
+            A.CallTo(() => amazon.LeerAsync("B")).Throws(new AmazonSpApiException(403, "{}", "Error"));
+
+            InformeSubidaStockAmazon i = await Servicio().EjecutarAsync(Sombra(D("A", 0, 5, estado: "Inactive"), D("B", 0, 5, estado: "Inactive"),
+                D("C", 0, 5, estado: "Inactive")), P("A", "B", "C"), "Job", true);
+
+            A.CallTo(() => amazon.CambiarCantidadAsync(A<string>._, A<string>._, A<int>._, A<bool>._)).MustNotHaveHappened();
+            StringAssert.Contains(i.Filas[0].Motivo, ReglaSubidaStockAmazon.MOTIVO_FBA);
+            Assert.AreEqual("Error", i.Filas[1].Resultado);
+            Assert.IsFalse(i.Filas[2].Subir);
+            Assert.AreEqual(ServicioSubidaStockAmazon.MOTIVO_SIN_PERMISO, i.Filas[2].Motivo);
         }
 
         // --- Job ---

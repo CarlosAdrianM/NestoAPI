@@ -217,10 +217,10 @@ solo con dobles. Lo primero que habla de verdad con Amazon es el ensayo.
 1. Producto que no existe, SKU que no se reconoce o cualquier tipo u origen que no esté en la lista de los que valen: NO se sube nunca. Caso real:
    KM-K4GA-V3ZQ, que no existe en Nesto, con 35 en Amazon y 0 calculado.
 2. FBA nunca: por el informe y, otra vez, por los canales que dice Amazon justo antes de escribir.
-3. Listado que no esté «Active»: no se sube. **Ojo**: Amazon da por inactivo el que se queda sin unidades
-   (developer-docs.amazon.com, «Understanding Amazon listing status and seller-fulfilled inventory management»). Así, un SKU que la subida ponga a 0 NO
-   vuelve a subir solo cuando entre stock: hay que ponerlo a mano. El motivo lo dice («está a 0, y hay N para vender: súbalo a mano»). Pendiente de que
-   Carlos decida si los inactivos que están a 0 sí se suben.
+3. Listado que no esté «Active»: no se sube, **salvo el «Inactive» con un 0 en Amazon y más de 0 calculado** (30/12/26). Amazon da por inactivo el que
+   se queda sin unidades (developer-docs.amazon.com, «Understanding Amazon listing status and seller-fulfilled inventory management»): si no se subiera,
+   no volvería nunca solo. Se apunta con `Reactiva` = 1 y «Estaba inactivo a 0: se sube para reactivarlo». Un inactivo con otra cantidad en Amazon, sin
+   cantidad en el informe o con 0 calculado, y un «Incomplete», siguen sin subirse, con su motivo.
 4. Negativa → 0; nunca más del tope por SKU.
 5. Frenos: como mucho N SKU por pasada (los demás, en la siguiente, por el orden de la lista); y si bajan a 0 de golpe al menos 3 y más del 50 % de los
    que se saben calcular, no se sube NADA (parecería un fallo al leer el stock).
@@ -260,7 +260,8 @@ fila por SKU de la lista y pasada. La fila se escribe ANTES de llamar a Amazon: 
 consta la respuesta de Amazon» = mirar en Seller Central. Además, UNA entrada por pasada en ELMAH, «[Subida de stock a Amazon]».
 
 **Comprobación**: en la pasada siguiente del job (informe posterior a la subida), cada subida real aceptada queda `Aplicada`, `NoAplicada` (Amazon no la
-tiene y nuestro cálculo sigue igual) o `SinComparar` (el cálculo ha cambiado o el SKU ya no está). Las `NoAplicada` salen en el correo y en ELMAH; se
+tiene y nuestro cálculo sigue igual) o `SinComparar` (el cálculo ha cambiado o el SKU ya no está). Una reactivación que sigue inactiva, o a 0 habiendo
+stock, es `NoAplicada` aunque el cálculo haya cambiado, con `MotivoVerificacion`: puede estar inactivo por otra causa, hay que mirarlo en Seller Central. Las `NoAplicada` salen en el correo y en ELMAH; se
 vuelve a subir una vez por pasada, como cualquier diferencia. Puede ser también un cambio a mano o una venta que aún no ha entrado en Nesto. El correo solo
 sale en laborables: lo del fin de semana está en ELMAH y en la tabla.
 

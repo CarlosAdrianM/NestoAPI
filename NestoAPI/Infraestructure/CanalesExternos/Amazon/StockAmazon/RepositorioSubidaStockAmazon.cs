@@ -26,7 +26,11 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         public string SubmissionId { get; set; }
         /// <summary>Aplicada, NoAplicada o SinComparar; null = sin comprobar todavía.</summary>
         public string Verificacion { get; set; }
+        /// <summary>Solo si se subió para reactivar un listado y no ha servido.</summary>
+        public string MotivoVerificacion { get; set; }
         public DateTime? FechaVerificacion { get; set; }
+        /// <summary>El listado estaba inactivo a 0 y se sube para reactivarlo.</summary>
+        public bool Reactiva { get; set; }
     }
 
     /// <summary>El rastro de la subida (fuera del EDMX, Scripts/Issue917_AmazonStockSubidas.sql). En interfaz para los tests.</summary>
@@ -39,7 +43,7 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         void Completar(int id, string resultado, string motivo, string respuesta, string submissionId);
         /// <summary>Las subidas de verdad que Amazon aceptó desde esa fecha y no se han comprobado.</summary>
         List<SubidaPorVerificarStockAmazon> LeerPorVerificar(DateTime desde);
-        void Verificar(int id, string verificacion, DateTime fecha);
+        void Verificar(int id, string verificacion, string motivo, DateTime fecha);
         /// <summary>Las filas de las últimas pasadas, la más reciente primero.</summary>
         List<RastroSubidaStockAmazon> LeerUltimasPasadas(int pasadas);
     }
@@ -54,21 +58,21 @@ namespace NestoAPI.Infraestructure.CanalesExternos.Amazon.StockAmazon
         internal const string SQL_EXISTE = "SELECT CASE WHEN OBJECT_ID(N'dbo." + TABLA + "', N'U') IS NULL THEN 0 ELSE 1 END";
 
         internal const string SQL_APUNTAR = @"
-INSERT INTO dbo." + TABLA + @" (Pasada, Fecha, Usuario, Modo, Sku, Producto, CantidadAntes, CantidadSubida, Resultado, Motivo, Respuesta, SubmissionId)
-VALUES (@Pasada, @Fecha, @Usuario, @Modo, @Sku, @Producto, @CantidadAntes, @CantidadSubida, @Resultado, @Motivo, @Respuesta, @SubmissionId);
+INSERT INTO dbo." + TABLA + @" (Pasada, Fecha, Usuario, Modo, Sku, Producto, CantidadAntes, CantidadSubida, Resultado, Motivo, Respuesta, SubmissionId, Reactiva)
+VALUES (@Pasada, @Fecha, @Usuario, @Modo, @Sku, @Producto, @CantidadAntes, @CantidadSubida, @Resultado, @Motivo, @Respuesta, @SubmissionId, @Reactiva);
 SELECT CAST(SCOPE_IDENTITY() AS int);";
 
         internal const string SQL_COMPLETAR = "UPDATE dbo." + TABLA
             + " SET Resultado = @Resultado, Motivo = @Motivo, Respuesta = @Respuesta, SubmissionId = @SubmissionId WHERE Id = @Id";
 
-        internal const string SQL_POR_VERIFICAR = "SELECT Id, Sku, Producto, Fecha, CantidadSubida FROM dbo." + TABLA + " WITH (NOLOCK)"
+        internal const string SQL_POR_VERIFICAR = "SELECT Id, Sku, Producto, Fecha, CantidadSubida, Reactiva FROM dbo." + TABLA + " WITH (NOLOCK)"
             + " WHERE Fecha >= @Desde AND Modo = 'Real' AND Resultado = 'Aceptada' AND Verificacion IS NULL AND CantidadSubida IS NOT NULL ORDER BY Id";
 
-        internal const string SQL_VERIFICAR = "UPDATE dbo." + TABLA + " SET Verificacion = @Verificacion, FechaVerificacion = @Fecha WHERE Id = @Id";
+        internal const string SQL_VERIFICAR = "UPDATE dbo." + TABLA + " SET Verificacion = @Verificacion, MotivoVerificacion = @MotivoVerificacion, FechaVerificacion = @Fecha WHERE Id = @Id";
 
         internal const string SQL_ULTIMAS = @"
 SELECT s.Id, s.Pasada, s.Fecha, s.Usuario, s.Modo, s.Sku, s.Producto, s.CantidadAntes, s.CantidadSubida, s.Resultado, s.Motivo, s.Respuesta, s.SubmissionId,
-    s.Verificacion, s.FechaVerificacion
+    s.Verificacion, s.FechaVerificacion, s.MotivoVerificacion, s.Reactiva
 FROM dbo." + TABLA + @" s WITH (NOLOCK)
 WHERE s.Pasada IN (SELECT TOP (@Pasadas) u.Pasada FROM dbo." + TABLA + @" u WITH (NOLOCK) GROUP BY u.Pasada ORDER BY MAX(u.Id) DESC)
 ORDER BY s.Pasada DESC, s.Id";
@@ -102,6 +106,7 @@ ORDER BY s.Pasada DESC, s.Id";
             Texto(c, "@Producto", f.Producto, 200);
             c.Parameters.Add("@CantidadAntes", SqlDbType.Int).Value = (object)f.CantidadAntes ?? DBNull.Value;
             c.Parameters.Add("@CantidadSubida", SqlDbType.Int).Value = (object)f.CantidadSubida ?? DBNull.Value;
+            c.Parameters.Add("@Reactiva", SqlDbType.Bit).Value = f.Reactiva;
             Respuesta(c, f.Resultado, f.Motivo, f.Respuesta, f.SubmissionId);
             return c.ExecuteScalar();
         });
@@ -127,17 +132,19 @@ ORDER BY s.Pasada DESC, s.Id";
                         Sku = l.GetString(1),
                         Producto = Cadena(l, 2),
                         Fecha = l.GetDateTime(3),
-                        CantidadSubida = l.GetInt32(4)
+                        CantidadSubida = l.GetInt32(4),
+                        Reactiva = l.GetBoolean(5)
                     });
                 }
             }
             return filas;
         });
 
-        public void Verificar(int id, string verificacion, DateTime fecha) => Ejecutar(SQL_VERIFICAR, c =>
+        public void Verificar(int id, string verificacion, string motivo, DateTime fecha) => Ejecutar(SQL_VERIFICAR, c =>
         {
             c.Parameters.Add("@Id", SqlDbType.Int).Value = id;
             Texto(c, "@Verificacion", verificacion, 12);
+            Texto(c, "@MotivoVerificacion", motivo, LARGO_MOTIVO);
             c.Parameters.Add("@Fecha", SqlDbType.DateTime).Value = fecha;
             return c.ExecuteNonQuery();
         });
@@ -166,7 +173,9 @@ ORDER BY s.Pasada DESC, s.Id";
                         Respuesta = Cadena(l, 11),
                         SubmissionId = Cadena(l, 12),
                         Verificacion = Cadena(l, 13),
-                        FechaVerificacion = l.IsDBNull(14) ? (DateTime?)null : l.GetDateTime(14)
+                        FechaVerificacion = l.IsDBNull(14) ? (DateTime?)null : l.GetDateTime(14),
+                        MotivoVerificacion = Cadena(l, 15),
+                        Reactiva = l.GetBoolean(16)
                     });
                 }
             }

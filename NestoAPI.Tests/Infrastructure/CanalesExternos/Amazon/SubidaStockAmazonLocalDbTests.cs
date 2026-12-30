@@ -66,7 +66,7 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
             RastroSubidaStockAmazon Fila(string pasada, string modo, string sku, string resultado) => new RastroSubidaStockAmazon
             {
                 Pasada = pasada, Fecha = fecha, Usuario = "Job", Modo = modo, Sku = sku, Producto = "41677", CantidadAntes = null, CantidadSubida = 7, Resultado = resultado,
-                Motivo = new string('m', 900)
+                Motivo = new string('m', 900), Reactiva = sku == "41677/2"
             };
             int real = repositorio.Apuntar(Fila("20270105-064500000", "Real", "41677/2", "Error"));
             int ensayo = repositorio.Apuntar(Fila("20270105-064500001", "Ensayo", "B", "Aceptada"));
@@ -77,14 +77,17 @@ namespace NestoAPI.Tests.Infrastructure.CanalesExternos.Amazon
             SubidaPorVerificarStockAmazon pendiente = repositorio.LeerPorVerificar(fecha.AddDays(-7)).Single();
             Assert.AreEqual(real, pendiente.Id, "ni ensayos ni lo que no se subió");
             Assert.AreEqual(7, pendiente.CantidadSubida);
+            Assert.IsTrue(pendiente.Reactiva);
             Assert.AreEqual(0, repositorio.LeerPorVerificar(fecha.AddDays(1)).Count);
-            repositorio.Verificar(real, "NoAplicada", fecha.AddDays(1));
+            repositorio.Verificar(real, "NoAplicada", "Mírelo", fecha.AddDays(1));
             Assert.AreEqual(0, repositorio.LeerPorVerificar(fecha.AddDays(-7)).Count);
 
             List<RastroSubidaStockAmazon> todas = repositorio.LeerUltimasPasadas(10);
             CollectionAssert.AreEqual(new[] { ensayo, real, noSubida }, todas.Select(f => f.Id).ToList());
             RastroSubidaStockAmazon r = todas[1];
             Assert.AreEqual("NoAplicada", r.Verificacion);
+            Assert.AreEqual("Mírelo", r.MotivoVerificacion);
+            Assert.IsTrue(r.Reactiva && !todas[0].Reactiva);
             Assert.AreEqual("s-1", r.SubmissionId);
             Assert.IsNull(r.Motivo);
             Assert.AreEqual(2000, r.Respuesta.Length);
