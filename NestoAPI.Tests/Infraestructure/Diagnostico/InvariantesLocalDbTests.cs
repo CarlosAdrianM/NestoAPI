@@ -29,7 +29,7 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
                 baseDatos = "NestoApiTest_Invariantes_" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 Ejecutar("master", $"CREATE DATABASE [{baseDatos}]");
                 System.Xml.Linq.XDocument ssdl = EsquemaDesdeSsdl.Leer();
-                foreach (string tabla in new[] { "CabFacturaVta", "LinPedidoVta", "LinFacturaVtaRectificacion", "CabPedidoVta", "Prepagos", "PagosTPV", "ExtractoCliente" })
+                foreach (string tabla in new[] { "CabFacturaVta", "LinPedidoVta", "LinFacturaVtaRectificacion", "CabPedidoVta", "Prepagos", "PagosTPV", "ExtractoCliente", "Contabilidad" })
                 {
                     Ejecutar(baseDatos, EsquemaDesdeSsdl.CrearTabla(ssdl, tabla));
                 }
@@ -161,7 +161,7 @@ INSERT INTO dbo.Prepagos (Empresa, Pedido, Importe, CuentaContable, ConceptoAdic
     ('1', 926037, 70, '57200013', 'Enlace pago pedido 926042 AB0000926042', 'NestoAPI'),
     ('1', 932000, 30, '57200013', 'Transferencia', 'Aida');");
 
-            List<(int Total, string Referencia, string Detalle)> filas = Medir("pedido-vacio-con-cobro");
+            List<(int Total, string Referencia, string Detalle)> filas = Medir("pedido-vacio-con-cobro").Where(f => !f.Referencia.StartsWith("1|93366")).ToList();
 
             CollectionAssert.AreEquivalent(new[] { "1|927600", "1|931624", "1|932000" }, filas.Select(f => f.Referencia).ToList(),
                 "Ni el liquidado (927599), ni el que es un prepago del pedido donde fueron las líneas (926042), ni el que tiene líneas (932001)");
@@ -172,6 +172,46 @@ INSERT INTO dbo.Prepagos (Empresa, Pedido, Importe, CuentaContable, ConceptoAdic
             string soloPrepago = filas.Single(f => f.Referencia == "1|932000").Detalle;
             StringAssert.Contains(soloPrepago, "prepagos sin facturar 30.00 € (1)");
             Assert.IsFalse(soloPrepago.Contains("enlace"), soloPrepago);
+        }
+
+        /// <summary>
+        /// Carlos 30/12/26 (pedido 933660): el cobro contabilizado A MANO (apunte del banco en Contabilidad con «TPV {orden}» en el concepto)
+        /// tampoco sale. Ni un abono, ni otra empresa, ni otra orden, ni fuera de fechas valen: siguen «sin contabilizar».
+        /// </summary>
+        [TestMethod]
+        public void PedidoVacioConCobro_ContabilizadoAManoConLaOrdenEnElConcepto_NoSale()
+        {
+            if (motivoSinProbar != null)
+            {
+                Assert.Inconclusive(motivoSinProbar);
+            }
+            Ejecutar(baseDatos, @"
+INSERT INTO dbo.CabPedidoVta (Empresa, [Número], [Nº Cliente], Contacto, Fecha, [Fecha Modificación], Usuario) VALUES
+    ('1', 933660, '41858', '0', '20261202', '20261202 10:00', 'vendedora'),
+    ('1', 933661, '41859', '0', '20261202', '20261202 10:00', 'vendedora'),
+    ('1', 933662, '41860', '0', '20261202', '20261202 10:00', 'vendedora'),
+    ('1', 933663, '41861', '0', '20261202', '20261202 10:00', 'vendedora'),
+    ('1', 933664, '41862', '0', '20261202', '20261202 10:00', 'vendedora');
+INSERT INTO dbo.PagosTPV (NumeroOrden, Tipo, Empresa, Cliente, Importe, Estado, FechaCreacion, EmpresaPedido, Pedido) VALUES
+    ('4C4AF0C41858', 'TPVVirtual', '1', '41858', 48.34, 'Autorizado', '20261202 12:30', '1', 933660),
+    ('4C4AF0C41859', 'TPVVirtual', '1', '41859', 48.35, 'Autorizado', '20261202 12:30', '1', 933661),
+    ('4C4AF0C41860', 'TPVVirtual', '1', '41860', 48.36, 'Autorizado', '20261202 12:30', '1', 933662),
+    ('4C4AF0C41861', 'TPVVirtual', '1', '41861', 48.37, 'Autorizado', '20261202 12:30', '1', 933663),
+    ('4C4AF0C41862', 'TPVVirtual', '1', '41862', 48.38, 'Autorizado', '20261202 12:30', '1', 933664);
+INSERT INTO dbo.ExtractoCliente (Empresa, [Número], Contacto, Fecha, TipoApunte, [Nº Documento], Importe, ImportePdte, Usuario) VALUES
+    ('1', '41858', '0', '20261202', '3', 'NV2620409', -40, 0, 'Administracion'),
+    ('1', '41858', '0', '20261202', '3', 'A CUENTA', -8.34, -8.34, 'Administracion');
+INSERT INTO dbo.Contabilidad (Empresa, [Nº Cuenta], Concepto, Debe, Haber, Fecha) VALUES
+    ('1', '57200013', 'Pago c/41858/0 Efecto NV2620409/1 TPV 4C4AF0C41858', 48.34, 0, '20261202'),
+    ('1', '57200013', 'Pago c/41860/0 TPV 4C4AF0C41860', 0, 48.36, '20261202'),
+    ('3', '57200013', 'Pago c/41861/0 TPV 4C4AF0C41861', 48.37, 0, '20261202'),
+    ('1', '57200013', 'Pago c/41862/0 TPV 4C4AF0C41862', 48.38, 0, '20261115');");
+
+            Dictionary<string, string> filas = Medir("pedido-vacio-con-cobro").Where(f => f.Referencia.StartsWith("1|93366")).ToDictionary(f => f.Referencia, f => f.Detalle);
+
+            CollectionAssert.AreEquivalent(new[] { "1|933661", "1|933662", "1|933663", "1|933664" }, filas.Keys.ToList(),
+                "933661 sin apunte, 933662 solo al Haber, 933663 en otra empresa, 933664 de antes del enlace");
+            Assert.IsTrue(filas.Values.All(d => d.Contains(", sin contabilizar")));
         }
 
         /// <summary>

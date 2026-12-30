@@ -236,6 +236,7 @@ pedido se factura (`prdCrearFacturaVta`, asiento propio con `FechaCobro` y `Cuen
      se lee el pedido. Un pedido que ya NO EXISTE no avisa (decisión tomada al implementarlo: «vacío» = la cabecera sigue ahí).
   5. **La invariante solo saca lo que de verdad está mal**: el enlace con su apunte «Pago TPV» liquidado o con su prepago ya no sale; con el
      apunte pendiente sale «cobro contabilizado sin liquidar: X €» y sin nada, «sin contabilizar» (detalle en docs/claude/plataforma-avisos.md).
+     Desde el 30/12/26 tampoco sale el contabilizado a mano, con «TPV {orden}» en un apunte de Contabilidad (pedido 933660).
   6. **El traspaso a la empresa espejo no borra una cabecera con enlace** (Carlos 14/12/26, segundo corte): `ServicioTraspasoEmpresa`, cuando
      el origen se queda sin líneas, lee sus enlaces con LA lectura de siempre (`LectorEnlacesPagoPedido.Leer`: pedido guardado y concepto,
      con el contexto y la transacción del traspaso) y `ReglaTraspasoConPrepagos.SePuedeBorrarLaCabecera(lineas, prepagos, enlaces)` no deja
@@ -413,7 +414,7 @@ Caso: María José no podía borrar el presupuesto 933023 («tiene un cobro por 
 
 - `LectorBorrarPedidoVentaSql.Leer`: de los enlaces «Autorizado» del pedido, los que tienen su apunte «Pago TPV» en el extracto y NINGUNO
   con pendiente (`SQL_ENLACES_YA_APLICADOS`, el mismo criterio que la invariante `pedido-vacio-con-cobro` del 14/12/26: TipoApunte 3 y
-  Nº Documento = `RIGHT(RTRIM(NumeroOrden), 10)`) dejan de contar en `DatosBorrarPedidoVenta.CobradoPorEnlaces` y pasan a
+  Nº Documento = `RIGHT(RTRIM(NumeroOrden), 10)`; NO el cobro a mano que la invariante acepta desde el 30/12/26) dejan de contar en `DatosBorrarPedidoVenta.CobradoPorEnlaces` y pasan a
   `CobradoPorEnlacesYaAplicado` (informativo). `CobradoEnMarcha` es la parte pura. Una consulta más, solo si hay enlaces cobrados.
 - Sigue impidiendo borrar (y vaciar, y traspasar: es la misma regla): el enlace cobrado SIN contabilizar, el contabilizado con pendiente
   (dinero a cuenta del cliente) y el «Pendiente». Si la lectura falla, todo cuenta, como antes.

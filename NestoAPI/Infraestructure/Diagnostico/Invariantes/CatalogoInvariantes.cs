@@ -170,6 +170,8 @@ ORDER BY i.[Fecha Modificación]";
         public const int HORAS_MARGEN_PEDIDO_SIN_LINEAS = 2;
         public const int DIAS_VENTANA_ASIENTOS = 7;
         public const int DIAS_VENTANA_COBROS_TPV = 30;
+        /// <summary>Hasta cuántos días después del enlace se busca su cobro contabilizado a mano (pedido 933660, 30/12/26).</summary>
+        public const int DIAS_COBRO_A_MANO = 90;
 
         internal static string ListaSql(IEnumerable<string> valores) => string.Join(", ", valores.Select(v => "'" + v.Replace("'", "''") + "'"));
 
@@ -470,6 +472,12 @@ OUTER APPLY (SELECT SUM(t.Importe) AS Importe, COUNT(*) AS Enlaces, MIN(t.Numero
              WHERE t.EmpresaPedido = c.Empresa AND t.Pedido = c.[Número] AND t.Estado = '{Constantes.EstadosPagoTPV.AUTORIZADO}'
                -- cobrado y contabilizado con su apunte liquidado: no es una alarma (Carlos 14/12/26)
                AND NOT (ex.Apuntes IS NOT NULL AND ex.PendienteAbs = 0)
+               -- contabilizado a mano (pedido 933660, Carlos 30/12/26): el apunte del banco lleva «TPV » y la orden en el concepto
+               AND NOT (ex.Apuntes IS NULL
+                        AND EXISTS (SELECT 1 FROM dbo.Contabilidad k WITH (NOLOCK)
+                                    WHERE k.Empresa = t.Empresa AND k.Debe > 0
+                                      AND k.Fecha >= DATEADD(day, -1, t.FechaCreacion) AND k.Fecha < DATEADD(day, {DIAS_COBRO_A_MANO + 1}, t.FechaCreacion)
+                                      AND k.Concepto LIKE '%TPV ' + RTRIM(t.NumeroOrden) + '%'))
                -- el cobro es un prepago (#849) en este pedido (ya sale en «pp») o en el pedido al que siguió a las líneas
                AND NOT EXISTS (SELECT 1 FROM dbo.Prepagos p2 WITH (NOLOCK)
                                WHERE p2.Empresa = t.EmpresaPedido AND p2.ConceptoAdicional LIKE '%' + RTRIM(t.NumeroOrden) + '%')
@@ -483,7 +491,8 @@ ORDER BY c.[Fecha Modificación]",
                         "Pase el prepago al pedido donde fueron sus líneas o devuélvalo (Administración); si el dinero era de otro pedido del cliente, " +
                         "muévalo allí. No borre la cabecera hasta que el cobro esté resuelto. Un enlace cobrado cuyo apunte «Pago TPV» ya está " +
                         "liquidado no sale (Carlos 14/12/26); si dice «cobro contabilizado sin liquidar», el dinero está a cuenta del cliente: " +
-                        "liquídelo con la factura de las líneas; si dice «sin contabilizar», no hay ni apunte ni prepago de ese cobro: Administración."
+                        "liquídelo con la factura de las líneas; si dice «sin contabilizar», no hay ni apunte (tampoco uno hecho a mano con «TPV » y la orden en el " +
+                        "concepto) ni prepago de ese cobro: Administración."
                 },
                 new Invariante
                 {
