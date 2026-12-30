@@ -43,7 +43,8 @@ namespace NestoAPI.Tests.Infraestructure
         internal static readonly string[] TABLAS = { "Clientes", "Modificaciones", "CCC", "PersonasContactoCliente", "PreExtrProducto", "Ubicaciones",
             "DiariosProducto", "ContadoresGlobales", "CabPedidoVta", "LinPedidoVta", "Prepagos", "PagosTPV", "PagosTPV_Efectos", "EnviosHistoria",
             "Productos", "ExtractoProducto", "CódigosPostales", "Eventos", "EventosInscripciones",
-            "ExtractoCliente", "VendedoresClienteGrupoProducto", "CabFacturaVta" };
+            "ExtractoCliente", "VendedoresClienteGrupoProducto", "CabFacturaVta",
+            "CentrosCoste", "FormasVenta", "FormasPago", "Vendedores", "Rutas", "ParámetrosIVA" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -119,6 +120,12 @@ namespace NestoAPI.Tests.Infraestructure
         {
             yield return "CREATE TABLE dbo.Almacenes (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, ControlUbicaciones bit NOT NULL)";
             yield return "CREATE TABLE dbo.FallosProvocados (Que nvarchar(100) NOT NULL)";
+            // Nesto#669: las tablas maestras que no están en el EDMX (las columnas que lee LectorCodigosMaestrosSql)
+            yield return "CREATE TABLE dbo.Delegaciones (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
+            yield return "CREATE TABLE dbo.Departamentos (Empresa char(3) NOT NULL, [Delegación] char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
+            yield return "CREATE TABLE dbo.TiposRuta (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
+            yield return "CREATE TABLE dbo.TiposApunte ([Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
+            yield return "CREATE TABLE dbo.Diarios (Empresa char(3) NOT NULL, [Número] char(10) NOT NULL, [Descripción] varchar(50) NULL, Estado smallint NULL)";
             // Incidencia 1762 (23/12/26): la clave ajena de producción, que es la que rechaza la ficha si se escribe antes que su código postal
             yield return "IF NOT EXISTS (SELECT 1 FROM sys.key_constraints WHERE parent_object_id = OBJECT_ID('dbo.CódigosPostales')) ALTER TABLE dbo.CódigosPostales ADD CONSTRAINT PK_CodigosPostales_Prueba PRIMARY KEY (Empresa, [Número])";
             yield return "ALTER TABLE dbo.Clientes ADD CONSTRAINT FK_Clientes_CódigosPostales FOREIGN KEY (Empresa, CodPostal) REFERENCES dbo.CódigosPostales (Empresa, [Número])";
@@ -374,6 +381,12 @@ RETURN 1";
 
         [TestMethod]
         public void CompletarDatosFiscales_FallaElRastro_LaFacturaSigueIgualYNoSeEnvia() => Escenario(nameof(CompletarDatosFiscales_FallaElRastro_LaFacturaSigueIgualYNoSeEnvia));
+
+        [TestMethod]
+        public void CodigosMaestros_CentrosCosteYDepartamentos_ConLoQueRellenanYDeQueDependen() => Escenario(nameof(CodigosMaestros_CentrosCosteYDepartamentos_ConLoQueRellenanYDeQueDependen));
+
+        [TestMethod]
+        public void CodigosMaestros_LosDemasCampos_SusConsultasValen() => Escenario(nameof(CodigosMaestros_LosDemasCampos_SusConsultasValen));
 
         [TestMethod]
         public void DiferenciaReposicion_HastaConfirmarNadieMueveEseProducto() => Escenario(nameof(DiferenciaReposicion_HastaConfirmarNadieMueveEseProducto));
@@ -676,7 +689,8 @@ RETURN 1";
 
         private void Limpiar()
         {
-            foreach (string tabla in CaminosTodoONadaLocalDbTests.TABLAS.Concat(new[] { "Almacenes", "FallosProvocados", "EnviosAgenciaPerdidos", "AsientosPrueba", "ClientesAnulacionPendiente" }))
+            foreach (string tabla in CaminosTodoONadaLocalDbTests.TABLAS.Concat(new[] { "Almacenes", "FallosProvocados", "EnviosAgenciaPerdidos", "AsientosPrueba", "ClientesAnulacionPendiente",
+                "Delegaciones", "Departamentos", "TiposRuta", "TiposApunte", "Diarios" }))
             {
                 Sql($"DELETE FROM dbo.[{tabla}]");
             }
@@ -1900,6 +1914,62 @@ IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provoca
             }
             Assert.IsTrue(fallo);
             Assert.AreEqual(1, Contar("SELECT COUNT(*) FROM dbo.CabFacturaVta WHERE NombreFiscal IS NULL AND VerifactuEstado = 'SinDatosFiscales'"));
+        }
+
+        // ---- Nesto#669 (30/12/26): los códigos de las tablas maestras ----
+
+        private async Task<List<NestoAPI.Infraestructure.Maestros.CodigoMaestroDTO>> Codigos(string campo)
+            => (await new NestoAPI.Infraestructure.Maestros.ServicioCodigosMaestros(
+                    new NestoAPI.Infraestructure.Maestros.LectorCodigosMaestrosSql { CrearContexto = Contexto },
+                    new System.Runtime.Caching.MemoryCache("CodigosMaestrosLocalDb"))
+                .Leer("1", campo).ConfigureAwait(false)).Campos.Single().Codigos;
+
+        private async Task CodigosMaestros_CentrosCosteYDepartamentos_ConLoQueRellenanYDeQueDependen()
+        {
+            Sql("INSERT INTO dbo.CentrosCoste (Empresa, [Número], [Descripción], [Delegación], Departamento, Estado) VALUES " +
+                "('1', 'CA', 'Carlos', 'ALG', 'ADM', 0), ('1', 'am', 'Antiguo', NULL, NULL, -1), ('3', 'ZZ', 'Otra empresa', 'ALG', 'ADM', 0)");
+            Sql("INSERT INTO dbo.Departamentos (Empresa, [Delegación], [Número], [Descripción]) VALUES " +
+                "('1', 'REI', 'ADM', 'Administración Reina'), ('1', 'ALG', 'ADM', 'Administración'), ('3', 'ALG', 'XXX', 'Otra empresa')");
+
+            List<NestoAPI.Infraestructure.Maestros.CodigoMaestroDTO> centros = await Codigos("CentroCoste").ConfigureAwait(false);
+            CollectionAssert.AreEqual(new[] { "am", "CA" }, centros.Select(c => c.Codigo).ToArray());
+            Assert.IsTrue(centros[0].Anulado && !centros[1].Anulado);
+            Assert.IsNull(centros[0].Rellena);
+            Assert.AreEqual("Carlos", centros[1].Descripcion);
+            Assert.AreEqual("ALG", centros[1].Rellena["Delegacion"]);
+            Assert.AreEqual("ADM", centros[1].Rellena["Departamento"]);
+            Assert.IsNull(centros[1].DependeDe);
+
+            List<NestoAPI.Infraestructure.Maestros.CodigoMaestroDTO> departamentos = await Codigos("Departamento").ConfigureAwait(false);
+            CollectionAssert.AreEqual(new[] { "ALG ADM Administración", "REI ADM Administración Reina" },
+                departamentos.Select(d => $"{d.DependeDe["Delegacion"]} {d.Codigo} {d.Descripcion}").ToArray());
+            Assert.IsTrue(departamentos.All(d => d.Rellena == null));
+        }
+
+        private async Task CodigosMaestros_LosDemasCampos_SusConsultasValen()
+        {
+            Sql("INSERT INTO dbo.Delegaciones VALUES ('1', 'ALG', 'Algete')");
+            Sql("INSERT INTO dbo.TiposRuta VALUES ('1', 'P', 'Propia')");
+            Sql("INSERT INTO dbo.TiposApunte VALUES ('3', 'Pago')");
+            Sql("INSERT INTO dbo.Diarios VALUES ('1', '_Viejo', 'Anulado', -1)");
+            Sql("INSERT INTO dbo.FormasVenta (Empresa, [Número], [Descripción]) VALUES ('1', 'DIR', 'Directa')");
+            Sql("INSERT INTO dbo.FormasPago (Empresa, [Número], [Descripción]) VALUES ('1', 'EFC', 'Efectivo')");
+            Sql("INSERT INTO dbo.Vendedores (Empresa, [Número], [Descripción], Estado) VALUES ('1', 'NV', 'Nueva Visión', -1)");
+            Sql("INSERT INTO dbo.Rutas (Empresa, [Número], [Descripción]) VALUES ('1', 'AT', 'Agencia')");
+            Sql("INSERT INTO dbo.[ParámetrosIVA] (Empresa, [IVA Producto], [IVA Cliente/Prov]) VALUES ('1', 'G21', 'G21'), ('1', 'G21', 'R52'), ('1', 'EX', 'G21')");
+
+            var esperado = new Dictionary<string, string>
+            {
+                { "Delegacion", "ALG Algete" }, { "TipoRuta", "P Propia" }, { "TipoApunte", "3 Pago" }, { "Diario", "_Viejo Anulado (anulado)" },
+                { "FormaVenta", "DIR Directa" }, { "FormaPago", "EFC Efectivo" }, { "Vendedor", "NV Nueva Visión" }, { "Ruta", "AT Agencia" },
+                { "IvaProducto", "EX ;G21 " }, { "IvaClienteProveedor", "G21 ;R52 " }
+            };
+            foreach (KeyValuePair<string, string> caso in esperado)
+            {
+                List<NestoAPI.Infraestructure.Maestros.CodigoMaestroDTO> codigos = await Codigos(caso.Key).ConfigureAwait(false);
+                Assert.AreEqual(caso.Value, string.Join(";", codigos.Select(c => $"{c.Codigo} {c.Descripcion}{(c.Anulado ? " (anulado)" : "")}")), caso.Key);
+                Assert.IsTrue(codigos.All(c => c.DependeDe == null && c.Rellena == null), caso.Key);
+            }
         }
 
         // ---- Producto 38139, reposición 81961 (30/12/26): la vuelta de una diferencia no mete en Ubicaciones lo que nunca se quitó ----
