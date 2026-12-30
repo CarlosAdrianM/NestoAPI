@@ -82,7 +82,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
         internal const string CODIGO_RETENIDO = "RETENIDO";
 
-        internal const string MOTIVO_SIN_CONFIRMACION_PLAZO_LEGAL ="Facturado sin confirmación (versión de Nesto anterior); se ha avisado a Administración.";
+        internal const string MOTIVO_PLAZO_LEGAL_INFORMATIVO = "Es solo informativo: se factura igual, con los plazos de pago del pedido.";
         internal const string AVISO_PLAZO_LEGAL_NO_COMPROBADO = "No se ha podido comprobar el plazo legal de pago (60 días desde la entrega): no se ha comprobado en ningún grupo.";
 
         internal const string MOTIVO_EXCLUIDO = "Excluido al lanzar el fin de mes";
@@ -115,10 +115,6 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     .GroupBy(g => g.Clave.Trim(), StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First().Huella?.Trim(), StringComparer.OrdinalIgnoreCase);
             var clavesVistas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // Carlos 01/12/26: solo con el flujo de la vista previa se puede aceptar (o no) el plazo legal.
-            var plazoLegalAceptado = new HashSet<string>(
-                (opciones.PlazoLegalAceptado ?? new List<string>()).Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()),
-                StringComparer.OrdinalIgnoreCase);
             var filasPlazoLegal = new List<FilaAvisoPlazoLegal>();
 
             // Novedad 1811: si la regla aplica, los «Al completar» sin completar salen de su grupo y cada uno va por su cuenta.
@@ -158,7 +154,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         SaltarAlCompletar(resultado.Saltados, grupo, numeros, resultado.AlCompletar);
                         continue;
                     }
-                    // Novedad 1811: en su tercer cierre se factura «sí o sí»: aunque no esté confirmado y sin parar por el plazo legal (se avisa).
+                    // Novedad 1811: en su tercer cierre se factura «sí o sí»: aunque no esté confirmado.
                     // Si está confirmado, su huella tiene que coincidir como la de todos.
                     bool obligatorio = grupo.AlCompletar?.Obligatorio == true;
                     if (confirmados != null && !(obligatorio && !confirmados.ContainsKey(grupo.Clave)))
@@ -174,23 +170,10 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         }
                     }
 
-                    // Carlos 01/12/26 (Ley 3/2004): por encima de 60 días desde la entrega, solo si el usuario lo ha aceptado en la
-                    // vista previa. Sin GruposConfirmados (Nesto anterior, que no puede confirmar nada) se factura y se avisa igual.
+                    // Novedad 1810 (Carlos 30/12/26): pasar de los 60 días desde la entrega (Ley 3/2004) es SOLO INFORMATIVO, como en «Facturar
+                    // rutas»: se factura igual y Administración lo ve. PlazoLegalAceptado se admite y se ignora.
                     PlazoLegalPago plazoLegal = plan.PlazoLegal;
                     bool superaPlazoLegal = plazoLegal?.Supera == true;
-                    bool plazoLegalConfirmado = false;
-                    if (superaPlazoLegal && confirmados != null)
-                    {
-                        plazoLegalConfirmado = plazoLegalAceptado.Contains(grupo.Clave);
-                        if (!plazoLegalConfirmado && !obligatorio)
-                        {
-                            plan.DeshacerContacto();
-                            Saltar(resultado.Saltados, grupo, numeros,
-                                plazoLegal.Texto + " No se ha facturado: para facturarlo igualmente, acéptelo al confirmar la vista previa.",
-                                ReglaPlazoLegalPago.CODIGO_SIN_ACEPTAR, plazoLegal);
-                            continue;
-                        }
-                    }
 
                     destino = plan.Destino;
                     List<LinPedidoVta> lineasMovidas = plan.LineasMovidas;
@@ -247,7 +230,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                                     FechaEntregaMasAntigua = plazoLegal.FechaEntregaMasAntigua?.ToString("yyyy-MM-dd"),
                                     UltimoVencimiento = plazoLegal.UltimoVencimiento?.ToString("yyyy-MM-dd"),
                                     plazoLegal.PlazosPago,
-                                    Aceptado = plazoLegalConfirmado ? "Aceptado en la vista previa" : obligatorio ? "Sin confirmación (tercer cierre o más sin completarse)" : "Sin confirmación (versión de Nesto anterior)"
+                                    Aceptado = "Solo informativo (no se pregunta)"
                                 }
                                 : null
                         }),
@@ -328,15 +311,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                             DiasDeExceso = plazoLegal.DiasDeExceso,
                             PlazosPago = plazoLegal.PlazosPago,
                             FormaPago = plazoLegal.FormaPago,
-                            Confirmado = plazoLegalConfirmado,
                             AceptadoPor = usuario,
                             AceptadoEl = DateTime.Now,
                             Vendedor = destino.Vendedor?.Trim()
                         });
-                        if (!plazoLegalConfirmado)
-                        {
-                            resultado.Avisos.Add($"Factura {factura.NumeroFactura?.Trim()}: {plazoLegal.Texto} {(obligatorio ? MOTIVO_OBLIGATORIO_SIN_CONFIRMACION : MOTIVO_SIN_CONFIRMACION_PLAZO_LEGAL)}");
-                        }
+                        resultado.Avisos.Add($"Factura {factura.NumeroFactura?.Trim()}: {plazoLegal.Texto} {MOTIVO_PLAZO_LEGAL_INFORMATIVO}");
                     }
                 }
                 catch (Exception ex)
@@ -771,7 +750,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             resumen.PlazoLegal = plan.PlazoLegal;
             if (plan.PlazoLegal?.Supera == true)
             {
-                avisos.Add(plan.PlazoLegal.Texto);
+                avisos.Add($"{plan.PlazoLegal.Texto} {MOTIVO_PLAZO_LEGAL_INFORMATIVO}");
             }
             resumen.Aviso = avisos.Any() ? string.Join(" ", avisos) : null;
             return resumen;
@@ -898,7 +877,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         }
 
         private static void Saltar(IList<ClienteFinDeMesSaltado> saltados, GrupoPedidosFinDeMes grupo, List<int> numeros, string motivo,
-            string codigo = null, PlazoLegalPago plazoLegal = null)
+            string codigo = null)
         {
             saltados.Add(new ClienteFinDeMesSaltado
             {
@@ -908,8 +887,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 Clave = grupo.Clave,
                 Pedidos = numeros,
                 Motivo = motivo,
-                Codigo = codigo,
-                PlazoLegal = plazoLegal
+                Codigo = codigo
             });
         }
 

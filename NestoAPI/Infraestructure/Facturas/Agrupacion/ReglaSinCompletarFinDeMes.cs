@@ -61,7 +61,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         /// <summary>La clave y la huella de su grupo propio, para GruposConfirmados (null en el primer cierre y si la regla no aplica).</summary>
         public string Clave { get; set; }
         public string Huella { get; set; }
-        /// <summary>Su factura pasaría de los 60 días: para facturarlo por decisión, su Clave también en PlazoLegalAceptado.</summary>
+        /// <summary>Su factura pasaría de los 60 días desde la entrega. Solo informativo.</summary>
         public bool SuperaPlazoLegal { get; set; }
         public string TextoPlazoLegal { get; set; }
         /// <summary>Otra regla del fin de mes lo aparta (retenido, excluido, sin IVA…), sea cual sea el tramo; null si ninguna.</summary>

@@ -127,7 +127,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public int DiasDeExceso { get; set; }
         public string PlazosPago { get; set; }
         public string FormaPago { get; set; }
-        /// <summary>true = lo aceptó el usuario en la vista previa; false = facturado sin confirmación (Nesto anterior).</summary>
+        /// <summary>true = lo aceptó el usuario al facturar. En el fin de mes, siempre false desde la novedad 1810 (es solo informativo).</summary>
         public bool Confirmado { get; set; }
         public string AceptadoPor { get; set; }
         public DateTime AceptadoEl { get; set; }
@@ -382,18 +382,20 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         internal static string FacturadoPor(FilaAvisoPlazoLegal f)
         {
             string usuario = string.IsNullOrWhiteSpace(f.AceptadoPor) ? "(sin usuario)" : f.AceptadoPor.Trim();
+            string origen = OrigenDe(f);
+            if (origen == OrigenesPlazoLegal.FIN_DE_MES)
+            {
+                return usuario; // novedad 1810 (30/12/26): en el fin de mes es solo informativo, nadie lo acepta
+            }
             if (f.Confirmado)
             {
                 return $"{usuario} (lo aceptó al facturar)";
             }
-            string origen = OrigenDe(f);
             if (origen == OrigenesPlazoLegal.RUTAS)
             {
                 return $"{usuario} (en «Facturar rutas» el programa no pregunta)";
             }
-            return origen == OrigenesPlazoLegal.FIN_DE_MES
-                ? $"{usuario} (no se le preguntó: versión de Nesto anterior)"
-                : $"{usuario} (el programa no le preguntó)";
+            return $"{usuario} (el programa no le preguntó)";
         }
 
         /// <summary>Carlos 15/12/26: «código - nombre» del vendedor del pedido, o vacío si no se sabe.</summary>

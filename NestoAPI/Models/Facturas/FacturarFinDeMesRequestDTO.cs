@@ -33,10 +33,8 @@ namespace NestoAPI.Models.Facturas
         public List<GrupoConfirmadoFinDeMesDTO> GruposConfirmados { get; set; }
 
         /// <summary>
-        /// Carlos 01/12/26 (opcional, solo al facturar y con GruposConfirmados): las claves de los grupos que superan el plazo legal de
-        /// pago (60 días desde la entrega, Ley 3/2004) y que el usuario ha aceptado facturar igualmente. Un grupo que supera y no está
-        /// aquí no se factura: sale en Saltados con Codigo = PLAZO_LEGAL_SIN_ACEPTAR. Sin GruposConfirmados (Nesto anterior) se ignora:
-        /// se factura y se avisa a Administración igualmente.
+        /// Se admite y se IGNORA (novedad 1810, Carlos 30/12/26): los grupos que superan los 60 días desde la entrega (Ley 3/2004) se
+        /// facturan como los demás, estén aquí o no, y se avisa a Administración (solo informativo).
         /// </summary>
         public List<string> PlazoLegalAceptado { get; set; }
 

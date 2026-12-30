@@ -100,27 +100,28 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             A.CallTo(() => lector.Leer("1", A<ICollection<string>>._, A<ICollection<int>>._)).MustHaveHappenedOnceExactly();
         }
 
+        /// <summary>Novedad 1810 (Carlos 30/12/26): solo informativo; antes iba a Saltados con PLAZO_LEGAL_SIN_ACEPTAR.</summary>
         [TestMethod]
-        public async Task Facturar_ConfirmadoSinAceptarElPlazoLegal_NoSeFactura_PlazoLegalSinAceptar()
+        public async Task Facturar_ConfirmadoSinAceptarElPlazoLegal_SeFacturaIgualYEntraEnElAviso()
         {
             DosClientes();
             ServicioFacturarFinDeMes servicio = Servicio();
-            OpcionesFinDeMes opciones = Confirmando(servicio.Previa(Opciones()));
+            PreviaFinDeMes previa = servicio.Previa(Opciones());
+            StringAssert.Contains(previa.Grupos.Single(g => g.Cliente == "12345").Aviso, "solo informativo");
 
-            ResultadoFacturacionFinDeMes resultado = await servicio.Facturar(opciones, "NUEVAVISION\\Alfredo");
+            ResultadoFacturacionFinDeMes resultado = await servicio.Facturar(Confirmando(previa), "NUEVAVISION\\Alfredo");
 
-            CollectionAssert.AreEqual(new[] { 200 }, facturados, "el que no supera sí se factura");
-            ClienteFinDeMesSaltado saltado = resultado.Saltados.Single();
-            Assert.AreEqual("12345", saltado.Cliente);
-            Assert.AreEqual(ReglaPlazoLegalPago.CODIGO_SIN_ACEPTAR, saltado.Codigo);
-            Assert.IsTrue(saltado.PlazoLegal.Supera);
-            StringAssert.Contains(saltado.Motivo, "supera en 27 días");
-            Assert.AreEqual(0, avisos.Count, "no se ha facturado nada por encima del plazo");
-            Assert.IsFalse(pedidos.Single(p => p.Número == 100).Agrupada);
+            CollectionAssert.AreEquivalent(new[] { 100, 200 }, facturados);
+            Assert.AreEqual(0, resultado.Saltados.Count);
+            Assert.IsTrue(resultado.Facturas.Single(f => f.Cliente == "12345").PlazoLegal.Supera);
+            StringAssert.Contains(resultado.Avisos.Single(), "solo informativo");
+            FilaAvisoPlazoLegal fila = avisos.Single().Facturas.Single();
+            Assert.AreEqual("NV26100", fila.Factura);
+            Assert.AreEqual("NUEVAVISION\\Alfredo", AvisadorPlazoLegalFinDeMes.FacturadoPor(fila));
         }
 
         [TestMethod]
-        public async Task Facturar_PlazoLegalAceptado_FacturaYUnSoloAvisoAAdministracion()
+        public async Task Facturar_PlazoLegalAceptado_SeIgnora_FacturaYUnSoloAvisoAAdministracion()
         {
             DosClientes();
             pedidos.Add(PedidoConPlazos(300, "33333", "60D", Albaran(3, PRINCIPIO_MES, 732390)));
@@ -133,7 +134,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
 
             CollectionAssert.AreEquivalent(new[] { 100, 200, 300 }, facturados);
             Assert.AreEqual(0, resultado.Saltados.Count);
-            Assert.AreEqual(0, resultado.Avisos.Count);
+            Assert.AreEqual(2, resultado.Avisos.Count, "uno informativo por factura");
             Assert.IsTrue(resultado.Facturas.Single(f => f.Cliente == "12345").PlazoLegal.Supera);
             AvisoPlazoLegalFinDeMes aviso = avisos.Single();
             Assert.AreEqual(2, aviso.Facturas.Count);
@@ -144,9 +145,9 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             Assert.AreEqual(87, fila.Dias);
             Assert.AreEqual(27, fila.DiasDeExceso);
             Assert.AreEqual("60D", fila.PlazosPago);
-            Assert.IsTrue(fila.Confirmado);
+            Assert.IsFalse(fila.Confirmado);
             Assert.AreEqual("NUEVAVISION\\Alfredo", fila.AceptadoPor);
-            StringAssert.Contains(modificaciones.Single(m => m.Nuevo.Contains("\"PedidoDestino\":100")).Nuevo, "Aceptado en la vista previa");
+            StringAssert.Contains(modificaciones.Single(m => m.Nuevo.Contains("\"PedidoDestino\":100")).Nuevo, "Solo informativo");
             Assert.IsFalse(modificaciones.Single(m => m.Nuevo.Contains("\"PedidoDestino\":200")).Nuevo.Contains("Aceptado"));
         }
 
@@ -160,10 +161,10 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             CollectionAssert.AreEquivalent(new[] { 100, 200 }, facturados);
             string avisoResultado = resultado.Avisos.Single();
             StringAssert.Contains(avisoResultado, "NV26100");
-            StringAssert.Contains(avisoResultado, "versión de Nesto anterior");
+            StringAssert.Contains(avisoResultado, "solo informativo");
             FilaAvisoPlazoLegal fila = avisos.Single().Facturas.Single();
             Assert.IsFalse(fila.Confirmado);
-            StringAssert.Contains(modificaciones.Single(m => m.Nuevo.Contains("\"PedidoDestino\":100")).Nuevo, "Sin confirmación");
+            StringAssert.Contains(modificaciones.Single(m => m.Nuevo.Contains("\"PedidoDestino\":100")).Nuevo, "Solo informativo");
         }
 
         [TestMethod]
@@ -231,7 +232,10 @@ namespace NestoAPI.Tests.Infrastructure.Facturas.Agrupacion
             StringAssert.Contains(enviado.Body, "NV26100");
             StringAssert.Contains(enviado.Body, "03/11/2026");
             StringAssert.Contains(enviado.Body, "29/01/2027");
-            StringAssert.Contains(System.Net.WebUtility.HtmlDecode(enviado.Body), "no se le preguntó: versión de Nesto anterior");
+            string cuerpo = System.Net.WebUtility.HtmlDecode(enviado.Body);
+            StringAssert.Contains(cuerpo, AvisadorPlazoLegalFinDeMes.NO_HAY_QUE_HACER_NADA);
+            StringAssert.Contains(cuerpo, "Facturado por");
+            Assert.IsFalse(cuerpo.Contains("aceptó") || cuerpo.Contains("no se le preguntó"));
             A.CallTo(() => push.GuardarEnBuzonDeUsuario("NUEVAVISION\\laura", Constantes.Aplicaciones.NESTO,
                 A<NotificacionPushDTO>.That.Matches(n => n.Tipo == AvisadorPlazoLegalFinDeMes.TIPO_NOTIFICACION && n.Cuerpo.Contains("2 facturas"))))
                 .MustHaveHappenedOnceExactly();

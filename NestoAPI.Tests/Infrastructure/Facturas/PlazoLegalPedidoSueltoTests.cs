@@ -348,7 +348,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
                 new FilaAvisoPlazoLegal { Origen = OrigenesPlazoLegal.RUTAS, AceptadoPor = "NUEVAVISION\\Santiago" }));
             Assert.AreEqual("NUEVAVISION\\Laura (lo aceptó al facturar)", AvisadorPlazoLegalFinDeMes.FacturadoPor(
                 new FilaAvisoPlazoLegal { Origen = OrigenesPlazoLegal.PEDIDO_SUELTO, AceptadoPor = "NUEVAVISION\\Laura", Confirmado = true }));
-            Assert.AreEqual("Alfredo (no se le preguntó: versión de Nesto anterior)", AvisadorPlazoLegalFinDeMes.FacturadoPor(
+            Assert.AreEqual("Alfredo", AvisadorPlazoLegalFinDeMes.FacturadoPor(
                 new FilaAvisoPlazoLegal { Origen = null, AceptadoPor = "Alfredo" }));
             Assert.AreEqual("Marta (el programa no le preguntó)", AvisadorPlazoLegalFinDeMes.FacturadoPor(
                 new FilaAvisoPlazoLegal { Origen = OrigenesPlazoLegal.FACTURAR_LO_SERVIDO, AceptadoPor = "Marta" }));

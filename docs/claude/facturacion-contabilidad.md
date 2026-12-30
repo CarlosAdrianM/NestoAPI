@@ -645,6 +645,8 @@ Cada mes, a cada curso subvencionado se le imputa la parte de la nómina de su p
   nuevo defecto). Pendiente la gemela de Nesto (previa en «Facturar fin de mes», casilla en la ficha, lista de excluidos).
 
 ### Fin de mes: plazo legal de pago de 60 días desde la entrega (Ley 3/2004, Carlos 01/12/26)
+- **OJO, desde el 30/12/26 es SOLO INFORMATIVO** (novedad 1810, sección al final): se factura igual, `PlazoLegalAceptado` se ignora y nadie sale en `Saltados`
+  con `PLAZO_LEGAL_SIN_ACEPTAR`. Lo que sigue sobre pedir y aceptar en el fin de mes es historia.
 - Por qué: la Ley 3/2004 de morosidad (art. 4) no deja pasar de 60 días naturales desde la entrega, ni por acuerdo. El fin de mes junta
   albaranes de todo el mes y admite cualquier plazo de pago pactado. Carlos: se sigue permitiendo, pero hay que calcular el máximo legal y, si se
   supera, que el usuario lo confirme y que Administración sepa (correo y campana) que financiamos por encima del límite.
@@ -1912,7 +1914,7 @@ Carlos (Dirección): «Mejor que no se agrupen, pero con un límite de tiempo [�
   «empresa|cliente|contacto o *|IVA|pedido». Pasa por el mismo `Planificar` (excluidos, retenidos, P.O. obligatorio, datos fiscales, IVA) y se factura por el
   mismo bucle (`MantenerJuntoTemporal` y `CrearFactura`). No se llama a «Facturar lo servido» porque rechaza los de fin de mes sin agrupar. La retención del mes
   que se cierra también le vale, aunque sus albaranes sean anteriores.
-- **Plazo legal de 60 días**: en el tercer cierre no frena la factura (va en el correo informativo como no confirmada); en el segundo, como los demás.
+- **Plazo legal de 60 días**: solo informativo, como en todo el fin de mes (novedad 1810).
 - Si tiene un albarán POSTERIOR al corte no se factura ni en el tercer cierre (prdCrearFacturaVta se lo llevaría): sale en Saltados con el motivo de siempre.
 - **Interruptor** `Facturacion.FinDeMes.AlCompletarConLimite` («(defecto)»): sin fila = `Apagado`; `Sombra`, la previa enseña qué pasaría; `Encendido` (o `1`), se
   aplica desde el cierre de enero de 2027 (`PRIMER_CIERRE`; antes, como sombra). Si no se puede leer, apagado y aviso. Si no se pueden leer las validaciones, solo
@@ -1937,3 +1939,17 @@ Contrato (aditivo):
 **Aviso**: el job `fin-de-mes-albaranes-pendientes` (días 8 al 15) dice a Facturación los que quedaron sin decidir, los que se facturarán y los que habrá que decidir en
 el cierre siguiente, aunque no quede ningún albarán (`ServicioAlCompletarFinDeMes.ParaAviso`; solo encendido y con la tabla). La consulta, SIN MEDIR (medición nocturna, «ba»).
 **Fuera de la regla**: los «Al completar» que no son de fin de mes (NRM) y los que llevan P.O. no pasan por aquí.
+
+## Fin de mes: los 60 días son solo informativos (novedad 1810, Carlos 30/12/26)
+
+Carlos: «lo de los 60 días que solo informe». Un grupo que supera los 60 días desde la entrega (Ley 3/2004) se factura con los demás, como en «Facturar rutas»
+desde el 15/12/26. Antes, confirmado y sin aceptar, se quedaba sin facturar con sus albaranes sueltos.
+
+- `PlazoLegalAceptado` se sigue admitiendo (Nesto 1.10.87.0 lo manda) y se ignora. Nadie sale en `Saltados` con `PLAZO_LEGAL_SIN_ACEPTAR`; `Saltados[].PlazoLegal` va null.
+- Se conserva lo informativo: `Grupos[].PlazoLegal` y `GruposQueSuperanPlazoLegal` en la previa (el `Aviso` añade «Es solo informativo: se factura igual…»), `Facturas[].PlazoLegal`,
+  una línea por factura en `Avisos`, el rastro en Modificaciones (`Aceptado` = «Solo informativo (no se pregunta)») y el correo y la campana a Administración, que ya
+  decían «Este correo es solo informativo: no tiene que hacer nada.». En «Facturado por», en el fin de mes, solo el usuario.
+- **OJO con Nesto**: la pantalla deja SIN MARCAR los grupos que superan y solo manda los marcados en `GruposConfirmados`. Hasta que se cambie, el que no se marque sigue
+  sin facturarse, ahora por no estar confirmado.
+- **Siguen pidiendo aceptación** (409 `PLAZO_LEGAL_SIN_ACEPTAR` si llega `PlazoLegalAceptado` = false), pendientes de que Carlos decida: «Crear factura» de un pedido
+  suelto (`POST api/Facturas/CrearFactura`) y «Facturar lo servido» (`POST api/Facturas/FacturarLoServido`). Sin el campo, facturan y avisan.

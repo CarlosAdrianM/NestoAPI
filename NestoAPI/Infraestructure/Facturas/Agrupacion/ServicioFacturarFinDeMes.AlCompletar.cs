@@ -24,7 +24,6 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         internal const string AVISO_INTERRUPTOR_NO_LEIDO = "No se ha podido leer si los pedidos «Al completar el pedido» tienen límite de tiempo: se tratan como hasta ahora.";
         internal const string AVISO_VALIDACIONES_NO_LEIDAS = "No se han podido leer las validaciones de los pedidos «Al completar el pedido»: los que necesitan decisión salen como pendientes de decidir.";
         internal const string AVISO_FACTURAR_LO_SERVIDO_SIN_LIMITE = "No se ha tenido en cuenta «Facturar lo servido» de los pedidos {0}: el límite de tiempo de los pedidos «Al completar el pedido» no se aplica en este cierre.";
-        internal const string MOTIVO_OBLIGATORIO_SIN_CONFIRMACION = "Facturado sin confirmación porque el pedido lleva tres cierres o más sin completarse; se ha avisado a Administración.";
 
         internal const string PREFIJO_NO_APLICA = "(Solo informativo: el límite no se aplica en este cierre) ";
 
