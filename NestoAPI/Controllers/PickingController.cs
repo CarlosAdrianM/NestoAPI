@@ -33,6 +33,12 @@ namespace NestoAPI.Controllers
         [ResponseType(typeof(string))]
         public async Task<IHttpActionResult> SacarPicking()
         {
+            // 30/12/26: con el picking por tandas encendido, la siguiente tanda si queda lista de hoy y, si no, solo online
+            if (PickingTandas.Activo(DateTime.Today))
+            {
+                string usuario = User?.Identity?.Name;
+                return Ok(await Task.Run(() => new Infraestructure.Picking.Tandas.ServicioPickingTandas().SinParametros(usuario)));
+            }
             crearModulos();
             await Task.Run(() => gestorPicking.SacarPicking());
 

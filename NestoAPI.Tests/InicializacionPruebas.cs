@@ -19,6 +19,9 @@ namespace NestoAPI.Tests
         {
             OfertasSoloProfesionales.Lector = () => new HashSet<int>();
             OfertasSoloProfesionales.Invalidar();
+            // Picking por tandas (30/12/26): apagado y sin base de datos; las pruebas que lo encienden ponen su propio lector.
+            NestoAPI.Models.Picking.PickingTandas.LectorValor = clave => null;
+            NestoAPI.Models.Picking.PickingTandas.HayTabla = () => false;
         }
     }
 }

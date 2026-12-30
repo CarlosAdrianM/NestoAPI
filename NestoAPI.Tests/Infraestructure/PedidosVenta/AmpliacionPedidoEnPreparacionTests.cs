@@ -75,6 +75,27 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             Assert.AreEqual("39284", e.LineasAMover[0].Producto);
         }
 
+        // Carlos 30/12/26 (picking por tandas): con la etiqueta impresa ya no se pide a Almacén; el texto es literal
+        [TestMethod]
+        public void Evaluar_YaEtiquetadoConLasTandasEncendidas_SoloPedidoNuevoYSuTexto()
+        {
+            EvaluacionAmpliacion Con(EnvioAmpliacionPedido envio, bool encendido) => AmpliacionPedidoEnPreparacion.Evaluar(931007, PedidoConPicking(), false,
+                LineasDelPut(Nueva()), new[] { envio }, "FW", null, Hoy, encendido);
+            var enCurso = new EnvioAmpliacionPedido { Numero = 251501, Estado = Constantes.Agencias.ESTADO_EN_CURSO, Agencia = 1, Pickings = new List<int> { 100125 } };
+            var pendiente = new EnvioAmpliacionPedido { Numero = 251502, Estado = Constantes.Agencias.ESTADO_PENDIENTE, Agencia = 1, Pickings = new List<int> { 100125 } };
+
+            EvaluacionAmpliacion e = Con(enCurso, true);
+
+            Assert.IsTrue(e.YaEtiquetado);
+            CollectionAssert.AreEqual(new[] { OpcionesAmpliacionEnPreparacion.PEDIDO_NUEVO }, e.Opciones);
+            Assert.AreEqual("No se va a poder ampliar, porque su pedido ya está tramitado a la agencia. Se creará un pedido nuevo. Si no cabe en el mismo " +
+                "bulto, saldrá en un envío independiente con coste extra, y habrá que cobrar portes al cliente por ello.", e.Mensaje);
+            Assert.IsFalse(Con(pendiente, true).YaEtiquetado, "Pendiente: aún no tiene la etiqueta");
+            CollectionAssert.Contains(Con(pendiente, true).Opciones, OpcionesAmpliacionEnPreparacion.PEDIR_ALMACEN);
+            Assert.IsFalse(Con(enCurso, false).YaEtiquetado);
+            CollectionAssert.Contains(Con(enCurso, false).Opciones, OpcionesAmpliacionEnPreparacion.PEDIR_ALMACEN, "Apagado, como siempre");
+        }
+
         [TestMethod]
         public void Evaluar_SinLineasNuevasDeProducto_Nada()
         {

@@ -2883,6 +2883,12 @@
     <Compile Include="Models\Picking\GestorPicking.cs" />
     <Compile Include="Models\Picking\JuntoConPendientePicking.cs" />
     <Compile Include="Models\Picking\HoraCortePicking.cs" />
+    <Compile Include="Models\Picking\PickingTandas.cs" />
+    <Compile Include="Infraestructure\Picking\Tandas\ReglasPickingTandas.cs" />
+    <Compile Include="Infraestructure\Picking\Tandas\RepositorioPickingListaDia.cs" />
+    <Compile Include="Infraestructure\Picking\Tandas\ServicioPickingTandas.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\AvisoEnvioTramitadoHoy.cs" />
+    <Compile Include="Controllers\PickingTandasController.cs" />
     <Compile Include="Models\Picking\AvisadorPickingAutomatico.cs" />
     <Compile Include="Infraestructure\Picking\PickingJobsService.cs" />
     <Compile Include="Infraestructure\Picking\PickingRutasInternasJobsService.cs" />

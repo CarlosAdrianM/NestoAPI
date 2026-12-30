@@ -1713,3 +1713,54 @@ solo de portes y, si hace falta la otra, a mano por Administración.
 Nesto: en el detalle de una nota con algo por entregar se puede cambiar el almacén y, en ALG, desmarcar «Recoge en tienda»; ante el 409 pregunta
 con las opciones de la API (`PortesNotaEnvioException`) y al guardar relee la nota. NestoApp no se ha tocado.
 Tests: `CambioEntregaNotaTests`. Publicar la API antes que Nesto.
+
+## Picking por tandas con lista del día y «solo online» (30/12/26)
+
+Con Ariadna todo el packing se hace por pedido, con caja cerrada que no se reabre. Desde el **martes 05/01/2027** (el lunes 4, como siempre) el
+picking de las 11 se prepara por tandas y lo de tienda online y Amazon sale según llega.
+
+**Interruptor**: `Picking.Tandas.Desde` (yyyy-MM-dd, «(defecto)» de la empresa 1). Sin fila, vacío, ilegible o futuro = APAGADO, todo como siempre.
+Vaciarlo vuelve atrás en un minuto (caché). Se lee solo en `Models/Picking/PickingTandas.cs`: `Encendido(dia)` (manda en los avisos) y `Activo(dia)`
+(encendido **y** con la tabla: manda en la lista, las tandas y «Sale hoy»). Encendido sin tabla: picking de siempre y ELMAH «[Picking por tandas]».
+`Scripts/PickingListaDia_Tandas.sql` (sin lanzar) crea `dbo.PickingListaDia` y las filas `Picking.Tandas.Desde` = 2027-01-05,
+`Picking.Tandas.TopeUnidades` = 350 y `Picking.Online.FormasVenta` = WEB,STK.
+
+| Endpoint | Qué hace |
+|---|---|
+| `GET api/Picking/SoloOnline` | Pedidos con TODAS sus líneas vivas de producto (−1 a 1) en las formas online. Horizonte del picking interactivo, sin tope. También con el interruptor apagado |
+| `GET api/Picking/SiguienteTanda` | Saca la siguiente tanda. Sin nada pendiente, 200 con `Pedidos` vacío y «No queda nada del picking de hoy.» |
+| `GET api/Picking/ListaDia` | Cómo va la lista y `ModoPorDefecto`: `General` (apagado), `SiguienteTanda` (pasado el corte y con pendientes) o `SoloOnline`. No saca nada |
+| `POST api/Picking/{empresa}/{pedido}/SaleHoy` | «Sale hoy (urgente)». Solo Almacén, Dirección e Informática (403) |
+| `GET api/Picking/SaleHoy/PuedeMarcar` | Para enseñar el botón (con el interruptor apagado, false) |
+| `GET api/Picking` a secas | Encendido: la siguiente tanda si quedan pendientes; si no, solo online (Nesto sin actualizar). Apagado: el de siempre |
+| `api/Picking/Automatico` y el job de las 11 | Encendido: congela la lista si no lo estaba y saca la primera tanda; si ya estaba, la siguiente |
+
+- **Congelar** (`ServicioPickingTandas.Cierre`): una pasada del `GestorPicking` de siempre que decide y no asigna (`DecidirPicking`), con horizonte hoy.
+  A los descartados se les hace lo de siempre (pendientes y correos). El orden es el de adjudicar el stock (`AdjudicacionPorAntiguedad.Ordenar`, la línea
+  más antigua de cada pedido). Lo que llega o se puede servir DESPUÉS no entra hoy; un pedido web nuevo, con «Solo online». Las rutas propias (AT, 16)
+  entran igual que en el picking general de siempre.
+- **Tanda** (`ReglasPickingTandas.SiguienteTanda`): los primeros pendientes, enteros, hasta el tope. El que no cabe cierra la tanda (no se salta) y el que
+  él solo pasa del tope va solo. «Junto con lo pendiente del cliente» (modo 6): el grupo va junto o no va. Los urgentes, delante.
+- Cada tanda es un picking normal con esos pedidos exactos. El que ya no puede salir queda `SinSalir` con su motivo y no se reintenta solo; si de una
+  tanda no sale ninguno, se saca la siguiente. Los pickings de un pedido, un cliente o las rutas propias siguen igual y marcan `Sacado` lo que estuviera en la lista
+  (`MarcaPickingListaDia`, gancho de todo picking grabado). Quitar el picking a un pedido NO lo devuelve a la lista: «Sale hoy» o su picking suelto.
+- **Concurrencia**: congelar y sacar van bajo el MISMO applock del gestor. Un fallo devuelve la tanda a pendiente; las filas `EnTanda` de una ejecución cortada
+  se recuperan en la siguiente.
+- **«Sale hoy»**: fila urgente (sin lista, la crea solo con él y no la congela), rastro en Modificaciones (`PickingSaleHoy`) y, si alguna línea sin picking
+  tenía fecha posterior, a hoy con un UPDATE directo: por el PUT, `FechaEntregaAjustada` la devolvería al siguiente laborable. No se salta el stock, una
+  retención, el cierre del cliente ni el día de reparto: quedaría `SinSalir` con su motivo.
+- **Ampliar un pedido ya etiquetado** (encendido): desaparece «PedirAlmacen» y el mensaje es `AmpliacionPedidoEnPreparacion.TEXTO_YA_ETIQUETADO` (literal
+  de Carlos; nunca «entregado»). «Ya etiquetado» = envío que lleva esos pickings EN CURSO (0: pasa de pendiente −1 a 0 al imprimir la etiqueta), reparto
+  propio por entregar, o la agencia ya lo tiene. Solo informa: los portes del pedido nuevo los pone el POST de siempre, SOLO con sus líneas (5 € provincial
+  por debajo de 75 €, 7 € peninsular por debajo de 100 €, 20 € Baleares/150 €, 100 € Canarias/400 €; por encima, sin portes aunque vaya en otro bulto).
+- **Al crear un pedido** (`AvisoEnvioTramitadoHoy`, en `AvisosGrabacion`, tipo `EnvioTramitadoHoy`): si el cliente y contacto ya tienen hoy un envío
+  etiquetado desde Algete. Ni bloquea ni pregunta; si falla la lectura, sin aviso. No en presupuestos, clientes genéricos (31517, 32624…) ni en el pedido
+  que crea la separación. Nesto lo enseña en detalle, plantilla y Canales Externos.
+- **Nesto**: en «Sacar picking», «Siguiente tanda (quedan N pedidos)» y «Solo online» arriba, con lo marcado que diga la API («Rutas» se oculta); al pinchar o
+  escribir en el nº de pedido o en el cliente se elige ese. Botón «Sale hoy (urgente)» en la botonera del pedido.
+
+**Sin medir**: `SQL_LEER` y `SQL_PEDIDO` (RepositorioPickingListaDia) y `AvisoEnvioTramitadoHoy.SQL`. Pruebas contra SQL de verdad: `PickingTandasLocalDbTests`.
+
+**Pendiente, fuera de este corte**: tope por volumen; agrupar por pasillos; «reabrir bulto» en Ariadna; corregir peso o bultos de un envío ya grabado; predecir la
+agencia; festivos (no se ha tocado nada). Y por decidir: ampliar DESPUÉS de las 11 un pedido que está en la lista y aún sin picking no avisa de nada; la
+línea nueva coge fecha del siguiente laborable y sale en otro envío.

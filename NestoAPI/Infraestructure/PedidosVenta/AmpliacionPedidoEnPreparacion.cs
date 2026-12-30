@@ -70,6 +70,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>El envío que lo lleva (el de la agencia si ya lo tiene; si no, el que está en curso), o null.</summary>
         public int? Envio { get; set; }
         public bool AgenciaYaLoTiene { get; set; }
+        /// <summary>
+        /// 30/12/26: la etiqueta de su envío ya está impresa (en curso, <see cref="AmpliacionPedidoEnPreparacion.EstaEtiquetado"/>) o la agencia ya
+        /// lo tiene. Solo se mira con el picking por tandas encendido; apagado, siempre false.
+        /// </summary>
+        public bool YaEtiquetado { get; set; }
         /// <summary>Lo que se le ofrece: siempre PedidoNuevo; PedirAlmacen solo si la agencia no lo tiene y la etiqueta no lleva reembolso.</summary>
         public List<string> Opciones { get; set; } = new List<string>();
         /// <summary>Las líneas nuevas de producto (y las de texto nuevas que van con ellas): las que irían al pedido nuevo.</summary>
@@ -109,7 +114,21 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>Lo que espera la pregunta a Almacén antes de pasar lo añadido a un pedido nuevo.</summary>
         public static readonly TimeSpan ESPERA_RESPUESTA_ALMACEN = TimeSpan.FromMinutes(60);
 
+        /// <summary>
+        /// Carlos 30/12/26, texto literal: con la caja ya etiquetada no se abre para meter nada más. Solo informa: no cambia el cálculo de portes.
+        /// </summary>
+        public const string TEXTO_YA_ETIQUETADO = "No se va a poder ampliar, porque su pedido ya está tramitado a la agencia. Se creará un pedido " +
+            "nuevo. Si no cabe en el mismo bulto, saldrá en un envío independiente con coste extra, y habrá que cobrar portes al cliente por ello.";
+
         private static readonly CultureInfo castellano = new CultureInfo("es-ES");
+
+        /// <summary>
+        /// «Ya etiquetado»: un envío del pedido que puede llevar esos pickings, con la etiqueta impresa (en curso: se pasa a ese estado al
+        /// imprimirla; pendiente todavía no la tiene) y sin entregar, devolver ni cerrar. Lo de más allá ya lo dice «la agencia ya lo tiene».
+        /// </summary>
+        internal static bool EstaEtiquetado(EnvioDelPedido envio, ICollection<int> pickings)
+            => envio != null && envio.PuedeLlevar(pickings)
+                && (envio.Estado == Constantes.Agencias.ESTADO_EN_CURSO || envio.EsRepartoPropioPorEntregar);
 
         /// <summary>Las líneas nuevas de producto del PUT: las que deciden si salta.</summary>
         public static List<LineaPedidoVentaDTO> LineasNuevasDeProducto(IEnumerable<LineaPedidoVentaDTO> lineasDelPut)
@@ -143,8 +162,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         }
 
         /// <summary>LA REGLA. <paramref name="motivoNoSaleHoy"/>: el de <see cref="GuardiaPedidoRetenido"/> (null si sale).</summary>
+        /// <param name="cajaCerradaConEtiqueta">30/12/26 (picking por tandas encendido): con la etiqueta impresa solo cabe el pedido nuevo.</param>
         public static EvaluacionAmpliacion Evaluar(int pedido, IEnumerable<LinPedidoVta> guardadas, bool notaEntrega,
-            IEnumerable<LineaPedidoVentaDTO> lineasDelPut, IEnumerable<EnvioAmpliacionPedido> envios, string ruta, string motivoNoSaleHoy, DateTime hoy)
+            IEnumerable<LineaPedidoVentaDTO> lineasDelPut, IEnumerable<EnvioAmpliacionPedido> envios, string ruta, string motivoNoSaleHoy, DateTime hoy,
+            bool cajaCerradaConEtiqueta = false)
         {
             var nada = new EvaluacionAmpliacion { Decision = DecisionAmpliacion.Nada };
             List<LineaPedidoVentaDTO> nuevas = LineasNuevasDeProducto(lineasDelPut);
@@ -192,6 +213,13 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             if (!evaluacion.AgenciaYaLoTiene && etiquetaConReembolso == null)
             {
                 evaluacion.Opciones.Add(OpcionesAmpliacionEnPreparacion.PEDIR_ALMACEN);
+            }
+            if (cajaCerradaConEtiqueta && (evaluacion.AgenciaYaLoTiene || todos.Any(e => EstaEtiquetado(e, conjunto))))
+            {
+                evaluacion.YaEtiquetado = true;
+                _ = evaluacion.Opciones.RemoveAll(o => o == OpcionesAmpliacionEnPreparacion.PEDIR_ALMACEN);
+                evaluacion.Mensaje = TEXTO_YA_ETIQUETADO;
+                return evaluacion;
             }
             evaluacion.Mensaje = Mensaje(pedido, evaluacion, enAgencia ? (int?)envioAgencia : null, cargado?.Numero, etiquetaConReembolso?.Numero);
             return evaluacion;
@@ -364,6 +392,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             Context.AdditionalData["Pickings"] = evaluacion?.Pickings ?? new List<int>();
             Context.AdditionalData["Envio"] = evaluacion?.Envio;
             Context.AdditionalData["AgenciaYaLoTiene"] = evaluacion?.AgenciaYaLoTiene ?? false;
+            Context.AdditionalData["YaEtiquetado"] = evaluacion?.YaEtiquetado ?? false;
             Context.AdditionalData["Opciones"] = evaluacion?.Opciones ?? new List<string>();
             Context.AdditionalData["Productos"] = (evaluacion?.LineasAMover ?? new List<LineaPedidoVentaDTO>())
                 .Where(l => l.tipoLinea == Constantes.TiposLineaVenta.PRODUCTO).Select(l => l.Producto?.Trim()).ToList();

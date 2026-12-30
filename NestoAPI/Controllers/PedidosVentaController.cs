@@ -4875,6 +4875,14 @@ namespace NestoAPI.Controllers
                 pedido.AvisosGrabacion.Add(avisoCurso);
             }
 
+            // 30/12/26: el cliente ya tiene hoy un envío etiquetado (no bloquea ni pregunta; nunca lanza)
+            AvisoPedidoDTO avisoEnvioTramitado = await Infraestructure.PedidosVenta.AvisoEnvioTramitadoHoy.Calcular(db, pedido, DateTime.Today).ConfigureAwait(true);
+            if (avisoEnvioTramitado != null)
+            {
+                pedido.AvisosGrabacion = pedido.AvisosGrabacion ?? new List<AvisoPedidoDTO>();
+                pedido.AvisosGrabacion.Add(avisoEnvioTramitado);
+            }
+
             // Nesto#588: «fechas futuras» del pedido tal como se ha grabado, con la regla de la lista
             pedido.tieneFechasFuturas = TieneFechasFuturasGrabado(pedido, codigoPostalRutaInterna);
 

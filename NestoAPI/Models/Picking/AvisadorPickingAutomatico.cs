@@ -165,7 +165,21 @@ namespace NestoAPI.Models.Picking
         /// Manda el aviso. Nunca lanza: un fallo al avisar no puede tapar ni cambiar el resultado
         /// del picking, que es lo que de verdad importa.
         /// </summary>
-        public void Avisar(Exception excepcion, DateTime momento)
+        public void Avisar(Exception excepcion, DateTime momento) => Enviar(AsuntoPara(excepcion), CuerpoPara(excepcion, momento));
+
+        internal const string ASUNTO_TANDA = "Picking automático: primera tanda de la lista de hoy";
+
+        /// <summary>30/12/26: con el picking por tandas, cuántos pedidos han salido en la primera y cuántos quedan. Nunca lanza.</summary>
+        public void AvisarTanda(string texto, DateTime momento) => Enviar(ASUNTO_TANDA, CuerpoTanda(texto, momento));
+
+        internal static string CuerpoTanda(string texto, DateTime momento)
+        {
+            return "<p>El picking automático se ha ejecutado a las " + momento.ToString("dd/MM/yyyy HH:mm") + ".</p>" +
+                   "<p>" + Escapar(texto).Replace(Environment.NewLine, "<br>") + "</p>" +
+                   "<p>Las siguientes se sacan en Nesto, en «Sacar picking», con «Siguiente tanda».</p>";
+        }
+
+        private void Enviar(string asunto, string cuerpo)
         {
             try
             {
@@ -176,8 +190,8 @@ namespace NestoAPI.Models.Picking
                     {
                         mail.To.Add(new MailAddress(destinatario.Trim()));
                     }
-                    mail.Subject = AsuntoPara(excepcion);
-                    mail.Body = CuerpoPara(excepcion, momento);
+                    mail.Subject = asunto;
+                    mail.Body = cuerpo;
                     mail.IsBodyHtml = true;
                     _ = servicioCorreo.EnviarCorreoSMTP(mail);
                 }

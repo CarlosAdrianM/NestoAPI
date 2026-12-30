@@ -43,11 +43,36 @@ namespace NestoAPI.Models.Picking
             return Ejecutar();
         }
 
+        /// <summary>
+        /// 30/12/26: qué pedidos pueden entrar. Null = todos, como siempre. Se vuelve a pasar después de añadir los que se juntan con uno en
+        /// modo 6, para que por ahí no entre ninguno que no toca.
+        /// </summary>
+        private Func<CabPedidoVta, bool> filtroPedidos;
+
+        public List<PedidoPicking> RellenarOnline(ICollection<string> formasVentaOnline)
+        {
+            filtroPedidos = p => Infraestructure.Picking.Tandas.ReglasPickingTandas.EsOnline(p.LinPedidoVtas, formasVentaOnline);
+            return Rellenar();
+        }
+
+        public List<PedidoPicking> Rellenar(List<Infraestructure.Picking.Tandas.ClavePedido> claves)
+        {
+            var pedidas = new HashSet<Infraestructure.Picking.Tandas.ClavePedido>(claves);
+            List<int> numeros = claves.Select(c => c.Pedido).Distinct().ToList();
+            filtroPedidos = p => pedidas.Contains(new Infraestructure.Picking.Tandas.ClavePedido(p.Empresa, p.Número));
+            pedidos = db.CabPedidoVtas.Where(c => numeros.Contains(c.Número)).ToList().Where(filtroPedidos).ToList();
+            return Ejecutar();
+        }
+
         public List<PedidoPicking> Rellenar()
         {
             List<Ruta> rutasPorDefecto;
             rutasPorDefecto = db.Rutas.Where(r => r.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && ( r.Número == "AT" || r.Número == "OT" || r.Número == "16" || r.Número == "00" || r.Número == "FW")).ToList();
             rellenarConParametroRuta(rutasPorDefecto);
+            if (filtroPedidos != null)
+            {
+                pedidos = pedidos.Where(filtroPedidos).ToList();
+            }
             return Ejecutar();
         }
 
@@ -196,6 +221,10 @@ namespace NestoAPI.Models.Picking
         private List<PedidoPicking> Ejecutar()
         {
             List<Infraestructure.PedidosVenta.PendienteDelCliente> pendientesDelCliente = PrepararJuntoConPendiente();
+            if (filtroPedidos != null)
+            {
+                pedidos = pedidos.Where(filtroPedidos).ToList();
+            }
 
             // VALIDACIÓN: Verificar que ninguna línea de los pedidos seleccionados tenga TipoLinea NULL
             var lineasConTipoNull = pedidos

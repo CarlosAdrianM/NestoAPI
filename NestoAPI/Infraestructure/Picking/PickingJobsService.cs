@@ -81,12 +81,35 @@ namespace NestoAPI.Infraestructure.Picking
         /// </summary>
         public static List<PedidoPicking> SacarPickingDeCierre()
         {
-            GestorPicking gestorPicking = CrearGestor();
-
-            try
+            // 30/12/26: con el interruptor encendido, se congela la lista de hoy y sale la primera tanda (Tandas.ServicioPickingTandas).
+            if (PickingTandas.Activo(DateTime.Today))
             {
+                return SacarPickingDeCierre(() =>
+                {
+                    Tandas.ResultadoSiguienteTandaDTO tanda = new Tandas.ServicioPickingTandas().Cierre(USUARIO_SISTEMA);
+                    CrearAvisador().AvisarTanda(tanda.Texto, DateTime.Now);
+                    return tanda.Pedidos;
+                });
+            }
+            if (PickingTandas.Encendido(DateTime.Today))
+            {
+                ElmahHelper.Log(new Exception("[Picking por tandas] Está encendido, pero falta la tabla dbo.PickingListaDia " +
+                    "(Scripts/PickingListaDia_Tandas.sql): el picking de cierre sale entero, como siempre."), USUARIO_SISTEMA);
+            }
+            return SacarPickingDeCierre(() =>
+            {
+                GestorPicking gestorPicking = CrearGestor();
                 // El horizonte es un DATO, no una lectura del reloj: este es el picking de HOY.
                 gestorPicking.SacarPicking(DateTime.Today);
+                return gestorPicking.PedidosEnPicking();
+            });
+        }
+
+        private static List<PedidoPicking> SacarPickingDeCierre(Func<List<PedidoPicking>> sacar)
+        {
+            try
+            {
+                return sacar();
             }
             catch (Exception ex)
             {
@@ -104,8 +127,6 @@ namespace NestoAPI.Infraestructure.Picking
 
                 throw;
             }
-
-            return gestorPicking.PedidosEnPicking();
         }
 
         internal static GestorPicking CrearGestor()

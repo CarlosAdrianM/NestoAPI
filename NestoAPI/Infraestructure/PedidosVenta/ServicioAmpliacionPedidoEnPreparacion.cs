@@ -156,7 +156,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 ? await lector.LeerEnvios(empresa, pedido.numero).ConfigureAwait(true)
                 : new List<EnvioAmpliacionPedido>();
             EvaluacionAmpliacion evaluacion = AmpliacionPedidoEnPreparacion.Evaluar(pedido.numero, guardadas, notaEntrega, pedido.Lineas, envios,
-                pedido.ruta, motivoNoSale, ahora().Date);
+                pedido.ruta, motivoNoSale, ahora().Date, PickingTandas.Encendido(ahora().Date));
 
             switch (evaluacion.Decision)
             {

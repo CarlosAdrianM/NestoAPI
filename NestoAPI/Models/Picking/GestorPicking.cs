@@ -28,6 +28,19 @@ namespace NestoAPI.Models.Picking
 
         public const string USUARIO_POR_DEFECTO = "Almacén";
 
+        // Picking por tandas (30/12/26). Todo lo de aquí abajo solo lo usa Infraestructure.Picking.Tandas; sin ello, el picking de siempre.
+        /// <summary>El applock ya lo tiene quien llama (congelar la lista y sacar la tanda van bajo UNO solo): no se vuelve a pedir.</summary>
+        internal bool BloqueoYaTomado { get; set; }
+        /// <summary>El picking que ya está grabado en la base de datos (0 = todavía ninguno): si algo falla después, el picking existe.</summary>
+        internal int NumeroPickingGrabado { get; private set; }
+        /// <summary>No ha salido nada por razones de negocio (el error que se lanza lo explica): no es un fallo.</summary>
+        internal bool NadaQueSacar { get; private set; }
+        /// <summary>Por qué no ha salido cada pedido descartado. Solo en las tandas (<see cref="SacarPicking(List{Infraestructure.Picking.Tandas.ClavePedido}, DateTime)"/>).</summary>
+        internal Dictionary<Infraestructure.Picking.Tandas.ClavePedido, string> MotivosDescartados { get; } =
+            new Dictionary<Infraestructure.Picking.Tandas.ClavePedido, string>();
+        private bool soloDecidir;
+        private bool explicarDescartados;
+
         public GestorPicking(ModulosPicking modulos)
         {
             this.modulos = modulos;
@@ -65,6 +78,37 @@ namespace NestoAPI.Models.Picking
                 candidatos = modulos.rellenadorPicking.Rellenar();
                 Ejecutar(fechaPicking);
             });
+        }
+
+        /// <summary>Picking «solo online» (30/12/26): del picking de siempre, solo los pedidos de tienda online y Amazon. Horizonte del interactivo.</summary>
+        public void SacarPickingOnline(ICollection<string> formasVentaOnline)
+        {
+            EnExclusiva(() =>
+            {
+                candidatos = modulos.rellenadorPicking.RellenarOnline(formasVentaOnline);
+                Ejecutar(FechaPickingAhora(Constantes.Empresas.EMPRESA_POR_DEFECTO));
+            });
+        }
+
+        /// <summary>Una tanda (30/12/26): exactamente esos pedidos, con la decisión y el reparto de stock de siempre.</summary>
+        internal void SacarPicking(List<Infraestructure.Picking.Tandas.ClavePedido> pedidos, DateTime fechaPicking)
+        {
+            explicarDescartados = true;
+            EnExclusiva(() =>
+            {
+                candidatos = modulos.rellenadorPicking.Rellenar(pedidos);
+                Ejecutar(fechaPicking);
+            });
+        }
+
+        /// <summary>
+        /// Lista del día (30/12/26): decide qué sacaría el picking de cierre, con la MISMA decisión, y no asigna picking ni toca lo que sale. Con
+        /// lo que no sale hace lo de siempre (pendientes y correos), porque las tandas ya no lo miran. Los que salen quedan en <see cref="PedidosEnPicking"/>.
+        /// </summary>
+        internal void DecidirPicking(DateTime fechaPicking)
+        {
+            soloDecidir = true;
+            SacarPicking(fechaPicking);
         }
 
         public void SacarPicking(List<Ruta> rutas)
@@ -192,6 +236,17 @@ namespace NestoAPI.Models.Picking
 
         private void EnExclusivaSinTraducir(Action accion)
         {
+            if (BloqueoYaTomado)
+            {
+                accion();
+                return;
+            }
+            EnExclusiva(db, accion);
+        }
+
+        /// <summary>EL applock del picking, sobre la conexión de ese contexto. También lo toma ServicioPickingTandas para toda la tanda.</summary>
+        internal static void EnExclusiva(NVEntities db, Action accion)
+        {
             System.Data.Common.DbConnection conexion = db.Database.Connection;
             // El applock de ámbito Session vive mientras viva la CONEXIÓN, así que hay que
             // abrirla a mano: si se deja al pool, EF la devuelve entre operaciones y el bloqueo
@@ -317,7 +372,7 @@ namespace NestoAPI.Models.Picking
                 }
                 else
                 {
-                    if (pedido.hayQueSumarPortes())
+                    if (!soloDecidir && pedido.hayQueSumarPortes())
                     {
                         GeneradorPortes generadorPortes = new GeneradorPortes(db, pedido);
                         generadorPortes.Ejecutar();
@@ -337,6 +392,11 @@ namespace NestoAPI.Models.Picking
                     portesAplazados.Add(pedido);
                 }
             }
+            if (soloDecidir)
+            {
+                DejarDecidido();
+                return;
+            }
             JuntoConPendientePicking.PortesDeLosAplazados(portesAplazados, candidatos, p => new GeneradorPortes(db, p).Ejecutar());
 
             // 27/10/26 (Carlos): las muestras quitadas de los pedidos que salen, fuera del pedido en BD (con su rastro en
@@ -350,6 +410,7 @@ namespace NestoAPI.Models.Picking
             retenidosPorPrepago = candidatos.Where(c => c.RetenidoPorPrepago).ToList();
             List<PedidoPicking> descartados = candidatos.Where(c => c.Borrar).ToList();
             candidatos.RemoveAll(c => c.Borrar);
+            ExplicarDescartados(descartados);
 
             // Asignar Picking
             AsignadorPicking asignadorPicking = new AsignadorPicking(db, candidatos);
@@ -357,6 +418,12 @@ namespace NestoAPI.Models.Picking
 
             // Finalizar Picking
             modulos.finalizador.Ejecutar(db);
+            if (candidatos.Count > 0)
+            {
+                NumeroPickingGrabado = asignadorPicking.numeroPicking;
+                // Lista del día (30/12/26): los que estaban en ella ya han salido. Apagado no hace nada y nunca lanza.
+                Infraestructure.Picking.Tandas.MarcaPickingListaDia.PickingGrabado(candidatos, NumeroPickingGrabado);
+            }
 
             // Si no se ha asignado picking a nada, damos error de NEGOCIO (400, no 500):
             // es un resultado esperable (sin stock o nada que sacar), no un fallo del sistema.
@@ -364,18 +431,7 @@ namespace NestoAPI.Models.Picking
             // después de este punto, sale antes de cortar).
             if (candidatos.Count == 0)
             {
-                if (sinSalirPorCierreCliente.Count > 0)
-                {
-                    try
-                    {
-                        GestorDiasEnServir.EnviarCorreo(sinSalirPorCierreCliente, diaEntregaPicking);
-                    }
-                    catch (Exception)
-                    {
-                        // Un fallo de correo no debe tapar el motivo
-                    }
-                }
-                throw ErrorSinPicking(descartados);
+                AvisarYLanzarSinPicking(descartados);
             }
 
             // Carlos 26/11/26: a quien tenga abierto cada pedido que ha cogido picking, que lo que ha cambiado es el picking (y quién).
@@ -412,6 +468,57 @@ namespace NestoAPI.Models.Picking
                     new Infraestructure.Notificaciones.ServicioNotificacionesPush()));
             }
 
+        }
+
+        private void AvisarYLanzarSinPicking(List<PedidoPicking> descartados)
+        {
+            NadaQueSacar = true;
+            if (sinSalirPorCierreCliente.Count > 0)
+            {
+                try
+                {
+                    GestorDiasEnServir.EnviarCorreo(sinSalirPorCierreCliente, diaEntregaPicking);
+                }
+                catch (Exception)
+                {
+                    // Un fallo de correo no debe tapar el motivo
+                }
+            }
+            throw ErrorSinPicking(descartados);
+        }
+
+        /// <summary>
+        /// Lista del día (30/12/26), al congelar: lo que NO sale se trata como siempre (pasa a pendiente o a en curso, y sus correos); lo que sale
+        /// se queda como está hasta su tanda. Si no sale nada, el mismo error que el picking de cierre.
+        /// </summary>
+        private void DejarDecidido()
+        {
+            retenidosPorPrepago = candidatos.Where(c => c.RetenidoPorPrepago).ToList();
+            List<PedidoPicking> descartados = candidatos.Where(c => c.Borrar).ToList();
+            new GeneradorPendientes(db, descartados).Ejecutar();
+            _ = candidatos.RemoveAll(c => c.Borrar);
+            modulos.finalizador.Ejecutar(db);
+            if (candidatos.Count == 0)
+            {
+                AvisarYLanzarSinPicking(descartados);
+            }
+            GestorPrepagos.EnviarCorreo(retenidosPorPrepago, new Infraestructure.PedidosVenta.LectorComercialesPedido(db));
+            GestorDiasEnServir.EnviarCorreo(sinSalirPorCierreCliente, diaEntregaPicking);
+        }
+
+        /// <summary>Tandas (30/12/26): el motivo de cada descartado, para apuntarlo en la lista del día.</summary>
+        private void ExplicarDescartados(List<PedidoPicking> descartados)
+        {
+            if (!explicarDescartados)
+            {
+                return;
+            }
+            foreach (PedidoPicking pedido in descartados)
+            {
+                MotivosDescartados[new Infraestructure.Picking.Tandas.ClavePedido(pedido.Empresa, pedido.Id)] = pedido.DiaEntregaRetiradoPorCierre.HasValue
+                    ? $"El pedido {pedido.Id} no sale: el cliente cierra el {pedido.DiaEntregaRetiradoPorCierre.Value:dd/MM/yyyy}, el día en que se entregaría."
+                    : Explicar(pedido, pedido.Empresa?.Trim())?.Message;
+            }
         }
 
         /// <summary>Carlos 26/11/26: «pedidoCambiado» con Motivo «PickingSacado» a quien tenga abierto cada pedido. Nunca lanza.</summary>
