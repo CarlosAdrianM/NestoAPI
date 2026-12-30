@@ -355,8 +355,8 @@ namespace NestoAPI.Infraestructure.Verifactu.Verifacti
                 },
                 Nombre = factura.NombreDestinatario,
                 ImporteTotal = factura.ImporteTotal,
-                // NestoAPI#347: una línea OSS (CalificacionOperacion=N2) lleva solo base +
-                // clave_regimen + calificacion_operacion — informar tipo o cuota es rechazo AEAT
+                // NestoAPI#347: una línea no sujeta (N2 = OSS, N1 = factura solo de suplidos) lleva solo base +
+                // clave_regimen (si la hay) + calificacion_operacion — informar tipo o cuota es rechazo AEAT
                 Lineas = factura.DesgloseIva.Select(d => d.CalificacionOperacion != null
                     ? new VerifactiLineaRequest
                     {

@@ -139,7 +139,7 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             Assert.IsFalse(ReglaSuplidosVerifactu.IMPORTE_TOTAL_INCLUYE_SUPLIDOS, "Pregunta (a): el total del registro es el del desglose, sin suplidos");
             Assert.AreEqual(121M, request.ImporteTotal);
             Assert.AreEqual(request.DesgloseIva.Sum(d => d.BaseImponible + d.CuotaIva), request.ImporteTotal, "El total cuadra con el desglose");
-            Assert.IsNull(ReglaSuplidosVerifactu.MotivoNoSeEnvia(Factura(Producto(1, 100M, 21, "G21"), Suplido(2, IGIC)).LinPedidoVtas));
+            Assert.IsNull(request.DesgloseIva[0].CalificacionOperacion, "Sujeta, como siempre");
         }
 
         [TestMethod]
@@ -152,32 +152,27 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             Assert.AreEqual(1000M, request.ImporteTotal, "El total del registro, sin el suplido");
         }
 
+        /// <summary>NV2620677 (Carlos 30/12/26): una línea «no sujeta» por el total, sin tipo ni cuota, y ese mismo importe total.</summary>
         [TestMethod]
-        public void Verifactu_SoloSuplidos_SinDesgloseYNoSeEnvia()
+        public void Verifactu_SoloSuplidos_UnaLineaNoSujetaPorElTotalYSinCuota()
         {
-            CabFacturaVta factura = Factura(Suplido(1, IGIC));
+            foreach (CabFacturaVta factura in new[]
+            {
+                Factura(Suplido(1, IGIC)),
+                Factura(Texto(1), Suplido(2, IGIC - 27.54M), Suplido(3, 27.54M)) // la línea de texto no añade un grupo al 0 %
+            })
+            {
+                VerifactuFacturaRequest request = MapeadorFacturaVerifactu.Mapear(factura);
 
-            VerifactuFacturaRequest request = MapeadorFacturaVerifactu.Mapear(factura);
-
-            Assert.AreEqual(0, request.DesgloseIva.Count, "No se inventa ningún desglose");
-            Assert.AreEqual(0M, request.ImporteTotal, "Sin desglose, el registro no tendría importe: por eso no se envía");
-            Assert.AreEqual(ReglaSuplidosVerifactu.MOTIVO_SOLO_SUPLIDOS, ReglaSuplidosVerifactu.MotivoNoSeEnvia(factura.LinPedidoVtas));
-            // Con una línea de texto el desglose llevaría un grupo a cero (como hoy con cualquier texto), que no es desglose de verdad:
-            // tampoco se manda.
-            Assert.AreEqual(ReglaSuplidosVerifactu.MOTIVO_SOLO_SUPLIDOS, ReglaSuplidosVerifactu.MotivoNoSeEnvia(Factura(Texto(1), Suplido(2, IGIC)).LinPedidoVtas));
-            StringAssert.StartsWith(ReglaSuplidosVerifactu.MOTIVO_SOLO_SUPLIDOS, "Factura solo de suplidos: pendiente de decidir con el asesor cómo se registra en Verifactu");
-        }
-
-        [TestMethod]
-        public void Verifactu_SoloSuplidos_LaVentanaDePendientesLoDiceConSuSituacion()
-        {
-            CabFacturaVta factura = Factura(Suplido(1, IGIC));
-            factura.VerifactuUltimoError = ReglaSuplidosVerifactu.MOTIVO_SOLO_SUPLIDOS;
-
-            string situacion = ServicioFacturasPendientesVerifactu.Situacion(factura, new DateTime(2026, 12, 23));
-
-            Assert.AreEqual(ServicioFacturasPendientesVerifactu.SITUACION_SOLO_SUPLIDOS, situacion);
-            StringAssert.Contains(ServicioFacturasPendientesVerifactu.QueHacer(situacion), "asesor");
+                Assert.AreEqual(1, request.DesgloseIva.Count);
+                VerifactuDesgloseIva linea = request.DesgloseIva[0];
+                Assert.AreEqual(IGIC, linea.BaseImponible);
+                Assert.AreEqual("N1", linea.CalificacionOperacion);
+                Assert.IsNull(linea.ClaveRegimen);
+                Assert.AreEqual(0M, linea.CuotaIva + linea.CuotaRecargoEquivalencia);
+                Assert.AreEqual(IGIC, request.ImporteTotal);
+                Assert.AreEqual("F1", request.TipoFactura);
+            }
         }
 
         [TestMethod]
@@ -207,7 +202,6 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
             Assert.AreEqual(1.73M, request.DesgloseIva[1].CuotaRecargoEquivalencia);
             Assert.AreEqual(20M, request.DesgloseIva[3].BaseImponible);
             Assert.AreEqual(100M + 21M + 33.33M + 7M + 1.73M + 50M + 5M + 20M, request.ImporteTotal);
-            Assert.IsNull(ReglaSuplidosVerifactu.MotivoNoSeEnvia(crear("G21").LinPedidoVtas));
         }
 
         [TestMethod]
@@ -387,7 +381,8 @@ namespace NestoAPI.Tests.Infrastructure.Facturas
         public void Facturae_ElAvisoDeVerifactuDiceLoQueHacenAhoraElPdfYVerifactu()
         {
             StringAssert.Contains(ConstructorModeloFacturae.AVISO_SUPLIDOS_VERIFACTU, "fuera de la base");
-            StringAssert.Contains(ConstructorModeloFacturae.AVISO_SOLO_SUPLIDOS_VERIFACTU, "asesor");
+            StringAssert.Contains(ConstructorModeloFacturae.AVISO_SOLO_SUPLIDOS_VERIFACTU, "no sujeta");
+            Assert.IsFalse(ConstructorModeloFacturae.AVISO_SOLO_SUPLIDOS_VERIFACTU.Contains("asesor"), "Ya está decidido (30/12/26)");
         }
     }
 }

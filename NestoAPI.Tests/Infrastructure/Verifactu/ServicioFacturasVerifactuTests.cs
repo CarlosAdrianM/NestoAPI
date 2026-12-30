@@ -746,6 +746,33 @@ namespace NestoAPI.Tests.Infrastructure.Verifactu
             Assert.AreEqual("uuid-subsanada", factura.VerifactuUUID);
         }
 
+        /// <summary>
+        /// NV2620677 (30/12/26): la factura solo de suplidos ya no se queda retenida, tampoco la que tiene guardado el motivo antiguo (de hace
+        /// días: va por la subsanación).
+        /// </summary>
+        [TestMethod]
+        public async Task EnviarFacturaAVerifactu_SoloSuplidosRetenidaAntes_SeEnviaComoNoSujetaYQuedaRegistrada()
+        {
+            var factura = ConfigurarFactura();
+            factura.Fecha = DateTime.Today.AddDays(-7);
+            factura.VerifactuUltimoError = "Factura solo de suplidos: pendiente de decidir con el asesor cómo se registra en Verifactu.";
+            factura.LinPedidoVtas = new List<LinPedidoVta>
+            {
+                new LinPedidoVta { TipoLinea = 2, Producto = "44000004", IVA = Constantes.Empresas.IVA_SUPLIDO, Bruto = 1027.54M, Base_Imponible = 1027.54M, Total = 1027.54M }
+            };
+            VerifactuFacturaRequest enviada = null;
+            A.CallTo(() => servicioVerifactu.ModificarFacturaAsync(A<VerifactuFacturaRequest>.Ignored, "X"))
+                .Invokes((VerifactuFacturaRequest r, string _) => enviada = r)
+                .Returns(new VerifactuResponse { Exitoso = true, Uuid = "uuid-suplidos" });
+
+            await new ServicioFacturas(db, servicioVerifactu, logService).EnviarFacturaAVerifactu("1", "NV2600123");
+
+            Assert.AreEqual("uuid-suplidos", factura.VerifactuUUID);
+            Assert.IsNull(factura.VerifactuUltimoError, "El motivo antiguo desaparece");
+            Assert.AreEqual("N1", enviada.DesgloseIva.Single().CalificacionOperacion);
+            Assert.AreEqual(1027.54M, enviada.ImporteTotal);
+        }
+
         [TestMethod]
         public async Task EnviarFacturaAVerifactu_FacturaDeAyer_SigueYendoPorCreate()
         {

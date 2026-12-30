@@ -1,15 +1,14 @@
 using NestoAPI.Infraestructure.Facturas;
-using NestoAPI.Models;
-using System.Collections.Generic;
+using System;
 
 namespace NestoAPI.Infraestructure.Verifactu
 {
     /// <summary>
     /// Suplidos en el registro de Verifactu (Carlos 22/12/26: «mañana terminas Verifactu y PDF»). Las líneas que
     /// <see cref="ReglaSuplidoFactura.Separar"/> deja en <see cref="LineasSeparadasSuplidos.SuplidosValidos"/> NO van en el desglose
-    /// por tipo de IVA (no son base imponible: art. 78.Tres.3º LIVA). Quedan dos preguntas fiscales SIN DECIDIR, que debe contestar
-    /// el asesor fiscal; mientras tanto, aquí está el valor más conservador de cada una (docs/claude/facturacion-contabilidad.md,
-    /// «Suplidos en la factura y en el Facturae»). Pura.
+    /// por tipo de IVA (no son base imponible: art. 78.Tres.3º LIVA), salvo que la factura sea SOLO de suplidos: entonces el registro
+    /// lleva una única línea NO SUJETA por su total (Carlos 30/12/26; docs/claude/facturacion-contabilidad.md, «Suplidos en la factura y en
+    /// el Facturae»). Pura.
     /// </summary>
     public static class ReglaSuplidosVerifactu
     {
@@ -24,18 +23,27 @@ namespace NestoAPI.Infraestructure.Verifactu
         public const bool IMPORTE_TOTAL_INCLUYE_SUPLIDOS = false;
 
         /// <summary>
-        /// Pregunta (b), PENDIENTE DEL ASESOR: una factura SOLO de suplidos se queda sin desglose, y la AEAT exige al menos una línea.
-        /// No se inventa ninguna: esa factura no se manda a Verifactu, se queda sin declarar con este motivo (visible en la ventana de
-        /// facturas pendientes y, una vez, en el correo del job) y se manda sola en cuanto la regla cambie.
+        /// Calificación AEAT (L9) de la línea de una factura SOLO de suplidos: «no sujeta» (art. 7, 14, otros). La AEAT exige al menos una
+        /// línea de desglose; su API en Verifacti es base_imponible + calificacion_operacion, SIN tipo ni cuota, y el importe_total igual a
+        /// esa base (OpenAPI de Verifacti, ejemplo «Operación no sujeta»; validaciones AEAT §15.4). N2 es solo para la localización (OSS).
         /// </summary>
-        public const string MOTIVO_SOLO_SUPLIDOS = "Factura solo de suplidos: pendiente de decidir con el asesor cómo se registra en Verifactu. No se ha enviado; no hay que hacer nada hasta que Informática lo diga.";
+        public const string CALIFICACION_SOLO_SUPLIDOS = "N1";
 
         /// <summary>El <c>importe_total</c> del registro: lo del desglose más, según la pregunta (a), los suplidos.</summary>
         public static decimal ImporteTotal(decimal totalDesglose, decimal totalSuplidos)
             => IMPORTE_TOTAL_INCLUYE_SUPLIDOS ? totalDesglose + totalSuplidos : totalDesglose;
 
-        /// <summary>Por qué la factura no puede mandarse a Verifactu por sus suplidos (null si puede).</summary>
-        public static string MotivoNoSeEnvia(IEnumerable<LinPedidoVta> lineas)
-            => ReglaSuplidoFactura.Separar(lineas).SoloSuplidos ? MOTIVO_SOLO_SUPLIDOS : null;
+        /// <summary>
+        /// La única línea del registro de una factura SOLO de suplidos: no sujeta, por el total de los suplidos y sin cuota. Null si la
+        /// factura no es solo de suplidos (el desglose de siempre, sin ellos).
+        /// </summary>
+        public static VerifactuDesgloseIva LineaSoloSuplidos(LineasSeparadasSuplidos separadas)
+            => separadas?.SoloSuplidos == true
+                ? new VerifactuDesgloseIva
+                {
+                    BaseImponible = Math.Round(separadas.TotalSuplidos, 2, MidpointRounding.AwayFromZero),
+                    CalificacionOperacion = CALIFICACION_SOLO_SUPLIDOS
+                }
+                : null;
     }
 }

@@ -3,6 +3,7 @@ using NestoAPI.Infraestructure.Verifactu;
 using NestoAPI.Infraestructure.Verifactu.Verifacti;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -157,6 +158,24 @@ namespace NestoAPI.Tests.Infrastructure.Verifactu
                 "Una línea N2 no puede llevar tipo_impositivo");
             Assert.IsFalse(handler.UltimoBody.Contains("cuota_repercutida"),
                 "Una línea N2 no puede llevar cuota_repercutida");
+        }
+
+        [TestMethod]
+        public async Task EnviarFacturaAsync_SoloSuplidos_SoloBaseYCalificacionN1()
+        {
+            // NV2620677 (30/12/26): el ejemplo «Operación no sujeta» de la OpenAPI de Verifacti: base_imponible + calificacion_operacion
+            var request = CrearRequest();
+            request.DesgloseIva = new List<VerifactuDesgloseIva> { new VerifactuDesgloseIva { BaseImponible = 1027.54m, CalificacionOperacion = "N1" } };
+            request.ImporteTotal = 1027.54m;
+
+            _ = await servicio.EnviarFacturaAsync(request);
+
+            Newtonsoft.Json.Linq.JObject cuerpo = Newtonsoft.Json.Linq.JObject.Parse(handler.UltimoBody);
+            var linea = (Newtonsoft.Json.Linq.JObject)cuerpo["lineas"].Single();
+            CollectionAssert.AreEquivalent(new[] { "base_imponible", "calificacion_operacion" }, linea.Properties().Select(p => p.Name).ToArray());
+            Assert.AreEqual("N1", (string)linea["calificacion_operacion"]);
+            Assert.AreEqual(1027.54m, (decimal)linea["base_imponible"]);
+            Assert.AreEqual(1027.54m, (decimal)cuerpo["importe_total"]);
         }
 
         [TestMethod]

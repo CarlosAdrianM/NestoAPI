@@ -1693,7 +1693,7 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
   y el XML a B2Brouter (Importar, sin casillas): borrador VALIDADA con total 1.027,54 € y transporte PeFAC; Carlos pulsa «Emitir y
   enviar» y a los segundos queda ENVIADA y REGISTRADA: **PeFAC admite la factura solo de suplidos** con la línea informativa a 0. El DUA
   y la carta de pago no van adjuntos (el borrador importado no ofrece adjuntar sin editarlo): se mandan por correo al organismo. La
-  factura queda sin registrar en Verifactu (`MOTIVO_SOLO_SUPLIDOS`). (5) La factura de la agencia de aduanas (28/12/26), por
+  factura se registra en Verifactu con una línea «no sujeta» (30/12/26, ver (b) más abajo). (5) La factura de la agencia de aduanas (28/12/26), por
   `POST api/PedidosCompra/CrearAlbaranYFactura` con ensayo antes: dos líneas `TipoLinea` 2 con IVA «EX», sus honorarios con su IGIC (no
   deducible) a la 62400000 y el IGIC de importación a la 44000004, que queda a cero; `Pedido.Usuario` tiene que ir relleno (sin él la
   fecha de compras sale «cerrada») y el PDF se adjunta al pedido con `…/Adjuntos`.
@@ -1712,31 +1712,26 @@ antes de 2020): no se tocan; el alta ya exige el nombre.
     (una factura solo de suplidos es FACTURA). El pronto pago (#243) suma los suplidos a la base para salir igual que antes. Solo de
     suplidos: sin filas de base, el bloque y TOTAL = los suplidos. El ticket (formato simplificado) no tiene desglose: no cambia. Pedido,
     albarán y proforma (`LeerPedido` y el del albarán) NO se han tocado: siguen sumando la línea en la base al 0 %.
-  - Verifactu (`MapeadorFacturaVerifactu`): el desglose se agrupa sobre `ConImpuestos`, así que el suplido sale del desglose. Las dos
-    preguntas fiscales sin decidir están en UNA regla pura, `ReglaSuplidosVerifactu` (`Infraestructure/Verifactu/`), con el valor más
-    conservador:
+  - Verifactu (`MapeadorFacturaVerifactu`): el desglose se agrupa sobre `ConImpuestos`, así que el suplido sale del desglose. Lo fiscal
+    está en UNA regla pura, `ReglaSuplidosVerifactu` (`Infraestructure/Verifactu/`):
     (a) ¿`importe_total` incluye los suplidos? `IMPORTE_TOTAL_INCLUYE_SUPLIDOS = false` desde el 23/12/26 (antes true, publicado unas
     horas sin ninguna factura con venta y suplido): NO. Criterio de la AEAT (preguntas frecuentes de los sistemas de facturación, a
     27/11/2026): los suplidos «no son importes propios del registro de facturación»; incluirlos en el importe total es voluntario y
     entonces hay que consignarlos también en el desglose como no sujetos o al 0 %. Como van fuera del desglose, el total del registro
     es el del desglose y cuadra consigo mismo (el QR sale de ese importe); el PDF y el cobro, con el total de la factura. Pendiente de
     confirmar con Verifacti (pregunta de Carlos); SIN PUBLICAR hasta entonces.
-    (b) Factura SOLO de suplidos: sin desglose, y la AEAT exige al menos una línea. NO se inventa ninguna: `MotivoNoSeEnvia` da
-    `MOTIVO_SOLO_SUPLIDOS` y `ServicioFacturas.EnviarAVerifactuSerializado` no la manda (justo antes de mandarla, tras lo de las
-    rectificativas): guarda el motivo en `VerifactuUltimoError` (solo si cambia, con `VerifactuUltimoIntento`), ELMAH una vez por
-    factura (`DeduplicadorErroresVerifactu`, clave `solosuplidos|…`) y devuelve null, como una rectificativa sin vinculaciones. No
-    impide facturar (ahí la factura ya está hecha). El job la sigue mirando cada hora (cuando cambie la regla, se manda sola), el
-    correo del job lo dice una vez (el motivo es `VerifactuUltimoError`) y la ventana de pendientes la enseña con su situación
-    «Solo suplidos: pendiente del asesor» (`SITUACION_SOLO_SUPLIDOS`, con su «qué hacer»). Ojo: sin registro en Verifactu, si se
-    enciende `Verifactu:JustificanteProvisionalDesde` (#522) su PDF saldría como justificante provisional; el Facturae no depende de
-    Verifactu.
+    (b) Factura SOLO de suplidos (NV2620677; Carlos 30/12/26, antes se quedaba sin enviar «pendiente del asesor»): UNA línea de
+    desglose «no sujeta» (`CALIFICACION_SOLO_SUPLIDOS` = «N1», la única constante) por el total de los suplidos, sin tipo ni cuota, e
+    `importe_total` = ese total (`LineaSoloSuplidos`; las líneas de texto no añaden grupo). La AEAT exige al menos una línea, y su FAQ admite
+    los suplidos «como importe no sujeto». Formato comprobado en la OpenAPI pública de Verifacti (openapi/verifactu.yaml, ejemplo «Operación
+    no sujeta»): `{"base_imponible": "200", "calificacion_operacion": "N1"}` e `importe_total` "200"; N1 = «no sujeta (art. 7, 14, otros)»,
+    N2 solo localización (OSS). NO probado contra su API real. La que estaba retenida se manda sola en la siguiente pasada del job (o con
+    «Reintentar»); si es de hace más de un día, por la subsanación con rechazo previo X, como cualquier otra sin registro. Retirados el
+    motivo, la situación «Solo suplidos: pendiente del asesor» y su «qué hacer».
   - Facturae: el mismo `Separar` (`Normales` y `Suplidos`); el fichero no cambia. `AVISO_SUPLIDOS_VERIFACTU` dice ahora lo que hacen el
     PDF y Verifactu (fuera de la base; el total del registro los incluye, pendiente del asesor) y, solo de suplidos,
-    `AVISO_SOLO_SUPLIDOS_VERIFACTU` avisa de que no se registra en Verifactu.
-  - QUÉ PREGUNTAR AL ASESOR FISCAL: 1) en el registro de Verifactu de una factura con suplidos, ¿el importe total lleva los suplidos
-    (hoy sí) o solo base + cuotas? 2) una factura que solo repercute suplidos, ¿se registra en Verifactu y con qué desglose (¿una línea
-    de base 0, exenta o no sujeta, por el art. 78.Tres.3º LIVA?), o no hace falta registrarla? Mientras tanto se queda sin enviar.
-    3) ¿los suplidos cuentan en la prorrata? (punto siguiente).
+    `AVISO_SOLO_SUPLIDOS_VERIFACTU` dice que se registra con una única línea «no sujeta».
+  - QUÉ PREGUNTAR AL ASESOR FISCAL: ¿los suplidos cuentan en la prorrata? (punto siguiente).
 - Prorrata y consultas de IVA: no hay ningún objeto en la BD con la prorrata (se hace a mano); por revisar con Carlos este trimestre. En
   principio las líneas «SUP» no deberían contar en la prorrata (no son entregas ni servicios de Nueva Visión): confirmarlo con el asesor.
 - Cómo se usa: 1) lanzar el script (a, b con el número de la cuenta y c con `@Aplicar = 1` tras el ensayo); 2) contabilizar el pago del IGIC

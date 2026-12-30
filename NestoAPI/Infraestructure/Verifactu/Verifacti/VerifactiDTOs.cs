@@ -97,7 +97,7 @@ namespace NestoAPI.Infraestructure.Verifactu.Verifacti
         public string ClaveRegimen { get; set; } // "17" = OSS/IOSS
 
         [JsonProperty("calificacion_operacion", NullValueHandling = NullValueHandling.Ignore)]
-        public string CalificacionOperacion { get; set; } // "N2" = no sujeta por localización
+        public string CalificacionOperacion { get; set; } // "N2" = no sujeta por localización; "N1" = no sujeta (solo suplidos)
     }
 
     /// <summary>

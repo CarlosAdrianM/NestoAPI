@@ -117,7 +117,7 @@ namespace NestoAPI.Infraestructure.Verifactu
 
         /// <summary>
         /// NestoAPI#347: calificación de la operación AEAT (L9). "N2" = no sujeta por reglas de
-        /// localización (ventas OSS: el IVA extranjero no se declara a la AEAT española).
+        /// localización (ventas OSS: el IVA extranjero no se declara a la AEAT española). "N1" = no sujeta (factura solo de suplidos).
         /// Null = sujeta y no exenta (S1, el defecto). Con N1/N2 está PROHIBIDO informar
         /// tipo impositivo y cuota (validaciones AEAT §15.4).
         /// </summary>

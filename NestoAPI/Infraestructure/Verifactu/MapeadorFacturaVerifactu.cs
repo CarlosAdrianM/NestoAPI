@@ -80,9 +80,16 @@ namespace NestoAPI.Infraestructure.Verifactu
             // extranjero (22, 23...) queda como último respaldo por si el código no se reconoce.
             bool facturaConCodigoOss = esOssPorPais ?? EsCodigoIvaExtranjero(factura.IVA);
             // Suplidos (23/12/26): las líneas «SUP» sin IVA no van en el desglose (no son base imponible); si el importe total los
-            // lleva o no, y qué hacer con una factura solo de suplidos, lo dice ReglaSuplidosVerifactu. Sin suplidos, todas las
+            // lleva o no, y la línea de una factura solo de suplidos, lo dice ReglaSuplidosVerifactu. Sin suplidos, todas las
             // líneas, como siempre.
             LineasSeparadasSuplidos separadas = ReglaSuplidoFactura.Separar(factura.LinPedidoVtas);
+            VerifactuDesgloseIva soloSuplidos = ReglaSuplidosVerifactu.LineaSoloSuplidos(separadas);
+            if (soloSuplidos != null)
+            {
+                request.DesgloseIva.Add(soloSuplidos);
+                request.ImporteTotal = soloSuplidos.BaseImponible;
+                return request;
+            }
             var gruposIva = separadas.ConImpuestos
                 .GroupBy(l => new { l.PorcentajeIVA, l.PorcentajeRE })
                 .OrderByDescending(g => g.Key.PorcentajeIVA);
