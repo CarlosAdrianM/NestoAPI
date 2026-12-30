@@ -1765,7 +1765,7 @@ Vaciarlo vuelve atrás en un minuto (caché). Se lee solo en `Models/Picking/Pic
   la ampliación de UnirPedidos) trae `AvisaPickingCerrado` = true; NestoApp y Nesto viejo guardan como siempre. No en presupuestos, notas de entrega ni pedidos
   que hoy no salen; si no se puede leer la lista, se guarda. Si mientras tanto coge picking, vuelve a preguntar con PEDIDO_EN_PREPARACION.
 - **Textos de los portes** (`TextosPortesAmpliacion`, los cinco avisos en un sitio): son solo textos, el cálculo no cambia. Dicen «si cabe en el mismo bulto, no
-  tendrá coste», pero el pedido nuevo NACE con sus portes si no llega al mínimo y nada se los quita al caber: por decidir.
+  tendrá coste, pero si no cabe y va en bulto aparte sí se le añadirán portes» (`URGENTE_HOY`, redacción de Carlos del 30/12/26), pero el pedido nuevo NACE con sus portes si no llega al mínimo y nada se los quita al caber: por decidir.
 - **Al crear un pedido** (`AvisoEnvioTramitadoHoy`, en `AvisosGrabacion`, tipo `EnvioTramitadoHoy`): si el cliente y contacto ya tienen hoy un envío
   etiquetado desde Algete. Ni bloquea ni pregunta; si falla la lectura, sin aviso. No en presupuestos, clientes genéricos (31517, 32624…) ni en el pedido
   que crea la separación. Nesto lo enseña en detalle, plantilla y Canales Externos.

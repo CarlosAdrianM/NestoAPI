@@ -90,7 +90,7 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             Assert.IsTrue(e.YaEtiquetado);
             CollectionAssert.AreEqual(new[] { OpcionesAmpliacionEnPreparacion.PEDIDO_NUEVO }, e.Opciones);
             Assert.AreEqual("No se va a poder ampliar, porque su pedido ya está tramitado a la agencia. Lo nuevo irá en un pedido aparte. " +
-                "Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste. Si no cabe, o si sale otro día, irá en un envío independiente y llevará portes si no llega al mínimo.", e.Mensaje);
+                "Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste, pero si no cabe y va en bulto aparte sí se le añadirán portes. Si sale otro día, irá en un envío independiente y llevará portes si no llega al mínimo.", e.Mensaje);
             Assert.IsFalse(Con(pendiente, true).YaEtiquetado, "Pendiente: aún no tiene la etiqueta");
             CollectionAssert.Contains(Con(pendiente, true).Opciones, OpcionesAmpliacionEnPreparacion.PEDIR_ALMACEN);
             Assert.IsFalse(Con(enCurso, false).YaEtiquetado);
@@ -682,7 +682,7 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
             Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
             CollectionAssert.AreEqual(new[] { "Ampliar", "PedidoNuevo" }, (List<string>)ex.Context.AdditionalData["Opciones"]);
             Assert.AreEqual("El picking de hoy ya está cerrado (son más de las 11:00). Lo que añada ya no saldrá hoy con el resto del pedido: se servirá el siguiente " +
-                "día de envío y llevará sus propios portes si no llega al mínimo. Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste. " +
+                "día de envío y llevará sus propios portes si no llega al mínimo. Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste, pero si no cabe y va en bulto aparte sí se le añadirán portes. " +
                 "¿Quiere añadirlo a este pedido o crear un pedido nuevo con ello?", ex.Message);
         }
 

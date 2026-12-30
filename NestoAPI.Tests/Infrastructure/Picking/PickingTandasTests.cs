@@ -507,7 +507,7 @@ namespace NestoAPI.Tests.Infrastructure.Picking
             AvisoPedidoDTO aviso = await AvisoEnvioTramitadoHoy.Calcular(PedidoNuevo(), MARTES, () => Task.FromResult<int?>(934000));
 
             Assert.AreEqual("Este cliente ya tiene hoy un envío tramitado a la agencia (pedido 934000), así que lo nuevo irá en un pedido aparte. " +
-                "Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste. Si no cabe, o si sale otro día, irá en un envío independiente y llevará portes si no llega al mínimo.", aviso.Mensaje);
+                "Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste, pero si no cabe y va en bulto aparte sí se le añadirán portes. Si sale otro día, irá en un envío independiente y llevará portes si no llega al mínimo.", aviso.Mensaje);
             Assert.IsNull(await AvisoEnvioTramitadoHoy.Calcular(PedidoNuevo(), MARTES, () => Task.FromResult<int?>(null)));
             Assert.IsNull(await AvisoEnvioTramitadoHoy.Calcular(PedidoNuevo(), MARTES, () => throw new InvalidOperationException("tiempo agotado")), "Nunca impide guardar");
         }

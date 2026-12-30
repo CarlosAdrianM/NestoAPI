@@ -9,8 +9,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     /// </summary>
     public static class TextosPortesAmpliacion
     {
-        internal const string SI_CABE_O_NO = "Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste. Si no cabe, o si sale otro día, " +
-            "irá en un envío independiente y llevará portes si no llega al mínimo.";
+        /// <summary>La redacción de Carlos (30/12/26) para lo que se saca hoy como urgente.</summary>
+        internal const string URGENTE_HOY = "Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste, pero si no cabe y va en bulto aparte " +
+            "sí se le añadirán portes.";
+
+        internal const string SI_CABE_O_NO = URGENTE_HOY + " Si sale otro día, irá en un envío independiente y llevará portes si no llega al mínimo.";
 
         /// <summary>Ampliar un pedido con la etiqueta ya impresa: solo cabe el pedido nuevo.</summary>
         public const string YA_ETIQUETADO = "No se va a poder ampliar, porque su pedido ya está tramitado a la agencia. Lo nuevo irá en un pedido aparte. " +
@@ -28,7 +31,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             // Quien lo recoge en la tienda no paga portes
             return inicio + (recogeEnTienda
                 ? ". "
-                : " y llevará sus propios portes si no llega al mínimo. Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste. ") +
+                : $" y llevará sus propios portes si no llega al mínimo. {URGENTE_HOY} ") +
                 "¿Quiere añadirlo a este pedido o crear un pedido nuevo con ello?";
         }
 
