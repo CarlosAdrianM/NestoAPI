@@ -2306,6 +2306,19 @@ namespace NestoAPI
                 }
             );
             Console.WriteLine("✅ Job recurrente 'videos-youtube' configurado (de lunes a viernes a las 9:00 de Madrid)");
+
+            // Carlos 30/12/26: la factura inicial de las series al cambiar de año (antes, un UPDATE a mano cada 1 de enero). El repaso de cada día
+            // de enero es por si el servidor estaba parado o falló: si ya está hecho, no hace nada. Interruptor Facturacion.SeriesCambioDeAnio.
+            foreach ((string id, string cron) in new[]
+            {
+                (Infraestructure.Facturas.CambioAnio.CambioAnioSeriesJobsService.JOB_ID, Infraestructure.Facturas.CambioAnio.CambioAnioSeriesJobsService.CRON),
+                (Infraestructure.Facturas.CambioAnio.CambioAnioSeriesJobsService.JOB_ID_REPASO, Infraestructure.Facturas.CambioAnio.CambioAnioSeriesJobsService.CRON_REPASO)
+            })
+            {
+                RecurringJob.AddOrUpdate(id, () => Infraestructure.Facturas.CambioAnio.CambioAnioSeriesJobsService.Ejecutar(), cron,
+                    new RecurringJobOptions { TimeZone = ZonaHorariaPeninsular() });
+            }
+            Console.WriteLine("✅ Jobs recurrentes 'series-cambio-anio' (1 de enero a las 0:05 de Madrid) y su repaso (cada día de enero a las 6:00) configurados");
         }
     }
 }

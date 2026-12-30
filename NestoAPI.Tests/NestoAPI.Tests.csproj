@@ -269,6 +269,7 @@
     <Compile Include="Infraestructure\CaminosTodoONadaLocalDbTests.cs" />
     <Compile Include="Infraestructure\DesliquidarLocalDbTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\MedicionConsultasTests.cs" />
+    <Compile Include="Infrastructure\CambioAnio\CambioAnioSeriesTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMediasTests.cs" />
     <Compile Include="Infraestructure\Diagnostico\EscriturasAMediasLocalDbTests.cs" />
     <Compile Include="Controllers\CalidadEncuestasControllerTests.cs" />

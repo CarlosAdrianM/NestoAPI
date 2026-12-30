@@ -123,6 +123,10 @@ namespace NestoAPI.Tests.Infraestructure
             // Nesto#669: las tablas maestras que no están en el EDMX (las columnas que lee LectorCodigosMaestrosSql)
             yield return "CREATE TABLE dbo.Delegaciones (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
             yield return "CREATE TABLE dbo.Departamentos (Empresa char(3) NOT NULL, [Delegación] char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
+            // Cambio de año de las series (30/12/26): la tabla no está en el EDMX; el disparador hace lo que se dijo que hace el de producción
+            yield return "CREATE TABLE dbo.Series (Empresa char(3) NOT NULL, [Número] char(2) NOT NULL, [Descripción] varchar(50) NULL, [Factura Inicial] char(10) NULL, Contador char(10) NULL, NoComprobarFacturaPosterior bit NOT NULL DEFAULT (0), PRIMARY KEY (Empresa, [Número]))";
+            yield return @"CREATE TRIGGER trgSeriesUpdateFacturaInicial ON dbo.Series AFTER UPDATE AS
+IF UPDATE([Factura Inicial]) UPDATE s SET Contador = s.[Factura Inicial] FROM dbo.Series s INNER JOIN inserted i ON i.Empresa = s.Empresa AND i.[Número] = s.[Número] WHERE s.Contador < s.[Factura Inicial]";
             yield return "CREATE TABLE dbo.TiposRuta (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
             yield return "CREATE TABLE dbo.TiposApunte ([Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
             yield return "CREATE TABLE dbo.Diarios (Empresa char(3) NOT NULL, [Número] char(10) NOT NULL, [Descripción] varchar(50) NULL, Estado smallint NULL)";
@@ -384,6 +388,12 @@ RETURN 1";
 
         [TestMethod]
         public void CodigosMaestros_CentrosCosteYDepartamentos_ConLoQueRellenanYDeQueDependen() => Escenario(nameof(CodigosMaestros_CentrosCosteYDepartamentos_ConLoQueRellenanYDeQueDependen));
+
+        [TestMethod]
+        public void SeriesCambioDeAnio_ComoElUpdateDeSiempre_IdempotenteYSinBajar() => Escenario(nameof(SeriesCambioDeAnio_ComoElUpdateDeSiempre_IdempotenteYSinBajar));
+
+        [TestMethod]
+        public void SeriesCambioDeAnio_FallaElRastro_NoCambiaNinguna() => Escenario(nameof(SeriesCambioDeAnio_FallaElRastro_NoCambiaNinguna));
 
         [TestMethod]
         public void CodigosMaestros_LosDemasCampos_SusConsultasValen() => Escenario(nameof(CodigosMaestros_LosDemasCampos_SusConsultasValen));
@@ -690,7 +700,7 @@ RETURN 1";
         private void Limpiar()
         {
             foreach (string tabla in CaminosTodoONadaLocalDbTests.TABLAS.Concat(new[] { "Almacenes", "FallosProvocados", "EnviosAgenciaPerdidos", "AsientosPrueba", "ClientesAnulacionPendiente",
-                "Delegaciones", "Departamentos", "TiposRuta", "TiposApunte", "Diarios" }))
+                "Delegaciones", "Departamentos", "TiposRuta", "TiposApunte", "Diarios", "Series" }))
             {
                 Sql($"DELETE FROM dbo.[{tabla}]");
             }
@@ -1944,6 +1954,69 @@ IF EXISTS (SELECT 1 FROM inserted WHERE Contacto = '3') RAISERROR('Fallo provoca
             CollectionAssert.AreEqual(new[] { "ALG ADM Administración", "REI ADM Administración Reina" },
                 departamentos.Select(d => $"{d.DependeDe["Delegacion"]} {d.Codigo} {d.Descripcion}").ToArray());
             Assert.IsTrue(departamentos.All(d => d.Rellena == null));
+        }
+
+        private void SeriesDePrueba() => Sql("INSERT INTO dbo.Series (Empresa, [Número], [Descripción], [Factura Inicial], Contador) VALUES " +
+            "('1', 'NV', 'Nueva Visión', '2600000', '2620677'), ('1', 'RC', 'Rectificativas', '2600000', '2600000'), ('3', 'GB', 'Global', '2500000', '2500010'), ('6', 'AN', 'Año nuevo', '2600000', '2700004')");
+
+        private string LasSeries() => (string)Valor("SELECT (SELECT CAST(RTRIM(Empresa) + RTRIM([Número]) + ' ' + RTRIM([Factura Inicial]) + ' ' + RTRIM(Contador) + ';' AS varchar(60)) FROM dbo.Series ORDER BY Empresa, [Número] FOR XML PATH(''))");
+
+        private async Task SeriesCambioDeAnio_ComoElUpdateDeSiempre_IdempotenteYSinBajar()
+        {
+            var servicio = new NestoAPI.Infraestructure.Facturas.CambioAnio.ServicioCambioAnioSeries(Contexto);
+            SeriesDePrueba();
+            Sql("UPDATE dbo.Series SET [Factura Inicial] = '2700000'");
+            string aMano = LasSeries();
+            Sql("DELETE FROM dbo.Series");
+            SeriesDePrueba();
+            string antes = LasSeries();
+
+            NestoAPI.Infraestructure.Facturas.CambioAnio.ResultadoCambioAnioSeriesDTO r = await servicio.Cambiar(2027, true, "Carlos").ConfigureAwait(false);
+            Assert.AreEqual(4, r.Cambios.Count);
+            Assert.IsTrue(r.TienePermiso);
+            Assert.AreEqual(antes, LasSeries(), "El ensayo no escribe");
+            Assert.AreEqual(0, Rastros("SeriesCambioAnio"));
+
+            r = await servicio.Cambiar(2027, false, "Carlos").ConfigureAwait(false);
+            Assert.AreEqual(aMano, LasSeries(), "Lo mismo que el UPDATE a mano");
+            Assert.AreEqual("1NV 2700000 2700000;1RC 2700000 2700000;3GB 2700000 2700000;6AN 2700000 2700004;", LasSeries());
+            Assert.AreEqual("2700004", r.Cambios.Single(c => c.Serie == "AN").ContadorNuevo);
+            Assert.AreEqual(1, Rastros("SeriesCambioAnio"));
+
+            // El repaso, con facturas ya hechas y una serie nueva de enero
+            Sql("UPDATE dbo.Series SET Contador = '2700050' WHERE [Número] = 'NV'");
+            Sql("INSERT INTO dbo.Series (Empresa, [Número], [Factura Inicial], Contador) VALUES ('1', 'FU', '2800000', '2800000')");
+            string enEnero = LasSeries();
+            r = await servicio.Cambiar(2027, false, "Carlos").ConfigureAwait(false);
+            Assert.AreEqual(0, r.Cambios.Count);
+            Assert.AreEqual(5, r.SeriesAlDia);
+            Assert.AreEqual(enEnero, LasSeries());
+            Assert.AreEqual(1, Rastros("SeriesCambioAnio"));
+        }
+
+        private async Task SeriesCambioDeAnio_FallaElRastro_NoCambiaNinguna()
+        {
+            SeriesDePrueba();
+            string antes = LasSeries();
+            Sql("CREATE TRIGGER trgPruebaRastroSeries ON dbo.Modificaciones AFTER INSERT AS THROW 50001, 'Fallo provocado', 1");
+            try
+            {
+                bool fallo = false;
+                try
+                {
+                    _ = await new NestoAPI.Infraestructure.Facturas.CambioAnio.ServicioCambioAnioSeries(Contexto).Cambiar(2027, false, "Carlos").ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    fallo = true;
+                }
+                Assert.IsTrue(fallo);
+                Assert.AreEqual(antes, LasSeries());
+            }
+            finally
+            {
+                Sql("DROP TRIGGER trgPruebaRastroSeries");
+            }
         }
 
         private async Task CodigosMaestros_LosDemasCampos_SusConsultasValen()

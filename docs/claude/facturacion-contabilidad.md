@@ -1874,3 +1874,20 @@ La ventana «Diario» de Nesto (sustituye a «Diario Contable» de Nesto viejo) 
   protegen el UPDLOCK de las líneas existentes y la comparación, pero una línea que inserte justo mientras se contabiliza entraría.
 - En las empresas que no son la 1, `CopiarClienteSiEsDeOtraEmpresa` (extraído de `CrearLineas`) antes de contabilizar.
 - `DiarioContableLocalDbTests` prueba todo esto con `prdContabilizar` y el disparador de producción copiados tal cual (29/12/26). Las consultas, SIN MEDIR.
+
+## Series de facturas: el cambio de año se hace solo (Carlos 30/12/26)
+
+Hasta 2026 Carlos lanzaba a mano cada 1 de enero `update series set [factura inicial] = '2700000'` (los dos dígitos del año y cinco ceros). El disparador
+`trgSeriesUpdateFacturaInicial` sube el `Contador` a la factura inicial donde está por debajo.
+
+- **Job de Hangfire `series-cambio-anio`**: 1 de enero a las 0:05 de Madrid, aunque sea fiesta. **Repaso `series-cambio-anio-repaso`**: cada día de enero a las
+  6:00, por si el servidor estaba parado o falló. Los dos llaman a lo mismo (`CambioAnioSeriesJobsService`, `ServicioCambioAnioSeries`), sin reintentos.
+- **Regla** (`ReglaCambioAnioSeries`): todas las empresas, solo las series cuya factura inicial está por debajo de la del año (o vacía). Nunca baja un valor.
+  La que no sea un número de hasta siete cifras no se toca y sale en los avisos. Todo o nada; si no hay nada que cambiar, ni escribe ni manda correo.
+- Rastro en `Modificaciones` (Tabla `SeriesCambioAnio`: anterior y nuevo) y correo a Dirección e Informática con cada serie. **Si falla**, ELMAH
+  «[Series: cambio de año]» y correo «ATENCIÓN…» con el UPDATE para hacerlo a mano antes de la primera factura.
+- `POST api/Facturas/Series/CambioDeAnio?ensayo=true&anio=` (Dirección e Informática, ensayo por defecto): de verdad solo el año en curso; el siguiente, solo en
+  ensayo. Dice `TienePermiso` (si la cuenta de la API puede escribir en `dbo.Series`) y `Automatico` (el interruptor).
+- Interruptor `Facturacion.SeriesCambioDeAnio` en ParametrosUsuario «(defecto)»: sin fila = encendido; «0» o «Apagado» lo para.
+- **Permiso**: `Scripts/CambioAnioSeries_Permiso.sql` (GRANT SELECT, UPDATE; sa, SIN LANZAR el 30/12/26). No consta que la API lo tuviera: sin él puede fallar.
+- `dbo.Series` no está en el EDMX. Probado en LocalDB contra el UPDATE de siempre con un disparador que imita al de producción (`SeriesCambioDeAnio_*`).
