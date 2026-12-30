@@ -36,6 +36,10 @@ FROM dbo.CentrosCoste c WITH (NOLOCK) WHERE c.Empresa = @empresa AND c.Estado >=
 SELECT RTRIM(d.[Número]) AS Codigo, RTRIM(d.[Descripción]) AS Descripcion
 FROM dbo.Delegaciones d WITH (NOLOCK) WHERE d.Empresa = @empresa ORDER BY d.[Número]";
 
+        internal const string SQL_DEPARTAMENTOS = @"
+SELECT RTRIM(d.[Número]) AS Codigo, RTRIM(d.[Descripción]) AS Descripcion, RTRIM(d.[Delegación]) AS Delegacion
+FROM dbo.Departamentos d WITH (NOLOCK) WHERE d.Empresa = @empresa ORDER BY d.[Delegación], d.[Número]";
+
         internal const string SQL_ALMACENES = @"
 SELECT RTRIM(a.[Número]) AS Almacen, CAST(ISNULL(a.ControlUbicaciones, 0) AS bit) AS ConUbicaciones
 FROM dbo.Almacenes a WITH (NOLOCK) WHERE a.Empresa = @empresa";
@@ -57,9 +61,10 @@ HAVING SUM(u.Cantidad) > 0";
 
         internal const string SQL_PRECIO_MEDIO = "SELECT CAST(p.PrecioMedio AS decimal(19, 4)) FROM dbo.Productos p WITH (NOLOCK) WHERE p.Empresa = @empresa AND p.[Número] = @producto";
 
-        /// <summary>¿Está lanzado Scripts/Issue913c?</summary>
-        internal const string SQL_PROCEDIMIENTO_PREPARADO = @"
-SELECT COUNT(*) FROM sys.parameters p WHERE p.object_id = OBJECT_ID('dbo.prdPasarProductoAInmovilizado') AND p.name IN ('@Grupo', '@UsuarioApi')";
+        /// <summary>Qué admite el procedimiento: @Grupo y @UsuarioApi (Scripts/Issue913c) y la imputación del asiento (Issue913d).</summary>
+        internal const string SQL_PARAMETROS_PROCEDIMIENTO = "SELECT CAST(p.name AS varchar(128)) FROM sys.parameters p WHERE p.object_id = OBJECT_ID('dbo.prdPasarProductoAInmovilizado')";
+        internal static readonly string[] PARAMETROS_913C = { "@Grupo", "@UsuarioApi" };
+        internal static readonly string[] PARAMETROS_913D = { "@DelegacionAsiento", "@CentroCosteAsiento", "@Departamento" };
 
         private Task<List<T>> Consulta<T>(string sql, string producto = null)
         {
@@ -77,12 +82,15 @@ SELECT COUNT(*) FROM sys.parameters p WHERE p.object_id = OBJECT_ID('dbo.prdPasa
 
         public async Task<DatosAltaInmovilizado> Leer(string producto)
         {
+            var parametros = new HashSet<string>(await Consulta<string>(SQL_PARAMETROS_PROCEDIMIENTO).ConfigureAwait(false), StringComparer.OrdinalIgnoreCase);
             var datos = new DatosAltaInmovilizado
             {
                 Grupos = await Consulta<GrupoInmovilizadoDTO>(SQL_GRUPOS).ConfigureAwait(false),
                 CentrosCoste = await Consulta<CodigoAltaInmovilizadoDTO>(SQL_CENTROS_COSTE).ConfigureAwait(false),
                 Delegaciones = await Consulta<CodigoAltaInmovilizadoDTO>(SQL_DELEGACIONES).ConfigureAwait(false),
-                ProcedimientoPreparado = (await Consulta<int>(SQL_PROCEDIMIENTO_PREPARADO).ConfigureAwait(false)).FirstOrDefault() == 2
+                Departamentos = await Consulta<DepartamentoAltaInmovilizadoDTO>(SQL_DEPARTAMENTOS).ConfigureAwait(false),
+                ProcedimientoPreparado = PARAMETROS_913C.All(parametros.Contains),
+                ProcedimientoConImputacion = PARAMETROS_913D.All(parametros.Contains)
             };
             if (!string.IsNullOrWhiteSpace(producto))
             {
@@ -105,19 +113,30 @@ SELECT COUNT(*) FROM sys.parameters p WHERE p.object_id = OBJECT_ID('dbo.prdPasa
         internal const string SQL = @"SET DATEFORMAT dmy;
 EXEC @Resultado = dbo.prdPasarProductoAInmovilizado @Empresa, @Producto, @Almacen, @Delegacion, @CentroCoste, @Pasillo, @Fila, @Columna, @Grupo = @Grupo, @UsuarioApi = @Usuario";
 
+        /// <summary>Con Scripts/Issue913d: la delegación del asiento y del extracto es la del inmovilizado, no la de quien lo pide.</summary>
+        internal const string SQL_IMPUTACION = ", @DelegacionAsiento = @Delegacion, @CentroCosteAsiento = @CentroCoste, @Departamento = @Departamento";
+
         internal static async Task<int> Ejecutar(NVEntities db, ResultadoAltaInmovilizadoDTO plan, string usuario)
         {
             var resultado = new SqlParameter("@Resultado", SqlDbType.Int) { Direction = ParameterDirection.Output };
             SqlParameter Tres(string nombre, string valor) => new SqlParameter(nombre, SqlDbType.Char, 3) { Value = (object)valor ?? DBNull.Value };
             try
             {
-                _ = await db.Database.ExecuteSqlCommandAsync(SQL, resultado,
+                var parametros = new List<object>
+                {
+                    resultado,
                     Tres("@Empresa", Constantes.Empresas.EMPRESA_POR_DEFECTO),
                     new SqlParameter("@Producto", SqlDbType.Char, 15) { Value = plan.Producto },
                     Tres("@Almacen", plan.Almacen), Tres("@Delegacion", plan.Delegacion), Tres("@CentroCoste", plan.CentroCoste),
                     Tres("@Pasillo", plan.HuecoElegido?.Pasillo), Tres("@Fila", plan.HuecoElegido?.Fila), Tres("@Columna", plan.HuecoElegido?.Columna),
                     Tres("@Grupo", plan.Grupo),
-                    new SqlParameter("@Usuario", SqlDbType.VarChar, 30) { Value = usuario }).ConfigureAwait(false);
+                    new SqlParameter("@Usuario", SqlDbType.VarChar, 30) { Value = usuario }
+                };
+                if (plan.ImputaElAsiento)
+                {
+                    parametros.Add(Tres("@Departamento", plan.Departamento));
+                }
+                _ = await db.Database.ExecuteSqlCommandAsync(plan.ImputaElAsiento ? SQL + SQL_IMPUTACION : SQL, parametros.ToArray()).ConfigureAwait(false);
             }
             catch (SqlException ex)
             {
@@ -208,7 +227,8 @@ SELECT COUNT(*) FROM dbo.CabAlquileres WHERE Empresa = @Empresa AND [Número] = 
                     {
                         Value = JsonConvert.SerializeObject(new
                         {
-                            plan.Inmovilizado, plan.Producto, plan.NumeroSerie, SerieNoConocidaConfirmada = !plan.SerieConocida, plan.Almacen, plan.Hueco, plan.Grupo, plan.Meses, plan.Registro, plan.Importe
+                            plan.Inmovilizado, plan.Producto, plan.NumeroSerie, SerieNoConocidaConfirmada = !plan.SerieConocida, plan.Almacen, plan.Hueco, plan.Grupo, plan.Meses, plan.Registro, plan.Importe,
+                            plan.Delegacion, plan.CentroCoste, plan.Departamento, plan.ImputaElAsiento
                         })
                     },
                     new SqlParameter("@UsuarioRastro", SqlDbType.NVarChar, 50) { Value = quien }).ConfigureAwait(false);

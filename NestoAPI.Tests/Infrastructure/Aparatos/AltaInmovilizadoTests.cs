@@ -53,7 +53,9 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             Stock = { S("1", "ALG", 2), S("3", "ALG", 1), S("1", "ALC", 1), S("3", "REI", 1) },
             Huecos = { H("001", 2) },
             PrecioMedio = 250.5M,
-            ProcedimientoPreparado = true
+            Departamentos = { new DepartamentoAltaInmovilizadoDTO { Codigo = "ADM", Delegacion = "ALG" }, new DepartamentoAltaInmovilizadoDTO { Codigo = "ALM", Delegacion = "ALG" } },
+            ProcedimientoPreparado = true,
+            ProcedimientoConImputacion = true
         };
 
         private static GrupoInmovilizadoDTO G(string n, string d, int meses, string cuenta = "20600000") => new GrupoInmovilizadoDTO { Numero = n, Descripcion = d, Meses = meses, CuentaInmovilizado = cuenta, TieneCoeficiente = true };
@@ -184,10 +186,43 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
         }
 
         [TestMethod]
+        public void Plan_Imputacion_DepartamentoPorDefectoIndicadoYSinElScript()
+        {
+            DatosAparatos datos = Datos();
+            datos.Compras.Add(C("101266"));
+            DatosAltaInmovilizado alta = Alta();
+            PeticionAltaInmovilizadoDTO peticion = Pet();
+
+            ResultadoAltaInmovilizadoDTO p = ReglaAltaInmovilizado.Planificar(peticion, datos, alta);
+            Assert.AreEqual("ADM", p.Departamento);
+            Assert.IsTrue(p.ImputaElAsiento);
+            StringAssert.Contains(string.Join(" ", p.Pasos), "delegación ALG, centro de coste CA y departamento ADM");
+            peticion.Departamento = "alm";
+            Assert.AreEqual("ALM", ReglaAltaInmovilizado.Planificar(peticion, datos, alta).Departamento);
+
+            // Cada departamento es de una delegación: el indicado, 400; el de siempre, sin él y se avisa
+            peticion.Delegacion = "ALC";
+            Rechaza(CodigosAltaInmovilizado.DATOS_INCOMPLETOS, HttpStatusCode.BadRequest, peticion, datos, alta, "ALM", "ALC");
+            peticion.Departamento = null;
+            p = ReglaAltaInmovilizado.Planificar(peticion, datos, alta);
+            Assert.IsNull(p.Departamento);
+            Assert.IsTrue(p.Avisos.Any(a => a.Contains("ALC no tiene el departamento ADM")));
+
+            alta.ProcedimientoConImputacion = false;
+            p = ReglaAltaInmovilizado.Planificar(peticion, datos, alta);
+            Assert.IsTrue(p.SePuedeCrear, "Como ahora");
+            Assert.IsFalse(p.ImputaElAsiento);
+            CollectionAssert.Contains(p.Avisos, ReglaAltaInmovilizado.SIN_IMPUTACION);
+        }
+
+        [TestMethod]
         public async Task Grupos_ProponenElCentroCA_SiExiste()
         {
             DatosAltaInmovilizado alta = Alta();
             Assert.AreEqual("CA", (await Servicio(null, alta).Grupos(null)).CentroCostePropuesto);
+            Assert.AreEqual("ADM", (await Servicio(null, alta).Grupos(null)).DepartamentoPropuesto);
+            alta.ProcedimientoConImputacion = false;
+            Assert.IsNull((await Servicio(null, alta).Grupos(null)).DepartamentoPropuesto);
             alta.CentrosCoste.Clear();
             Assert.IsNull((await Servicio(null, alta).Grupos(null)).CentroCostePropuesto);
         }

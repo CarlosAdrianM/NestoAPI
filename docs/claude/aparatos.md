@@ -122,8 +122,13 @@ su línea del índice. (Las etiquetas de inmovilizado están en `almacen-etiquet
   prdExtrProducto y prdInsertarInmovilizadoInicial). SUPUESTO de la prueba: PreContabilidad.[Nº Documento] tiene un valor por defecto en producción.
 - Vale para cualquier aparato con número de serie, se alquile o no: el de exposición de una tienda se inmoviliza sin registro ni cliente
   (`Crear_DesdeReina_SinRegistroNiCliente`). El stock no se lleva por serie: los almacenes son los del producto y `AlmacenEntrada` solo orienta.
-- Departamento (Carlos quería «ADM»): FUERA. El procedimiento no lo lleva en ningún sitio, ni la ficha, y su asiento tampoco pone centro de coste;
-  haría falta otro cambio. Y la delegación del extracto y del asiento es la DelegaciónDefecto de quien lo pide (la del inmovilizado si no tiene).
+- Imputación del asiento y del extracto (Carlos 30/12/26): `Scripts/Issue913d_prdPasarProductoAInmovilizado_Imputacion.sql` (sa, SIN LANZAR) añade al
+  procedimiento `@DelegacionAsiento`, `@CentroCosteAsiento` y `@Departamento`, opcionales: sin ellos (Nesto viejo) deja lo mismo que hoy
+  (`ElScript913d_NoCambiaNadaSinSusParametros` compara las filas enteras). La API mira qué parámetros tiene: con el script, los dos llevan la
+  delegación del inmovilizado (la del almacén, si no se cambia), CA y «ADM» (`Departamento` en el POST; `DepartamentoPropuesto` y `Departamentos` en Grupos); sin él, la DelegaciónDefecto
+  de quien lo pide y nada más, y el ensayo lo avisa (`ImputaElAsiento`). Un departamento es de UNA delegación: el indicado que no exista en ella, 400; si no
+  existe ADM, va sin departamento y se avisa. La ficha no tiene departamento. SUPUESTO: prdExtrProducto lleva centro y departamento al extracto (en
+  la prueba es un doble). Nesto no manda aún el departamento: va el de por defecto.
 - Consultas SIN MEDIR: las de `LectorAltaInmovilizadoSql`.
 - Nesto: pestaña «Pasar a inmovilizado» de la ventana de Alquileres, solo si PuedeCrear; delegación y centro de coste propuestos y cambiables.
 

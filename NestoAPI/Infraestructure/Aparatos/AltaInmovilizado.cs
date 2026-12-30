@@ -52,6 +52,12 @@ namespace NestoAPI.Infraestructure.Aparatos
         public string Descripcion { get; set; }
     }
 
+    public class DepartamentoAltaInmovilizadoDTO : CodigoAltaInmovilizadoDTO
+    {
+        /// <summary>Cada departamento es de una delegación.</summary>
+        public string Delegacion { get; set; }
+    }
+
     public class StockAltaFila
     {
         public string Empresa { get; set; }
@@ -90,6 +96,9 @@ namespace NestoAPI.Infraestructure.Aparatos
         public decimal? PrecioMedio { get; set; }
         /// <summary>Scripts/Issue913c lanzado (@Grupo y @UsuarioApi).</summary>
         public bool ProcedimientoPreparado { get; set; }
+        /// <summary>Scripts/Issue913d lanzado: el asiento y el extracto llevan la delegación, el centro de coste y el departamento que se le digan.</summary>
+        public bool ProcedimientoConImputacion { get; set; }
+        public List<DepartamentoAltaInmovilizadoDTO> Departamentos { get; set; } = new List<DepartamentoAltaInmovilizadoDTO>();
     }
 
     // ---------------------------------------------------------------- lo que se devuelve
@@ -141,6 +150,9 @@ namespace NestoAPI.Infraestructure.Aparatos
         public string Motivo { get; set; }
         /// <summary>«CA», si existe en la lista.</summary>
         public string CentroCostePropuesto { get; set; }
+        /// <summary>«ADM». Null mientras no se lance Scripts/Issue913d: no iría a ningún sitio.</summary>
+        public string DepartamentoPropuesto { get; set; }
+        public List<DepartamentoAltaInmovilizadoDTO> Departamentos { get; set; } = new List<DepartamentoAltaInmovilizadoDTO>();
         public List<CodigoAltaInmovilizadoDTO> CentrosCoste { get; set; } = new List<CodigoAltaInmovilizadoDTO>();
         public List<CodigoAltaInmovilizadoDTO> Delegaciones { get; set; } = new List<CodigoAltaInmovilizadoDTO>();
     }
@@ -158,6 +170,8 @@ namespace NestoAPI.Infraestructure.Aparatos
         public string Delegacion { get; set; }
         /// <summary>Sin él, <see cref="ReglaAltaInmovilizado.CENTRO_COSTE"/>.</summary>
         public string CentroCoste { get; set; }
+        /// <summary>Del extracto y del asiento (la ficha no lo tiene). Sin él, <see cref="ReglaAltaInmovilizado.DEPARTAMENTO"/>.</summary>
+        public string Departamento { get; set; }
         /// <summary>El hueco, en los almacenes con ubicaciones. Sin él, el único que haya.</summary>
         public string Pasillo { get; set; }
         public string Fila { get; set; }
@@ -193,6 +207,10 @@ namespace NestoAPI.Infraestructure.Aparatos
         public int StockDespues { get; set; }
         public string Delegacion { get; set; }
         public string CentroCoste { get; set; }
+        /// <summary>Null sin Scripts/Issue913d o si la delegación no lo tiene.</summary>
+        public string Departamento { get; set; }
+        /// <summary>El asiento y el extracto llevan esta delegación, centro de coste y departamento; false, la delegación de quien lo crea y nada más.</summary>
+        public bool ImputaElAsiento { get; set; }
         public int? Registro { get; set; }
         /// <summary>Lo que se hace, paso a paso y de usted, para enseñarlo antes de confirmar.</summary>
         public List<string> Pasos { get; set; } = new List<string>();
@@ -316,6 +334,11 @@ namespace NestoAPI.Infraestructure.Aparatos
 
         /// <summary>El de todos los inmovilizados (Carlos 30/12/26); se puede indicar otro.</summary>
         public const string CENTRO_COSTE = "CA";
+
+        /// <summary>El del extracto de producto y el asiento (Carlos 30/12/26); se puede indicar otro.</summary>
+        public const string DEPARTAMENTO = "ADM";
+
+        internal const string SIN_IMPUTACION = "El asiento y el extracto de producto llevarán la delegación por defecto de quien lo crea, sin centro de coste ni departamento: falta lanzar el script Issue913d.";
 
         internal const string SIN_REGISTRO = "No hay registro en Alquileres con esta serie: no se enlaza ninguno. No hace falta para crearlo; hágalo después si quiere dejar apuntado dónde está el aparato.";
 
@@ -490,6 +513,7 @@ namespace NestoAPI.Infraestructure.Aparatos
                 CentroCoste = centroCoste
             };
 
+            Imputar(plan, peticion.Departamento, alta);
             Serie(plan, serie, peticion, datos);
             Salida(plan, peticion, alta);
 
@@ -530,6 +554,28 @@ namespace NestoAPI.Infraestructure.Aparatos
             }
             plan.Pasos = Pasos(plan);
             return plan;
+        }
+
+        /// <summary>La delegación, el centro de coste y el departamento del extracto y del asiento: los de la ficha, si el procedimiento los admite.</summary>
+        private static void Imputar(ResultadoAltaInmovilizadoDTO plan, string pedido, DatosAltaInmovilizado alta)
+        {
+            plan.ImputaElAsiento = alta.ProcedimientoConImputacion;
+            if (!plan.ImputaElAsiento)
+            {
+                plan.Avisos.Add(SIN_IMPUTACION);
+                return;
+            }
+            string departamento = ReglaSituacionAparato.Clave(pedido);
+            bool indicado = departamento.Length > 0;
+            departamento = indicado ? departamento : DEPARTAMENTO;
+            bool existe = alta.Departamentos.Any(d => ReglaSituacionAparato.Clave(d.Codigo) == departamento && ReglaSituacionAparato.Clave(d.Delegacion) == plan.Delegacion);
+            Exigir(existe || !indicado, $"El departamento {departamento} no existe en la delegación {plan.Delegacion}.");
+            if (existe)
+            {
+                plan.Departamento = departamento;
+                return;
+            }
+            plan.Avisos.Add($"La delegación {plan.Delegacion} no tiene el departamento {DEPARTAMENTO}: el asiento irá sin departamento.");
         }
 
         private static void Exigir(bool cumple, string mensaje)
@@ -661,7 +707,7 @@ namespace NestoAPI.Infraestructure.Aparatos
                 $"Se da de baja 1 unidad de {p.Producto} en {p.Almacen}{(p.Hueco == null ? string.Empty : $" (hueco {p.Hueco})")}: de {p.StockAntes} pasa a {p.StockDespues}.",
                 $"Se crea el inmovilizado «{p.Descripcion}», delegación {p.Delegacion}, centro de coste {p.CentroCoste}.",
                 $"Se amortiza en {(p.Meses.HasValue ? p.Meses + " meses" : "los meses de su grupo")} (grupo {p.Grupo}, {p.NombreGrupo}).",
-                $"Se contabilizan {p.Importe:N2} € en la cuenta {p.CuentaInmovilizado}."
+                $"Se contabilizan {p.Importe:N2} € en la cuenta {p.CuentaInmovilizado}{(p.ImputaElAsiento ? $", delegación {p.Delegacion}, centro de coste {p.CentroCoste}{(p.Departamento == null ? string.Empty : $" y departamento {p.Departamento}")}" : string.Empty)}."
             };
             if (p.Registro.HasValue)
             {
@@ -733,6 +779,8 @@ namespace NestoAPI.Infraestructure.Aparatos
                 GrupoPropuesto = propuesto?.Numero?.Trim(),
                 Motivo = motivo,
                 CentroCostePropuesto = alta.CentrosCoste.FirstOrDefault(c => ReglaSituacionAparato.Clave(c.Codigo) == ReglaAltaInmovilizado.CENTRO_COSTE)?.Codigo?.Trim(),
+                DepartamentoPropuesto = alta.ProcedimientoConImputacion ? ReglaAltaInmovilizado.DEPARTAMENTO : null,
+                Departamentos = alta.Departamentos,
                 CentrosCoste = alta.CentrosCoste,
                 Delegaciones = alta.Delegaciones
             };

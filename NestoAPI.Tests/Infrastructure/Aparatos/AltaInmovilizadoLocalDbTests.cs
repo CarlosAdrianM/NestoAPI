@@ -37,7 +37,7 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             "LinPedidoCmp", "Inmovilizados", "ParámetrosUsuario", "Modificaciones" };
 
         internal static readonly string[] OTRAS = { "Diarios", "ContadoresEmpresa", "CamposNecesarios", "GruposCliente", "GruposProveedor", "TiposApunte", "FallosProvocados",
-            "GruposInmovilizado", "Almacenes", "Delegaciones", "ProductosAlquiler", "NumerosSerie", "EmpresasRelacionadas", "InmovilizadosIniciales" };
+            "GruposInmovilizado", "Almacenes", "Delegaciones", "Departamentos", "ProductosAlquiler", "NumerosSerie", "EmpresasRelacionadas", "InmovilizadosIniciales" };
 
         private static string baseDatos;
         private static string motivoSinProbar;
@@ -54,10 +54,13 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             }
         }
 
+        internal const string SCRIPT_913C = "Issue913c_prdPasarProductoAInmovilizado_GrupoYUsuario.sql";
+        internal const string SCRIPT_913D = "Issue913d_prdPasarProductoAInmovilizado_Imputacion.sql";
+
         /// <summary>El ALTER del script, tal cual (sin USE ni GRANT: la cuenta de la API no existe aquí).</summary>
-        internal static string AlterDelScript()
+        internal static string AlterDelScript(string script = SCRIPT_913C)
         {
-            string ruta = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "Scripts", "Issue913c_prdPasarProductoAInmovilizado_GrupoYUsuario.sql"));
+            string ruta = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "Scripts", script));
             return Regex.Split(File.ReadAllText(ruta), @"^\s*GO\s*$", RegexOptions.Multiline).Single(l => l.TrimStart().StartsWith("ALTER PROCEDURE", StringComparison.Ordinal));
         }
 
@@ -73,6 +76,7 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             yield return "CREATE TABLE dbo.GruposInmovilizado (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] char(50) NULL, CtaInmovilizado char(10) NULL, CoeficienteLineal decimal(9, 4) NULL, [NºCuotas] smallint NULL)";
             yield return "CREATE TABLE dbo.Almacenes (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, ControlUbicaciones bit NOT NULL)";
             yield return "CREATE TABLE dbo.Delegaciones (Empresa char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
+            yield return "CREATE TABLE dbo.Departamentos (Empresa char(3) NOT NULL, [Delegación] char(3) NOT NULL, [Número] char(3) NOT NULL, [Descripción] varchar(50) NULL)";
             yield return "CREATE TABLE dbo.ProductosAlquiler ([Número] char(15) NOT NULL)";
             yield return "CREATE TABLE dbo.NumerosSerie (Producto char(15) NOT NULL, NumSerie varchar(30) NOT NULL)";
             yield return "CREATE TABLE dbo.EmpresasRelacionadas (Empresa char(3) NOT NULL, Enlazada char(3) NOT NULL, Inmovilizados bit NOT NULL)";
@@ -99,8 +103,8 @@ BEGIN
     ROLLBACK
     RETURN -1
 END
-INSERT INTO dbo.ExtractoProducto (Empresa, [Número], [Almacén], Grupo, Cantidad, Fecha, Texto, [Delegación], [Forma Venta], Diario, Usuario)
-SELECT Empresa, [Número], [Almacén], Grupo, Cantidad, Fecha, Texto, [Delegación], [Forma Venta], Diario, ISNULL(@Usuario, SYSTEM_USER) FROM dbo.PreExtrProducto WHERE Empresa = @Empresa AND Diario = @Diario
+INSERT INTO dbo.ExtractoProducto (Empresa, [Número], [Almacén], Grupo, Cantidad, Fecha, Texto, [Delegación], [Forma Venta], Diario, Usuario, CentroCoste, Departamento)
+SELECT Empresa, [Número], [Almacén], Grupo, Cantidad, Fecha, Texto, [Delegación], [Forma Venta], Diario, ISNULL(@Usuario, SYSTEM_USER), CentroCoste, Departamento FROM dbo.PreExtrProducto WHERE Empresa = @Empresa AND Diario = @Diario
 UPDATE u SET Cantidad = u.Cantidad + p.Cantidad FROM dbo.Ubicaciones u INNER JOIN dbo.PreExtrProducto p
     ON p.Empresa = u.Empresa AND p.[Número] = u.[Número] AND p.[Almacén] = u.[Almacén] AND p.Pasillo = u.Pasillo AND p.Fila = u.Fila AND p.Columna = u.Columna WHERE p.Diario = @Diario
 DELETE FROM dbo.PreExtrProducto WHERE Empresa = @Empresa AND Diario = @Diario
@@ -210,6 +214,12 @@ IF EXISTS (SELECT 1 FROM dbo.FallosProvocados f INNER JOIN inserted i ON i.Tabla
 
         [TestMethod]
         public void ElScript_NoCambiaNadaParaNestoViejo() => Escenario(nameof(ElScript_NoCambiaNadaParaNestoViejo));
+
+        [TestMethod]
+        public void ElScript913d_NoCambiaNadaSinSusParametros() => Escenario(nameof(ElScript913d_NoCambiaNadaSinSusParametros));
+
+        [TestMethod]
+        public void ConElScript913d_AsientoYExtractoConLaImputacion() => Escenario(nameof(ConElScript913d_AsientoYExtractoConLaImputacion));
 
         [TestMethod]
         public void FallaElStock_NoQuedaNada() => Escenario(nameof(FallaElStock_NoQuedaNada));
@@ -323,6 +333,7 @@ IF EXISTS (SELECT 1 FROM dbo.FallosProvocados f INNER JOIN inserted i ON i.Tabla
                 ('1', '021', 'Aparatos 12 meses', '22300003', 1, 12), ('1', '001', '* Antiguo', '22300009', 1, 12), ('1', '002', 'Sin cuenta', NULL, 1, 12)");
             Sql("INSERT INTO dbo.Almacenes VALUES ('1', 'ALG', 1), ('1', 'ALC', 0)");
             Sql("INSERT INTO dbo.Delegaciones VALUES ('1', 'ALG', 'Algete'), ('1', 'ALC', 'Alcobendas')");
+            Sql("INSERT INTO dbo.Departamentos VALUES ('1', 'ALG', 'ADM', 'Administración'), ('1', 'REI', 'ADM', 'Administración')");
             Sql("INSERT INTO dbo.CentrosCoste (Empresa, [Número], [Descripción], Estado) VALUES ('1', 'CA', 'Central', 0), ('1', 'XX', 'Anulado', -1)");
             Sql("INSERT INTO dbo.Productos (Empresa, [Número], Nombre, Grupo, PrecioMedio) VALUES ('1', '40252', 'DEPILADOR ELÉCTRICO DEPIBLEND', 'APA', 250.50)");
             Sql(@"INSERT INTO dbo.ExtractoProducto (Empresa, [Número], [Almacén], Grupo, Cantidad) VALUES ('1', '40252', 'ALG', 'APA', 2), ('3', '40252', 'ALG', 'APA', 1), ('1', '40252', 'ALC', 'APA', 1)");
@@ -476,6 +487,75 @@ IF EXISTS (SELECT 1 FROM dbo.FallosProvocados f INNER JOIN inserted i ON i.Tabla
             Datos();
             PonerElDeProduccion();
             Assert.AreEqual(Llamar(), conElScript);
+        }
+
+        /// <summary>Ocho parámetros (Nesto viejo) y diez (la API de antes), con almacén de ubicaciones y sin ellas: con Issue913c y con Issue913d, las mismas filas ENTERAS.</summary>
+        private void ElScript913d_NoCambiaNadaSinSusParametros()
+        {
+            const string OCHO = "EXEC dbo.prdPasarProductoAInmovilizado '1', '40252', 'ALG', 'ALC', 'CA', '008', '001', '004'";
+            const string DIEZ = "EXEC dbo.prdPasarProductoAInmovilizado '1', '40252', 'ALC', 'ALC', 'CA', NULL, NULL, NULL, @Grupo = '021', @UsuarioApi = 'NUEVAVISION\\Paloma'";
+            string Filas(string tabla, string donde, params string[] sin)
+            {
+                // Todas las columnas salvo las que cambian solas de una vez a otra
+                string columnas = Texto($@"SELECT (SELECT '+ ''|'' + ISNULL(CONVERT(varchar(100), ' + QUOTENAME(c.name) + '), ''(null)'')' FROM sys.columns c
+                    WHERE c.object_id = OBJECT_ID('dbo.{tabla}') AND c.name NOT IN ({string.Join(", ", sin.Concat(new[] { "-" }).Select(s => $"'{s}'"))}) ORDER BY c.column_id FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)')");
+                return Texto($"SELECT (SELECT ''{columnas} + CHAR(10) FROM dbo.{tabla} WHERE {donde} ORDER BY 1 FOR XML PATH(''))");
+            }
+            string Llamar(string llamada, string script)
+            {
+                foreach (string tabla in AltaInmovilizadoLocalDbTests.TABLAS.Concat(AltaInmovilizadoLocalDbTests.OTRAS))
+                {
+                    Sql($"DELETE FROM dbo.[{tabla}]");
+                }
+                Datos();
+                Sql(AltaInmovilizadoLocalDbTests.AlterDelScript(script));
+                foreach (string usuario in new[] { "STUFF(SYSTEM_USER, 1, PATINDEX('%\\%', SYSTEM_USER), '')", "'Paloma'" })
+                {
+                    Sql($"INSERT INTO dbo.[ParámetrosUsuario] (Empresa, Usuario, Clave, Valor) VALUES ('1', {usuario}, 'DelegaciónDefecto', 'ALG')");
+                }
+                Sql("SET DATEFORMAT dmy; " + llamada);
+                return Filas("Inmovilizados", "[Número] <> '1828'", "FechaCreación", "FechaModificación") + Filas("ExtractoProducto", "Cantidad = -1", "Nº Orden", "Fecha Modificación")
+                    + Filas("InmovilizadosIniciales", "1 = 1") + Filas("Contabilidad", "1 = 1", "Nº Orden", "Fecha Modificación");
+            }
+            foreach (string llamada in new[] { OCHO, DIEZ })
+            {
+                string antes = Llamar(llamada, AltaInmovilizadoLocalDbTests.SCRIPT_913C);
+                StringAssert.Contains(antes, "Paso de producto a inmovilizado");
+                StringAssert.Contains(antes, "73200000");
+                Assert.AreEqual(antes, Llamar(llamada, AltaInmovilizadoLocalDbTests.SCRIPT_913D));
+            }
+        }
+
+        /// <summary>Alguien de Algete inmoviliza el aparato que está en Reina: con el script, los dos dicen REI.</summary>
+        private async Task ConElScript913d_AsientoYExtractoConLaImputacion()
+        {
+            Sql("INSERT INTO dbo.[ParámetrosUsuario] (Empresa, Usuario, Clave, Valor) VALUES ('1', 'Paloma', 'DelegaciónDefecto', 'ALG')");
+            Sql("INSERT INTO dbo.Almacenes VALUES ('1', 'REI', 0)");
+            Sql("INSERT INTO dbo.Delegaciones VALUES ('1', 'REI', 'Reina')");
+            Sql("INSERT INTO dbo.ExtractoProducto (Empresa, [Número], [Almacén], Grupo, Cantidad) VALUES ('1', '40252', 'REI', 'APA', 2)");
+            var peticion = new PeticionAltaInmovilizadoDTO { Producto = "40252", NumeroSerie = "99236", Almacen = "REI" };
+            const string APUNTES = "SELECT (SELECT RTRIM([Nº Cuenta]) + ' ' + ISNULL([Delegación], '-') + ' ' + ISNULL(CAST(RTRIM(CentroCoste) AS varchar(3)), '-') + ' ' + ISNULL(CAST(RTRIM(Departamento) AS varchar(3)), '-') + ';' FROM dbo.Contabilidad ORDER BY [Nº Cuenta] FOR XML PATH(''))";
+            const string EXTRACTO = "SELECT TOP 1 [Delegación] + ' ' + ISNULL(CAST(RTRIM(CentroCoste) AS varchar(3)), '-') + ' ' + ISNULL(CAST(RTRIM(Departamento) AS varchar(3)), '-') FROM dbo.ExtractoProducto WHERE Cantidad = -1 ORDER BY [Nº Orden] DESC";
+
+            ResultadoAltaInmovilizadoDTO sinScript = await Crear(peticion);
+            CollectionAssert.Contains(sinScript.Avisos, ReglaAltaInmovilizado.SIN_IMPUTACION);
+            Assert.AreEqual("ALG - -", Texto(EXTRACTO));
+            Assert.AreEqual("22300001 ALG - -;73200000 ALG - -;", Texto(APUNTES));
+
+            Sql("DELETE FROM dbo.Contabilidad");
+            Sql(AltaInmovilizadoLocalDbTests.AlterDelScript(AltaInmovilizadoLocalDbTests.SCRIPT_913D));
+            peticion.NumeroSerie = "101266";
+            ResultadoAltaInmovilizadoDTO r = await Crear(peticion);
+            Assert.IsTrue(r.ImputaElAsiento);
+            Assert.AreEqual("REI CA ADM", Texto(EXTRACTO));
+            Assert.AreEqual("22300001 REI CA ADM;73200000 REI CA ADM;", Texto(APUNTES));
+            Assert.AreEqual("REI", Texto($"SELECT [Delegación] FROM dbo.Inmovilizados WHERE [Número] = '{r.Inmovilizado}'"));
+
+            // Con ubicaciones, y la delegación cambiada a mano
+            Sql("DELETE FROM dbo.Contabilidad");
+            r = await Crear(new PeticionAltaInmovilizadoDTO { Producto = "40252", NumeroSerie = "OTRA-1", ConfirmarSerieNoConocida = true, Almacen = "ALG", Delegacion = "REI" });
+            Assert.AreEqual("REI CA ADM", Texto(EXTRACTO));
+            Assert.AreEqual("22300001 REI CA ADM;73200000 REI CA ADM;", Texto(APUNTES));
         }
 
         private async Task FallaElStock_NoQuedaNada()
