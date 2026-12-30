@@ -1189,6 +1189,7 @@
     <Compile Include="Infraestructure\Buscador\Asesor\AsesorDTOs.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\BuscadorAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\DudaAsesor.cs" />
+    <Compile Include="Infraestructure\Buscador\Asesor\NombresInternosAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\PreguntaAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\EjemplosAsesor.cs" />
     <Compile Include="Infraestructure\Buscador\Asesor\VerificacionDudaAsesor.cs" />

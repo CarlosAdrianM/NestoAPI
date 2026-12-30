@@ -304,6 +304,7 @@
     <Compile Include="Infrastructure\Buscador\Asesor\ReglaPulidoAsesorTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\JuegoAsesorTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\PreguntaAsesorTests.cs" />
+    <Compile Include="Infrastructure\Buscador\Asesor\NombresInternosAsesorTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\VerificacionesAsesorTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\VerificacionesAsesorLocalDbTests.cs" />
     <Compile Include="Infrastructure\Buscador\Asesor\GestionAsesorLocalDbTests.cs" />

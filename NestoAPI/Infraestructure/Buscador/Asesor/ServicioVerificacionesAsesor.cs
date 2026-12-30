@@ -81,7 +81,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
             {
                 Mensaje = c.Mensaje.Id,
                 Pregunta = c.Mensaje.Pregunta?.Trim(),
-                Respuesta = r.Respuesta,
+                Respuesta = ReglaNombresInternosAsesor.Quitar(r.Respuesta), // las guardadas antes del 30/12/26 los llevan
                 Sabe = r.Sabe,
                 Nombrados = r.Nombrados,
                 Decide = directora,
@@ -168,7 +168,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 {
                     Mensaje = v.Mensaje.Id,
                     Pregunta = v.Mensaje.Pregunta?.Trim(),
-                    Respuesta = r.Respuesta,
+                    Respuesta = ReglaNombresInternosAsesor.Quitar(r.Respuesta), // las guardadas antes del 30/12/26 los llevan
                     Sabe = r.Sabe,
                     FechaPregunta = v.Mensaje.Fecha,
                     Estado = v.Estado,

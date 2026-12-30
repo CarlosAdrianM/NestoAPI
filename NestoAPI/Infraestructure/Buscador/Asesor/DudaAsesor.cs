@@ -172,7 +172,7 @@ namespace NestoAPI.Infraestructure.Buscador.Asesor
                 x.Cita = Texto(primera, "cita");
             }
             JToken respuesta = TextoPython.Get(r, "respuesta");
-            x.Respuesta = ReglaRespuestaAsesor.Limpiar(TextoPython.Verdad(respuesta) ? TextoPython.Str(respuesta) : string.Empty);
+            x.Respuesta = ReglaNombresInternosAsesor.Quitar(ReglaRespuestaAsesor.Limpiar(TextoPython.Verdad(respuesta) ? TextoPython.Str(respuesta) : string.Empty));
 
             foreach (JToken a in TextoPython.Elementos(TextoPython.Get(r, "se_apoya_en")))
             {

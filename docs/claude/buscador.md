@@ -442,3 +442,13 @@ en UNA regla pura, `ReglaVerificacionDuda` (`VerificacionDudaAsesor.cs`).
 - **Sin hacer**: convertir una que está en revisión en propuesta de criterio. Las aportaciones que hay nacen de valorar productos recomendados y
   habría que forzarlas: de momento, solo la lista con sus motivos.
 - El resumen mira las últimas 500 dudas abiertas. Consultas SIN MEDIR (medición «ay»).
+
+## Los nombres de los bloques no salen en las respuestas (Carlos 30/12/26)
+
+Caso real: «Además, en LO QUE SABEMOS se señala que se deben evitar aceites y cremas…». Son los nombres de los bloques del mensaje que se le manda
+al modelo. `ReglaNombresInternosAsesor.Quitar`, por programa y detrás de `ReglaRespuestaAsesor.Limpiar` (que es la del prototipo y no cambia), quita
+la cita («en LO QUE SABEMOS se señala que», «los avisos indican que», «según la información disponible,») y deja la frase entera: «Además, se deben
+evitar aceites y cremas…». La negación no se pierde («los avisos no indican que» → «no consta que») y lo que quede suelto deja de parecer una
+etiqueta («nuestra información», «avisos»). No toca «la ficha del producto indica…» ni «los avisos de la etiqueta». Solo en las dudas; las
+guardadas de antes no se cambian, pero se limpian al enseñarlas para verificar. Los textos del modelo no se han tocado: que `Sabe` diga «no» y luego
+conteste es cosa del texto DUDA.
