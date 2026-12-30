@@ -173,5 +173,43 @@ INSERT INTO dbo.Prepagos (Empresa, Pedido, Importe, CuentaContable, ConceptoAdic
             StringAssert.Contains(soloPrepago, "prepagos sin facturar 30.00 € (1)");
             Assert.IsFalse(soloPrepago.Contains("enlace"), soloPrepago);
         }
+
+        /// <summary>
+        /// Carlos 30/12/26 (apunte 3076986, pedido 930634): el cobro que se pasó al extracto con «Pasar al extracto» (Nº Documento = el
+        /// pedido) no sale mientras el pedido tenga líneas sin facturar; facturado entero, vuelve a salir. Lo demás, como siempre.
+        /// </summary>
+        [TestMethod]
+        public void ExtractoTiendaConPendiente_ElCobroDeUnPedidoSinFacturarNoSale_FacturadoOSinPedidoSi()
+        {
+            if (motivoSinProbar != null)
+            {
+                Assert.Inconclusive(motivoSinProbar);
+            }
+            Ejecutar(baseDatos, @"
+INSERT INTO dbo.CabPedidoVta (Empresa, [Número], [Nº Cliente], Contacto, Fecha, [Fecha Modificación], Usuario) VALUES
+    ('1', 930634, '31517', '0', '20261118', '20261118 10:00', 'tienda'),
+    ('1', 930635, '31517', '0', '20261118', '20261118 10:00', 'tienda'),
+    ('1', 930636, '40000', '0', '20261118', '20261118 10:00', 'otro cliente'),
+    ('1', 930637, '31517', '0', '20261118', '20261118 10:00', 'tienda');
+SET IDENTITY_INSERT dbo.LinPedidoVta ON;
+INSERT INTO dbo.LinPedidoVta (Empresa, [Número], [Nº Orden], Estado) VALUES
+    ('1', 930634, 6001, 4), ('1', 930634, 6002, 1), ('1', 930635, 6003, 4), ('1', 930636, 6004, 1), ('1', 930637, 6005, -1);
+SET IDENTITY_INSERT dbo.LinPedidoVta OFF;
+INSERT INTO dbo.ExtractoCliente (Empresa, [Número], Contacto, Fecha, TipoApunte, [Nº Documento], Concepto, Importe, ImportePdte, Usuario, [Fecha Modificación]) VALUES
+    ('1', '31517', '0', '20261201', '3', '930634', 'S/Pago pedido 930634 Tienda Online', -11.03, -11.03, 'Administracion', '20261201'),
+    ('1', '31517', '0', '20261201', '3', '930635', 'S/Pago pedido 930635 Tienda Online', -12, -12, 'Administracion', '20261201'),
+    ('1', '31517', '0', '20261201', '3', '930636', 'Pedido de otro cliente', -13, -13, 'Administracion', '20261201'),
+    ('1', '31517', '0', '20261201', '3', 'A CUENTA', 'Cobro sin pedido', -14, -14, 'Administracion', '20261201'),
+    ('1', '31517', '0', '20261201', '1', '930637', 'Factura con el número de un pedido', 15, 15, 'Administracion', '20261201');");
+
+            List<string> detalles = Medir("extracto-tienda-con-pendiente").Select(f => f.Detalle).ToList();
+
+            Assert.AreEqual(4, detalles.Count, string.Join(" | ", detalles));
+            Assert.IsFalse(detalles.Any(d => d.Contains("930634")), "El pedido 930634 aún tiene una línea en curso");
+            foreach (string pendiente in new[] { "-12.00 €", "-13.00 €", "-14.00 €", "15.00 €" })
+            {
+                Assert.IsTrue(detalles.Any(d => d.Contains(": " + pendiente)), pendiente);
+            }
+        }
     }
 }

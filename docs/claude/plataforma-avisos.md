@@ -270,7 +270,14 @@ antes de pasar a Avisos.
 | `prepagos-huerfanos` | Cobros | 01/11/26 | REUTILIZA `ConsultaPrepagosHuerfanos` (no SQL propio, no se duplica); el aviso sigue siendo el del job de las 7:20 |
 | `pedido-vacio-con-cobro` | Pedidos | 01/09/26 | CabPedidoVta sin LinPedidoVta, tocada hace más de 2 h, con alguna fila en Prepagos (Empresa, Pedido) sin Factura o un enlace de PagosTPV (EmpresaPedido, Pedido) con Estado «Autorizado»; el detalle da los importes y el NumeroOrden. Novedad 1658 (11/12/26). Desde el 14/12/26 el enlace cobrado NO sale si su apunte «Pago TPV» (ExtractoCliente, TipoApunte 3, [Nº Documento] = RIGHT(RTRIM(NumeroOrden), 10)) está liquidado o si su cobro es un prepago (orden en el concepto); con pendiente dice «cobro contabilizado sin liquidar: X €» y sin nada «sin contabilizar» |
 | `rectificativa-pendiente-sin-vincular` | Facturas | 01/12/26 | RectificativaPendiente cuya línea de LinPedidoVta ya está facturada (estado 4, factura desde el arranque, 30 min de margen): `VincularRectificativaPendiente` no pasó la vinculación o no borró la pendiente (el detalle dice cuál). Las copias facturan en NV y `rectificativa-sin-vinculacion` (RV/RC) no las ve. Capa 2, 11/12/26; `InvariantesLocalDbTests` la ejecuta contra LocalDB |
-| `extracto-tienda-con-pendiente` | Cobros | 13/11/26 | ExtractoCliente del cliente genérico de la tienda online (`Constantes.ClientesEspeciales.TIENDA_ONLINE`, 31517) con ImportePdte ≠ 0 y `[Fecha Modificación]` de hace más de un día; arranca con #860. Novedad 1659 (11/12/26): ver «El céntimo del prepago» en facturacion-contabilidad.md |
+| `extracto-tienda-con-pendiente` | Cobros | 13/11/26 | ExtractoCliente del cliente genérico de la tienda online (`Constantes.ClientesEspeciales.TIENDA_ONLINE`, 31517) con ImportePdte ≠ 0 y `[Fecha Modificación]` de hace más de un día; arranca con #860. Novedad 1659 (11/12/26): ver «El céntimo del prepago» en facturacion-contabilidad.md. Desde el 30/12/26 no sale el cobro de un pedido sin facturar del todo (apartado siguiente) |
+
+### Invariante «extracto-tienda-con-pendiente»: el cobro que espera a su factura no sale (pedido 930634, 30/12/26)
+- Caso: apunte 3076986 del 31517 (TipoApunte 3, documento «930634», −11,03 €). Es un prepago que se pasó al extracto («Pasar al extracto»,
+  docs/claude/prepagos.md) y su pedido sigue sin facturar: es legítimo, el cobro espera a la factura.
+- No sale un apunte de cobro (TipoApunte 3, Importe < 0) cuyo `[Nº Documento]` es el número de un pedido de ESE cliente y empresa con alguna
+  línea sin facturar (Estado de −1 a 2). Con el pedido facturado entero, sin líneas vivas o inexistente, sale como siempre. La comparación es
+  de texto (la BD no tiene TRY_CONVERT). Test: `InvariantesLocalDbTests.ExtractoTiendaConPendiente_*`. SIN MEDIR contra la BD real.
 
 ### Invariante «pedido-vacio-con-cobro» (novedad 1658, 11/12/26)
 - Una cabecera sin líneas con dinero a su nombre (prepago sin facturar o enlace de pago cobrado): el caso del 931624, cuyo pago TPV hizo

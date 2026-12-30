@@ -399,6 +399,8 @@ un mes). Para cuadrar el banco prefiere el cobro en el extracto del cliente que 
   sin consultas nuevas). El PUT los ignora (los prepagos se emparejan por concepto). En la pestaña Pago, botón «Pasar al extracto» por
   fila; con cambios sin guardar pide guardar antes; ensayo, confirmación con la frase y los avisos («Cancelar» por defecto), real y
   recarga del pedido (`DetallePedidoViewModel.PrepagoAlExtracto.vb`, `ControlesUsuario/Services/ServicioPrepagoAlExtracto.cs`).
+- **Cliente genérico de la tienda (31517)**: mientras el pedido tenga líneas sin facturar, este cobro no sale en el invariante nocturno
+  `extracto-tienda-con-pendiente` (30/12/26, pedido 930634); si se factura y sigue pendiente, sí (docs/claude/plataforma-avisos.md).
 - Sin comprobar: contra la BD real (FechasPermitidas con una fecha de cobro de un periodo cerrado: lo dirá prdContabilizar y no se hace
   nada), ni con el pedido 930634.
 - Tests: `PrepagoAlExtractoTests` (API) y `PrepagoAlExtractoDetalleTests` (Nesto, PedidoVentaTests).

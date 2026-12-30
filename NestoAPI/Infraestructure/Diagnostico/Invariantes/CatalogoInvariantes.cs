@@ -105,7 +105,9 @@ ORDER BY e.[Número]";
 
         /// <summary>
         /// Novedad 1659: el extracto del cliente genérico de la tienda online (facturas simplificadas, todo al contado) debe estar SIEMPRE a
-        /// cero. Apuntes con pendiente modificados hace más de un día.
+        /// cero. Apuntes con pendiente modificados hace más de un día. Carlos 30/12/26 (pedido 930634): no sale el cobro de un pedido que
+        /// aún tiene líneas sin facturar (lo que deja «Pasar al extracto»: Nº Documento = el pedido, ReglaPrepagoAlExtracto.Documento);
+        /// espera a que se facture. Se compara como texto: la BD no tiene TRY_CONVERT.
         /// </summary>
         internal static readonly string SQL_EXTRACTO_TIENDA_CON_PENDIENTE = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
        RTRIM(e.Empresa) + '|' + CAST(e.[Nº Orden] AS varchar(20)) AS Referencia,
@@ -116,6 +118,12 @@ FROM dbo.ExtractoCliente e WITH (NOLOCK)
 WHERE e.[Número] = '{Constantes.ClientesEspeciales.TIENDA_ONLINE}' AND e.ImportePdte <> 0 AND e.Fecha >= @Desde
   AND e.Empresa IN ({ExtractosCliente.EmpresasDeLaDeuda.SQL_LISTA})
   AND e.[Fecha Modificación] < DATEADD(day, -1, @Ahora)
+  AND NOT (RTRIM(e.TipoApunte) = '{Constantes.TiposExtractoCliente.PAGO}' AND e.Importe < 0
+           AND EXISTS (SELECT 1 FROM dbo.CabPedidoVta c WITH (NOLOCK)
+                       INNER JOIN dbo.LinPedidoVta l WITH (NOLOCK) ON l.Empresa = c.Empresa AND l.[Número] = c.[Número]
+                       WHERE c.Empresa = e.Empresa AND c.[Nº Cliente] = e.[Número]
+                         AND CAST(c.[Número] AS varchar(20)) = RTRIM(e.[Nº Documento])
+                         AND l.Estado BETWEEN {Constantes.EstadosLineaVenta.PENDIENTE} AND {Constantes.EstadosLineaVenta.ALBARAN}))
 ORDER BY e.Fecha, e.[Nº Orden]";
 
         /// <summary>Reserva viva cuyo apunte de cobro ya no tiene pendiente (o no existe).</summary>
@@ -497,7 +505,8 @@ ORDER BY c.[Fecha Modificación]",
                     QueHacer = "El cliente de las facturas simplificadas de la tienda lo paga todo al contado: no puede deber ni tener nada a favor " +
                         "(novedad 1659). Si son céntimos (±0,01 € entre la factura y el prepago), regularícelos con POST " +
                         "api/ExtractosCliente/RegularizarCentimos (ensayo primero) y mire en ELMAH «[Céntimo del extracto]» por qué no se hizo al " +
-                        "facturar. Si es más, falta liquidar un cobro con su factura o hay un prepago mal aplicado: Administración."
+                        "facturar. Si es más, falta liquidar un cobro con su factura o hay un prepago mal aplicado: Administración. El cobro de " +
+                        "un pedido que aún no se ha facturado del todo («Pasar al extracto») no sale: espera a su factura."
                 },
                 new Invariante
                 {
