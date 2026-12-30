@@ -501,6 +501,9 @@ namespace NestoAPI
                         DisableGlobalLocks = true
                     });
 
+                // 30/12/26 (pedido 934283): ningún job se guarda dentro de la transacción ambiente de quien lo encola (MSDTC la tumbaría)
+                GlobalJobFilters.Filters.Add(new Infraestructure.FiltroEncolarFueraDeTransaccion());
+
                 // Incidencia 1629: job que falla habiendo confirmado escrituras → ELMAH «[Escritura a medias] Hangfire …» (solo registra)
                 GlobalJobFilters.Filters.Add(new Infraestructure.Diagnostico.EscriturasAMedias.FiltroEscrituraAMediasHangfire());
 

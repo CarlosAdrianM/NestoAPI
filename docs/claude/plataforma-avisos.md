@@ -266,7 +266,7 @@ antes de pasar a Avisos.
 | `rectificativa-sin-vinculacion` | Facturas | 10/12/26 | CabFacturaVta serie RV o RC sin ninguna fila en LinFacturaVtaRectificacion (30 min de margen) |
 | `factura-sin-datos-fiscales` | Facturas | 10/12/26 | Factura de la empresa 1 sin NombreFiscal o CifNif (30 min de margen; `PersistirDatosFiscalesFactura`) |
 | `cobro-tpv-rendido` | Cobros | 10/12/26 | Rastro del reintento de cobro TPV con «Se rinde» en Modificaciones (Tabla PagosTPV) de los últimos 30 días. Sigue saliendo aunque alguien lo apunte a mano (no se puede saber sin repetir la regla de `ReglaReintentoCobroTPV.Resolver`) |
-| `pedido-sin-lineas` | Pedidos | 10/12/26 | CabPedidoVta sin LinPedidoVta ni Prepagos, tocada hace más de 2 h. `SinCorreo` (17/12/26): se mide y sale en el GET y en ELMAH, pero no va al correo, porque Carlos decidió no borrar esas cabeceras |
+| ~~`pedido-sin-lineas`~~ | Pedidos | RETIRADO el 30/12/26 | Carlos: las cabeceras vacías sin dinero a su nombre NO son un fallo; se quedan como rastro de lo que le fue pasando al pedido y se aceptan. Ni se borran ni se miden. Las que tienen prepago o enlace cobrado siguen en `pedido-vacio-con-cobro` |
 | `prepagos-huerfanos` | Cobros | 01/11/26 | REUTILIZA `ConsultaPrepagosHuerfanos` (no SQL propio, no se duplica); el aviso sigue siendo el del job de las 7:20 |
 | `pedido-vacio-con-cobro` | Pedidos | 01/09/26 | CabPedidoVta sin LinPedidoVta, tocada hace más de 2 h, con alguna fila en Prepagos (Empresa, Pedido) sin Factura o un enlace de PagosTPV (EmpresaPedido, Pedido) con Estado «Autorizado»; el detalle da los importes y el NumeroOrden. Novedad 1658 (11/12/26). Desde el 14/12/26 el enlace cobrado NO sale si su apunte «Pago TPV» (ExtractoCliente, TipoApunte 3, [Nº Documento] = RIGHT(RTRIM(NumeroOrden), 10)) está liquidado o si su cobro es un prepago (orden en el concepto); con pendiente dice «cobro contabilizado sin liquidar: X €» y sin nada «sin contabilizar» |
 | `rectificativa-pendiente-sin-vincular` | Facturas | 01/12/26 | RectificativaPendiente cuya línea de LinPedidoVta ya está facturada (estado 4, factura desde el arranque, 30 min de margen): `VincularRectificativaPendiente` no pasó la vinculación o no borró la pendiente (el detalle dice cuál). Las copias facturan en NV y `rectificativa-sin-vinculacion` (RV/RC) no las ve. Capa 2, 11/12/26; `InvariantesLocalDbTests` la ejecuta contra LocalDB |
@@ -276,7 +276,7 @@ antes de pasar a Avisos.
 - Una cabecera sin líneas con dinero a su nombre (prepago sin facturar o enlace de pago cobrado): el caso del 931624, cuyo pago TPV hizo
   retener el 932837 en el picking. Arranca el 01/09/2026 para que salgan los cuatro conocidos (926042, 927599, 927600 y 931624).
 - Se solapa a propósito con `prepagos-huerfanos` en el caso «SinLineas» con prepago (aquel arranca el 01/11 y avisa por su job); esta añade los
-  enlaces de PagosTPV cobrados y mira desde septiembre. `pedido-sin-lineas` sigue siendo la de las cabeceras vacías SIN prepago.
+  enlaces de PagosTPV cobrados y mira desde septiembre. Las cabeceras vacías SIN prepago ya no se miden (retirado `pedido-sin-lineas` el 30/12/26).
 - Las columnas `PagosTPV.EmpresaPedido`/`Pedido` están fuera del EDMX (#849): si en una BD no existen, la invariante sale «NO SE PUDO MEDIR» y
   las demás siguen. Entra sola en la medición nocturna «z1» (mide todo el catálogo).
 - **Afinada el 14/12/26 (Carlos)**: los cuatro casos que sacaba (927599 y 927600, 926042, 931624) eran falsas alarmas: el cobro estaba
@@ -428,3 +428,24 @@ comentan y se les puede mencionar.
   persona y comentario). Sin invitados, los avisos de siempre. Los recordatorios de respuesta dejan de esperar a quien ya no la ve (`DejarDeEsperar`).
 - Si se hace pública, los invitados se quedan guardados pero no cuentan. Quien está invitado la sigue viendo cerrada o descartada, como su autor.
 - Tests: `NovedadesInvitadosTests`.
+
+## Hangfire nunca guarda un job dentro de la transacción de quien lo encola (pedido 934283, 30/12/26)
+
+**Qué pasó.** El 29/12/26 María José no pudo unir el pedido 934306 al 934283 (cuatro intentos, 18:47 y 19:10; lo movió Alfredo a mano al día
+siguiente). «Unir pedidos» va dentro de un `TransactionScope`; al recalcular la fecha de entrega, la sombra de la adjudicación por antigüedad
+(incidencia 1750, `SombraAdjudicacionJobs.Encolar`) encoló un job. Hangfire guarda el job con SU conexión, que se alistó en la transacción
+ambiente, escaló a MSDTC (deshabilitado) y la transacción entera quedó anulada: «La operación no es válida para el estado de la transacción»
+en todo lo que vino después y «Se anuló la transacción» al cerrar. Es el mismo fallo del 01/12/26 con el correo del pedido
+(`GestorPresupuestos`), que entonces se arregló solo en ese sitio.
+
+**La red general.** `FiltroEncolarFueraDeTransaccion` (`IClientFilter`, en `GlobalJobFilters` desde `Startup`): mientras Hangfire crea
+cualquier job, aparta la transacción ambiente (`TransactionScope` `Suppress`) y la devuelve al terminar, falle o no la creación. Vale para
+todos los `BackgroundJob.Enqueue`/`Schedule`, existentes y futuros. Con `BeginTransaction` de EF no hay transacción ambiente y no actúa.
+Nunca lanza.
+
+**Lo que NO hace.** No espera al commit: el job sale aunque la transacción se deshaga después, y puede empezar antes de que se confirme.
+Quien necesite «solo si se confirma» sigue con `UnidadDeTrabajo.TrasConfirmar` / `AlConfirmar`. Por eso, cada vez que el filtro actúa lo
+dice en ELMAH: «[Hangfire dentro de una transacción] Clase.Metodo se ha encolado dentro de una transacción ambiente…». Ese aviso es la
+lista de sitios por revisar (para la sombra de la adjudicación da igual: es informativa).
+
+Tests: `FiltroEncolarFueraDeTransaccionTests`.

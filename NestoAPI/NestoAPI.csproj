@@ -1754,6 +1754,7 @@
     <Compile Include="Infraestructure\PedidosVenta\IServicioPedidosVenta.cs" />
     <Compile Include="Infraestructure\PedidosVenta\ServicioPedidosVenta.cs" />
     <Compile Include="Infraestructure\HangfireAuthorizationFilter.cs" />
+    <Compile Include="Infraestructure\FiltroEncolarFueraDeTransaccion.cs" />
     <Compile Include="Infraestructure\PermisoOfertas.cs" />
     <Compile Include="Infraestructure\PrincipalExtensions.cs" />
     <Compile Include="Controllers\IndicadoresStockController.cs" />
