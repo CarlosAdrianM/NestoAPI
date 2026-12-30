@@ -89,6 +89,26 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
             return filas;
         }
 
+        // 30/12/26 (CV2600877): la factura sin nombre que se apartó con «No declarar» ya está decidida y no sale cada noche
+        [TestMethod]
+        public void FacturaSinDatosFiscales_LaApartadaConNoDeclararNoSale_LaOtraSi()
+        {
+            if (motivoSinProbar != null)
+            {
+                Assert.Inconclusive(motivoSinProbar);
+            }
+            Ejecutar(baseDatos, @"
+INSERT INTO dbo.CabFacturaVta (Empresa, [Número], Fecha, [Fecha Modificación], NombreFiscal, CifNif, VerifactuEstado) VALUES
+    ('1', 'CV2600877', '20261210', '20261210 10:00', NULL, '44148510X', 'DescartadaPreObligatoria'),
+    ('1', 'CV2600878', '20261210', '20261210 10:00', NULL, '44148510X', 'SinDatosFiscales'),
+    ('1', 'CV2600879', '20261210', '20261210 10:00', NULL, '44148510X', NULL),
+    ('1', 'CV2600880', '20261210', '20261210 10:00', 'Nombre', '44148510X', NULL);");
+
+            List<(int Total, string Referencia, string Detalle)> filas = Medir("factura-sin-datos-fiscales");
+
+            CollectionAssert.AreEquivalent(new[] { "1|CV2600878", "1|CV2600879" }, filas.Select(f => f.Referencia).ToList());
+        }
+
         [TestMethod]
         public void RectificativaPendienteSinVincular_SoloLasLineasFacturadasDesdeElArranque()
         {

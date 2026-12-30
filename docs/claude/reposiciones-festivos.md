@@ -104,7 +104,7 @@ ELMAH. Decisión de Carlos, como ya decía el comentario del controlador («Leer
   confirmar: otro movimiento del mismo producto espera. `Mover` sin transacción lanza `InvalidOperationException` y no toca nada.
 - Lo que no se mete va en `ResultadoMovimientoStock.UnidadesQueNoSeUbican` y el mensaje lo dice: «No se han añadido a las ubicaciones de ALG
   1 ud.: ya estaban contadas en sus huecos.».
-- El producto 38139 se cuadra con `Scripts/OneShot_20261230_Ubicaciones_38139.sql` (SIN LANZAR). Las dos lecturas nuevas, SIN MEDIR.
+- El producto 38139 se cuadra con `Scripts/OneShot_20261230_Ubicaciones_38139.sql` (lanzado por Carlos el 30/12/26: stock 6, ubicaciones 6). Las dos lecturas nuevas, SIN MEDIR.
 - Tests: `DiferenciasReposicionTests.EntradaEnUbicaciones_*` y los mensajes; `CaminosTodoONadaLocalDbTests.DiferenciaReposicion_LaVuelta*`.
 
 ### La hora de llegada del calendario ya no es la que usa el motor de fechas (Carlos 03/12/26)

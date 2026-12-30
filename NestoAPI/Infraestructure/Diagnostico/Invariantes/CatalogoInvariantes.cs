@@ -380,6 +380,8 @@ WHERE f.Empresa = '{Constantes.Empresas.EMPRESA_POR_DEFECTO}'
   AND f.Fecha >= @Desde
   AND f.[Fecha Modificación] < DATEADD(minute, -{MINUTOS_MARGEN_FACTURA}, @Ahora)
   AND (f.NombreFiscal IS NULL OR RTRIM(f.NombreFiscal) = '' OR f.CifNif IS NULL OR RTRIM(f.CifNif) = '')
+  -- 30/12/26 (CV2600877): la apartada a propósito con «No declarar» (anterior a Verifactu) ya está vista y decidida: no se repite cada noche
+  AND ISNULL(RTRIM(f.VerifactuEstado), '') <> '{Verifactu.VerifactuJobsService.ESTADO_DESCARTADA}'
 ORDER BY f.Fecha",
                     QueHacer = "La factura se creó pero no se guardaron los datos fiscales del cliente (ServicioFacturas.PersistirDatosFiscalesFactura): la " +
                         "factura y Verifactu saldrían con los datos de hoy de la ficha, no con los del día de la factura. Desde el 21/12/26 la API no factura " +
