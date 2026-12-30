@@ -121,6 +121,24 @@ namespace NestoAPI.Tests.Infraestructure.Rapports
         }
 
         [TestMethod]
+        public void SoloLosClientesActivos_ConTodosSusContactos_ElQueLosTieneTodosAnuladosNoSale()
+        {
+            // Sancho, 29/12/26: «solo las fichas activas, todos los contactos de cada ficha independientemente del estado»
+            DatosInformeClientes datos = Datos("JE");
+            datos.Fichas.Add(new FichaInformeCliente { Cliente = "200", Contacto = "0", Principal = true, Nombre = "B", Vendedor = "JE", Estado = -1 });
+            datos.Fichas.Add(new FichaInformeCliente { Cliente = "200", Contacto = "1", Nombre = "B DOS", Vendedor = "JE", Estado = -1 });
+            datos.Fichas.Add(new FichaInformeCliente { Cliente = "300 ", Contacto = "0", Principal = true, Nombre = "C", Vendedor = "JE", Estado = -1 });
+            datos.Fichas.Add(new FichaInformeCliente { Cliente = "300", Contacto = "2", Nombre = "C DOS", Vendedor = "JE", Estado = 9 });
+
+            InformeClientes informe = Construir(datos);
+
+            Assert.IsFalse(informe.Filas.Any(f => f.Cliente.Trim() == "200"), "todos sus contactos están anulados: no es un cliente activo");
+            Assert.AreEqual(2, informe.Filas.Count(f => f.Cliente.Trim() == "100"), "activo: salen sus dos contactos, también el anulado");
+            Assert.AreEqual(2, informe.Filas.Count(f => f.Cliente.Trim() == "300"), "basta un contacto sin anular, aunque el principal esté anulado");
+            CollectionAssert.AreEquivalent(new[] { "100", "300" }, ReglaInformeClientes.ClientesQueEntran(datos.Fichas).ToList());
+        }
+
+        [TestMethod]
         public void Israel_SoloEnElAlcance_VeSusFichasConLoSuyo()
         {
             DatosInformeClientes datos = Datos("IF");

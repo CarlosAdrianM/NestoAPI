@@ -146,10 +146,15 @@ namespace NestoAPI.Infraestructure.Rapports
         public const int MAXIMO_ANNOS_PERIODO = 5;
 
         /// <summary>
-        /// QUÉ FICHAS ENTRAN POR SU ESTADO. PENDIENTE DE DECIDIR (Sancho): mientras no lo aclare entran TODAS, también las anuladas, con su
-        /// estado en una columna para poder filtrar. Este es el único sitio que hay que cambiar.
+        /// QUÉ FICHAS ENTRAN POR SU ESTADO (Sancho, 29/12/26, sugerencia 1795): solo los clientes ACTIVOS, con TODOS sus contactos. Un cliente
+        /// es activo si tiene al menos un contacto sin anular (Estado &gt;= 0); de ese cliente salen todos sus contactos, también los anulados,
+        /// con su estado en una columna. El cliente con todos sus contactos anulados no sale. Este es el único sitio que lo decide.
         /// </summary>
-        public static bool EntraLaFicha(short estado) => true;
+        public static HashSet<string> ClientesQueEntran(IEnumerable<FichaInformeCliente> fichas)
+        {
+            return new HashSet<string>((fichas ?? Enumerable.Empty<FichaInformeCliente>())
+                .Where(f => f?.Cliente != null && f.Estado >= 0).Select(f => f.Cliente.Trim()), StringComparer.OrdinalIgnoreCase);
+        }
 
         /// <summary>
         /// Los vendedores que salen cuando se piden todos: los de calle y el de peluquería, que también visita (Israel, desde el principio).
@@ -279,8 +284,9 @@ namespace NestoAPI.Infraestructure.Rapports
             }
 
             HashSet<string> salen = new HashSet<string>(datos.Vendedores.Select(v => v.Trim()), StringComparer.OrdinalIgnoreCase);
+            HashSet<string> activos = ClientesQueEntran(datos.Fichas);
             informe.Filas = reparto.Filas
-                .Where(f => salen.Contains(f.Vendedor ?? string.Empty) && EntraLaFicha(f.Estado))
+                .Where(f => salen.Contains(f.Vendedor ?? string.Empty) && activos.Contains((f.Cliente ?? string.Empty).Trim()))
                 .OrderBy(f => f.Vendedor, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(f => f.Cliente.PadLeft(10), StringComparer.OrdinalIgnoreCase)
                 .ThenBy(f => f.Contacto.PadLeft(3), StringComparer.OrdinalIgnoreCase)

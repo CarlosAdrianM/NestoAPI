@@ -874,8 +874,10 @@ La pide Sancho (jefe de ventas de calle); decisiones de Carlos del 28/12/26. Cal
 - **Alcance** (`ServicioFichasSinContactar.Alcance`, el de las fichas sin contactar): su equipo, o todos si puede ver los rapports de todos
   (`ReglaRapportsFiltrados.PuedeVerTodos`). «Todos» son los vendedores de calle (`Vendedores.Estado` 0) y el de peluquería (4, Israel), sin NV. Un jefe
   de equipo sin el permiso de «todos» recibe SU equipo: para que le salga Israel tiene que estar en su equipo o tener el permiso.
-- **PENDIENTE de decidir (Sancho): qué estados de ficha entran.** Mientras, TODAS, también las anuladas, con la columna «Estado». Un único sitio:
-  `ReglaInformeClientes.EntraLaFicha`. Ojo: un contacto anulado que ya ha pasado al vendedor NV no es de ningún vendedor de calle y no sale.
+- **Qué fichas entran (Sancho, 29/12/26): solo los clientes activos, con todos sus contactos.** Un cliente es activo si tiene al menos un
+  contacto sin anular (Estado >= 0); de él salen todos sus contactos, también los anulados, con la columna «Estado». El que tiene todos los
+  contactos anulados no sale. Un único sitio: `ReglaInformeClientes.ClientesQueEntran`. Ojo: un contacto anulado que ya ha pasado al vendedor
+  NV no es de ningún vendedor de calle y no sale.
 - **Filas**: una por contacto con el vendedor de su ficha y otra por cada vendedor que lleve algún grupo de producto de ese contacto
   (`VendedoresClienteGrupoProducto`; así salen todas las de Israel, compartidas o no). El estado de esa fila es el de su asignación, como en la
   cobertura de cartera (si la ficha está anulada, anulada).
