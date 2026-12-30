@@ -29,12 +29,14 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
                 baseDatos = "NestoApiTest_Invariantes_" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 Ejecutar("master", $"CREATE DATABASE [{baseDatos}]");
                 System.Xml.Linq.XDocument ssdl = EsquemaDesdeSsdl.Leer();
-                foreach (string tabla in new[] { "CabFacturaVta", "LinPedidoVta", "LinFacturaVtaRectificacion", "CabPedidoVta", "Prepagos", "PagosTPV", "ExtractoCliente", "Contabilidad" })
+                foreach (string tabla in new[] { "CabFacturaVta", "LinPedidoVta", "LinFacturaVtaRectificacion", "CabPedidoVta", "Prepagos", "PagosTPV", "ExtractoCliente", "Contabilidad", "Inmovilizados" })
                 {
                     Ejecutar(baseDatos, EsquemaDesdeSsdl.CrearTabla(ssdl, tabla));
                 }
                 // Fuera del EDMX: el pedido guardado en el enlace (Scripts/Issue849_PagosTPV_Pedido.sql)
                 Ejecutar(baseDatos, "ALTER TABLE dbo.PagosTPV ADD EmpresaPedido nvarchar(2) NULL, Pedido int NULL");
+                // Fuera del EDMX: el aparato en la ficha del inmovilizado (Scripts/Issue913b)
+                Ejecutar(baseDatos, "ALTER TABLE dbo.Inmovilizados ADD Producto char(15) NULL, NumeroSerie varchar(30) NULL");
                 // Fuera del EDMX: la de Scripts/Issue87_RectificativaPendiente.sql
                 Ejecutar(baseDatos, @"CREATE TABLE dbo.RectificativaPendiente (Empresa char(3) NOT NULL, NumeroPedido int NOT NULL, NumeroLinea int NOT NULL,
                     FacturaOriginalNumero varchar(20) NOT NULL, FacturaOriginalLinea int NOT NULL, CantidadRectificada decimal(18, 6) NOT NULL,
@@ -107,6 +109,33 @@ INSERT INTO dbo.CabFacturaVta (Empresa, [Número], Fecha, [Fecha Modificación],
             List<(int Total, string Referencia, string Detalle)> filas = Medir("factura-sin-datos-fiscales");
 
             CollectionAssert.AreEquivalent(new[] { "1|CV2600878", "1|CV2600879" }, filas.Select(f => f.Referencia).ToList());
+        }
+
+        // NestoAPI#913 (30/12/26): los inmovilizados 1822 y 1828, y la serie en la columna de uno y en el texto del otro
+        [TestMethod]
+        public void InmovilizadoSerieRepetida_PorTextoYPorColumna()
+        {
+            if (motivoSinProbar != null)
+            {
+                Assert.Inconclusive(motivoSinProbar);
+            }
+            Ejecutar(baseDatos, @"
+INSERT INTO dbo.Inmovilizados (Empresa, [Número], [Descripción], Estado, Producto, NumeroSerie) VALUES
+    ('1', '1822', 'DEPILADOR ELÉCTRICO DEPIBLEND ref.40252 n/s 101266', 0, NULL, NULL),
+    ('1', '1828', 'DEPILADOR ELÉCTRICO DEPIBLEND ref.40252 n/s 101266', 0, NULL, NULL),
+    ('3', '1829', 'DEPILADOR ELÉCTRICO DEPIBLEND ref.40252 n/s 101266', 0, NULL, NULL),
+    ('1', '1700', 'DEPILADOR ELÉCTRICO DEPIBLEND ref.40252 n/s 101266', -1, NULL, NULL),
+    ('1', '1701', 'OTRO APARATO ref.99999 n/s 101266', 0, NULL, NULL),
+    ('1', '1702', 'Camilla', 0, '44276', 'SHE-1'),
+    ('1', '1703', 'Camilla ref. 44276 n/s she-1', 0, NULL, NULL),
+    ('1', '1704', 'Camilla ref.44276 n/s SHE-2', 0, NULL, NULL),
+    ('1', '1705', 'Mesa de oficina', 0, NULL, NULL),
+    ('1', '1706', 'Mesa de oficina', 0, NULL, NULL);");
+
+            List<(int Total, string Referencia, string Detalle)> filas = Medir("inmovilizado-serie-repetida");
+
+            CollectionAssert.AreEqual(new[] { "1|1702|1703", "1|1822|1828" }, filas.Select(f => f.Referencia).ToList());
+            Assert.AreEqual("Inmovilizados 1822 y 1828 (empresa 1): producto 40252, serie 101266", filas[1].Detalle);
         }
 
         [TestMethod]

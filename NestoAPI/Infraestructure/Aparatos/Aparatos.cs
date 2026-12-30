@@ -55,7 +55,13 @@ namespace NestoAPI.Infraestructure.Aparatos
         /// <summary>NestoAPI#913 corte 2: el registro está «inmovilizado» pero su ficha de inmovilizado no existe o está anulada.</summary>
         InmovilizadoSinFicha,
         /// <summary>NestoAPI#913 corte 2: una ficha de inmovilizado viva, sin enlazar, con una serie que no es de ningún aparato.</summary>
-        InmovilizadoSinAparato
+        InmovilizadoSinAparato,
+        /// <summary>NestoAPI#913 (30/12/26): otro inmovilizado vivo de la empresa nombra la misma serie del mismo producto (1822 y 1828).</summary>
+        SerieRepetidaEnInmovilizado,
+        /// <summary>NestoAPI#913 (30/12/26): el inmovilizado que pone el registro es de otra serie.</summary>
+        SerieNoCoincideConInmovilizado,
+        /// <summary>NestoAPI#913 (30/12/26): la ficha enlazada no tiene puestos el producto y la serie (solo en los avisos de la ventana, no en el informe).</summary>
+        InmovilizadoSinSerie
     }
 
     public class MovimientoAparatoDTO
@@ -75,6 +81,8 @@ namespace NestoAPI.Infraestructure.Aparatos
         [JsonIgnore] public int? Pedido { get; set; }
         /// <summary>Inmovilizado anulado (Estado &lt; 0): sale en la historia pero no decide la situación.</summary>
         [JsonIgnore] public bool Anulado { get; set; }
+        /// <summary>El almacén de la línea de compra o de venta (30/12/26).</summary>
+        [JsonIgnore] public string Almacen { get; set; }
     }
 
     public class RegistroAparatoDTO
@@ -138,6 +146,8 @@ namespace NestoAPI.Infraestructure.Aparatos
         public string GrupoSerie { get; set; }
         /// <summary>NestoAPI#913 corte 2: con <see cref="MotivoDescuadreAparato.InmovilizadoSinFicha"/> o <see cref="MotivoDescuadreAparato.InmovilizadoSinAparato"/>, el inmovilizado («I/1824»); si no, null.</summary>
         public string Inmovilizado { get; set; }
+        /// <summary>El texto de cada uno de <see cref="Motivos"/>, en el mismo orden (para los avisos por registro).</summary>
+        [JsonIgnore] internal List<string> TextosMotivos { get; set; } = new List<string>();
     }
 
     public class StockAlmacenAparatoDTO
@@ -447,7 +457,8 @@ namespace NestoAPI.Infraestructure.Aparatos
                         (string.IsNullOrWhiteSpace(v.Empresa) || v.Empresa.Trim() == "1" ? string.Empty : $" (empresa {v.Empresa.Trim()})"),
                     Producto = v.Producto?.Trim(),
                     NumeroSerie = v.NumeroSerie?.Trim(),
-                    Pedido = v.Pedido
+                    Pedido = v.Pedido,
+                    Almacen = v.Almacen?.Trim()
                 });
             }
             foreach (CompraAparatoFila c in datos.Compras ?? new List<CompraAparatoFila>())
@@ -466,7 +477,8 @@ namespace NestoAPI.Infraestructure.Aparatos
                     Texto = $"{(c.Cantidad > 0 ? "Compra" : "Devolución al proveedor")} de {Math.Abs(c.Cantidad)} en {c.Almacen?.Trim()}",
                     Producto = c.Producto?.Trim(),
                     NumeroSerie = c.NumeroSerie?.Trim(),
-                    Pedido = c.Pedido
+                    Pedido = c.Pedido,
+                    Almacen = c.Almacen?.Trim()
                 });
             }
             foreach (RegistroAparatoDTO r in datos.Registros ?? new List<RegistroAparatoDTO>())
@@ -598,7 +610,7 @@ namespace NestoAPI.Infraestructure.Aparatos
     {
         public const int MAXIMO_FILAS = 2000;
 
-        public static InformeDescuadresAparatosDTO Calcular(DatosAparatos datos, bool soloListaAlquileres)
+        public static InformeDescuadresAparatosDTO Calcular(DatosAparatos datos, bool soloListaAlquileres, int maximo = MAXIMO_FILAS)
         {
             datos = datos ?? new DatosAparatos();
             Dictionary<string, ProductoAparatoFila> fichas = (datos.Productos ?? new List<ProductoAparatoFila>())
@@ -639,6 +651,8 @@ namespace NestoAPI.Infraestructure.Aparatos
                 .GroupBy(i => ReglaPropuestasInmovilizados.ClaveInmovilizado(i.Empresa, i.Numero))
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
+            var seriesInmovilizado = new IndiceSeriesInmovilizado(datos);
+
             var descuadres = new List<DescuadreAparatoDTO>();
             var ordenDescuadre = new Dictionary<DescuadreAparatoDTO, (string, string, string)>();
             var enStockMovimientos = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -667,6 +681,16 @@ namespace NestoAPI.Infraestructure.Aparatos
                 {
                     motivos.Add(MotivoDescuadreAparato.SerieEscritaDeDosFormas);
                 }
+                List<string> textos = motivos.Select(m => TextoMotivo(m, regs, deEste, otrasFormas, fichasInmovilizado)).ToList();
+                // 30/12/26: la serie frente a la de su ficha de inmovilizado, registro a registro
+                foreach (AvisoAparatoDTO aviso in regs.SelectMany(seriesInmovilizado.Avisos).Where(a => a.Motivo != MotivoDescuadreAparato.InmovilizadoSinSerie))
+                {
+                    if (!motivos.Contains(aviso.Motivo))
+                    {
+                        motivos.Add(aviso.Motivo);
+                        textos.Add(aviso.Texto);
+                    }
+                }
                 if (!motivos.Any())
                 {
                     continue;
@@ -679,7 +703,8 @@ namespace NestoAPI.Infraestructure.Aparatos
                     NumeroSerie = deEste.Select(m => m.NumeroSerie).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim() ?? clave.serie,
                     Motivo = motivos[0],
                     Motivos = motivos,
-                    TextoMotivo = TextoMotivos(motivos, regs, deEste, otrasFormas, fichasInmovilizado),
+                    TextoMotivo = string.Join(" ", textos),
+                    TextosMotivos = textos,
                     SituacionSegunRegistro = registro == null ? (SituacionAparato?)null : ReglaSituacionAparato.SegunRegistro(registro),
                     SituacionCalculada = calculada,
                     TextoSituacion = ReglaSituacionAparato.Texto(deEste, registro),
@@ -730,12 +755,12 @@ namespace NestoAPI.Infraestructure.Aparatos
             {
                 SoloListaAlquileres = soloListaAlquileres,
                 TotalDescuadres = descuadres.Count,
-                Descuadres = descuadres.Take(MAXIMO_FILAS).ToList(),
+                Descuadres = descuadres.Take(maximo).ToList(),
                 Productos = Resumen(fichas, registros, enStockMovimientos, datos.Stock ?? new List<StockAparatoFila>(), claves)
             };
-            if (descuadres.Count > MAXIMO_FILAS)
+            if (descuadres.Count > maximo)
             {
-                informe.Aviso = $"Hay {descuadres.Count.ToString("N0", new CultureInfo("es-ES"))} aparatos con descuadre: se enseñan los {MAXIMO_FILAS.ToString("N0", new CultureInfo("es-ES"))} primeros (por producto y número de serie).";
+                informe.Aviso = $"Hay {descuadres.Count.ToString("N0", new CultureInfo("es-ES"))} aparatos con descuadre: se enseñan los {maximo.ToString("N0", new CultureInfo("es-ES"))} primeros (por producto y número de serie).";
             }
             return informe;
         }
@@ -829,10 +854,6 @@ namespace NestoAPI.Infraestructure.Aparatos
                     return motivo.ToString();
             }
         }
-
-        private static string TextoMotivos(List<MotivoDescuadreAparato> motivos, List<RegistroAparatoDTO> registros, List<MovimientoAparatoDTO> movimientos,
-            List<string> otrasFormas, Dictionary<string, InmovilizadoAparatoFila> fichasInmovilizado)
-            => string.Join(" ", motivos.Select(m => TextoMotivo(m, registros, movimientos, otrasFormas, fichasInmovilizado)));
 
         private static List<ResumenProductoAparatosDTO> Resumen(Dictionary<string, ProductoAparatoFila> fichas, List<RegistroAparatoDTO> registros,
             Dictionary<string, int> enStockMovimientos, List<StockAparatoFila> stock, SortedSet<(string Producto, string Serie)> claves)

@@ -2028,7 +2028,10 @@
     <Compile Include="Infraestructure\ExtractosRuta\ServicioExtractoRuta.cs" />
     <Compile Include="Infraestructure\Alquileres\IProductosAlquilerService.cs" />
     <Compile Include="Infraestructure\Alquileres\ProductosAlquilerService.cs" />
+    <Compile Include="Infraestructure\Aparatos\AltaInmovilizado.cs" />
+    <Compile Include="Infraestructure\Aparatos\AltaInmovilizadoSql.cs" />
     <Compile Include="Infraestructure\Aparatos\Aparatos.cs" />
+    <Compile Include="Infraestructure\Aparatos\AvisosAparatos.cs" />
     <Compile Include="Infraestructure\Aparatos\EscritorEnlacesInmovilizadoSql.cs" />
     <Compile Include="Infraestructure\Aparatos\InmovilizadosAparatos.cs" />
     <Compile Include="Infraestructure\Aparatos\LectorAparatosSql.cs" />

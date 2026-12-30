@@ -363,9 +363,7 @@ namespace NestoAPI.Infraestructure.Aparatos
                 else
                 {
                     SerieLeidaInmovilizado leida = ReglaSerieInmovilizado.DeFicha(ficha);
-                    if (leida != null && !string.IsNullOrWhiteSpace(r.NumeroSerie)
-                        && !leida.Candidatas().Any(s => ReglaSituacionAparato.MismaSerie(s, r.NumeroSerie))
-                        && !leida.Candidatas().Any(s => ReglaSeriesParecidas.Normalizar(s) == ReglaSeriesParecidas.Normalizar(r.NumeroSerie)))
+                    if (EsDeOtraSerie(leida, r.NumeroSerie))
                     {
                         motivo = MotivoAparatoSinInmovilizado.FichaConOtraSerie;
                         texto = $"El registro {r.Numero} (serie {r.NumeroSerie?.Trim()}) pone el inmovilizado {codigo}, pero su serie es {leida.Serie}.";
@@ -391,6 +389,12 @@ namespace NestoAPI.Infraestructure.Aparatos
             }
             return resultado;
         }
+
+        /// <summary>La serie leída de la ficha no es la del registro, ni igual ni escrita de otra forma. Sin una de las dos, no se puede decir.</summary>
+        internal static bool EsDeOtraSerie(SerieLeidaInmovilizado leida, string serieDelRegistro)
+            => leida != null && !string.IsNullOrWhiteSpace(serieDelRegistro)
+                && !leida.Candidatas().Any(s => ReglaSituacionAparato.MismaSerie(s, serieDelRegistro))
+                && !leida.Candidatas().Any(s => ReglaSeriesParecidas.Normalizar(s) == ReglaSeriesParecidas.Normalizar(serieDelRegistro));
 
         private static PropuestaInmovilizadoDTO Proponer(InmovilizadoAparatoFila ficha, SerieLeidaInmovilizado leida, ILookup<string, Aparato> porSerie,
             ILookup<string, Aparato> porForma, ILookup<string, RegistroAparatoDTO> registrosPorAparato, ILookup<string, MovimientoAparatoDTO> movimientosPorAparato,

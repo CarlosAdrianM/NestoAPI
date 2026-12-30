@@ -57,38 +57,11 @@ IF COL_LENGTH('dbo.Inmovilizados', 'NumeroSerie') IS NOT NULL AND COL_LENGTH('db
             {
                 try
                 {
-                    int filas = await db.Database.ExecuteSqlCommandAsync(SQL_ENLAZAR,
-                        new SqlParameter("@Inmovilizado", SqlDbType.Char, 10) { Value = enlace.Inmovilizado?.Trim() ?? string.Empty },
-                        new SqlParameter("@Usuario", SqlDbType.VarChar, 30) { Value = quien },
-                        new SqlParameter("@Empresa", SqlDbType.Char, 3) { Value = enlace.Empresa?.Trim() ?? Constantes.Empresas.EMPRESA_POR_DEFECTO },
-                        new SqlParameter("@Registro", SqlDbType.Int) { Value = enlace.Registro },
-                        new SqlParameter("@Producto", SqlDbType.Char, 15) { Value = enlace.Producto?.Trim() ?? string.Empty },
-                        new SqlParameter("@Serie", SqlDbType.VarChar, 30) { Value = ReglaSituacionAparato.Clave(enlace.NumeroSerie) }).ConfigureAwait(false);
-                    if (filas != 1)
+                    if (!await EscribirEnTransaccion(db, enlace, quien).ConfigureAwait(false))
                     {
                         transaccion.Rollback();
                         return false;
                     }
-                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO,
-                        new SqlParameter("@Tabla", SqlDbType.NVarChar, 50) { Value = TABLA_MODIFICACIONES },
-                        new SqlParameter("@Anterior", SqlDbType.NVarChar, -1) { Value = JsonConvert.SerializeObject(new { Registro = enlace.Registro, Inmovilizado = (string)null }) },
-                        new SqlParameter("@Nuevo", SqlDbType.NVarChar, -1)
-                        {
-                            Value = JsonConvert.SerializeObject(new
-                            {
-                                Registro = enlace.Registro,
-                                Inmovilizado = enlace.Inmovilizado?.Trim(),
-                                Producto = enlace.Producto?.Trim(),
-                                NumeroSerie = enlace.NumeroSerie?.Trim(),
-                                Origen = "NestoAPI#913 enlace aparato-inmovilizado"
-                            })
-                        },
-                        new SqlParameter("@UsuarioRastro", SqlDbType.NVarChar, 50) { Value = quien }).ConfigureAwait(false);
-                    _ = await db.Database.ExecuteSqlCommandAsync(SQL_COLUMNAS_FICHA,
-                        new SqlParameter("@Producto", SqlDbType.Char, 15) { Value = enlace.Producto?.Trim() ?? string.Empty },
-                        new SqlParameter("@NumeroSerie", SqlDbType.VarChar, 30) { Value = Recortar(enlace.NumeroSerie?.Trim() ?? string.Empty, 30) },
-                        new SqlParameter("@Empresa", SqlDbType.Char, 3) { Value = enlace.Empresa?.Trim() ?? Constantes.Empresas.EMPRESA_POR_DEFECTO },
-                        new SqlParameter("@Inmovilizado", SqlDbType.Char, 10) { Value = enlace.Inmovilizado?.Trim() ?? string.Empty }).ConfigureAwait(false);
                     transaccion.Commit();
                     return true;
                 }
@@ -98,6 +71,46 @@ IF COL_LENGTH('dbo.Inmovilizados', 'NumeroSerie') IS NOT NULL AND COL_LENGTH('db
                     throw;
                 }
             }
+        }
+
+        /// <summary>
+        /// El enlace, su rastro y las columnas de la ficha DENTRO de la transacción de quien llama (el enlace suelto y, desde el 30/12/26, el
+        /// alta del inmovilizado). False si el registro o el inmovilizado ya no están como se leyeron: no ha escrito nada.
+        /// </summary>
+        internal static async Task<bool> EscribirEnTransaccion(NVEntities db, EnlaceInmovilizado enlace, string quien)
+        {
+            int filas = await db.Database.ExecuteSqlCommandAsync(SQL_ENLAZAR,
+                new SqlParameter("@Inmovilizado", SqlDbType.Char, 10) { Value = enlace.Inmovilizado?.Trim() ?? string.Empty },
+                new SqlParameter("@Usuario", SqlDbType.VarChar, 30) { Value = quien },
+                new SqlParameter("@Empresa", SqlDbType.Char, 3) { Value = enlace.Empresa?.Trim() ?? Constantes.Empresas.EMPRESA_POR_DEFECTO },
+                new SqlParameter("@Registro", SqlDbType.Int) { Value = enlace.Registro },
+                new SqlParameter("@Producto", SqlDbType.Char, 15) { Value = enlace.Producto?.Trim() ?? string.Empty },
+                new SqlParameter("@Serie", SqlDbType.VarChar, 30) { Value = ReglaSituacionAparato.Clave(enlace.NumeroSerie) }).ConfigureAwait(false);
+            if (filas != 1)
+            {
+                return false;
+            }
+            _ = await db.Database.ExecuteSqlCommandAsync(SQL_RASTRO,
+                new SqlParameter("@Tabla", SqlDbType.NVarChar, 50) { Value = TABLA_MODIFICACIONES },
+                new SqlParameter("@Anterior", SqlDbType.NVarChar, -1) { Value = JsonConvert.SerializeObject(new { Registro = enlace.Registro, Inmovilizado = (string)null }) },
+                new SqlParameter("@Nuevo", SqlDbType.NVarChar, -1)
+                {
+                    Value = JsonConvert.SerializeObject(new
+                    {
+                        Registro = enlace.Registro,
+                        Inmovilizado = enlace.Inmovilizado?.Trim(),
+                        Producto = enlace.Producto?.Trim(),
+                        NumeroSerie = enlace.NumeroSerie?.Trim(),
+                        Origen = "NestoAPI#913 enlace aparato-inmovilizado"
+                    })
+                },
+                new SqlParameter("@UsuarioRastro", SqlDbType.NVarChar, 50) { Value = quien }).ConfigureAwait(false);
+            _ = await db.Database.ExecuteSqlCommandAsync(SQL_COLUMNAS_FICHA,
+                new SqlParameter("@Producto", SqlDbType.Char, 15) { Value = enlace.Producto?.Trim() ?? string.Empty },
+                new SqlParameter("@NumeroSerie", SqlDbType.VarChar, 30) { Value = Recortar(enlace.NumeroSerie?.Trim() ?? string.Empty, 30) },
+                new SqlParameter("@Empresa", SqlDbType.Char, 3) { Value = enlace.Empresa?.Trim() ?? Constantes.Empresas.EMPRESA_POR_DEFECTO },
+                new SqlParameter("@Inmovilizado", SqlDbType.Char, 10) { Value = enlace.Inmovilizado?.Trim() ?? string.Empty }).ConfigureAwait(false);
+            return true;
         }
 
         private static string Recortar(string valor, int maximo) => valor == null ? string.Empty : valor.Length <= maximo ? valor : valor.Substring(0, maximo);

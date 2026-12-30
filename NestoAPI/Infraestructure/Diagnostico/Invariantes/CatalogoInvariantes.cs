@@ -534,6 +534,17 @@ ORDER BY c.[Fecha Modificación]",
                 },
                 new Invariante
                 {
+                    Clave = "inmovilizado-serie-repetida",
+                    Nombre = "Dos inmovilizados vivos con el mismo producto y número de serie",
+                    Area = AreasInvariante.CONTABILIDAD,
+                    Desde = DESDE_INMOVILIZADO_SERIE,
+                    Sql = SQL_INMOVILIZADO_SERIE_REPETIDA,
+                    QueHacer = "Un aparato no puede estar en dos inmovilizados (caso 1822 y 1828, NestoAPI#913). Lea la serie en los dos aparatos y corrija " +
+                        "la descripción y el número de serie de la ficha equivocada; mire también su registro en la ventana de Alquileres. Si de " +
+                        "verdad es el mismo aparato, sobra un inmovilizado: Administración."
+                },
+                new Invariante
+                {
                     Clave = "cobro-reservado-sin-pendiente",
                     Nombre = "Cobros reservados a un efecto (reserva viva) cuyo apunte ya no tiene nada pendiente",
                     Area = AreasInvariante.COBROS,
@@ -576,6 +587,33 @@ ORDER BY c.[Fecha Modificación]",
                     new System.Data.SqlClient.SqlParameter("@Ahora", ahora)).ToList();
             }
         }
+
+        /// <summary>NestoAPI#913: foto de hoy (los inmovilizados no se borran), no de lo creado desde esa fecha.</summary>
+        internal static readonly DateTime DESDE_INMOVILIZADO_SERIE = new DateTime(2026, 12, 1);
+
+        /// <summary>
+        /// La serie, por la columna o por el «n/s …» del final de la descripción; el producto, por la columna o por el «ref.…» de delante.
+        /// Más simple que ReglaSerieInmovilizado a propósito (sin TRY_CONVERT ni STRING_SPLIT): lo que escribe el alta. SIN MEDIR.
+        /// </summary>
+        internal const string SQL_INMOVILIZADO_SERIE_REPETIDA = @"
+SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
+       RTRIM(a.Empresa) + '|' + RTRIM(a.[Número]) + '|' + RTRIM(b.[Número]) AS Referencia,
+       'Inmovilizados ' + RTRIM(a.[Número]) + ' y ' + RTRIM(b.[Número]) + ' (empresa ' + RTRIM(a.Empresa) + '): producto ' + ca.Producto + ', serie '
+           + CASE WHEN ca.Serie IN (cb.Serie, tb.Serie) THEN ca.Serie ELSE ta.Serie END AS Detalle
+FROM dbo.Inmovilizados a WITH (NOLOCK)
+CROSS APPLY (SELECT CHARINDEX('n/s', a.[Descripción]) AS EnSerie, CHARINDEX('ref.', a.[Descripción]) AS EnRef) pa
+CROSS APPLY (SELECT CASE WHEN pa.EnSerie > 0 THEN NULLIF(UPPER(LTRIM(RTRIM(SUBSTRING(a.[Descripción], pa.EnSerie + 3, 50)))), '') END AS Serie,
+                    CASE WHEN pa.EnRef > 0 AND pa.EnSerie > pa.EnRef + 4 THEN NULLIF(UPPER(LTRIM(RTRIM(SUBSTRING(a.[Descripción], pa.EnRef + 4, pa.EnSerie - pa.EnRef - 4)))), '') END AS Ref) ta
+CROSS APPLY (SELECT ISNULL(NULLIF(UPPER(LTRIM(RTRIM(a.Producto))), ''), ta.Ref) AS Producto, NULLIF(UPPER(LTRIM(RTRIM(a.NumeroSerie))), '') AS Serie) ca
+JOIN dbo.Inmovilizados b WITH (NOLOCK) ON b.Empresa = a.Empresa AND b.[Número] > a.[Número]
+CROSS APPLY (SELECT CHARINDEX('n/s', b.[Descripción]) AS EnSerie, CHARINDEX('ref.', b.[Descripción]) AS EnRef) pb
+CROSS APPLY (SELECT CASE WHEN pb.EnSerie > 0 THEN NULLIF(UPPER(LTRIM(RTRIM(SUBSTRING(b.[Descripción], pb.EnSerie + 3, 50)))), '') END AS Serie,
+                    CASE WHEN pb.EnRef > 0 AND pb.EnSerie > pb.EnRef + 4 THEN NULLIF(UPPER(LTRIM(RTRIM(SUBSTRING(b.[Descripción], pb.EnRef + 4, pb.EnSerie - pb.EnRef - 4)))), '') END AS Ref) tb
+CROSS APPLY (SELECT ISNULL(NULLIF(UPPER(LTRIM(RTRIM(b.Producto))), ''), tb.Ref) AS Producto, NULLIF(UPPER(LTRIM(RTRIM(b.NumeroSerie))), '') AS Serie) cb
+WHERE a.Estado >= 0 AND b.Estado >= 0 AND @Ahora >= @Desde
+  AND ca.Producto = cb.Producto
+  AND (ca.Serie IN (cb.Serie, tb.Serie) OR ta.Serie IN (cb.Serie, tb.Serie))
+ORDER BY a.Empresa, a.[Número], b.[Número]";
 
         /// <summary>Reutiliza la consulta del vigilante que ya existe (no la duplica).</summary>
         internal static List<FilaInvariante> MedirPrepagosHuerfanos(DateTime ahora, int tope)

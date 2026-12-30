@@ -19,6 +19,8 @@ namespace NestoAPI.Infraestructure.Aparatos
         public bool SoloListaAlquileres { get; set; }
         /// <summary>Informe: leer también el stock contable (ExtractoProducto, empresas 1 y 3).</summary>
         public bool ConStock { get; set; }
+        /// <summary>30/12/26, avisos de la ventana: los productos de los que ese cliente tiene registro (con TODOS sus registros, no solo los suyos).</summary>
+        public string Cliente { get; set; }
     }
 
     public interface ILectorAparatos
@@ -41,6 +43,7 @@ namespace NestoAPI.Infraestructure.Aparatos
         }
 
         internal const string ALCANCE_PRODUCTO = "p.[Número] = @producto";
+        internal const string ALCANCE_CLIENTE = "EXISTS (SELECT 1 FROM CabAlquileres ca WITH (NOLOCK) WHERE ca.Producto = p.[Número] AND ca.Cliente = @cliente)";
         internal const string ALCANCE_LISTA = "EXISTS (SELECT 1 FROM ProductosAlquiler pa WITH (NOLOCK) WHERE pa.[Número] = p.[Número])";
         internal const string ALCANCE_TODO = "(p.NecesitaNumSerie = 1 OR EXISTS (SELECT 1 FROM ProductosAlquiler pa WITH (NOLOCK) WHERE pa.[Número] = p.[Número])" +
             " OR EXISTS (SELECT 1 FROM CabAlquileres ca WITH (NOLOCK) WHERE ca.Producto = p.[Número]))";
@@ -50,6 +53,10 @@ namespace NestoAPI.Infraestructure.Aparatos
             if (!string.IsNullOrWhiteSpace(filtro.Producto))
             {
                 return ALCANCE_PRODUCTO;
+            }
+            if (!string.IsNullOrWhiteSpace(filtro.Cliente))
+            {
+                return ALCANCE_CLIENTE;
             }
             return filtro.SoloListaAlquileres ? ALCANCE_LISTA : ALCANCE_TODO;
         }
@@ -142,6 +149,10 @@ HAVING SUM(e.Cantidad) <> 0";
             if (!string.IsNullOrWhiteSpace(f.Producto))
             {
                 parametros.Add(new SqlParameter("@producto", System.Data.SqlDbType.Char, 15) { Value = f.Producto.Trim() });
+            }
+            if (!string.IsNullOrWhiteSpace(f.Cliente))
+            {
+                parametros.Add(new SqlParameter("@cliente", System.Data.SqlDbType.Char, 10) { Value = f.Cliente.Trim() });
             }
             if (!string.IsNullOrWhiteSpace(f.NumeroSerie))
             {

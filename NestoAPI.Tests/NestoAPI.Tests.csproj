@@ -974,6 +974,8 @@
     <Compile Include="Infrastructure\Facturas\ReglaBloqueoModoFacturacionTests.cs" />
     <Compile Include="Infrastructure\Aparatos\AparatosTests.cs" />
     <Compile Include="Infrastructure\Aparatos\InmovilizadosAparatosTests.cs" />
+    <Compile Include="Infrastructure\Aparatos\AltaInmovilizadoTests.cs" />
+    <Compile Include="Infrastructure\Aparatos\AltaInmovilizadoLocalDbTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\PersistenciaMovimientoLineasSqlTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\EstrategiaAgrupacionPOTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\ServicioAgruparPorPOTests.cs" />
@@ -1519,6 +1521,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Infrastructure\Contabilidad\prdContabilizar_produccion.sql" />
+    <EmbeddedResource Include="Infrastructure\Aparatos\prdPasarProductoAInmovilizado_produccion.sql" />
     <EmbeddedResource Include="Infrastructure\Contabilidad\trgPreContUpd_produccion.sql" />
     <EmbeddedResource Include="Infrastructure\PreciosMedios\Fixtures\16137.json" />
     <EmbeddedResource Include="Infrastructure\PreciosMedios\Fixtures\17877.json" />

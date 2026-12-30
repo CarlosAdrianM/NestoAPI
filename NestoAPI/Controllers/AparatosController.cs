@@ -32,6 +32,7 @@ namespace NestoAPI.Controllers
         private readonly NVEntities db;
         private ILectorAparatos lector;
         private IServicioEnlaceInmovilizados enlaces;
+        private IServicioAltaInmovilizado altas;
 
         public AparatosController()
         {
@@ -39,15 +40,32 @@ namespace NestoAPI.Controllers
             db.Configuration.LazyLoadingEnabled = false;
         }
 
-        internal AparatosController(ILectorAparatos lector, IServicioEnlaceInmovilizados enlaces = null)
+        internal AparatosController(ILectorAparatos lector, IServicioEnlaceInmovilizados enlaces = null, IServicioAltaInmovilizado altas = null)
         {
             this.lector = lector ?? throw new ArgumentNullException(nameof(lector));
             this.enlaces = enlaces;
+            this.altas = altas;
         }
 
         internal ILectorAparatos Lector => lector ?? (lector = new LectorAparatosSql(db));
 
         internal IServicioEnlaceInmovilizados Enlaces => enlaces ?? (enlaces = new ServicioEnlaceInmovilizados(Lector, new EscritorEnlacesInmovilizadoSql(db)));
+
+        internal IServicioAltaInmovilizado Altas => altas ?? (altas = new ServicioAltaInmovilizado(Lector, new LectorAltaInmovilizadoSql(db), new EscritorAltaInmovilizadoSql(db)));
+
+        internal const string MENSAJE_SIN_PERMISO_CREAR = "Pasar un producto a inmovilizado solo lo hacen Administración, Dirección e Informática: afecta a las amortizaciones.";
+
+        /// <summary>
+        /// Carlos 30/12/26: dar de baja del stock y crear el inmovilizado es de Administración (y Dirección e Informática), no de Almacén ni
+        /// de Compras: es contable. EL único sitio donde se decide.
+        /// </summary>
+        internal static bool PuedeCrear(IPrincipal usuario)
+            => usuario != null && !ValidadorAccesoCliente.EsClienteTienda(usuario)
+                && (usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.ADMINISTRACION) || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.DIRECCION)
+                    || usuario.IsInRoleSinDominio(Constantes.GruposSeguridad.INFORMATICA));
+
+        private IHttpActionResult ProhibidoCrear()
+            => Content(HttpStatusCode.Forbidden, new HttpError(ValidadorAccesoCliente.EsClienteTienda(User) ? ValidadorAccesoCliente.MENSAJE_SOLO_INTERNO : MENSAJE_SIN_PERMISO_CREAR));
 
         internal static bool PuedeVer(IPrincipal usuario)
             => usuario != null && !ValidadorAccesoCliente.EsClienteTienda(usuario) && GRUPOS.Any(g => usuario.IsInRoleSinDominio(g));
@@ -152,6 +170,68 @@ namespace NestoAPI.Controllers
                 return Content(HttpStatusCode.BadRequest, new HttpError(ex.Message));
             }
         }
+
+        // GET api/Aparatos/Avisos?producto=40252   o   ?cliente=15191
+        /// <summary>
+        /// NestoAPI#913 (30/12/26), SOLO LECTURA: lo que no cuadra de cada registro de Alquileres de un producto o de un cliente, con su texto,
+        /// para señalarlo en la rejilla de la ventana. Una sola lectura para todos. Solo vienen los registros con algún aviso. 400 sin
+        /// producto ni cliente.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Aparatos/Avisos")]
+        [ResponseType(typeof(System.Collections.Generic.List<AvisosRegistroAparatoDTO>))]
+        public async Task<IHttpActionResult> GetAvisos(string producto = null, string cliente = null)
+        {
+            if (!PuedeVer(User))
+            {
+                return Prohibido();
+            }
+            if (string.IsNullOrWhiteSpace(producto) && string.IsNullOrWhiteSpace(cliente))
+            {
+                return BadRequest("Indique el producto o el cliente.");
+            }
+            DatosAparatos datos = await Lector.Leer(new FiltroAparatos { Producto = producto?.Trim(), Cliente = cliente?.Trim() }).ConfigureAwait(false);
+            return Ok(ReglaAvisosAparatos.Calcular(datos, cliente));
+        }
+
+        // GET api/Aparatos/Inmovilizados/PuedeCrear
+        /// <summary>Para que Nesto enseñe o no «Pasar a inmovilizado».</summary>
+        [HttpGet]
+        [Route("api/Aparatos/Inmovilizados/PuedeCrear")]
+        [ResponseType(typeof(bool))]
+        public IHttpActionResult GetPuedeCrear() => Ok(PuedeCrear(User));
+
+        // GET api/Aparatos/Inmovilizados/Candidatos?producto=40252&almacen=ALG
+        /// <summary>
+        /// NestoAPI#913 (30/12/26): las series del producto que se pueden pasar a inmovilizado (en stock y en ningún inmovilizado vivo), con lo
+        /// que se sabe de cada una, y su stock por almacén (empresas 1 y 3) con los huecos. 404 si el producto no existe.
+        /// </summary>
+        [HttpGet]
+        [Route("api/Aparatos/Inmovilizados/Candidatos")]
+        [ResponseType(typeof(CandidatosInmovilizadoDTO))]
+        public async Task<IHttpActionResult> GetCandidatosInmovilizado(string producto = null, string almacen = null)
+            => PuedeCrear(User) ? Ok(await Altas.Candidatos(producto, almacen).ConfigureAwait(false)) : ProhibidoCrear();
+
+        // GET api/Aparatos/Inmovilizados/Grupos?meses=24
+        /// <summary>Los grupos de amortización con sus meses y el que se propone, y los centros de coste y delegaciones para elegir.</summary>
+        [HttpGet]
+        [Route("api/Aparatos/Inmovilizados/Grupos")]
+        [ResponseType(typeof(GruposAltaInmovilizadoDTO))]
+        public async Task<IHttpActionResult> GetGruposInmovilizado(int? meses = null)
+            => PuedeCrear(User) ? Ok(await Altas.Grupos(meses).ConfigureAwait(false)) : ProhibidoCrear();
+
+        // POST api/Aparatos/Inmovilizados/Crear?ensayo=true   { "Producto": "40252", "NumeroSerie": "101266", "Almacen": "ALG", "Meses": 24, "CentroCoste": "CA" }
+        /// <summary>
+        /// NestoAPI#913 (30/12/26): da de baja una unidad, crea el inmovilizado con su amortización y su asiento (el procedimiento de Nesto
+        /// viejo), le pone producto, serie y descripción y lo enlaza con el registro de Alquileres. Todo o nada. Por defecto es un ENSAYO: dice
+        /// todo lo que haría. 409 con código si la serie está en otro inmovilizado, no está en stock o no consta (esta se puede confirmar con
+        /// ConfirmarSerieNoConocida), o si no hay stock; 503 ALTA_INMOVILIZADO_SIN_SCRIPT mientras no se lance Scripts/Issue913c.
+        /// </summary>
+        [HttpPost]
+        [Route("api/Aparatos/Inmovilizados/Crear")]
+        [ResponseType(typeof(ResultadoAltaInmovilizadoDTO))]
+        public async Task<IHttpActionResult> PostCrearInmovilizado([FromBody] PeticionAltaInmovilizadoDTO peticion, bool ensayo = true)
+            => PuedeCrear(User) ? Ok(await Altas.Crear(peticion, ensayo, UsuarioAuditoriaHelper.Resolver(User, "NestoAPI")).ConfigureAwait(false)) : ProhibidoCrear();
 
         protected override void Dispose(bool disposing)
         {
