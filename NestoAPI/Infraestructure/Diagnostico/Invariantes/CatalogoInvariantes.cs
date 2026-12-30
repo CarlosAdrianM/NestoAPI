@@ -426,28 +426,9 @@ ORDER BY m.Fecha",
                     QueHacer = "El cliente ha pagado con tarjeta y el cobro no está apuntado (ni en su extracto ni como prepago): Administración ya recibió " +
                         "un correo «NestoPago» de ese cobro. Compruebe que se ha apuntado a mano; si ya está, no haga nada (sigue saliendo hasta que pasen los días de la ventana)."
                 },
-                new Invariante
-                {
-                    Clave = "pedido-sin-lineas",
-                    Nombre = "Pedidos sin ninguna línea ni prepago de hace más de 2 horas",
-                    Area = AreasInvariante.PEDIDOS,
-                    Desde = DESDE_VIGILANTE,
-                    // Carlos (14/12/26 y 17/12/26): las cabeceras vacías sin dinero a su nombre no se borran, así que no van al correo.
-                    SinCorreo = true,
-                    Sql = $@"SELECT TOP (@Tope) COUNT(*) OVER () AS Total,
-       RTRIM(c.Empresa) + '|' + CAST(c.[Número] AS varchar(20)) AS Referencia,
-       'Pedido ' + CAST(c.[Número] AS varchar(20)) + ' (empresa ' + RTRIM(c.Empresa) + ') del cliente ' + RTRIM(ISNULL(c.[Nº Cliente], '')) +
-       ', modificado el ' + CONVERT(varchar(16), c.[Fecha Modificación], 120) + ' (' + RTRIM(ISNULL(c.Usuario, '')) + ')' AS Detalle
-FROM dbo.CabPedidoVta c WITH (NOLOCK)
-WHERE c.Fecha >= @Desde
-  AND c.[Fecha Modificación] < DATEADD(hour, -{HORAS_MARGEN_PEDIDO_SIN_LINEAS}, @Ahora)
-  AND NOT EXISTS (SELECT 1 FROM dbo.LinPedidoVta l WITH (NOLOCK) WHERE l.Empresa = c.Empresa AND l.[Número] = c.[Número])
-  AND NOT EXISTS (SELECT 1 FROM dbo.Prepagos p WITH (NOLOCK) WHERE p.Empresa = c.Empresa AND p.Pedido = c.[Número])
-ORDER BY c.[Fecha Modificación]",
-                    QueHacer = "Una cabecera sin líneas suele ser un pedido que se quedó a medias al guardar o que se vació al unir o pasar sus líneas. " +
-                        "Si nadie lo echa de menos, se puede borrar; si debía tener líneas, mire en ELMAH qué falló a esa hora. (Los que tienen prepago o un " +
-                        "enlace cobrado salen en «pedido-vacio-con-cobro».)"
-                },
+                // Carlos 30/12/26: las cabeceras vacías SIN dinero a su nombre no son un fallo: se quedan como rastro de lo que le fue pasando
+                // al pedido (unir, mover o borrar sus líneas) y se aceptan. El invariante «pedido-sin-lineas» se ha retirado; las que tienen un
+                // prepago o un enlace cobrado siguen saliendo en «pedido-vacio-con-cobro».
                 new Invariante
                 {
                     Clave = "pedido-vacio-con-cobro",

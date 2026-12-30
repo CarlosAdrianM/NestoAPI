@@ -355,10 +355,13 @@ namespace NestoAPI.Tests.Infraestructure.Diagnostico
         }
 
         [TestMethod]
-        public void Catalogo_SoloLosPedidosSinLineasVanSinCorreo()
+        public void Catalogo_LasCabecerasVaciasSinDineroYaNoSonUnInvariante_YNingunoVaSinCorreo()
         {
-            CollectionAssert.AreEqual(new[] { "pedido-sin-lineas" },
-                CatalogoInvariantes.Crear().Where(i => i.SinCorreo).Select(i => i.Clave).ToList());
+            // Carlos 30/12/26: las cabeceras vacías se aceptan (son rastro de lo que le pasó al pedido); con dinero a su nombre, sí
+            List<string> claves = CatalogoInvariantes.Crear().Select(i => i.Clave).ToList();
+            CollectionAssert.DoesNotContain(claves, "pedido-sin-lineas");
+            CollectionAssert.Contains(claves, "pedido-vacio-con-cobro");
+            Assert.AreEqual(0, CatalogoInvariantes.Crear().Count(i => i.SinCorreo));
         }
 
         [TestMethod]
