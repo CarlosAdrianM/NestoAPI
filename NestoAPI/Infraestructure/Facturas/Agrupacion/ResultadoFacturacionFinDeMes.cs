@@ -22,6 +22,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         /// aceptado facturar igualmente. Solo cuenta con <see cref="GruposConfirmados"/>.
         /// </summary>
         public IList<string> PlazoLegalAceptado { get; set; }
+        /// <summary>Novedad 1811: pedidos «Al completar» en su segundo cierre de los que se ha decidido facturar lo servido.</summary>
+        public IList<int> FacturarLoServidoDe { get; set; }
     }
 
     /// <summary>
@@ -37,6 +39,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public IList<ErrorFinDeMes> Errores { get; } = new List<ErrorFinDeMes>();
         /// <summary>Sugerencia 1522: avisos generales (falta la tabla de preferencias, grupos de la previa que ya no están…).</summary>
         public IList<string> Avisos { get; } = new List<string>();
+        /// <summary>Novedad 1811: los pedidos «Al completar» sin completar (pendientes de decidir, los que se quedan y los facturados).</summary>
+        public ResultadoAlCompletarFinDeMes AlCompletar { get; } = new ResultadoAlCompletarFinDeMes();
     }
 
     public class FacturaFinDeMes
@@ -117,6 +121,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         /// tope (día 15 del mes siguiente) y sus albaranes. También salen en Saltados (Codigo = RETENIDO).
         /// </summary>
         public IList<RetenidoFinDeMes> Retenidos { get; set; } = new List<RetenidoFinDeMes>();
+        /// <summary>Novedad 1811: los pedidos «Al completar» sin completar, con su límite de tiempo.</summary>
+        public PreviaAlCompletarFinDeMes AlCompletar { get; set; } = new PreviaAlCompletarFinDeMes();
     }
 
     /// <summary>Carlos 01/12/26: un cliente retenido en la vista previa del fin de mes.</summary>
@@ -173,6 +179,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public bool SinCompletar { get; set; }
         /// <summary>Carlos 01/12/26: esos pedidos, con cuántas líneas les quedan (vacía si no hay).</summary>
         public IList<PedidoSinCompletarFinDeMes> PedidosSinCompletar { get; set; } = new List<PedidoSinCompletarFinDeMes>();
+        /// <summary>
+        /// Novedad 1811: el grupo es la factura propia de lo servido de este pedido (0 = grupo normal). SinCompletar va a false porque ya está
+        /// decidido; el detalle, en AlCompletar.Pedidos de la previa.
+        /// </summary>
+        public int PedidoAlCompletar { get; set; }
     }
 
     public class PedidoPreviaFinDeMes

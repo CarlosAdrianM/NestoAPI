@@ -22,6 +22,8 @@ namespace NestoAPI.Tests
             // Picking por tandas (30/12/26): apagado y sin base de datos; las pruebas que lo encienden ponen su propio lector.
             NestoAPI.Models.Picking.PickingTandas.LectorValor = clave => null;
             NestoAPI.Models.Picking.PickingTandas.HayTabla = () => false;
+            // Fin de mes, «Al completar» con límite (novedad 1811): apagado y sin base de datos.
+            NestoAPI.Infraestructure.Facturas.Agrupacion.InterruptorAlCompletarConLimite.LectorValor = () => null;
         }
     }
 }

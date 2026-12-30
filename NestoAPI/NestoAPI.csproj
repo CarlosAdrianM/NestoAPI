@@ -1488,6 +1488,10 @@
     <Compile Include="Infraestructure\Facturas\Agrupacion\InterruptorFinDeMesPorApi.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ReglaSinCompletarFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ReglaCambioPlazosFinDeMes.cs" />
+    <Compile Include="Infraestructure\Facturas\Agrupacion\ReglaAlCompletarConLimite.cs" />
+    <Compile Include="Infraestructure\Facturas\Agrupacion\RepositorioAlCompletarFinDeMes.cs" />
+    <Compile Include="Infraestructure\Facturas\Agrupacion\ServicioAlCompletarFinDeMes.cs" />
+    <Compile Include="Infraestructure\Facturas\Agrupacion\ServicioFacturarFinDeMes.AlCompletar.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\ServicioFacturarFinDeMes.Plazos.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\RetencionesFinDeMes.cs" />
     <Compile Include="Infraestructure\Facturas\Agrupacion\AlbaranesSinFacturar.cs" />

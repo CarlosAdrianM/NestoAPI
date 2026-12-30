@@ -39,6 +39,20 @@ namespace NestoAPI.Models.Facturas
         /// se factura y se avisa a Administración igualmente.
         /// </summary>
         public List<string> PlazoLegalAceptado { get; set; }
+
+        /// <summary>
+        /// Novedad 1811 (opcional, en la previa y al facturar): pedidos «Al completar el pedido» en su segundo cierre sin completarse de los
+        /// que se decide facturar lo servido en este fin de mes. Cada uno sale en una factura propia, con su Clave (acabada en «|pedido») y su
+        /// Huella en la previa: con GruposConfirmados tiene que ir también ahí. Se ignora, con un aviso, si el límite no aplica.
+        /// </summary>
+        public List<int> FacturarLoServidoDe { get; set; }
+    }
+
+    /// <summary>Novedad 1811: body (opcional) de PUT api/FacturacionRutas/FinDeMes/AlCompletar/{empresa}/{pedido}/SeQuedaOtroMes.</summary>
+    public class SeQuedaOtroMesRequestDTO
+    {
+        /// <summary>yyyy-MM, AlCompletar.Cierre de la previa. Por defecto: hasta el día 15, el mes anterior; después, el actual.</summary>
+        public string Cierre { get; set; }
     }
 
     /// <summary>Sugerencia 1522: un grupo de la vista previa que el usuario confirma (copiar Clave y Huella de la previa).</summary>

@@ -33,6 +33,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
     /// retenidos y, aparte, los albaranes a 0 €;</item>
     /// <item>a cada usuario que retuvo, solo lo suyo (campana y correo a su CorreoDefecto, si lo tiene).</item>
     /// </list>
+    /// Novedad 1811 (30/12/26): a Facturación, también los pedidos «Al completar» sin completar (los que quedaron sin decidir y lo que les pasará en el
+    /// cierre siguiente), aunque no quede ningún albarán del mes anterior.
     /// Dice cuántos días quedan hasta el 15 (el 15, que es el último). Una vez por día (rastro en Modificaciones). No factura nada. Un
     /// fallo nunca rompe nada (ELMAH).
     /// </summary>
@@ -55,10 +57,12 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         private readonly IServicioNotificacionesPush notificaciones;
         private readonly Func<List<string>> usuariosFacturacion;
         private readonly Func<string, string> correoDeUsuario;
+        private readonly Func<DateTime, AvisoAlCompletarFinDeMes> alCompletar;
 
         internal AvisoAlbaranesSinFacturarJobsService(ConsultaAlbaranesSinFacturar consulta, Func<DateTime, bool> esLaborable,
             Func<DateTime, bool> yaAvisado, Action<DateTime, string> apuntar, IServicioCorreoElectronico correo,
-            IServicioNotificacionesPush notificaciones, Func<List<string>> usuariosFacturacion, Func<string, string> correoDeUsuario)
+            IServicioNotificacionesPush notificaciones, Func<List<string>> usuariosFacturacion, Func<string, string> correoDeUsuario,
+            Func<DateTime, AvisoAlCompletarFinDeMes> alCompletar = null)
         {
             this.consulta = consulta ?? throw new ArgumentNullException(nameof(consulta));
             this.esLaborable = esLaborable ?? RecordatoriosRespuestaNovedades.EsLaborableOficina;
@@ -68,6 +72,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             this.notificaciones = notificaciones ?? new ServicioNotificacionesPush();
             this.usuariosFacturacion = usuariosFacturacion ?? (() => new List<string>());
             this.correoDeUsuario = correoDeUsuario ?? (_ => null);
+            this.alCompletar = alCompletar ?? (_ => null);
         }
 
         /// <summary>Punto de entrada de Hangfire. Sin reintentos: un reintento mandaría el correo dos veces.</summary>
@@ -108,7 +113,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     return db.ParametrosUsuario
                         .Where(p => p.Empresa == Constantes.Empresas.EMPRESA_POR_DEFECTO && p.Usuario == sinDominio && p.Clave == Parametros.Claves.CorreoDefecto)
                         .Select(p => p.Valor).FirstOrDefault()?.Trim();
-                });
+                },
+                mes => new ServicioAlCompletarFinDeMes(db).ParaAviso(ConsultaAlbaranesSinFacturar.EMPRESAS_AVISO, mes));
         }
 
         /// <summary>
@@ -143,7 +149,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 DateTime mes = ReglaRetencionFinDeMes.MesAnterior(hoy);
                 InformeAlbaranesSinFacturar informe = consulta.Informe(ConsultaAlbaranesSinFacturar.EMPRESAS_AVISO, mes, hoy);
                 resultado.Informe = informe;
-                if (informe.Albaranes == 0)
+                informe.AlCompletar = LeerAlCompletar(mes);
+                if (informe.Albaranes == 0 && informe.AlCompletar == null)
                 {
                     resultado.Motivo = "No queda ningún albarán del mes anterior sin facturar.";
                     return resultado;
@@ -183,7 +190,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 resultado.Avisado = true;
                 try
                 {
-                    apuntar(hoy.Date, $"{informe.Albaranes} albaranes de {ReglaRetencionFinDeMes.NombreMes(mes)} sin facturar ({informe.Retenidos.Count} clientes retenidos, {informe.NoRetenidos.Count} sin retener, {informe.AlbaranesBaseCero.Count} a 0 €); días hasta el tope: {informe.DiasHastaTope}.");
+                    apuntar(hoy.Date, $"{informe.Albaranes} albaranes de {ReglaRetencionFinDeMes.NombreMes(mes)} sin facturar ({informe.Retenidos.Count} clientes retenidos, {informe.NoRetenidos.Count} sin retener, {informe.AlbaranesBaseCero.Count} a 0 €); días hasta el tope: {informe.DiasHastaTope}."
+                        + (informe.AlCompletar == null ? string.Empty : $" «Al completar» sin completar: {informe.AlCompletar.Resumen()}."));
                 }
                 catch (Exception ex)
                 {
@@ -196,6 +204,21 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 resultado.Motivo = ex.Message;
             }
             return resultado;
+        }
+
+        /// <summary>Null si no hay nada que decir. Si no se puede leer, el aviso de siempre sale igual (ELMAH).</summary>
+        private AvisoAlCompletarFinDeMes LeerAlCompletar(DateTime mes)
+        {
+            try
+            {
+                AvisoAlCompletarFinDeMes aviso = alCompletar(mes);
+                return aviso == null || aviso.Total == 0 ? null : aviso;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Fin de mes, albaranes sin facturar] No se han podido leer los pedidos «Al completar» sin completar: {ex.Message}", ex));
+                return null;
+            }
         }
 
         private static InformeAlbaranesSinFacturar SoloDe(InformeAlbaranesSinFacturar informe, List<ClienteAlbaranesSinFacturar> retenidos)
@@ -261,6 +284,10 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
         internal static string Asunto(InformeAlbaranesSinFacturar informe, string usuarioQueRetuvo)
         {
+            if (informe.Albaranes == 0 && informe.AlCompletar != null)
+            {
+                return $"Pedidos «Al completar el pedido» sin completar: {informe.AlCompletar.Resumen(", ")}";
+            }
             string ultimo = informe.DiasHastaTope == 0 ? "ÚLTIMO DÍA: " : string.Empty;
             string quedan = informe.DiasHastaTope > 0 ? $" (quedan {informe.DiasHastaTope} {(informe.DiasHastaTope == 1 ? "día" : "días")})" : string.Empty;
             return usuarioQueRetuvo == null
@@ -273,6 +300,10 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             string cuerpo = usuarioQueRetuvo == null
                 ? $"Quedan {informe.Albaranes} albaranes de {ReglaRetencionFinDeMes.NombreMes(informe.Mes)} sin facturar ({informe.Retenidos.Count} clientes retenidos y {informe.NoRetenidos.Count} sin retener). {informe.Texto}"
                 : $"Tiene retenidos {informe.Retenidos.Count} {(informe.Retenidos.Count == 1 ? "cliente" : "clientes")} con {informe.Albaranes} albaranes de {ReglaRetencionFinDeMes.NombreMes(informe.Mes)} sin facturar. {informe.Texto}";
+            if (informe.AlCompletar != null)
+            {
+                cuerpo = (informe.Albaranes == 0 ? string.Empty : cuerpo + " ") + $"Pedidos «Al completar el pedido» sin completar: {informe.AlCompletar.Resumen()}.";
+            }
             return new NotificacionPushDTO
             {
                 Titulo = Asunto(informe, usuarioQueRetuvo),
@@ -315,9 +346,12 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             var sb = new StringBuilder();
             _ = sb.AppendLine("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body style='font-family: Arial, sans-serif; font-size: 13px;'>");
             _ = sb.AppendLine($"<h2>{H(Asunto(informe, usuarioQueRetuvo))}</h2>");
-            _ = sb.AppendLine($"<p><b>{H(informe.Texto)}</b></p>");
-            _ = sb.AppendLine("<p>Lo entregado a un profesional debe facturarse antes del día 16 del mes siguiente (RD 1619/2012, art. 11) y una factura " +
-                "que agrupa albaranes solo puede juntar los de un mismo mes natural (art. 13). Este aviso no factura nada.</p>");
+            if (informe.Albaranes > 0)
+            {
+                _ = sb.AppendLine($"<p><b>{H(informe.Texto)}</b></p>");
+                _ = sb.AppendLine("<p>Lo entregado a un profesional debe facturarse antes del día 16 del mes siguiente (RD 1619/2012, art. 11) y una factura " +
+                    "que agrupa albaranes solo puede juntar los de un mismo mes natural (art. 13). Este aviso no factura nada.</p>");
+            }
             if (informe.Retenidos.Any())
             {
                 _ = sb.AppendLine($"<h3>Retenidos ({informe.Retenidos.Count})</h3>");
@@ -339,8 +373,37 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 }
                 _ = sb.AppendLine("</table>");
             }
+            if (informe.AlCompletar != null)
+            {
+                string siguiente = ReglaRetencionFinDeMes.NombreMes(informe.AlCompletar.Cierre.AddMonths(1));
+                TablaAlCompletar(sb, $"«Al completar el pedido» pendientes de decidir ({informe.AlCompletar.PendientesDeDecidir.Count})",
+                    "Decida en la vista previa del fin de mes si se quedan otro mes o se factura lo servido. Si nadie lo decide, "
+                    + $"en el fin de mes de {siguiente} se facturará lo servido.", informe.AlCompletar.PendientesDeDecidir);
+                TablaAlCompletar(sb, $"«Al completar el pedido»: se facturará lo servido en {siguiente} ({informe.AlCompletar.SeFacturanElSiguiente.Count})",
+                    "Si no se completan antes, el fin de mes facturará lo servido y lo que falta seguirá en el pedido.", informe.AlCompletar.SeFacturanElSiguiente);
+                TablaAlCompletar(sb, $"«Al completar el pedido»: habrá que decidir en {siguiente} ({informe.AlCompletar.HabraQueDecidir.Count})",
+                    "Si no se completan antes, el fin de mes preguntará si se quedan otro mes o se factura lo servido.", informe.AlCompletar.HabraQueDecidir);
+            }
             _ = sb.AppendLine("</body></html>");
             return sb.ToString();
+        }
+
+        private static void TablaAlCompletar(StringBuilder sb, string titulo, string explicacion, IList<PedidoSinCompletarFinDeMes> pedidos)
+        {
+            if (!pedidos.Any())
+            {
+                return;
+            }
+            _ = sb.AppendLine($"<h3>{H(titulo)}</h3><p>{H(explicacion)}</p>");
+            _ = sb.AppendLine("<table border='1' cellpadding='4' cellspacing='0' style='border-collapse: collapse; font-size: 12px;'>");
+            _ = sb.AppendLine("<tr style='background:#eee;'><th>Empresa</th><th>Pedido</th><th>Cliente</th><th>Primer albarán</th><th>Servido sin facturar</th><th>Líneas por servir</th><th>Decidido</th></tr>");
+            foreach (PedidoSinCompletarFinDeMes p in pedidos)
+            {
+                string decidido = p.Decision == null ? string.Empty : $"Se quedó otro mes ({ReglaRetencionFinDeMes.SinDominio(p.Decision.Usuario)}, {p.Decision.Fecha:dd/MM/yyyy})";
+                _ = sb.AppendLine($"<tr><td>{H(p.Empresa)}</td><td>{p.Pedido}</td><td>{H(p.Cliente)}/{H(p.Contacto)}</td><td>{p.FechaPrimerAlbaran:dd/MM/yyyy}</td>" +
+                    $"<td style='text-align:right;'>{p.TotalServido:N2} €</td><td style='text-align:right;'>{p.LineasPendientes}</td><td>{H(decidido)}</td></tr>");
+            }
+            _ = sb.AppendLine("</table>");
         }
 
         private static void Tabla(StringBuilder sb, IEnumerable<ClienteAlbaranesSinFacturar> clientes, bool retenidos)

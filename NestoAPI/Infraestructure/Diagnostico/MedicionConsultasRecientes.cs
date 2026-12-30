@@ -301,6 +301,16 @@ WHERE e.Empresa = '1' AND e.[Número] = @proveedor AND e.ImportePdte <> 0 AND e.
                 int porVerificar = repositorio.LeerPorVerificar(hoy.AddDays(-CanalesExternos.Amazon.StockAmazon.ServicioSubidaStockAmazon.DIAS_VERIFICACION)).Count;
                 return Filas(repositorio.LeerUltimasPasadas(Controllers.StockAmazonSubidaController.PASADAS).Count, $"{porVerificar} por comprobar.");
             });
+            Medir("ba. Fin de mes: los pedidos «Al completar» sin completar y sus validaciones", "ServicioAlCompletarFinDeMes.LeerSinCompletar y RepositorioAlCompletarFinDeMesSql.Leer", () => Con(db =>
+            {
+                DateTime cierre = Facturas.Agrupacion.ReglaRetencionFinDeMes.MesAnterior(hoy);
+                int filas = Facturas.Agrupacion.ServicioAlCompletarFinDeMes.LeerSinCompletar(db, UNA, cierre).Count
+                    + Facturas.Agrupacion.ServicioAlCompletarFinDeMes.LeerSinCompletar(db, Constantes.Empresas.EMPRESA_ESPEJO_POR_DEFECTO, cierre).Count;
+                var repositorio = new Facturas.Agrupacion.RepositorioAlCompletarFinDeMesSql(Contexto);
+                return Filas(filas, repositorio.TablaExiste()
+                    ? $"{repositorio.Leer(UNA, cierre).Count} validadas."
+                    : "Sin dbo.FinDeMesAlCompletarValidaciones (falta el script): las validaciones no se han medido.");
+            }));
         }
 
         /// <summary>Los últimos mil apuntes vencidos: de ahí salen las cien facturas y los cien clientes.</summary>

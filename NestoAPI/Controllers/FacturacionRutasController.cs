@@ -762,7 +762,7 @@ namespace NestoAPI.Controllers
         /// Body: { Empresa, FechaCorte (yyyy-MM-dd; por defecto HOY: entran todos los albaranes, no puede haberlos con fecha futura), Cliente?, Contacto?,
         /// ClientesExcluidos? (lista), GruposConfirmados? ([{Clave, Huella}] de la vista previa), PlazoLegalAceptado? (claves de los
         /// grupos que superan los 60 días desde la entrega, Ley 3/2004, y se aceptan; sin aceptar → Saltados con Codigo
-        /// PLAZO_LEGAL_SIN_ACEPTAR) }. Las facturas por encima del plazo legal se avisan a Administración (correo y campana).
+        /// PLAZO_LEGAL_SIN_ACEPTAR), FacturarLoServidoDe? (novedad 1811: pedidos «Al completar» de los que se decide facturar lo servido) }. Las facturas por encima del plazo legal se avisan a Administración (correo y campana).
         /// </remarks>
         [HttpPost]
         [Route("FinDeMes")]
@@ -969,9 +969,61 @@ namespace NestoAPI.Controllers
                 ClientesExcluidos = excluidos,
                 GruposConfirmados = facturar ? request.GruposConfirmados : null,
                 // Carlos 01/12/26: solo cuenta con GruposConfirmados (el servicio lo ignora sin ellos).
-                PlazoLegalAceptado = facturar ? request.PlazoLegalAceptado : null
+                PlazoLegalAceptado = facturar ? request.PlazoLegalAceptado : null,
+                FacturarLoServidoDe = request.FacturarLoServidoDe
             };
             return null;
+        }
+
+        // ----- Novedad 1811 (Carlos 30/12/26): pedidos «Al completar» sin completar, con límite de tiempo -----
+
+        /// <summary>La tabla dbo.FinDeMesAlCompletarValidaciones (se fakea en los tests).</summary>
+        internal IRepositorioAlCompletarFinDeMes ValidacionesAlCompletar
+        {
+            get => validacionesAlCompletar ?? (validacionesAlCompletar = new RepositorioAlCompletarFinDeMesSql());
+            set => validacionesAlCompletar = value;
+        }
+        private IRepositorioAlCompletarFinDeMes validacionesAlCompletar;
+
+        /// <summary>
+        /// Novedad 1811: valida que un pedido «Al completar el pedido» en su SEGUNDO cierre sin completarse se quede otro mes sin facturar. Vale
+        /// solo para ese cierre y queda quién y cuándo. Body opcional { Cierre (yyyy-MM, AlCompletar.Cierre de la previa) }. Devuelve el pedido
+        /// como en AlCompletar.Pedidos. Permisos del fin de mes. 404 si no existe; 409 AL_COMPLETAR_YA_SE_FACTURA (tercer cierre o más),
+        /// AL_COMPLETAR_NO_HACE_FALTA (el primero), AL_COMPLETAR_NO_ESTA_SIN_COMPLETAR o AL_COMPLETAR_LIMITE_NO_APLICA; 503 AL_COMPLETAR_SIN_TABLA.
+        /// </summary>
+        [HttpPut]
+        [Route("FinDeMes/AlCompletar/{empresa}/{pedido:int}/SeQuedaOtroMes")]
+        public async Task<IHttpActionResult> PutSeQuedaOtroMes(string empresa, int pedido, [FromBody] SeQuedaOtroMesRequestDTO request)
+        {
+            IHttpActionResult error = ValidarAlCompletar(request?.Cierre, out DateTime cierre, out string usuario);
+            if (error != null)
+                return error;
+            return Ok(await new ServicioAlCompletarFinDeMes(db, ValidacionesAlCompletar, Hoy).SeQuedaOtroMes(LimpiarEmpresa(empresa), pedido, cierre, usuario).ConfigureAwait(true));
+        }
+
+        /// <summary>Novedad 1811: quita esa validación (vuelve a estar pendiente de decidir). ?cierre=yyyy-MM. 404 si no la tenía; 503 sin la tabla.</summary>
+        [HttpDelete]
+        [Route("FinDeMes/AlCompletar/{empresa}/{pedido:int}/SeQuedaOtroMes")]
+        public async Task<IHttpActionResult> DeleteSeQuedaOtroMes(string empresa, int pedido, string cierre = null)
+        {
+            IHttpActionResult error = ValidarAlCompletar(cierre, out DateTime mes, out string usuario);
+            if (error != null)
+                return error;
+            await new ServicioAlCompletarFinDeMes(db, ValidacionesAlCompletar, Hoy).Quitar(LimpiarEmpresa(empresa), pedido, mes, usuario).ConfigureAwait(true);
+            return Ok($"El pedido {pedido} vuelve a estar pendiente de decidir en el cierre de {ReglaRetencionFinDeMes.NombreMes(mes)}.");
+        }
+
+        private IHttpActionResult ValidarAlCompletar(string textoCierre, out DateTime cierre, out string usuario)
+        {
+            cierre = default(DateTime);
+            usuario = null;
+            if (!TienePermisosFinDeMes())
+                return StatusCode(HttpStatusCode.Forbidden);
+            string errorMes = LeerMes(textoCierre, ReglaAlCompletarConLimite.CierreDe(Hoy().Date), out cierre);
+            if (errorMes != null)
+                return BadRequest(errorMes);
+            usuario = ObtenerUsuarioActual();
+            return string.IsNullOrEmpty(usuario) ? Unauthorized() : null;
         }
 
         // ----- Carlos 01/12/26: retenciones del fin de mes (tope el día 15 del mes siguiente) y albaranes del mes anterior sin facturar -----

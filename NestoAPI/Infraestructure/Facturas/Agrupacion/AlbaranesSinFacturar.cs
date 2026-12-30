@@ -49,6 +49,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public IList<AlbaranSinFacturar> AlbaranesBaseCero { get; set; } = new List<AlbaranSinFacturar>();
         public int Albaranes { get; set; }
         public decimal Base { get; set; }
+        /// <summary>Novedad 1811: los pedidos «Al completar» sin completar. Solo en el aviso diario a Facturación (no sale por el endpoint).</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public AvisoAlCompletarFinDeMes AlCompletar { get; set; }
 
         /// <summary>
         /// Pura: agrupa por empresa y cliente, cruza con las retenciones vivas del mes y separa. Los clientes, por base descendente.

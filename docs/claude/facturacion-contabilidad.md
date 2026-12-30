@@ -1891,3 +1891,49 @@ Hasta 2026 Carlos lanzaba a mano cada 1 de enero `update series set [factura ini
 - Interruptor `Facturacion.SeriesCambioDeAnio` en ParametrosUsuario «(defecto)»: sin fila = encendido; «0» o «Apagado» lo para.
 - **Permiso**: `Scripts/CambioAnioSeries_Permiso.sql` (GRANT SELECT, UPDATE; sa, SIN LANZAR el 30/12/26). No consta que la API lo tuviera: sin él puede fallar.
 - `dbo.Series` no está en el EDMX. Probado en LocalDB contra el UPDATE de siempre con un disparador que imita al de producción (`SeriesCambioDeAnio_*`).
+
+## Fin de mes: «Al completar» sin completar, con límite de tiempo (novedad 1811, Carlos 30/12/26)
+
+Carlos (Dirección): «Mejor que no se agrupen, pero con un límite de tiempo […] no quiero que se convierta en un pozo que se llena de pedidos que nunca se facturan».
+**De dónde se parte**: el fin de mes ya facturaba lo servido de estos pedidos, junto con los demás del cliente, si se confirmaba el grupo (o sin
+`GruposConfirmados`); es la pantalla de Nesto la que deja esos grupos sin marcar. Con el límite apagado, en sombra o sin la tabla, sigue exactamente así.
+
+- **La regla** (pura, `ReglaAlCompletarConLimite`). Pedido `MantenerJunto` de fin de mes (FDM, sin P.O.), con algo en albarán sin facturar y algo por servir:
+  - Primer cierre: no se factura ni se agrupa. No se puede facturar desde el fin de mes ni pidiéndolo.
+  - Segundo (`MES_DE_DECIDIR`): alguien decide «Se queda otro mes» (con quién y cuándo, vale solo para ese cierre) o «Facturar lo servido». Sin decisión no se
+    factura, sale como pendiente de decidir y el resultado avisa de que el fin de mes no está terminado; lo demás sigue adelante.
+  - Tercero o posterior (`MES_OBLIGATORIO`): se factura lo servido, aunque no esté en `GruposConfirmados`. Lo que falta sigue en el pedido, que sigue «Al completar».
+- **Desde cuándo se cuenta**: el mes natural del PRIMER ALBARÁN SIN FACTURAR, que es lo entregado que la ley manda facturar. Al facturar lo servido la cuenta
+  empieza de nuevo con el siguiente albarán. Alternativa descartada: la fecha del pedido; uno servido tarde nacería ya en el segundo o tercer cierre y, pasado
+  el tercero, cada entrega parcial se facturaría suelta. Se cambia en un solo sitio (`DescribirSinCompletar` y `LeerSinCompletar` pasan las fechas a `Meses`).
+- **Qué mes se cierra** (`CierreDe`): con el corte hasta el día 15, el anterior; después, el de la fecha (como las retenciones). Repasar enero el 3 de febrero no
+  envejece los pedidos un mes.
+- **Una factura propia por pedido** (`ServicioFacturarFinDeMes.AlCompletar.cs`): cada uno sale de su grupo y forma el suyo, con clave
+  «empresa|cliente|contacto o *|IVA|pedido». Pasa por el mismo `Planificar` (excluidos, retenidos, P.O. obligatorio, datos fiscales, IVA) y se factura por el
+  mismo bucle (`MantenerJuntoTemporal` y `CrearFactura`). No se llama a «Facturar lo servido» porque rechaza los de fin de mes sin agrupar. La retención del mes
+  que se cierra también le vale, aunque sus albaranes sean anteriores.
+- **Plazo legal de 60 días**: en el tercer cierre no frena la factura (va en el correo informativo como no confirmada); en el segundo, como los demás.
+- Si tiene un albarán POSTERIOR al corte no se factura ni en el tercer cierre (prdCrearFacturaVta se lo llevaría): sale en Saltados con el motivo de siempre.
+- **Interruptor** `Facturacion.FinDeMes.AlCompletarConLimite` («(defecto)»): sin fila = `Apagado`; `Sombra`, la previa enseña qué pasaría; `Encendido` (o `1`), se
+  aplica desde el cierre de enero de 2027 (`PRIMER_CIERRE`; antes, como sombra). Si no se puede leer, apagado y aviso. Si no se pueden leer las validaciones, solo
+  se factura lo obligatorio.
+- **Tabla** `dbo.FinDeMesAlCompletarValidaciones` (fuera del EDMX): `Scripts/Novedad1811_FinDeMesAlCompletarValidaciones.sql`, SIN LANZAR. Sin ella, como hasta ahora y
+  la previa lo dice. Rastro de poner y quitar en Modificaciones (Tabla «Pedidos»).
+
+Contrato (aditivo):
+- `POST …/FinDeMes/Previa` → `AlCompletar { Modo, Aplica, Cierre (yyyy-MM), FaltaTabla, PendientesDeDecidir (número), Pedidos[] }`. Cada pedido (el mismo tipo que
+  `Grupos[].PedidosSinCompletar`, donde lo nuevo va sin rellenar): Pedido, LineasPendientes, Empresa, Cliente, Contacto, Cierre, FechaPrimerAlbaran, MesesSinCompletar,
+  Tramo (`MesDelPedido`, `NecesitaDecision`, `SeFacturaLoServido`), Decision `{ Tipo: SeQuedaOtroMes | FacturarLoServido, Usuario, Fecha }`, PendienteDeDecidir, SeFactura,
+  Obligatorio, BaseImponibleServida, TotalServido, Clave, Huella, SuperaPlazoLegal, TextoPlazoLegal, MotivoNoSeFactura, Texto. Los grupos propios llevan
+  `PedidoAlCompletar` (0 en los demás), `SinCompletar` false y el texto en `Aviso`. En Saltados: `AL_COMPLETAR_ESPERA`, `AL_COMPLETAR_SE_QUEDA_OTRO_MES`,
+  `AL_COMPLETAR_PENDIENTE_DE_DECIDIR`.
+- `FacturarLoServidoDe: [pedidos]` en la petición de la previa y de facturar. Con `GruposConfirmados`, su Clave y Huella tienen que ir también ahí (vale la de `Pedidos[]`).
+  Una validación «Se queda otro mes» manda sobre ella: hay que quitarla antes. Si no tiene efecto, lo dice en `Avisos`.
+- `POST …/FinDeMes` → `AlCompletar { Modo, Aplica, Cierre, PendientesDeDecidir[], SeQuedan[], Facturados[] }` (estos con NumeroFactura y el motivo en Texto).
+- `PUT …/FinDeMes/AlCompletar/{empresa}/{pedido}/SeQuedaOtroMes` `{ Cierre? }` → 200 con el pedido; `DELETE …?cierre=` → 200. Permisos del fin de mes (403).
+  400 cierre mal escrito o futuro; 404 si no existe el pedido o la validación; 409 `AL_COMPLETAR_YA_SE_FACTURA` (tercer cierre o más), `AL_COMPLETAR_NO_HACE_FALTA`
+  (el primero), `AL_COMPLETAR_NO_ESTA_SIN_COMPLETAR`, `AL_COMPLETAR_LIMITE_NO_APLICA`; 503 `AL_COMPLETAR_SIN_TABLA`.
+
+**Aviso**: el job `fin-de-mes-albaranes-pendientes` (días 8 al 15) dice a Facturación los que quedaron sin decidir, los que se facturarán y los que habrá que decidir en
+el cierre siguiente, aunque no quede ningún albarán (`ServicioAlCompletarFinDeMes.ParaAviso`; solo encendido y con la tabla). La consulta, SIN MEDIR (medición nocturna, «ba»).
+**Fuera de la regla**: los «Al completar» que no son de fin de mes (NRM) y los que llevan P.O. no pasan por aquí.

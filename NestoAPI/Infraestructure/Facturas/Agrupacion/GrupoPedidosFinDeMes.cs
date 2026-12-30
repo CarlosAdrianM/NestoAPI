@@ -20,7 +20,15 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public bool JuntarContactos { get; set; }
         public IList<CabPedidoVta> Pedidos { get; set; } = new List<CabPedidoVta>();
 
-        /// <summary>Identifica el grupo entre la vista previa y la ejecución: «empresa|cliente|contacto (o *)|IVA».</summary>
-        public string Clave => $"{Empresa}|{Cliente}|{(JuntarContactos || Contacto == null ? "*" : Contacto)}|{IVA}";
+        /// <summary>Novedad 1811: el grupo es solo de este pedido «Al completar» sin completar (null en los demás).</summary>
+        internal PedidoSinCompletarFinDeMes AlCompletar { get; set; }
+        /// <summary>Novedad 1811: con la regla en sombra, qué pasaría con los pedidos sin completar del grupo (null con el interruptor apagado).</summary>
+        internal IList<PedidoSinCompletarFinDeMes> SinCompletarConLimite { get; set; }
+
+        /// <summary>
+        /// Identifica el grupo entre la vista previa y la ejecución: «empresa|cliente|contacto (o *)|IVA» y, si es de un solo pedido «Al
+        /// completar» sin completar (novedad 1811), «|pedido» al final.
+        /// </summary>
+        public string Clave => $"{Empresa}|{Cliente}|{(JuntarContactos || Contacto == null ? "*" : Contacto)}|{IVA}{(AlCompletar == null ? string.Empty : $"|{AlCompletar.Pedido}")}";
     }
 }

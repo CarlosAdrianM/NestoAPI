@@ -121,7 +121,13 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 StringComparer.OrdinalIgnoreCase);
             var filasPlazoLegal = new List<FilaAvisoPlazoLegal>();
 
-            List<GrupoPedidosFinDeMes> grupos = estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList();
+            // Novedad 1811: si la regla aplica, los «Al completar» sin completar salen de su grupo y cada uno va por su cuenta.
+            PlanAlCompletar alCompletar = PrepararAlCompletar(opciones,
+                estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList(), resultado.Avisos);
+            resultado.AlCompletar.Modo = alCompletar.Modo.ToString();
+            resultado.AlCompletar.Aplica = alCompletar.Aplica;
+            resultado.AlCompletar.Cierre = ReglaAlCompletarConLimite.TextoCierre(alCompletar.Cierre);
+            List<GrupoPedidosFinDeMes> grupos = alCompletar.Grupos;
             DatosPlazoLegalFinDeMes datosPlazoLegal = LeerDatosPlazoLegal(opciones.Empresa, grupos, resultado.Avisos);
             IList<RetencionFinDeMes> retencionesVivas = LeerRetenciones(opciones.Empresa, fechaCorte, resultado.Avisos);
             foreach (GrupoPedidosFinDeMes grupo in grupos)
@@ -146,7 +152,16 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         Saltar(resultado.Saltados, grupo, numeros, plan.MotivoSalto, plan.Retencion == null ? null : CODIGO_RETENIDO);
                         continue;
                     }
-                    if (confirmados != null)
+                    if (grupo.AlCompletar?.SeFactura == false)
+                    {
+                        plan.DeshacerContacto();
+                        SaltarAlCompletar(resultado.Saltados, grupo, numeros, resultado.AlCompletar);
+                        continue;
+                    }
+                    // Novedad 1811: en su tercer cierre se factura «sí o sí»: aunque no esté confirmado y sin parar por el plazo legal (se avisa).
+                    // Si está confirmado, su huella tiene que coincidir como la de todos.
+                    bool obligatorio = grupo.AlCompletar?.Obligatorio == true;
+                    if (confirmados != null && !(obligatorio && !confirmados.ContainsKey(grupo.Clave)))
                     {
                         string motivoConfirmacion = !confirmados.TryGetValue(grupo.Clave, out string huellaPrevia)
                             ? MOTIVO_NO_CONFIRMADO
@@ -166,7 +181,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                     bool plazoLegalConfirmado = false;
                     if (superaPlazoLegal && confirmados != null)
                     {
-                        if (!plazoLegalAceptado.Contains(grupo.Clave))
+                        plazoLegalConfirmado = plazoLegalAceptado.Contains(grupo.Clave);
+                        if (!plazoLegalConfirmado && !obligatorio)
                         {
                             plan.DeshacerContacto();
                             Saltar(resultado.Saltados, grupo, numeros,
@@ -174,7 +190,6 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                                 ReglaPlazoLegalPago.CODIGO_SIN_ACEPTAR, plazoLegal);
                             continue;
                         }
-                        plazoLegalConfirmado = true;
                     }
 
                     destino = plan.Destino;
@@ -218,6 +233,10 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                             Contacto = destino.Contacto?.Trim(),
                             PedidosReunidos = numeros,
                             LineasMovidas = lineasMovidas.Select(l => l.Nº_Orden).ToList(),
+                            // Novedad 1811: por qué se factura lo servido de un «Al completar» sin completar (null en los demás grupos).
+                            AlCompletar = grupo.AlCompletar == null
+                                ? null
+                                : new { grupo.AlCompletar.Cierre, grupo.AlCompletar.MesesSinCompletar, grupo.AlCompletar.Obligatorio },
                             // Carlos 01/12/26: rastro de la factura por encima del plazo legal y de cómo se aceptó (null si no supera).
                             PlazoLegal = superaPlazoLegal
                                 ? new
@@ -228,7 +247,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                                     FechaEntregaMasAntigua = plazoLegal.FechaEntregaMasAntigua?.ToString("yyyy-MM-dd"),
                                     UltimoVencimiento = plazoLegal.UltimoVencimiento?.ToString("yyyy-MM-dd"),
                                     plazoLegal.PlazosPago,
-                                    Aceptado = plazoLegalConfirmado ? "Aceptado en la vista previa" : "Sin confirmación (versión de Nesto anterior)"
+                                    Aceptado = plazoLegalConfirmado ? "Aceptado en la vista previa" : obligatorio ? "Sin confirmación (tercer cierre o más sin completarse)" : "Sin confirmación (versión de Nesto anterior)"
                                 }
                                 : null
                         }),
@@ -285,6 +304,12 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         Aviso = aviso,
                         PlazoLegal = plazoLegal
                     });
+                    if (grupo.AlCompletar != null)
+                    {
+                        grupo.AlCompletar.NumeroFactura = factura.NumeroFactura?.Trim();
+                        grupo.AlCompletar.Texto = ReglaAlCompletarConLimite.TextoFacturado(grupo.AlCompletar);
+                        resultado.AlCompletar.Facturados.Add(grupo.AlCompletar);
+                    }
 
                     if (superaPlazoLegal)
                     {
@@ -310,7 +335,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         });
                         if (!plazoLegalConfirmado)
                         {
-                            resultado.Avisos.Add($"Factura {factura.NumeroFactura?.Trim()}: {plazoLegal.Texto} {MOTIVO_SIN_CONFIRMACION_PLAZO_LEGAL}");
+                            resultado.Avisos.Add($"Factura {factura.NumeroFactura?.Trim()}: {plazoLegal.Texto} {(obligatorio ? MOTIVO_OBLIGATORIO_SIN_CONFIRMACION : MOTIVO_SIN_CONFIRMACION_PLAZO_LEGAL)}");
                         }
                     }
                 }
@@ -350,6 +375,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 }
             }
 
+            AvisarPendientesDeDecidir(resultado);
             AvisarPlazoLegal(opciones, fechaCorte, usuario, filasPlazoLegal);
             return resultado;
         }
@@ -463,7 +489,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 previa.Avisos.Add(avisoPreferencias);
             }
 
-            List<GrupoPedidosFinDeMes> grupos = estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList();
+            PlanAlCompletar alCompletar = PrepararAlCompletar(opciones,
+                estrategia.SeleccionarGrupos(opciones.Empresa, fechaCorte, opciones.Cliente, opciones.Contacto).ToList(), previa.Avisos);
+            List<GrupoPedidosFinDeMes> grupos = alCompletar.Grupos;
             DatosPlazoLegalFinDeMes datosPlazoLegal = LeerDatosPlazoLegal(opciones.Empresa, grupos, previa.Avisos);
             IList<RetencionFinDeMes> retencionesVivas = LeerRetenciones(opciones.Empresa, fechaCorte, previa.Avisos);
             var retenidos = new List<PlanGrupo>();
@@ -478,6 +506,14 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 try
                 {
                     plan = Planificar(grupo, opciones, datosPlazoLegal, retencionesVivas);
+                    CompletarConPlan(grupo.AlCompletar, plan, true);
+                    if (grupo.SinCompletarConLimite != null && plan.MotivoSalto != null)
+                    {
+                        foreach (PedidoSinCompletarFinDeMes enSombra in grupo.SinCompletarConLimite)
+                        {
+                            CompletarConPlan(enSombra, plan, false);
+                        }
+                    }
                     if (plan.MotivoSalto != null)
                     {
                         Saltar(previa.Saltados, grupo, numeros, plan.MotivoSalto, plan.Retencion == null ? null : CODIGO_RETENIDO);
@@ -485,6 +521,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                         {
                             retenidos.Add(plan);
                         }
+                        continue;
+                    }
+                    if (grupo.AlCompletar?.SeFactura == false)
+                    {
+                        SaltarAlCompletar(previa.Saltados, grupo, numeros, null);
                         continue;
                     }
                     previa.Grupos.Add(ResumirGrupo(plan, fechaCorte));
@@ -523,6 +564,7 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
                 });
             }
 
+            previa.AlCompletar = ResumirAlCompletar(alCompletar);
             previa.Retenidos = ResumirRetenidos(retenidos, fechaCorte);
             previa.BaseImponible = previa.Grupos.Sum(g => g.BaseImponible);
             previa.Total = previa.Grupos.Sum(g => g.Total);
@@ -551,8 +593,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
 
             // Carlos 01/12/26: retenido (con nombre y tope el día 15 del mes siguiente) para el mes de alguno de sus albaranes que
             // entran: se excluye solo, como si viniera en ClientesExcluidos (también con Nesto 1.10.70.0).
+            // Novedad 1811: al pedido apartado de su grupo le vale también la retención del mes que se cierra, aunque sus albaranes sean anteriores
+            // (antes la heredaba de los demás pedidos del cliente).
             plan.Retencion = ReglaRetencionFinDeMes.RetencionQueAplica(grupo.Empresa, grupo.Cliente,
-                LineasQueEntran(grupo, fechaCorte).Where(l => l.Fecha_Albarán.HasValue).Select(l => l.Fecha_Albarán.Value), retencionesVivas);
+                LineasQueEntran(grupo, fechaCorte).Where(l => l.Fecha_Albarán.HasValue).Select(l => l.Fecha_Albarán.Value)
+                    .Concat(grupo.AlCompletar == null ? new DateTime[0] : new[] { ReglaAlCompletarConLimite.CierreDe(fechaCorte) }), retencionesVivas);
             if (plan.Retencion != null)
             {
                 plan.MotivoSalto = ReglaRetencionFinDeMes.MotivoSalto(plan.Retencion);
@@ -685,7 +730,11 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             resumen.BaseImponible = resumen.Pedidos.Sum(p => p.BaseImponible);
             resumen.Total = resumen.Pedidos.Sum(p => p.Total);
             // Carlos 01/12/26 (Facturación): «Al completar el pedido» con parte servida, para decidir uno a uno.
-            resumen.PedidosSinCompletar = ReglaSinCompletarFinDeMes.PedidosSinCompletar(grupo.Pedidos);
+            // Novedad 1811: el grupo propio de uno que ya toca facturar no se deja sin marcar (no hay nada que decidir).
+            resumen.PedidoAlCompletar = grupo.AlCompletar?.Pedido ?? 0;
+            resumen.PedidosSinCompletar = grupo.AlCompletar != null
+                ? new List<PedidoSinCompletarFinDeMes>()
+                : ReglaSinCompletarFinDeMes.PedidosSinCompletar(grupo.Pedidos);
             resumen.SinCompletar = resumen.PedidosSinCompletar.Any();
 
             Cliente ficha = db.Clientes
@@ -702,6 +751,10 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             }
 
             var avisos = new List<string>();
+            if (grupo.AlCompletar != null)
+            {
+                avisos.Add(grupo.AlCompletar.Texto);
+            }
             if (plan.ContactoDestinoOriginal != null
                 && !string.Equals(plan.ContactoDestinoOriginal.Trim(), contactoFactura, StringComparison.OrdinalIgnoreCase))
             {

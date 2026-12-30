@@ -990,6 +990,8 @@
     <Compile Include="Infrastructure\Facturas\Agrupacion\ServicioFacturarFinDeMesTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesPorContactoTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesCambioPlazosTests.cs" />
+    <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesAlCompletarTests.cs" />
+    <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesAlCompletarLocalDbTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\RetencionesFinDeMesTests.cs" />
     <Compile Include="Infrastructure\Facturas\Agrupacion\FinDeMesPlazoLegalTests.cs" />
     <Compile Include="Infrastructure\Facturas\ReglaPlazoLegalPagoTests.cs" />

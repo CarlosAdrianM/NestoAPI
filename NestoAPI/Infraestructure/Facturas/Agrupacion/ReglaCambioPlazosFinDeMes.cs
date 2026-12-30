@@ -14,7 +14,8 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
         public static string ClienteDeLaClave(string clave)
         {
             string[] partes = (clave ?? string.Empty).Split('|');
-            return partes.Length == 4 && !string.IsNullOrWhiteSpace(partes[1]) ? partes[1].Trim() : null;
+            // La quinta parte es el pedido de un grupo propio «Al completar» (novedad 1811).
+            return (partes.Length == 4 || partes.Length == 5) && !string.IsNullOrWhiteSpace(partes[1]) ? partes[1].Trim() : null;
         }
 
         /// <summary>

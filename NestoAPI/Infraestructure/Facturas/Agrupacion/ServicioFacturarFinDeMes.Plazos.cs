@@ -62,7 +62,9 @@ namespace NestoAPI.Infraestructure.Facturas.Agrupacion
             }
             string formaNueva = string.IsNullOrWhiteSpace(opciones.FormaPago) ? null : opciones.FormaPago.Trim();
 
-            GrupoPedidosFinDeMes grupo = estrategia.SeleccionarGrupos(empresa, fechaCorte, cliente, null)
+            // Novedad 1811: con los mismos grupos que la vista previa (los «Al completar» sin completar, aparte).
+            GrupoPedidosFinDeMes grupo = PrepararAlCompletar(new OpcionesFinDeMes { Empresa = empresa, FechaCorte = fechaCorte },
+                    estrategia.SeleccionarGrupos(empresa, fechaCorte, cliente, null).ToList(), new List<string>()).Grupos
                 .FirstOrDefault(g => string.Equals(g.Clave, clave, StringComparison.OrdinalIgnoreCase));
             if (grupo == null || grupo.Pedidos == null || !grupo.Pedidos.Any())
             {
