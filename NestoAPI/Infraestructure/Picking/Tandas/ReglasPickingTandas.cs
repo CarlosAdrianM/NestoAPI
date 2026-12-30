@@ -16,6 +16,19 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
         public const string SACADO = "Sacado";
         /// <summary>Le tocaba en una tanda y el picking no lo sacó (con su motivo). No se reintenta solo.</summary>
         public const string SIN_SALIR = "SinSalir";
+        /// <summary>No es un pedido (Pedido = 0): la marca de que la lista de ese día YA se ha hecho, aunque no hubiera nada que sacar.</summary>
+        public const string CONGELADA = "Congelada";
+    }
+
+    /// <summary>Cómo está la lista de hoy (EstadoLista de ListaDia y SiguienteTanda): «terminada» y «no existe» no son lo mismo.</summary>
+    public static class SituacionListaDia
+    {
+        /// <summary>Hoy (todavía) no tiene que haberla: apagado, antes del corte o festivo.</summary>
+        public const string NO_TOCA = "NoToca";
+        /// <summary>Tendría que estar hecha y no se ha podido hacer.</summary>
+        public const string SIN_CREAR = "SinCrear";
+        public const string EN_MARCHA = "EnMarcha";
+        public const string TERMINADA = "Terminada";
     }
 
     /// <summary>Empresa y número de un pedido, comparables (la empresa sin espacios).</summary>
@@ -182,18 +195,18 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
         /// Lo que Nesto ofrece por defecto. Apagado, el de siempre; antes del corte, solo online; después, la siguiente tanda mientras quede
         /// algo en la lista de hoy y, terminada (o si hoy no hay lista), otra vez solo online.
         /// </summary>
-        public static string ModoPorDefecto(bool activo, bool corteSuperado, IEnumerable<FilaListaDia> filas)
+        public static string ModoPorDefecto(bool activo, bool corteSuperado, IEnumerable<FilaListaDia> filas, bool sinCrear = false)
         {
             if (!activo)
             {
                 return ModosPickingPorDefecto.GENERAL;
             }
-            return corteSuperado && (filas ?? Enumerable.Empty<FilaListaDia>()).Any(f => f.Estado == EstadosListaDia.PENDIENTE)
+            return sinCrear || corteSuperado && (filas ?? Enumerable.Empty<FilaListaDia>()).Any(f => f.Estado == EstadosListaDia.PENDIENTE)
                 ? ModosPickingPorDefecto.SIGUIENTE_TANDA
                 : ModosPickingPorDefecto.SOLO_ONLINE;
         }
 
-        /// <summary>La lista de hoy ya se ha congelado (un «Sale hoy» suelto no la congela).</summary>
+        /// <summary>La lista de hoy ya se ha congelado: está su marca (un «Sale hoy» suelto no la congela).</summary>
         public static bool EstaCongelada(IEnumerable<FilaListaDia> filas) => (filas ?? Enumerable.Empty<FilaListaDia>()).Any(f => !f.Urgente);
 
         public static string TextoPedidos(int n) => n == 1 ? "1 pedido" : $"{n} pedidos";

@@ -27,7 +27,7 @@ BEGIN
         Orden int NOT NULL,                    -- el orden en que el picking adjudica el stock (la línea más antigua, primero)
         Unidades int NOT NULL,                 -- unidades de producto que salen
         Grupo int NULL,                        -- los que tienen que ir en el mismo picking («Junto con lo pendiente del cliente»)
-        Estado varchar(10) NOT NULL,           -- Pendiente, EnTanda (se está sacando), Sacado, SinSalir (con su Motivo)
+        Estado varchar(10) NOT NULL,           -- Pendiente, EnTanda (se está sacando), Sacado, SinSalir (con su Motivo) y Congelada (Pedido 0: la marca de que la lista del día ya está hecha)
         Tanda int NULL,
         Picking int NULL,
         Urgente bit NOT NULL CONSTRAINT DF_PickingListaDia_Urgente DEFAULT (0),   -- «Sale hoy (urgente)»
@@ -36,7 +36,7 @@ BEGIN
         FechaTanda datetime NULL,
         Motivo nvarchar(500) NULL,
         CONSTRAINT PK_PickingListaDia PRIMARY KEY CLUSTERED (Id),
-        CONSTRAINT CK_PickingListaDia_Estado CHECK (Estado IN ('Pendiente', 'EnTanda', 'Sacado', 'SinSalir'))
+        CONSTRAINT CK_PickingListaDia_Estado CHECK (Estado IN ('Pendiente', 'EnTanda', 'Sacado', 'SinSalir', 'Congelada'))
     );
     CREATE NONCLUSTERED INDEX IX_PickingListaDia_Dia ON dbo.PickingListaDia (Dia, Empresa, Pedido);
     PRINT 'PickingListaDia: creada.';

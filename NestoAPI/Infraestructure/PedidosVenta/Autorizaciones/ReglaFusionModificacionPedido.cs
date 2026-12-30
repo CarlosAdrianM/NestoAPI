@@ -149,6 +149,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             nameof(PedidoVentaDTO.tipoServicioTecnicoId), nameof(PedidoVentaDTO.tipoServicioTecnicoNombre), nameof(PedidoVentaDTO.minutosServicio),
             nameof(PedidoVentaDTO.PuedeModificar), nameof(PedidoVentaDTO.MotivoNoPuedeModificar),
             nameof(PedidoVentaDTO.CampanaSoloEnStock), nameof(PedidoVentaDTO.PedidoGuardado), nameof(PedidoVentaDTO.AmpliacionEnPreparacion),
+            nameof(PedidoVentaDTO.AvisaPickingCerrado),
             nameof(PedidoVentaDTO.PedidoNuevoAmpliacion), nameof(PedidoVentaDTO.CreadoSinPasarValidacion), nameof(PedidoVentaDTO.AutorizadoPor),
             nameof(PedidoVentaDTO.ConfirmarFechaEntregaLejana), nameof(PedidoVentaDTO.ConfirmarAnomalias), nameof(PedidoVentaDTO.ConfirmarAnularInscripcionesEventos),
             nameof(PedidoVentaDTO.SiQuedaSinLineas), nameof(PedidoVentaDTO.AvisaRepetidos), nameof(PedidoVentaDTO.ConfirmarRepetidos),

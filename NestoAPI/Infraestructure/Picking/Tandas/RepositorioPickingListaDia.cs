@@ -26,7 +26,7 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
     {
         bool TablaExiste();
         List<FilaListaDia> Leer(DateTime dia);
-        /// <summary>Añade los pedidos a la lista del día, todos o ninguno. El que ya está pendiente no se repite.</summary>
+        /// <summary>Añade los pedidos a la lista del día y la da por hecha (también sin pedidos), todo o nada. El que ya está pendiente no se repite.</summary>
         void Congelar(DateTime dia, IList<PedidoParaLista> pedidos, string usuario, DateTime ahora);
         /// <summary>Las filas que se quedaron «EnTanda» de una ejecución que no terminó vuelven a pendientes.</summary>
         void RecuperarHuerfanas(DateTime dia);
@@ -37,6 +37,8 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
         /// <summary>Pedidos que han cogido picking por cualquier camino: los que están en la lista del día, sacados.</summary>
         void MarcarSacadosPorPedido(DateTime dia, IEnumerable<ClavePedido> pedidos, int picking, DateTime ahora);
         PedidoSaleHoy LeerPedido(string empresa, int pedido, DateTime hoy);
+        /// <summary>El último envío etiquetado hoy desde Algete para el cliente y contacto del pedido (también del propio pedido), o null.</summary>
+        int? EnvioDeHoyDelCliente(string empresa, int pedido, DateTime hoy);
         /// <summary>«Sale hoy»: fecha de entrega a hoy en lo que la tuviera posterior, fila urgente en la lista y rastro, todo o nada.</summary>
         void SaleHoy(PedidoSaleHoy pedido, DateTime hoy, string usuario, DateTime ahora, string rastro);
     }
@@ -120,11 +122,7 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@tabla,
 
         public void Congelar(DateTime dia, IList<PedidoParaLista> pedidos, string usuario, DateTime ahora)
         {
-            if (pedidos == null || pedidos.Count == 0)
-            {
-                return;
-            }
-            Ejecutar(SqlCongelar(pedidos), Fecha("@dia", dia), Texto("@usuario", usuario, 50), FechaHora("@ahora", ahora));
+            Ejecutar(SqlCongelar(pedidos ?? new List<PedidoParaLista>()), Fecha("@dia", dia), Texto("@usuario", usuario, 50), FechaHora("@ahora", ahora));
         }
 
         internal static string SqlCongelar(IList<PedidoParaLista> pedidos)
@@ -144,7 +142,10 @@ INSERT INTO dbo.Modificaciones (Tabla, Anterior, Nuevo, Usuario) VALUES (@tabla,
 INSERT INTO dbo.PickingListaDia (Empresa, Dia, Pedido, Orden, Unidades, Grupo, Estado, Urgente, Usuario, FechaAlta)
 SELECT t.Empresa, @dia, t.Pedido, t.Orden, t.Unidades, t.Grupo, 'Pendiente', 0, @usuario, @ahora FROM @t t
 WHERE NOT EXISTS (SELECT 1 FROM dbo.PickingListaDia l WITH (UPDLOCK, HOLDLOCK)
-    WHERE l.Dia = @dia AND l.Empresa = t.Empresa AND l.Pedido = t.Pedido AND l.Estado IN ('Pendiente', 'EnTanda'));");
+    WHERE l.Dia = @dia AND l.Empresa = t.Empresa AND l.Pedido = t.Pedido AND l.Estado IN ('Pendiente', 'EnTanda'));
+INSERT INTO dbo.PickingListaDia (Empresa, Dia, Pedido, Orden, Unidades, Estado, Urgente, Usuario, FechaAlta)
+SELECT '1', @dia, 0, 0, 0, 'Congelada', 0, @usuario, @ahora
+WHERE NOT EXISTS (SELECT 1 FROM dbo.PickingListaDia WITH (UPDLOCK, HOLDLOCK) WHERE Dia = @dia AND Estado = 'Congelada');");
             return sql.ToString();
         }
 
@@ -183,6 +184,16 @@ WHERE NOT EXISTS (SELECT 1 FROM dbo.PickingListaDia l WITH (UPDLOCK, HOLDLOCK)
             {
                 return db.Database.SqlQuery<PedidoSaleHoy>(SQL_PEDIDO, Texto("@empresa", empresa?.Trim(), 3), Entero("@pedido", pedido), Fecha("@hoy", hoy),
                     Texto("@almacen", Constantes.Productos.ALMACEN_POR_DEFECTO, 3)).FirstOrDefault();
+            }
+        }
+
+        public int? EnvioDeHoyDelCliente(string empresa, int pedido, DateTime hoy)
+        {
+            using (NVEntities db = crearContexto())
+            {
+                return db.Database.SqlQuery<int?>(PedidosVenta.AvisoEnvioTramitadoHoy.SQL_ENVIO_DEL_CLIENTE_DEL_PEDIDO, Texto("@empresa", empresa?.Trim(), 3),
+                    Entero("@pedido", pedido), Fecha("@hoy", hoy), Texto("@almacen", Constantes.Productos.ALMACEN_POR_DEFECTO, 3),
+                    Texto("@genericos", "," + string.Join(",", Constantes.ClientesEspeciales.ClientesFacturaSimplificada) + ",", 500)).FirstOrDefault();
             }
         }
 

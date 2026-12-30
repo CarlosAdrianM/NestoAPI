@@ -179,14 +179,24 @@ namespace NestoAPI.Models.Picking
                    "<p>Las siguientes se sacan en Nesto, en «Sacar picking», con «Siguiente tanda».</p>";
         }
 
-        private void Enviar(string asunto, string cuerpo)
+        internal const string ASUNTO_LISTA_BAJO_DEMANDA = "AVISO: el picking de las 11 no hizo la lista de hoy";
+
+        /// <summary>
+        /// 30/12/26: el job de las 11 no hizo la lista y la ha hecho quien la ha pedido. A Informática (hay que mirar por qué no corrió); el almacén
+        /// no tiene que hacer nada. Nunca lanza.
+        /// </summary>
+        public void AvisarListaBajoDemanda(string texto) => Enviar(ASUNTO_LISTA_BAJO_DEMANDA, "<p>" + Escapar(texto) + "</p>" +
+            "<p>El almacén puede seguir trabajando: la lista ya está hecha. Hay que mirar por qué no la hizo el job «picking-cierre-diario» de Hangfire.</p>",
+            Constantes.Correos.INFORMATICA);
+
+        private void Enviar(string asunto, string cuerpo, params string[] destinatarios)
         {
             try
             {
                 using (MailMessage mail = new MailMessage())
                 {
                     mail.From = new MailAddress("nesto@nuevavision.es");
-                    foreach (string destinatario in Destinatarios())
+                    foreach (string destinatario in destinatarios.Length > 0 ? destinatarios : Destinatarios())
                     {
                         mail.To.Add(new MailAddress(destinatario.Trim()));
                     }

@@ -2888,6 +2888,7 @@
     <Compile Include="Infraestructure\Picking\Tandas\RepositorioPickingListaDia.cs" />
     <Compile Include="Infraestructure\Picking\Tandas\ServicioPickingTandas.cs" />
     <Compile Include="Infraestructure\PedidosVenta\AvisoEnvioTramitadoHoy.cs" />
+    <Compile Include="Infraestructure\PedidosVenta\TextosPortesAmpliacion.cs" />
     <Compile Include="Controllers\PickingTandasController.cs" />
     <Compile Include="Models\Picking\AvisadorPickingAutomatico.cs" />
     <Compile Include="Infraestructure\Picking\PickingJobsService.cs" />

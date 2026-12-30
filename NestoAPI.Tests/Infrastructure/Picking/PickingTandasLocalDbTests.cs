@@ -172,7 +172,7 @@ INSERT INTO Clientes (Empresa, [Nº Cliente], Contacto, CodPostal, Estado) VALUE
 INSERT INTO Rutas (Empresa, [Número]) VALUES ('1', 'FW'), ('1', '00'), ('1', 'AT'), ('1', '16'), ('1', 'OT');");
         }
 
-        private const string LISTA = "SELECT Pedido, Estado, Tanda, Picking FROM PickingListaDia ORDER BY Orden";
+        private const string LISTA = "SELECT Pedido, Estado, Tanda, Picking FROM PickingListaDia WHERE Pedido > 0 ORDER BY Orden";
         private const string PICKINGS = "SELECT [Número], Picking, Estado FROM LinPedidoVta ORDER BY [Número], [Nº Orden]";
 
         [TestMethod]
@@ -268,7 +268,7 @@ INSERT INTO Rutas (Empresa, [Número]) VALUES ('1', 'FW'), ('1', '00'), ('1', 'A
             Assert.AreEqual("El pedido 503 sale hoy: irá en la siguiente tanda. Se le ha puesto la fecha de entrega de hoy.", ejecutor.SaleHoy(503));
             _ = ejecutor.SaleHoy(503); // dos veces: sigue siendo una sola fila
 
-            Assert.AreEqual("501 0 | 502 0 | 503 1", Leer("SELECT Pedido, CAST(Urgente AS int) FROM PickingListaDia ORDER BY Orden"));
+            Assert.AreEqual("501 0 | 502 0 | 503 1", Leer("SELECT Pedido, CAST(Urgente AS int) FROM PickingListaDia WHERE Pedido > 0 ORDER BY Orden"));
             StringAssert.Contains(Leer("SELECT Tabla, Nuevo FROM Modificaciones"), "PickingSaleHoy {\"Empresa\":\"1\",\"Pedido\":503");
             StringAssert.StartsWith(ejecutor.Siguiente(), "Tanda 2 de la lista de hoy: 2 pedidos, 340 unidades.");
             Assert.AreEqual("501 1001 1 | 502 1002 1 | 503 1002 1", Leer(PICKINGS));
@@ -283,7 +283,7 @@ INSERT INTO Rutas (Empresa, [Número]) VALUES ('1', 'FW'), ('1', '00'), ('1', 'A
 
             _ = ejecutor.Cierre();
 
-            Assert.AreEqual("601 Pendiente - - | 602 Sacado 1 1001", Leer("SELECT Pedido, Estado, Tanda, Picking FROM PickingListaDia ORDER BY Pedido"),
+            Assert.AreEqual("601 Pendiente - - | 602 Sacado 1 1001", Leer("SELECT Pedido, Estado, Tanda, Picking FROM PickingListaDia WHERE Pedido > 0 ORDER BY Pedido"),
                 "El urgente va delante aunque sea el más nuevo");
         }
 
@@ -322,6 +322,38 @@ INSERT INTO Rutas (Empresa, [Número]) VALUES ('1', 'FW'), ('1', '00'), ('1', 'A
 
             Ejecutar(baseDatos, string.Format(envio, 0, 0, "0"));
             Assert.AreEqual(901, ejecutor.PedidoConEnvioHoy());
+
+            Pedido(902, 1, antiguedad: 0);
+            string numero = Leer("SELECT MAX(Numero) FROM EnviosAgencia");
+            Assert.AreEqual($"Si no cabe en el bulto del envío {numero}, saldrá en un envío independiente y llevará portes.", ejecutor.AvisoSaleHoy(902));
+            Assert.IsNotNull(ejecutor.AvisoSaleHoy(901), "También si el envío es del propio pedido");
+            Ejecutar(baseDatos, "UPDATE CabPedidoVta SET [Nº Cliente] = '31517' WHERE [Número] = 902; UPDATE EnviosAgencia SET Cliente = '31517'");
+            Assert.IsNull(ejecutor.AvisoSaleHoy(902), "Cliente genérico");
+        }
+
+        [TestMethod]
+        public void SinJob_DosConsultasALaVez_HacenUnaSolaLista()
+        {
+            Pedido(911, 100, antiguedad: 10);
+            Pedido(912, 100, antiguedad: 9);
+
+            System.Threading.Tasks.Task<string>[] dos = Enumerable.Range(0, 2).Select(n => System.Threading.Tasks.Task.Run(() => ejecutor.ListaTrasElCorte())).ToArray();
+            System.Threading.Tasks.Task.WaitAll(dos);
+
+            Assert.AreEqual("EnMarcha 2", dos[0].Result);
+            Assert.AreEqual("EnMarcha 2", dos[1].Result);
+            Assert.AreEqual("0 Congelada | 911 Pendiente | 912 Pendiente", Leer("SELECT Pedido, Estado FROM PickingListaDia ORDER BY Pedido"));
+            Assert.AreEqual("911 - 1 | 912 - 1", Leer(PICKINGS), "Consultar no saca nada");
+        }
+
+        [TestMethod]
+        public void SinNadaQueSacar_QuedaLaMarca_YLoQueLlegaDespuesNoEntra()
+        {
+            Assert.AreEqual("Terminada 0", ejecutor.ListaTrasElCorte());
+            Pedido(921, 10, antiguedad: 0);
+
+            Assert.AreEqual("No queda nada del picking de hoy.", ejecutor.Siguiente());
+            Assert.AreEqual("0 Congelada", Leer("SELECT Pedido, Estado FROM PickingListaDia"));
         }
     }
 
@@ -361,6 +393,15 @@ INSERT INTO Rutas (Empresa, [Número]) VALUES ('1', 'FW'), ('1', '00'), ('1', 'A
         public string Cierre() => SinSerializar(() => new ServicioPickingTandas().Cierre("Pruebas").Texto);
         public string Siguiente() => SinSerializar(() => new ServicioPickingTandas().SiguienteTanda("Pruebas").Texto);
         public string SaleHoy(int pedido) => SinSerializar(() => new ServicioPickingTandas().SaleHoy("1", pedido, "Pruebas").Texto);
+        public string AvisoSaleHoy(int pedido) => SinSerializar(() => new ServicioPickingTandas().PreguntaSaleHoy("1", pedido).Aviso);
+
+        /// <summary>GET ListaDia con el reloj a las 12 de hoy, en un laborable y sin avisar a nadie.</summary>
+        public string ListaTrasElCorte() => SinSerializar(() =>
+        {
+            ListaDiaPickingDTO lista = new ServicioPickingTandas(ahora: () => DateTime.Today.AddHours(12), esFestivo: d => false, avisarListaBajoDemanda: (t, i) => { }).Lista("Pruebas");
+            return lista.EstadoLista + " " + lista.PedidosPendientes;
+        });
+
         public string SoloOnline() => SinSerializar(() => string.Join(",", new ServicioPickingTandas().SoloOnline("Pruebas").Select(p => p.Id).OrderBy(p => p)));
 
         public void PickingDeSiempre() => SinSerializar(() =>

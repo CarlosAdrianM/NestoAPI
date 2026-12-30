@@ -108,11 +108,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         private readonly Action<int> programarVencimiento;
         private readonly Func<IPasoAmpliacionAPedidoNuevo> paso;
         private readonly Func<ISacadorPickingAmpliacion> sacador;
+        private readonly Func<string, int, DateTime, bool> esperaSuTanda;
 
         public ServicioAmpliacionPedidoEnPreparacion(ILectorAmpliacionPedido lector, IRepositorioAmpliacionesPedido repositorio,
             IAvisosAmpliacionPedido avisos, Func<DateTime> ahora = null, Action<int> programarVencimiento = null,
-            Func<IPasoAmpliacionAPedidoNuevo> paso = null, Func<ISacadorPickingAmpliacion> sacador = null)
+            Func<IPasoAmpliacionAPedidoNuevo> paso = null, Func<ISacadorPickingAmpliacion> sacador = null,
+            Func<string, int, DateTime, bool> esperaSuTanda = null)
         {
+            this.esperaSuTanda = esperaSuTanda ?? Picking.Tandas.ServicioPickingTandas.EsperaSuTanda;
             this.lector = lector;
             this.repositorio = repositorio ?? throw new ArgumentNullException(nameof(repositorio));
             this.avisos = avisos ?? throw new ArgumentNullException(nameof(avisos));
@@ -148,7 +151,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             _ = AmpliacionPedidoEnPreparacion.PickingsEnPreparacion(guardadas, ahora().Date, out bool enPreparacion);
             if (!enPreparacion)
             {
-                return ComprobacionAmpliacion.Seguir;
+                return await ComprobarPickingCerrado(pedido, empresa, guardadas, opcion).ConfigureAwait(true);
+            }
+            if (opcion == OpcionesAmpliacionEnPreparacion.AMPLIAR)
+            {
+                opcion = null; // ha cogido picking desde que se le preguntó: ahora hay que elegir otra cosa
             }
             bool notaEntrega = pedido.notaEntrega;
             string motivoNoSale = await lector.MotivoNoSaleHoy(empresa, pedido.numero).ConfigureAwait(true);
@@ -186,6 +193,51 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 };
             }
             return new ComprobacionAmpliacion { Accion = AccionAmpliacion.PedirAlmacen, Evaluacion = evaluacion };
+        }
+
+        /// <summary>
+        /// 30/12/26, picking por tandas: el pedido está en la lista de hoy, ya cerrada, y aún no tiene picking. Lo que se añada coge la fecha del
+        /// siguiente laborable y no sale con lo demás: 409 PICKING_DEL_DIA_CERRADO para que elija. Solo a quien sabe preguntar
+        /// (<see cref="PedidoVentaDTO.AvisaPickingCerrado"/>); los demás guardan como siempre. Apagado no se lee nada, y si no se puede leer la lista
+        /// se guarda como siempre.
+        /// </summary>
+        private async Task<ComprobacionAmpliacion> ComprobarPickingCerrado(PedidoVentaDTO pedido, string empresa, List<LinPedidoVta> guardadas, string opcion)
+        {
+            // «PedidoNuevo» vale también sin la marca: es la repetición de un guardado en el que ya se ha preguntado
+            if (pedido.AvisaPickingCerrado != true && opcion != OpcionesAmpliacionEnPreparacion.PEDIDO_NUEVO)
+            {
+                return ComprobacionAmpliacion.Seguir;
+            }
+            EvaluacionAmpliacion evaluacion;
+            try
+            {
+                DateTime hoy = ahora().Date;
+                if (!PickingTandas.Encendido(hoy) || !esperaSuTanda(empresa, pedido.numero, hoy))
+                {
+                    return ComprobacionAmpliacion.Seguir;
+                }
+                evaluacion = AmpliacionPedidoEnPreparacion.EvaluarPickingCerrado(guardadas, pedido.notaEntrega, pedido.Lineas, pedido.ruta,
+                    HoraCortePicking.Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO));
+                if (evaluacion.Decision == DecisionAmpliacion.Nada
+                    || !string.IsNullOrWhiteSpace(await lector.MotivoNoSaleHoy(empresa, pedido.numero).ConfigureAwait(true)))
+                {
+                    return ComprobacionAmpliacion.Seguir;
+                }
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Picking por tandas] No se ha podido mirar si el pedido {pedido.numero} está en la lista de hoy: {ex.Message}", ex));
+                return ComprobacionAmpliacion.Seguir;
+            }
+            switch (opcion)
+            {
+                case OpcionesAmpliacionEnPreparacion.AMPLIAR:
+                    return ComprobacionAmpliacion.Seguir;
+                case OpcionesAmpliacionEnPreparacion.PEDIDO_NUEVO:
+                    return new ComprobacionAmpliacion { Accion = AccionAmpliacion.PedidoNuevo, Evaluacion = evaluacion };
+                default:
+                    throw AmpliacionPedidoEnPreparacion.Excepcion(empresa, pedido.numero, evaluacion);
+            }
         }
 
         /// <summary>
@@ -249,7 +301,20 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 _ = pedido.Lineas.Remove(linea);
             }
             PedidoVentaDTO nuevo = AmpliacionPedidoEnPreparacion.ConstruirPedidoNuevo(pedido, lineas, pedido.Usuario, hoy, pedido.CreadoSinPasarValidacion);
+            bool pickingCerrado = comprobacion.Evaluacion.Decision == DecisionAmpliacion.PickingDelDiaCerrado;
+            if (pickingCerrado)
+            {
+                nuevo.comentarios = $"Añadido al pedido {pedido.numero} cuando el picking del día ya estaba cerrado.";
+            }
             ResultadoSeparacion resultado = await Separar(pedido, Enumerable.Empty<LineaPedidoVentaDTO>(), nuevo, guardar, crear).ConfigureAwait(true);
+            if (pickingCerrado && resultado?.PedidoNuevo != null)
+            {
+                AvisoPedidoDTO aviso = resultado.Respuesta.Avisos.Last(a => a.Tipo == AmpliacionPedidoEnPreparacion.TIPO_AVISO_PEDIDO_NUEVO);
+                aviso.Mensaje = TextosPortesAmpliacion.PedidoNuevoPorPickingCerrado(pedido.numero, resultado.PedidoNuevo.Value,
+                    AmpliacionPedidoEnPreparacion.TextoProductos(nuevo.Lineas), comprobacion.Evaluacion.RecogeEnTienda) +
+                    AmpliacionPedidoEnPreparacion.AvisoPrepago(pedido, resultado.PedidoNuevo.Value);
+                return resultado; // el pedido no tenía picking: no cuenta en el KPI de abajo
+            }
             if (resultado?.PedidoNuevo != null)
             {
                 // NestoAPI#914: se quiso añadir a un pedido con picking y lo añadido se fue a otro (en segundo plano; nunca lanza)

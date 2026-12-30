@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Transactions;
 
 namespace NestoAPI.Infraestructure.Picking.Tandas
@@ -98,6 +99,8 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
         public int Unidades { get; set; }
         public int PedidosPendientes { get; set; }
         public int UnidadesPendientes { get; set; }
+        /// <summary><see cref="SituacionListaDia"/>.</summary>
+        public string EstadoLista { get; set; }
         public List<PedidoSinSalirDTO> SinSalir { get; set; } = new List<PedidoSinSalirDTO>();
     }
 
@@ -127,6 +130,13 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
         public string ModoPorDefecto { get; set; }
         /// <summary>La lista de hoy ya se ha hecho (el picking de las 11).</summary>
         public bool Congelada { get; set; }
+        /// <summary>
+        /// <see cref="SituacionListaDia"/>: «NoToca» (apagado, antes del corte o festivo), «SinCrear» (tendría que estar y no se ha podido hacer),
+        /// «EnMarcha» (quedan pedidos por sacar) o «Terminada».
+        /// </summary>
+        public string EstadoLista { get; set; }
+        /// <summary>EstadoLista en una frase, para enseñarla.</summary>
+        public string TextoLista { get; set; }
         public int TopeUnidades { get; set; }
         public int PedidosPendientes { get; set; }
         public int UnidadesPendientes { get; set; }
@@ -134,6 +144,23 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
         public List<int> Pendientes { get; set; } = new List<int>();
         public List<TandaSacadaDTO> Tandas { get; set; } = new List<TandaSacadaDTO>();
         public List<PedidoSinSalirDTO> SinSalir { get; set; } = new List<PedidoSinSalirDTO>();
+    }
+
+    /// <summary>GET api/Picking/{empresa}/{pedido}/SaleHoy: lo que hay que saber antes de marcarlo.</summary>
+    public class PreguntaSaleHoyDTO
+    {
+        public string Empresa { get; set; }
+        public int Pedido { get; set; }
+        /// <summary>El envío que su cliente ya tiene tramitado hoy, o null.</summary>
+        public int? Envio { get; set; }
+        /// <summary>El aviso de los portes, para enseñarlo en la confirmación. Null sin envío.</summary>
+        public string Aviso { get; set; }
+    }
+
+    /// <summary>El picking de cierre no ha podido hacer la lista de hoy: no ha quedado nada a medias y el job lo vuelve a intentar.</summary>
+    public class ListaDelDiaSinCongelarException : Exception
+    {
+        public ListaDelDiaSinCongelarException(Exception causa) : base(causa.Message, causa) { }
     }
 
     public class ResultadoSaleHoyDTO
@@ -152,15 +179,29 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
     public class ServicioPickingTandas
     {
         public const string NADA_PENDIENTE = "No queda nada del picking de hoy.";
+        public const string LISTA_TODAVIA_NO = "La lista del picking de hoy todavía no está hecha: se hace en el picking de las 11.";
+        public const string LISTA_FESTIVO = "Hoy es festivo: no se hace la lista del picking.";
+        public const string LISTA_SIN_CREAR = "La lista del picking de hoy no está hecha y no se ha podido hacer ahora. Pulse «Siguiente tanda» para " +
+            "volver a intentarlo; si sigue igual, avise a Informática.";
+        public const string PRIMERA_YA_SACADA = "La lista de hoy y su primera tanda ya estaban hechas cuando ha llegado el picking automático.";
+        /// <summary>Lo que se le da al job de las 11 para llegar: antes, que la lista la haga otra llamada no quiere decir que haya fallado.</summary>
+        internal static readonly TimeSpan MARGEN_JOB = TimeSpan.FromMinutes(5);
         public const string MOTIVO_GENERICO = "El picking no lo ha sacado: ya no tiene nada que pueda salir hoy.";
         public const string ERROR_APAGADO = "«Sale hoy (urgente)» todavía no está en marcha. Saque el picking de ese pedido como siempre.";
 
         private readonly IRepositorioPickingListaDia repositorio;
         private readonly IEjecutorPickingTandas ejecutor;
         private readonly Func<DateTime> ahora;
+        private readonly Func<DateTime, bool> esFestivo;
+        private readonly Action<string, bool> avisarListaBajoDemanda;
 
-        public ServicioPickingTandas(IRepositorioPickingListaDia repositorio = null, IEjecutorPickingTandas ejecutor = null, Func<DateTime> ahora = null)
+        /// <param name="esFestivo">Por defecto, el calendario de Algete (también sábados y domingos), como el job de las 11.</param>
+        /// <param name="avisarListaBajoDemanda">El texto y si hay que avisar a Informática además de dejarlo en ELMAH.</param>
+        public ServicioPickingTandas(IRepositorioPickingListaDia repositorio = null, IEjecutorPickingTandas ejecutor = null, Func<DateTime> ahora = null,
+            Func<DateTime, bool> esFestivo = null, Action<string, bool> avisarListaBajoDemanda = null)
         {
+            this.esFestivo = esFestivo ?? JobsFestivos.EsFestivoAlgete;
+            this.avisarListaBajoDemanda = avisarListaBajoDemanda ?? AvisarListaBajoDemanda;
             this.repositorio = repositorio ?? new RepositorioPickingListaDia();
             this.ejecutor = ejecutor ?? new EjecutorPickingTandas();
             this.ahora = ahora ?? (() => DateTime.Now);
@@ -168,37 +209,116 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
 
         private DateTime Hoy => ahora().Date;
 
+        private bool CorteSuperado => GestorPicking.CorteDelDiaSuperado(ahora(), HoraCortePicking.Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO));
+
+        /// <summary>¿Tendría que estar ya hecha la lista de hoy? Encendido, pasado el corte y en un día en que corre el job de las 11.</summary>
+        private bool TocaTenerLista() => PickingTandas.Activo(Hoy) && CorteSuperado && JobsFestivos.EsLaborable(Hoy, esFestivo);
+
         /// <summary>
-        /// El picking de cierre (el job de las 11 y api/Picking/Automatico): congela la lista de hoy, si no lo estaba, y saca la siguiente tanda.
-        /// Si no hay nada que sacar, el mismo error que el picking de siempre.
+        /// NUNCA SIN LISTA (Carlos 30/12/26). Si la lista de hoy tendría que estar y no está (el job de las 11 no corrió o falló), la hace quien la
+        /// necesita: lo mismo que el job, bajo el mismo applock y volviendo a mirar dentro, así que dos a la vez no hacen dos. Antes del corte y en
+        /// festivo, nada. Deja rastro y avisa una vez: solo puede hacerse una vez al día.
         /// </summary>
-        public ResultadoSiguienteTandaDTO Cierre(string usuario)
+        private void AsegurarLista(string usuario)
         {
-            ResultadoSiguienteTandaDTO resultado = null;
+            if (!TocaTenerLista() || ReglasPickingTandas.EstaCongelada(repositorio.Leer(Hoy)))
+            {
+                return;
+            }
+            bool creada = false;
             ejecutor.EnExclusiva(() =>
             {
                 List<FilaListaDia> filas = repositorio.Leer(Hoy);
                 if (!ReglasPickingTandas.EstaCongelada(filas))
                 {
-                    List<PedidoPicking> salen;
-                    try
-                    {
-                        salen = ejecutor.Decidir(Hoy, usuario);
-                    }
-                    catch (Exception ex) when (AvisadorPickingAutomatico.NoEsUnFallo(ex) && filas.Any(f => f.Estado == EstadosListaDia.PENDIENTE))
-                    {
-                        // Nada más que lo marcado «Sale hoy» antes de las 11: esa es la lista
-                        salen = new List<PedidoPicking>();
-                    }
-                    repositorio.Congelar(Hoy, ReglasPickingTandas.ConstruirLista(salen), usuario, ahora());
+                    _ = Congelar(usuario);
+                    creada = true;
                 }
-                resultado = SacarTanda(usuario);
             });
+            if (!creada)
+            {
+                return;
+            }
+            bool elJobYaTendriaQueEstar = ahora() >= Hoy + HoraCortePicking.Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO) + MARGEN_JOB;
+            string quien = string.IsNullOrWhiteSpace(usuario) ? "alguien sin identificar" : usuario;
+            avisarListaBajoDemanda(elJobYaTendriaQueEstar
+                ? $"Lista del día creada bajo demanda porque el job de las 11 no la creó ({ahora():dd/MM/yyyy HH:mm}, al pedirla {quien})."
+                : $"Lista del día creada bajo demanda a las {ahora():HH:mm}, antes de que llegara el job de las 11 (al pedirla {quien}).", elJobYaTendriaQueEstar);
+        }
+
+        private static void AvisarListaBajoDemanda(string texto, bool avisarInformatica)
+        {
+            ElmahHelper.Log(new Exception("[Picking por tandas] " + texto), "Sistema (picking)");
+            if (avisarInformatica)
+            {
+                PickingJobsService.CrearAvisador().AvisarListaBajoDemanda(texto);
+            }
+        }
+
+        /// <summary>
+        /// Bajo el applock y sin congelar todavía: decide y guarda la lista de hoy. Devuelve el «no hay nada que sacar» de siempre si no había nada
+        /// (la lista queda hecha, vacía); cualquier otro fallo se lanza y no queda nada guardado.
+        /// </summary>
+        private Exception Congelar(string usuario)
+        {
+            List<PedidoPicking> salen;
+            Exception nadaQueSacar = null;
+            try
+            {
+                salen = ejecutor.Decidir(Hoy, usuario);
+            }
+            catch (Exception ex) when (AvisadorPickingAutomatico.NoEsUnFallo(ex))
+            {
+                salen = new List<PedidoPicking>();
+                nadaQueSacar = ex;
+            }
+            repositorio.Congelar(Hoy, ReglasPickingTandas.ConstruirLista(salen), usuario, ahora());
+            return nadaQueSacar;
+        }
+
+        /// <summary>
+        /// El picking de cierre (el job de las 11 y api/Picking/Automatico): congela la lista de hoy, si no lo estaba, y saca la siguiente tanda.
+        /// Si no hay nada que sacar, el mismo error que el picking de siempre. Si falla antes de congelar, <see cref="ListaDelDiaSinCongelarException"/>.
+        /// </summary>
+        /// <param name="delJob">El job de las 11 (y sus reintentos): si alguien ya ha hecho la lista y sacado una tanda, no saca otra.</param>
+        public ResultadoSiguienteTandaDTO Cierre(string usuario, bool delJob = false)
+        {
+            ResultadoSiguienteTandaDTO resultado = null;
+            bool congelada = false;
+            try
+            {
+                ejecutor.EnExclusiva(() =>
+                {
+                    List<FilaListaDia> filas = repositorio.Leer(Hoy);
+                    congelada = ReglasPickingTandas.EstaCongelada(filas);
+                    if (!congelada)
+                    {
+                        Exception nadaQueSacar = Congelar(usuario);
+                        congelada = true;
+                        // Con algo marcado «Sale hoy» antes de las 11, esa es la lista
+                        if (nadaQueSacar != null && !filas.Any(f => f.Estado == EstadosListaDia.PENDIENTE))
+                        {
+                            ExceptionDispatchInfo.Capture(nadaQueSacar).Throw();
+                        }
+                    }
+                    else if (delJob && filas.Any(f => f.Estado == EstadosListaDia.SACADO && f.Tanda.HasValue))
+                    {
+                        resultado = new ResultadoSiguienteTandaDTO { Texto = PRIMERA_YA_SACADA };
+                        return;
+                    }
+                    resultado = SacarTanda(usuario);
+                });
+            }
+            catch (Exception ex) when (!congelada)
+            {
+                throw new ListaDelDiaSinCongelarException(ex);
+            }
             return resultado;
         }
 
         public ResultadoSiguienteTandaDTO SiguienteTanda(string usuario)
         {
+            AsegurarLista(usuario);
             ResultadoSiguienteTandaDTO resultado = null;
             ejecutor.EnExclusiva(() => resultado = SacarTanda(usuario));
             return resultado;
@@ -253,11 +373,46 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
                     resultado.Unidades = sacadas.Sum(f => f.Unidades);
                 }
             }
-            List<FilaListaDia> quedan = repositorio.Leer(Hoy).Where(f => f.Estado == EstadosListaDia.PENDIENTE).ToList();
+            List<FilaListaDia> alFinal = repositorio.Leer(Hoy);
+            List<FilaListaDia> quedan = alFinal.Where(f => f.Estado == EstadosListaDia.PENDIENTE).ToList();
             resultado.PedidosPendientes = quedan.Count;
             resultado.UnidadesPendientes = quedan.Sum(f => f.Unidades);
+            resultado.EstadoLista = Situacion(alFinal);
             resultado.Texto = Texto(resultado);
+            if (!resultado.Tanda.HasValue && resultado.SinSalir.Count == 0)
+            {
+                resultado.Texto = TextoLista(resultado.EstadoLista);
+            }
             return resultado;
+        }
+
+        /// <summary>LA DISTINCIÓN entre «no queda nada» y «no hay lista» (<see cref="SituacionListaDia"/>).</summary>
+        private string Situacion(List<FilaListaDia> filas)
+        {
+            if (filas.Any(f => f.Estado == EstadosListaDia.PENDIENTE || f.Estado == EstadosListaDia.EN_TANDA))
+            {
+                return SituacionListaDia.EN_MARCHA;
+            }
+            if (ReglasPickingTandas.EstaCongelada(filas))
+            {
+                return SituacionListaDia.TERMINADA;
+            }
+            return TocaTenerLista() ? SituacionListaDia.SIN_CREAR : SituacionListaDia.NO_TOCA;
+        }
+
+        private string TextoLista(string situacion)
+        {
+            switch (situacion)
+            {
+                case SituacionListaDia.EN_MARCHA:
+                    return "Quedan pedidos de la lista de hoy por sacar.";
+                case SituacionListaDia.TERMINADA:
+                    return NADA_PENDIENTE;
+                case SituacionListaDia.SIN_CREAR:
+                    return LISTA_SIN_CREAR;
+                default:
+                    return !PickingTandas.Activo(Hoy) ? NADA_PENDIENTE : JobsFestivos.EsLaborable(Hoy, esFestivo) ? LISTA_TODAVIA_NO : LISTA_FESTIVO;
+            }
         }
 
         internal static string Texto(ResultadoSiguienteTandaDTO r)
@@ -279,21 +434,31 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
 
         /// <summary>GET api/Picking a secas con el interruptor encendido (Nesto sin actualizar): la siguiente tanda si queda lista; si no, solo online.</summary>
         public List<PedidoPicking> SinParametros(string usuario)
-            => repositorio.Leer(Hoy).Any(f => f.Estado == EstadosListaDia.PENDIENTE) ? SiguienteTanda(usuario).Pedidos : SoloOnline(usuario);
+        {
+            AsegurarLista(usuario);
+            return repositorio.Leer(Hoy).Any(f => f.Estado == EstadosListaDia.PENDIENTE) ? SiguienteTanda(usuario).Pedidos : SoloOnline(usuario);
+        }
 
-        public ListaDiaPickingDTO Lista()
+        /// <summary>
+        /// Cómo va la lista de hoy. No saca nada, pero si tendría que estar hecha y no lo está, la hace (<see cref="AsegurarLista"/>). Si ni así se
+        /// puede, no falla: lo dice (<see cref="SituacionListaDia.SIN_CREAR"/>).
+        /// </summary>
+        public ListaDiaPickingDTO Lista(string usuario = null)
         {
             bool activo = PickingTandas.Activo(Hoy);
+            AsegurarListaSinFallar(usuario);
             List<FilaListaDia> filas = activo ? repositorio.Leer(Hoy) : new List<FilaListaDia>();
             List<FilaListaDia> pendientes = filas.Where(f => f.Estado == EstadosListaDia.PENDIENTE)
                 .OrderByDescending(f => f.Urgente).ThenBy(f => f.Orden).ThenBy(f => f.Id).ToList();
-            bool corteSuperado = GestorPicking.CorteDelDiaSuperado(ahora(), HoraCortePicking.Leer(Constantes.Empresas.EMPRESA_POR_DEFECTO));
+            string situacion = Situacion(filas);
             return new ListaDiaPickingDTO
             {
                 Dia = Hoy,
                 Encendido = activo,
-                ModoPorDefecto = ReglasPickingTandas.ModoPorDefecto(activo, corteSuperado, filas),
+                ModoPorDefecto = ReglasPickingTandas.ModoPorDefecto(activo, CorteSuperado, filas, situacion == SituacionListaDia.SIN_CREAR),
                 Congelada = ReglasPickingTandas.EstaCongelada(filas),
+                EstadoLista = situacion,
+                TextoLista = TextoLista(situacion),
                 TopeUnidades = PickingTandas.TopeUnidades,
                 PedidosPendientes = pendientes.Count,
                 UnidadesPendientes = pendientes.Sum(f => f.Unidades),
@@ -311,6 +476,47 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
                 SinSalir = filas.Where(f => f.Estado == EstadosListaDia.SIN_SALIR)
                     .Select(f => new PedidoSinSalirDTO { Empresa = f.Empresa, Pedido = f.Pedido, Urgente = f.Urgente, Motivo = f.Motivo }).ToList()
             };
+        }
+
+        private void AsegurarListaSinFallar(string usuario)
+        {
+            try
+            {
+                AsegurarLista(usuario);
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Picking por tandas] La lista de hoy no estaba hecha y no se ha podido hacer: {ex.Message}", ex), "Sistema (picking)");
+            }
+        }
+
+        /// <summary>¿Está ese pedido en la lista ya congelada de ese día y todavía sin picking? Para la ampliación. Apagado, no.</summary>
+        internal static bool EsperaSuTanda(string empresa, int pedido, DateTime dia)
+        {
+            // Puede venir de dentro de la transacción de otro (unir pedidos): esta lectura va por su cuenta
+            using (new TransactionScope(TransactionScopeOption.Suppress, TransactionScopeAsyncFlowOption.Enabled))
+            {
+                return PickingTandas.Activo(dia) && EsperaSuTanda(new RepositorioPickingListaDia().Leer(dia), new ClavePedido(empresa, pedido));
+            }
+        }
+
+        internal static bool EsperaSuTanda(List<FilaListaDia> filas, ClavePedido pedido)
+            => ReglasPickingTandas.EstaCongelada(filas) && filas.Any(f => f.Clave.Equals(pedido) && f.Estado == EstadosListaDia.PENDIENTE);
+
+        /// <summary>Antes de marcarlo: si su cliente ya tiene hoy un envío tramitado, que saldrá aparte con portes si no cabe. Nunca lanza.</summary>
+        public PreguntaSaleHoyDTO PreguntaSaleHoy(string empresa, int pedido)
+        {
+            var pregunta = new PreguntaSaleHoyDTO { Empresa = empresa?.Trim(), Pedido = pedido };
+            try
+            {
+                pregunta.Envio = PickingTandas.Activo(Hoy) ? repositorio.EnvioDeHoyDelCliente(empresa, pedido, Hoy) : null;
+                pregunta.Aviso = pregunta.Envio.HasValue ? PedidosVenta.TextosPortesAmpliacion.SaleHoy(pregunta.Envio.Value) : null;
+            }
+            catch (Exception ex)
+            {
+                ElmahHelper.Log(new Exception($"[Picking por tandas] No se ha podido mirar si el cliente del pedido {pedido} ya tiene un envío hoy: {ex.Message}", ex));
+            }
+            return pregunta;
         }
 
         /// <summary>
@@ -332,6 +538,8 @@ namespace NestoAPI.Infraestructure.Picking.Tandas
             {
                 throw Error($"El pedido {pedido} no tiene nada pendiente de picking en Algete.", "SALE_HOY_NADA_PENDIENTE", empresa, pedido, HttpStatusCode.BadRequest);
             }
+            // Después del corte sin lista: primero la lista (si no se puede, el urgente se marca igual y la hará la siguiente tanda)
+            AsegurarListaSinFallar(usuario);
             bool cambiaFecha = datos.LineasConFechaPosterior > 0;
             repositorio.SaleHoy(datos, Hoy, usuario, ahora(), JsonConvert.SerializeObject(new
             {

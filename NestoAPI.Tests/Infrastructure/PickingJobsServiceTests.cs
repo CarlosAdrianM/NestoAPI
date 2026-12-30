@@ -60,8 +60,9 @@ namespace NestoAPI.Tests.Infrastructure
         }
 
         [TestMethod]
-        public void SacarPickingDeCierreJob_NoTieneReintentoAutomatico()
+        public void SacarPickingDeCierreJob_SoloSeReintentaSiNoHaPodidoHacerLaListaDeHoy()
         {
+            // 30/12/26: la excepción a lo de abajo. Hacer la lista del día es idempotente y sin ella no hay picking; el correo sale solo en el último.
             // DELIBERADO. No es por riesgo (el picking es idempotente: las líneas ya asignadas se
             // filtran por Picking == null || Picking == 0), sino para no mandarle al almacén un
             // correo por cada intento. Si falla, se ve en rojo en el dashboard y se relanza con un
@@ -70,7 +71,9 @@ namespace NestoAPI.Tests.Infrastructure
             Assert.IsNotNull(retry, "Sin el atributo, Hangfire reintenta 10 veces = 10 correos al almacén");
 
             int attempts = (int)retry.GetType().GetProperty("Attempts").GetValue(retry);
-            Assert.AreEqual(0, attempts);
+            Assert.AreEqual(3, attempts);
+            CollectionAssert.AreEqual(new[] { typeof(NestoAPI.Infraestructure.Picking.Tandas.ListaDelDiaSinCongelarException) },
+                (Type[])retry.GetType().GetProperty("OnlyOn").GetValue(retry), "Cualquier otro fallo, ni un reintento (como siempre)");
         }
 
         [TestMethod]

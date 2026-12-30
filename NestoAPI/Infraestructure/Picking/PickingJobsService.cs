@@ -1,4 +1,5 @@
 using Hangfire;
+using Hangfire.Server;
 using NestoAPI.Models.Picking;
 using System;
 using System.Collections.Generic;
@@ -39,19 +40,26 @@ namespace NestoAPI.Infraestructure.Picking
         /// nada del negocio. El resultado solo lo necesita el endpoint manual
         /// (<c>api/Picking/Automatico</c>), que sigue llamando a <see cref="SacarPickingDeCierre"/>.</para>
         ///
-        /// <para>SIN REINTENTO AUTOMÁTICO a propósito. No es por riesgo —el picking es idempotente,
+        /// <para>30/12/26 (picking por tandas): solo se reintenta si ha fallado ANTES de hacer la lista de hoy
+        /// (<see cref="Tandas.ListaDelDiaSinCongelarException"/>): hacerla es idempotente por día. Al minuto, a los 2 y a los 5; el correo
+        /// de «ha fallado» sale solo en el último intento. Con la lista ya hecha, o con las tandas apagadas, sigue lo de abajo.</para>
+        ///
+        /// <para>En lo demás, SIN REINTENTO AUTOMÁTICO a propósito. No es por riesgo —el picking es idempotente,
         /// las líneas ya asignadas se filtran por <c>Picking == null || Picking == 0</c>— sino para
         /// no mandarle al almacén un correo por cada intento. Si falla, se ve en rojo en el
         /// dashboard de Hangfire y se relanza desde ahí con un clic; llegar tarde no tiene ningún
         /// coste.</para>
         /// </summary>
         // NestoAPI#780: se salta los festivos de Algete (actúa sobre el almacén y le manda correo); ver EjecutarJobCierre.
-        [AutomaticRetry(Attempts = 0)]
+        [AutomaticRetry(Attempts = REINTENTOS_SIN_LISTA, DelaysInSeconds = new[] { 60, 120, 300 }, OnlyOn = new[] { typeof(Tandas.ListaDelDiaSinCongelarException) })]
         [DisableConcurrentExecution(timeoutInSeconds: 600)]
-        public static void SacarPickingDeCierreJob()
+        public static void SacarPickingDeCierreJob(PerformContext contexto)
         {
-            _ = EjecutarJobCierre(JobsFestivos.EsFestivoAlgete, () => DateTime.Now, () => SacarPickingDeCierre());
+            int reintento = contexto?.GetJobParameter<int>("RetryCount") ?? REINTENTOS_SIN_LISTA;
+            _ = EjecutarJobCierre(JobsFestivos.EsFestivoAlgete, () => DateTime.Now, () => SacarPickingDeCierre(true, reintento < REINTENTOS_SIN_LISTA));
         }
+
+        internal const int REINTENTOS_SIN_LISTA = 3;
 
         internal const string MENSAJE_FESTIVO = "[Picking] No se saca el picking automático de cierre: el día es festivo";
         internal const string USUARIO_SISTEMA = "Sistema (picking automático)";
@@ -79,17 +87,19 @@ namespace NestoAPI.Infraestructure.Picking
         /// dos. La protección contra ejecuciones solapadas de cualquier origen es el applock de
         /// <c>GestorPicking</c> (NestoAPI#405), no los filtros de Hangfire.
         /// </summary>
-        public static List<PedidoPicking> SacarPickingDeCierre()
+        public static List<PedidoPicking> SacarPickingDeCierre() => SacarPickingDeCierre(false, false);
+
+        private static List<PedidoPicking> SacarPickingDeCierre(bool delJob, bool quedanReintentos)
         {
             // 30/12/26: con el interruptor encendido, se congela la lista de hoy y sale la primera tanda (Tandas.ServicioPickingTandas).
             if (PickingTandas.Activo(DateTime.Today))
             {
                 return SacarPickingDeCierre(() =>
                 {
-                    Tandas.ResultadoSiguienteTandaDTO tanda = new Tandas.ServicioPickingTandas().Cierre(USUARIO_SISTEMA);
+                    Tandas.ResultadoSiguienteTandaDTO tanda = new Tandas.ServicioPickingTandas().Cierre(USUARIO_SISTEMA, delJob);
                     CrearAvisador().AvisarTanda(tanda.Texto, DateTime.Now);
                     return tanda.Pedidos;
-                });
+                }, quedanReintentos);
             }
             if (PickingTandas.Encendido(DateTime.Today))
             {
@@ -105,11 +115,17 @@ namespace NestoAPI.Infraestructure.Picking
             });
         }
 
-        private static List<PedidoPicking> SacarPickingDeCierre(Func<List<PedidoPicking>> sacar)
+        /// <param name="quedanReintentos">Si no ha llegado a hacer la lista, el job lo repite solo: queda en ELMAH y no se manda el correo todavía.</param>
+        private static List<PedidoPicking> SacarPickingDeCierre(Func<List<PedidoPicking>> sacar, bool quedanReintentos = false)
         {
             try
             {
                 return sacar();
+            }
+            catch (Tandas.ListaDelDiaSinCongelarException ex) when (quedanReintentos)
+            {
+                ElmahHelper.Log(new Exception($"[Picking por tandas] El job de las 11 no ha podido hacer la lista de hoy y lo va a repetir: {ex.Message}", ex), USUARIO_SISTEMA);
+                throw;
             }
             catch (Exception ex)
             {

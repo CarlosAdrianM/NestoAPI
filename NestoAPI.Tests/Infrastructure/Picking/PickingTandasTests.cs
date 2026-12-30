@@ -177,6 +177,11 @@ namespace NestoAPI.Tests.Infrastructure.Picking
             });
             A.CallTo(() => repositorio.DevolverAPendiente(A<IEnumerable<int>>._)).Invokes((IEnumerable<int> ids) => Estado(ids, EstadosListaDia.PENDIENTE));
             A.CallTo(() => repositorio.MarcarSacados(A<IEnumerable<int>>._, A<int>._)).Invokes((IEnumerable<int> ids, int p) => Estado(ids.ToList(), EstadosListaDia.SACADO));
+            A.CallTo(() => repositorio.Congelar(A<DateTime>._, A<IList<PedidoParaLista>>._, A<string>._, A<DateTime>._)).Invokes((DateTime d, IList<PedidoParaLista> pedidos, string u, DateTime a) =>
+            {
+                filas.AddRange(pedidos.Select(p => Fila(p.Pedido, p.Unidades)));
+                filas.Add(new FilaListaDia { Id = 9999, Empresa = "1", Pedido = 0, Estado = EstadosListaDia.CONGELADA });
+            });
             A.CallTo(() => repositorio.MarcarSinSalir(A<int>._, A<string>._)).Invokes((int id, string m) => Estado(new[] { id }, EstadosListaDia.SIN_SALIR));
             return repositorio;
         }
@@ -256,7 +261,174 @@ namespace NestoAPI.Tests.Infrastructure.Picking
             Assert.AreEqual(99, servicio.SinParametros("u").Single().Id);
         }
 
+        // ---------- Nunca sin lista (30/12/26) ----------
+
+        private static readonly DateTime LAS_DOCE = MARTES.AddHours(12);
+        private readonly List<string> avisos = new List<string>();
+
+        private ServicioPickingTandas SinLista(List<FilaListaDia> filas, DateTime ahora, IEjecutorPickingTandas ejecutor, bool festivo = false)
+        {
+            Poner("2027-01-05");
+            HoraCortePicking.LimpiarCache();
+            return new ServicioPickingTandas(Repositorio(filas), ejecutor, () => ahora, d => festivo, (texto, informatica) => avisos.Add((informatica ? "I: " : "") + texto));
+        }
+
+        private static IEjecutorPickingTandas EjecutorQueDecide(params int[] pedidos)
+        {
+            IEjecutorPickingTandas ejecutor = Ejecutor(Salen);
+            A.CallTo(() => ejecutor.Decidir(A<DateTime>._, A<string>._)).ReturnsLazily(() => pedidos.Select(p => new PedidoPicking
+            {
+                Empresa = "1", Id = p, Lineas = new List<LineaPedidoPicking> { new LineaPedidoPicking { Id = p, TipoLinea = 1, Producto = "A", Cantidad = 200, CantidadReservada = 200 } }
+            }).ToList());
+            return ejecutor;
+        }
+
+        [TestMethod]
+        public void ElJobNoCorrio_LaPrimeraConsultaHaceLaLista_SinSacarNada_YAvisaUnaVez()
+        {
+            IEjecutorPickingTandas ejecutor = EjecutorQueDecide(1, 2);
+            ServicioPickingTandas servicio = SinLista(new List<FilaListaDia>(), LAS_DOCE, ejecutor);
+
+            ListaDiaPickingDTO lista = servicio.Lista("Alfredo");
+            _ = servicio.Lista("Alfredo");
+
+            Assert.AreEqual("EnMarcha", lista.EstadoLista);
+            Assert.AreEqual("SiguienteTanda", lista.ModoPorDefecto);
+            Assert.IsTrue(lista.Congelada);
+            CollectionAssert.AreEqual(new[] { 1, 2 }, lista.Pendientes, "La marca (pedido 0) no es un pedido");
+            A.CallTo(() => ejecutor.Decidir(MARTES, "Alfredo")).MustHaveHappenedOnceExactly();
+            A.CallTo(() => ejecutor.Sacar(A<List<ClavePedido>>._, A<DateTime>._, A<string>._)).MustNotHaveHappened();
+            Assert.AreEqual("I: Lista del día creada bajo demanda porque el job de las 11 no la creó (05/01/2027 12:00, al pedirla Alfredo).", avisos.Single());
+        }
+
+        [TestMethod]
+        public void ElJobNoCorrio_LaTandaElPickingASecasYSaleHoy_TambienLaHacen()
+        {
+            ServicioPickingTandas servicio = SinLista(new List<FilaListaDia>(), LAS_DOCE, EjecutorQueDecide(1, 2));
+            CollectionAssert.AreEqual(new[] { 1 }, servicio.SiguienteTanda("u").Pedidos.Select(p => p.Id).ToArray(), "La hace y saca la primera");
+
+            servicio = SinLista(new List<FilaListaDia>(), LAS_DOCE, EjecutorQueDecide(5));
+            Assert.AreEqual(5, servicio.SinParametros("u").Single().Id);
+
+            var filas = new List<FilaListaDia>();
+            Poner("2027-01-05");
+            IRepositorioPickingListaDia repositorio = Repositorio(filas);
+            A.CallTo(() => repositorio.LeerPedido("1", 9, MARTES)).Returns(new PedidoSaleHoy { Empresa = "1", Pedido = 9, LineasSinPicking = 1 });
+            _ = new ServicioPickingTandas(repositorio, EjecutorQueDecide(5), () => LAS_DOCE, d => false, (t, i) => { }).SaleHoy("1", 9, "u");
+            Assert.IsTrue(ReglasPickingTandas.EstaCongelada(filas));
+        }
+
+        [TestMethod]
+        public void AntesDelCorteFestivoOApagado_NoSeHaceLaLista_YSeDicePorQue()
+        {
+            IEjecutorPickingTandas ejecutor = EjecutorQueDecide(1);
+
+            ServicioPickingTandas servicio = SinLista(new List<FilaListaDia>(), MARTES.AddHours(10).AddMinutes(59), ejecutor);
+            Assert.AreEqual("NoToca", servicio.Lista().EstadoLista);
+            Assert.AreEqual("La lista del picking de hoy todavía no está hecha: se hace en el picking de las 11.", servicio.SiguienteTanda("u").Texto);
+            servicio = SinLista(new List<FilaListaDia>(), LAS_DOCE, ejecutor, festivo: true);
+            Assert.AreEqual("NoToca", servicio.Lista().EstadoLista);
+            Assert.AreEqual("Hoy es festivo: no se hace la lista del picking.", servicio.SiguienteTanda("u").Texto);
+            servicio = SinLista(new List<FilaListaDia>(), MARTES.AddDays(4).AddHours(12), ejecutor);
+            Assert.AreEqual("NoToca", servicio.Lista().EstadoLista, "Sábado");
+            servicio = SinLista(new List<FilaListaDia>(), LAS_DOCE, ejecutor);
+            Poner(null);
+            _ = servicio.Lista();
+
+            A.CallTo(() => ejecutor.Decidir(A<DateTime>._, A<string>._)).MustNotHaveHappened();
+            Assert.AreEqual(0, avisos.Count);
+        }
+
+        [TestMethod]
+        public void SinNadaQueSacar_LaListaQuedaHechaYTerminada_NoComoSiNoExistiera()
+        {
+            IEjecutorPickingTandas ejecutor = Ejecutor(Salen);
+            A.CallTo(() => ejecutor.Decidir(A<DateTime>._, A<string>._)).Throws(new NestoBusinessException("Nada", new ErrorContext { ErrorCode = Constantes.Picking.ERROR_SIN_STOCK }));
+            ServicioPickingTandas servicio = SinLista(new List<FilaListaDia>(), LAS_DOCE, ejecutor);
+
+            ListaDiaPickingDTO lista = servicio.Lista();
+            _ = servicio.Lista();
+
+            Assert.AreEqual("Terminada", lista.EstadoLista);
+            Assert.AreEqual("No queda nada del picking de hoy.", lista.TextoLista);
+            Assert.AreEqual("SoloOnline", lista.ModoPorDefecto);
+            A.CallTo(() => ejecutor.Decidir(A<DateTime>._, A<string>._)).MustHaveHappenedOnceExactly();
+        }
+
+        [TestMethod]
+        public void SiNoSePuedeHacer_ListaDiaLoDice_YLaTandaDaElError()
+        {
+            IEjecutorPickingTandas ejecutor = Ejecutor(Salen);
+            A.CallTo(() => ejecutor.Decidir(A<DateTime>._, A<string>._)).Throws(new InvalidOperationException("sin BD"));
+            ServicioPickingTandas servicio = SinLista(new List<FilaListaDia>(), LAS_DOCE, ejecutor);
+
+            ListaDiaPickingDTO lista = servicio.Lista();
+
+            Assert.AreEqual("SinCrear", lista.EstadoLista);
+            Assert.AreEqual("SiguienteTanda", lista.ModoPorDefecto);
+            StringAssert.Contains(lista.TextoLista, "no está hecha");
+            _ = Assert.ThrowsException<InvalidOperationException>(() => servicio.SiguienteTanda("u"), "Nunca «no queda nada»");
+            Assert.AreEqual(0, avisos.Count);
+        }
+
+        [TestMethod]
+        public void SiAlguienSeAdelantaAlJobPorSegundos_NoSeAvisaAInformatica_YElJobNoSacaOtraTanda()
+        {
+            var filas = new List<FilaListaDia>();
+            IEjecutorPickingTandas ejecutor = EjecutorQueDecide(1, 2);
+            ServicioPickingTandas servicio = SinLista(filas, MARTES.AddHours(11).AddSeconds(5), ejecutor);
+
+            _ = servicio.SiguienteTanda("u");
+            Assert.IsFalse(avisos.Single().StartsWith("I: "));
+
+            Assert.AreEqual(ServicioPickingTandas.PRIMERA_YA_SACADA, servicio.Cierre("job", delJob: true).Texto);
+            A.CallTo(() => ejecutor.Sacar(A<List<ClavePedido>>._, A<DateTime>._, A<string>._)).MustHaveHappenedOnceExactly();
+            Assert.AreEqual(2, servicio.Cierre("a mano").Tanda, "A mano (api/Picking/Automatico), la siguiente");
+        }
+
+        [TestMethod]
+        public void Job_FallaAntesDeCongelar_SeReintenta_Despues_No()
+        {
+            var filas = new List<FilaListaDia>();
+            IEjecutorPickingTandas ejecutor = Ejecutor(p => throw new InvalidOperationException("ubicación"));
+            A.CallTo(() => ejecutor.Decidir(A<DateTime>._, A<string>._)).Throws(new InvalidOperationException("sin BD")).Once()
+                .Then.Returns(new List<PedidoPicking> { new PedidoPicking { Empresa = "1", Id = 1, Lineas = new List<LineaPedidoPicking>() } });
+            ServicioPickingTandas servicio = SinLista(filas, MARTES.AddHours(11), ejecutor);
+
+            Assert.AreEqual("sin BD", Assert.ThrowsException<ListaDelDiaSinCongelarException>(() => servicio.Cierre("job", true)).Message);
+            Assert.AreEqual(0, filas.Count);
+            _ = Assert.ThrowsException<InvalidOperationException>(() => servicio.Cierre("job", true), "La lista ya está: no es la de reintentar");
+            Assert.IsTrue(ReglasPickingTandas.EstaCongelada(filas));
+        }
+
+        [TestMethod]
+        public void Job_SinNadaQueSacar_ElErrorDeSiempre_ConLaListaYaHecha()
+        {
+            var filas = new List<FilaListaDia>();
+            IEjecutorPickingTandas ejecutor = Ejecutor(Salen);
+            A.CallTo(() => ejecutor.Decidir(A<DateTime>._, A<string>._)).Throws(new NestoBusinessException("Nada", new ErrorContext { ErrorCode = Constantes.Picking.ERROR_SIN_STOCK }));
+
+            _ = Assert.ThrowsException<NestoBusinessException>(() => SinLista(filas, MARTES.AddHours(11), ejecutor).Cierre("job", true));
+
+            Assert.IsTrue(ReglasPickingTandas.EstaCongelada(filas));
+        }
+
         // ---------- «Sale hoy (urgente)» ----------
+
+        [TestMethod]
+        public void PreguntaSaleHoy_ConEnvioDelClienteHoy_AvisaDeLosPortes_YNuncaFalla()
+        {
+            Poner("2027-01-05");
+            var repositorio = A.Fake<IRepositorioPickingListaDia>();
+            A.CallTo(() => repositorio.EnvioDeHoyDelCliente("1", 5, MARTES)).Returns(252900);
+            A.CallTo(() => repositorio.EnvioDeHoyDelCliente("1", 6, MARTES)).Returns(null);
+            A.CallTo(() => repositorio.EnvioDeHoyDelCliente("1", 7, MARTES)).Throws(new InvalidOperationException("tiempo agotado"));
+            var servicio = new ServicioPickingTandas(repositorio, A.Fake<IEjecutorPickingTandas>(), () => LAS_DOCE);
+
+            Assert.AreEqual("Si no cabe en el bulto del envío 252900, saldrá en un envío independiente y llevará portes.", servicio.PreguntaSaleHoy("1", 5).Aviso);
+            Assert.IsNull(servicio.PreguntaSaleHoy("1", 6).Aviso);
+            Assert.IsNull(servicio.PreguntaSaleHoy("1", 7).Aviso);
+        }
 
         private static IPrincipal Usuario(params string[] grupos) => new GenericPrincipal(new GenericIdentity("alguien"), grupos);
 
@@ -334,8 +506,8 @@ namespace NestoAPI.Tests.Infrastructure.Picking
 
             AvisoPedidoDTO aviso = await AvisoEnvioTramitadoHoy.Calcular(PedidoNuevo(), MARTES, () => Task.FromResult<int?>(934000));
 
-            Assert.AreEqual("Este cliente ya tiene hoy un envío tramitado a la agencia (pedido 934000). Si este pedido no cabe en el mismo bulto, " +
-                "saldrá en un envío independiente con coste extra.", aviso.Mensaje);
+            Assert.AreEqual("Este cliente ya tiene hoy un envío tramitado a la agencia (pedido 934000), así que lo nuevo irá en un pedido aparte. " +
+                "Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste. Si no cabe, o si sale otro día, irá en un envío independiente y llevará portes si no llega al mínimo.", aviso.Mensaje);
             Assert.IsNull(await AvisoEnvioTramitadoHoy.Calcular(PedidoNuevo(), MARTES, () => Task.FromResult<int?>(null)));
             Assert.IsNull(await AvisoEnvioTramitadoHoy.Calcular(PedidoNuevo(), MARTES, () => throw new InvalidOperationException("tiempo agotado")), "Nunca impide guardar");
         }

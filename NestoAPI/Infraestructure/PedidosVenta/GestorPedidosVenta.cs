@@ -1300,6 +1300,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             if (pedidoAmpliacion.numero == 0 && string.IsNullOrWhiteSpace(pedidoOriginal.AmpliacionEnPreparacion))
             {
                 pedidoOriginal.AmpliacionEnPreparacion = pedidoAmpliacion.AmpliacionEnPreparacion;
+                pedidoOriginal.AvisaPickingCerrado = pedidoAmpliacion.AvisaPickingCerrado;
             }
 
             // NestoAPI#323: el timeout por defecto del TransactionScope es 60 segundos, y dentro van

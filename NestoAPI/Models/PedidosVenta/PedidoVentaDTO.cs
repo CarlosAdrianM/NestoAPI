@@ -167,10 +167,19 @@ namespace NestoAPI.Models.PedidosVenta
         /// Caso 931007 (Carlos 18/11/26): qué hacer con lo que el PUT añade a un pedido EN PREPARACIÓN (picking vivo o albarán de hoy) que sale
         /// hoy. «PedidoNuevo» = lo añadido va en un pedido nuevo (lo crea la API; su número en RespuestaModificacionPedidoDTO.PedidoNuevo);
         /// «PedirAlmacen» = se guarda en el mismo pedido y se pregunta a Almacén si entra en el envío de hoy (solo si la agencia no lo tiene).
+        /// «Ampliar» = la respuesta al 409 PICKING_DEL_DIA_CERRADO (<see cref="AvisaPickingCerrado"/>).
         /// Null (NestoApp, Nesto viejo) = si hace falta elegir, 409 PEDIDO_EN_PREPARACION sin guardar nada. Solo de entrada.
         /// </summary>
         [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string AmpliacionEnPreparacion { get; set; }
+        /// <summary>
+        /// Carlos 30/12/26 (picking por tandas): el cliente sabe preguntar por el picking del día ya cerrado. Con true, un PUT que añade producto,
+        /// pasado el corte, a un pedido de la lista de hoy que todavía no tiene picking contesta 409 PICKING_DEL_DIA_CERRADO (error.message y
+        /// error.details.Opciones = «Ampliar» y «PedidoNuevo») sin guardar nada; se repite el PUT con la opción en AmpliacionEnPreparacion. Null o
+        /// false (NestoApp, Nesto viejo): se guarda como siempre en el mismo pedido, con lo nuevo para el siguiente laborable. Solo de entrada.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public bool? AvisaPickingCerrado { get; set; }
         /// <summary>
         /// Caso 931007: solo de salida, en el DTO que devuelve UnirPedidos cuando lo añadido ha ido a un pedido nuevo: su número.
         /// </summary>

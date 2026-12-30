@@ -25,6 +25,16 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             "ORDER BY e.[Numero] DESC";
 
         /// <summary>
+        /// El número del último envío etiquetado hoy desde Algete para el cliente y contacto de un pedido, también si es del propio pedido (una
+        /// ampliación en él). Para la pregunta de «Sale hoy (urgente)». Los clientes genéricos, no: cada pedido es de un comprador distinto.
+        /// </summary>
+        internal const string SQL_ENVIO_DEL_CLIENTE_DEL_PEDIDO = "SELECT TOP 1 e.[Numero] FROM dbo.CabPedidoVta c INNER JOIN dbo.EnviosAgencia e " +
+            "ON e.Cliente = c.[Nº Cliente] AND e.Contacto = c.Contacto AND e.Fecha = @hoy AND e.Estado BETWEEN 0 AND 3 " +
+            "WHERE c.Empresa = @empresa AND c.[Número] = @pedido AND CHARINDEX(',' + RTRIM(c.[Nº Cliente]) + ',', @genericos) = 0 " +
+            "AND EXISTS (SELECT 1 FROM dbo.LinPedidoVta l WHERE l.[Número] = e.Pedido AND l.Empresa IN ('1', '3') AND l.[Almacén] = @almacen) " +
+            "ORDER BY e.[Numero] DESC";
+
+        /// <summary>
         /// ¿Hay que mirarlo? Solo si algo del pedido sale de Algete. No en presupuestos, ni en el que crea el sistema al separar una ampliación (ya se
         /// ha avisado), ni en los clientes genéricos (Amazon, tienda online…): bajo la misma ficha hay compradores y direcciones distintos.
         /// </summary>
@@ -40,8 +50,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
                 ? new AvisoPedidoDTO
                 {
                     Tipo = TIPO,
-                    Mensaje = $"Este cliente ya tiene hoy un envío tramitado a la agencia (pedido {pedidoConEnvio}). Si este pedido no cabe en el mismo " +
-                        "bulto, saldrá en un envío independiente con coste extra.",
+                    Mensaje = TextosPortesAmpliacion.YaTieneEnvio(pedidoConEnvio.Value),
                     Datos = new { Pedido = pedidoConEnvio.Value }
                 }
                 : null;

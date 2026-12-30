@@ -29,7 +29,7 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
         public const string ERROR_SIN_TABLA = "Falta la tabla AmpliacionesPedidoEnPreparacion (Scripts/AmpliacionesPedidoEnPreparacion.sql): no se puede pedir a " +
             "Almacén que lo meta en el envío de hoy. Haga un pedido nuevo con lo que quiera añadir, o avise a Informática.";
-        public const string ERROR_OPCION_NO_VALIDA = "AmpliacionEnPreparacion tiene que ser «PedidoNuevo» o «PedirAlmacen».";
+        public const string ERROR_OPCION_NO_VALIDA = "AmpliacionEnPreparacion tiene que ser «PedidoNuevo», «PedirAlmacen» o «Ampliar».";
         public const string ERROR_SIN_PERMISO = "Solo Almacén, Dirección o Informática pueden contestar si lo añadido entra en el envío de hoy.";
         public const string ERROR_NO_ENCONTRADA = "No existe esa solicitud.";
 

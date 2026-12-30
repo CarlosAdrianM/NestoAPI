@@ -67,6 +67,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta.Autorizaciones
             {
                 return PreparacionModificacion.Falla(HttpStatusCode.ServiceUnavailable, TextosModificacionAutorizacion.ERROR_SIN_COLUMNAS);
             }
+            // 30/12/26: «Ampliar» (picking del día cerrado) es guardar en el mismo pedido, sin más: se autoriza como cualquier cambio
+            pedido.AvisaPickingCerrado = null;
+            if (OpcionesAmpliacionEnPreparacion.Normalizar(pedido.AmpliacionEnPreparacion, out _) == OpcionesAmpliacionEnPreparacion.AMPLIAR)
+            {
+                pedido.AmpliacionEnPreparacion = null;
+            }
             // Caso 931007: lo añadido a un pedido en preparación (pedido nuevo o pedírselo a Almacén) no se autoriza por aquí
             if (!string.IsNullOrWhiteSpace(pedido.AmpliacionEnPreparacion))
             {

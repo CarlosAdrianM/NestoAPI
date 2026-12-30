@@ -51,17 +51,31 @@ namespace NestoAPI.Controllers
             return Ok(await Task.Run(() => CrearServicio().SiguienteTanda(usuario)));
         }
 
-        /// <summary>GET api/Picking/ListaDia: cómo va la lista de hoy y qué ofrecer por defecto. No saca nada.</summary>
+        /// <summary>
+        /// GET api/Picking/ListaDia: cómo va la lista de hoy y qué ofrecer por defecto. No saca nada; si ya ha pasado el corte y el job de las 11 no la
+        /// hizo, la hace.
+        /// </summary>
         [HttpGet]
         [Route("api/Picking/ListaDia")]
         [ResponseType(typeof(ListaDiaPickingDTO))]
-        public IHttpActionResult GetListaDia() => Ok(CrearServicio().Lista());
+        public async Task<IHttpActionResult> GetListaDia()
+        {
+            string usuario = User?.Identity?.Name;
+            return Ok(await Task.Run(() => CrearServicio().Lista(usuario)));
+        }
 
         /// <summary>GET api/Picking/SaleHoy/PuedeMarcar: ¿enseñar «Sale hoy (urgente)»? Con el interruptor apagado, no.</summary>
         [HttpGet]
         [Route("api/Picking/SaleHoy/PuedeMarcar")]
         [ResponseType(typeof(bool))]
         public IHttpActionResult GetPuedeMarcarSaleHoy() => Ok(PuedeMarcar(User) && PickingTandas.Activo(DateTime.Today));
+
+        /// <summary>GET api/Picking/{empresa}/{pedido}/SaleHoy: qué avisar antes de marcarlo (el cliente ya tiene hoy un envío tramitado). No marca nada.</summary>
+        [HttpGet]
+        [Route("api/Picking/{empresa}/{pedido:int}/SaleHoy")]
+        [ResponseType(typeof(PreguntaSaleHoyDTO))]
+        public IHttpActionResult GetSaleHoy(string empresa, int pedido)
+            => PuedeMarcar(User) ? Ok(CrearServicio().PreguntaSaleHoy(empresa, pedido)) : (IHttpActionResult)Content(HttpStatusCode.Forbidden, new { Message = SIN_PERMISO });
 
         /// <summary>POST api/Picking/{empresa}/{pedido}/SaleHoy: el pedido sale en la siguiente tanda de hoy. Solo Almacén, Dirección e Informática.</summary>
         [HttpPost]

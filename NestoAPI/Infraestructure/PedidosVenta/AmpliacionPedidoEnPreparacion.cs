@@ -21,6 +21,11 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         public const string PEDIDO_NUEVO = "PedidoNuevo";
         /// <summary>Se guarda en el mismo pedido y se pregunta a Almacén (urgente) si entra en el envío de hoy.</summary>
         public const string PEDIR_ALMACEN = "PedirAlmacen";
+        /// <summary>
+        /// 30/12/26, solo ante el 409 PICKING_DEL_DIA_CERRADO: se añade al mismo pedido, sabiendo que lo nuevo no sale hoy (la fecha del siguiente
+        /// laborable se la pone el PUT de siempre). En un pedido en preparación no vale: vuelve a preguntar.
+        /// </summary>
+        public const string AMPLIAR = "Ampliar";
 
         /// <summary>El valor que vale (sin mayúsculas ni espacios), null si no viene y <paramref name="valido"/> false si es otra cosa.</summary>
         public static string Normalizar(string valor, out bool valido)
@@ -38,6 +43,10 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             if (string.Equals(limpio, PEDIR_ALMACEN, StringComparison.OrdinalIgnoreCase))
             {
                 return PEDIR_ALMACEN;
+            }
+            if (string.Equals(limpio, AMPLIAR, StringComparison.OrdinalIgnoreCase))
+            {
+                return AMPLIAR;
             }
             valido = false;
             return null;
@@ -60,7 +69,9 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>Tiene picking pero hoy no sale (retenido, aplazado, retenido por falta): se guarda y se avisa a Almacén (campana normal).</summary>
         NoSaleHoy,
         /// <summary>En preparación y sale hoy: el cliente tiene que elegir (409 PEDIDO_EN_PREPARACION si no lo hace).</summary>
-        EnPreparacion
+        EnPreparacion,
+        /// <summary>30/12/26: en la lista de hoy, ya cerrada, y todavía sin picking (409 PICKING_DEL_DIA_CERRADO a quien sabe preguntar).</summary>
+        PickingDelDiaCerrado
     }
 
     public class EvaluacionAmpliacion
@@ -107,18 +118,14 @@ namespace NestoAPI.Infraestructure.PedidosVenta
     public static class AmpliacionPedidoEnPreparacion
     {
         public const string CODIGO_ERROR = "PEDIDO_EN_PREPARACION";
+        /// <summary>30/12/26: el del pedido de la lista de hoy que aún no tiene picking. Solo a quien manda AvisaPickingCerrado.</summary>
+        public const string CODIGO_PICKING_CERRADO = "PICKING_DEL_DIA_CERRADO";
         /// <summary>Datos["tipo"] del aviso de la respuesta del PUT cuando lo añadido ha ido a un pedido nuevo.</summary>
         public const string TIPO_AVISO_PEDIDO_NUEVO = "AmpliacionEnPedidoNuevo";
         /// <summary>Datos["tipo"] del aviso de la respuesta del PUT cuando se ha pedido a Almacén.</summary>
         public const string TIPO_AVISO_PEDIDO_A_ALMACEN = "AmpliacionPedidaAAlmacen";
         /// <summary>Lo que espera la pregunta a Almacén antes de pasar lo añadido a un pedido nuevo.</summary>
         public static readonly TimeSpan ESPERA_RESPUESTA_ALMACEN = TimeSpan.FromMinutes(60);
-
-        /// <summary>
-        /// Carlos 30/12/26, texto literal: con la caja ya etiquetada no se abre para meter nada más. Solo informa: no cambia el cálculo de portes.
-        /// </summary>
-        public const string TEXTO_YA_ETIQUETADO = "No se va a poder ampliar, porque su pedido ya está tramitado a la agencia. Se creará un pedido " +
-            "nuevo. Si no cabe en el mismo bulto, saldrá en un envío independiente con coste extra, y habrá que cobrar portes al cliente por ello.";
 
         private static readonly CultureInfo castellano = new CultureInfo("es-ES");
 
@@ -218,11 +225,34 @@ namespace NestoAPI.Infraestructure.PedidosVenta
             {
                 evaluacion.YaEtiquetado = true;
                 _ = evaluacion.Opciones.RemoveAll(o => o == OpcionesAmpliacionEnPreparacion.PEDIR_ALMACEN);
-                evaluacion.Mensaje = TEXTO_YA_ETIQUETADO;
+                evaluacion.Mensaje = TextosPortesAmpliacion.YA_ETIQUETADO;
                 return evaluacion;
             }
             evaluacion.Mensaje = Mensaje(pedido, evaluacion, enAgencia ? (int?)envioAgencia : null, cargado?.Numero, etiquetaConReembolso?.Numero);
             return evaluacion;
+        }
+
+        /// <summary>
+        /// 30/12/26: lo que se añade a un pedido de la lista de hoy, ya cerrada, que todavía no tiene picking. Quien llama ya ha comprobado eso. Como en
+        /// <see cref="Evaluar"/>, ni notas de entrega ni presupuestos.
+        /// </summary>
+        public static EvaluacionAmpliacion EvaluarPickingCerrado(IEnumerable<LinPedidoVta> guardadas, bool notaEntrega,
+            IEnumerable<LineaPedidoVentaDTO> lineasDelPut, string ruta, TimeSpan corte)
+        {
+            List<LinPedidoVta> lineas = (guardadas ?? Enumerable.Empty<LinPedidoVta>()).Where(l => l != null).ToList();
+            if (LineasNuevasDeProducto(lineasDelPut).Count == 0 || notaEntrega || lineas.Count == 0 || TransicionPresupuesto.EsPresupuestoVivo(lineas))
+            {
+                return new EvaluacionAmpliacion { Decision = DecisionAmpliacion.Nada };
+            }
+            bool recoge = TiendasRecogida.EsRutaDeRecogida(ruta);
+            return new EvaluacionAmpliacion
+            {
+                Decision = DecisionAmpliacion.PickingDelDiaCerrado,
+                LineasAMover = LineasAMover(lineasDelPut),
+                RecogeEnTienda = recoge,
+                Opciones = new List<string> { OpcionesAmpliacionEnPreparacion.AMPLIAR, OpcionesAmpliacionEnPreparacion.PEDIDO_NUEVO },
+                Mensaje = TextosPortesAmpliacion.PickingCerrado(corte, recoge)
+            };
         }
 
         /// <summary>«picking 100125» / «pickings 100125 y 100130» / «albarán de hoy».</summary>
@@ -355,12 +385,12 @@ namespace NestoAPI.Infraestructure.PedidosVenta
         /// <summary>El aviso de la respuesta del PUT (y de UnirPedidos) cuando lo añadido va en un pedido nuevo.</summary>
         public static string AvisoPedidoNuevo(PedidoVentaDTO original, int pedidoNuevo, IEnumerable<LineaPedidoVentaDTO> lineas)
         {
-            string prepago = EsPrepago(original)
-                ? $" El pedido {original.numero} es de prepago: el pedido {pedidoNuevo} no lleva su prepago, cóbrelo aparte."
-                : string.Empty;
             return $"El pedido {original.numero} ya estaba en preparación: {TextoProductos(lineas)} va en el pedido nuevo {pedidoNuevo}, " +
-                $"con sus propios portes.{prepago}";
+                $"con sus propios portes.{AvisoPrepago(original, pedidoNuevo)}";
         }
+
+        internal static string AvisoPrepago(PedidoVentaDTO original, int pedidoNuevo)
+            => EsPrepago(original) ? $" El pedido {original.numero} es de prepago: el pedido {pedidoNuevo} no lleva su prepago, cóbrelo aparte." : string.Empty;
 
         /// <summary>El aviso de la respuesta del PUT cuando se ha pedido a Almacén que lo meta en el envío de hoy.</summary>
         public static string AvisoPedidoAAlmacen(int pedido, IEnumerable<LineaPedidoVentaDTO> lineas, bool avisado)
@@ -380,12 +410,20 @@ namespace NestoAPI.Infraestructure.PedidosVenta
 
     /// <summary>
     /// Caso 931007: el 409 PEDIDO_EN_PREPARACION. JSON de GlobalExceptionFilter: error.code, error.message y error.details con Pickings,
-    /// Envio, AgenciaYaLoTiene, Opciones y Productos (además de empresa y pedido). No va a ELMAH (4xx de negocio).
+    /// Envio, AgenciaYaLoTiene, Opciones y Productos (además de empresa y pedido). Con el picking del día cerrado (30/12/26), lo mismo con el
+    /// código PICKING_DEL_DIA_CERRADO y las opciones «Ampliar» y «PedidoNuevo». No va a ELMAH (4xx de negocio).
     /// </summary>
     public class PedidoEnPreparacionException : NestoBusinessException
     {
         public PedidoEnPreparacionException(string mensaje, string empresa, int pedido, EvaluacionAmpliacion evaluacion)
-            : base(mensaje, new ErrorContext { ErrorCode = AmpliacionPedidoEnPreparacion.CODIGO_ERROR, Empresa = empresa?.Trim(), Pedido = pedido })
+            : base(mensaje, new ErrorContext
+            {
+                ErrorCode = evaluacion?.Decision == DecisionAmpliacion.PickingDelDiaCerrado
+                    ? AmpliacionPedidoEnPreparacion.CODIGO_PICKING_CERRADO
+                    : AmpliacionPedidoEnPreparacion.CODIGO_ERROR,
+                Empresa = empresa?.Trim(),
+                Pedido = pedido
+            })
         {
             StatusCode = HttpStatusCode.Conflict;
             Evaluacion = evaluacion;

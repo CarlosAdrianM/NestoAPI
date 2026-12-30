@@ -1729,8 +1729,9 @@ Vaciarlo vuelve atrás en un minuto (caché). Se lee solo en `Models/Picking/Pic
 |---|---|
 | `GET api/Picking/SoloOnline` | Pedidos con TODAS sus líneas vivas de producto (−1 a 1) en las formas online. Horizonte del picking interactivo, sin tope. También con el interruptor apagado |
 | `GET api/Picking/SiguienteTanda` | Saca la siguiente tanda. Sin nada pendiente, 200 con `Pedidos` vacío y «No queda nada del picking de hoy.» |
-| `GET api/Picking/ListaDia` | Cómo va la lista y `ModoPorDefecto`: `General` (apagado), `SiguienteTanda` (pasado el corte y con pendientes) o `SoloOnline`. No saca nada |
+| `GET api/Picking/ListaDia` | Cómo va la lista y `ModoPorDefecto`: `General` (apagado), `SiguienteTanda` (pasado el corte y con pendientes, o sin poder hacer la lista) o `SoloOnline`. `EstadoLista` y `TextoLista`: `NoToca`, `SinCrear`, `EnMarcha` o `Terminada`. No saca nada, pero hace la lista si falta |
 | `POST api/Picking/{empresa}/{pedido}/SaleHoy` | «Sale hoy (urgente)». Solo Almacén, Dirección e Informática (403) |
+| `GET api/Picking/{empresa}/{pedido}/SaleHoy` | `Envio` y `Aviso`: el envío que el cliente ya tiene tramitado hoy (también el del propio pedido; genéricos no), para enseñarlo al confirmar. No marca nada |
 | `GET api/Picking/SaleHoy/PuedeMarcar` | Para enseñar el botón (con el interruptor apagado, false) |
 | `GET api/Picking` a secas | Encendido: la siguiente tanda si quedan pendientes; si no, solo online (Nesto sin actualizar). Apagado: el de siempre |
 | `api/Picking/Automatico` y el job de las 11 | Encendido: congela la lista si no lo estaba y saca la primera tanda; si ya estaba, la siguiente |
@@ -1739,6 +1740,12 @@ Vaciarlo vuelve atrás en un minuto (caché). Se lee solo en `Models/Picking/Pic
   A los descartados se les hace lo de siempre (pendientes y correos). El orden es el de adjudicar el stock (`AdjudicacionPorAntiguedad.Ordenar`, la línea
   más antigua de cada pedido). Lo que llega o se puede servir DESPUÉS no entra hoy; un pedido web nuevo, con «Solo online». Las rutas propias (AT, 16)
   entran igual que en el picking general de siempre.
+- **Nunca sin lista** (Carlos 30/12/26: «eso no puede ser»). Al congelar se guarda además una fila marca (`Pedido` 0, `Estado` `Congelada`), también si no
+  había nada que sacar: así «terminada» y «no existe» no se confunden. Si pasado el corte, en un laborable de Algete, no hay lista, la hace quien primero la
+  necesita (`ServicioPickingTandas.AsegurarLista`: ListaDia, SiguienteTanda, `api/Picking` a secas y «Sale hoy»), por el mismo camino y applock que el job y
+  releyendo dentro. Deja ELMAH y, si ya habían pasado 5 minutos del corte, correo a Informática (una vez: solo se hace una vez al día). Con una lista vacía ya
+  hecha, lo que llega después tampoco entra. El job se reintenta a 1, 2 y 5 minutos SOLO si falla antes de congelar (`ListaDelDiaSinCongelarException`),
+  con el correo de fallo solo en el último intento; si al llegar ya hay lista y una tanda sacada, no saca otra.
 - **Tanda** (`ReglasPickingTandas.SiguienteTanda`): los primeros pendientes, enteros, hasta el tope. El que no cabe cierra la tanda (no se salta) y el que
   él solo pasa del tope va solo. «Junto con lo pendiente del cliente» (modo 6): el grupo va junto o no va. Los urgentes, delante.
 - Cada tanda es un picking normal con esos pedidos exactos. El que ya no puede salir queda `SinSalir` con su motivo y no se reintenta solo; si de una
@@ -1749,18 +1756,23 @@ Vaciarlo vuelve atrás en un minuto (caché). Se lee solo en `Models/Picking/Pic
 - **«Sale hoy»**: fila urgente (sin lista, la crea solo con él y no la congela), rastro en Modificaciones (`PickingSaleHoy`) y, si alguna línea sin picking
   tenía fecha posterior, a hoy con un UPDATE directo: por el PUT, `FechaEntregaAjustada` la devolvería al siguiente laborable. No se salta el stock, una
   retención, el cierre del cliente ni el día de reparto: quedaría `SinSalir` con su motivo.
-- **Ampliar un pedido ya etiquetado** (encendido): desaparece «PedirAlmacen» y el mensaje es `AmpliacionPedidoEnPreparacion.TEXTO_YA_ETIQUETADO` (literal
-  de Carlos; nunca «entregado»). «Ya etiquetado» = envío que lleva esos pickings EN CURSO (0: pasa de pendiente −1 a 0 al imprimir la etiqueta), reparto
+- **Ampliar un pedido ya etiquetado** (encendido): desaparece «PedirAlmacen» y el mensaje es `TextosPortesAmpliacion.YA_ETIQUETADO` (nunca
+  «entregado», sino «tramitado»). «Ya etiquetado» = envío que lleva esos pickings EN CURSO (0: pasa de pendiente −1 a 0 al imprimir la etiqueta), reparto
   propio por entregar, o la agencia ya lo tiene. Solo informa: los portes del pedido nuevo los pone el POST de siempre, SOLO con sus líneas (5 € provincial
   por debajo de 75 €, 7 € peninsular por debajo de 100 €, 20 € Baleares/150 €, 100 € Canarias/400 €; por encima, sin portes aunque vaya en otro bulto).
+- **Ampliar un pedido de la lista de hoy que aún no tiene picking** (encendido): 409 `PICKING_DEL_DIA_CERRADO` con `Opciones` `Ampliar` (mismo pedido; la línea
+  nueva, con fecha del siguiente laborable) y `PedidoNuevo` (la separación de siempre), que se mandan en `AmpliacionEnPreparacion`. OPT-IN: solo si el PUT (o
+  la ampliación de UnirPedidos) trae `AvisaPickingCerrado` = true; NestoApp y Nesto viejo guardan como siempre. No en presupuestos, notas de entrega ni pedidos
+  que hoy no salen; si no se puede leer la lista, se guarda. Si mientras tanto coge picking, vuelve a preguntar con PEDIDO_EN_PREPARACION.
+- **Textos de los portes** (`TextosPortesAmpliacion`, los cinco avisos en un sitio): son solo textos, el cálculo no cambia. Dicen «si cabe en el mismo bulto, no
+  tendrá coste», pero el pedido nuevo NACE con sus portes si no llega al mínimo y nada se los quita al caber: por decidir.
 - **Al crear un pedido** (`AvisoEnvioTramitadoHoy`, en `AvisosGrabacion`, tipo `EnvioTramitadoHoy`): si el cliente y contacto ya tienen hoy un envío
   etiquetado desde Algete. Ni bloquea ni pregunta; si falla la lectura, sin aviso. No en presupuestos, clientes genéricos (31517, 32624…) ni en el pedido
   que crea la separación. Nesto lo enseña en detalle, plantilla y Canales Externos.
 - **Nesto**: en «Sacar picking», «Siguiente tanda (quedan N pedidos)» y «Solo online» arriba, con lo marcado que diga la API («Rutas» se oculta); al pinchar o
   escribir en el nº de pedido o en el cliente se elige ese. Botón «Sale hoy (urgente)» en la botonera del pedido.
 
-**Sin medir**: `SQL_LEER` y `SQL_PEDIDO` (RepositorioPickingListaDia) y `AvisoEnvioTramitadoHoy.SQL`. Pruebas contra SQL de verdad: `PickingTandasLocalDbTests`.
+**Sin medir**: `SQL_LEER` y `SQL_PEDIDO` (RepositorioPickingListaDia), `AvisoEnvioTramitadoHoy.SQL` y `SQL_ENVIO_DEL_CLIENTE_DEL_PEDIDO`. Pruebas contra SQL de verdad: `PickingTandasLocalDbTests`.
 
 **Pendiente, fuera de este corte**: tope por volumen; agrupar por pasillos; «reabrir bulto» en Ariadna; corregir peso o bultos de un envío ya grabado; predecir la
-agencia; festivos (no se ha tocado nada). Y por decidir: ampliar DESPUÉS de las 11 un pedido que está en la lista y aún sin picking no avisa de nada; la
-línea nueva coge fecha del siguiente laborable y sale en otro envío.
+agencia; festivos (no se ha tocado nada).

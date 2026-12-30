@@ -6,6 +6,7 @@ using NestoAPI.Infraestructure.Notificaciones;
 using NestoAPI.Infraestructure.PedidosVenta;
 using NestoAPI.Models;
 using NestoAPI.Models.PedidosVenta;
+using NestoAPI.Models.Picking;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -88,8 +89,8 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
 
             Assert.IsTrue(e.YaEtiquetado);
             CollectionAssert.AreEqual(new[] { OpcionesAmpliacionEnPreparacion.PEDIDO_NUEVO }, e.Opciones);
-            Assert.AreEqual("No se va a poder ampliar, porque su pedido ya está tramitado a la agencia. Se creará un pedido nuevo. Si no cabe en el mismo " +
-                "bulto, saldrá en un envío independiente con coste extra, y habrá que cobrar portes al cliente por ello.", e.Mensaje);
+            Assert.AreEqual("No se va a poder ampliar, porque su pedido ya está tramitado a la agencia. Lo nuevo irá en un pedido aparte. " +
+                "Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste. Si no cabe, o si sale otro día, irá en un envío independiente y llevará portes si no llega al mínimo.", e.Mensaje);
             Assert.IsFalse(Con(pendiente, true).YaEtiquetado, "Pendiente: aún no tiene la etiqueta");
             CollectionAssert.Contains(Con(pendiente, true).Opciones, OpcionesAmpliacionEnPreparacion.PEDIR_ALMACEN);
             Assert.IsFalse(Con(enCurso, false).YaEtiquetado);
@@ -642,6 +643,100 @@ namespace NestoAPI.Tests.Infraestructure.PedidosVenta
 
             Assert.AreSame(rechazo, r.Error);
             StringAssert.Contains(r.MensajeError, "El pedido tiene que tener formas y plazos de pago");
+        }
+
+        // ---------- 30/12/26: el picking del día ya cerrado y el pedido todavía sin picking ----------
+
+        [TestCleanup]
+        public void ApagarTandas()
+        {
+            PickingTandas.LimpiarCache();
+            PickingTandas.LectorValor = clave => null;
+        }
+
+        private bool enLaLista = true;
+
+        private ServicioAmpliacionPedidoEnPreparacion ServicioConLista(bool encendido = true)
+        {
+            PickingTandas.LimpiarCache();
+            PickingTandas.LectorValor = clave => encendido && clave == PickingTandas.CLAVE_DESDE ? "2020-01-01" : null;
+            A.CallTo(() => lector.LeerLineas("1", 931007)).Returns(Task.FromResult(Enumerable.Range(1, 11)
+                .Select(n => new LinPedidoVta { Empresa = "1", Número = 931007, Nº_Orden = 1000 + n, Estado = 1 }).ToList()));
+            return new ServicioAmpliacionPedidoEnPreparacion(lector, repositorio, avisos, () => Ahora, id => programados.Add(id), () => paso, () => sacador,
+                (empresa, pedido, dia) => empresa == "1" && pedido == 931007 && dia == Ahora.Date && enLaLista);
+        }
+
+        private static PedidoVentaDTO PutQueSabe(string opcion = null)
+        {
+            PedidoVentaDTO pedido = Put(opcion);
+            pedido.AvisaPickingCerrado = true;
+            return pedido;
+        }
+
+        [TestMethod]
+        public async Task PickingCerrado_AQuienSabePreguntar_409ConLasDosOpciones()
+        {
+            PedidoEnPreparacionException ex = await Assert.ThrowsExceptionAsync<PedidoEnPreparacionException>(() => ServicioConLista().Comprobar(PutQueSabe()));
+
+            Assert.AreEqual("PICKING_DEL_DIA_CERRADO", ex.Context.ErrorCode);
+            Assert.AreEqual(HttpStatusCode.Conflict, ex.StatusCode);
+            CollectionAssert.AreEqual(new[] { "Ampliar", "PedidoNuevo" }, (List<string>)ex.Context.AdditionalData["Opciones"]);
+            Assert.AreEqual("El picking de hoy ya está cerrado (son más de las 11:00). Lo que añada ya no saldrá hoy con el resto del pedido: se servirá el siguiente " +
+                "día de envío y llevará sus propios portes si no llega al mínimo. Si Almacén lo saca hoy como urgente y cabe en el mismo bulto, no tendrá coste. " +
+                "¿Quiere añadirlo a este pedido o crear un pedido nuevo con ello?", ex.Message);
+        }
+
+        [TestMethod]
+        public async Task PickingCerrado_ConLaOpcion_AmpliarGuardaIgual_YPedidoNuevoSepara()
+        {
+            Assert.AreEqual(AccionAmpliacion.Seguir, (await ServicioConLista().Comprobar(PutQueSabe("Ampliar"))).Accion);
+            ComprobacionAmpliacion c = await ServicioConLista().Comprobar(Put("PedidoNuevo"));
+            Assert.AreEqual(AccionAmpliacion.PedidoNuevo, c.Accion, "Sin la marca también: es la repetición de un guardado ya preguntado");
+            Assert.AreEqual("39284", c.Evaluacion.LineasAMover.Single().Producto);
+        }
+
+        [TestMethod]
+        public async Task PickingCerrado_SinLaMarcaApagadoOFueraDeLaLista_SeGuardaComoSiempre()
+        {
+            Assert.AreEqual(AccionAmpliacion.Seguir, (await ServicioConLista().Comprobar(Put())).Accion, "NestoApp y Nesto viejo no mandan la marca");
+            Assert.AreEqual(AccionAmpliacion.Seguir, (await ServicioConLista(encendido: false).Comprobar(PutQueSabe())).Accion);
+            enLaLista = false;
+            Assert.AreEqual(AccionAmpliacion.Seguir, (await ServicioConLista().Comprobar(PutQueSabe())).Accion);
+            enLaLista = true;
+            A.CallTo(() => lector.MotivoNoSaleHoy("1", 931007)).Returns(Task.FromResult("Retenido"));
+            Assert.AreEqual(AccionAmpliacion.Seguir, (await ServicioConLista().Comprobar(PutQueSabe())).Accion, "Hoy no sale de ninguna manera");
+        }
+
+        [TestMethod]
+        public async Task PickingCerrado_SiMientrasHaCogidoPicking_AmpliarVuelveAPreguntar()
+        {
+            PedidoEnPreparacionException ex = await Assert.ThrowsExceptionAsync<PedidoEnPreparacionException>(() => Servicio().Comprobar(PutQueSabe("Ampliar")));
+
+            Assert.AreEqual("PEDIDO_EN_PREPARACION", ex.Context.ErrorCode);
+        }
+
+        [TestMethod]
+        public void PickingCerrado_SeRecogeEnLaTienda_NoHablaDePortes()
+        {
+            StringAssert.DoesNotMatch(TextosPortesAmpliacion.PickingCerrado(new TimeSpan(11, 0, 0), true), new System.Text.RegularExpressions.Regex("portes|bulto"));
+        }
+
+        [TestMethod]
+        public async Task PickingCerrado_PedidoNuevo_SuAvisoNoDiceQueEstuvieraEnPreparacion()
+        {
+            PedidoVentaDTO pedido = PutQueSabe("PedidoNuevo");
+            ComprobacionAmpliacion c = await ServicioConLista().Comprobar(pedido);
+            PedidoVentaDTO creado = null;
+            var controlador = new ControladorFalso();
+
+            ResultadoSeparacion r = await ServicioAmpliacionPedidoEnPreparacion.SepararDelPut(pedido, c,
+                p => Task.FromResult<IHttpActionResult>(new OkNegotiatedContentResult<RespuestaModificacionPedidoDTO>(new RespuestaModificacionPedidoDTO(), controlador)),
+                p => { creado = p; p.numero = 931050; return Task.FromResult<IHttpActionResult>(new CreatedAtRouteNegotiatedContentResult<PedidoVentaDTO>("DefaultApi", new Dictionary<string, object>(), p, controlador)); },
+                Ahora.Date);
+
+            Assert.AreEqual("El picking de hoy ya estaba cerrado: 39284 (1 ud.) no sale hoy con el pedido 931007. Va en el pedido nuevo 931050, que se servirá el siguiente " +
+                "día de envío y llevará portes si no llega al mínimo.", r.Respuesta.Avisos.Single().Mensaje);
+            Assert.AreEqual("Añadido al pedido 931007 cuando el picking del día ya estaba cerrado.", creado.comentarios);
         }
 
         private static AmpliacionPedidoDTO Pendiente(DateTime? fecha = null) => new AmpliacionPedidoDTO
