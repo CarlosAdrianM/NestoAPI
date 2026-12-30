@@ -333,8 +333,8 @@ IF EXISTS (SELECT 1 FROM dbo.FallosProvocados f INNER JOIN inserted i ON i.Tabla
                 ('1', '021', 'Aparatos 12 meses', '22300003', 1, 12), ('1', '001', '* Antiguo', '22300009', 1, 12), ('1', '002', 'Sin cuenta', NULL, 1, 12)");
             Sql("INSERT INTO dbo.Almacenes VALUES ('1', 'ALG', 1), ('1', 'ALC', 0)");
             Sql("INSERT INTO dbo.Delegaciones VALUES ('1', 'ALG', 'Algete'), ('1', 'ALC', 'Alcobendas')");
-            Sql("INSERT INTO dbo.Departamentos VALUES ('1', 'ALG', 'ADM', 'Administración'), ('1', 'REI', 'ADM', 'Administración')");
-            Sql("INSERT INTO dbo.CentrosCoste (Empresa, [Número], [Descripción], Estado) VALUES ('1', 'CA', 'Central', 0), ('1', 'XX', 'Anulado', -1)");
+            Sql("INSERT INTO dbo.Departamentos VALUES ('1', 'ALG', 'ADM', 'Administración'), ('1', 'REI', 'TIE', 'Tienda')");
+            Sql("INSERT INTO dbo.CentrosCoste (Empresa, [Número], [Descripción], [Delegación], Departamento, Estado) VALUES ('1', 'CA', 'Central', 'ALG', 'ADM', 0), ('1', 'XX', 'Anulado', 'ALG', 'ADM', -1)");
             Sql("INSERT INTO dbo.Productos (Empresa, [Número], Nombre, Grupo, PrecioMedio) VALUES ('1', '40252', 'DEPILADOR ELÉCTRICO DEPIBLEND', 'APA', 250.50)");
             Sql(@"INSERT INTO dbo.ExtractoProducto (Empresa, [Número], [Almacén], Grupo, Cantidad) VALUES ('1', '40252', 'ALG', 'APA', 2), ('3', '40252', 'ALG', 'APA', 1), ('1', '40252', 'ALC', 'APA', 1)");
             Sql("INSERT INTO dbo.Ubicaciones (Empresa, [Número], [Almacén], Pasillo, Fila, Columna, Cantidad, Estado) VALUES ('1', '40252', 'ALG', '008', '001', '004', 2, 0)");
@@ -526,7 +526,7 @@ IF EXISTS (SELECT 1 FROM dbo.FallosProvocados f INNER JOIN inserted i ON i.Tabla
             }
         }
 
-        /// <summary>Alguien de Algete inmoviliza el aparato que está en Reina: con el script, los dos dicen REI.</summary>
+        /// <summary>Alguien de Algete inmoviliza el aparato que está en Reina: con el script, los dos dicen REI y el ADM del centro CA, aunque REI no tenga ese departamento.</summary>
         private async Task ConElScript913d_AsientoYExtractoConLaImputacion()
         {
             Sql("INSERT INTO dbo.[ParámetrosUsuario] (Empresa, Usuario, Clave, Valor) VALUES ('1', 'Paloma', 'DelegaciónDefecto', 'ALG')");
@@ -629,6 +629,7 @@ IF EXISTS (SELECT 1 FROM dbo.FallosProvocados f INNER JOIN inserted i ON i.Tabla
                 Assert.AreEqual("020", g.GrupoPropuesto);
                 CollectionAssert.AreEqual(new[] { "019", "020", "021" }, g.Grupos.Select(x => x.Numero).ToList());
                 Assert.AreEqual("CA", g.CentrosCoste.Single().Codigo);
+                Assert.AreEqual("ADM", g.DepartamentoPropuesto);
                 Assert.AreEqual(2, g.Delegaciones.Count);
 
                 List<AvisosRegistroAparatoDTO> avisos = ReglaAvisosAparatos.Calcular(await new LectorAparatosSql(db).Leer(new FiltroAparatos { Cliente = "22222" }), "22222");

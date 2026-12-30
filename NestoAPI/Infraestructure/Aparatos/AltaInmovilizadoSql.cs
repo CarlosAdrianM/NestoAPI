@@ -29,7 +29,7 @@ SELECT RTRIM(g.[Número]) AS Numero, RTRIM(g.[Descripción]) AS Descripcion, CAS
 FROM dbo.GruposInmovilizado g WITH (NOLOCK) WHERE g.Empresa = @empresa";
 
         internal const string SQL_CENTROS_COSTE = @"
-SELECT RTRIM(c.[Número]) AS Codigo, RTRIM(c.[Descripción]) AS Descripcion
+SELECT RTRIM(c.[Número]) AS Codigo, RTRIM(c.[Descripción]) AS Descripcion, RTRIM(c.Departamento) AS Departamento
 FROM dbo.CentrosCoste c WITH (NOLOCK) WHERE c.Empresa = @empresa AND c.Estado >= 0 ORDER BY c.[Número]";
 
         internal const string SQL_DELEGACIONES = @"
@@ -86,7 +86,7 @@ HAVING SUM(u.Cantidad) > 0";
             var datos = new DatosAltaInmovilizado
             {
                 Grupos = await Consulta<GrupoInmovilizadoDTO>(SQL_GRUPOS).ConfigureAwait(false),
-                CentrosCoste = await Consulta<CodigoAltaInmovilizadoDTO>(SQL_CENTROS_COSTE).ConfigureAwait(false),
+                CentrosCoste = await Consulta<CentroCosteAltaInmovilizadoDTO>(SQL_CENTROS_COSTE).ConfigureAwait(false),
                 Delegaciones = await Consulta<CodigoAltaInmovilizadoDTO>(SQL_DELEGACIONES).ConfigureAwait(false),
                 Departamentos = await Consulta<DepartamentoAltaInmovilizadoDTO>(SQL_DEPARTAMENTOS).ConfigureAwait(false),
                 ProcedimientoPreparado = PARAMETROS_913C.All(parametros.Contains),

@@ -47,7 +47,7 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
                 G("017", "Sistemas y programas informáticos", 36), G("018", "* Aparatos 24 meses viejo", 24), G("019", "Herramientas y útiles", 40, "22300001"),
                 G("020", "Aparatos 24 meses", 24, "22300002"), G("021", "Aparatos 12 meses", 12, "22300003")
             },
-            CentrosCoste = { new CodigoAltaInmovilizadoDTO { Codigo = "CA", Descripcion = "Central" } },
+            CentrosCoste = { new CentroCosteAltaInmovilizadoDTO { Codigo = "CA", Descripcion = "Central", Departamento = "ADM" } },
             Delegaciones = { new CodigoAltaInmovilizadoDTO { Codigo = "ALG" }, new CodigoAltaInmovilizadoDTO { Codigo = "ALC" } },
             Almacenes = { new AlmacenAltaFila { Almacen = "ALG", ConUbicaciones = true }, new AlmacenAltaFila { Almacen = "ALC" } },
             Stock = { S("1", "ALG", 2), S("3", "ALG", 1), S("1", "ALC", 1), S("3", "REI", 1) },
@@ -168,7 +168,7 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             datos.Compras.Add(C("EXPO-1", almacen: "REI"));
             DatosAltaInmovilizado alta = Alta();
             alta.Delegaciones.Add(new CodigoAltaInmovilizadoDTO { Codigo = "REI" });
-            alta.CentrosCoste.Add(new CodigoAltaInmovilizadoDTO { Codigo = "DS" });
+            alta.CentrosCoste.Add(new CentroCosteAltaInmovilizadoDTO { Codigo = "DS", Departamento = "COM" });
             alta.Stock.Add(S("1", "REI", 1));
             var peticion = new PeticionAltaInmovilizadoDTO { Producto = P, NumeroSerie = "EXPO-1", Almacen = "REI" };
 
@@ -200,13 +200,34 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             peticion.Departamento = "alm";
             Assert.AreEqual("ALM", ReglaAltaInmovilizado.Planificar(peticion, datos, alta).Departamento);
 
-            // Cada departamento es de una delegación: el indicado, 400; el de siempre, sin él y se avisa
+            // Carlos 30/12/26: el del centro de coste, aunque la delegación no lo tenga; el indicado se respeta y se avisa
             peticion.Delegacion = "ALC";
-            Rechaza(CodigosAltaInmovilizado.DATOS_INCOMPLETOS, HttpStatusCode.BadRequest, peticion, datos, alta, "ALM", "ALC");
-            peticion.Departamento = null;
             p = ReglaAltaInmovilizado.Planificar(peticion, datos, alta);
-            Assert.IsNull(p.Departamento);
-            Assert.IsTrue(p.Avisos.Any(a => a.Contains("ALC no tiene el departamento ADM")));
+            Assert.AreEqual("ALC|ALM", $"{p.Delegacion}|{p.Departamento}");
+            Assert.IsTrue(p.Avisos.Any(a => a.Contains("ALM no existe en la delegación ALC")));
+            foreach (string sinCambiarlo in new[] { null, " ", "adm" })
+            {
+                peticion.Departamento = sinCambiarlo;
+                p = ReglaAltaInmovilizado.Planificar(peticion, datos, alta);
+                Assert.AreEqual("ALC|ADM", $"{p.Delegacion}|{p.Departamento}");
+                Assert.IsFalse(p.Avisos.Any(a => a.Contains("departamento")));
+            }
+            peticion.Departamento = "ADMI";
+            Rechaza(CodigosAltaInmovilizado.DATOS_INCOMPLETOS, HttpStatusCode.BadRequest, peticion, datos, alta, "ADMI", "3 caracteres");
+
+            // El departamento sigue al centro elegido; si no lo tiene en su ficha, hay que decirlo: vacío nunca
+            alta.CentrosCoste.Add(new CentroCosteAltaInmovilizadoDTO { Codigo = "DS", Departamento = "COM" });
+            alta.CentrosCoste.Add(new CentroCosteAltaInmovilizadoDTO { Codigo = "SD", Departamento = "   " });
+            peticion.Departamento = null;
+            peticion.CentroCoste = "DS";
+            Assert.AreEqual("COM", ReglaAltaInmovilizado.Planificar(peticion, datos, alta).Departamento);
+            peticion.CentroCoste = "SD";
+            Rechaza(CodigosAltaInmovilizado.DATOS_INCOMPLETOS, HttpStatusCode.BadRequest, peticion, datos, alta, "SD", "departamento");
+            peticion.Departamento = "ALM";
+            Assert.AreEqual("ALM", ReglaAltaInmovilizado.Planificar(peticion, datos, alta).Departamento);
+            peticion.CentroCoste = "NO";
+            Rechaza(CodigosAltaInmovilizado.DATOS_INCOMPLETOS, HttpStatusCode.BadRequest, peticion, datos, alta, "NO", "no existe o está anulado");
+            peticion.CentroCoste = null;
 
             alta.ProcedimientoConImputacion = false;
             p = ReglaAltaInmovilizado.Planificar(peticion, datos, alta);
@@ -221,10 +242,10 @@ namespace NestoAPI.Tests.Infrastructure.Aparatos
             DatosAltaInmovilizado alta = Alta();
             Assert.AreEqual("CA", (await Servicio(null, alta).Grupos(null)).CentroCostePropuesto);
             Assert.AreEqual("ADM", (await Servicio(null, alta).Grupos(null)).DepartamentoPropuesto);
-            alta.ProcedimientoConImputacion = false;
-            Assert.IsNull((await Servicio(null, alta).Grupos(null)).DepartamentoPropuesto);
+            Assert.AreEqual("ADM", (await Servicio(null, alta).Grupos(null)).CentrosCoste.Single().Departamento);
             alta.CentrosCoste.Clear();
             Assert.IsNull((await Servicio(null, alta).Grupos(null)).CentroCostePropuesto);
+            Assert.IsNull((await Servicio(null, alta).Grupos(null)).DepartamentoPropuesto);
         }
 
         // ---------------------------------------------------------------- el plan

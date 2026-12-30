@@ -125,10 +125,12 @@ su línea del índice. (Las etiquetas de inmovilizado están en `almacen-etiquet
 - Imputación del asiento y del extracto (Carlos 30/12/26): `Scripts/Issue913d_prdPasarProductoAInmovilizado_Imputacion.sql` (sa, SIN LANZAR) añade al
   procedimiento `@DelegacionAsiento`, `@CentroCosteAsiento` y `@Departamento`, opcionales: sin ellos (Nesto viejo) deja lo mismo que hoy
   (`ElScript913d_NoCambiaNadaSinSusParametros` compara las filas enteras). La API mira qué parámetros tiene: con el script, los dos llevan la
-  delegación del inmovilizado (la del almacén, si no se cambia), CA y «ADM» (`Departamento` en el POST; `DepartamentoPropuesto` y `Departamentos` en Grupos); sin él, la DelegaciónDefecto
-  de quien lo pide y nada más, y el ensayo lo avisa (`ImputaElAsiento`). Un departamento es de UNA delegación: el indicado que no exista en ella, 400; si no
-  existe ADM, va sin departamento y se avisa. La ficha no tiene departamento. SUPUESTO: prdExtrProducto lleva centro y departamento al extracto (en
-  la prueba es un doble). Nesto no manda aún el departamento: va el de por defecto.
+  delegación del inmovilizado (la del almacén, si no se cambia), CA y el departamento; sin él, la DelegaciónDefecto
+  de quien lo pide y nada más, y el ensayo lo avisa (`ImputaElAsiento`). El departamento es SIEMPRE el del
+  centro de coste elegido (`CentrosCoste.Departamento`; CA = ADM), aunque no exista en esa delegación (REI no tiene ADM y ya hay apuntes REI/ADM/CA): «vacío no
+  debe ir» (Carlos 30/12/26). El indicado en el POST (`Departamento`) se respeta, con aviso si no existe en la delegación. Centro que no existe, anulado, o sin
+  departamento en su ficha y sin indicarlo: 400. Grupos devuelve `DepartamentoPropuesto` y el `Departamento` de cada centro. La ficha no tiene departamento. SUPUESTO: prdExtrProducto lleva centro y departamento al extracto (en
+  la prueba es un doble). Nesto no manda aún el departamento: va el del centro.
 - Consultas SIN MEDIR: las de `LectorAltaInmovilizadoSql` (en la medición nocturna, «ar»).
 - Nesto: pestaña «Pasar a inmovilizado» de la ventana de Alquileres, solo si PuedeCrear; delegación y centro de coste propuestos y cambiables.
 

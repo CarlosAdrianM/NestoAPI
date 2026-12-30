@@ -52,6 +52,12 @@ namespace NestoAPI.Infraestructure.Aparatos
         public string Descripcion { get; set; }
     }
 
+    public class CentroCosteAltaInmovilizadoDTO : CodigoAltaInmovilizadoDTO
+    {
+        /// <summary>El de su ficha: el que lleva el asiento si no se indica otro.</summary>
+        public string Departamento { get; set; }
+    }
+
     public class DepartamentoAltaInmovilizadoDTO : CodigoAltaInmovilizadoDTO
     {
         /// <summary>Cada departamento es de una delegación.</summary>
@@ -85,7 +91,7 @@ namespace NestoAPI.Infraestructure.Aparatos
     public class DatosAltaInmovilizado
     {
         public List<GrupoInmovilizadoDTO> Grupos { get; set; } = new List<GrupoInmovilizadoDTO>();
-        public List<CodigoAltaInmovilizadoDTO> CentrosCoste { get; set; } = new List<CodigoAltaInmovilizadoDTO>();
+        public List<CentroCosteAltaInmovilizadoDTO> CentrosCoste { get; set; } = new List<CentroCosteAltaInmovilizadoDTO>();
         public List<CodigoAltaInmovilizadoDTO> Delegaciones { get; set; } = new List<CodigoAltaInmovilizadoDTO>();
         public List<AlmacenAltaFila> Almacenes { get; set; } = new List<AlmacenAltaFila>();
         /// <summary>ExtractoProducto por empresa (1 y 3) y almacén.</summary>
@@ -150,10 +156,10 @@ namespace NestoAPI.Infraestructure.Aparatos
         public string Motivo { get; set; }
         /// <summary>«CA», si existe en la lista.</summary>
         public string CentroCostePropuesto { get; set; }
-        /// <summary>«ADM». Null mientras no se lance Scripts/Issue913d: no iría a ningún sitio.</summary>
+        /// <summary>El del centro de coste propuesto («ADM» con «CA»). Al asiento solo llega con Scripts/Issue913d lanzado: el ensayo lo avisa.</summary>
         public string DepartamentoPropuesto { get; set; }
         public List<DepartamentoAltaInmovilizadoDTO> Departamentos { get; set; } = new List<DepartamentoAltaInmovilizadoDTO>();
-        public List<CodigoAltaInmovilizadoDTO> CentrosCoste { get; set; } = new List<CodigoAltaInmovilizadoDTO>();
+        public List<CentroCosteAltaInmovilizadoDTO> CentrosCoste { get; set; } = new List<CentroCosteAltaInmovilizadoDTO>();
         public List<CodigoAltaInmovilizadoDTO> Delegaciones { get; set; } = new List<CodigoAltaInmovilizadoDTO>();
     }
 
@@ -170,7 +176,7 @@ namespace NestoAPI.Infraestructure.Aparatos
         public string Delegacion { get; set; }
         /// <summary>Sin él, <see cref="ReglaAltaInmovilizado.CENTRO_COSTE"/>.</summary>
         public string CentroCoste { get; set; }
-        /// <summary>Del extracto y del asiento (la ficha no lo tiene). Sin él, <see cref="ReglaAltaInmovilizado.DEPARTAMENTO"/>.</summary>
+        /// <summary>Del extracto y del asiento (la ficha no lo tiene). Sin él, el del centro de coste.</summary>
         public string Departamento { get; set; }
         /// <summary>El hueco, en los almacenes con ubicaciones. Sin él, el único que haya.</summary>
         public string Pasillo { get; set; }
@@ -335,8 +341,7 @@ namespace NestoAPI.Infraestructure.Aparatos
         /// <summary>El de todos los inmovilizados (Carlos 30/12/26); se puede indicar otro.</summary>
         public const string CENTRO_COSTE = "CA";
 
-        /// <summary>El del extracto de producto y el asiento (Carlos 30/12/26); se puede indicar otro.</summary>
-        public const string DEPARTAMENTO = "ADM";
+        internal const int LONGITUD_DEPARTAMENTO = 3;
 
         internal const string SIN_IMPUTACION = "El asiento y el extracto de producto llevarán la delegación por defecto de quien lo crea, sin centro de coste ni departamento: falta lanzar el script Issue913d.";
 
@@ -565,17 +570,27 @@ namespace NestoAPI.Infraestructure.Aparatos
                 plan.Avisos.Add(SIN_IMPUTACION);
                 return;
             }
+            string delCentro = DepartamentoDelCentro(alta, plan.CentroCoste);
             string departamento = ReglaSituacionAparato.Clave(pedido);
-            bool indicado = departamento.Length > 0;
-            departamento = indicado ? departamento : DEPARTAMENTO;
-            bool existe = alta.Departamentos.Any(d => ReglaSituacionAparato.Clave(d.Codigo) == departamento && ReglaSituacionAparato.Clave(d.Delegacion) == plan.Delegacion);
-            Exigir(existe || !indicado, $"El departamento {departamento} no existe en la delegación {plan.Delegacion}.");
-            if (existe)
+            departamento = departamento.Length > 0 ? departamento : delCentro;
+            Exigir(departamento != null, $"El centro de coste {plan.CentroCoste} no tiene departamento en su ficha: indique usted el departamento del asiento.");
+            Exigir(departamento.Length <= LONGITUD_DEPARTAMENTO, $"El departamento {departamento} no puede pasar de {LONGITUD_DEPARTAMENTO} caracteres.");
+            plan.Departamento = departamento;
+            if (departamento != delCentro
+                && !alta.Departamentos.Any(d => ReglaSituacionAparato.Clave(d.Codigo) == departamento && ReglaSituacionAparato.Clave(d.Delegacion) == plan.Delegacion))
             {
-                plan.Departamento = departamento;
-                return;
+                plan.Avisos.Add($"El departamento {departamento} no existe en la delegación {plan.Delegacion}: compruebe que es el que quiere.");
             }
-            plan.Avisos.Add($"La delegación {plan.Delegacion} no tiene el departamento {DEPARTAMENTO}: el asiento irá sin departamento.");
+        }
+
+        /// <summary>
+        /// El departamento del asiento es el del centro de coste, aunque no exista en la delegación (REI no tiene ADM y hay apuntes REI/ADM/CA):
+        /// vacío no debe ir (Carlos 30/12/26). Null si el centro no está o no lo tiene.
+        /// </summary>
+        internal static string DepartamentoDelCentro(DatosAltaInmovilizado alta, string centroCoste)
+        {
+            string departamento = ReglaSituacionAparato.Clave(alta.CentrosCoste.FirstOrDefault(c => ReglaSituacionAparato.Clave(c.Codigo) == ReglaSituacionAparato.Clave(centroCoste))?.Departamento);
+            return departamento.Length > 0 ? departamento : null;
         }
 
         private static void Exigir(bool cumple, string mensaje)
@@ -707,7 +722,7 @@ namespace NestoAPI.Infraestructure.Aparatos
                 $"Se da de baja 1 unidad de {p.Producto} en {p.Almacen}{(p.Hueco == null ? string.Empty : $" (hueco {p.Hueco})")}: de {p.StockAntes} pasa a {p.StockDespues}.",
                 $"Se crea el inmovilizado «{p.Descripcion}», delegación {p.Delegacion}, centro de coste {p.CentroCoste}.",
                 $"Se amortiza en {(p.Meses.HasValue ? p.Meses + " meses" : "los meses de su grupo")} (grupo {p.Grupo}, {p.NombreGrupo}).",
-                $"Se contabilizan {p.Importe:N2} € en la cuenta {p.CuentaInmovilizado}{(p.ImputaElAsiento ? $", delegación {p.Delegacion}, centro de coste {p.CentroCoste}{(p.Departamento == null ? string.Empty : $" y departamento {p.Departamento}")}" : string.Empty)}."
+                $"Se contabilizan {p.Importe:N2} € en la cuenta {p.CuentaInmovilizado}{(p.ImputaElAsiento ? $", delegación {p.Delegacion}, centro de coste {p.CentroCoste} y departamento {p.Departamento}" : string.Empty)}."
             };
             if (p.Registro.HasValue)
             {
@@ -779,7 +794,7 @@ namespace NestoAPI.Infraestructure.Aparatos
                 GrupoPropuesto = propuesto?.Numero?.Trim(),
                 Motivo = motivo,
                 CentroCostePropuesto = alta.CentrosCoste.FirstOrDefault(c => ReglaSituacionAparato.Clave(c.Codigo) == ReglaAltaInmovilizado.CENTRO_COSTE)?.Codigo?.Trim(),
-                DepartamentoPropuesto = alta.ProcedimientoConImputacion ? ReglaAltaInmovilizado.DEPARTAMENTO : null,
+                DepartamentoPropuesto = ReglaAltaInmovilizado.DepartamentoDelCentro(alta, ReglaAltaInmovilizado.CENTRO_COSTE),
                 Departamentos = alta.Departamentos,
                 CentrosCoste = alta.CentrosCoste,
                 Delegaciones = alta.Delegaciones
